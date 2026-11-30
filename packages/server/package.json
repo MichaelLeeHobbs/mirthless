@@ -37,7 +37,7 @@
     "jsonwebtoken": "9.0.3",
     "nodemailer": "^10.6.1",
     "pg": "8.23.1",
-    "pg-boss": "12.38.2",
+    "pg-boss": "12.40.0",
     "pino": "10.4.0",
     "pino-http": "11.0.0",
     "socket.io": "4.8.4",
