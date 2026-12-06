@@ -12,6 +12,10 @@ allowBuilds:
   # its install script would only compile when none matches.
   bcrypt: false
 
+# Refuse npm releases younger than 3 days (in minutes), so a hijacked release
+# is usually pulled before it can be installed. Dependabot's cooldown matches.
+minimumReleaseAge: 4320
+
 # Monaco places completion and its documentation panel by page coordinates,
 # so on a scrolled page they opened in the wrong place. Drop this patch when
 # an upgrade fixes suggestWidget.js and overlayWidgets.js (see D-287).
@@ -26,12 +30,12 @@ overrides:
   express-rate-limit@8: '>=8.2.2 <9'
   socket.io-parser@4: '>=4.2.7 <5'
   fast-xml-parser@5: '>=5.12.0 <6'
-  ws@8: '>=8.20.1 <9'
+  ws@8: '>=8.23.0 <9'
   yaml@1: '>=1.10.3 <2'
-  dompurify@3: '>=3.4.17 <4'
+  dompurify@3: '>=3.5.0 <4'
   qs@6: '>=6.14.2 <7'
   proxy-addr@2: '>=2.0.8 <3'
-  engine.io@6: '>=6.6.10 <7'
+  engine.io@6: '>=6.6.13 <7'
   compression@1: '>=1.8.2 <2'
   ip-address@10: '>=10.7.4 <11'
   adm-zip@0.5: 0.6.1
