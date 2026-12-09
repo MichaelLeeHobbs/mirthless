@@ -37,6 +37,7 @@ pnpm-debug.log*
 # only per-machine files are ignored.
 .claude/settings.local.json
 .claude/worktrees/
+/.claude/clean-code/find-reinvention/**/rows.jsonl
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
