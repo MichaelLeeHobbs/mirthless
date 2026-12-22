@@ -1,7 +1,7 @@
 // UI gating only: the server enforces authorization on every request.
 
 import { useMemo } from 'react';
-import { ALL_CHANNELS, holdsPermission } from '@galvanigraph/core-models';
+import { ALL_CHANNELS, can, foldGrants, holdsPermission, type ChannelGroupId } from '@galvanigraph/core-models';
 import { useAuthStore } from '../stores/auth.store.js';
 import type { PermissionString } from '../lib/permissions.js';
 
@@ -22,14 +22,15 @@ export function usePermissions(): PermissionApi {
   return useMemo((): PermissionApi => {
     const held = user?.permissions;
     const grants = user?.grants;
+    const folded = grants && foldGrants(grants.map((g) => ({ permissions: [g.permission], scope: g.scope })), new Date());
     const has = (permission: PermissionString): boolean => holdsPermission(held, permission);
     return {
       permissions: new Set<string>(held ?? []),
       has,
       // A server that sends no grants gave every permission on every channel.
       hasEverywhere: (permission): boolean => (grants ? grants.some((g) => g.permission === permission && g.scope === ALL_CHANNELS) : has(permission)),
-      hasOnGroups: (permission, groupIds): boolean => (grants
-        ? grants.some((g) => g.permission === permission && (g.scope === ALL_CHANNELS || g.scope.some((id) => groupIds.includes(id))))
+      hasOnGroups: (permission, groupIds): boolean => (folded
+        ? can(folded, permission, { groupIds: groupIds as readonly ChannelGroupId[] })
         : has(permission)),
       hasAny: (perms): boolean => perms.some(has),
       hasAll: (perms): boolean => perms.every(has),

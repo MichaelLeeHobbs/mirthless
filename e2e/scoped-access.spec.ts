@@ -100,11 +100,21 @@ test.describe.serial('Who can access a channel', () => {
     await expect(newGroup).toHaveCount(0);
     await expect(menuButton).toHaveCount(0);
 
-    const role = (await getData<RoleRow[]>(api, '/roles')).find((r) => r.name === 'channel-developer')!;
-    const set = await api.put(`${API_BASE}/users/${userId}/assignments`, { data: { assignments: [{ roleId: role.id, groupIds: [groupId], reason: 'e2e' }] } });
-    expect(set.ok()).toBeTruthy();
+    const roles = await getData<RoleRow[]>(api, '/roles');
+    const becomes = async (name: string): Promise<void> => {
+      const roleId = roles.find((r) => r.name === name)!.id;
+      const set = await api.put(`${API_BASE}/users/${userId}/assignments`, { data: { assignments: [{ roleId, groupIds: [groupId], reason: 'e2e' }] } });
+      expect(set.ok()).toBeTruthy();
+      // The page keeps the grants it was given at sign-in.
+      await login(page, { username: USERNAME, password: PASSWORD });
+      await openGrouped();
+    };
 
-    await openGrouped();
+    await becomes('channel-developer');
+    await expect(newGroup).toHaveCount(0);
+    await expect(menuButton).toHaveCount(0);
+
+    await becomes('channel-deployer');
     await menuButton.click();
     await expect(page.getByRole('menuitem')).toHaveText([CHANNEL, 'Deploy all', 'Start all', 'Stop all', 'Undeploy all']);
     await expect(newGroup).toHaveCount(0);

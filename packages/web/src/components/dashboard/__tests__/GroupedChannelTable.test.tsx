@@ -339,6 +339,21 @@ describe('GroupedChannelTable group menu (#605)', () => {
     expect(deploy.mock.calls).toEqual([[{ channelId: 'c1', action: 'deploy' }]]);
     expect(notify).toHaveBeenCalledWith('Deploy sent to 1 channel(s)', 'success');
   });
+
+  it('acts once when an item is clicked twice, and on nothing more while the menu fades', () => {
+    signIn({ 'channels:read': ALL_CHANNELS, 'channels:write': ALL_CHANNELS, 'channels:deploy': ALL_CHANNELS });
+    renderTable();
+    itemsOf('Lab');
+    const item = (name: string): HTMLElement => screen.getByRole('menuitem', { name, hidden: true });
+    const deployAll = item('Deploy all');
+    const edit = item('Edit');
+    fireEvent.click(deployAll);
+    fireEvent.click(deployAll);
+    fireEvent.click(edit);
+    expect(deploy.mock.calls).toEqual([[{ channelId: 'c1', action: 'deploy' }]]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog', { name: 'Edit Group', hidden: true })).toBeNull();
+  });
 });
 
 describe('GroupedChannelTable drop', () => {

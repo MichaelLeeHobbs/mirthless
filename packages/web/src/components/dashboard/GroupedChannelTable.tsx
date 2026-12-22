@@ -180,6 +180,8 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
 
   const [groupMenuPos, setGroupMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [groupMenuTarget, setGroupMenuTarget] = useState<GroupSection | null>(null);
+  // The target outlives the menu, because its items are on screen, and take clicks, until the menu has faded.
+  const openMenuTarget = groupMenuPos === null ? null : groupMenuTarget;
   const deployAction = useDeploymentAction();
 
   const { has, hasEverywhere, hasOnGroups } = usePermissions();
@@ -214,7 +216,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
 
   // Only channels that the person may deploy, in a state the action applies to, so the rest raise no error toasts.
   const handleGroupBulk = useCallback((action: 'deploy' | 'start' | 'stop' | 'undeploy'): void => {
-    const section = groupMenuTarget;
+    const section = openMenuTarget;
     setGroupMenuPos(null);
     if (!section) return;
     const applies = (state: string): boolean => {
@@ -235,17 +237,17 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
       deployAction.mutate({ channelId: c.channelId, action });
     }
     notify(`${action.charAt(0).toUpperCase() + action.slice(1)} sent to ${String(targets.length)} channel(s)`, 'success');
-  }, [groupMenuTarget, mayDeployChannel, deployAction, notify]);
+  }, [openMenuTarget, mayDeployChannel, deployAction, notify]);
 
-  // The target stays: what the menu offers for it is on screen until the menu has faded.
   const handleGroupMenuClose = useCallback((): void => {
     setGroupMenuPos(null);
   }, []);
 
   const handleEditOpen = useCallback((): void => {
-    setEditTarget(known?.groups.find((g) => g.id === groupMenuTarget?.groupId) ?? null);
+    if (!openMenuTarget) return;
+    setEditTarget(known?.groups.find((g) => g.id === openMenuTarget.groupId) ?? null);
     handleGroupMenuClose();
-  }, [known, groupMenuTarget, handleGroupMenuClose]);
+  }, [known, openMenuTarget, handleGroupMenuClose]);
 
   // The group's own count: a filter hides channels, and one in several groups is listed in one of them.
   const memberCountOf = (section: GroupSection | null): number | undefined => known?.groups.find((g) => g.id === section?.groupId)?.memberCount;
@@ -253,10 +255,10 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
   const menuDeploys = groupMenuTarget !== null && mayDeployIn(groupMenuTarget);
 
   const handleDeleteOpen = useCallback((): void => {
-    if (!groupMenuTarget) return;
-    setDeleteTarget(groupMenuTarget);
+    if (!openMenuTarget) return;
+    setDeleteTarget(openMenuTarget);
     handleGroupMenuClose();
-  }, [groupMenuTarget, handleGroupMenuClose]);
+  }, [openMenuTarget, handleGroupMenuClose]);
 
   const handleDeleteConfirm = useCallback((): void => {
     if (!deleteTarget) return;
