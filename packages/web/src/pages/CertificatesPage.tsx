@@ -104,7 +104,8 @@ export function CertificatesPage(): ReactNode {
     && (form.certificatePem.trim().length > 0 || (certificateUnread && typed.certificatePem === undefined));
   const hasChanges = editing === null || keyGiven || Object.keys(changes).length > 0;
 
-  const change = (fields: Partial<CertificateForm>): void => { setTyped((before) => ({ ...before, ...fields })); };
+  // Held as an edit, a value put back would hide a newer one and be saved over it.
+  const change = (fields: Partial<CertificateForm>): void => { setTyped((before) => changesTo(formOf(stored), { ...before, ...fields })); };
 
   const openDialog = (cert: CertificateSummary | null): void => {
     setEditing(cert);
@@ -178,8 +179,7 @@ export function CertificatesPage(): ReactNode {
       />
 
       <Alert severity="info" sx={{ mb: 2 }}>
-        Certificates stored here are referenced by ID from HTTPS connectors (HTTP
-        source/destination). The server resolves the referenced material to PEM at
+        HTTP, Kafka and AMQP connectors use the certificates stored here, by ID. The server resolves the referenced material to PEM at
         deploy time — no key material leaves this store through the API.
       </Alert>
 
@@ -370,7 +370,7 @@ export function CertificatesPage(): ReactNode {
         severity="error"
         isPending={updateCertificate.isPending}
         onConfirm={handleRemoveKey}
-        onCancel={() => { if (!saving) setConfirmRemoveKey(false); }}
+        onCancel={() => { setConfirmRemoveKey(false); }}
       />
 
       <ConfirmDialog

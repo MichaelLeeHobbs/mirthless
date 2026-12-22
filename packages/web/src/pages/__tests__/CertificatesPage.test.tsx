@@ -14,6 +14,7 @@ const SUMMARY = {
 const OTHER = { ...SUMMARY, id: 'bbbbbbbb-0000-4000-8000-00000000000b', name: 'partner-ca', description: 'Partner', type: 'CA', hasPrivateKey: false };
 const STORED_PEM = '-----BEGIN CERTIFICATE-----\nstored\n-----END CERTIFICATE-----';
 const NEW_PEM = '-----BEGIN CERTIFICATE-----\nrenewed\n-----END CERTIFICATE-----';
+const OTHER_PEM = '-----BEGIN CERTIFICATE-----\ncolleague\n-----END CERTIFICATE-----';
 const NEW_KEY = '-----BEGIN PRIVATE KEY-----\nnew\n-----END PRIVATE KEY-----';
 const KEPT = /A private key is stored/;
 
@@ -179,10 +180,27 @@ it('keeps a certificate that was typed when the stored one is read again', async
   await openRead();
   type(CERT, NEW_PEM);
   type(KEY, NEW_KEY);
+  readDetail = (id) => ok({ ...(detail(id) as object), certificatePem: OTHER_PEM, description: 'By a colleague' });
   await readAgain();
 
+  expect(field('Description').value).toBe('By a colleague');
   expect(field(CERT).value).toBe(NEW_PEM);
   expect(field(KEY).value).toBe(NEW_KEY);
+  press('Update');
+  expect(await saved()).toEqual({ certificatePem: NEW_PEM, privateKeyPem: NEW_KEY });
+});
+
+it('does not save a value that was typed and put back over a newer one', async () => {
+  await openRead();
+  type('Description', 'Lab');
+  type('Description', SUMMARY.description);
+  readDetail = (id) => ok({ ...(detail(id) as object), description: 'By a colleague' });
+  await readAgain();
+  expect(field('Description').value).toBe('By a colleague');
+  type('Name', 'lab-mtls-2');
+  press('Update');
+
+  expect(await saved()).toEqual({ name: 'lab-mtls-2' });
 });
 
 it('says that the certificate could not be read, takes none, and leaves it alone in an update', async () => {
@@ -227,7 +245,8 @@ it('takes no input and stays open while an update runs', async () => {
   expect(field('Description').closest('[inert]')).toBeTruthy();
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
   await nextTask();
-  expect(screen.getByRole('dialog')).toBeTruthy();
+  // A closed dialog stays in the page while it fades, but forgets at once what was typed.
+  expect(field('Description').value).toBe('Lab');
 });
 
 it('leaves what was typed for one certificate out of the next one', async () => {

@@ -8,7 +8,7 @@ expiry of certificates and key pairs used to secure connectors.
 - A PEM-encoded X.509 certificate available for import. Generate a throwaway one with:
   `openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 3650 -nodes -subj "/CN=test"`
 
-> **Scope note.** HTTP, Kafka and AMQP connectors pick certificates from this store. TCP/MLLP takes PEM pasted into its own TLS settings (see "TLS on Connectors" below).
+> **Scope note.** HTTP, Kafka and AMQP connectors pick certificates from this store. TCP/MLLP takes PEM in its `tls` property, which is set through the API and has no fields in the editor (see "TLS on Connectors" below).
 
 ## Navigation & List
 
@@ -81,13 +81,11 @@ expiry of certificates and key pairs used to secure connectors.
 
 ## TLS on Connectors
 
-> How the certificate store relates to connector security today. TLS is enabled
-> per-connector by pasting PEM material into that connector's TLS settings; the
-> connector does not look the certificate up from this store by ID.
+> The server reads a chosen certificate, and its private key, from this store each time the channel deploys.
 
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
-| 33 | Store is reference-only | Import a SERVER certificate here | It appears in the store for expiry tracking but is not auto-applied to any connector | |
-| 34 | Enable TLS on a connector | Open a TLS-capable connector (e.g. TCP/MLLP or HTTP), enable TLS, paste the same server cert + key PEM into its TLS settings | Connector negotiates TLS using the pasted material | |
-| 35 | Expiry awareness | Keep the store cert in sync with what's pasted into connectors | Expiry chips in the store warn before the connector's live cert expires | |
-| 36 | CA trust for clients | For a client connector verifying a peer, paste the CA PEM into the connector's trust settings | Peer certificate validated against the pasted CA | |
+| 33 | Storing applies nothing | Import a SERVER certificate here | It appears in the list; no connector uses it until one is set to | |
+| 34 | Enable TLS on an HTTP source | Set Scheme to HTTPS, choose a stored certificate that has a private key as the server certificate, deploy | The source answers over TLS with that certificate. A certificate without a private key is not offered | |
+| 35 | Replaced certificate | Replace the PEM of a certificate in use, then redeploy the channel | The connector uses the new certificate from the redeploy on, not before | |
+| 36 | CA trust for clients | On an HTTPS destination, choose the partner's CA certificate, deploy, send | The partner's certificate is validated against that CA | |
