@@ -13,6 +13,17 @@ export function getBoss(): PgBoss | null {
   return boss;
 }
 
+/** Never started, so it needs no database and answers while no queue runs. */
+let checker: PgBoss | null = null;
+
+/** Why the queue would refuse the expression as a schedule, by its own check, or null. */
+export function scheduleProblem(expression: string): string | null {
+  const instance = checker ??= new PgBoss({ db: { executeSql: () => Promise.reject(new Error('This instance is never started')) } });
+  const next = tryCatch(() => instance.previewSchedule(expression, { count: 1 }));
+  if (!next.ok) return next.error.message;
+  return next.value.length > 0 ? null : 'it never comes';
+}
+
 async function stopQuietly(instance: PgBoss): Promise<void> {
   const stopped = await tryCatch(() => instance.stop({ graceful: false, timeout: 10_000 }));
   if (!stopped.ok) {

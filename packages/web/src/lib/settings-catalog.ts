@@ -106,7 +106,7 @@ export const SETTING_SECTIONS: readonly SettingSection[] = [
   },
 ];
 
-/** Saving these must also reschedule the pruner. */
+/** Saved apart from the others, so that a refused time undoes none of them. */
 export const PRUNER_KEYS = { enabled: 'pruner.enabled', cron: 'pruner.cron_expression' } as const;
 
 /** Saving a new host clears the stored password (D-332). */

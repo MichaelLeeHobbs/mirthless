@@ -26,12 +26,14 @@ vi.mock('../data-pruner.service.js', () => ({
   DataPrunerService: { pruneAll: mockPruneAll },
 }));
 
-vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
+vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/logger.js', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 const { PrunerSchedulerService } = await import('../pruner-scheduler.service.js');
+const { PRUNER_JOB } = await import('../pruner-schedule.js');
+const { inTurn } = await import('../../lib/channel-turns.js');
 const { ServiceError } = await import('../../lib/service-error.js');
 
 function okResult<T>(value: T): { ok: true; value: T; error: null } {
@@ -52,25 +54,12 @@ function mockStored(values: Readonly<Record<string, string | Error>>): void {
   });
 }
 
-/** As the service does: what is to happen with the save fails the save. */
-async function saveWith(_inputs: unknown, _context: unknown, alongside: (tx: unknown) => Promise<void>): Promise<unknown> {
-  try {
-    await alongside({ execute: vi.fn() });
-    return okResult([]);
-  } catch (e) {
-    return errResult(e as Error);
-  }
-}
-
-/** The queue writes in the transaction of the save. */
-const IN_THE_SAVE = { db: expect.objectContaining({ executeSql: expect.any(Function) as unknown }) as unknown };
-
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetBoss.mockReturnValue(QUEUE);
   mockSchedule.mockResolvedValue(undefined);
   mockUnschedule.mockResolvedValue(undefined);
-  mockSettingsBulkUpsert.mockImplementation(saveWith);
+  mockSettingsBulkUpsert.mockResolvedValue(okResult([]));
   PrunerSchedulerService._reset();
 });
 
@@ -105,21 +94,22 @@ describe('PrunerSchedulerService', () => {
       expect(result).toMatchObject({ ok: false, error: { message: 'queue down' } });
     });
 
-    it('does not remove the schedule of a pruner that is turned on while it reads that it was off', async () => {
+    it('lets no change of the schedule in between its read and what it does with it', async () => {
       let read = (): void => undefined;
       mockSettingsGetByKey.mockImplementation(async (key: string) => {
         if (key === 'pruner.enabled') await new Promise<void>((resolve) => { read = resolve; });
         return okResult({ value: key === 'pruner.enabled' ? 'false' : '0 3 * * *' });
       });
+      const change = vi.fn(async (): Promise<void> => undefined);
       const started = PrunerSchedulerService.start();
       await vi.waitFor(() => { expect(mockSettingsGetByKey).toHaveBeenCalled(); });
 
-      const turnedOn = PrunerSchedulerService.updateSchedule({ enabled: true, cronExpression: '0 3 * * *' });
+      const changed = inTurn(PRUNER_JOB, change);
       await new Promise((resolve) => { setImmediate(resolve); });
       read();
-      await Promise.all([started, turnedOn]);
+      await Promise.all([started, changed]);
 
-      expect(mockUnschedule.mock.invocationCallOrder[0]).toBeLessThan(mockSchedule.mock.invocationCallOrder[0]!);
+      expect(mockUnschedule.mock.invocationCallOrder[0]).toBeLessThan(change.mock.invocationCallOrder[0]!);
     });
 
     it('uses default cron when setting is missing', async () => {
@@ -272,7 +262,7 @@ describe('PrunerSchedulerService', () => {
   });
 
   describe('updateSchedule', () => {
-    it('persists settings and reschedules', async () => {
+    it('saves both settings and answers what is in force', async () => {
       const result = await PrunerSchedulerService.updateSchedule({
         enabled: true,
         cronExpression: '0 6 * * *',
@@ -286,76 +276,12 @@ describe('PrunerSchedulerService', () => {
         { key: 'pruner.enabled', value: 'true' },
         { key: 'pruner.cron_expression', value: '0 6 * * *' },
       ]);
-      expect(mockSchedule).toHaveBeenCalledWith('data-pruner-auto', '0 6 * * *', {}, IN_THE_SAVE);
     });
 
-    it.each([
-      ['turned on', true, mockSchedule],
-      ['turned off', false, mockUnschedule],
-    ])('fails as a whole when the queue refuses that the pruner is %s', async (_what, enabled, refused) => {
-      refused.mockRejectedValue(new Error('queue down'));
-      const { emitEvent } = await import('../../lib/event-emitter.js');
-
-      const result = await PrunerSchedulerService.updateSchedule({ enabled, cronExpression: '0 6 * * *' });
-
-      expect(result).toMatchObject({ ok: false, error: { message: 'queue down' } });
-      expect(emitEvent).not.toHaveBeenCalled();
-    });
-
-    it('refuses to turn the pruner on while there is no job queue to start it, and saves nothing', async () => {
-      mockGetBoss.mockReturnValue(null);
-
-      const result = await PrunerSchedulerService.updateSchedule({ enabled: true, cronExpression: '0 6 * * *' });
-
-      expect(result).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } });
-      expect(mockSettingsBulkUpsert).not.toHaveBeenCalled();
-    });
-
-    it('turns the pruner off also while there is no job queue', async () => {
-      mockGetBoss.mockReturnValue(null);
-
-      const result = await PrunerSchedulerService.updateSchedule({ enabled: false, cronExpression: '0 6 * * *' });
-
-      expect(result).toMatchObject({ ok: true, value: { enabled: false } });
-      expect(mockSettingsBulkUpsert.mock.calls[0]?.[0]).toMatchObject([{ key: 'pruner.enabled', value: 'false' }, { value: '0 6 * * *' }]);
-    });
-
-    it('leaves the schedule alone and fails when the settings cannot be saved', async () => {
+    it('fails when the settings cannot be saved', async () => {
       mockSettingsBulkUpsert.mockResolvedValue(errResult(new Error('connection refused')));
-      const { emitEvent } = await import('../../lib/event-emitter.js');
 
-      const result = await PrunerSchedulerService.updateSchedule({ enabled: true, cronExpression: '0 6 * * *' });
-
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.error.message).toBe('connection refused');
-      expect(mockUnschedule).not.toHaveBeenCalled();
-      expect(mockSchedule).not.toHaveBeenCalled();
-      expect(emitEvent).not.toHaveBeenCalled();
-    });
-
-    it('unschedules when disabled', async () => {
-      const result = await PrunerSchedulerService.updateSchedule({
-        enabled: false,
-        cronExpression: '0 3 * * *',
-      });
-
-      expect(result.ok).toBe(true);
-      expect(mockUnschedule).toHaveBeenCalledWith('data-pruner-auto', '', IN_THE_SAVE);
-      expect(mockSchedule).not.toHaveBeenCalled();
-    });
-
-    it('emits schedule update event', async () => {
-      const { emitEvent } = await import('../../lib/event-emitter.js');
-
-      await PrunerSchedulerService.updateSchedule({
-        enabled: true,
-        cronExpression: '0 3 * * *',
-      });
-
-      expect(emitEvent).toHaveBeenCalledWith(
-        expect.objectContaining({ name: 'DATA_PRUNER_SCHEDULE_UPDATED' }),
-      );
+      expect(await PrunerSchedulerService.updateSchedule({ enabled: true, cronExpression: '0 6 * * *' })).toMatchObject({ ok: false, error: { message: 'connection refused' } });
     });
   });
 });

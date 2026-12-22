@@ -102,6 +102,8 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 | MSG-RET-10 | When a message that names a file the DICOM source stored is deleted or pruned, the system shall remove that file too, or raise an alert naming the message. | P1 | Test | Proposed |
 | MSG-RET-11 | While scheduled pruning is off, or the system cannot read whether it is on, the system shall start no scheduled pruning of messages. | P1 | Test | Proposed |
 | MSG-RET-12 | When a change of the pruning schedule cannot be carried out, the system shall refuse it and leave the schedule and its settings as they were. | P1 | Test | Proposed |
+| MSG-RET-13 | When a setting of the pruning schedule is saved, by any request or by the restore of a backup, the system shall carry the schedule out as saved, without a restart. | P1 | Test | Proposed |
+| MSG-RET-14 | When a backup is restored and a setting of the pruning schedule in it cannot be carried out, the system shall name that setting and the reason in its answer, leave it as it was, and restore the rest. | P1 | Test | Proposed |
 
 - MSG-RET-01: source: D-209 and the code (a delete also removes attachments and custom metadata, "which hold PHI"); issue #403 (content left behind by a delete).
 - MSG-RET-02: source: issue #403, which lists three ways (refuse, wait, or stop and clean up) and asks for a way to delete a message that will never finish. Refusing is this draft's choice. The issue also asks that rows already left behind are found and pruned, a one-time repair that is not a row.
@@ -114,4 +116,6 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 - MSG-RET-09: source: issue #202 (an open choice: mark them as deleted or hide them); docs/user/access-control.md `channels:delete` ("Deleting hides the channel; its messages are kept"). Conflict: D-052 drops a channel's messages when it is deleted; access-control.md and the code keep them, kept here. Pruning on, and removing them all, are this draft's: today nothing removes them.
 - MSG-RET-10: source: srs-debate 2026-11-24, finding C30 (Domain 11, moved here by Scope).
 - MSG-RET-11: source: #671, D-449. Pruning on demand is a person's own act and is not meant, nor are expired collection records, whose deletion SHR-COL-08 asks for also while pruning is off.
-- MSG-RET-12: source: #671, D-449.
+- MSG-RET-12: source: #671, D-449; for a time that the job queue cannot use, #676, D-457.
+- MSG-RET-13: source: #674, D-456.
+- MSG-RET-14: source: #674, #676, D-456, D-457.

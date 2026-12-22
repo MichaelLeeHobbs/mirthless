@@ -24,6 +24,7 @@ import { AlertService } from './alert.service.js';
 import { GlobalScriptService, withoutRevisions, type StoredGlobalScripts } from './global-script.service.js';
 import { UserService } from './user.service.js';
 import { SettingsService } from './settings.service.js';
+import { PRUNER_ENABLED, scheduleOf } from './pruner-schedule.js';
 import { REDACTED } from '../lib/secret-redaction.js';
 import { foundOrThrow, isServiceError, ServiceError } from '../lib/service-error.js';
 import { ResourceService } from './resource.service.js';
@@ -254,7 +255,7 @@ export class ServerBackupService {
       const sections: RestoreSectionResult[] = [];
 
       // Restore in dependency order
-      sections.push(await restoreSettings(backup.settings, collisionMode));
+      sections.push(await restoreSettings(backup.settings, collisionMode, context));
       sections.push(await restoreTags(backup.tags, collisionMode));
       sections.push(await restoreChannelGroups(backup.channelGroups, collisionMode));
       sections.push(await restoreResources(backup.resources, collisionMode));
@@ -314,16 +315,25 @@ export class ServerBackupService {
   }
 }
 
+/**
+ * The host before the password, which changing the host clears (D-332). The pruner is turned off before
+ * its time changes and on after it, so what is stored here stands in the way of neither (D-456).
+ */
+function restoreRank({ key, value }: ServerBackup['settings'][number]): number {
+  if (key === 'smtp.host') return 0;
+  if (key === PRUNER_ENABLED) return scheduleOf(value, null).enabled ? 2 : 0;
+  return 1;
+}
+
 async function restoreSettings(
   items: ServerBackup['settings'],
   mode: BackupCollisionMode,
+  context: AuditContext | undefined,
 ): Promise<RestoreSectionResult> {
   let created = 0; let updated = 0; let skipped = 0;
   const errors: string[] = [];
 
-  // The host first: changing it clears the stored password, so a password the backup holds goes in after it (D-332).
-  const hostFirst = [...items].sort((a, b) => Number(b.key === 'smtp.host') - Number(a.key === 'smtp.host'));
-  for (const item of hostFirst) {
+  for (const item of [...items].sort((a, b) => restoreRank(a) - restoreRank(b))) {
     try {
       const existing = foundOrThrow(await SettingsService.getByKey(item.key));
       // A backup masks secrets as REDACTED. Never write the marker back as a live
@@ -333,11 +343,11 @@ async function restoreSettings(
       if (existing) {
         if (mode === 'SKIP') { skipped++; continue; }
         if (isRedacted) { skipped++; continue; }
-        const res = await SettingsService.upsert({ key: item.key, value: item.value ?? '', type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' });
+        const res = await SettingsService.upsert({ key: item.key, value: item.value, type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' }, context);
         if (!res.ok) throw res.error;
         updated++;
       } else {
-        const res = await SettingsService.upsert({ key: item.key, value: isRedacted ? '' : (item.value ?? ''), type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' });
+        const res = await SettingsService.upsert({ key: item.key, value: isRedacted ? '' : item.value, type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' }, context);
         if (!res.ok) throw res.error;
         created++;
       }

@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import type { UpdatePrunerScheduleInput } from '../services/pruner-scheduler.service.js';
+import type { PrunerSchedule } from '../services/pruner-schedule.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import { PrunerSchedulerService } from '../services/pruner-scheduler.service.js';
 import logger from '../lib/logger.js';
@@ -19,12 +19,12 @@ export class PrunerSchedulerController {
   }
 
   static async updateSchedule(req: Request, res: Response): Promise<void> {
-    const input = req.body as UpdatePrunerScheduleInput;
-    const result = await PrunerSchedulerService.updateSchedule(input);
+    const input = req.body as PrunerSchedule;
+    const result = await PrunerSchedulerService.updateSchedule(input, { userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to update pruner schedule');
+      if (status === 500) logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to update pruner schedule');
       res.status(status).json({ success: false, error: errorResponse(result.error) });
       return;
     }
