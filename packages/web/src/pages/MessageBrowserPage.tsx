@@ -33,9 +33,13 @@ import { PERMISSION } from '../lib/permissions.js';
 import { DELETE_WARNING, deleteNotice } from '../lib/message-delete.js';
 
 export function MessageBrowserPage(): ReactNode {
+  const channelId = useAddressId() ?? '';
+  return <MessageBrowser key={channelId} channelId={channelId} />;
+}
+
+function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNode {
   const queryClient = useQueryClient();
   const [searchParamsUrl] = useSearchParams();
-  const channelId = useAddressId() ?? '';
 
   const { data: channel } = useChannel(channelId.length > 0 ? channelId : null);
 

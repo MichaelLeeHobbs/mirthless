@@ -56,6 +56,10 @@ const DEFAULT_TEMPLATES: TemplateFormValues = {
 
 export function AlertEditorPage(): ReactNode {
   const id = useAddressId();
+  return <AlertEditor key={id ?? 'new'} id={id} />;
+}
+
+function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const navigate = useNavigate();
   const isEditMode = id !== undefined;
 
@@ -87,10 +91,6 @@ export function AlertEditorPage(): ReactNode {
 
   const isDirty = formDirty || extraDirty;
   const nameValue = watch('name');
-
-  useEffect(() => {
-    formInitializedRef.current = false;
-  }, [id]);
 
   // Only on first load: a refetch must not overwrite unsaved edits.
   useEffect(() => {
@@ -207,6 +207,7 @@ export function AlertEditorPage(): ReactNode {
           },
         });
         setRevision(updated.revision);
+        reset(data);
         setExtraDirty(false);
         setSaveSuccess(true);
       } else {
@@ -281,7 +282,8 @@ export function AlertEditorPage(): ReactNode {
         </Alert>
       ) : null}
 
-      <Paper sx={{ p: 3 }}>
+      {/* What was typed during a save would be lost with it: the form then takes what was sent as its saved state. */}
+      <Paper sx={{ p: 3 }} inert={isSaving}>
         <Typography variant="h6" gutterBottom>General</Typography>
         <Controller
           name="name"
@@ -330,7 +332,7 @@ export function AlertEditorPage(): ReactNode {
         <TriggerSection values={trigger} onChange={handleTriggerChange} />
 
         <Divider sx={{ my: 3 }} />
-        <ChannelsSection key={id ?? 'new'} channelIds={channelIds} onChange={handleChannelIdsChange} />
+        <ChannelsSection channelIds={channelIds} onChange={handleChannelIdsChange} />
 
         <Divider sx={{ my: 3 }} />
         <ActionsSection actions={actions} onChange={handleActionsChange} />

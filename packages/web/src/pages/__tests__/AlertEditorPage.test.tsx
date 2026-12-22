@@ -12,6 +12,7 @@ const updateMutateAsync = vi.fn();
 let params: { id?: string } = {}; // no id -> create mode
 let stored: Record<string, unknown> | undefined;
 let channelsError: Error | null = null;
+let saving = false;
 
 vi.mock('react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router')>();
@@ -30,7 +31,7 @@ vi.mock('../../hooks/use-beforeunload.js', () => ({
 vi.mock('../../hooks/use-alerts.js', () => ({
   useAlert: () => ({ data: stored, isLoading: false, isError: false, error: null }),
   useCreateAlert: () => ({ mutateAsync: createMutateAsync, isPending: false }),
-  useUpdateAlert: () => ({ mutateAsync: updateMutateAsync, isPending: false }),
+  useUpdateAlert: () => ({ mutateAsync: updateMutateAsync, isPending: saving }),
 }));
 
 vi.mock('../../hooks/use-channels.js', () => ({
@@ -62,6 +63,7 @@ beforeEach(() => {
   params = {};
   stored = undefined;
   channelsError = null;
+  saving = false;
 });
 afterEach(() => { cleanup(); });
 
@@ -170,6 +172,34 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
     updateMutateAsync.mockClear();
     pick('Watched channels', 'Orders Out');
     expect(await saved()).toMatchObject({ channelIds: ['c1', 'c2'], revision: 5 });
+  });
+
+  it('has nothing unsaved after a save, and shows what was saved', async () => {
+    open(['c1']);
+    const save = (): HTMLButtonElement => screen.getByRole('button', { name: 'Save' });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed 2' } });
+    pick('Watched channels', 'Orders Out');
+    await saved();
+
+    await screen.findByText('Alert saved successfully.');
+    expect(save().disabled).toBe(true);
+    expect(screen.getByRole('heading', { name: 'Lab feed 2' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed' } });
+    expect(save().disabled).toBe(false);
+  });
+
+  it('takes no change while a save is running, which the save would then undo', () => {
+    const takesChanges = (): boolean => screen.getByLabelText(/^Name/).closest('[inert]') === null
+      && screen.getByRole('combobox', { name: 'Watched channels', hidden: true }).closest('[inert]') === null;
+    saving = true;
+    open(['c1']);
+    expect(takesChanges()).toBe(false);
+
+    cleanup();
+    saving = false;
+    open(['c1']);
+    expect(takesChanges()).toBe(true);
   });
 
   it('shows an alert that watches every channel as that', () => {
