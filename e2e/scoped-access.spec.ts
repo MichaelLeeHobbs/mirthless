@@ -8,6 +8,7 @@ import { toDateTimeLocal } from '../packages/web/src/lib/datetime-local.js';
 
 const RUN_ID = Date.now().toString(36);
 const USERNAME = `e2e-access-view-${RUN_ID}`;
+const PASSWORD = 'AccessView123!';
 const CHANNEL = `e2e-access-view-${RUN_ID}`;
 
 interface RoleRow { readonly id: string; readonly name: string }
@@ -28,7 +29,7 @@ test.describe.serial('Who can access a channel', () => {
       sourceConnectorType: 'CHANNEL', sourceConnectorProperties: {}, responseMode: 'NONE', groupId,
     })).id;
     userId = (await postData<{ id: string }>(api, '/users', {
-      username: USERNAME, email: `${USERNAME}@example.test`, password: 'AccessView123!', role: 'viewer',
+      username: USERNAME, email: `${USERNAME}@example.test`, password: PASSWORD, role: 'viewer',
     })).id;
     // The field takes whole seconds and the audit rows carry the database's clock,
     // so leave most of a second on each side for the two clocks to differ.
@@ -83,5 +84,39 @@ test.describe.serial('Who can access a channel', () => {
 
     await page.getByRole('button', { name: 'Now' }).click();
     await expect(row).toContainText('channel-viewer');
+  });
+
+  test('the dashboard offers what the person may do with a group (#605)', async ({ page }) => {
+    await login(page, { username: USERNAME, password: PASSWORD });
+    const openGrouped = async (): Promise<void> => {
+      await page.goto('/');
+      await page.getByRole('button', { name: 'grouped view' }).click();
+      await expect(page.getByRole('button', { name: new RegExp(`^(Collapse|Expand) e2e-access-view-${RUN_ID}$`) })).toBeVisible();
+    };
+    const menuButton = page.getByRole('button', { name: `Group actions for e2e-access-view-${RUN_ID}` });
+    const newGroup = page.getByRole('button', { name: 'New Group' });
+
+    await openGrouped();
+    await expect(newGroup).toHaveCount(0);
+    await expect(menuButton).toHaveCount(0);
+
+    const roles = await getData<RoleRow[]>(api, '/roles');
+    const becomes = async (name: string): Promise<void> => {
+      const roleId = roles.find((r) => r.name === name)!.id;
+      const set = await api.put(`${API_BASE}/users/${userId}/assignments`, { data: { assignments: [{ roleId, groupIds: [groupId], reason: 'e2e' }] } });
+      expect(set.ok()).toBeTruthy();
+      // The page keeps the grants it was given at sign-in.
+      await login(page, { username: USERNAME, password: PASSWORD });
+      await openGrouped();
+    };
+
+    await becomes('channel-developer');
+    await expect(newGroup).toHaveCount(0);
+    await expect(menuButton).toHaveCount(0);
+
+    await becomes('channel-deployer');
+    await menuButton.click();
+    await expect(page.getByRole('menuitem')).toHaveText([CHANNEL, 'Deploy all', 'Start all', 'Stop all', 'Undeploy all']);
+    await expect(newGroup).toHaveCount(0);
   });
 });

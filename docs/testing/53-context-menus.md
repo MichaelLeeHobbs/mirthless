@@ -20,8 +20,9 @@
 ## Dashboard Group Context Menu (grouped view)
 - [ ] Right-click a group header → **group** context menu appears (not the channel menu)
 - [ ] Menu shows the group name as a header
-- [ ] "Deploy all" / "Start all" / "Stop all" / "Undeploy all" act only on applicable channels; a toast summarizes the count
+- [ ] "Deploy all" / "Start all" / "Stop all" / "Undeploy all" act only on applicable channels that the person can deploy; a toast summarizes the count
 - [ ] "Edit" opens the group's name and description, for someone who can change channels on every channel
-- [ ] "Delete" opens the delete confirmation
+- [ ] "Delete" opens the delete confirmation, for the same people
+- [ ] A viewer has no group menu, by right-click or the kebab
 - [ ] Right-clicking the "Ungrouped" section header does NOT open a group menu
 - [ ] The hover kebab (⋮) on a group header opens the same group menu

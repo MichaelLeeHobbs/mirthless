@@ -55,6 +55,6 @@
 - [ ] Open the menu of the Default group: Delete is disabled and says "This group always stays"
 
 ### Permissions
-- [ ] Viewer role reads the descriptions, and the group menu does not offer Edit
+- [ ] Viewer role reads the descriptions, and has neither New Group nor a group menu
 - [ ] Viewer role cannot create or delete groups (403)
 - [ ] Developer role can view groups

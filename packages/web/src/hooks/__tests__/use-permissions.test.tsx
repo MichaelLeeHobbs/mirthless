@@ -64,6 +64,26 @@ describe('usePermissions', () => {
     expect(result.current.hasEverywhere(PERMISSION.CHANNELS_DELETE)).toBe(false);
   });
 
+  it('hasOnGroups is true when one of the groups is in the scope, or the scope is every channel', () => {
+    setPermissions([PERMISSION.CHANNELS_READ, PERMISSION.CHANNELS_DEPLOY], [
+      { permission: PERMISSION.CHANNELS_READ, scope: 'all' },
+      { permission: PERMISSION.CHANNELS_DEPLOY, scope: ['g1' as ChannelGroupId] },
+    ]);
+    const { hasOnGroups } = renderHook(() => usePermissions()).result.current;
+    expect(hasOnGroups(PERMISSION.CHANNELS_DEPLOY, ['g2', 'g1'])).toBe(true);
+    expect(hasOnGroups(PERMISSION.CHANNELS_DEPLOY, ['g2'])).toBe(false);
+    expect(hasOnGroups(PERMISSION.CHANNELS_DEPLOY, [])).toBe(false);
+    expect(hasOnGroups(PERMISSION.CHANNELS_READ, [])).toBe(true);
+    expect(hasOnGroups(PERMISSION.CHANNELS_WRITE, ['g1'])).toBe(false);
+  });
+
+  it('hasOnGroups follows the flat permissions when the server sends no grants', () => {
+    setPermissions([PERMISSION.CHANNELS_DEPLOY]);
+    const { hasOnGroups } = renderHook(() => usePermissions()).result.current;
+    expect(hasOnGroups(PERMISSION.CHANNELS_DEPLOY, ['g1'])).toBe(true);
+    expect(hasOnGroups(PERMISSION.CHANNELS_WRITE, ['g1'])).toBe(false);
+  });
+
   it('hasAny is true when at least one permission is present', () => {
     setPermissions([PERMISSION.USERS_READ]);
     const { result } = renderHook(() => usePermissions());
