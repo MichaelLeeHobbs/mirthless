@@ -581,6 +581,7 @@ export const messageStatistics = pgTable('message_statistics', {
 export const globalScripts = pgTable('global_scripts', {
   scriptType: varchar('script_type', { length: 30 }).primaryKey(), // 'DEPLOY' | 'UNDEPLOY' | 'PREPROCESSOR' | 'POSTPROCESSOR'
   script: text('script').notNull().default(''),
+  revision: integer('revision').notNull().default(1),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 ```

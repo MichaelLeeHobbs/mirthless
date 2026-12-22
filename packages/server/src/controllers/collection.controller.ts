@@ -6,7 +6,7 @@ import type {
   UpdateCollectionInput,
   ListRecordsQuery,
   StoreRecordInput,
-  UpdateRecordInput,
+  UpdateRecordRequest,
 } from '@galvanigraph/core-models';
 import { AUDIT_ACTION } from '@galvanigraph/core-models';
 import { CollectionService } from '../services/collection.service.js';
@@ -120,7 +120,7 @@ export class CollectionController {
     const id = req.params['id'] as string;
     const recordId = req.params['recordId'] as string;
     const context = { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
-    const result = await CollectionService.updateRecord(id, recordId, req.body as UpdateRecordInput, context);
+    const result = await CollectionService.updateRecord(id, recordId, req.body as UpdateRecordRequest, context);
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
       logger.warn({ errMsg: result.error.message, collectionId: id, recordId }, 'Failed to update collection record');
@@ -129,7 +129,7 @@ export class CollectionController {
     }
     logger.info({ collectionId: id, recordId }, 'Collection record updated');
     // Not the record: reading one takes `collections:read`, and is audited and counted (D-410).
-    res.json({ success: true, data: { id: result.value.id } });
+    res.json({ success: true, data: { id: result.value.id, revision: result.value.revision } });
   }
 
   static async deleteRecord(req: Request, res: Response): Promise<void> {

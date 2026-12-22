@@ -59,7 +59,7 @@ What every screen of the web console must do, whatever it shows. Area code `UI`.
 - UI-ACT-04: source: ROADMAP v1.0 "Editor controls for what the engine now supports"; docs/user/capabilities.md Limits of "Receive and send HL7 over TCP/MLLP", "Receive and send over HTTP" and "Custom metadata columns". That a save keeps settings the editor does not show is a Channels rule (#400).
 - UI-ACT-05: source: doc 15 "Layout and page anatomy" ("A failed request must never look like 'no data'"); D-312 (a refused read is explained to the user); AGENTS.md "Fail safe, not silent".
 - UI-ACT-06: source: srs-debate 2026-11-24, finding A10 (Customer 6 at P2; Scope moved it here and would make it P3).
-- UI-ACT-07: source: #619, #633, D-441. Global scripts, collections, roles, resources and settings have no version to compare, so there the last save wins (#632 for the first two, #655 for the others). The Data Pruner's schedule has none either, and follows the server for a field nobody changed (D-440).
+- UI-ACT-07: source: #619, #633, D-441, D-442. Roles, resources and settings have no version to compare, so there the last save wins (#655). The Data Pruner's schedule has none either, and follows the server for a field nobody changed (D-440).
 - UI-ACT-08: source: #650, D-439.
 
 ## Permissions on screen (PRM)

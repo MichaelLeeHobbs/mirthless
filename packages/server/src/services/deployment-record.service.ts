@@ -12,7 +12,7 @@ import { channelDeploymentAdoptions, channelDeployments, channels, type ChannelD
 import { ServiceError } from '../lib/service-error.js';
 import { ChannelService, type ChannelDetail } from './channel.service.js';
 import { CodeTemplateService, type TemplateDetail } from './code-template.service.js';
-import { GlobalScriptService, type GlobalScriptsData } from './global-script.service.js';
+import { GlobalScriptService, withoutRevisions, type GlobalScriptsData } from './global-script.service.js';
 
 // ----- Types -----
 
@@ -113,7 +113,7 @@ function unwrapOrThrow<T>(result: Result<T>): T {
 async function readSaved(channelId: string, reader: DbReader): Promise<DeploymentBundle> {
   const channel = unwrapOrThrow(await ChannelService.getById(channelId, reader));
   const templates = unwrapOrThrow(await CodeTemplateService.listTemplatesForChannel(channelId, reader));
-  const globalScripts = unwrapOrThrow(await GlobalScriptService.getAll(reader));
+  const globalScripts = withoutRevisions(unwrapOrThrow(await GlobalScriptService.getAll(reader)));
   return { channel, templates: templates.map(toDeployedTemplate), globalScripts };
 }
 

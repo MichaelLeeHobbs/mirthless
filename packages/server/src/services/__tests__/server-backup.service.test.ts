@@ -68,7 +68,8 @@ vi.mock('../code-template.service.js', () => ({
 vi.mock('../alert.service.js', () => ({
   AlertService: { list: mockAlertList, getById: mockAlertGetById, getByIds: mockAlertGetByIds, create: mockAlertCreate, update: mockAlertUpdate },
 }));
-vi.mock('../global-script.service.js', () => ({
+vi.mock('../global-script.service.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../global-script.service.js')>()),
   GlobalScriptService: { getAll: mockGlobalScriptGetAll, update: mockGlobalScriptUpdate },
 }));
 vi.mock('../user.service.js', () => ({
@@ -115,6 +116,8 @@ function errResult(message: string): { ok: false; value: null; error: Error } {
 function notFound(): { ok: false; value: null; error: Error } {
   return { ok: false, value: null, error: new ServiceError('NOT_FOUND', 'not found') };
 }
+
+const SCRIPT_REVISIONS = { deploy: 7, undeploy: 1, preprocessor: 0, postprocessor: 2 };
 
 /** As GlobalScriptService refuses a save. */
 function refused(code: 'INVALID_INPUT' | 'UNAVAILABLE', message: string): { ok: false; value: null; error: { name: string; code: string; message: string } } {
@@ -164,7 +167,7 @@ function setupExportMocks(): void {
   mockListTemplates.mockResolvedValue(okResult([]));
   mockAlertList.mockResolvedValue(okResult({ data: [], pagination: { page: 1, pageSize: 10000, total: 0, totalPages: 0 } }));
   mockAlertGetByIds.mockResolvedValue(okResult([]));
-  mockGlobalScriptGetAll.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
+  mockGlobalScriptGetAll.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '', revisions: SCRIPT_REVISIONS }));
   mockUserListUsers.mockResolvedValue(okResult([]));
   mockSettingsList.mockResolvedValue(okResult([]));
   mockResourceList.mockResolvedValue(okResult([]));
@@ -640,7 +643,7 @@ describe('ServerBackupService', () => {
       // A backup from before languages were stored holds JavaScript, so it restores
       // as JavaScript rather than keeping whatever language each script has now.
       const js = { deploy: 'JAVASCRIPT', undeploy: 'JAVASCRIPT', preprocessor: 'JAVASCRIPT', postprocessor: 'JAVASCRIPT' };
-      expect(mockGlobalScriptUpdate).toHaveBeenCalledWith({ ...backup.globalScripts, languages: js });
+      expect(mockGlobalScriptUpdate).toHaveBeenCalledWith({ ...backup.globalScripts, languages: js, revisions: SCRIPT_REVISIONS });
     });
 
     it('restores global scripts in the languages the backup recorded', async () => {
@@ -650,7 +653,7 @@ describe('ServerBackupService', () => {
       mockGlobalScriptUpdate.mockResolvedValue(okResult(backup.globalScripts));
 
       await ServerBackupService.restoreBackup(backup, 'SKIP');
-      expect(mockGlobalScriptUpdate).toHaveBeenCalledWith(backup.globalScripts);
+      expect(mockGlobalScriptUpdate).toHaveBeenCalledWith({ ...backup.globalScripts, revisions: SCRIPT_REVISIONS });
     });
 
     // #183: a backup can hold a TypeScript global script with type errors, saved
@@ -670,8 +673,8 @@ describe('ServerBackupService', () => {
       const section = result.value.sections.find((s) => s.section === 'globalScripts');
       expect(section?.updated).toBe(4);
       expect(section?.errors).toEqual([expect.stringMatching(/^The global deploy script was restored as JavaScript.*type errors/)]);
-      expect(mockGlobalScriptUpdate).toHaveBeenCalledWith({ deploy: 'const n: number = "x";', languages: { deploy: 'JAVASCRIPT' } });
-      expect(mockGlobalScriptUpdate).toHaveBeenCalledWith({ undeploy: 'logger.info(1);', languages: { undeploy: 'JAVASCRIPT' } });
+      expect(mockGlobalScriptUpdate).toHaveBeenCalledWith({ deploy: 'const n: number = "x";', languages: { deploy: 'JAVASCRIPT' }, revisions: SCRIPT_REVISIONS });
+      expect(mockGlobalScriptUpdate).toHaveBeenCalledWith({ undeploy: 'logger.info(1);', languages: { undeploy: 'JAVASCRIPT' }, revisions: SCRIPT_REVISIONS });
     });
 
     // #228: falling back to JavaScript when the checker itself failed would

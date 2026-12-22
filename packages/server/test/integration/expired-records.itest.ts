@@ -51,7 +51,7 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
     const { id, name } = await collection();
     await records(id, 3, `CASE n WHEN 1 THEN NULL WHEN 2 THEN now() + interval '1 hour' ELSE now() - interval '1 second' END`);
     // A default set later is for new records.
-    unwrap(await mods.CollectionService.update(id, { defaultTtlSeconds: 1 }));
+    unwrap(await mods.CollectionService.update(id, { defaultTtlSeconds: 1, revision: 1 }));
 
     const run = await pruneExpiredRecords(LONG);
 
@@ -64,7 +64,7 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
   it('deletes a record that expired under a default the collection no longer has', async () => {
     const { id } = await collection(60);
     await records(id, 1, `now() - interval '1 second'`);
-    unwrap(await mods.CollectionService.update(id, { defaultTtlSeconds: null }));
+    unwrap(await mods.CollectionService.update(id, { defaultTtlSeconds: null, revision: 1 }));
 
     await pruneExpiredRecords(LONG);
 

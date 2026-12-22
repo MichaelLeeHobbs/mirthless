@@ -10,6 +10,7 @@ export const collections = pgTable('collections', {
   indexedFields: jsonb('indexed_fields').notNull().$type<readonly string[]>(),
   /** Null: never expire. */
   defaultTtlSeconds: integer('default_ttl_seconds'),
+  revision: integer('revision').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -28,6 +29,8 @@ export const collectionRecords = pgTable('collection_records', {
   payload: text('payload'),
   /** From then on scripts do not find the record, and the pruner may remove it; null = never. */
   expireAt: timestamp('expire_at', { withTimezone: true }),
+  /** A script's write raises it too, so that no person saves over that unseen (D-442). */
+  revision: integer('revision').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   // GIN over fields for @> containment (equality match on any subset).
