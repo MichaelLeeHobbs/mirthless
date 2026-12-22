@@ -1,11 +1,11 @@
 // The search spans every channel and other specs send messages in parallel, so
 // assertions look only at this spec's own message row.
 
-import { test, expect, type APIRequestContext, type Locator, type Page, type Response } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { login } from './fixtures/auth.js';
 import { adminApi, createMllpChannel, deployAndStart, getData, removeChannel, removeChannelsNamed } from './fixtures/api.js';
 import { sendMllpMessage } from './fixtures/mllp.js';
-import { searchTrafficUpTo } from './fixtures/traffic.js';
+import { searchResponse, searchTrafficUpTo } from './fixtures/traffic.js';
 import { toDateTimeLocal } from '../packages/web/src/lib/datetime-local.js';
 
 const CHANNEL_NAME = 'E2E Traffic Search Channel';
@@ -22,13 +22,6 @@ interface SearchItem { readonly messageId: number; readonly receivedAt: string; 
 let api: APIRequestContext;
 let channelId = '';
 let message: SearchItem;
-
-function searchResponse(page: Page, param: string, value: string): Promise<Response> {
-  return page.waitForResponse((res) => {
-    const url = new URL(res.url());
-    return url.pathname === '/api/v1/messages' && url.searchParams.get(param) === value;
-  });
-}
 
 // Matched by ID too: Traffic still lists a deleted channel's messages, so earlier runs' rows share the channel name.
 function messageRow(page: Page): Locator {

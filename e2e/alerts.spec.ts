@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { login } from './fixtures/auth.js';
-import { adminApi, deleteOk, getData } from './fixtures/api.js';
+import { adminApi, deleteOk, getAllPages } from './fixtures/api.js';
 import { TEST_ALERT } from './fixtures/test-data.js';
 
 const UPDATED_NAME = `${TEST_ALERT.name} Updated`;
@@ -9,16 +9,7 @@ interface AlertRow { readonly id: string; readonly name: string; readonly descri
 
 let api: APIRequestContext;
 
-async function allAlerts(): Promise<readonly AlertRow[]> {
-  const all: AlertRow[] = [];
-  let pages = 1;
-  for (let page = 1; page <= pages; page++) {
-    const list = await getData<{ data: AlertRow[]; pagination: { totalPages: number } }>(api, `/alerts?page=${String(page)}&pageSize=100`);
-    all.push(...list.data);
-    pages = list.pagination.totalPages;
-  }
-  return all;
-}
+const allAlerts = (): Promise<readonly AlertRow[]> => getAllPages<AlertRow>(api, '/alerts');
 
 async function ownAlerts(): Promise<readonly AlertRow[]> {
   return (await allAlerts()).filter((a) => a.name.startsWith(TEST_ALERT.name));

@@ -34,6 +34,18 @@ export async function getData<T>(api: APIRequestContext, path: string): Promise<
   return (await res.json() as Envelope<T>).data;
 }
 
+/** Not one moment's list: a row deleted between two pages moves the next one past the reader. */
+export async function getAllPages<T>(api: APIRequestContext, path: string): Promise<readonly T[]> {
+  const rows: T[] = [];
+  let pages = 1;
+  for (let page = 1; page <= pages; page++) {
+    const list = await getData<{ data: T[]; pagination: { totalPages: number } }>(api, `${path}?page=${String(page)}&pageSize=100`);
+    rows.push(...list.data);
+    pages = list.pagination.totalPages;
+  }
+  return rows;
+}
+
 export async function postData<T>(api: APIRequestContext, path: string, data?: unknown): Promise<T> {
   const res = await api.post(`${API_BASE}${path}`, { data: data ?? {} });
   expect(res.ok(), `POST ${path} returned ${String(res.status())}: ${await res.text()}`).toBeTruthy();
@@ -84,9 +96,8 @@ export async function deployAndStart(api: APIRequestContext, id: string): Promis
 }
 
 export async function removeChannelsNamed(api: APIRequestContext, name: string): Promise<void> {
-  // Every channel in one answer: `/channels` has pages, and another spec's delete moves a row between them (#581).
-  const all = await getData<Array<{ channelId: string; channelName: string }>>(api, '/channels/statistics');
-  for (const ch of all) {
-    if (ch.channelName === name) await removeChannel(api, ch.channelId);
+  // Not `/channels/statistics`, which has every channel at once: it can deadlock with another spec's new channel (#602).
+  for (const ch of await getAllPages<{ id: string; name: string }>(api, '/channels')) {
+    if (ch.name === name) await removeChannel(api, ch.id);
   }
 }
