@@ -1,6 +1,6 @@
 // Every command is permission-gated the same way as the sidebar.
 
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import Box from '@mui/material/Box';
 import Dialog from '@mui/material/Dialog';
@@ -13,6 +13,8 @@ import { useCollections } from '../../hooks/use-collections.js';
 import { useUiStore } from '../../stores/ui.store.js';
 import { PERMISSION } from '../../lib/permissions.js';
 import { rankCommands, type Command } from '../../lib/command-search.js';
+import { ErrorState } from '../common/states/ErrorState.js';
+import { LoadingBlock } from '../common/states/LoadingState.js';
 import { NAV_SECTIONS } from './nav-items.js';
 
 export interface PaletteCommand extends Command {
@@ -28,15 +30,32 @@ interface CommandPaletteProps {
   readonly onShowShortcuts: () => void;
 }
 
-function usePaletteCommands(onShowShortcuts: () => void): readonly PaletteCommand[] {
+interface PaletteSource {
+  readonly commands: readonly PaletteCommand[];
+  /** Reads that failed, of what the person may read. */
+  readonly failed: ReadonlyArray<{ readonly what: string; readonly error: Error; readonly retry: () => void }>;
+  /** Of what the person may read, something has not answered yet. */
+  readonly loading: boolean;
+}
+
+function usePaletteCommands(onShowShortcuts: () => void): PaletteSource {
   const navigate = useNavigate();
   const { has, hasAny } = usePermissions();
-  const { data: channels } = useChannels();
-  const { data: collections } = useCollections(has(PERMISSION.COLLECTIONS_READ));
+  const channelsRead = useChannels();
+  const collectionsRead = useCollections(has(PERMISSION.COLLECTIONS_READ));
+  const channels = channelsRead.data;
+  const collections = collectionsRead.data;
   const themeMode = useUiStore((state) => state.themeMode);
   const toggleThemeMode = useUiStore((state) => state.toggleThemeMode);
 
-  return useMemo(() => {
+  const reads = [
+    { what: 'channels', read: channelsRead, may: has(PERMISSION.CHANNELS_READ) },
+    { what: 'collections', read: collectionsRead, may: has(PERMISSION.COLLECTIONS_READ) },
+  ].filter(({ may }) => may);
+  const failed = reads.flatMap(({ what, read }) => (read.error ? [{ what, error: read.error, retry: (): void => { void read.refetch(); } }] : []));
+  const loading = reads.some(({ read }) => read.isLoading);
+
+  const commands = useMemo(() => {
     const go = (path: string) => (): void => { navigate(path); };
     const pages: PaletteCommand[] = NAV_SECTIONS.flatMap((section) => section.items
       .filter((item) => (item.anyOf ? hasAny(item.anyOf) : true))
@@ -61,12 +80,14 @@ function usePaletteCommands(onShowShortcuts: () => void): readonly PaletteComman
     ];
     return [...pages, ...systemTabs, ...channelCommands, ...collectionCommands, ...actions];
   }, [navigate, has, hasAny, channels, collections, themeMode, toggleThemeMode, onShowShortcuts]);
+  return { commands, failed, loading };
 }
 
 export function CommandPalette({ open, onClose, onShowShortcuts }: CommandPaletteProps): ReactNode {
-  const commands = usePaletteCommands(onShowShortcuts);
+  const { commands, failed, loading } = usePaletteCommands(onShowShortcuts);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
   const results = rankCommands(commands, query).slice(0, MAX_RESULTS);
 
   const close = (): void => { setQuery(''); setActive(0); onClose(); };
@@ -93,6 +114,7 @@ export function CommandPalette({ open, onClose, onShowShortcuts }: CommandPalett
         <SearchIcon sx={{ color: 'text.secondary' }} />
         <InputBase
           autoFocus
+          inputRef={input}
           fullWidth
           placeholder="Jump to a page, channel or action"
           value={query}
@@ -107,7 +129,11 @@ export function CommandPalette({ open, onClose, onShowShortcuts }: CommandPalett
           }}
         />
       </Box>
-      <PaletteResults results={results} active={active} onHover={setActive} onChoose={choose} />
+      {failed.map(({ what, error, retry }) => (
+        <ErrorState key={what} title={`Couldn't load the ${what}`} error={error} onRetry={() => { input.current?.focus(); retry(); }} sx={{ borderRadius: 0 }} />
+      ))}
+      {results.length > 0 || (failed.length === 0 && !loading) ? <PaletteResults results={results} active={active} onHover={setActive} onChoose={choose} /> : null}
+      {results.length === 0 && loading ? <LoadingBlock label="Loading…" py={3} /> : null}
     </Dialog>
   );
 }
