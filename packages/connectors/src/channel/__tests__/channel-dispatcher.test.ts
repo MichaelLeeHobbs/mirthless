@@ -242,14 +242,12 @@ describe('ChannelDispatcher.send', () => {
     }
   });
 
-  it('returns ERROR when target dispatch fails', async () => {
-    registerChannel('target-ch-001', async () => ({
-      ok: false as const,
-      value: null,
-      error: stderr({ name: 'Error', message: 'pipeline error', code: 'PIPELINE_ERROR' }),
-    }));
+  it('returns ERROR when target dispatch fails, and logs the error with the statement that its text leaves out (#688)', async () => {
+    const error = Object.assign(new Error('pipeline error', { cause: Object.assign(new Error('Failed query'), { statement: 'insert into "messages"' }) }), { code: 'PIPELINE_ERROR' });
+    registerChannel('target-ch-001', async () => ({ ok: false as const, value: null, error }));
 
-    const dispatcher = new ChannelDispatcher(makeConfig());
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    const dispatcher = new ChannelDispatcher(makeConfig(), logger);
     await dispatcher.onStart();
 
     const result = await dispatcher.send(makeMessage(), makeSignal());
@@ -258,6 +256,9 @@ describe('ChannelDispatcher.send', () => {
       expect(result.value.status).toBe('ERROR');
       expect(result.value.errorMessage).toBe('pipeline error');
     }
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      errMsg: 'pipeline error', statement: 'insert into "messages"', channelId: 'source-ch-001', messageId: 42, metaDataId: 1, targetChannelId: 'target-ch-001',
+    }), 'The target channel did not take the message');
   });
 
   it('returns ERROR when the target channel recorded the message with an ERROR status', async () => {

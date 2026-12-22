@@ -364,8 +364,8 @@ function batchOutcome(recorded: readonly SourceDispatchOutcome[]): SourceDispatc
   };
 }
 
-function batchNotTaken(message: string): Result<SourceDispatchOutcome> {
-  return { ok: false, value: null, error: new Error(message) } as Result<SourceDispatchOutcome>;
+function batchNotTaken(message: string, cause?: unknown): Result<SourceDispatchOutcome> {
+  return { ok: false, value: null, error: new Error(message, { cause }) } as Result<SourceDispatchOutcome>;
 }
 
 const BATCH_HALTED ='The channel was halted';
@@ -399,18 +399,18 @@ export async function processBatch(content: string, run: BatchRun): Promise<Resu
   if (!parts.ok) return { ok: false, value: null, error: parts.error } as Result<SourceDispatchOutcome>;
   const total = parts.value.length;
   const recorded: SourceDispatchOutcome[] = [];
-  const unrecorded: { readonly number: number; readonly reason: string }[] = [];
+  const unrecorded: { readonly number: number; readonly error: Error }[] = [];
   for (const [index, part] of parts.value.entries()) {
     if (unrecorded.length > 0 && !run.offeredOnce) break;
     if (run.haltSignal.aborted && !run.offeredOnce) return batchNotTaken(haltedText(index, total));
     const outcome = await run.processOne(part);
     if (outcome.ok) recorded.push(outcome.value);
-    else unrecorded.push({ number: index + 1, reason: outcome.error.message });
+    else unrecorded.push({ number: index + 1, error: outcome.error });
   }
   const [first] = unrecorded;
   if (first !== undefined) {
     const numbers = unrecorded.map((message) => String(message.number)).join(', ');
-    return batchNotTaken(`Not recorded of the ${String(total)} messages in the batch: ${numbers}. ${first.reason}`);
+    return batchNotTaken(`Not recorded of the ${String(total)} messages in the batch: ${numbers}. ${first.error.message}`, first.error);
   }
   if (run.haltSignal.aborted && !run.offeredOnce) return batchNotTaken(haltedText(total, total));
   return { ok: true, value: batchOutcome(recorded), error: null };
@@ -623,6 +623,17 @@ function toBridgeRecord(v: CollectionRecordResult): {
   };
 }
 
+/**
+ * What a script's call of the server gives back. A failure is thrown into the script as its text alone, so a
+ * statement of the server's own that failed is logged here (D-462). Any other failure is the script's to handle.
+ */
+function forScript<T>(call: string, result: Result<T>): T {
+  if (result.ok) return result.value;
+  const record = errorInfo(result.error);
+  if (record['statement'] !== undefined) logger.error({ ...record, call }, 'A call that a script made failed in the database');
+  throw new Error(result.error.message);
+}
+
 /** Validates script input with Zod; service errors are thrown into the script. */
 export function createCollectionBridge(): NonNullable<BridgeDependencies['collections']> {
   return {
@@ -630,47 +641,30 @@ export function createCollectionBridge(): NonNullable<BridgeDependencies['collec
       const input = storeRecordSchema.parse({
         fields, payload, expireAt: options.expireAt, ttlSeconds: options.ttlSeconds,
       });
-      const result = await CollectionService.store(name, input);
-      if (!result.ok) throw new Error(result.error.message);
-      return toBridgeRecord(result.value);
+      return toBridgeRecord(forScript('getCollection', await CollectionService.store(name, input)));
     },
     find: async (name, match, options) => {
       const query = findRecordsSchema.parse({
         match, filter: options.filter, latest: options.latest, limit: options.limit, order: options.order,
       });
-      const result = await CollectionService.find(name, query);
-      if (!result.ok) throw new Error(result.error.message);
-      return result.value.map(toBridgeRecord);
+      return forScript('getCollection', await CollectionService.find(name, query)).map(toBridgeRecord);
     },
     update: async (name, id, changes) => {
       const recordId = collectionRecordIdSchema.parse(id);
       const input = updateRecordSchema.parse(changes);
-      const result = await CollectionService.updateByName(name, recordId, input);
-      if (!result.ok) throw new Error(result.error.message);
-      return result.value ? toBridgeRecord(result.value) : null;
+      const updated = forScript('getCollection', await CollectionService.updateByName(name, recordId, input));
+      return updated ? toBridgeRecord(updated) : null;
     },
-    delete: async (name, id) => {
-      const result = await CollectionService.removeByName(name, collectionRecordIdSchema.parse(id));
-      if (!result.ok) throw new Error(result.error.message);
-      return result.value;
-    },
+    delete: async (name, id) => forScript('getCollection', await CollectionService.removeByName(name, collectionRecordIdSchema.parse(id))),
   };
 }
 
 export function createResourceBridge(): NonNullable<BridgeDependencies['getResource']> {
-  return async (name) => {
-    const result = await ResourceService.getByName(name);
-    if (!result.ok) throw new Error(result.error.message);
-    return result.value;
-  };
+  return async (name) => forScript('getResource', await ResourceService.getByName(name));
 }
 
 function createDbQueryBridge(): NonNullable<BridgeDependencies['dbQuery']> {
-  return async (dataSourceName, sql, params) => {
-    const result = await DataSourceService.runQuery(dataSourceName, sql, params);
-    if (!result.ok) throw new Error(result.error.message);
-    return result.value;
-  };
+  return async (dataSourceName, sql, params) => forScript('dbQuery', await DataSourceService.runQuery(dataSourceName, sql, params));
 }
 
 /**
@@ -787,7 +781,7 @@ export class EngineManager {
         throw new Error(`routeMessage: no deployed channel named "${channelName}"`);
       }
       const result = await routeDepthStore.run(depth + 1, () => this.sendMessage(targetId, rawData));
-      if (!result.ok) throw new Error(result.error.message);
+      if (!result.ok) throw new Error(result.error.message, { cause: result.error });
       // The target took the message but could not process it. That is a failed
       // route, not a success: the calling script must be able to see it.
       if (result.value.status === DISPATCH_STATUS.ERROR) {
@@ -802,9 +796,7 @@ export class EngineManager {
 
   private createRouteMessageBridge(): NonNullable<BridgeDependencies['routeMessage']> {
     return async (channelName, rawData) => {
-      const result = await this.routeMessage(channelName, rawData);
-      if (!result.ok) throw new Error(result.error.message);
-      const { messageId, status, response } = result.value;
+      const { messageId, status, response } = forScript('routeMessage', await this.routeMessage(channelName, rawData));
       const filtered = status === DISPATCH_STATUS.FILTERED;
       return response === undefined ? { success: true, messageId, filtered } : { success: true, messageId, filtered, response };
     };

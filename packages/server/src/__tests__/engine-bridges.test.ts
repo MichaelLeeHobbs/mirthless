@@ -1,7 +1,13 @@
 // The sandbox side is tested in packages/engine/src/sandbox/__tests__/bridge-io-functions.test.ts.
 
-import { describe, it, expect, vi } from 'vitest';
-import { EngineManager, type DeployedChannel } from '../engine.js';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { errorInfo } from '@galvanigraph/core-util';
+import { createCollectionBridge, createResourceBridge, EngineManager, type DeployedChannel } from '../engine.js';
+import logger from '../lib/logger.js';
+import { QueryError } from '../lib/query-error.js';
+import { ServiceError } from '../lib/service-error.js';
+import { CollectionService } from '../services/collection.service.js';
+import { ResourceService } from '../services/resource.service.js';
 
 function fakeDeployed(name: string, state = 'STARTED'): { deployed: DeployedChannel; processMessage: ReturnType<typeof vi.fn> } {
   const processMessage = vi.fn().mockResolvedValue({ ok: true, value: { messageId: 42 } });
@@ -70,6 +76,17 @@ describe('EngineManager.routeMessage', () => {
     expect(result.ok && result.value.status).toBe('FILTERED');
   });
 
+  it('keeps the statement that failed with the error, for the log, when the message could not be stored (#688)', async () => {
+    const engine = new EngineManager();
+    const { deployed, processMessage } = fakeDeployed('Target');
+    processMessage.mockResolvedValue({ ok: false, value: null, error: new QueryError('insert into "messages"', new Error('timeout')) });
+    internals(engine).runtimes.set('id-Target', deployed);
+
+    const result = await engine.routeMessage('Target', 'MSH|raw');
+
+    expect(errorInfo(result.error)).toMatchObject({ errMsg: 'Failed query (timeout)', statement: 'insert into "messages"' });
+  });
+
   it('fails when no deployed channel has that name', async () => {
     const engine = new EngineManager();
     const result = await engine.routeMessage('Missing', 'x');
@@ -116,5 +133,33 @@ describe('EngineManager.routeMessage', () => {
     const results = await Promise.all(calls);
 
     expect(results.every((r) => r.ok)).toBe(true);
+  });
+});
+
+describe('a call that a script makes (#688)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  const failed = <T>(error: Error): T => ({ ok: false, value: null, error }) as T;
+
+  it('throws the reason alone into the script when the database failed, and logs the statement', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    vi.spyOn(ResourceService, 'getByName').mockResolvedValue(failed(new QueryError('select from "resources"', new Error('timeout'))));
+    vi.spyOn(CollectionService, 'removeByName').mockResolvedValue(failed(new QueryError('delete from "collection_records"', new Error('timeout'))));
+
+    await expect(createResourceBridge()('codes')).rejects.toThrow(/^Failed query \(timeout\)$/);
+    await expect(createCollectionBridge().delete('orders', '00000000-0000-4000-8000-000000000001')).rejects.toThrow(/^Failed query \(timeout\)$/);
+
+    expect(error.mock.calls.map(([record]) => record)).toEqual([
+      expect.objectContaining({ call: 'getResource', errMsg: 'Failed query (timeout)', statement: 'select from "resources"' }),
+      expect.objectContaining({ call: 'getCollection', errMsg: 'Failed query (timeout)', statement: 'delete from "collection_records"' }),
+    ]);
+  });
+
+  it('logs nothing for a failure that is the script\'s to handle', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    vi.spyOn(ResourceService, 'getByName').mockResolvedValue(failed(new ServiceError('NOT_FOUND', 'Resource "codes" not found')));
+
+    await expect(createResourceBridge()('codes')).rejects.toThrow('Resource "codes" not found');
+
+    expect(error).not.toHaveBeenCalled();
   });
 });
