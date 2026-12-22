@@ -224,6 +224,16 @@ describe('VmSandboxExecutor', () => {
       expect(seen).toEqual([...Array.from({ length: MAX_SCRIPT_LOG_LINES }, (_, i) => String(i + 1)), 2]);
     });
 
+    it('passes a line on before the script goes on, so a script that hangs next has not lost it', async () => {
+      const seen: string[] = [];
+      const log = new ScriptRunLog('Source filter', { line: (l) => { seen.push(l.text); }, leftOut: () => undefined });
+      const context = makeContext({ extras: { destinationSet: { removeAll: () => { seen.push('removeAll'); } } } });
+
+      await executor.execute(makeScript('logger.info("before"); destinationSet.removeAll();'), context, { ...makeOptions(), log });
+
+      expect(seen).toEqual(['before', 'removeAll']);
+    });
+
     it('enforces timeout on long-running script', async () => {
       const script = makeScript('while(true) {}');
       const options = makeOptions({ timeout: 50 });
