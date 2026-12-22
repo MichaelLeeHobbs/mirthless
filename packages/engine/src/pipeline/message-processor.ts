@@ -3,6 +3,7 @@ import { CONTENT_TYPE, type ScriptLogRun } from '@galvanigraph/core-models';
 import type { SandboxExecutor, CompiledScript, ExecutionOptions, ExecutionResult } from '../sandbox/sandbox-executor.js';
 import type { SandboxContext } from '../sandbox/sandbox-context.js';
 import { createSandboxContext } from '../sandbox/sandbox-context.js';
+import { scriptReturnText } from '../sandbox/sandbox-value.js';
 import { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from '../sandbox/script-run-log.js';
 import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
@@ -296,13 +297,6 @@ function scriptReplacement(returnValue: unknown, msg: unknown): unknown {
   return msg;
 }
 
-function responseText(returnValue: unknown): string | undefined {
-  if (returnValue === undefined || returnValue === null) return undefined;
-  if (typeof returnValue === 'string') return returnValue;
-  if (typeof returnValue === 'object') return JSON.stringify(returnValue);
-  return String(returnValue);
-}
-
 /** A column with no value, or a NUMBER that is not a number, is left out. */
 export function metadataValues(
   columns: readonly MetadataColumnConfig[],
@@ -505,7 +499,7 @@ export class MessageProcessor {
         if (!postResult.ok) {
           postErrors.push(`Script error in postprocessor: ${postResult.error.message}`);
         } else {
-          postprocessorResponse = responseText(postResult.value.returnValue);
+          postprocessorResponse = scriptReturnText(postResult.value.returnValue);
         }
         mark('postprocessor');
       }
