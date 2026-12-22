@@ -58,7 +58,7 @@ What people can write inside a channel and what the system promises about it: la
 - SCR-API-01: source: docs/user/scripting-api.md "HL7 helpers"; docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes), "X12 messages read and edited by path" (Partial); D-218, D-224, D-244, D-258. Exact parsing rules are in Data types.
 - SCR-API-02: source: docs/user/capabilities.md "Channel, connector, response, global and configuration maps" (Yes); docs/user/scripting-api.md "Maps"; D-191. How long shared maps keep values is in Shared data.
 - SCR-API-03: source: docs/user/capabilities.md "Call HTTP, databases, collections and other channels from scripts" (Yes); D-178, D-177; docs/user/scripting-api.md "Data Sources", "Collections". Which databases, limits and read-only defaults are in Shared data.
-- SCR-API-04: source: the same capability row; D-231; docs/user/scripting-api.md "Optional IO bridges".
+- SCR-API-04: source: the same capability row; D-231; D-432 (an error that the other channel's response mode hides counts); docs/user/scripting-api.md "Optional IO bridges".
 - SCR-API-05: source: docs/user/capabilities.md "Helper functions for dates, attachments and other common jobs" (Partial), "Standard helper library and a page on maps and the message model" (Partial); #343; ROADMAP N9, V8.
 - SCR-API-06: source: #343; ROADMAP V8.
 - SCR-API-07: source: #343; ROADMAP V8; docs/design/18 theme SCR5.

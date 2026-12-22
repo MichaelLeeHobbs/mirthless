@@ -933,7 +933,14 @@ An HTTP or FHIR destination made a message an ERROR ("terminated") when the part
 
 ## `routeMessage` throws for an error that the target's response mode hides (D-432, #512)
 
-A script's `routeMessage` returned `success` when the target channel answers before its destinations ("On receipt" or "After source transformer") and something failed there after that. It now throws, as it does for a target that reports the error and as a Channel Writer does (D-393). A script that does not catch it ends its own message in ERROR, and under the response mode "After destinations" that channel's sender gets an error, for example an MLLP NAK, and may send the message again, which routes it again. Look at scripts that route to a channel that answers before its destinations: catch the error where the calling channel should go on, and reprocess the failed message in the target channel.
+A script's `routeMessage` returned `success` when the target channel answers before its destinations ("On receipt" or "After source transformer") and something failed there after that. It now throws, as it does for a target that reports the error and as a Channel Writer does (D-393). What an error that the script does not catch does depends on where it runs, and is what it already does for a target that reports its error:
+
+- in a filter, a transformer or a JavaScript destination without a queue, the calling channel's message ends in ERROR. Under the response mode "After destinations" its sender gets an error, for example an MLLP NAK, and may send the message again, which routes it again;
+- in a JavaScript destination that queues, the script runs again at every retry, and each run makes another message in the target, which delivers it again to those of its destinations that work. With `retryCount` 0 that goes on for as long as the target fails;
+- in a JavaScript source, the poll fails and the script runs again at the next one;
+- in a deploy script, the deploy fails.
+
+Look at scripts that route to a channel that answers before its destinations, those of JavaScript destinations that queue first. Catch the error where the script should not run again, and reprocess the failed message in the target channel.
 
 ## Standard upgrade (Docker)
 
