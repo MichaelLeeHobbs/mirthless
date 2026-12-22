@@ -490,7 +490,7 @@ describe('EmailReceiver', () => {
         expect(dispatched).toHaveLength(1);
         expect(client.moveMessage).toHaveBeenCalledOnce();
         expect(vi.mocked(client.deleteMessage).mock.calls).toEqual([[15], [15]]);
-        expect(errors.filter((e) => e.msg.includes('post-action failed')).map((e) => e.obj)).toEqual([
+        expect(errors.filter((e) => e.msg.includes('copied and not removed')).map((e) => e.obj)).toEqual([
           expect.objectContaining({ uid: 15, copiedTo: 'Processed' }),
           expect.objectContaining({ uid: 15, copiedTo: 'Processed' }),
         ]);
@@ -505,7 +505,18 @@ describe('EmailReceiver', () => {
 
         expect(client.moveMessage).toHaveBeenCalledTimes(2);
         expect(client.deleteMessage).not.toHaveBeenCalled();
-        expect(errors[0]?.obj).not.toHaveProperty('copiedTo');
+        expect(errors.map((e) => e.msg)).toEqual(Array(2).fill('Email post-action failed after dispatch; will retry the post-action only'));
+      });
+
+      it('does not copy an email again that the server says it removed and goes on listing', async () => {
+        const client = makeMockClient([makeMessage({ uid: 15 })]);
+        vi.mocked(client.moveMessage).mockImplementation(async (_uid, _folder, onCopied) => { onCopied(); });
+        await startMoving(client);
+
+        await vi.advanceTimersByTimeAsync(15_000);
+
+        expect(client.moveMessage).toHaveBeenCalledOnce();
+        expect(client.deleteMessage).toHaveBeenCalledTimes(2);
       });
 
       it('copies an email that only its keyword says was dispatched once too, as after a restart', async () => {

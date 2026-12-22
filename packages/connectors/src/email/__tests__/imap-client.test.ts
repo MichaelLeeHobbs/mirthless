@@ -84,11 +84,14 @@ describe('the IMAP client\'s deletion', () => {
     expect(failure).not.toBeInstanceOf(ImapRefusal);
   });
 
-  it.each(['deleteMessage', 'moveMessage'] as const)('%s is refused when the server does not say that UIDs last', async (action) => {
-    const { flow, messageDelete, messageMove } = fakeFlow();
+  it.each([
+    ['deleteMessage', ['UIDPLUS']], ['moveMessage', ['MOVE']], ['moveMessage', ['UIDPLUS']],
+  ] as const)('%s is refused when the server does not say that UIDs last (%s)', async (action, capabilities) => {
+    const { flow, messageDelete, messageMove, messageCopy } = fakeFlow(capabilities);
     await expect(wrapImapFlow({ ...flow, mailbox: {} })[action](4, 'Done', () => undefined)).rejects.toThrow(ImapRefusal);
     expect(messageDelete).not.toHaveBeenCalled();
     expect(messageMove).not.toHaveBeenCalled();
+    expect(messageCopy).not.toHaveBeenCalled();
   });
 });
 
