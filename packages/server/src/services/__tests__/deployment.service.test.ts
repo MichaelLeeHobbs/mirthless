@@ -924,7 +924,7 @@ describe('DeploymentService', () => {
     it.each([
       ['NOT_FOUND', `Channel ${CHANNEL_ID} is not deployed`],
       ['CONFLICT', 'Channel is STOPPED, must be STARTED to receive messages'],
-      ['CONFLICT', 'Processing failed'],
+      ['INTERNAL', 'Processing failed'],
     ] as const)('passes the engine %s error "%s" to the caller unchanged', async (code, message) => {
       const error = new ServiceError(code, message);
       mockEngine.sendMessage.mockResolvedValue({ ok: false, value: null, error });

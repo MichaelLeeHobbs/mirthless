@@ -42,22 +42,7 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
 
   const handleReprocess = (): void => {
     setConfirmReprocess(false);
-    reprocess.mutate(
-      { channelId, messageIds: ids },
-      {
-        onSuccess: (data) => {
-          const failed = data.requested - data.reprocessed;
-          notify(
-            failed > 0
-              ? `Reprocessed ${String(data.reprocessed)}/${String(data.requested)}; ${String(failed)} failed`
-              : `Reprocessed ${String(data.reprocessed)}/${String(data.requested)}`,
-            failed > 0 ? 'warning' : 'success',
-          );
-          onClear();
-        },
-        onError: (err) => { notify(`Bulk reprocess failed: ${err.message}`, 'error'); },
-      },
-    );
+    reprocess.mutate({ channelId, messageIds: ids }, { onSuccess: onClear });
   };
 
   const handleDelete = (): void => {
