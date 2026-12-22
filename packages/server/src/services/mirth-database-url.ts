@@ -1,4 +1,4 @@
-// The options after the `?` of a Mirth database URL (D-422), read as the drivers Mirth brings read them
+// The options after the `?` of a Mirth database URL (D-426), read as the drivers Mirth brings read them
 // (PostgreSQL 42.6.0, MySQL Connector/J 8.3.0). A value can be a credential, so no text here quotes one.
 
 import { getBoolean, getString } from './mirth-xml.js';
@@ -124,7 +124,7 @@ function tlsWarnings(options: UrlOptions, prefix: string): string[] {
   const { url, vendor, values } = options;
   const tls = tlsOf(options);
   if (tls === 'ASKED') {
-    return [`${prefix} asks for TLS in its URL and is imported with TLS on, which refuses a server certificate that Node does not trust. For one of a private CA, set NODE_EXTRA_CA_CERTS for the server`];
+    return [`${prefix} asks for TLS in its URL and is imported with TLS on, which refuses a server certificate that Node does not trust or that is for another host name. For one of a private CA, set NODE_EXTRA_CA_CERTS for the server`];
   }
   const value = (name: string): string | null | undefined => values.get(vendor === 'mariadb' ? name.toLowerCase() : name);
   const publicKey = vendor !== 'postgresql' && (isOn(value('allowPublicKeyRetrieval')) || value('serverRSAPublicKeyFile') !== undefined);

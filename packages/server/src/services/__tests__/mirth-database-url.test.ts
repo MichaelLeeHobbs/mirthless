@@ -1,4 +1,4 @@
-// D-422: what a Mirth database URL asks for after its `?` is carried, named or holds the channel.
+// D-426: what a Mirth database URL asks for after its `?` is carried, named or holds the channel.
 
 import { describe, expect, it, vi } from 'vitest';
 
