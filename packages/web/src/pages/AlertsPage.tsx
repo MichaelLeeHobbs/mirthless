@@ -19,7 +19,8 @@ import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import NotificationsIcon from '@mui/icons-material/Notifications';
-import { useAlerts, useDeleteAlert, useToggleAlertEnabled } from '../hooks/use-alerts.js';
+import { ALERT_KEYS, useAlerts, useDeleteAlert, useToggleAlertEnabled } from '../hooks/use-alerts.js';
+import { useExistingPage } from '../hooks/use-existing-page.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { PageHeader } from '../components/common/PageHeader.js';
@@ -38,6 +39,7 @@ export function AlertsPage(): ReactNode {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const { data, isLoading, error, isFetching, refetch } = useAlerts(page + 1, pageSize);
+  useExistingPage({ page, pageSize, total: data?.pagination.total, queryKey: ALERT_KEYS.list(page + 1, pageSize) }, setPage);
   const deleteAlert = useDeleteAlert();
   const toggleEnabled = useToggleAlertEnabled();
   const { has } = usePermissions();

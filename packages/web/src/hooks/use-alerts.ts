@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { CreateAlertInput, UpdateAlertInput } from '@galvanigraph/core-models';
 import { api, type AlertListResult, type AlertDetail } from '../api/client.js';
 
-const ALERT_KEYS = {
+export const ALERT_KEYS = {
   all: ['alerts'] as const,
   list: (page: number, pageSize: number) => [...ALERT_KEYS.all, 'list', { page, pageSize }] as const,
   detail: (id: string) => [...ALERT_KEYS.all, 'detail', id] as const,

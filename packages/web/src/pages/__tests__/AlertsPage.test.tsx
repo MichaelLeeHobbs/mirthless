@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import { darkTheme } from '../../styles/theme.js';
@@ -21,7 +22,8 @@ vi.mock('../../hooks/use-permissions.js', () => ({
   usePermissions: () => ({ has: (p: string) => granted.includes(p) }),
 }));
 
-vi.mock('../../hooks/use-alerts.js', () => ({
+vi.mock('../../hooks/use-alerts.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   useAlerts: () => ({
     data: { data: [alert('a1', 'Lab feed errors', true), alert('a2', 'Pharmacy down', false)], pagination: { total } },
     isLoading: false, error: null, isFetching: false, refetch: vi.fn(),
@@ -36,7 +38,7 @@ function renderPage(permissions: readonly string[] = ALL): void {
   granted = permissions;
   render(
     <ThemeProvider theme={darkTheme}>
-      <MemoryRouter><AlertsPage /></MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}><MemoryRouter><AlertsPage /></MemoryRouter></QueryClientProvider>
     </ThemeProvider>,
   );
 }

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import { darkTheme } from '../../styles/theme.js';
@@ -28,7 +29,8 @@ vi.mock('../../hooks/use-permissions.js', () => ({
   usePermissions: () => ({ has: (p: string) => granted.includes(p) }),
 }));
 
-vi.mock('../../hooks/use-collections.js', () => ({
+vi.mock('../../hooks/use-collections.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   useCollection: () => ({ data: COLLECTION, error: null, refetch: vi.fn() }),
   useCollectionRecords: (_id: string, params: RecordListParams) => {
     listCalls.push(params);
@@ -45,9 +47,11 @@ function renderPage(permissions: readonly string[] = ALL): void {
   granted = permissions;
   render(
     <ThemeProvider theme={darkTheme}>
-      <MemoryRouter initialEntries={['/collections/k1/records']}>
-        <Routes><Route path="/collections/:id/records" element={<CollectionRecordsPage />} /></Routes>
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/collections/k1/records']}>
+          <Routes><Route path="/collections/:id/records" element={<CollectionRecordsPage />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
     </ThemeProvider>,
   );
 }

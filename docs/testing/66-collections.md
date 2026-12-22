@@ -39,7 +39,7 @@
 
 ## UI Tests — Records grid
 
-Automated in `e2e/collections.spec.ts` (sort, search, add/edit/delete) and `CollectionRecordsPage.test.tsx` (read-only, errors, pager).
+Automated in `e2e/collections.spec.ts` (sort, search, add/edit/delete, the last page emptied by a delete) and `CollectionRecordsPage.test.tsx` (read-only, errors, pager).
 
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
