@@ -89,13 +89,7 @@ export function declaredCharset(contentType: string | null | undefined): string 
   return /;\s*charset\s*=\s*"?([^",;\s]+)"?/i.exec(contentType ?? '')?.[1];
 }
 
-export interface AnswerHeaders {
-  readonly contentType: string | null;
-  /** Of a body that was not decompressed. */
-  readonly contentEncoding?: string | undefined;
-}
-
-interface DecodedAnswer {
+export interface DecodedAnswer {
   readonly text: string;
   /** Why the text may not be what was sent; null when it is. */
   readonly problem: string | null;
@@ -111,14 +105,7 @@ function bomCharset(bytes: Uint8Array): string | undefined {
  * The body of an HTTP answer, in the charset of its byte order mark, which is left out, else the
  * one its Content-Type declares, else UTF-8. Never refused: the request was handled by then.
  */
-export function decodeAnswer(bytes: Uint8Array, headers: AnswerHeaders): DecodedAnswer {
-  const decoded = decodeText(bytes, headers.contentType);
-  const coding = headers.contentEncoding?.trim().toLowerCase() ?? 'identity';
-  if (bytes.length === 0 || coding === 'identity') return decoded;
-  return { ...decoded, problem: `it is compressed (${coding}) and was not decompressed` };
-}
-
-function decodeText(bytes: Uint8Array, contentType: string | null): DecodedAnswer {
+export function decodeAnswer(bytes: Uint8Array, contentType: string | null): DecodedAnswer {
   if (bytes.length === 0) return { text: '', problem: null };
   const declared = strictDecoder(bomCharset(bytes) ?? declaredCharset(contentType) ?? 'utf-8', false);
   const { encoding, decode } = declared ?? strictDecoder('utf-8', false)!;

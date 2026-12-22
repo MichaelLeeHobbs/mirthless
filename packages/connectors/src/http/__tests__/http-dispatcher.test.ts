@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { gzipSync } from 'node:zlib';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -324,12 +325,15 @@ describe('HttpDispatcher', () => {
     expect(result.value).toEqual({ status: 'SENT', content: 'M\u00fcl' });
   });
 
-  it('says that a compressed answer over node:https was not decompressed', async () => {
+  it.each([
+    ['decompresses an answer', gzipSync(Buffer.from('M\u00fcl', 'latin1')), 'M\u00fcl', []],
+    ['keeps an answer that is not valid gzip, and says so,', Buffer.from('M\u00fcl', 'latin1'), 'M\u00fcl', ['it is not valid gzip, so it was not decompressed']],
+  ])('%s over node:https (#441)', async (_what, body, content, problems) => {
     const { logger, warnings } = makeMockLogger();
     mockHttpsServer = {
       server: https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, (_req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=ISO-8859-1', 'Content-Encoding': 'gzip' });
-        res.end(Buffer.from([0x1f, 0x8b]));
+        res.end(body);
       }),
       close: () => new Promise<void>((resolve) => { mockHttpsServer!.server.close(() => { resolve(); }); }),
     };
@@ -339,8 +343,8 @@ describe('HttpDispatcher', () => {
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result.value?.status).toBe('SENT');
-    expect(warnings.map((w) => w.obj['problem'])).toEqual(['it is compressed (gzip) and was not decompressed']);
+    expect(result.value).toEqual({ status: 'SENT', content });
+    expect(warnings.map((w) => w.obj['problem'])).toEqual(problems);
   });
 
   it('rejects a self-signed HTTPS server when no TLS options are provided', async () => {

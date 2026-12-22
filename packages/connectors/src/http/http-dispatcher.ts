@@ -1,6 +1,7 @@
 // Global fetch cannot apply per-request TLS options without an undici Agent (not a
 // dependency), so HTTPS with custom TLS material goes through node:https.
 
+import type { IncomingMessage } from 'node:http';
 import * as https from 'node:https';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
@@ -118,7 +119,7 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
         redirect: 'manual',
       });
 
-      const responseBody = answerText({
+      const responseBody = await answerText({
         status: response.status,
         contentType: response.headers.get('content-type'),
         bytes: new Uint8Array(await response.arrayBuffer()),
@@ -165,29 +166,7 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
         (res) => {
           const chunks: Buffer[] = [];
           res.on('data', (chunk: Buffer) => { chunks.push(chunk); });
-          res.on('end', () => {
-            const status = res.statusCode ?? 0;
-            const responseBody = answerText({
-              status,
-              contentType: res.headers['content-type'] ?? null,
-              contentEncoding: res.headers['content-encoding'],
-              bytes: Buffer.concat(chunks),
-            }, message, this.logger);
-            if (status >= 200 && status < 300) {
-              resolve({ status: 'SENT', content: responseBody });
-              return;
-            }
-            if (status >= 300 && status < 400) {
-              const location = res.headers.location;
-              resolve({ status: 'ERROR', content: responseBody, errorMessage: redirectMessage(status, location ?? null) });
-              return;
-            }
-            resolve({
-              status: 'ERROR',
-              content: responseBody,
-              errorMessage: `HTTP ${String(status)}`,
-            });
-          });
+          res.on('end', () => { this.httpsResponse(res, Buffer.concat(chunks), message).then(resolve, reject); });
           res.on('error', reject);
         },
       );
@@ -200,6 +179,19 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
       }
       req.end();
     });
+  }
+
+  private async httpsResponse(res: IncomingMessage, bytes: Buffer, message: ConnectorMessage): Promise<ConnectorResponse> {
+    const status = res.statusCode ?? 0;
+    const content = await answerText({
+      status,
+      contentType: res.headers['content-type'] ?? null,
+      contentEncoding: res.headers['content-encoding'],
+      bytes,
+    }, message, this.logger);
+    if (status >= 200 && status < 300) return { status: 'SENT', content };
+    const isRedirect = status >= 300 && status < 400;
+    return { status: 'ERROR', content, errorMessage: isRedirect ? redirectMessage(status, res.headers.location ?? null) : `HTTP ${String(status)}` };
   }
 
   async onStop(): Promise<Result<void>> {

@@ -877,6 +877,10 @@ A message in which a script left half of a character, by cutting text in the mid
 
 An object or an array that the script of a JAVASCRIPT destination returned was stored as the response `[object Object]`, or as its items with commas between them. It is now JSON. A response transformer, a later destination or a postprocessor that reads such a response gets the JSON, and so does the sender when the source answers with this destination's response.
 
+## Compressed answers are decompressed everywhere (D-420, #441)
+
+The answer to `httpFetch`, and to an HTTP destination that sends over certificates of its own, was kept compressed when the server sent it so, as unreadable text with a warning in the log. It is now decompressed (gzip, deflate and br), up to 10 MB for `httpFetch` and 50 MiB for a destination. A script that calls `httpFetch` gets an error when the decompressed answer is larger, where it got the unreadable text before.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
