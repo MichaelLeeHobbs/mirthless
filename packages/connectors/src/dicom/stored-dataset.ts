@@ -1,10 +1,17 @@
 import * as fs from 'node:fs/promises';
 import pkg from 'dcmjs-dimse';
-import { explicitToImplicit, readDicomFile, readableDataset } from './dicom-file.js';
+import { UnsendableError } from '../base.js';
+import { explicitToImplicit, MAX_UID_LENGTH, readDicomFile, readableDataset } from './dicom-file.js';
 import { fileHash, withoutPath } from './image-path.js';
 
 const { Dataset, constants } = pkg;
 const { TransferSyntax } = constants;
+
+/** The library cuts a longer one in the C-STORE command, which then names another instance than the dataset does (#482). */
+function checkLength(name: string, uid: string): void {
+  if (uid.length <= MAX_UID_LENGTH) return;
+  throw new UnsendableError(`The image's ${name} is longer than the ${String(MAX_UID_LENGTH)} characters DICOM allows; the image was not sent`);
+}
 
 /**
  * A stored file's dataset, for a C-STORE that sends exactly its bytes. The library encodes a dataset
@@ -25,6 +32,8 @@ export class StoredDataset extends Dataset {
     if (typeof SOPClassUID !== 'string' || typeof SOPInstanceUID !== 'string' || SOPClassUID === '' || SOPInstanceUID === '') {
       throw new Error('The DICOM file has no SOP Class UID or no SOP Instance UID');
     }
+    checkLength('SOP Class UID', SOPClassUID);
+    checkLength('SOP Instance UID', SOPInstanceUID);
     return new StoredDataset(dataset, transferSyntax, { SOPClassUID, SOPInstanceUID });
   }
 

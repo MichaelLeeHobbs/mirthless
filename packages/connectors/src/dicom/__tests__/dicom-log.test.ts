@@ -494,9 +494,10 @@ describe('the Sender, whose ERROR text is stored, logged and put in alerts', () 
   });
 
   it('an image whose UID is longer than DICOM allows', async () => {
-    await send(await image(`${ROOT}.${'1'.repeat(64)}`));
+    const { errorMessage } = await send(await image(`${ROOT}.${'1'.repeat(64)}`));
 
-    expect(scp?.stores()).toBe(1);
+    expect(errorMessage).toBe("The image's SOP Instance UID is longer than the 64 characters DICOM allows; the image was not sent");
+    expect(scp?.stores()).toBe(0);
   });
 
   it('a real image is sent without a line', async () => {

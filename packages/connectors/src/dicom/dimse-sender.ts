@@ -1,5 +1,6 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import pkg from 'dcmjs-dimse';
+import { isUnsendable } from '../base.js';
 import type { DcmtkSender, DcmtkSendResult } from './dicom-dispatcher.js';
 import './quiet-libraries.js';
 import { StoredDataset } from './stored-dataset.js';
@@ -176,7 +177,7 @@ class DimseSender implements DcmtkSender {
     let attempt = 0;
     for (;;) {
       const last = await tryCatch(() => this.sendOnce(files));
-      if (last.ok || attempt >= this.options.maxRetries) return last;
+      if (last.ok || attempt >= this.options.maxRetries || isUnsendable(last.error)) return last;
       attempt += 1;
       if (this.options.retryDelayMs > 0) {
         await new Promise((r) => setTimeout(r, this.options.retryDelayMs));
