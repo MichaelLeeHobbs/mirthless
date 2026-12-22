@@ -11,7 +11,7 @@ import { Decompressor } from '../decompression.js';
 import { HttpReceiver, type HttpReceiverConfig } from '../http-receiver.js';
 import { readRequestBody, type RequestBody } from '../request-body.js';
 import type { DispatchResult, RawMessage } from '../../base.js';
-import type { Result } from '@galvanigraph/core-util';
+import { stderr, type Result } from '@galvanigraph/core-util';
 import { freePort } from '../../__fixtures__/free-port.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
 import { TEST_CERT_PEM, TEST_KEY_PEM } from '../../__fixtures__/tls-certs.js';
@@ -57,12 +57,12 @@ type Dispatch = (raw: RawMessage) => Promise<Result<DispatchResult>>;
 
 const answered = (response: string): Result<DispatchResult> => ({ ok: true as const, value: { messageId: 1, response }, error: null });
 
-async function start(config: Partial<HttpReceiverConfig> = {}, dispatch?: Dispatch): Promise<RawMessage[]> {
+async function start(config: Partial<HttpReceiverConfig> = {}, dispatch?: Dispatch, logger = makeMockLogger().logger): Promise<RawMessage[]> {
   const seen: RawMessage[] = [];
   receiver = new HttpReceiver({
     host: '127.0.0.1', port: PORT, path: '/', method: 'POST', responseContentType: 'text/plain', responseStatusCode: 200,
     errorStatusCode: 500, maxBodyBytes: 1024, bodyCharset: 'utf-8', ...config,
-  }, makeMockLogger().logger);
+  }, logger);
   receiver.setDispatcher(async (raw) => {
     seen.push(raw);
     return dispatch ? dispatch(raw) : answered('ACK');
@@ -500,6 +500,49 @@ describe('HttpReceiver stop', () => {
 });
 
 describe('HttpReceiver halt', () => {
+  const notTaken = (): Result<DispatchResult> => ({ ok: false as const, value: null, error: stderr('halted at message 2') });
+
+  it('only warns of a request that the pipeline did not take because of it (#556)', async () => {
+    const log = makeMockLogger();
+    await start({}, async () => {
+      await receiver!.onHalt();
+      return notTaken();
+    }, log.logger);
+
+    await (await connect(`${head(5)}first`)).closed;
+
+    await until(() => { expect(log.warnings).toEqual([{ obj: expect.objectContaining({ errMsg: 'halted at message 2' }) as unknown, msg: 'Pipeline did not take the request while the source was being halted' }]); });
+    expect(log.errors).toEqual([]);
+  });
+
+  it('leaves a message that was recorded with an error an ERROR', async () => {
+    const log = makeMockLogger();
+    await start({}, async () => {
+      await receiver!.onHalt();
+      return { ok: true as const, value: { messageId: 1, status: 'ERROR' as const }, error: null };
+    }, log.logger);
+
+    await (await connect(`${head(5)}first`)).closed;
+
+    await until(() => { expect(log.errors.map((e) => e.msg)).toEqual(['Pipeline dispatch failed']); });
+    expect(log.warnings).toEqual([]);
+  });
+
+  it('leaves a request that failed while a stop waited for it an ERROR', async () => {
+    const log = makeMockLogger();
+    let stopped: Promise<unknown> | undefined;
+    await start({}, () => {
+      stopped = receiver!.onStop();
+      return Promise.resolve(notTaken());
+    }, log.logger);
+
+    expect(await (await connect(`${head(5)}first`)).closed).toMatch(/^HTTP\/1\.1 500 /);
+    await stopped;
+
+    expect(log.errors.map((e) => e.msg)).toEqual(['Pipeline dispatch failed']);
+    expect(log.warnings).toEqual([]);
+  });
+
   it('closes a connection whose TLS handshake is not done', async () => {
     await start({ tls: TLS });
     const connection = await connect('');
