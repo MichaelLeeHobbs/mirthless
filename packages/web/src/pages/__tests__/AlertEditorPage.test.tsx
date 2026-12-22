@@ -176,6 +176,7 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
 
   it('has nothing unsaved after a save, and shows what was saved', async () => {
     open(['c1']);
+    updateMutateAsync.mockResolvedValue({ ...stored, revision: 4 });
     const save = (): HTMLButtonElement => screen.getByRole('button', { name: 'Save' });
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed 2' } });
     pick('Watched channels', 'Orders Out');

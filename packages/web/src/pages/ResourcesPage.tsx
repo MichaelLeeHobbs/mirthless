@@ -100,6 +100,8 @@ export function ResourcesPage(): ReactNode {
     handleClose();
   };
 
+  const saving = createResource.isPending || updateResource.isPending;
+
   const handleSave = (): void => {
     if (editingId) {
       updateResource.mutate(
@@ -204,9 +206,9 @@ export function ResourcesPage(): ReactNode {
         </Table>
       </TableContainer>
 
-      <Dialog open={dialogOpen} onClose={handleRequestClose} maxWidth="md" fullWidth>
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) handleRequestClose(); }} maxWidth="md" fullWidth>
         <DialogTitle>{editingId ? 'Edit Resource' : 'Create Resource'}</DialogTitle>
-        <DialogContent>
+        <DialogContent inert={saving}>
           {dialogError && <Alert severity="error" sx={{ mb: 2 }}>{dialogError}</Alert>}
           <TextField
             autoFocus
@@ -254,11 +256,11 @@ export function ResourcesPage(): ReactNode {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={handleRequestClose}>Cancel</Button>
+          <Button onClick={handleRequestClose} disabled={saving}>Cancel</Button>
           <Button
             onClick={handleSave}
             variant="contained"
-            disabled={!name.trim() || !canWrite || createResource.isPending || updateResource.isPending}
+            disabled={!name.trim() || !canWrite || saving}
           >
             {editingId ? 'Update' : 'Create'}
           </Button>

@@ -12,7 +12,7 @@ import DialogTitle from '@mui/material/DialogTitle';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import { PERMISSIONS, type Permission } from '@galvanigraph/core-models';
+import { PERMISSIONS, type Permission, type UpdateRoleInput } from '@galvanigraph/core-models';
 import { useRoles, useCreateRole, useUpdateRole } from '../hooks/use-roles.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { useAddressId, useAddressQueryId } from '../hooks/use-address-id.js';
@@ -39,10 +39,17 @@ function draftOf(role: RoleSummary | undefined, clone: boolean): Draft {
   return { name: clone ? `Copy of ${role.name}` : role.name, description: role.description, permissions: new Set(permissions) };
 }
 
-function changeCount(a: Draft, b: Draft): number {
-  const samePerms = a.permissions.size === b.permissions.size && [...a.permissions].every((p) => b.permissions.has(p));
-  return Number(a.name !== b.name) + Number(a.description !== b.description) + Number(!samePerms);
+/** A role has no revision, so what nobody touched here is left out: it may have been changed elsewhere since (D-441). */
+function changedFields(before: Draft, after: Draft): UpdateRoleInput {
+  const samePermissions = before.permissions.size === after.permissions.size && [...before.permissions].every((p) => after.permissions.has(p));
+  return {
+    ...(before.name === after.name ? {} : { name: after.name }),
+    ...(before.description === after.description ? {} : { description: after.description }),
+    ...(samePermissions ? {} : { permissions: [...after.permissions] as Permission[] }),
+  };
 }
+
+const changeCount = (before: Draft, after: Draft): number => Object.keys(changedFields(before, after)).length;
 
 export function RoleEditorPage(): ReactNode {
   const id = useAddressId();
@@ -55,27 +62,26 @@ export function RoleEditorPage(): ReactNode {
 
   const editing = roles?.find((r) => r.id === id);
   const source = roles?.find((r) => r.id === fromId);
-  // Seeded once per role: a background refetch (a new holder count, another
-  // tab) must not reset what is typed.
   const key = `${id ?? ''}|${fromId ?? ''}`;
   const [seed, setSeed] = useState<{ readonly key: string; readonly draft: Draft } | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const initial = seed?.draft ?? EMPTY;
+  const seeded = seed?.key === key;
+  const locked = editing?.admin === true;
+  const dirty = seeded && !locked && changeCount(initial, draft) > 0;
+  // Unsaved edits stay when the roles are read again (D-441).
   useEffect(() => {
-    if (!roles || seed?.key === key) return;
+    if (!roles || dirty) return;
     const taken = id ? draftOf(editing, false) : draftOf(source, true);
     setSeed({ key, draft: taken });
     setDraft(taken);
-  }, [roles, key, seed, id, editing, source]);
-  const initial = seed?.draft ?? EMPTY;
-  const seeded = seed?.key === key;
+  }, [roles, key, dirty, id, editing, source]);
 
-  const locked = editing?.admin === true;
   const isNew = id === undefined;
   const saving = createRole.isPending || updateRole.isPending;
   // A new role, a clone included, is unsaved until it is saved.
-  const changes = locked ? 0 : isNew ? 1 : changeCount(draft, initial);
-  const dirty = !locked && changeCount(draft, initial) > 0;
+  const changes = locked ? 0 : isNew ? 1 : changeCount(initial, draft);
   const saved = useRef(false);
   const blocker = useBlocker(() => dirty && !saving && !saved.current);
   useBeforeUnload(dirty && !saving);
@@ -88,19 +94,19 @@ export function RoleEditorPage(): ReactNode {
 
   const save = (): void => {
     setSaveError(null);
-    const permissions = [...draft.permissions] as Permission[];
     const onError = (err: Error): void => { setSaveError(err.message); };
     const done = (): void => { saved.current = true; void navigate('/roles'); };
     if (id) {
-      updateRole.mutate({ id, input: { name: draft.name, description: draft.description, permissions } }, { onSuccess: done, onError });
+      updateRole.mutate({ id, input: changedFields(initial, draft) }, { onSuccess: done, onError });
     } else {
-      createRole.mutate({ name: draft.name, description: draft.description, permissions, ...(source ? { clonedFrom: source.id } : {}) }, { onSuccess: done, onError });
+      createRole.mutate({ name: draft.name, description: draft.description, permissions: [...draft.permissions] as Permission[], ...(source ? { clonedFrom: source.id } : {}) }, { onSuccess: done, onError });
     }
   };
 
   if (isLoading) return <LoadingBlock />;
-  if (error) return <ErrorState title="Roles couldn't load" error={error} onRetry={() => void refetch()} />;
-  const missing = id ? !editing : fromId !== null && !source;
+  const failedRead = error ? <ErrorState title="Roles couldn't load" error={error} onRetry={() => void refetch()} sx={{ mb: 2 }} /> : null;
+  if (!roles) return failedRead;
+  const missing = !dirty && (id ? !editing : fromId !== null && !source);
   if (missing) {
     return (
       <Box>
@@ -113,21 +119,25 @@ export function RoleEditorPage(): ReactNode {
   }
   if (!seeded) return <LoadingBlock />;
 
-  const title = id ? `Edit role: ${editing?.name ?? ''}` : source ? `Clone role: ${source.name}` : 'New role';
+  const title = id ? `Edit role: ${editing?.name ?? initial.name}` : source ? `Clone role: ${source.name}` : 'New role';
   return (
     <Box sx={{ pb: 10 }}>
       <PageHeader title={title} description="Choose what holders of this role may do. You can add only permissions you hold yourself." />
+      {failedRead}
       {locked && <Alert severity="info" sx={{ mb: 2 }}>The admin role is locked. It holds every permission and cannot be changed.</Alert>}
       {saveError && <Alert severity="error" sx={{ mb: 2 }}>{saveError}</Alert>}
-      <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-        <Stack spacing={2}>
-          <TextField label="Name" value={draft.name} required disabled={locked}
-            onChange={(e: ChangeEvent<HTMLInputElement>) => { setDraft({ ...draft, name: e.target.value }); }} />
-          <TextField label="Description" value={draft.description} disabled={locked} multiline minRows={2}
-            onChange={(e: ChangeEvent<HTMLInputElement>) => { setDraft({ ...draft, description: e.target.value }); }} />
-        </Stack>
-      </Paper>
-      <PermissionPicker selected={draft.permissions} held={held} original={initial.permissions} readOnly={locked} onToggle={toggle} />
+      {/* What was typed during a save would be lost: the page then goes to the list. */}
+      <Box inert={saving}>
+        <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+          <Stack spacing={2}>
+            <TextField label="Name" value={draft.name} required disabled={locked}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => { setDraft({ ...draft, name: e.target.value }); }} />
+            <TextField label="Description" value={draft.description} disabled={locked} multiline minRows={2}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => { setDraft({ ...draft, description: e.target.value }); }} />
+          </Stack>
+        </Paper>
+        <PermissionPicker selected={draft.permissions} held={held} original={initial.permissions} readOnly={locked} onToggle={toggle} />
+      </Box>
       {changes > 0 && (
         <UnsavedChangesBar count={changes} saving={saving}
           blockedReason={draft.name.trim().length === 0 ? 'Give the role a name' : null}
