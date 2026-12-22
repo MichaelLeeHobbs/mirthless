@@ -779,6 +779,12 @@ In `http_requests_total` and `http_request_duration_seconds`, a request that was
 
 Two labels of real routes change too. A list or create route loses the slash at its end (`/api/v1/channels/` is now `/api/v1/channels`), which is how the refusal audit already writes it, and the part a router is mounted at is always in lower case.
 
+## An EMAIL source reads one email at a time
+
+An EMAIL source now lists the unread emails and then reads each by itself, so that one the mail server cannot hand over costs only itself: it stays unread, the log has `Emails could not be read` with its UID, the source shows as failing until it is read or gone, and later polls try it again after all others ([EMAIL](../user/connector-reference.md#email-what-it-does)). A folder with more emails than can be downloaded in 30 seconds no longer fails the poll.
+
+`subject`, `from`, `to` and `date` in the source map are read from the email's header and no longer from what the mail server makes of it. They are the same for an ordinary email. They can differ for one that has a field twice, where servers differ among themselves and the first now counts, for an address without a domain (`From: root`), which is now empty where it had a domain made up by the server, and for a subject in 8-bit text that is not UTF-8, which is now readable. If a `subjectFilter` or a script relies on one of these, check it.
+
 ## An MLLP source over TLS gives a sender 30 seconds for the handshake
 
 A TCP_MLLP source with `tls` now closes a connection whose TLS handshake is not finished after 30 seconds. It logs that, and a handshake that fails, as the warning `MLLP TLS handshake failed; connection closed` with the sender's address, so a sender set to plain MLLP by mistake now shows in the log. A sender that leaves before the handshake is finished is not logged: a port check does that, and so can a sender that does not trust the source's certificate.

@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, type Mock } from 'vitest';
-import { ImapRefusal, wrapImapFlow, type ImapFlowFetchMessage, type ImapFlowInstance } from '../imap-client.js';
+import { DISPATCHED_KEYWORD, ERROR_KEYWORD, ImapRefusal, wrapImapFlow, type ImapFlowFetchMessage, type ImapFlowInstance } from '../imap-client.js';
 
 interface FakeFlow {
   readonly flow: ImapFlowInstance;
   readonly ranges: readonly string[];
+  readonly queries: readonly Record<string, unknown>[];
   readonly messageDelete: Mock;
   readonly messageMove: Mock;
   readonly messageFlagsAdd: Mock;
@@ -15,6 +16,7 @@ function fakeFlow(
   uids: unknown = rows.map((row) => row.uid),
 ): FakeFlow {
   const ranges: string[] = [];
+  const queries: Record<string, unknown>[] = [];
   const messageDelete = vi.fn().mockResolvedValue(true);
   const messageMove = vi.fn().mockResolvedValue({ path: 'INBOX' });
   const messageFlagsAdd = vi.fn().mockResolvedValue(true);
@@ -23,7 +25,7 @@ function fakeFlow(
     on: () => undefined,
     getMailboxLock: async () => ({ release: () => undefined }),
     search: async () => uids,
-    async *fetch(range) { ranges.push(range); yield* rows; },
+    async *fetch(range, query) { ranges.push(range); queries.push(query); yield* rows; },
     messageFlagsAdd,
     messageMove,
     messageDelete,
@@ -33,10 +35,10 @@ function fakeFlow(
     logout: async () => undefined,
     close: () => undefined,
   };
-  return { flow, ranges, messageDelete, messageMove, messageFlagsAdd };
+  return { flow, ranges, queries, messageDelete, messageMove, messageFlagsAdd };
 }
 
-const ROW = { uid: 4, source: Buffer.from('raw'), envelope: { subject: 'ORU' }, flags: new Set<string>() };
+const ROW = { uid: 4, source: Buffer.from('Subject: ORU\r\n\r\nraw'), flags: new Set<string>() };
 
 describe('the IMAP client\'s deletion', () => {
   it('removes the one email, by its UID', async () => {
@@ -102,11 +104,24 @@ describe('the IMAP client\'s move', () => {
 });
 
 describe('the IMAP client\'s fetch', () => {
-  it('reads an email with its folder\'s UIDVALIDITY', async () => {
-    const { flow } = fakeFlow([], [ROW]);
-    const unread = await wrapImapFlow(flow).fetchUnread('INBOX');
-    expect(unread).toMatchObject({ uidValidity: '17', unreadable: [] });
-    expect(unread.emails).toEqual([expect.objectContaining({ uid: 4, subject: 'ORU', source: Buffer.from('raw'), dispatched: false, held: false })]);
+  it('lists the unread emails with their marks and the folder\'s UIDVALIDITY', async () => {
+    const { flow } = fakeFlow([], [ROW, { uid: 5, flags: new Set([DISPATCHED_KEYWORD]) }, { uid: 6, flags: new Set([ERROR_KEYWORD]) }]);
+    expect(await wrapImapFlow(flow).listUnread('INBOX')).toEqual({
+      uidValidity: '17',
+      emails: [{ uid: 4, dispatched: false, held: false }, { uid: 5, dispatched: true, held: false }, { uid: 6, dispatched: false, held: true }],
+    });
+  });
+
+  it('lists an email whose marks the server does not say', async () => {
+    const { flow } = fakeFlow([], [], [4]);
+    expect((await wrapImapFlow(flow).listUnread('INBOX')).emails).toEqual([{ uid: 4, dispatched: false, held: false }]);
+  });
+
+  it('reads one email, and asks for no more than its bytes and marks', async () => {
+    const { flow, ranges, queries } = fakeFlow([], [ROW]);
+    expect(await wrapImapFlow(flow).read(4)).toMatchObject({ uid: 4, subject: 'ORU', source: ROW.source, dispatched: false, held: false });
+    expect(ranges).toEqual(['4']);
+    expect(queries).toEqual([{ source: true, uid: true, flags: true }]);
   });
 
   it.each([
@@ -114,43 +129,59 @@ describe('the IMAP client\'s fetch', () => {
     ['no flags', { ...ROW, flags: undefined }],
     ['no source', { ...ROW, source: undefined }],
     ['an empty source', { ...ROW, source: Buffer.alloc(0) }],
-  ] as ReadonlyArray<readonly [string, ImapFlowFetchMessage]>)('takes a row with %s for no email, and says that it could not be read', async (_what, row) => {
+  ] as ReadonlyArray<readonly [string, ImapFlowFetchMessage]>)('takes a row with %s for no email', async (_what, row) => {
     const { flow } = fakeFlow([], [row]);
-    expect(await wrapImapFlow(flow).fetchUnread('INBOX')).toEqual({ uidValidity: '17', emails: [], unreadable: [4] });
+    expect(await wrapImapFlow(flow).read(4)).toBeNull();
   });
 
-  it('takes no email that the search did not list', async () => {
-    const { flow } = fakeFlow([], [ROW, { ...ROW, uid: 5 }], [4]);
-    const unread = await wrapImapFlow(flow).fetchUnread('INBOX');
-    expect(unread.emails.map(({ uid }) => uid)).toEqual([4]);
-    expect(unread.unreadable).toEqual([]);
+  it('takes no other email for the one it reads', async () => {
+    const { flow } = fakeFlow([], [ROW, { ...ROW, uid: 5 }]);
+    expect(await wrapImapFlow(flow).read(4)).toMatchObject({ uid: 4 });
+    expect((await wrapImapFlow(fakeFlow([], [ROW, { ...ROW, uid: 5 }], [4]).flow).listUnread('INBOX')).emails).toHaveLength(1);
   });
 
-  it('reads an email without an envelope, and one whose date is no date', async () => {
-    const { flow } = fakeFlow([], [{ uid: 4, source: ROW.source, flags: ROW.flags }, { ...ROW, uid: 5, envelope: { date: 'yesterday' } }]);
-    const { emails } = await wrapImapFlow(flow).fetchUnread('INBOX');
-    expect(emails.map(({ subject, date }) => [subject, date])).toEqual([['', ''], ['', 'yesterday']]);
+  it('keeps an email it has read when a change of its flags comes after it', async () => {
+    const { flow } = fakeFlow([], [ROW, { uid: 4, flags: new Set(['\\Seen']) }]);
+    expect(await wrapImapFlow(flow).read(4)).toMatchObject({ subject: 'ORU' });
   });
 
-  it('takes an email once although a change of its flags comes with it', async () => {
-    const { flow } = fakeFlow([], [ROW, { uid: 4, flags: new Set(['\\Seen']) }], [4]);
-    expect((await wrapImapFlow(flow).fetchUnread('INBOX')).emails).toHaveLength(1);
+  const failingWith = (err: Error): ImapFlowInstance => ({ ...fakeFlow().flow, async *fetch(): AsyncGenerator<ImapFlowFetchMessage> { yield* []; throw err; } });
+
+  it.each(['NO', 'BAD'])('says that the server refused an email it answers %s for', async (responseStatus) => {
+    const reading = wrapImapFlow(failingWith(Object.assign(new Error('Command failed'), { responseStatus }))).read(4);
+    await expect(reading).rejects.toThrow(ImapRefusal);
+    await expect(reading).rejects.toThrow('did not send UID 4: Command failed');
+  });
+
+  it('gives the server\'s own reason for a refusal', async () => {
+    const refusal = Object.assign(new Error('Command failed'), { responseStatus: 'NO', responseText: 'Message is corrupt' });
+    await expect(wrapImapFlow(failingWith(refusal)).read(4)).rejects.toThrow('did not send UID 4: Message is corrupt');
+  });
+
+  it('does not take a limit on all commands for a refusal of the email', async () => {
+    const throttled = Object.assign(new Error('Too many requests'), { responseStatus: 'BAD', code: 'ETHROTTLE' });
+    await expect(wrapImapFlow(failingWith(throttled)).read(4)).rejects.toBe(throttled);
+  });
+
+  it('does not take an answer that ends the connection for a refusal', async () => {
+    const tooLong = Object.assign(new Error('Response has more than 1000000 tokens'), { code: 'TooManyTokens' });
+    await expect(wrapImapFlow(failingWith(tooLong)).read(4)).rejects.toBe(tooLong);
   });
 
   it('fails, and is no empty folder, when the server refuses the search', async () => {
     const { flow } = fakeFlow([], [ROW], false);
-    await expect(wrapImapFlow(flow).fetchUnread('INBOX')).rejects.toThrow('did not answer the search');
+    await expect(wrapImapFlow(flow).listUnread('INBOX')).rejects.toThrow('did not answer the search');
   });
 
   it('asks for many emails in commands of a length a server takes', async () => {
     const { flow, ranges } = fakeFlow([], [], Array.from({ length: 450 }, (_, i) => i + 1));
-    await wrapImapFlow(flow).fetchUnread('INBOX');
+    await wrapImapFlow(flow).listUnread('INBOX');
     expect(ranges.map((range) => range.split(',').length)).toEqual([200, 200, 50]);
   });
 
   it('fails when the folder is not open', async () => {
     const { flow } = fakeFlow();
-    await expect(wrapImapFlow({ ...flow, mailbox: false }).fetchUnread('INBOX')).rejects.toThrow('"INBOX" is not open');
+    await expect(wrapImapFlow({ ...flow, mailbox: false }).listUnread('INBOX')).rejects.toThrow('"INBOX" is not open');
   });
 });
 
@@ -184,6 +215,6 @@ describe('the IMAP client\'s keyword', () => {
 describe('a folder without UIDVALIDITY', () => {
   it('is read', async () => {
     const { flow } = fakeFlow([], [ROW]);
-    expect((await wrapImapFlow({ ...flow, mailbox: {} }).fetchUnread('INBOX')).emails).toHaveLength(1);
+    expect((await wrapImapFlow({ ...flow, mailbox: {} }).listUnread('INBOX')).emails).toHaveLength(1);
   });
 });

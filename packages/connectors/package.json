@@ -30,6 +30,7 @@
     "dcmjs-dimse": "^0.4.0",
     "generic-pool": "^3.9.0",
     "imapflow": "^2.15.0",
+    "libmime": "^5.6.5",
     "mysql2": "3.27.0",
     "nodemailer": "^10.6.7",
     "pg": "^8.23.1",

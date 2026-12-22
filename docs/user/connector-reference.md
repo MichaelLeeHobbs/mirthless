@@ -558,6 +558,10 @@ It keeps track of what it has done with IMAP keywords, which stay on the email t
 
 `DELETE` removes an email only after this source has recorded its message since the channel was deployed, one that a filter left out included. A channel that stores no content keeps no copy of it then. An email that carries `$GalvaniGraphDispatched` from before, or from another channel, stays in the folder, and the log says once how many there are. One stays as if recorded with an error when a destination failed although the sender is answered before the destinations (`AUTO_BEFORE`, `AUTO_AFTER_TRANSFORMER`). One that is not valid UTF-8 is marked read instead, because not every storage mode keeps the charset that its message was read in. On Gmail, removing an email from a folder keeps it in All Mail unless the account is set otherwise.
 
+Emails are read one at a time, new ones first. One that cannot be read, because the mail server refuses it, lists it without sending it, takes more than 30 seconds over it or ends the connection, or because it is larger than 512 MB, costs only itself: it stays in the folder, unread, the log says so once with its UID (of at most 20 emails at a time), the source raises its `SOURCE_CONNECTOR` alert, and later polls try it again after all other emails. One that the server lists without sending raises the alert only at the second poll, because it may just have been removed. When an email ends the connection, those behind it wait for the next poll, and those that failed take turns. Read or remove it in the mailbox to end that.
+
+The subject, from, to and date come from the email's own header: the first field of each name, and of the addresses the first. Only the first 1 MiB of the email is searched for them, and only the first 64 KiB of a field is read.
+
 A stop or a pause waits for the email in hand, marks, deletes or moves it, and takes no more. A halt does not wait; the email in hand is dealt with when its message ends. A channel redeployed before that may dispatch that email again, and one that is started again polls only then.
 
 ### EMAIL security
