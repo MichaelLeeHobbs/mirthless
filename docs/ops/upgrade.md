@@ -779,6 +779,17 @@ In `http_requests_total` and `http_request_duration_seconds`, a request that was
 
 Two labels of real routes change too. A list or create route loses the slash at its end (`/api/v1/channels/` is now `/api/v1/channels`), which is how the refusal audit already writes it, and the part a router is mounted at is always in lower case.
 
+## Channels imported from Mirth: check their sign-in and TLS (D-408)
+
+The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic sign-in is carried over when it is one login, in ASCII characters and without a `${...}` or `$name` reference. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A destination that is disabled gets the warning only.
+
+An import before this release left all of these settings out and said nothing. **A channel imported earlier whose listener had a sign-in in Mirth takes requests without one here until you set it.** Check the channels you imported from Mirth, those that run first:
+
+- HTTP Listener with a sign-in in Mirth: set `auth` on its source through the API (see the connector reference; the editor has no field for it), or limit who can reach its port. Then deploy the channel again: a restart alone brings back what was deployed.
+- Listener or sender with TLS in Mirth: set TLS on its connector here and deploy it again. For TCP/MLLP that is `tls` through the API; the editor has no field for it.
+
+Do not import the export again over a channel you have edited since: OVERWRITE replaces the whole channel, scripts and destinations included, with what the export holds.
+
 ## Moving a data source needs its password again (D-409)
 
 An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.

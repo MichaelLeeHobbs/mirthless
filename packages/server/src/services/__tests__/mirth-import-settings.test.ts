@@ -860,6 +860,102 @@ describe('importing copies (RENAME)', () => {
   });
 });
 
+describe('MIG-SAFE-03: a connector\'s sign-in and plugin settings', () => {
+  const AUTH = 'com.mirth.connect.plugins.httpauth';
+  const TLS = '<com.example.mirth.tls.TlsPluginProperties version="4.5.0"><enabled>true</enabled><keystorePassword>s3cret</keystorePassword></com.example.mirth.tls.TlsPluginProperties>';
+  const login = (user: string, password: string): string => `<entry><string>${user}</string><string>${password}</string></entry>`;
+  const signIn = (kind: string, inner = ''): string => `<${AUTH}.${kind}HttpAuthProperties version="4.5.0">${inner}</${AUTH}.${kind}HttpAuthProperties>`;
+  const basic = (entries: string, variable = false): string =>
+    signIn('basic.Basic', `<authType>BASIC</authType><realm>Lab</realm><credentials class="linked-hash-map">${entries}</credentials><isUseCredentialsVariable>${String(variable)}</isUseCredentialsVariable><credentialsVariable>logins</credentialsVariable>`);
+  const LISTENER_PORT = '<listenerConnectorProperties version="4.5.0"><host>0.0.0.0</host><port>8081</port></listenerConnectorProperties>';
+  const listener = (plugins: string): SourceXml => ({
+    transport: 'HTTP Listener', className: 'http.HttpReceiverProperties', props: `<pluginProperties>${plugins}</pluginProperties>${LISTENER_PORT}<contextPath>/in</contextPath>`,
+  });
+  const tcpListener = (plugins: string): SourceXml => ({
+    transport: 'TCP Listener', className: 'tcp.TcpReceiverProperties', props: `<pluginProperties>${plugins}</pluginProperties>${LISTENER_PORT}<charsetEncoding>UTF-8</charsetEncoding>`,
+  });
+  const tcpSender = (plugins: string, enabled = true): DestXml => ({
+    transport: 'TCP Sender', className: 'tcp.TcpDispatcherProperties', enabled, props: `<pluginProperties>${plugins}</pluginProperties><remoteAddress>lab.example.org</remoteAddress><remotePort>6661</remotePort>`,
+  });
+
+  it('carries the one login of a Basic listener, which the deploy accepts', () => {
+    const result = convert({ source: listener(basic(login('lab', 's3cret'))) });
+    const { sourceConnectorProperties } = only(result);
+    expect(sourceConnectorProperties['auth']).toEqual({ type: 'BASIC', username: 'lab', password: 's3cret' });
+    expect(validateConnectorProperties('HTTP', 'source', sourceConnectorProperties)).toMatchObject({ ok: true });
+    expect(warningsWith(result, 'sign-in')).toEqual([]);
+    expectNotHeld(result);
+  });
+
+  it.each([
+    ['several logins', basic(login('lab', 's3cret') + login('ward', 's3cret'))],
+    ['no login', basic('')],
+    ['a login without a password', basic(login('lab', ''))],
+    ['a login without a user name', basic(login('', 's3cret'))],
+    ['the logins of a map variable', basic(login('lab', 's3cret'), true)],
+    ['a password from the configuration map', basic(login('lab', '${labPassword}'))],
+    ['a password that is a quiet reference', basic(login('lab', '$!{labPassword}'))],
+    ['a password that is a bare reference', basic(login('lab', '$labPassword'))],
+    ['a user name that is a reference', basic(login('${labUser}', 's3cret'))],
+    ['a password that is not ASCII', basic(login('lab', 's3cr\u00e9t'))],
+  ])('holds the channel of a Basic listener with %s', (_label, plugin) => {
+    const result = convert({ source: listener(plugin) });
+    expect(only(result).sourceConnectorProperties).not.toHaveProperty('auth');
+    expect(warningsWith(result, 'the HTTP Listener is imported without the Basic sign-in')).toHaveLength(1);
+    expectHeld(result, 'its HTTP Listener would run without the Basic sign-in');
+    expect(result.warnings.join(' ')).not.toContain('s3cret');
+  });
+
+  it.each([
+    ['digest.Digest', 'Digest'], ['javascript.JavaScript', 'JavaScript'], ['custom.Custom', 'Custom'], ['oauth2.OAuth2', 'OAuth2'],
+  ])('holds the channel of a listener with %s sign-in', (kind, name) => {
+    const result = convert({ source: listener(signIn(kind, `<credentials class="linked-hash-map">${login('lab', 's3cret')}</credentials>`)) });
+    expect(warningsWith(result, `imported without the ${name} sign-in`)).toHaveLength(1);
+    expectHeld(result, `its HTTP Listener would run without the ${name} sign-in`);
+    expect(result.warnings.join(' ')).not.toContain('s3cret');
+  });
+
+  it('holds a channel for a plugin on its listener or a destination, and names the plugin only', () => {
+    for (const result of [convert({ source: tcpListener(TLS) }), convert({ source: listener(TLS) }), convert({ destinations: [tcpSender(TLS)] })]) {
+      expect(warningsWith(result, 'is imported without the settings of the Mirth plugin TlsPluginProperties')).toHaveLength(1);
+      expectHeld(result, 'would run without the settings of the Mirth plugin TlsPluginProperties');
+      expect(result.warnings.join(' ')).not.toContain('s3cret');
+    }
+  });
+
+  it('carries a password with a dollar sign that starts no reference', () => {
+    const result = convert({ source: listener(basic(login('lab', 'a$1#b$'))) });
+    expect(only(result).sourceConnectorProperties['auth']).toMatchObject({ password: 'a$1#b$' });
+    expectNotHeld(result);
+  });
+
+  it('carries a Basic login next to a plugin that holds the channel', () => {
+    const result = convert({ source: listener(basic(login('lab', 's3cret')) + TLS) });
+    expect(only(result).sourceConnectorProperties['auth']).toMatchObject({ username: 'lab' });
+    expectHeld(result, 'TlsPluginProperties');
+    expect(warningsWith(result, 'sign-in')).toEqual([]);
+  });
+
+  it('warns for a channel or destination that is disabled in Mirth too', () => {
+    const channel = convert({ source: listener(signIn('digest.Digest')), exportData: '<metadata><enabled>false</enabled></metadata>' });
+    expect(warningsWith(channel, 'imported without the Digest sign-in')).toHaveLength(1);
+    const destination = convert({ destinations: [tcpSender(TLS, false)] });
+    expect(warningsWith(destination, 'imported without the settings of the Mirth plugin')).toHaveLength(1);
+    expectNotHeld(destination);
+  });
+
+  it.each([
+    ['no plugin', ''],
+    ['sign-in set to None', signIn('None', '<authType>NONE</authType>')],
+    ['a plugin that is off', TLS.replace('<enabled>true', '<enabled>false')],
+  ])('holds nothing and warns of nothing for %s', (_label, plugin) => {
+    for (const result of [convert({ source: listener(plugin) }), convert({ source: tcpListener(plugin) }), convert({ destinations: [tcpSender(plugin)] })]) {
+      expect(warningsWith(result, 'imported without')).toEqual([]);
+      expectNotHeld(result);
+    }
+  });
+});
+
 describe('importing over a channel (OVERWRITE)', () => {
   it('passes on why each channel may not run, one disabled in Mirth included', async () => {
     const importChannels = vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 0, updated: 1, skipped: 0, errors: [] }, error: null });
