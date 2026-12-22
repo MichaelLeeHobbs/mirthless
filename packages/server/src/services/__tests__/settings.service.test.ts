@@ -62,15 +62,13 @@ vi.mock('drizzle-orm', () => ({
   inArray: vi.fn((_col: unknown, vals: unknown) => ({ type: 'inArray', vals })),
 }));
 
-vi.mock('../../lib/event-emitter.js', () => ({
-  emitEvent: vi.fn(),
-}));
+const recorded = vi.hoisted(() => vi.fn());
+vi.mock('../event.service.js', () => ({ EventService: { create: recorded } }));
 
 const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
 vi.mock('../../lib/logger.js', () => ({ default: log }));
 
 const { SettingsService } = await import('../settings.service.js');
-const { emitEvent } = await import('../../lib/event-emitter.js');
 const { SCRIPT_LOG_SETTING, serverScriptLog } = await import('../../lib/script-log.js');
 
 const NOW = new Date('2026-03-01T12:00:00Z');
@@ -93,6 +91,7 @@ function makeSettingRow(overrides?: Partial<Record<string, unknown>>): Record<st
 beforeEach(() => {
   resetSelectState();
   vi.clearAllMocks();
+  recorded.mockResolvedValue({ ok: true, value: undefined, error: null });
   mockOnConflictDoUpdate.mockReturnValue({ returning: mockReturning });
 });
 
@@ -284,22 +283,22 @@ describe('SettingsService', () => {
     it.each(['true', 'false'])('says which way the logging of scripts was set: %s', async (value) => {
       mockReturning.mockResolvedValue([makeSettingRow({ key: SCRIPT_LOG_SETTING, value, type: 'boolean' })]);
       await SettingsService.upsert(save(value), { userId: 'u1', ipAddress: null });
-      expect(vi.mocked(emitEvent)).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'SETTINGS_CHANGED', userId: 'u1', attributes: { key: SCRIPT_LOG_SETTING, [SCRIPT_LOG_SETTING]: value } }));
+      expect(recorded).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'SETTINGS_CHANGED', userId: 'u1', attributes: { key: SCRIPT_LOG_SETTING, [SCRIPT_LOG_SETTING]: value } }));
 
       await SettingsService.bulkUpsert([{ key: 'general.server_name', value: 'x', type: 'string' }, save(value)]);
-      expect(vi.mocked(emitEvent)).toHaveBeenLastCalledWith(expect.objectContaining({ attributes: { keys: ['general.server_name', SCRIPT_LOG_SETTING], [SCRIPT_LOG_SETTING]: value } }));
+      expect(recorded).toHaveBeenLastCalledWith(expect.objectContaining({ attributes: { keys: ['general.server_name', SCRIPT_LOG_SETTING], [SCRIPT_LOG_SETTING]: value } }));
     });
 
     it('says what is stored of a setting that is given twice: the last', async () => {
       mockReturning.mockResolvedValue([makeSettingRow({ key: SCRIPT_LOG_SETTING, value: 'true', type: 'boolean' })]);
       await SettingsService.bulkUpsert([save('false'), save('true')]);
-      expect(vi.mocked(emitEvent)).toHaveBeenLastCalledWith(expect.objectContaining({ attributes: { keys: [SCRIPT_LOG_SETTING, SCRIPT_LOG_SETTING], [SCRIPT_LOG_SETTING]: 'true' } }));
+      expect(recorded).toHaveBeenLastCalledWith(expect.objectContaining({ attributes: { keys: [SCRIPT_LOG_SETTING, SCRIPT_LOG_SETTING], [SCRIPT_LOG_SETTING]: 'true' } }));
     });
 
     it('holds the value of no other setting', async () => {
       mockReturning.mockResolvedValue([makeSettingRow()]);
       await SettingsService.upsert({ key: 'general.server_name', value: 'x', type: 'string' });
-      expect(vi.mocked(emitEvent)).toHaveBeenLastCalledWith(expect.objectContaining({ attributes: { key: 'general.server_name' } }));
+      expect(recorded).toHaveBeenLastCalledWith(expect.objectContaining({ attributes: { key: 'general.server_name' } }));
     });
   });
 

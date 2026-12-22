@@ -549,6 +549,24 @@ describe('ServerBackupService', () => {
       expect(mockSettingsUpsert.mock.calls.map(([input]) => (input as { key: string }).key)).toEqual(['smtp.host', 'smtp.auth_pass', 'smtp.from']);
     });
 
+    it.each([
+      ['turns the pruner off before its time changes', 'false', ['pruner.enabled', 'pruner.cron_expression']],
+      ['turns the pruner on after its time changed', 'true', ['pruner.cron_expression', 'pruner.enabled']],
+    ])('%s', async (_what, enabled, order) => {
+      const item = (key: string, value: string): ServerBackup['settings'][number] => ({ key, value, type: 'string', description: null, category: 'pruner' });
+      const both = [item('pruner.enabled', enabled), item('pruner.cron_expression', '0 4 * * *')];
+      mockSettingsGetByKey.mockImplementation(async (key: string) => okResult({ key, value: 'old' }));
+      mockSettingsUpsert.mockResolvedValue(okResult({}));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
+      mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
+
+      for (const settings of [both, [...both].reverse()]) {
+        mockSettingsUpsert.mockClear();
+        await ServerBackupService.restoreBackup(makeMinimalBackup({ settings }), 'OVERWRITE');
+        expect(mockSettingsUpsert.mock.calls.map(([input]) => (input as { key: string }).key)).toEqual(order);
+      }
+    });
+
     it.each(['SKIP', 'OVERWRITE'] as const)('keeps a live secret when its setting cannot be read in %s mode', async (mode) => {
       const backup = makeMinimalBackup({
         settings: [{ key: 'smtp.auth_pass', value: '__REDACTED__', type: 'password', description: null, category: 'smtp' }],

@@ -1,11 +1,17 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules } from './_setup.js';
+import type { Server } from 'node:http';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiCall, closeServer, describeIntegration, listen, loadServerModules, unwrap, userWithRole, WAIT, type ServerModules, type TestUser } from './_setup.js';
 
 const JOB = 'data-pruner-auto';
 /** Not due while the suite runs. */
 const YEARLY = '0 3 1 1 *';
 const MONTHLY = '0 3 1 * *';
 const KEYS = ['pruner.enabled', 'pruner.cron_expression'];
+const EMPTY_BACKUP = {
+  version: 1, channels: [], codeTemplateLibraries: [], codeTemplates: [], alerts: [], users: [], resources: [], channelGroups: [], tags: [],
+  channelDependencies: [], configMap: [], globalMap: [], groupMemberships: [], tagAssignments: [],
+  globalScripts: { deploy: '', undeploy: '', preprocessor: '', postprocessor: '' },
+};
 
 describeIntegration('the schedule of the data pruner (real Postgres and job queue)', () => {
   let mods: ServerModules;
@@ -80,13 +86,6 @@ describeIntegration('the schedule of the data pruner (real Postgres and job queu
     expect(await scheduled()).toEqual([YEARLY]);
   });
 
-  it('and the settings stay as they were when the time is no cron expression', async () => {
-    expect((await scheduler.updateSchedule({ enabled: true, cronExpression: 'at night' })).ok).toBe(false);
-
-    expect(await saved()).toEqual(['true', YEARLY]);
-    expect(await scheduled()).toEqual([YEARLY]);
-  });
-
   it('is removed at the start of a server whose pruner is off', async () => {
     await mods.pool.query("UPDATE system_settings SET value = 'false' WHERE key = 'pruner.enabled'");
     expect(await scheduled()).toEqual([YEARLY]);
@@ -108,5 +107,92 @@ describeIntegration('the schedule of the data pruner (real Postgres and job queu
 
     await expect.poll(async () => (await mods.pool.query<{ state: string }>('SELECT state FROM pgboss.job WHERE id = $1', [id])).rows[0]?.state, WAIT).toBe('completed');
     expect(pruneAll).toHaveBeenCalledTimes(runs);
+  });
+
+  describe('over the API', () => {
+    let admin: TestUser;
+    let server: Server;
+    let base: string;
+
+    beforeAll(async () => {
+      process.env['API_RATE_LIMIT_MAX'] = '1000000';
+      admin = await userWithRole(mods.pool, 'admin', null);
+      ({ server, base } = await listen((await import('../../src/app.js')).default));
+    });
+
+    afterAll(async () => {
+      await closeServer(server);
+      await mods.pool.query('DELETE FROM users WHERE id = $1', [admin.id]);
+    });
+
+    const call = (method: string, path: string, body?: unknown, as = admin): ReturnType<typeof apiCall> => apiCall(base, as.token, method, path, body);
+    const setting = (key: string, value: string | null): Record<string, unknown> => ({ key, value, type: key === 'pruner.enabled' ? 'boolean' : 'string', description: null, category: 'pruner' });
+    const ON = setting('pruner.enabled', 'true');
+    const OFF = setting('pruner.enabled', 'false');
+    const TIME = setting('pruner.cron_expression', MONTHLY);
+
+    const saveOne = (item: Record<string, unknown>): ReturnType<typeof apiCall> => call('PUT', `/settings/${String(item['key'])}`, item);
+    const saveBulk = (...settings: readonly Record<string, unknown>[]): ReturnType<typeof apiCall> => call('PUT', '/settings/bulk', { settings });
+    const backupOf = (settings: readonly Record<string, unknown>[]): Record<string, unknown> => ({
+      collisionMode: 'OVERWRITE',
+      backup: { ...EMPTY_BACKUP, exportedAt: new Date().toISOString(), settings },
+    });
+
+    interface Restored { readonly sections: ReadonlyArray<{ readonly section: string; readonly created: number; readonly updated: number; readonly errors: readonly string[] }> }
+
+    async function restore(...settings: readonly Record<string, unknown>[]): Promise<Restored['sections'][number]> {
+      const answer = await call('POST', '/system/backup', backupOf(settings));
+      expect(answer.status).toBe(200);
+      return (answer.json.data as Restored).sections.find((s) => s.section === 'settings')!;
+    }
+
+    it.each([
+      ['one setting', () => saveOne(TIME)],
+      ['several at once', () => saveBulk(ON, TIME)],
+    ])('follows a time saved as %s', async (_what, save) => {
+      expect((await save()).status).toBe(200);
+      expect(await scheduled()).toEqual([MONTHLY]);
+    });
+
+    it('is made and removed by the setting alone', async () => {
+      expect((await saveOne(OFF)).status).toBe(200);
+      expect(await scheduled()).toEqual([]);
+
+      expect((await saveOne(ON)).status).toBe(200);
+      expect(await scheduled()).toEqual([YEARLY]);
+    });
+
+    it.each([
+      ['pruner.enabled', []],
+      ['pruner.cron_expression', ['0 3 * * *']],
+    ])('follows the default once %s is deleted', async (key, left) => {
+      expect((await call('DELETE', `/settings/${key}`)).status).toBe(204);
+      expect(await scheduled()).toEqual(left);
+    });
+
+    it.each([
+      ['one setting', () => saveOne(TIME)],
+      ['several at once', () => saveBulk(OFF, TIME, setting('itest.pruner', 'x'))],
+      ['a deleted one', () => call('DELETE', '/settings/pruner.enabled')],
+    ])('and every setting stay as they were when the queue refuses %s', async (_what, change) => {
+      await refuseSchedules();
+
+      expect((await change()).status).toBe(500);
+
+      expect(await saved()).toEqual(['true', YEARLY]);
+      expect(await scheduled()).toEqual([YEARLY]);
+      expect((await mods.pool.query("SELECT 1 FROM system_settings WHERE key = 'itest.pruner'")).rows).toEqual([]);
+    });
+
+    it('follows a restored backup, whichever of the two it holds first', async () => {
+      await saveBulk(OFF);
+
+      expect(await restore(ON, TIME)).toMatchObject({ updated: 2, errors: [] });
+      expect(await scheduled()).toEqual([MONTHLY]);
+
+      expect(await restore(setting('pruner.cron_expression', YEARLY), OFF)).toMatchObject({ updated: 2, errors: [] });
+      expect(await scheduled()).toEqual([]);
+      expect(await saved()).toEqual(['false', YEARLY]);
+    });
   });
 });

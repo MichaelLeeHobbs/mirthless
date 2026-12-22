@@ -2,12 +2,13 @@ import { tryCatch, type Result } from 'stderr-lib';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { UpsertSettingInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
-import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
+import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { SCRIPT_LOG_SETTING, setScriptLogging } from '../lib/script-log.js';
 import { REDACTED, redactSettingValue } from '../lib/secret-redaction.js';
 import { db, type DbTransaction } from '../lib/db.js';
 import { systemSettings } from '../db/schema/index.js';
+import { changeSettings, type PrunerSchedule } from './pruner-schedule.js';
 
 export interface SettingDetail {
   readonly id: string;
@@ -88,18 +89,17 @@ function refuseMasked(inputs: readonly UpsertSettingInput[]): void {
   if (masked) throw new ServiceError('INVALID_INPUT', `Setting "${masked.key}" holds a masked value (${REDACTED}). Enter the value, or leave the setting out.`);
 }
 
-type Alongside = (tx: DbTransaction) => Promise<void>;
-
-async function saveAll(inputs: readonly UpsertSettingInput[], alongside?: Alongside): Promise<{ readonly detail: readonly SettingDetail[]; readonly cleared: boolean }> {
+async function saveAll(inputs: readonly UpsertSettingInput[]): Promise<{ readonly detail: readonly SettingDetail[]; readonly cleared: boolean; readonly schedule: PrunerSchedule | null }> {
   refuseMasked(inputs);
-  return db.transaction(async (tx) => {
-    await lockSmtp(tx, inputs.map((i) => i.key));
+  const keys = inputs.map((i) => i.key);
+  const { value, schedule } = await changeSettings(keys, async (tx) => {
+    await lockSmtp(tx, keys);
     const cleared = await clearPasswordOfChangedHost(tx, inputs);
     const detail: SettingDetail[] = [];
     for (const input of inputs) detail.push(await upsertRow(tx, input));
-    await alongside?.(tx);
     return { detail, cleared };
   });
+  return { ...value, schedule };
 }
 
 /** One read after the other, so the last one sees the last change. */
@@ -121,13 +121,9 @@ function scriptLogAttribute(inputs: readonly UpsertSettingInput[]): Record<strin
   return set === undefined ? {} : { [SCRIPT_LOG_SETTING]: set.value };
 }
 
-function recordChange(attributes: Record<string, unknown>, context: AuditContext | undefined): void {
-  emitEvent({
-    level: 'INFO', name: 'SETTINGS_CHANGED', outcome: 'SUCCESS',
-    userId: context?.userId ?? null, channelId: null,
-    serverId: null, ipAddress: context?.ipAddress ?? null,
-    attributes,
-  });
+function recordChange(attributes: Record<string, unknown>, schedule: PrunerSchedule | null, context: AuditContext | undefined): void {
+  emitSuccessEvent('SETTINGS_CHANGED', context, attributes);
+  if (schedule) emitSuccessEvent('DATA_PRUNER_SCHEDULE_UPDATED', context, { ...schedule });
 }
 
 export class SettingsService {
@@ -178,19 +174,18 @@ export class SettingsService {
 
   static async upsert(input: UpsertSettingInput, context?: AuditContext): Promise<Result<SettingDetail>> {
     return tryCatch(async () => {
-      const { detail, cleared } = await saveAll([input]);
+      const { detail, cleared, schedule } = await saveAll([input]);
       await SettingsService.applied([input.key]);
-      recordChange({ key: input.key, ...scriptLogAttribute([input]), ...clearedAttribute(cleared) }, context);
+      recordChange({ key: input.key, ...scriptLogAttribute([input]), ...clearedAttribute(cleared) }, schedule, context);
       return detail[0]!;
     });
   }
 
-  /** Nothing is saved when `alongside` fails: what it writes in the transaction and the settings belong together. */
-  static async bulkUpsert(inputs: readonly UpsertSettingInput[], context?: AuditContext, alongside?: Alongside): Promise<Result<readonly SettingDetail[]>> {
+  static async bulkUpsert(inputs: readonly UpsertSettingInput[], context?: AuditContext): Promise<Result<readonly SettingDetail[]>> {
     return tryCatch(async () => {
-      const { detail, cleared } = await saveAll(inputs, alongside);
+      const { detail, cleared, schedule } = await saveAll(inputs);
       await SettingsService.applied(inputs.map((i) => i.key));
-      recordChange({ keys: inputs.map((i) => i.key), ...scriptLogAttribute(inputs), ...clearedAttribute(cleared) }, context);
+      recordChange({ keys: inputs.map((i) => i.key), ...scriptLogAttribute(inputs), ...clearedAttribute(cleared) }, schedule, context);
       return detail;
     });
   }
@@ -206,14 +201,14 @@ export class SettingsService {
         throw new ServiceError('NOT_FOUND', `Setting "${key}" not found`);
       }
 
-      const cleared = await db.transaction(async (tx) => {
+      const { value: cleared, schedule } = await changeSettings([key], async (tx) => {
         await lockSmtp(tx, [key]);
         const clears = key === SMTP_HOST && await clearPassword(tx);
         await tx.delete(systemSettings).where(eq(systemSettings.key, key));
         return clears;
       });
       await SettingsService.applied([key]);
-      recordChange({ key, action: 'delete', ...clearedAttribute(cleared) }, context);
+      recordChange({ key, action: 'delete', ...clearedAttribute(cleared) }, schedule, context);
     });
   }
 }

@@ -1,20 +1,14 @@
-import { sql } from 'drizzle-orm';
-import { fromDrizzle, type PgBoss } from 'pg-boss';
+import type { PgBoss } from 'pg-boss';
 import { tryCatch, type Result } from 'stderr-lib';
 import { getBoss } from '../lib/queue.js';
 import { SettingsService } from './settings.service.js';
 import { DataPrunerService, type PruneAllResult } from './data-pruner.service.js';
+import { PRUNER_CRON, PRUNER_ENABLED, PRUNER_JOB, scheduleOf, type PrunerSchedule } from './pruner-schedule.js';
 import { inTurn } from '../lib/channel-turns.js';
-import { emitEvent } from '../lib/event-emitter.js';
-import { foundOrThrow, ServiceError } from '../lib/service-error.js';
+import { foundOrThrow } from '../lib/service-error.js';
 import logger from '../lib/logger.js';
 
-const JOB_NAME = 'data-pruner-auto';
-const DEFAULT_CRON = '0 3 * * *';
-
-export interface PrunerScheduleStatus {
-  readonly enabled: boolean;
-  readonly cronExpression: string;
+export interface PrunerScheduleStatus extends PrunerSchedule {
   readonly lastRunAt: string | null;
   readonly lastRunResult: PrunerLastRunResult | null;
 }
@@ -30,23 +24,18 @@ export interface PrunerLastRunResult extends Pick<
 
 const NOTHING_PRUNED = { channelsPruned: 0, totalDeleted: 0, failedChannelIds: [], expiredRecordsDeleted: 0, expiredRecordsComplete: true, expiredRecordsFailed: false };
 
-export interface UpdatePrunerScheduleInput {
-  readonly enabled: boolean;
-  readonly cronExpression: string;
-}
-
 let lastRunResult: PrunerLastRunResult | null = null;
 let lastRunAt: string | null = null;
 let workerRegistered = false;
 
 async function readEnabled(): Promise<boolean> {
-  return foundOrThrow(await SettingsService.getByKey('pruner.enabled'))?.value === 'true';
+  return scheduleOf(foundOrThrow(await SettingsService.getByKey(PRUNER_ENABLED))?.value, null).enabled;
 }
 
-async function readSchedule(): Promise<UpdatePrunerScheduleInput> {
-  const enabled = await readEnabled();
-  const cron = foundOrThrow(await SettingsService.getByKey('pruner.cron_expression'));
-  return { enabled, cronExpression: cron?.value ?? DEFAULT_CRON };
+async function readSchedule(): Promise<PrunerSchedule> {
+  const enabled = foundOrThrow(await SettingsService.getByKey(PRUNER_ENABLED));
+  const cron = foundOrThrow(await SettingsService.getByKey(PRUNER_CRON));
+  return scheduleOf(enabled?.value, cron?.value);
 }
 
 /** A job may come from a schedule that should be gone, or have been sent before the pruner was turned off. */
@@ -78,8 +67,8 @@ async function runScheduled(): Promise<void> {
 async function startInTurn(boss: PgBoss): Promise<void> {
   // pg-boss v10+ requires explicit queue creation.
   if (!workerRegistered) {
-    await boss.createQueue(JOB_NAME);
-    await boss.work(JOB_NAME, runScheduled);
+    await boss.createQueue(PRUNER_JOB);
+    await boss.work(PRUNER_JOB, runScheduled);
     workerRegistered = true;
   }
 
@@ -87,11 +76,11 @@ async function startInTurn(boss: PgBoss): Promise<void> {
   const { enabled, cronExpression } = await readSchedule();
 
   if (enabled) {
-    await boss.schedule(JOB_NAME, cronExpression, {});
+    await boss.schedule(PRUNER_JOB, cronExpression, {});
     logger.info({ cron: cronExpression }, 'Pruner scheduler started');
   } else {
     // Only an orderly stop removes it, so one of a server that crashed can be left.
-    await boss.unschedule(JOB_NAME);
+    await boss.unschedule(PRUNER_JOB);
     logger.info({ component: 'pruner' }, 'Pruner scheduler disabled');
   }
 }
@@ -105,7 +94,7 @@ export class PrunerSchedulerService {
         return;
       }
 
-      await inTurn(JOB_NAME, () => startInTurn(boss));
+      await inTurn(PRUNER_JOB, () => startInTurn(boss));
     });
   }
 
@@ -114,7 +103,7 @@ export class PrunerSchedulerService {
       const boss = getBoss();
       if (!boss) return;
 
-      await boss.unschedule(JOB_NAME);
+      await boss.unschedule(PRUNER_JOB);
       logger.info({ component: 'pruner' }, 'Pruner scheduler stopped');
     });
   }
@@ -126,45 +115,28 @@ export class PrunerSchedulerService {
   }
 
   static async updateSchedule(
-    input: UpdatePrunerScheduleInput,
+    { enabled, cronExpression }: PrunerSchedule,
   ): Promise<Result<PrunerScheduleStatus>> {
-    return inTurn(JOB_NAME, () => tryCatch(async () => {
-      const { enabled, cronExpression } = input;
-      const boss = getBoss();
-      // Turning it off needs no queue: each job asks the setting.
-      if (enabled && !boss) throw new ServiceError('UNAVAILABLE', 'The job queue is not running, so the pruner cannot be scheduled.');
-
+    return tryCatch(async () => {
       const saved = await SettingsService.bulkUpsert([
         {
-          key: 'pruner.enabled',
+          key: PRUNER_ENABLED,
           value: String(enabled),
           type: 'boolean',
           description: 'Enable automatic data pruning',
           category: 'pruner',
         },
         {
-          key: 'pruner.cron_expression',
+          key: PRUNER_CRON,
           value: cronExpression,
           type: 'string',
           description: 'Cron expression for data pruner schedule',
           category: 'pruner',
         },
-      ], undefined, async (tx) => {
-        const inTheSave = { db: fromDrizzle(tx, sql) };
-        if (enabled) await boss?.schedule(JOB_NAME, cronExpression, {}, inTheSave);
-        else await boss?.unschedule(JOB_NAME, '', inTheSave);
-      });
+      ]);
       if (!saved.ok) throw saved.error;
-      logger.info({ cron: cronExpression }, enabled ? 'Pruner schedule updated' : 'Pruner schedule disabled');
-
-      emitEvent({
-        level: 'INFO', name: 'DATA_PRUNER_SCHEDULE_UPDATED', outcome: 'SUCCESS',
-        userId: null, channelId: null, serverId: null, ipAddress: null,
-        attributes: { enabled, cronExpression },
-      });
-
       return { enabled, cronExpression, lastRunAt, lastRunResult };
-    }));
+    });
   }
 
   /** Tests only. */
