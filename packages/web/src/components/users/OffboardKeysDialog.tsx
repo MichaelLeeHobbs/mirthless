@@ -72,9 +72,9 @@ export function OffboardKeysDialog({ target, canTakeOver, isPending, error, onCo
   const stopping = keys.filter((k) => !taken.has(k.id)).length;
 
   return (
-    <Dialog open={target !== null} onClose={onCancel} maxWidth="sm" fullWidth>
+    <Dialog open={target !== null} onClose={() => { if (!isPending) onCancel(); }} maxWidth="sm" fullWidth>
       <DialogTitle>Disable {target?.username}</DialogTitle>
-      <DialogContent>
+      <DialogContent inert={isPending}>
         <Stack spacing={2}>
           {error && <Alert severity="error">{error}</Alert>}
           <DialogContentText>{target?.username} will no longer be able to sign in.</DialogContentText>
@@ -87,7 +87,7 @@ export function OffboardKeysDialog({ target, canTakeOver, isPending, error, onCo
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={onCancel} disabled={isPending}>Cancel</Button>
         <Button variant="contained" color="warning" disabled={isPending} onClick={() => { onConfirm([...taken]); }}>Disable</Button>
       </DialogActions>
     </Dialog>

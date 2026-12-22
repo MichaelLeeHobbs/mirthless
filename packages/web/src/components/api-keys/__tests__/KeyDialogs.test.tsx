@@ -55,6 +55,16 @@ describe('OffboardKeysDialog', () => {
     return onConfirm;
   };
 
+  it('takes no input and stays open while the user is being disabled, so no key is ticked that was not sent', () => {
+    const onCancel = vi.fn();
+    open({ isPending: true, onCancel });
+
+    expect(screen.getByRole('checkbox', { name: 'Take ownership of Lab feed', hidden: true }).closest('[inert]')).not.toBeNull();
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
   it('warns that every key stops, names them, and takes none over unless asked', () => {
     const onConfirm = open();
     expect(screen.getByText(/2 API keys they issued will stop now/)).toBeTruthy();
@@ -95,6 +105,16 @@ describe('IssueKeyDialog', () => {
     expect(screen.getByText(/where you hold its permissions/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Feed' } });
     await waitFor(() => { expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe('Feed'); });
+  });
+
+  it('takes no input and stays open while the key is being issued', () => {
+    const onClose = vi.fn();
+    themed(<IssueKeyDialog open saving error={null} onIssue={vi.fn()} onClose={onClose} />);
+
+    expect(screen.getByLabelText(/^Name/).closest('[inert]')).not.toBeNull();
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('cannot be sent until it names permissions and an end', () => {

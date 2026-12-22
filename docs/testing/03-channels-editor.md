@@ -14,6 +14,7 @@
 | 3.6  | Save success message            | Edit a field and click Save                                      | Green "Channel saved successfully" alert appears, clears after 3s    |        |       |
 | 3.7  | Unsaved changes — stay          | Modify a field, click back arrow, click "Stay" in dialog         | Dialog closes, still on editor, changes preserved                    |        |       |
 | 3.8  | Unsaved changes — leave         | Modify a field, click back arrow, click "Leave" in dialog        | Navigated to list, changes discarded                                 |        |       |
+| 3.8a | Leave during a save             | On a slow connection, modify a field, click Save, then at once a sidebar link | The dialog appears. Once the save has worked, the other page opens by itself; when it fails, "Stay" shows the edits and the error |        |       |
 | 3.9  | Enabled/disabled badge          | Toggle enabled on Summary tab                                    | Badge in header updates (Enabled/Disabled with correct color)        |        |       |
 | 3.10 | Tab navigation                  | Click each tab: Summary, Source, Destinations, Scripts, Advanced | Correct tab content displays for each                                |        |       |
 | 3.11 | Long name truncates in header   | Edit channel with 255-char name                                  | Title truncated with ellipsis, full name on hover                    |        |       |

@@ -196,9 +196,9 @@ export function ConfigMapPage(): ReactNode {
         </TableContainer>
       </Paper>
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={dialogOpen} onClose={() => { if (!upsertMutation.isPending) setDialogOpen(false); }} maxWidth="sm" fullWidth>
         <DialogTitle>{editing ? 'Edit Entry' : 'Add Entry'}</DialogTitle>
-        <DialogContent>
+        <DialogContent inert={upsertMutation.isPending}>
           <TextField
             autoFocus
             label="Category"
@@ -227,7 +227,7 @@ export function ConfigMapPage(): ReactNode {
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
+          <Button onClick={() => setDialogOpen(false)} disabled={upsertMutation.isPending}>Cancel</Button>
           <Button
             variant="contained"
             onClick={handleSave}

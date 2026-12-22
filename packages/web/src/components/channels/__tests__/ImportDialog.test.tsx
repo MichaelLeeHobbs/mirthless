@@ -10,19 +10,40 @@ const { ImportDialog } = await import('../ImportDialog.js');
 
 afterEach(() => { cleanup(); post.mockReset(); });
 
-async function importAnswering(result: ImportResult): Promise<void> {
-  post.mockResolvedValue({ success: true, data: result });
-  render(<ImportDialog open onClose={vi.fn()} onSuccess={vi.fn()} />);
+async function startImport(onClose = vi.fn()): Promise<void> {
+  render(<ImportDialog open onClose={onClose} onSuccess={vi.fn()} />);
   const file = new File(['{"channels":[{}]}'], 'channels.json', { type: 'application/json' });
   // jsdom's File has no text().
   Object.defineProperty(file, 'text', { value: () => Promise.resolve('{"channels":[{}]}') });
   fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
   fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
+}
+
+async function importAnswering(result: ImportResult): Promise<void> {
+  post.mockResolvedValue({ success: true, data: result });
+  await startImport();
   await screen.findByText(/^Import (complete|partly done)/);
 }
 
 const alerts = (): Array<{ text: string | null; severity: string | undefined }> =>
   screen.getAllByRole('alert').map((a) => ({ text: a.textContent, severity: /color(Success|Warning|Info|Error)/.exec(a.className)?.[1] }));
+
+it('takes no other file and stays open while an import runs, so its result is shown beside its own file', async () => {
+  let answer: (result: unknown) => void = () => undefined;
+  post.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  const onClose = vi.fn();
+  await startImport(onClose);
+  await screen.findByRole('button', { name: 'Importing...' });
+
+  expect(screen.getByText('Select File').closest('[inert]')).not.toBeNull();
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+
+  answer({ success: true, data: { created: 1, updated: 0, skipped: 0, errors: [], notices: [] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+  expect(onClose).toHaveBeenCalledOnce();
+});
 
 describe('ImportDialog result', () => {
   it('says that a deleted channel is back, and how many sends wait on its queues', async () => {

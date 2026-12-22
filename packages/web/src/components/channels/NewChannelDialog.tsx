@@ -90,7 +90,7 @@ export function NewChannelDialog({ open, onClose }: NewChannelDialogProps): Reac
     <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
       <form onSubmit={handleSubmit(onSubmit)}>
         <DialogTitle>New Channel</DialogTitle>
-        <DialogContent>
+        <DialogContent inert={createChannel.isPending}>
           <Stack spacing={2} sx={{ mt: 1 }}>
             {createChannel.isError ? (
               <Alert severity="error">{createChannel.error.message}</Alert>

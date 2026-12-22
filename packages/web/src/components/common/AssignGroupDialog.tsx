@@ -65,9 +65,9 @@ export function AssignGroupDialog({ open, onClose, channelId, movingTo }: Assign
   const helperText = multiGroupNote(currentNames);
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+    <Dialog open={open} onClose={() => { if (!saving) onClose(); }} maxWidth="xs" fullWidth>
       <DialogTitle>Change Group</DialogTitle>
-      <DialogContent>
+      <DialogContent inert={saving}>
         {error ? (
           <ErrorState title="Couldn't load this channel's group, so it can't be changed" error={error} onRetry={retry} />
         ) : !known ? (

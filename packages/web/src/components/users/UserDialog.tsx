@@ -101,9 +101,9 @@ export function UserDialog({ open, user, isSelf, onClose, onSave, error, saving 
   const isValid = username.length > 0 && email.length > 0 && (isEdit || password.length >= 8) && accessComplete;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    <Dialog open={open} onClose={() => { if (!saving) onClose(); }} maxWidth="md" fullWidth>
       <DialogTitle>{isEdit ? 'Edit User' : 'Create User'}</DialogTitle>
-      <DialogContent>
+      <DialogContent inert={saving}>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         <Grid container spacing={2} sx={{ mt: 0.5 }}>
           <Grid size={12}>
@@ -171,7 +171,7 @@ export function UserDialog({ open, user, isSelf, onClose, onSave, error, saving 
         </Grid>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose} disabled={saving}>Cancel</Button>
         <Button
           variant="contained"
           onClick={handleSave}

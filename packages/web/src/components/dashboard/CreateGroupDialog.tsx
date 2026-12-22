@@ -46,9 +46,9 @@ export function CreateGroupDialog({ open, onClose }: CreateGroupDialogProps): Re
   }, [name, description, createGroup, notify, handleClose]);
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth>
+    <Dialog open={open} onClose={() => { if (!createGroup.isPending) handleClose(); }} maxWidth="xs" fullWidth>
       <DialogTitle>New Group</DialogTitle>
-      <DialogContent>
+      <DialogContent inert={createGroup.isPending}>
         {error ? (
           <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>
         ) : null}
