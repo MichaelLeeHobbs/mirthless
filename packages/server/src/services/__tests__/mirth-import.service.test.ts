@@ -669,7 +669,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, listener(contextPath, status));
 
     expect(convert4x(swap('', '')).sourceConnectorProperties).toEqual({
-      host: '0.0.0.0', port: 8081, path: '/', matchSubpaths: true, responseContentType: 'application/json',
+      host: '0.0.0.0', port: 8081, path: '/', matchSubpaths: true, responseContentType: 'application/json; charset=UTF-8',
     });
     expect(convert4x(swap('api', '202')).sourceConnectorProperties).toMatchObject({ path: '/api', responseStatusCode: 202 });
     // Every key the importer writes is one the HTTP schema accepts, so the channel deploys.
@@ -911,7 +911,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
 
     expect(channel.destinations[0]?.properties).toEqual({
       url: 'http://api/orders/${accession}', method: 'PUT', headers: { 'X-Source': 'HUB, LAB' }, parameters: { site: '${site}' },
-      contentType: 'application/json', basicAuth: { username: 'mirth', password: 's3cret' }, template: '{"a":"${accession}"}',
+      contentType: 'application/json; charset=UTF-8', responseTimeout: 30000, basicAuth: { username: 'mirth', password: 's3cret' }, template: '{"a":"${accession}"}',
     });
     expect(validateConnectorProperties('HTTP', 'destination', channel.destinations[0]?.properties ?? {})).toMatchObject({ ok: true });
     expect(channel.destinations[1]?.properties).toEqual({
@@ -1273,7 +1273,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
 
       it('warns once that Mirth reads text with no declared charset as ISO-8859-1, and once that it keeps binary bodies', () => {
         const result = listener('UTF-8', MIRTH_BINARY_TYPES);
-        const warnings = warningsWith(result, 'HTTP Listener');
+        const warnings = warningsWith(result, '(415)');
         expect(warnings).toHaveLength(2);
         expect(warnings.every((w) => w.includes('Channel "4x Listener"') && w.includes('415') && w.includes('bodyCharset'))).toBe(true);
         expect(warnings[0]).toContain('ISO-8859-1');
@@ -1281,7 +1281,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       });
 
       it('does not warn about binary bodies when Mirth treats none as binary', () => {
-        const warnings = warningsWith(listener('UTF-8', ' '), 'HTTP Listener');
+        const warnings = warningsWith(listener('UTF-8', ' '), '(415)');
         expect(warnings).toHaveLength(1);
         expect(warnings[0]).toContain('ISO-8859-1');
       });

@@ -80,7 +80,7 @@ What people can write inside a channel and what the system promises about it: la
 - SCR-ISO-03: source: docs/user/capabilities.md "Write scripts in JavaScript or TypeScript" (Limits); ROADMAP "Remaining for v1.0" (worker threads); #348 ("within a stated latency"), #402; D-212. The 1 second is the drafter's number.
 - SCR-ISO-04: source: #402, #348; packages/engine/src/sandbox/README.md "Notes / limitations" (no memory limit today). The size of the limit is in no source.
 - SCR-ISO-05: source: docs/design/04-transformer-sandbox.md "The Problem"; docs/user/scripting-api.md "What a script does not have"; D-129, D-206, D-223, D-329, D-339. Conflict: SECURITY.md and scripting-api.md promise best effort, not a boundary, and tell sites to trust script authors with the server; design 04's goal kept as the rule, and #402 asks for the decision that could meet it.
-- SCR-ISO-06: source: docs/user/scripting-api.md "Optional IO bridges"; D-227 for the reason redirects are not followed; D-421 for the decompressed size; the 30 seconds is from code. Which addresses a call may reach is SEC-NET-01 and SEC-NET-02 (D-235).
+- SCR-ISO-06: source: docs/user/scripting-api.md "Optional IO bridges"; D-227 for the reason redirects are not followed; D-422 for the decompressed size; the 30 seconds is from code. Which addresses a call may reach is SEC-NET-01 and SEC-NET-02 (D-235).
 
 ## Errors and logging (ERR)
 
