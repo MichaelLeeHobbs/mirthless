@@ -17,7 +17,15 @@ const EVENT = 'insert into "events"';
 /** What Postgres sends when no transaction is open: what it was sent is committed, or rolled back. */
 const READY_AND_IDLE = Buffer.from([0x5a, 0, 0, 0, 5, 0x49]);
 
-type Break = 'before it arrives' | 'after its commit';
+/** What Postgres answers a statement with when it ends the connection, before it closes it. */
+const ENDED = ((): Buffer => {
+  const fields = Buffer.from(`SFATAL\0C57P01\0Mterminating connection due to administrator command\0\0`);
+  const length = Buffer.alloc(4);
+  length.writeInt32BE(fields.length + length.length);
+  return Buffer.concat([Buffer.from('E'), length, fields]);
+})();
+
+type Break = 'before it arrives' | 'after its commit' | 'as Postgres ends it';
 
 /** Between the server and Postgres. `breakNext` breaks the connection of the next such statement, once. */
 class BreakingProxy {
@@ -61,6 +69,8 @@ class BreakingProxy {
         const { when } = this.next;
         this.next = null;
         if (when === 'before it arrives') { drop(); return; }
+        // Later than the answer, so that one who takes the connection again at once is sure to lose it.
+        if (when === 'as Postgres ends it') { client.write(ENDED); setTimeout(drop, 100); return; }
         end = Buffer.alloc(0);
       }
       database.write(sent);
@@ -205,6 +215,32 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
     expect(await mods.db.transaction(() => Promise.resolve('served'))).toBe('served');
   });
 
+  it.each(['begin', 'rollback'])('a connection that Postgres ends at the %s of a transaction is not given to the next statement', async (statement) => {
+    proxy.breakNext('as Postgres ends it', statement);
+
+    await expect(mods.db.transaction(() => Promise.reject(new Error('undone')))).rejects.toThrow('Failed query (57P01)');
+
+    expect((await mods.pool.query('SELECT 1 AS served')).rows).toEqual([{ served: 1 }]);
+  });
+
+  it('a connection whose transaction was committed or rolled back stays in the pool', async () => {
+    const released: { readonly pid: number; readonly closed: boolean }[] = [];
+    const note = (closed: unknown, client: unknown): void => { released.push({ pid: (client as { readonly processID: number }).processID, closed: Boolean(closed) }); };
+    const pidOf = async (tx: Pick<typeof mods.db, 'execute'>): Promise<number> => (await tx.execute<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    let failed = 0;
+    mods.pool.on('release', note);
+    try {
+      const committed = await mods.db.transaction(pidOf);
+      await expect(mods.db.transaction(async (tx) => { failed = await pidOf(tx); throw new Error('undone'); })).rejects.toThrow('undone');
+
+      const own = released.filter(({ pid }) => pid === committed || pid === failed);
+      expect(own.length).toBeGreaterThanOrEqual(2);
+      expect(own.filter(({ closed }) => closed)).toEqual([]);
+    } finally {
+      mods.pool.off('release', note);
+    }
+  });
+
   describe('resent or deleted', () => {
     const NO_ANSWER = { status: 500, json: { error: { code: 'INTERNAL' } } };
     let messageId: number;
@@ -231,7 +267,7 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
       ['alone', (id: number): Promise<ApiAnswer<unknown>> => apiCall(base, sender.token, 'DELETE', `/channels/${channelId}/messages/${String(id)}`),
         (id: number): unknown => ({ name: 'MESSAGE_DELETED', level: 'WARN', userId: sender.id, attributes: { messageId: id } })],
       ['in bulk', (id: number): Promise<ApiAnswer<unknown>> => apiCall(base, sender.token, 'DELETE', `/channels/${channelId}/messages/bulk`, { messageIds: [id] }),
-        (): unknown => ({ name: 'MESSAGES_DELETED', level: 'INFO', userId: sender.id, attributes: { deletedCount: 1 } })],
+        (id: number): unknown => ({ name: 'MESSAGES_DELETED', level: 'INFO', userId: sender.id, attributes: { deletedCount: 1, messageIds: [id] } })],
     ] as const;
 
     it('a resend that was made has its event, although its answer was lost', async () => {
