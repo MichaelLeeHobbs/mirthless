@@ -84,7 +84,7 @@ The server exposes Prometheus metrics at **`/metrics`**: Node's process metrics,
 | `galvanigraph_db_pool_total` | Gauge | Connections the server's database pool holds, idle ones and ones still connecting included, when read. The job queue has a pool of its own, which is not in it |
 | `galvanigraph_db_pool_idle` | Gauge | Idle connections of that pool, when read |
 
-A request's `route` label is the route's pattern, such as `/api/v1/channels/:id`, never the path that was asked for. A request that reached no route, because the path is unknown or it was refused before its route (no valid sign-in, or a rate limit), has the label `unmatched`, as do the files of `/api-docs`; its status code says which. The request log has the path of each one.
+A request's `route` label is the route's pattern, such as `/api/v1/channels/:id`, never the path that was asked for. A request that was answered before it reached a route has the label `unmatched`; its status code tells the cases apart. That is an unknown path, a file of `/api-docs`, and anything refused earlier, such as a caller with no valid sign-in (401) or one who must change their password first (403), a rate limit (429), a body that cannot be read (400, 413) or a database that cannot be reached to check the sign-in (503). With `LOG_LEVEL` at `info` or `debug`, the request log has the path of each one. When a route's handler fails with an unexpected error, or a sign-in request's body cannot be read, the label has only the last part of the pattern, such as `/:id` or `/login` ([#533](https://github.com/MichaelLeeHobbs/mirthless/issues/533)).
 
 **Access control — auth-gated by default.** `/metrics` requires authentication and the
 `system:info` permission **unless** `METRICS_PUBLIC=true` is set. Only set

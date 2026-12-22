@@ -765,7 +765,9 @@ An SMTP destination read SENT when the mail server refused some of the recipient
 
 ## HTTP metrics label requests by route only (D-406)
 
-In `http_requests_total` and `http_request_duration_seconds`, a request that reached no route now has the `route` label `unmatched`: an unknown path, a request refused before its route (no valid sign-in, or a rate limit) and the files of `/api-docs`. Before, the label was the path that was asked for. A dashboard or alert that selects one of those paths by its label finds nothing any more: select `route="unmatched"` with the status code, and read the paths in the request log.
+In `http_requests_total` and `http_request_duration_seconds`, a request that was answered before it reached a route now has the `route` label `unmatched`: an unknown path, a file of `/api-docs`, and anything refused earlier, such as no valid sign-in (401), a rate limit (429) or a database that cannot be reached to check the sign-in (503). Before, the label was the path that was asked for, with each UUID as `:id`. So a panel or alert on a named route, such as `/api/v1/channels`, no longer counts those refusals: add `route="unmatched"` with the status code. With `LOG_LEVEL` at `info` or `debug`, the request log has the paths.
+
+Two labels of real routes change too. A list or create route loses the slash at its end (`/api/v1/channels/` is now `/api/v1/channels`), which is how the refusal audit already writes it, and the part a router is mounted at is always in lower case.
 
 ## Standard upgrade (Docker)
 

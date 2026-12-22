@@ -100,7 +100,7 @@ describe('metricsMiddleware', () => {
     expect(labels['route']).toBe('/api/v1/channels/:id');
   });
 
-  it('labels a request that matched no route the same whatever its path', () => {
+  it('MON-MET-03: labels a request that matched no route the same whatever its path', () => {
     for (const path of ['/nothing-1', '/api/v1/patients/MRN123', '/api/v1/channels/550e8400-e29b-41d4-a716-446655440000']) {
       const res = createMockResponse();
       metricsMiddleware(createMockRequest({ path }) as unknown as Request, res, vi.fn());
@@ -119,6 +119,16 @@ describe('metricsMiddleware', () => {
     res.emit('finish');
 
     expect(mockInc).toHaveBeenCalledWith({ method: 'GET', route: '/api/v1/channels/:id', status_code: '200' });
+  });
+
+  it('labels a router\'s own route with its mount path, without a slash at the end', () => {
+    const req = createMockRequest({ baseUrl: '/api/v1/channels', route: { path: '/' } });
+    const res = createMockResponse();
+
+    metricsMiddleware(req as unknown as Request, res, vi.fn());
+    res.emit('finish');
+
+    expect(mockInc).toHaveBeenCalledWith({ method: 'GET', route: '/api/v1/channels', status_code: '200' });
   });
 
   it('includes correct status_code label', () => {

@@ -101,7 +101,7 @@ describe('the route label of the HTTP metrics', () => {
     return res.status;
   }
 
-  it('gives unknown and refused paths one series per status code, with nothing of the path', async () => {
+  it('MON-MET-03: gives unknown and refused paths one series per status code, with nothing of the path', async () => {
     const { signAccessToken } = await import('../../lib/jwt.js');
     const token = signAccessToken({ userId: 'u-1', sessionId: 's-1' });
 
