@@ -5,7 +5,7 @@ import { ServiceError } from '../lib/service-error.js';
 import { whyNotTaking } from '../lib/taking-messages.js';
 import { db } from '../lib/db.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
-import { messageContent, connectorMessages } from '../db/schema/index.js';
+import { messages, messageContent, connectorMessages } from '../db/schema/index.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { deleteMessagesByIds, type DeletedMessages } from './message-delete-helper.js';
 import { MessageService } from './message.service.js';
@@ -197,9 +197,10 @@ export class MessageReprocessService {
         .select({
           status: connectorMessages.status,
           // With the status, in one statement: read after it, a send that ended in between would look like none.
-          open: sql<boolean>`EXISTS (SELECT 1 FROM messages m WHERE m.channel_id = ${channelId} AND m.id = ${messageId} AND NOT m.processed)`,
+          open: sql<boolean>`${messages.processed} IS FALSE`,
         })
-        .from(connectorMessages)
+        .from(messages)
+        .rightJoin(connectorMessages, and(eq(messages.channelId, connectorMessages.channelId), eq(messages.id, connectorMessages.messageId)))
         .where(and(
           eq(connectorMessages.channelId, channelId),
           eq(connectorMessages.messageId, messageId),
