@@ -855,9 +855,11 @@ The error a FHIR destination stores and alerts with no longer holds text from th
 
 Errors stored before the upgrade keep their text until the message is pruned.
 
-## A file the channel could not store is logged at each poll (#441)
+## A message that could not be stored is in the log, with the reason (#441)
 
-A File or SFTP source left such a file in place and read it again at the next poll without a word. Each time it now logs an ERROR with the file's name and the reason the database gave, so new errors after the upgrade can be about files that have been waiting for a while. A file that can never be stored (text with U+0000 on a channel that stores its content without encryption) logs it until you take it out. The same reason is now in the log of every other source, in the alert for an HL7 batch that was not recorded whole, and in the answer to someone who sends a message from the web UI.
+A File or SFTP source left a file whose message could not be stored in place and read it again at the next poll without a word, and a TCP/MLLP source answered AE without one. Each now logs an ERROR with the reason, at every poll and for every file, so new errors after the upgrade can be about files that have been waiting for a while, and an outage of the database logs one for each waiting file. A file that can never be stored (text with U+0000 on a channel that stores its content without encryption, database error 22021) logs it until you take it out.
+
+"Failed to initialize message" and "Failed to create message" now go on with the reason, which for a database error is its code and the statement, without the values. Wherever that error already went, the reason goes too: the log, the alerts for an HL7 batch and for a Kafka or AMQP source that stopped, the error stored with a message sent to another channel, what `routeMessage` throws, and the answer to someone who sends or reprocesses a message.
 
 ## Standard upgrade (Docker)
 

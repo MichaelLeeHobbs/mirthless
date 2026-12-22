@@ -153,6 +153,7 @@ function makeJob(overrides: Partial<QuarantinedFile> = {}): Run {
     file: '/in/a.hl7',
     minAgeMs: 1_000,
     version: versions(LISTED),
+    live: () => true,
     read: async () => { calls.push('read'); return RAW; },
     dispatcher: async () => { calls.push('dispatch'); return ok({ messageId: 1 }); },
     postProcess: async () => { calls.push('post'); },
@@ -197,7 +198,20 @@ describe('dispatchQuarantined', () => {
     expect(job.ledger.has(KEY)).toBe(false);
     expect(log.errors).toHaveLength(2);
     expect(log.errors[1]!.obj).toMatchObject({ file: '/in/a.hl7', errMsg: 'queue full' });
-    expect(log.errors[1]!.msg).toBe('Pipeline did not store this file; it is left in place and read again at the next poll');
+    expect(log.errors[1]!.msg).toBe('Pipeline did not take this file; it is left in place and read again at the next poll');
+  });
+
+  // The engine has logged why a halted batch ended, and nothing failed (D-394).
+  it('only warns when the source was stopping', async () => {
+    const { job, log } = makeJob({
+      live: () => false, dispatcher: async () => ({ ok: false, value: null, error: stderr('halted') }),
+    });
+    await dispatchQuarantined(job);
+    expect(log.errors).toEqual([]);
+    expect(log.warnings).toEqual([{
+      obj: expect.objectContaining({ file: '/in/a.hl7', errMsg: 'halted' }),
+      msg: 'Pipeline did not take this file while the source was stopping; it is left in place and read again after the next start',
+    }]);
   });
 
   it('quarantines and persists, without post-processing, a file the pipeline recorded an error for', async () => {

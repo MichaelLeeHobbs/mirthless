@@ -122,6 +122,8 @@ export interface QuarantinedFile {
   readonly dispatcher: MessageDispatcher;
   /** True once the source takes no more files: one that was only read stays for the next start. */
   readonly stopped?: () => boolean;
+  /** False once a stop or halt is asked for: a message it cut off is no failure. */
+  readonly live: () => boolean;
   /** `null` leaves the file where it is, to be read again. */
   readonly postProcess: (() => Promise<void>) | null;
 }
@@ -213,12 +215,10 @@ export async function dispatchQuarantined(job: QuarantinedFile): Promise<void> {
 
   const result = await job.dispatcher(taken.raw);
   if (!result.ok) {
-    logger.error(
-      { ...errorInfo(result.error), file },
-      taken.gone
-        ? 'File was gone once it was read, and the pipeline did not take it: its content is lost'
-        : 'Pipeline did not store this file; it is left in place and read again at the next poll',
-    );
+    const entry = { ...errorInfo(result.error), file };
+    if (taken.gone) logger.error(entry, 'File was gone once it was read, and the pipeline did not take it: its content is lost');
+    else if (job.live()) logger.error(entry, 'Pipeline did not take this file; it is left in place and read again at the next poll');
+    else logger.warn(entry, 'Pipeline did not take this file while the source was stopping; it is left in place and read again after the next start');
     return;
   }
 

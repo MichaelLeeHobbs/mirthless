@@ -286,13 +286,13 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
     connection.waiting -= 1;
     connection.inHand = true;
     try {
-      await this.processMessage(content, connection);
+      await this.processMessage(run, content, connection);
     } finally {
       connection.inHand = false;
     }
   }
 
-  private async processMessage(content: string, connection: Connection): Promise<void> {
+  private async processMessage(run: Run, content: string, connection: Connection): Promise<void> {
     if (!this.dispatcher) return;
     const { socket } = connection;
 
@@ -306,6 +306,11 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
     };
 
     const result = await this.dispatcher(raw);
+    if (!result.ok) {
+      const entry = { ...errorInfo(result.error), remoteAddress: raw.sourceMap['remoteAddress'] };
+      if (run.live) this.logger.error(entry, 'Pipeline did not take the MLLP message; its sender gets an error');
+      else this.logger.warn(entry, 'Pipeline did not take the MLLP message while the source was stopping');
+    }
     const answer = this.passthroughFrame(result) ?? this.ackFrame(content, result);
     if (!socket.writable) return;
     socket.write(answer);
