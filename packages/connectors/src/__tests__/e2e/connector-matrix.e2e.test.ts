@@ -82,14 +82,10 @@ describe('File connector (drop a file in → transform → write a file out)', (
     await fs.writeFile(path.join(srcDir, 'input.hl7'), 'MSH|^~\\&|FILE|IN');
 
     const outPath = path.join(destDir, '1.out');
-    await vi.waitFor(async () => { await fs.access(outPath); }, DELIVERY_WAIT);
-
-    const written = await fs.readFile(outPath, 'utf-8');
-    expect(written).toBe('MSH|^~\\&|FILE|IN::processed');
+    await vi.waitFor(async () => { expect(await fs.readFile(outPath, 'utf-8')).toBe('MSH|^~\\&|FILE|IN::processed'); }, DELIVERY_WAIT);
+    // The source deletes the file only once its dispatch has returned (#451).
+    await vi.waitFor(async () => { expect(await fs.readdir(srcDir)).toEqual([]); }, DELIVERY_WAIT);
     expect(channel.store.messageCount()).toBe(1);
-
-    const remaining = await fs.readdir(srcDir);
-    expect(remaining).not.toContain('input.hl7');
   }, 15_000);
 });
 
