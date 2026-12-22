@@ -1,5 +1,6 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
+import { scriptText } from './script-text.js';
 
 export interface JavaScriptDispatcherConfig {
   readonly script: string;
@@ -68,11 +69,7 @@ export class JavaScriptDispatcher implements DestinationConnectorRuntime {
         };
       }
 
-      const responseContent = result.value !== null && result.value !== undefined
-        ? String(result.value)
-        : '';
-
-      return { status: 'SENT' as const, content: responseContent };
+      return { status: 'SENT' as const, content: scriptText(result.value) };
     });
   }
 
