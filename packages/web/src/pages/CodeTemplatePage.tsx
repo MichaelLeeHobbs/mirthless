@@ -111,6 +111,11 @@ export function CodeTemplatePage(): ReactNode {
     });
   }, []);
 
+  /** The open one only if it is gone: another may have been opened while the delete ran. */
+  const closeTemplates = (isGone: (template: CodeTemplateDetail) => boolean): void => {
+    setSelectedTemplate((current) => (current && isGone(current) ? null : current));
+  };
+
   const handleDeselectTemplate = useCallback((): void => {
     requestSelectTemplate(null);
   }, [requestSelectTemplate]);
@@ -182,9 +187,7 @@ export function CodeTemplatePage(): ReactNode {
         void (async () => {
           try {
             await deleteLibrary.mutateAsync(lib.id);
-            if (selectedTemplate?.libraryId === lib.id) {
-              setSelectedTemplate(null);
-            }
+            closeTemplates((t) => t.libraryId === lib.id);
             notify('Library deleted', 'success');
           } catch (e) {
             notify(e instanceof Error ? e.message : 'Failed to delete library', 'error');
@@ -252,7 +255,7 @@ export function CodeTemplatePage(): ReactNode {
         void (async () => {
           try {
             await deleteTemplate.mutateAsync(id);
-            setSelectedTemplate(null);
+            closeTemplates((t) => t.id === id);
             notify('Template deleted', 'success');
           } catch (e) {
             notify(e instanceof Error ? e.message : 'Failed to delete template', 'error');

@@ -1,6 +1,6 @@
 import { useAddressId } from '../hooks/use-address-id.js';
 import { useBeforeUnload } from '../hooks/use-beforeunload.js';
-import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode, type SyntheticEvent } from 'react';
+import { useState, useEffect, useCallback, useMemo, type ReactNode, type SyntheticEvent } from 'react';
 import { useLocation, useNavigate, useBlocker } from 'react-router';
 import { useForm } from 'react-hook-form';
 import Box from '@mui/material/Box';
@@ -162,7 +162,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   /** Of the channel the form was filled from. */
   const [revision, setRevision] = useState(0);
 
-  const { data: channel, isLoading, isError, error: loadError } = useChannel(isEditMode ? id : null);
+  const { data: channel, isPending, isError, error: loadError } = useChannel(isEditMode ? id : null);
   const createChannel = useCreateChannel();
   const updateChannel = useUpdateChannel();
   const isSaving = createChannel.isPending || updateChannel.isPending;
@@ -194,8 +194,6 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   );
   const sourceConnectorProperties = watch('sourceConnectorProperties');
 
-  const prevConnectorTypeRef = useRef(sourceConnectorType);
-
   const fillForm = useCallback((channel: ChannelDetail): void => {
     setRevision(channel.revision);
     reset({
@@ -209,7 +207,6 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
       initialState: channel.initialState,
       responseMode: channel.responseMode,
     });
-    prevConnectorTypeRef.current = channel.sourceConnectorType;
 
     setDestinations(channel.destinations.map((d) => {
       const dFilter = channel.filters.find((f) => f.connectorId === d.id);
@@ -304,19 +301,9 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
 
   // Unsaved edits stay, with the revision they were made on: their save then gets the server's conflict instead of undoing
   // someone else's change unseen (D-441). After a save this brings the ids the server gave new destinations.
-  const filledFromRef = useRef<ChannelDetail | null>(null);
   useEffect(() => {
-    if (!channel || isDirty || channel === filledFromRef.current || channel.revision < revision) return;
-    filledFromRef.current = channel;
-    fillForm(channel);
+    if (channel && !isDirty && channel.revision >= revision) fillForm(channel);
   }, [channel, isDirty, revision, fillForm]);
-
-  useEffect(() => {
-    if (sourceConnectorType !== prevConnectorTypeRef.current) {
-      prevConnectorTypeRef.current = sourceConnectorType;
-      setValue('sourceConnectorProperties', {}, { shouldDirty: true });
-    }
-  }, [sourceConnectorType, setValue]);
 
   const blocker = useBlocker(isDirty && !isSaving);
   useBeforeUnload(isDirty && !isSaving);
@@ -555,6 +542,11 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         });
         // What was sent, not the answer, which masks the credentials.
         reset(data);
+        // They come in the order sent. A new one sent again under its temporary id would be another destination.
+        setDestinations((sent) => sent.map((d, i) => {
+          const stored = updated.destinations[i];
+          return stored ? { ...d, id: stored.id, metaDataId: stored.metaDataId } : d;
+        }));
         setExtraDirty(false);
         setRevision(updated.revision);
         setSaveSuccess(true);
@@ -588,7 +580,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     }
   };
 
-  if (isEditMode && isLoading) {
+  if (isEditMode && isPending) {
     return (
       <Box>
         <Skeleton variant="text" width={300} height={48} sx={{ mb: 2 }} />
@@ -679,6 +671,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         <TabPanel value={activeTab} index={0}>
           {!isEditMode && <Box sx={{ mb: 2, maxWidth: 480 }}><NewChannelGroupField value={newGroupId} onChange={setNewGroupId} /></Box>}
           <SummaryTab
+            onSourceTypeChange={() => { handlePropertiesChange({}); }}
             control={control}
             errors={errors}
             isEditMode={isEditMode}

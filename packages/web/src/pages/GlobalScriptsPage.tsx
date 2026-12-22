@@ -67,7 +67,7 @@ function changedScripts(before: ScriptsState, after: ScriptsState): UpdateGlobal
 }
 
 export function GlobalScriptsPage(): ReactNode {
-  const { data, isLoading, isFetching, error, refetch } = useGlobalScripts();
+  const { data, isFetching, error, refetch } = useGlobalScripts();
   const updateMutation = useUpdateGlobalScripts();
   const { notify } = useNotification();
 
@@ -130,7 +130,7 @@ export function GlobalScriptsPage(): ReactNode {
       <PageHeader
         title="Global Scripts"
         description="Server-wide deploy, undeploy, and pre/post-processor scripts run for every channel."
-        isFetching={isFetching && !isLoading}
+        isFetching={isFetching && data !== undefined}
         actions={
           <Button
             variant="contained"
@@ -151,8 +151,9 @@ export function GlobalScriptsPage(): ReactNode {
         />
       ) : null}
 
-      {isLoading ? (
-        <LoadingBlock label="Loading scripts" />
+      {/* Never an empty editor in place of scripts nobody has read: its save would replace one unseen. */}
+      {data === undefined ? (
+        error ? null : <LoadingBlock label="Loading scripts" />
       ) : (
         <>
           <Tabs

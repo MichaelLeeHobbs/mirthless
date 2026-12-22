@@ -1,13 +1,14 @@
 // What someone typed stays until they save it or let it go, whatever a save or a new read of the same thing brings (#619, D-441).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ThemeProvider } from '@mui/material/styles';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import type { ReactElement } from 'react';
+import { StrictMode, type ReactElement } from 'react';
 import { PERMISSIONS } from '@galvanigraph/core-models';
 import { lightTheme } from '../../styles/theme.js';
+import { getDestDefaultProperties } from '../../components/channels/destinations/connector-defaults.js';
 import { useAuthStore } from '../../stores/auth.store.js';
 import { ChannelEditorPage } from '../ChannelEditorPage.js';
 import { CodeTemplatePage } from '../CodeTemplatePage.js';
@@ -28,6 +29,8 @@ type Answer = (body: Json) => Response | Promise<Response>;
 
 const A = 'aaaaaaaa-0000-4000-8000-00000000000a';
 const AT = '2026-11-25T12:00:00Z';
+/** A dialog that closes is gone in the next task. */
+const THEME = createTheme(lightTheme, { transitions: { duration: { enteringScreen: 0, leavingScreen: 0 } } });
 const ok = (data: unknown): Response => Response.json({ success: true, data });
 const refused = (status: number, message: string): Response => Response.json({ success: false, error: { code: 'X', message } }, { status });
 
@@ -36,23 +39,25 @@ let answers: Record<string, Answer>;
 let sent: Json[];
 let client: QueryClient;
 
-function open(path: string, address: string, element: ReactElement): void {
+/** `cached`: what other pages have read already. */
+function open(path: string, address: string, element: ReactElement, cached: ReadonlyArray<readonly [readonly string[], unknown]> = []): void {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  for (const [key, data] of cached) client.setQueryData(key, data);
   render(
     <QueryClientProvider client={client}>
-      <ThemeProvider theme={lightTheme}>
+      <ThemeProvider theme={THEME}>
         <RouterProvider router={createMemoryRouter([{ path, element }], { initialEntries: [address] })} />
       </ThemeProvider>
     </QueryClientProvider>,
   );
 }
 
+const nextTask = async (): Promise<void> => { await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); }); };
+
 /** As when the browser comes back online. The query client tells the page in a later task. */
 const readAgain = async (): Promise<void> => {
-  await act(async () => {
-    await client.invalidateQueries();
-    await new Promise((resolve) => { setTimeout(resolve, 0); });
-  });
+  await act(async () => { await client.invalidateQueries(); });
+  await nextTask();
 };
 
 /** A save that runs until the test ends it. */
@@ -95,6 +100,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
   useAuthStore.setState({ user: null, accessToken: null, isAuthenticated: false });
 });
@@ -194,21 +200,66 @@ describe('the channel editor', () => {
     expect(field(NAME).value).toBe('ADT 2');
   });
 
-  it('does not go back to the old version when the channel cannot be read after a save', async () => {
+  it('keeps what was saved, with the ids the server gave, when the connection is lost before the channel is read again', async () => {
+    const destination = (storedChannel(A, '')['destinations'] as Json[])[0]!;
     await openChannel();
     answers[SAVE] = () => {
-      answers[READ] = () => refused(503, 'Server is starting');
-      return ok({ ...storedChannel(A, 'ADT 2'), revision: 4 });
+      onlineManager.setOnline(false);
+      return ok({ ...storedChannel(A, 'ADT 2'), revision: 4, destinations: [{ ...destination, id: 'given' }] });
     };
     type(NAME, 'ADT 2');
     press('Save');
-    expect(await screen.findByText('Failed to load channel: Server is starting')).toBeTruthy();
-    expect(screen.queryByDisplayValue('ADT in')).toBeNull();
+    await screen.findByText('Channel saved successfully.');
+    expect([field(NAME).value, field('Revision').value]).toEqual(['ADT 2', '4']);
 
+    onlineManager.setOnline(true);
     store({ name: 'ADT 2', revision: 4 });
+    answers[SAVE] = () => ok({ ...storedChannel(A, 'ADT 3'), revision: 5 });
+    type(NAME, 'ADT 3');
+    press('Save');
+    expect(await sends(2)).toMatchObject({ name: 'ADT 3', revision: 4, destinations: [{ id: 'given' }] });
+  });
+
+  it('opens a channel that another page has read already with its settings, and nothing to save', async () => {
+    const properties = { channelFilter: 'kept' };
+    const stored = { ...storedChannel(A, 'ADT in'), sourceConnectorType: 'CHANNEL', sourceConnectorProperties: properties };
+    answers[READ] = () => ok(stored);
+    answers[SAVE] = () => ok({ ...stored, revision: 4 });
+    open('/channels/:id', `/channels/${A}`, <StrictMode><ChannelEditorPage /></StrictMode>, [[['channels', 'detail', A], stored]]);
+
+    await waitFor(() => { expect(field(NAME).value).toBe('ADT in'); });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+    type(NAME, 'ADT 2');
+    press('Save');
+
+    expect((await sends(1))['sourceConnectorProperties']).toEqual(properties);
+  });
+
+  it("shows someone else's settings of a destination whose type they changed", async () => {
+    const destination = (storedChannel(A, '')['destinations'] as Json[])[0]!;
+    await openChannel();
+    fireEvent.click(screen.getByRole('tab', { name: 'Destinations' }));
+    const properties = { url: 'http://partner.example/hl7', method: 'POST' };
+    store({ revision: 9, destinations: [{ ...destination, connectorType: 'HTTP', properties }] });
+
     await readAgain();
 
-    expect([field(NAME).value, field('Revision').value]).toEqual(['ADT 2', '4']);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+    answers[SAVE] = () => ok({ ...storedChannel(A, 'x'), revision: 10 });
+    type('Destination Name', 'Renamed');
+    press('Save');
+    expect(await sends(1)).toMatchObject({ revision: 9, destinations: [{ name: 'Renamed', connectorType: 'HTTP', properties }] });
+  });
+
+  it('gives a destination of another type the defaults of that type', async () => {
+    await openChannel();
+    answers[SAVE] = () => ok({ ...storedChannel(A, 'x'), revision: 4 });
+    fireEvent.click(screen.getByRole('tab', { name: 'Destinations' }));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Connector Type' }));
+    fireEvent.click(screen.getByRole('option', { name: 'File' }));
+    press('Save');
+
+    expect(((await sends(1))['destinations'] as Json[])[0]).toMatchObject({ connectorType: 'FILE', properties: getDestDefaultProperties('FILE') });
   });
 
   it('starts a source of another type without the settings of the one before', async () => {
@@ -253,6 +304,18 @@ describe('the global scripts', () => {
     expect(field(UNDEPLOY).value).toBe('theirs();');
   });
 
+  it('offers no editor until the stored scripts are read, so none is replaced unseen', async () => {
+    answers['GET /global-scripts'] = () => refused(503, 'Server is starting');
+    open('/global-scripts', '/global-scripts', <GlobalScriptsPage />);
+    await screen.findByText("Couldn't load global scripts");
+    expect(screen.queryByLabelText(DEPLOY)).toBeNull();
+
+    store({});
+    press('Retry');
+
+    expect(await screen.findByDisplayValue('a();')).toBeTruthy();
+  });
+
   it('shows the newest scripts while nothing is unsaved', async () => {
     await openScripts();
     store({ deploy: 'theirs();' });
@@ -286,8 +349,8 @@ describe('the code templates', () => {
   });
 
   async function openTemplates(): Promise<void> {
-    answers['GET /code-templates'] = () => ok([template('first'), template('second')]);
-    answers['GET /code-templates/libraries'] = () => ok([{ id: 'lib', name: 'Lib', description: '', channelIds: null, revision: 1, createdAt: AT, updatedAt: AT }]);
+    answers['GET /code-templates'] = () => ok([template('first'), template('second', { libraryId: 'lib2' })]);
+    answers['GET /code-templates/libraries'] = () => ok(['lib', 'lib2'].map((id) => ({ id, name: id, description: '', channelIds: null, revision: 1, createdAt: AT, updatedAt: AT })));
     open('/code-templates', '/code-templates', <CodeTemplatePage />);
     await screen.findByRole('button', { name: 'first' });
   }
@@ -323,6 +386,27 @@ describe('the code templates', () => {
     expect(field('Template code').value).toBe('second();');
   });
 
+  it.each([
+    ['template', 'DELETE /code-templates/first', (): void => { press('Delete'); }],
+    ['library', 'DELETE /code-templates/libraries/lib', (): void => { fireEvent.click(screen.getAllByRole('button', { name: 'Delete library' })[0]!); }],
+  ])('keeps what was typed in a template that was opened while the delete of another %s ran', async (_what, route, remove) => {
+    await openTemplates();
+    press('first');
+    const end = heldSave(route, () => ok(null));
+    remove();
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await sends(1);
+    await nextTask();
+    press('second');
+    type('Template code', 'typed();');
+
+    await end();
+
+    await screen.findByRole('button', { name: 'second' });
+    await nextTask();
+    expect(field('Template code').value).toBe('typed();');
+  });
+
   it("keeps a library's dialog open and closed to input while its save runs", async () => {
     await openTemplates();
     const end = heldSave('POST /code-templates/libraries', () => ok({ id: 'lib2', name: 'New', revision: 1 }));
@@ -332,6 +416,7 @@ describe('the code templates', () => {
     await sends(1);
     await waitFor(() => { expect(takesInput(/^Name/)).toBe(false); });
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await nextTask();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
     expect(screen.getByRole('dialog')).toBeTruthy();
 
@@ -359,6 +444,7 @@ describe('the collections', () => {
     await sends(1);
     await waitFor(() => { expect(takesInput(label)).toBe(false); });
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await nextTask();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
     expect(screen.getByRole('dialog')).toBeTruthy();
 
