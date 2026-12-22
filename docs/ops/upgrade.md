@@ -804,6 +804,10 @@ Do not import the export again over a channel you have edited since: OVERWRITE r
 
 An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
 
+## Editing a collection record answers with its id (D-410)
+
+`PUT /collections/:id/records/:recordId` answers with `{ "id": "..." }` instead of the whole record. A client that used the rest of the answer reads the record with `GET /collections/:id/records`, which needs `collections:read`, is recorded in the audit log and counts toward an API key's daily rows. That route has no filter by id: find the record by one of its indexed fields. The web page and channel scripts work as before.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

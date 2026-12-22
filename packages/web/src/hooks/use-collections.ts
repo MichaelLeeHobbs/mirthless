@@ -113,11 +113,11 @@ export function useCreateRecord(collectionId: string): ReturnType<typeof useMuta
   });
 }
 
-export function useUpdateRecord(collectionId: string): ReturnType<typeof useMutation<CollectionRecord, Error, { recordId: string; input: UpdateRecordInput }>> {
+export function useUpdateRecord(collectionId: string): ReturnType<typeof useMutation<{ readonly id: string }, Error, { recordId: string; input: UpdateRecordInput }>> {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ recordId, input }: { recordId: string; input: UpdateRecordInput }) => {
-      const result = await api.put<CollectionRecord>(`/collections/${collectionId}/records/${recordId}`, input);
+      const result = await api.put<{ readonly id: string }>(`/collections/${collectionId}/records/${recordId}`, input);
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
