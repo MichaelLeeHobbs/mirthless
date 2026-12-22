@@ -14,6 +14,7 @@ import { buildAck, classifyAckResponse, type AckCode } from './ack-builder.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 
 const IDLE_SOCKET_TIMEOUT_MS = 300_000;
+const HANDSHAKE_TIMEOUT_MS = 30_000;
 
 /** How long a stop waits for an answer to be sent, which takes a sender that reads once its buffers are full. */
 const STOP_SEND_MS = 15_000;
@@ -84,7 +85,7 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
   private run: Run | null = null;
   private dispatcher: MessageDispatcher | null = null;
 
-  constructor(config: TcpMllpReceiverConfig, logger?: ConnectorLogger) {
+  constructor(config: TcpMllpReceiverConfig, logger?: ConnectorLogger, private readonly handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS) {
     this.config = config;
     this.logger = logger ?? createConnectorLogger('TCP_MLLP');
   }
@@ -135,6 +136,14 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
       ...(t.ca !== undefined ? { ca: t.ca } : {}),
       requestCert: t.requireClientCert === true,
       rejectUnauthorized: t.requireClientCert === true,
+      handshakeTimeout: this.handshakeTimeoutMs,
+    });
+    // Node closes a connection whose handshake fails, but not one whose handshake takes too long.
+    server.on('tlsClientError', (err: NodeJS.ErrnoException, socket) => {
+      const { remoteAddress } = socket;
+      socket.destroy();
+      // The sender left first, as a port check does every few seconds.
+      if (err.code !== 'ECONNRESET') this.logger.warn({ ...errorInfo(err), remoteAddress }, 'MLLP TLS handshake failed; connection closed');
     });
     return { server, acceptEvent: 'secureConnection' };
   }
