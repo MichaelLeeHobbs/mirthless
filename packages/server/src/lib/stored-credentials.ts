@@ -35,7 +35,7 @@ function withoutCredentials(...deciding: readonly string[]): ConnectorKeys {
   return { deciding, free: [], credentials: [] };
 }
 
-const DATABASE_LOGIN = { deciding: ['vendor', 'host', 'port', 'database', 'username', 'tls'], credentials: ['password'] };
+const DATABASE_LOGIN = { deciding: ['vendor', 'host', 'port', 'database', 'username', 'tls', 'serverPublicKey'], credentials: ['password'] };
 const SFTP_LOGIN = { deciding: ['host', 'port', 'username', 'strictHostKey', 'hostKey'], credentials: ['password', 'privateKey', 'passphrase'] };
 const KAFKA_LOGIN = { deciding: ['brokers', 'clientId', 'useTls', 'tls', 'saslMechanism', 'saslUsername'], credentials: ['saslPassword'] };
 const AMQP_LOGIN = { deciding: ['host', 'port', 'vhost', 'username', 'useTls', 'tls'], credentials: ['password'] };

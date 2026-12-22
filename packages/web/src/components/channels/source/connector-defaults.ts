@@ -50,6 +50,7 @@ export const DATABASE_SOURCE_DEFAULTS: Readonly<Record<string, unknown>> = {
   username: '',
   password: '',
   tls: false,
+  serverPublicKey: '',
   selectQuery: '',
   updateQuery: '',
   updateMode: 'NEVER',

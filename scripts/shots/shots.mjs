@@ -17,6 +17,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PAGES = {
   login: '/login',
   dashboard: '/',
+  // GET /channel-groups/memberships fails: nothing offers to change a group (#459).
+  'dashboard-groups-failed': { url: '/', fail: '/channel-groups/memberships' },
+  'change-group-failed': { url: '/', fail: '/channel-groups/memberships', click: [{ last: 'ADT Inbound - Epic', button: 'right' }, 'Change Group'] },
+  'channel-group-failed': { url: '/channels/c1', fail: '/channel-groups/memberships' },
   'channel-new': '/channels/new',
   // One channel of the file was deleted here, one is refused (#489).
   'import-result': {
@@ -150,7 +154,7 @@ async function launch() {
 }
 
 async function shoot(browser, name, target, variantName) {
-  const { url, keys, type, click, fill, scrollTo, user, posts } = typeof target === 'string' ? { url: target } : target;
+  const { url, keys, type, click, fill, scrollTo, user, fail, posts } = typeof target === 'string' ? { url: target } : target;
   const auth = user ? { ...AUTH, user: { ...AUTH.user, ...user } } : AUTH;
   const v = VARIANTS[variantName];
   const context = await browser.newContext({
@@ -161,7 +165,7 @@ async function shoot(browser, name, target, variantName) {
   page.on('pageerror', (e) => problems.push(`EXC ${e.message.slice(0, 200)}`));
   // The realtime socket has no fake server, so its connection errors are expected noise.
   page.on('console', (m) => {
-    if (m.type() === 'error' && !m.text().includes('socket.io')) problems.push(`ERR ${m.text().slice(0, 200)}`);
+    if (m.type() === 'error' && !m.text().includes('socket.io') && !(fail && m.text().includes('status of 500'))) problems.push(`ERR ${m.text().slice(0, 200)}`);
   });
   await page.route('**/socket.io/**', (r) => r.abort());
   // page.route does not see websockets. Without this the dev server proxies the
@@ -170,6 +174,7 @@ async function shoot(browser, name, target, variantName) {
   await page.routeWebSocket('**/socket.io/**', (ws) => { ws.close(); });
   await page.route('**/api/v1/**', async (r) => {
     const u = new URL(r.request().url());
+    if (fail && u.pathname.endsWith(fail)) return r.fulfill({ status: 500, json: { success: false, error: { code: 'INTERNAL', message: 'Internal server error' } } });
     if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: posts ?? null } });
     return r.fulfill({ json: { success: true, data: route(u.pathname, u.search) ?? [] } });
   });
@@ -191,11 +196,13 @@ async function shoot(browser, name, target, variantName) {
     const label = step.last ?? step;
     const byText = page.getByText(label, { exact: true });
     const found = (await byText.count()) > 0 ? byText : page.getByLabel(label, { exact: true });
-    await (step.last ? found.last() : found.first()).click();
+    await (step.last ? found.last() : found.first()).click({ button: step.button ?? 'left' });
     await page.waitForTimeout(200);
   }
   for (const [label, value] of Object.entries(fill ?? {})) await page.getByLabel(label, { exact: true }).fill(value);
   if (scrollTo) await page.getByText(scrollTo, { exact: true }).first().evaluate((el) => { el.scrollIntoView({ block: 'start' }); });
+  // A failed query is tried twice before the page says so.
+  if (fail) await page.getByRole('button', { name: 'Retry' }).last().scrollIntoViewIfNeeded();
   if (keys || type || click || fill || scrollTo) await page.waitForTimeout(300);
   const file = path.join(opts.out, `${name}.${variantName}.png`);
   await page.screenshot({ path: file });

@@ -14,6 +14,7 @@ export interface DatabaseDispatcherConfig {
   readonly useTransaction: boolean;
   readonly returnGeneratedKeys: boolean;
   readonly tls?: boolean;
+  readonly serverPublicKey?: string;
   /** Default PostgreSQL. */
   readonly vendor?: DatabaseVendor;
 }

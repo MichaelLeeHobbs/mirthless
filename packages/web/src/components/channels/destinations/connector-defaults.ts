@@ -44,6 +44,7 @@ export const DATABASE_DEST_DEFAULTS: Readonly<Record<string, unknown>> = {
   username: '',
   password: '',
   tls: false,
+  serverPublicKey: '',
   query: '',
   useTransaction: false,
   returnGeneratedKeys: false,

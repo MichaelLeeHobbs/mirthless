@@ -11,7 +11,7 @@ import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { FONT_FAMILY_MONO } from '../../../styles/tokens.js';
 import { getStr, getNum, propertyUpdaters } from '../common/connector-properties.js';
 import { defaultDatabasePort, DATABASE_UPDATE_MODES, DATABASE_ROW_FORMATS } from '@galvanigraph/core-models';
-import { DatabaseVendorField, databaseVendor } from '../common/DatabaseVendorField.js';
+import { DatabaseVendorField, MysqlServerKeyField, databaseVendor } from '../common/DatabaseVendorField.js';
 
 export function DatabaseSourceForm({ properties, onChange }: SourceConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
@@ -98,6 +98,8 @@ export function DatabaseSourceForm({ properties, onChange }: SourceConnectorForm
           label="Encrypt the connection (TLS)"
           sx={{ mb: 2, display: 'block' }}
         />
+
+        <MysqlServerKeyField properties={properties} onChange={onChange} />
       </Grid>
 
       <Grid

@@ -39,6 +39,8 @@ const connection = {
   password: z.string().default(''),
   /** Connect over TLS and verify the server certificate. */
   tls: z.boolean().default(false),
+  /** MySQL without TLS: the PEM of the key the password is encrypted with, when the server has not cached the login. */
+  serverPublicKey: z.string().default(''),
 } as const;
 
 /** The source's keys; the docs guard compares them with the connector reference. */

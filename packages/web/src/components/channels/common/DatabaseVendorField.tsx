@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
 import { defaultDatabasePort } from '@galvanigraph/core-models';
+import { FONT_FAMILY_MONO } from '../../../styles/tokens.js';
 import { getStr } from './connector-properties.js';
 
 /** Must match core-models DATABASE_VENDORS; a test checks. */
@@ -47,5 +48,24 @@ export function DatabaseVendorField({ properties, onChange }: DatabaseVendorFiel
       {DATABASE_VENDOR_OPTIONS.map((v) => <MenuItem key={v.value} value={v.value}>{v.label}</MenuItem>)}
       {!supported && <MenuItem value={vendor} disabled>{vendor} (not supported)</MenuItem>}
     </TextField>
+  );
+}
+
+export function MysqlServerKeyField({ properties, onChange }: DatabaseVendorFieldProps): ReactNode {
+  if (databaseVendor(properties) !== 'mysql' || properties['tls'] === true) return null;
+  return (
+    <TextField
+      label="Server public key"
+      value={getStr(properties, 'serverPublicKey', '')}
+      onChange={(e) => { onChange({ ...properties, serverPublicKey: e.target.value }); }}
+      placeholder="-----BEGIN PUBLIC KEY-----"
+      helperText="Without TLS, MySQL 8 needs this key to log in after it restarts. On that server: SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key'"
+      fullWidth
+      multiline
+      minRows={3}
+      maxRows={10}
+      sx={{ mb: 2 }}
+      slotProps={{ htmlInput: { style: { fontFamily: FONT_FAMILY_MONO } }, inputLabel: { shrink: true } }}
+    />
   );
 }

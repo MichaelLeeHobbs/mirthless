@@ -8,7 +8,7 @@ import {
 const SOURCE_REQUIRED = { host: 'db', database: 'lab', selectQuery: 'SELECT id FROM o' };
 const DESTINATION_REQUIRED = { host: 'db', database: 'lab', query: 'INSERT INTO t (a) VALUES (${mrn})' };
 
-const CONNECTION_DEFAULTS = { username: '', password: '', tls: false };
+const CONNECTION_DEFAULTS = { username: '', password: '', tls: false, serverPublicKey: '' };
 
 describe('databaseSourcePropertiesSchema', () => {
   it('needs a host, database and select query, and fills the defaults', () => {
@@ -19,7 +19,7 @@ describe('databaseSourcePropertiesSchema', () => {
 
   it('accepts every key the connector reads', () => {
     const all = {
-      vendor: 'mysql', host: 'db', port: '3307', database: 'lab', username: 'u', password: 'p', tls: true,
+      vendor: 'mysql', host: 'db', port: '3307', database: 'lab', username: 'u', password: 'p', tls: true, serverPublicKey: 'PEM',
       selectQuery: 'SELECT id FROM o', updateQuery: 'UPDATE o SET s = 1 WHERE id = ${id}', updateMode: 'ON_SUCCESS',
       pollingIntervalMs: 100, rowFormat: 'JSON', processBatch: true,
     };
@@ -76,7 +76,7 @@ describe('databaseSourcePropertiesSchema', () => {
   // DATABASE_SOURCE_DEFAULTS from 7793c71 (2026-03) until 73d0a87 (2026-11) added `tls`, with the required fields filled.
   it('deploys a source the editor saved before tls existed', () => {
     const old = { host: 'localhost', port: 5432, database: 'lab', username: '', password: '', selectQuery: 'SELECT 1', updateQuery: '', updateMode: 'NEVER', pollingIntervalMs: 5000, rowFormat: 'JSON' };
-    expect(databaseSourcePropertiesSchema.parse(old)).toEqual({ ...old, tls: false });
+    expect(databaseSourcePropertiesSchema.parse(old)).toEqual({ ...old, tls: false, serverPublicKey: '' });
   });
 });
 
@@ -89,7 +89,7 @@ describe('databaseDestinationPropertiesSchema', () => {
 
   it('accepts every key the connector reads', () => {
     const all = {
-      vendor: 'postgresql', host: 'db', port: 5433, database: 'lab', username: 'u', password: 'p', tls: true,
+      vendor: 'postgresql', host: 'db', port: 5433, database: 'lab', username: 'u', password: 'p', tls: true, serverPublicKey: 'PEM',
       query: 'INSERT INTO t (a) VALUES (1) RETURNING id', useTransaction: true, returnGeneratedKeys: true, template: '${message.encodedData}',
     };
     expect(databaseDestinationPropertiesSchema.parse(all)).toEqual(all);
@@ -144,7 +144,7 @@ describe('a Database Reader the Mirth importer wrote before 2026-11-12 (#227)', 
   // DATABASE_DEST_DEFAULTS from 7793c71 (2026-03) until 73d0a87 (2026-11) added `tls`, with the required fields filled.
   it('deploys a destination the editor saved before tls existed', () => {
     const old = { host: 'localhost', port: 5432, database: 'lab', username: '', password: '', query: 'INSERT INTO t VALUES (1)', useTransaction: false, returnGeneratedKeys: false };
-    expect(databaseDestinationPropertiesSchema.parse(old)).toEqual({ ...old, tls: false });
+    expect(databaseDestinationPropertiesSchema.parse(old)).toEqual({ ...old, tls: false, serverPublicKey: '' });
   });
 });
 
