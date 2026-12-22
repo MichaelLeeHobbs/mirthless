@@ -142,7 +142,7 @@ describe('the route label of the HTTP metrics', () => {
 
     const lines = await requestLines();
     expect(lines.filter((l) => l.includes('status_code="500"')).map(routeOf)).toEqual(['/api/v1/channels/:id']);
-    expect(lines.map(routeOf)).not.toContain('/login');
+    expect(lines.filter((l) => l.includes('status_code="400"')).map(routeOf)).toEqual(['/api/v1/auth/login']);
   });
 
   it('gives a HEAD the route that answers it, and none on a path that only has other methods (#533)', async () => {
