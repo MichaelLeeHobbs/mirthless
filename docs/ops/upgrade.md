@@ -798,6 +798,16 @@ Do not import the export again over a channel you have edited since: OVERWRITE r
 
 An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
 
+## The reason a message could not be read quotes nothing of it (D-411)
+
+When a message cannot be read as its channel's data type, the stored error and the alert name the fault and, where the parser gives one, its position. They no longer hold text from the message. Look at the message itself to see what is wrong. An alert or a script that matches the old wording needs changing:
+
+- JSON: `Unexpected token ...` is now `Invalid JSON: unexpected character`. The other JSON errors keep their text and position.
+- XML: a tag that is not closed is `Invalid XML: a tag is not closed at position N`. Errors that quoted the message are `Invalid XML: cannot be read as XML`.
+- HL7 v2: the error for bad encoding characters in MSH-2 no longer shows them.
+
+Errors stored before the upgrade keep their text until the message is pruned.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

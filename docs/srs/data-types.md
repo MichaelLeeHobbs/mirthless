@@ -16,7 +16,7 @@ How message content in each format is read, shown to scripts, changed, written, 
 - DATA-GEN-01: source: docs/user/scripting-api.md "How a changed message is written back"; D-208; #344 property 1.
 - DATA-GEN-02: source: D-208 ("Message values are never converted because of what they look like"); docs/user/scripting-api.md "How a changed message is written back".
 - DATA-GEN-03: source: D-020 (pipeline order), AGENTS.md "Fail safe, not silent"; the stored ERROR and reason are in the pipeline code. Conflict: D-020 and docs/design/02-engine.md put preprocessing first, as Mirth does, while the code checks the format before the preprocessor runs, so a preprocessor cannot repair a malformed message; intent (D-020) kept.
-- DATA-GEN-04: source: #189 ("a stable code and a position, never a field value, because message content is PHI"); AGENTS.md "No credential logging". The logging rule for the whole product belongs to the Security area; this row covers the readers of each format.
+- DATA-GEN-04: source: #189 ("a stable code and a position, never a field value, because message content is PHI"); D-411 (a message the pipeline cannot read); AGENTS.md "No credential logging". The logging rule for the whole product belongs to the Security area; this row covers the readers of each format.
 - DATA-GEN-05: source: D-218; D-224; D-258 (`set` refuses a value holding a delimiter); docs/user/scripting-api.md `set` and `setText`.
 - DATA-GEN-06: source: docs/user/capabilities.md "Convert to the channel's outbound data type" (No); docs/progress/ROADMAP.md "Apply a channel's outbound data type"; docs/design/04-transformer-sandbox.md (serialize by outbound type).
 
