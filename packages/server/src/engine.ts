@@ -775,6 +775,9 @@ export class EngineManager {
       if (result.value.status === DISPATCH_STATUS.ERROR) {
         throw new Error(`routeMessage: channel "${channelName}" recorded message ${String(result.value.messageId)} with an ERROR status`);
       }
+      if (result.value.destinationFailed === true) {
+        throw new Error(`routeMessage: channel "${channelName}" recorded message ${String(result.value.messageId)} with an error that its response mode does not report`);
+      }
       return result.value;
     });
   }
