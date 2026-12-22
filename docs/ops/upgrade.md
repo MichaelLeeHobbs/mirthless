@@ -772,6 +772,7 @@ A sender that sends more than 1 MiB in one PDU, or in commands and requests that
 ## A PostgreSQL connection that its server ends
 
 A DATABASE connector or data source on PostgreSQL logs `The database ended a connection` as a warning, with the host and the database, when the server ends a connection that no query is running on, and opens another for the next query. A restart or a failover of a partner's database no longer needs a restart here.
+
 ## HTTP metrics label requests by route only (D-406)
 
 In `http_requests_total` and `http_request_duration_seconds`, a request that was answered before it reached a route now has the `route` label `unmatched`: an unknown path, a file of `/api-docs`, and anything refused earlier, such as no valid sign-in (401), a rate limit (429) or a database that cannot be reached to check the sign-in (503). Before, the label was the path that was asked for, with each UUID as `:id`. So a panel or alert on a named route, such as `/api/v1/channels`, no longer counts those refusals: add `route="unmatched"` with the status code. With `LOG_LEVEL` at `info` or `debug`, the request log has the paths.
