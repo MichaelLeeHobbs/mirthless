@@ -1,6 +1,6 @@
-import { useBeforeUnload } from '../hooks/use-beforeunload.js';
-import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
-import { useNavigate, useBlocker } from 'react-router';
+import { useLeaveQuestion } from '../hooks/use-leave-question.js';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
+import { useNavigate } from 'react-router';
 import { useForm, Controller } from 'react-hook-form';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
@@ -131,14 +131,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
     }
   }, [alert, isDirty, revision, reset]);
 
-  const created = useRef(false);
-  const blocker = useBlocker(() => isDirty && !created.current);
-  useBeforeUnload(isDirty);
-
-  // Asked while a save ran, the question is answered once the save worked.
-  useEffect(() => {
-    if (blocker.state === 'blocked' && !isDirty) blocker.proceed();
-  }, [blocker, isDirty]);
+  const { blocker, leaveUnasked } = useLeaveQuestion(isDirty);
 
   useEffect(() => {
     if (!saveSuccess) return;
@@ -216,7 +209,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
         setExtraDirty(false);
         setSaveSuccess(true);
       } else {
-        const newAlert = await createAlert.mutateAsync({
+        const created = await createAlert.mutateAsync({
           name: data.name,
           description: data.description,
           enabled: data.enabled,
@@ -228,8 +221,8 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
           reAlertIntervalMs: templates.reAlertIntervalMs,
           maxAlerts: templates.maxAlerts,
         });
-        created.current = true;
-        navigate(`/alerts/${newAlert.id}`, { replace: true });
+        leaveUnasked();
+        navigate(`/alerts/${created.id}`, { replace: true });
       }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save alert');

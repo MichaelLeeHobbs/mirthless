@@ -717,7 +717,12 @@ describe('the dialogs', () => {
 });
 
 describe('leaving an editor while its save runs (#654)', () => {
-  const NAME = /^Name/;
+  const NAME = /^(Channel )?Name/;
+  const EDITORS = {
+    channels: { element: <ChannelEditorPage />, save: 'Save' },
+    alerts: { element: <AlertEditorPage />, save: 'Save' },
+    roles: { element: <RoleEditorPage />, save: 'Save changes' },
+  };
   const ALERT = {
     id: A, name: 'Lab errors', description: '', enabled: true, revision: 3, channelIds: [], actions: [], subjectTemplate: null, bodyTemplate: null,
     reAlertIntervalMs: null, maxAlerts: null, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null }, createdAt: AT, updatedAt: AT,
@@ -725,19 +730,21 @@ describe('leaving an editor while its save runs (#654)', () => {
   const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0 };
   const leave = async (): Promise<void> => { await act(async () => { await router.navigate('/elsewhere'); }); };
 
-  async function saving(what: 'alerts' | 'roles', answer: Answer): Promise<() => Promise<void>> {
+  async function saving(what: keyof typeof EDITORS, answer: Answer): Promise<() => Promise<void>> {
     answers[`GET /alerts/${A}`] = () => ok(ALERT);
+    answers[`GET /channels/${A}`] = () => ok(storedChannel(A, 'ADT in'));
     answers['GET /roles'] = () => ok([ROLE]);
-    open(`/${what}/:id`, `/${what}/${A}`, what === 'alerts' ? <AlertEditorPage /> : <RoleEditorPage />);
+    open(`/${what}/:id`, `/${what}/${A}`, EDITORS[what].element);
+    await screen.findByLabelText(NAME);
     await waitFor(() => { expect(field(NAME).value).not.toBe(''); });
     type(NAME, 'Typed');
     const end = heldSave(`PUT /${what}/${A}`, answer);
-    press(what === 'alerts' ? 'Save' : 'Save changes');
+    press(EDITORS[what].save);
     await sends(1);
     return end;
   }
 
-  it.each(['alerts', 'roles'] as const)('of %s asks first, so a save that fails takes nothing with it', async (what) => {
+  it.each(['channels', 'alerts', 'roles'] as const)('of %s asks first, so a save that fails takes nothing with it', async (what) => {
     const end = await saving(what, () => refused(503, 'Server is starting'));
     await leave();
     expect(await screen.findByRole('button', { name: 'Leave' })).toBeTruthy();
@@ -749,8 +756,8 @@ describe('leaving an editor while its save runs (#654)', () => {
     expect(field(NAME).value).toBe('Typed');
   });
 
-  it('of an alert goes on to the other page once the save has worked', async () => {
-    const end = await saving('alerts', () => ok({ ...ALERT, name: 'Typed', revision: 4 }));
+  it.each(['channels', 'alerts'] as const)('of %s goes on to the other page once the save has worked', async (what) => {
+    const end = await saving(what, () => ok({ ...(what === 'alerts' ? ALERT : storedChannel(A, 'Typed')), name: 'Typed', revision: 4 }));
     await leave();
     expect(await screen.findByRole('button', { name: 'Leave' })).toBeTruthy();
 
@@ -766,6 +773,16 @@ describe('leaving an editor while its save runs (#654)', () => {
 
     expect(await screen.findByText('Another page')).toBeTruthy();
     expect(router.state.location.pathname).toBe('/roles');
+  });
+
+  it('opens a new channel without a question once it was saved', async () => {
+    answers['POST /channels'] = () => ok(storedChannel(A, 'Typed'));
+    answers[`GET /channels/${A}`] = () => ok(storedChannel(A, 'Typed'));
+    open('/channels/new', '/channels/new', <ChannelEditorPage />);
+    type(NAME, 'Typed');
+    press('Create');
+
+    await waitFor(() => { expect(router.state.location.pathname).toBe(`/channels/${A}`); });
   });
 
   it('opens a new alert without a question once it was saved', async () => {
