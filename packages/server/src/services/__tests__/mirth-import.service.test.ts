@@ -690,9 +690,9 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.js\.JavaScriptDispatcherProperties"[\s\S]*?<\/properties>/, sender(port, template));
 
     expect(convert4x(swap('${MIRTH_SENDER_PORT}', '${oru}')).destinations[0]?.properties)
-      .toEqual({ host: '${MIRTH_SENDER_HOST}', port: '${MIRTH_SENDER_PORT}', template: '${oru}' });
+      .toEqual({ host: '${MIRTH_SENDER_HOST}', port: '${MIRTH_SENDER_PORT}', template: '${oru}', responseTimeout: 5000 });
     expect(convert4x(swap('6661', '${message.encodedData}')).destinations[0]?.properties)
-      .toEqual({ host: '${MIRTH_SENDER_HOST}', port: 6661 });
+      .toEqual({ host: '${MIRTH_SENDER_HOST}', port: 6661, responseTimeout: 5000 });
   });
 
   it('maps a Database Writer and Reader JDBC URL, credentials, queries and update mode', () => {
