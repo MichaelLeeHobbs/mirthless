@@ -46,6 +46,74 @@ export function attachmentHolds(mirthChannel: Record<string, unknown>, destinati
   return holds;
 }
 
+interface ConnectorPlugin {
+  /** The last part of its Mirth class. */
+  readonly name: string;
+  readonly settings: Record<string, unknown>;
+}
+
+const NO_SIGN_IN = 'NoneHttpAuthProperties';
+const BASIC_SIGN_IN = 'BasicHttpAuthProperties';
+const SIGN_IN_PLUGIN = /^(\w+)HttpAuthProperties$/;
+
+/** Mirth keeps a listener's sign-in, and what an extension such as its TLS manager adds, here rather than in the connector's own settings. */
+function activePlugins(propsNode: Record<string, unknown>): readonly ConnectorPlugin[] {
+  return Object.entries(getNestedRecord(propsNode, 'pluginProperties') ?? {})
+    .filter(([key]) => !key.startsWith('@_'))
+    .flatMap(([key, value]) => [value].flat().map((node) => ({
+      name: key.slice(key.lastIndexOf('.') + 1),
+      settings: isPlainObject(node) ? node : {},
+    })))
+    .filter(({ name, settings }) => name !== NO_SIGN_IN && getBoolean(settings, 'enabled', true));
+}
+
+interface BasicLogin {
+  readonly username: string;
+  readonly password: string;
+}
+
+/** Mirth fills a reference in a login at each request, and reads the header as ISO-8859-1, where GalvaniGraph's listener takes the text as written and reads UTF-8. */
+const PLAIN_LOGIN_TEXT = /^(?!.*\$[!{A-Za-z_])[\x20-\x7e]+$/;
+
+/** GalvaniGraph's listener has one login, which it refuses to deploy with a part missing. */
+function basicLogin({ name, settings }: ConnectorPlugin): BasicLogin | null {
+  if (name !== BASIC_SIGN_IN || getBoolean(settings, 'isUseCredentialsVariable', false)) return null;
+  const logins = stringEntries(settings['credentials']);
+  const [username, password] = logins[0] ?? ['', ''];
+  return logins.length === 1 && PLAIN_LOGIN_TEXT.test(username) && PLAIN_LOGIN_TEXT.test(password) ? { username, password } : null;
+}
+
+export function httpListenerAuth(propsNode: Record<string, unknown>): Record<string, unknown> {
+  const login = activePlugins(propsNode).map(basicLogin).find((l) => l !== null);
+  return login === undefined ? {} : { auth: { type: 'BASIC', ...login } };
+}
+
+/** Never says who may sign in or how: the settings hold credentials. */
+function pluginLoss(plugin: ConnectorPlugin, isHttpListener: boolean): string {
+  if (isHttpListener && plugin.name === BASIC_SIGN_IN) {
+    return 'the Basic sign-in it asks callers for (GalvaniGraph carries only one login, in ASCII characters and without a reference)';
+  }
+  const signIn = SIGN_IN_PLUGIN.exec(plugin.name)?.[1];
+  return signIn === undefined
+    ? `the settings of the Mirth plugin ${plugin.name}, which can hold its TLS`
+    : `the ${signIn} sign-in it asks callers for`;
+}
+
+function pluginLosses(propsNode: Record<string, unknown>, isHttpListener: boolean): readonly string[] {
+  return activePlugins(propsNode).filter((plugin) => !isHttpListener || basicLogin(plugin) === null).map((plugin) => pluginLoss(plugin, isHttpListener));
+}
+
+export function pluginHold(propsNode: Record<string, unknown>, connector: string, isHttpListener = false): string | null {
+  const losses = pluginLosses(propsNode, isHttpListener);
+  return losses.length === 0 ? null : `its ${connector} would run without ${losses.join(' and ')}`;
+}
+
+export function pluginWarnings(propsNode: Record<string, unknown>, connector: string, channelName: string, isHttpListener = false): string[] {
+  const losses = pluginLosses(propsNode, isHttpListener);
+  return losses.length === 0 ? []
+    : [`Channel "${channelName}": the ${connector} is imported without ${losses.join(' and ')}; set up the same protection here before it runs`];
+}
+
 const MIRTH_ACK_DEFAULTS: Readonly<Record<string, string>> = {
   segmentDelimiter: '\\r',
   successfulACKCode: 'AA',
