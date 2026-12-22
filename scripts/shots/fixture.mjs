@@ -422,6 +422,7 @@ export function route(pathname, search) {
     { id: 'r1', name: 'facility-codes.json', description: 'Facility code lookup', mimeType: 'application/json', sizeBytes: 18234, createdAt: ago(90000), updatedAt: ago(4000) },
     { id: 'r2', name: 'zip-to-county.csv', description: null, mimeType: 'text/csv', sizeBytes: 1048576, createdAt: ago(90000), updatedAt: ago(40000) },
   ];
+  if (p === '/resources/r1') return { id: 'r1', name: 'facility-codes.json', description: 'Facility code lookup', mimeType: 'application/json', content: '{\n  "N": "North",\n  "S": "South"\n}\n', sizeBytes: 18234, createdAt: ago(90000), updatedAt: ago(4000) };
   if (p === '/collections') return [collection];
   if (p === '/collections/k1') return collection;
   if (p === '/collections/k1/records') return { items: collectionRecords, total: 214 };

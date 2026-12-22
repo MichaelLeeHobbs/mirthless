@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
@@ -50,7 +50,8 @@ export function ResourcesPage(): ReactNode {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [mimeType, setMimeType] = useState('text/plain');
-  const [content, setContent] = useState('');
+  /** Null until someone types it. An update leaves out what nobody typed: the content may not have been read (#634). */
+  const [typedContent, setTypedContent] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
@@ -59,20 +60,15 @@ export function ResourcesPage(): ReactNode {
   const canWrite = has(PERMISSION.RESOURCES_WRITE);
   const canDelete = has(PERMISSION.RESOURCES_DELETE);
 
-  const { data: editingDetail, isLoading: isDetailLoading } = useResource(editingId ?? '');
-
-  useEffect(() => {
-    if (editingDetail?.content != null) {
-      setContent(editingDetail.content);
-    }
-  }, [editingDetail]);
+  const { data: editingDetail, error: detailError, refetch: readDetail } = useResource(editingId ?? '');
+  const contentUnread = editingId !== null && !editingDetail;
 
   const handleOpenCreate = (): void => {
     setEditingId(null);
     setName('');
     setDescription('');
     setMimeType('text/plain');
-    setContent('');
+    setTypedContent(null);
     setDialogError(null);
     setDirty(false);
     setDialogOpen(true);
@@ -83,7 +79,7 @@ export function ResourcesPage(): ReactNode {
     setName(resource.name);
     setDescription(resource.description ?? '');
     setMimeType(resource.mimeType ?? 'text/plain');
-    setContent('');
+    setTypedContent(null);
     setDialogError(null);
     setDirty(false);
     setDialogOpen(true);
@@ -107,7 +103,7 @@ export function ResourcesPage(): ReactNode {
   const handleSave = (): void => {
     if (editingId) {
       updateResource.mutate(
-        { id: editingId, input: { name, description, mimeType, content } },
+        { id: editingId, input: { name, description, mimeType, ...(typedContent === null ? {} : { content: typedContent }) } },
         {
           onSuccess: () => { handleClose(); },
           onError: (err) => { setDialogError(err.message); },
@@ -115,7 +111,7 @@ export function ResourcesPage(): ReactNode {
       );
     } else {
       createResource.mutate(
-        { name, description, mimeType, content },
+        { name, description, mimeType, content: typedContent ?? '' },
         {
           onSuccess: () => { handleClose(); },
           onError: (err) => { setDialogError(err.message); },
@@ -234,18 +230,28 @@ export function ResourcesPage(): ReactNode {
             value={mimeType}
             onChange={(e) => { setMimeType(e.target.value); setDirty(true); }}
           />
-          <TextField
-            margin="dense"
-            label="Content"
-            fullWidth
-            multiline
-            rows={12}
-            value={content}
-            onChange={(e) => { setContent(e.target.value); setDirty(true); }}
-            disabled={editingId != null && isDetailLoading}
-            placeholder={editingId != null && isDetailLoading ? 'Loading content...' : ''}
-            sx={{ fontFamily: FONT_FAMILY_MONO }}
-          />
+          {detailError ? (
+            <ErrorState
+              title={contentUnread ? "Couldn't load the content" : "Couldn't check for newer content"}
+              error={detailError}
+              onRetry={() => void readDetail()}
+              sx={{ mt: 1 }}
+            />
+          ) : null}
+          {contentUnread && detailError ? null : (
+            <TextField
+              margin="dense"
+              label="Content"
+              fullWidth
+              multiline
+              rows={12}
+              value={typedContent ?? editingDetail?.content ?? ''}
+              onChange={(e) => { setTypedContent(e.target.value); setDirty(true); }}
+              disabled={contentUnread}
+              placeholder={contentUnread ? 'Loading content...' : ''}
+              sx={{ fontFamily: FONT_FAMILY_MONO }}
+            />
+          )}
         </DialogContent>
         <DialogActions>
           <Button onClick={handleRequestClose}>Cancel</Button>

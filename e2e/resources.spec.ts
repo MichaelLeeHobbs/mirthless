@@ -69,7 +69,6 @@ test.describe('Resources', () => {
     await page.getByRole('row', { name: new RegExp(TEST_RESOURCE_NAME) }).getByRole('button', { name: 'Edit resource' }).click();
 
     const dialog = page.getByRole('dialog', { name: 'Edit Resource' });
-    // The content loads separately; wait for it so the update doesn't save an empty body.
     await expect(dialog.getByLabel('Content', { exact: true })).toHaveValue(CONTENT);
     const nameField = dialog.getByLabel('Name', { exact: true });
     await expect(nameField).toHaveValue(TEST_RESOURCE_NAME);

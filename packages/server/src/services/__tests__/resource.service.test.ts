@@ -223,7 +223,7 @@ describe('ResourceService', () => {
   });
 
   describe('update', () => {
-    it('succeeds', async () => {
+    it('changes only what the request names, and leaves the content alone', async () => {
       const row = makeResourceRow();
       const updated = makeResourceRow({ description: 'Updated cert' });
       pushResponse([row]);
@@ -234,6 +234,7 @@ describe('ResourceService', () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.description).toBe('Updated cert');
+      expect(mockSet).toHaveBeenCalledWith({ updatedAt: expect.any(Date), description: 'Updated cert' });
     });
 
     it('returns NOT_FOUND for missing id', async () => {
