@@ -33,7 +33,7 @@ import {
 import { getBoolean, getNestedRecord, getNumber, getString, stringList, toRecordList } from './mirth-xml.js';
 import { withCopies } from '../lib/import-copies.js';
 import { batchRefusal } from '../lib/batch-source.js';
-import { isPlainObject, unescapeControlChars } from '@galvanigraph/core-util';
+import { isPlainObject, placeholderNames, unescapeControlChars } from '@galvanigraph/core-util';
 import { DATABASE_VENDOR, unknownPlaceholders } from '@galvanigraph/connectors';
 
 export interface MirthConvertResult {
@@ -1124,7 +1124,8 @@ function unreadableUrl(url: string): string | null {
   if (MULTI_HOST_URL.test(url)) return 'URL lists several hosts, and GalvaniGraph connects to one';
   if (url.includes('${') && !JDBC_URL.test(url) && !SQLSERVER_URL.test(url)) {
     // Name only the references: the rest of a URL can carry credentials.
-    return `URL uses ${(url.match(/\$\{[^}]+\}/g) ?? []).join(', ')} where the import needs a host and a database, so it cannot read them`;
+    const names = placeholderNames(url).filter((name) => name !== '').map((name) => `\${${name}}`);
+    return `URL uses ${names.length === 0 ? 'a reference with no name or no closing brace' : names.join(', ')} where the import needs a host and a database, so it cannot read them`;
   }
   return null;
 }

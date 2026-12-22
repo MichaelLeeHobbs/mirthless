@@ -42,6 +42,7 @@ function build(pipeline: (raw: RawMessage) => Promise<Result<DispatchResult>> = 
     storageDir: dir,
     aeTitle: 'LISTENER',
     connectionTimeoutMs: 10_000,
+    maxInstanceBytes: 1_000_000,
     dispatchMode: 'PER_FILE',
     postAction: 'NONE',
     moveToDirectory: '',

@@ -114,7 +114,7 @@ type Pipeline = (raw: RawMessage) => Promise<Result<DispatchResult>>;
 
 async function listen(pipeline: Pipeline, overrides: Partial<DicomReceiverConfig> = {}): Promise<DicomReceiver> {
   const receiver = new DicomReceiver({
-    port, storageDir: dir, aeTitle: 'LISTENER', connectionTimeoutMs: 10_000, dispatchMode: 'PER_FILE',
+    port, storageDir: dir, aeTitle: 'LISTENER', connectionTimeoutMs: 10_000, maxInstanceBytes: 1_000_000, dispatchMode: 'PER_FILE',
     postAction: 'NONE', moveToDirectory: '', channelId: 'channel-1', roots: { allowed: [dir], denied: [] }, ...overrides,
   }, undefined, SWEEP_MS);
   receiver.setDispatcher(pipeline as MessageDispatcher);

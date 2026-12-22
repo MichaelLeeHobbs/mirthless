@@ -72,6 +72,7 @@ async function listen(pipeline: Pipeline, overrides: Partial<DicomReceiverConfig
     storageDir,
     aeTitle: 'LISTENER',
     connectionTimeoutMs: 10_000,
+    maxInstanceBytes: 1_000_000,
     dispatchMode: 'PER_FILE',
     postAction: 'NONE',
     moveToDirectory: '',

@@ -62,7 +62,7 @@ const SOURCE_KEYS: Readonly<Record<SourceConnectorType, ConnectorKeys>> = {
   JAVASCRIPT: withoutCredentials('script', 'scriptLanguage', 'pollingIntervalMs', ...SOURCE_COMMON),
   CHANNEL: withoutCredentials('channelId', ...SOURCE_COMMON),
   DICOM: withoutCredentials(
-    'port', 'storageDir', 'aeTitle', 'connectionTimeoutMs', 'dispatchMode', 'postAction', 'moveToDirectory', ...SOURCE_COMMON,
+    'port', 'storageDir', 'aeTitle', 'connectionTimeoutMs', 'maxInstanceBytes', 'dispatchMode', 'postAction', 'moveToDirectory', ...SOURCE_COMMON,
   ),
   EMAIL: {
     deciding: ['host', 'port', 'secure', 'username', 'protocol'],

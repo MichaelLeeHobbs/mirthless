@@ -255,7 +255,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DCM-07 | The DICOM source shall be able to accept only associations from a list of calling AE titles and addressed to its own AE title, and shall reject any other association before it stores anything. | P2 | Test | Proposed |
 | CONN-DCM-08 | The DICOM source shall answer a modality worklist query from entries that channels add, change and remove, matching on scheduled date, modality, station AE title, patient ID and accession number, with wildcards. | P3 | Test | Proposed |
 | CONN-DCM-09 | A DICOM connector's log lines shall hold no SOP Instance UID or other identifier taken from an instance. | P2 | Test | Proposed |
-| CONN-DCM-10 | The DICOM source shall refuse an instance larger than its limit, 4 GiB unless set otherwise, and shall keep nothing of it. | P1 | Test | Proposed |
+| CONN-DCM-10 | The DICOM source shall refuse an instance larger than its limit, 2 GB unless set otherwise, and shall keep nothing of it. | P1 | Test | Proposed |
 | CONN-DCM-11 | The DICOM source shall give scripts each instance's calling and called AE titles. | P1 | Test | Proposed |
 | CONN-DCM-12 | The DICOM source shall answer a C-STORE with success only after the instance is flushed to storage so that it survives a power loss, and shall record one message for every instance so answered, also when the channel stops or the server process is killed in between. | P1 | Test | Proposed |
 
@@ -268,7 +268,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DCM-07: source: docs/user/connector-reference.md "DICOM security"; #350 step 2. An AE title is not authentication, and the issue wants the docs to say so.
 - CONN-DCM-08: source: #350 step 3; docs/design/18-voice-of-the-user.md CON12; D-088 (other services deferred). Query and retrieve and storage commitment (steps 4 and 5) have no row yet.
 - CONN-DCM-09: source: #321 (undecided: keep UIDs out, or accept them); docs/srs/security.md SEC-LOG-02.
-- CONN-DCM-10: source: srs-debate 2026-11-24, finding C9 (Contractor 8; Customer and Domain want a limit; Scope: the number has no source). Decision D-C3.
+- CONN-DCM-10: source: srs-debate 2026-11-24, finding C9 (Contractor 8; Customer and Domain want a limit; Scope: the number has no source). Decision D-C3. Built with 2 GB, about the largest file the DICOM destination can send on (D-407); the owner has still to confirm the number.
 - CONN-DCM-11: source: srs-debate 2026-11-24, finding C32 (Customer 10, reduced by Scope; reading tags is DATA-OTH-03). Decision D-C9 asks whether DATA-OTH-03 becomes P1.
 - CONN-DCM-12: source: srs-debate 2026-11-24, finding C33 (Tester 7; Contractor, Customer and Scope agree). Replaces CONN-DCM-02: when this row is accepted, that row becomes Superseded by CONN-DCM-12.
 
