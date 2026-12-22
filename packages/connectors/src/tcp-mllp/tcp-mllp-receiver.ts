@@ -203,6 +203,11 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
     const connection: Connection = { socket, answered: Promise.resolve(), waiting: 0, inHand: false, hasAnswered: false };
     run.connections.add(connection);
 
+    // A sender may close its side after its last message and still read the answers (#464). Not an option of
+    // the server: over TLS that would also keep open a connection whose peer left before its handshake.
+    socket.allowHalfOpen = true;
+    socket.on('end', () => { void connection.answered.then(() => { socket.end(); }); });
+
     // Close idle connections so dead/half-open sockets don't accumulate and fill
     // maxConnections, after which new senders would be silently refused.
     socket.setTimeout(IDLE_SOCKET_TIMEOUT_MS);
