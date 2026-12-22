@@ -90,6 +90,23 @@ describe('JavaScript source connector (a polling script generates messages)', ()
 });
 
 describe('JavaScript destination connector (a script transforms the message)', () => {
+  it.each([
+    ['an object', 'return { id: 7 };', '{"id":7}'],
+    ['a parsed message', 'return parseHL7(msg);', 'MSH|^~\\&|abc'],
+    ['nothing', 'const unused = msg;', ''],
+  ])('answers with the text of what a real sandbox hands back: %s (#441)', async (_what, script, content) => {
+    const compiled = await compile(script);
+    const dispatcher = new JavaScriptDispatcher({ script: 'ignored' });
+    dispatcher.setScriptRunner(async (_script: string, input: string): Promise<Result<unknown>> => {
+      const exec = await sandbox.execute(compiled, createSandboxContext(input, input), DEFAULT_EXECUTION_OPTIONS);
+      return exec.ok ? { ok: true, value: exec.value.returnValue, error: null } as Result<unknown> : exec;
+    });
+    await dispatcher.onStart();
+
+    const message: ConnectorMessage = { channelId: 'c', messageId: 1, metaDataId: 1, content: 'MSH|^~\\&|abc', dataType: 'RAW' };
+    expect((await dispatcher.send(message, new AbortController().signal)).value).toMatchObject({ status: 'SENT', content });
+  });
+
   it('runs the destination script against the message and returns its result', async () => {
     const compiled = await compile('return String(msg).toUpperCase();');
     const dispatcher = new JavaScriptDispatcher({ script: 'ignored' });

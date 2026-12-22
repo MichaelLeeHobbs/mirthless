@@ -1,6 +1,7 @@
 import { settleUnlessAborted, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure } from '../base.js';
+import { isMessageObject, scriptText } from './script-text.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 
 export interface JavaScriptReceiverConfig {
@@ -201,12 +202,6 @@ function itemCount(value: unknown): number {
 
 /** '' when the item holds no message. */
 function messageText(item: unknown): string {
-  if (item === null || item === undefined) return '';
-  if (typeof item !== 'object' || isMessageObject(item)) return String(item);
-  return Object.keys(item).length === 0 ? '' : JSON.stringify(item);
-}
-
-/** A result leaves the sandbox as JSON data, except a parsed message, whose text its own `toString` gives. */
-function isMessageObject(item: object): boolean {
-  return Object.hasOwn(item, 'toString') && typeof item.toString === 'function';
+  const isEmpty = typeof item === 'object' && item !== null && !isMessageObject(item) && Object.keys(item).length === 0;
+  return isEmpty ? '' : scriptText(item);
 }
