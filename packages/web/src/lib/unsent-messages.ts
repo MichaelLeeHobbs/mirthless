@@ -1,6 +1,7 @@
 // The messages of each channel that were not sent (#650). They can be PHI: kept in memory only, and dropped at the sign-out.
 
 import { useAuthStore } from '../stores/auth.store.js';
+import { signInSignal } from './sign-in-signal.js';
 
 export interface UnsentMessage {
   readonly content: string;
@@ -9,11 +10,9 @@ export interface UnsentMessage {
 }
 
 const unsent = new Map<string, readonly UnsentMessage[]>();
-let signIns = 0;
 
 useAuthStore.subscribe((state, previous) => {
   if (state.user?.id === previous.user?.id) return;
-  signIns += 1;
   unsent.clear();
 });
 
@@ -32,9 +31,9 @@ export type KeepUnsent = (message: UnsentMessage) => boolean;
 
 /** Take it when the send starts: it keeps nothing once the person who sent has signed out, and says whether it kept the message. */
 export function unsentMessageKeeper(channelId: string): KeepUnsent {
-  const signIn = signIns;
+  const signIn = signInSignal();
   return (message) => {
-    if (signIn !== signIns) return false;
+    if (signIn.aborted) return false;
     unsent.set(channelId, [...(unsent.get(channelId) ?? []), message]);
     return true;
   };

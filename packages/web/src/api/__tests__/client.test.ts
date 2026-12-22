@@ -207,15 +207,16 @@ describe('a request belongs to the sign-in it was started under', () => {
   });
 
   it.each([
-    ['before the server answered', false],
-    ['while its answer was being read', true],
-  ])('ends at a sign-out %s, and says so', async (_when, answered) => {
+    ['before the server answered', null],
+    ['while its answer was being read', 200],
+    ['while the reason of a failure was being read', 500],
+  ])('ends at a sign-out %s, and says so', async (_when, status) => {
     const ended = (signal: AbortSignal): Promise<never> => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason as Error); }); });
     let reached = (): void => undefined;
     const underWay = new Promise<void>((resolve) => { reached = resolve; });
     vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: { readonly signal: AbortSignal }) => {
-      if (!answered) { reached(); return ended(signal); }
-      return Promise.resolve({ ok: true, status: 200, json: () => { reached(); return ended(signal); } });
+      if (status === null) { reached(); return ended(signal); }
+      return Promise.resolve({ ok: status === 200, status, json: () => { reached(); return ended(signal); } });
     }));
     const request = deploy();
     const outcome = expect(request).rejects.toThrow('You were signed out before the server answered.');
