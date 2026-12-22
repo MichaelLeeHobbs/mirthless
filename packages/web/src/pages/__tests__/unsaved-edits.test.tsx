@@ -802,6 +802,33 @@ describe('the dialogs', () => {
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
   });
 
+  it.each([
+    ['a configuration map value', '/config-map', <ConfigMapPage key="m" />, 'PUT /config-map/flags/acks'],
+    ['a global map value', '/global-map', <GlobalMapPage key="g" />, 'PUT /global-map/last'],
+  ])('saves %s with the line ends it had, and says so when it cannot', async (_what, address, element, route) => {
+    const store = (value: string): void => {
+      answers['GET /config-map'] = () => ok([{ category: 'flags', name: 'acks', value }]);
+      answers['GET /global-map'] = () => ok([{ key: 'last', value, updatedAt: AT }]);
+    };
+    store('MSH|1\rPID|1\r');
+    answers[route] = () => { store('a\r\nb\nc'); return ok({}); };
+    open(address, address, element);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit entry' }));
+    expect(screen.queryByText(/mixes line ends/)).toBeNull();
+    type('Value', 'MSH|1\nPID|2\n');
+    press('Save');
+    expect(await sends(1)).toMatchObject({ value: 'MSH|1\rPID|2\r' });
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    await readAgain();
+
+    press('Edit entry');
+    expect(screen.getByText(/mixes line ends/)).toBeTruthy();
+    type('Value', 'a\nb\nd');
+    press('Save');
+    expect(await sends(2)).toMatchObject({ value: 'a\nb\nd' });
+  });
+
   it('keeps the dialog of a user open and closed to input until the last request of its save, the access, is done', async () => {
     const access = { id: 'as1', roleId: 'r1', roleName: 'Viewer', groupIds: null, expiresAt: null, reason: null, live: true, createdAt: AT };
     answers['GET /users'] = () => ok([USER]);

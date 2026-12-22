@@ -46,7 +46,7 @@ Automated in `e2e/collections.spec.ts` (sort, search, add/edit/delete, the last 
 | 1 | Sort | Click a column head, then again | Rows re-sort across all pages, ascending then descending | |
 | 2 | Search | Type in "Search records"; pick a column in "Search in" | Count shows "N records found"; "No matching records" when none | |
 | 3 | Add | Add Record → fill fields and payload → Add | Row appears; blank Expires uses the collection default TTL | |
-| 4 | Edit | Click a row → change a field → Save | Row shows the new value | |
+| 4 | Edit | Click a row → change a field → Save | Row shows the new value; an edited HL7 payload still ends its segments with CR *(automated: RecordDialog.test.tsx)* | |
 | 5 | Delete | Row delete icon → confirm | Row removed; confirm names the first field's value | |
 | 6 | Read-only | As viewer, click a row | Record opens read-only with no Save; Add and Delete disabled | |
 | 7 | Jump to | Ctrl+K → type the collection name | "<name> records" opens the grid | |

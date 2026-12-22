@@ -986,9 +986,11 @@ A global script, a collection and a collection record now have a revision, which
 - `PUT /collections/:id` needs `revision`, from `GET /collections/:id`. Without it the answer is 400.
 - `PUT /collections/:id/records/:recordId` takes `revision`, and works as before without it: the edit is then written over what is stored, a change somebody made in between included. Send it if your client can: `GET /collections/:id/records` gives it. The answer is now `{ "id": "...", "revision": 4 }`.
 
+`PUT /roles/:id` takes `revision` as well, and works as before without it (D-444). `GET /roles` gives it.
+
 After a 409, read again and make the change on what is stored now. Channel scripts are not affected: `getCollection(...).update` is never refused.
 
-The migration adds a column to three tables. That is quick on a large `collection_records` too, because Postgres does not rewrite the table for it.
+The migrations add a column to four tables. That is quick on a large `collection_records` too, because Postgres does not rewrite the table for it.
 
 ## Certificates edited on the page may have lost their private key (#645)
 
