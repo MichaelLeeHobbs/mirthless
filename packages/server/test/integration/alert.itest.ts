@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, afterEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, waitForBlocked, type ServerModules } from './_setup.js';
 
 describeIntegration('AlertService triggers (real Postgres)', () => {
   let mods: ServerModules;
@@ -53,6 +53,41 @@ describeIntegration('AlertService triggers (real Postgres)', () => {
 
     const detail = unwrap(await AlertService.getById(alert.id));
     expect(detail.trigger).toEqual({ type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: 'timeout', windowMinutes: null });
+  });
+
+  it.each([true, false])('API-CHG-01: refuses a save made before someone switched the alert to enabled %s, and keeps the switch', async (enabled) => {
+    const opened = unwrap(await AlertService.create({
+      ...base, name: `itest-653-${randomUUID()}`, enabled: !enabled, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null },
+    }));
+    created.push(opened.id);
+    const switched = unwrap(await AlertService.setEnabled(opened.id, enabled));
+    expect(switched).toMatchObject({ enabled, revision: opened.revision + 1 });
+
+    const saved = await AlertService.update(opened.id, { description: 'mine', enabled: opened.enabled, revision: opened.revision });
+
+    expect(saved.error).toMatchObject({ code: 'CONFLICT' });
+    expect(unwrap(await AlertService.getById(opened.id))).toEqual(switched);
+  });
+
+  it('API-CHG-01: takes one of two saves that arrive at the same moment, and refuses the other whole', async () => {
+    const opened = unwrap(await AlertService.create({
+      ...base, name: `itest-653-${randomUUID()}`, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null },
+    }));
+    created.push(opened.id);
+    const holder = await mods.pool.connect();
+    await holder.query('BEGIN');
+    await holder.query('UPDATE alerts SET revision = revision + 1, description = $2 WHERE id = $1', [opened.id, 'theirs']);
+
+    const save = AlertService.update(opened.id, { description: 'mine', actions: [{ type: 'EMAIL', recipients: ['mine@example.test'] }], revision: opened.revision });
+    try {
+      await waitForBlocked(mods.pool, 'update "alerts"');
+    } finally {
+      await holder.query('COMMIT');
+      holder.release();
+    }
+
+    expect((await save).error).toMatchObject({ code: 'CONFLICT' });
+    expect(unwrap(await AlertService.getById(opened.id))).toMatchObject({ description: 'theirs', actions: [], revision: opened.revision + 1 });
   });
 
   describe('loaded by the engine (#417)', () => {

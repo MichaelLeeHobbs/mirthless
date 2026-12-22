@@ -1,5 +1,5 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { eq, count, asc, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, eq, count, asc, inArray, sql, type SQL } from 'drizzle-orm';
 import type { AlertTriggerInput, CreateAlertInput, UpdateAlertInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
@@ -199,6 +199,10 @@ const READ_TIMEOUT_MS = 30_000;
 
 let changeListener: (() => void) | null = null;
 
+function modifiedByAnother(): ServiceError {
+  return new ServiceError('CONFLICT', 'Alert has been modified by another user');
+}
+
 function nameTaken(name: string): ServiceError {
   return new ServiceError('ALREADY_EXISTS', `Alert "${name}" already exists`);
 }
@@ -383,9 +387,7 @@ export class AlertService {
         throw new ServiceError('NOT_FOUND', `Alert ${id} not found`);
       }
 
-      if (existing.revision !== input.revision) {
-        throw new ServiceError('CONFLICT', 'Alert has been modified by another user');
-      }
+      if (existing.revision !== input.revision) throw modifiedByAnother();
 
       if (input.name !== undefined && input.name !== existing.name) {
         const [dup] = await db
@@ -416,11 +418,13 @@ export class AlertService {
       }
 
       await notifying(db.transaction(async (tx) => {
-        await tx
+        const updated = await tx
           .update(alerts)
           .set(updates)
-          .where(eq(alerts.id, id))
+          .where(and(eq(alerts.id, id), eq(alerts.revision, input.revision)))
+          .returning({ id: alerts.id })
           .catch((err: unknown) => { throw input.name !== undefined && uniqueConstraint(err) === alerts.name.uniqueName ? nameTaken(input.name) : err; });
+        if (updated.length === 0) throw modifiedByAnother();
 
         if (input.channelIds !== undefined) {
           await tx.delete(alertChannels).where(eq(alertChannels.alertId, id));
@@ -485,7 +489,7 @@ export class AlertService {
     });
   }
 
-  /** Skips the revision check that update() makes. */
+  /** Checks no revision, but raises it, so an editor opened before cannot undo the switch (#653). */
   static async setEnabled(
     id: string,
     enabled: boolean,
@@ -502,7 +506,7 @@ export class AlertService {
 
       await notifying(db
         .update(alerts)
-        .set({ enabled, updatedAt: new Date() })
+        .set({ enabled, revision: sql`${alerts.revision} + 1`, updatedAt: new Date() })
         .where(eq(alerts.id, id)));
 
       return fetchAlertDetail(id);

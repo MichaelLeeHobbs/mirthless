@@ -31,6 +31,10 @@ describe('updateRoleSchema', () => {
     expect(updateRoleSchema.parse({ permissions: ['channels:read'] })).toEqual({ permissions: ['channels:read'] });
   });
 
+  it.each([[3, true], [0, false], ['3', false], [1.5, false]])('takes the revision %j: %s', (revision, taken) => {
+    expect(updateRoleSchema.safeParse({ revision }).success).toBe(taken);
+  });
+
   it('refuses a field it does not know', () => {
     expect(updateRoleSchema.safeParse({ builtIn: false }).success).toBe(false);
   });

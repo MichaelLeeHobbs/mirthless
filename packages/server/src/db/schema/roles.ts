@@ -4,7 +4,7 @@
 // services/grant.service.ts writes these tables.
 
 import { sql } from 'drizzle-orm';
-import { pgTable, uuid, varchar, text, timestamp, boolean, primaryKey, index, uniqueIndex } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, timestamp, boolean, integer, primaryKey, index, uniqueIndex } from 'drizzle-orm/pg-core';
 
 export const roles = pgTable('roles', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -15,6 +15,7 @@ export const roles = pgTable('roles', {
   admin: boolean('admin').notNull().default(false),
   /** One API key's private role (D-313): never listed with the roles, edited through the role routes or given to a person. */
   keyRole: boolean('key_role').notNull().default(false),
+  revision: integer('revision').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [

@@ -42,6 +42,8 @@
 - [ ] Click Edit icon — dialog pre-fills with resource data
 - [ ] Reload the page, stop the server once the list shows, then click Edit: the dialog says that the content could not be loaded and offers Retry, not an empty content field
 - [ ] Update content, click Update — table updates with new size
+- [ ] Edit without changing anything: Update stays grey; a value typed and put back makes it grey again *(automated: ResourcesPage.test.tsx)*
+- [ ] Create a resource through the API with `content: "A\r\nB\r\n"`, change a letter on the page, and `GET` it: the CRLF line ends are still there *(automated: ResourcesPage.test.tsx)*
 - [ ] Click Delete icon — resource removed from table
 
 ### Permissions

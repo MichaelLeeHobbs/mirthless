@@ -76,6 +76,8 @@ export function useUpdateRole(): UseMutationResult<RoleSummary, RoleRequestError
       ]);
       reloadApiKeys(queryClient);
     },
+    // After a conflict the editor shows the version that came between, once the edits are discarded.
+    onError: () => { void queryClient.invalidateQueries({ queryKey: ROLE_KEYS.all }); },
   });
 }
 

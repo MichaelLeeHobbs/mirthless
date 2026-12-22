@@ -3,6 +3,7 @@ import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { MAX_SCRIPT_LOG_FIRST_RUNS, readScriptLog, type ScriptLogLevel, type ScriptLogRun } from '@galvanigraph/core-models';
 import { formatClockTime, formatTimestamp } from '../../lib/format.js';
+import { toLf } from '../../lib/line-ends.js';
 import { eventLevelLevel } from '../../lib/status.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 import { ContentViewer } from './ContentViewer.js';
@@ -14,11 +15,6 @@ function lineColor(level: ScriptLogLevel): string {
 
 function more(count: number, one: string, many: string): string {
   return count === 1 ? `1 ${one}` : `${String(count)} ${many}`;
-}
-
-/** HL7 segments end in \r. */
-function shown(text: string): string {
-  return text.replace(/\r\n?/g, '\n');
 }
 
 function Note({ children }: { readonly children: ReactNode }): ReactNode {
@@ -44,7 +40,7 @@ function Run({ run }: { readonly run: ScriptLogRun }): ReactNode {
       >
         {run.lines.map((line, i) => (
           <Box key={i} component="span" sx={{ display: 'block', color: lineColor(line.level) }}>
-            {`${formatClockTime(line.time)} ${line.level.padEnd(5)} ${shown(line.text)}`}
+            {`${formatClockTime(line.time)} ${line.level.padEnd(5)} ${toLf(line.text)}`}
           </Box>
         ))}
       </Box>

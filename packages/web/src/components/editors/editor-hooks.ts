@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTheme } from '@mui/material/styles';
 import { monaco, overflowWidgetsHost } from './monaco.js';
+import { toLf } from '../../lib/line-ends.js';
 import { editorThemeName } from '../../styles/editor-theme.js';
 
 type CodeEditor = monaco.editor.IStandaloneCodeEditor;
@@ -98,7 +99,7 @@ export function useSuggestRoom(editor: CodeEditor | null): number {
 
 /** Monaco stores text with its own line endings, so compare text with all of them as `\n`. */
 function sameText(a: string, b: string): boolean {
-  return a.replace(/\r\n?/g, '\n') === b.replace(/\r\n?/g, '\n');
+  return toLf(a) === toLf(b);
 }
 
 const replacing = new WeakSet<CodeEditor>();

@@ -8,11 +8,11 @@ import { RecordDialog } from '../RecordDialog.js';
 afterEach(() => { cleanup(); });
 
 describe('RecordDialog', () => {
-  function editRecord(expireAt = '2999-12-01T10:20:42.987Z'): ReturnType<typeof vi.fn> {
+  function editRecord(expireAt = '2999-12-01T10:20:42.987Z', payload = '{}'): ReturnType<typeof vi.fn> {
     const onSave = vi.fn();
     const collection = { id: 'k1', name: 'orders', indexedFields: ['accession'], defaultTtlSeconds: null } as unknown as CollectionSummary;
     const record = {
-      id: 'r1', fields: { accession: 'ACC1' }, payload: '{}',
+      id: 'r1', fields: { accession: 'ACC1' }, payload,
       expireAt, createdAt: '2026-11-01T00:00:00.000Z',
     } as unknown as CollectionRecord;
     render(
@@ -30,6 +30,19 @@ describe('RecordDialog', () => {
     expect(onSave).toHaveBeenCalledWith({
       fields: { accession: 'ACC1' }, payload: '{"status":"done"}', expireAt: '2999-12-01T10:20:42.987Z',
     });
+  });
+
+  it('keeps the line ends of a payload that is edited, as an HL7 message needs (#646)', () => {
+    const onSave = editRecord(undefined, 'MSH|LAB\rPID|1\r');
+    fireEvent.change(screen.getByLabelText('Payload'), { target: { value: 'MSH|LAB\nPID|2\n' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ payload: 'MSH|LAB\rPID|2\r' }));
+  });
+
+  it.each([['a\r\nb\n', 1], ['a\r\nb\r\n', 0]])('says of the payload %j whether an edit changes its line ends', (payload, times) => {
+    editRecord(undefined, payload);
+
+    expect(screen.queryAllByText(/mixes line ends/)).toHaveLength(times);
   });
 
   it.each([['2020-01-01T00:00:00.000Z', 1], ['2999-01-01T00:00:00.000Z', 0]])('says of a record that expired that scripts no longer find it: %s', (expireAt, times) => {
