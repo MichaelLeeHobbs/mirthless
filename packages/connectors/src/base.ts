@@ -1,4 +1,4 @@
-import { fillPlaceholders, placeholderNames, recordLookup, type Result } from '@galvanigraph/core-util';
+import { fillPlaceholders, halfCharacter, loneSurrogate, placeholderNames, recordLookup, type Result } from '@galvanigraph/core-util';
 
 export interface ConnectorLifecycle {
   onDeploy(): Promise<Result<void>>;
@@ -115,7 +115,14 @@ export interface ConnectorMessage {
 
 /** By {@link fillPlaceholders}. A name the message lacks is left as written, so a mistake shows in what is sent. */
 export function fillVariables(text: string, message: Pick<ConnectorMessage, 'variables'>): string {
-  return message.variables ? fillPlaceholders(text, recordLookup(message.variables)) : text;
+  return message.variables ? wholeCharacters(fillPlaceholders(text, recordLookup(message.variables))) : text;
+}
+
+/** Throws for a value a script cut through a character: it would be sent with U+FFFD in it, and read SENT. */
+export function wholeCharacters(filled: string): string {
+  const half = loneSurrogate(filled);
+  if (half === null) return filled;
+  throw new Error(`A value filled in from the message holds ${halfCharacter(half)}; nothing was sent`);
 }
 
 /** The names {@link fillVariables} looks up in these texts. */

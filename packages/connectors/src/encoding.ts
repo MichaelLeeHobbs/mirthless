@@ -1,5 +1,5 @@
 import type { QueueCharset } from '@galvanigraph/core-models';
-import { decodeWindows1252 } from '@galvanigraph/core-util';
+import { codePointName, decodeWindows1252, trimEndOf } from '@galvanigraph/core-util';
 
 // fs.readFile/writeFile reject IANA names like 'ISO-8859-1' or 'US-ASCII' with ERR_UNKNOWN_ENCODING.
 const ALIASES: Readonly<Record<string, BufferEncoding>> = {
@@ -138,8 +138,17 @@ export function encodeText(text: string, charset: BufferEncoding): Buffer {
   if (written === text) return bytes;
   let at = 0;
   while (written[at] === text[at]) at += 1;
-  const character = `U+${text.codePointAt(at)!.toString(16).toUpperCase().padStart(4, '0')}`;
-  throw new Error(`The text holds the character ${character}, which the charset ${charset} does not have`);
+  throw new Error(`The text holds the character ${codePointName(text.slice(at, at + 2))}, which the charset ${charset} does not have`);
+}
+
+/** Node leaves out what is not base64, without an error, and stops at the padding. */
+export function decodeBase64(text: string): Buffer {
+  const compact = text.replace(/\s+/g, '');
+  const digits = trimEndOf(compact, '=');
+  const other = /[^A-Za-z0-9+/_-]/u.exec(digits);
+  if (other !== null) throw new Error(`The content is not base64: it holds the character ${codePointName(other[0])}`);
+  if (digits.length % 4 === 1 || compact.length - digits.length > 2) throw new Error('The content is not base64: its length is that of no base64 text');
+  return Buffer.from(digits, 'base64');
 }
 
 export function unknownEncodingMessage(charset: string): string {

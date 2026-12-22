@@ -1,4 +1,4 @@
-import { tryCatch, type Result } from '@galvanigraph/core-util';
+import { halfCharacter, loneSurrogate, tryCatch, type Result } from '@galvanigraph/core-util';
 import { CONTENT_TYPE, type ScriptLogRun } from '@galvanigraph/core-models';
 import type { SandboxExecutor, CompiledScript, ExecutionOptions, ExecutionResult } from '../sandbox/sandbox-executor.js';
 import type { SandboxContext } from '../sandbox/sandbox-context.js';
@@ -730,6 +730,11 @@ export class MessageProcessor {
         destContent = renderDestinationTemplate(dest.template, { encoded: destContent, raw: input.rawContent, messageId }, [
           variables, input.sourceMap, this.config.globalChannelMap?.toRecord() ?? {}, this.config.globalMapProxy?.toRecord() ?? {}, this.config.configMap ?? {},
         ]);
+      }
+      // The store would keep U+FFFD in its place, and a queued message be sent so.
+      const half = loneSurrogate(destContent);
+      if (half !== null) {
+        return this.destErrorOut(messageId, dest, 'sentContent', `the message holds ${halfCharacter(half)}; nothing was sent`);
       }
       const variablesStored = await this.storeVariables(messageId, dest, variables, destContent);
       if (!variablesStored.ok) {

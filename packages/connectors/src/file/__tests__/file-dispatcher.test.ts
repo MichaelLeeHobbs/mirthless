@@ -468,6 +468,17 @@ describe('FileDispatcher', () => {
       expect(mockAppendFile).not.toHaveBeenCalled();
     });
 
+    it.each([true, false])('writes nothing in binary mode when the content is not base64 (append %s)', async (appendMode) => {
+      dispatcher = new FileDispatcher(makeConfig({ binary: true, appendMode }));
+      await dispatcher.onStart();
+
+      const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+      expect(!result.ok && result.error.message).toBe('The content is not base64: it holds the character U+007C');
+      expect(mockWriteFile).not.toHaveBeenCalled();
+      expect(mockAppendFile).not.toHaveBeenCalled();
+    });
+
     it('appends base64 decoded bytes with no encoding in binary mode', async () => {
       dispatcher = new FileDispatcher(makeConfig({ binary: true, appendMode: true }));
       await dispatcher.onStart();

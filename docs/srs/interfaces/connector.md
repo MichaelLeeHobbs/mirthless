@@ -137,7 +137,7 @@ interface SourceConnectorRuntime extends ConnectorLifecycle {
 - CPI-SRC-18: source: srs-debate 2026-11-24, finding C11 (Tester 2). Replaces CPI-SRC-02: when this row is accepted, that row becomes Superseded by CPI-SRC-18.
 - CPI-SRC-19: source: srs-debate 2026-11-24, finding C15 (Contractor 14, Customer 4). Replaces CPI-SRC-11: when this row is accepted, that row becomes Superseded by CPI-SRC-19.
 - CPI-SRC-20: source: srs-debate 2026-11-24, finding C16 (Scope 1). Replaces CPI-SRC-04: when this row is accepted, that row becomes Superseded by CPI-SRC-20.
-- CPI-SRC-21: source: srs-debate 2026-11-24, finding C31 (Tester 10, Domain 13).
+- CPI-SRC-21: source: srs-debate 2026-11-24, finding C31 (Tester 10, Domain 13). D-419 says what a File destination takes as base64.
 
 ## Polling sources (POL)
 
