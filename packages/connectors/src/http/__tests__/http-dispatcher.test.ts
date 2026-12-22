@@ -348,6 +348,20 @@ describe('HttpDispatcher', () => {
     expect(warnings.map((w) => w.obj['problem'])).toEqual(problems);
   });
 
+  it('counts a message as sent when its answer is not valid in its coding (#562)', async () => {
+    const { logger, warnings } = makeMockLogger();
+    const server = http.createServer((_req, res) => { res.writeHead(200, { 'Content-Encoding': 'gzip' }); res.end('OK'); });
+    mockServer = { server, requests: [], close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
+    await new Promise<void>((resolve) => { server.listen(DEST_PORT, '127.0.0.1', () => { resolve(); }); });
+    dispatcher = new HttpDispatcher(makeConfig(), logger);
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+    expect(result.value).toEqual({ status: 'SENT', content: '' });
+    expect(warnings.map((w) => w.obj['problem'])).toEqual(['it is not valid gzip, so only what could be decompressed was kept']);
+  });
+
   it('counts a message as sent when its answer is too large to decompress (#441)', async () => {
     const { logger, warnings } = makeMockLogger();
     const answer = gzipSync(Buffer.alloc(DEFAULT_MAX_BODY_BYTES + 1, 'a'));

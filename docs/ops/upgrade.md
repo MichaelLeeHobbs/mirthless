@@ -927,6 +927,10 @@ A DATABASE connector on MySQL or MariaDB with `tls` on now connects only when th
 
 Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls` on, and check each server: `openssl s_client -starttls mysql -connect <host>:<port> -verify_hostname <host> </dev/null` prints `hostname mismatch` when the name is wrong (for an address use `-verify_ip`, and it prints `IP address mismatch`). For each that does, set `host` to a name the certificate has, or give the server a certificate for the name you use. There is no setting to skip the check.
 
+## An answer that is not what its Content-Encoding says no longer fails the send (D-425, #562)
+
+An HTTP or FHIR destination made a message an ERROR ("terminated") when the partner took it and answered with a body that is not valid in its `Content-Encoding`, such as plain text under `gzip`, and a queue sent the message again. The message is now SENT. What could be decompressed of the answer is stored, often nothing, and a warning in the log names the message. A response transformer on such a destination now runs, with that text. A message of this kind that waits in a queue is sent once more after the upgrade, and then leaves it.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
