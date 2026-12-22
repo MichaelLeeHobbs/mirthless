@@ -198,7 +198,8 @@ it('closes the details of a message that was deleted', async () => {
   change = (): Promise<Response> => Promise.resolve(Response.json({ success: true, data: { deletedCount: 1, refusedIds: [] } }));
   await deleteMessage7();
 
-  await waitFor(() => { expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull(); }, { timeout: 5000 });
+  expect(screen.getByText('Message #7')).toBeTruthy();
+  await waitFor(() => { expect(screen.queryByText('Message #7')).toBeNull(); }, { timeout: 5000 });
 });
 
 it.each([['a message', deleteMessage7], ['a selection', deleteTheSelection]])('says why %s was not deleted, and reads the list again', async (_what, start) => {
