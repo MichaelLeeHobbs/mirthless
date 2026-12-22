@@ -1,10 +1,12 @@
 // The search spans every channel and other specs send messages in parallel, so
 // assertions look only at this spec's own message row.
 
-import { test, expect, type APIRequestContext, type Locator, type Page, type Response } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { login } from './fixtures/auth.js';
 import { adminApi, createMllpChannel, deployAndStart, getData, removeChannel, removeChannelsNamed } from './fixtures/api.js';
 import { sendMllpMessage } from './fixtures/mllp.js';
+import { searchResponse, searchTrafficUpTo } from './fixtures/traffic.js';
+import { toDateTimeLocal } from '../packages/web/src/lib/datetime-local.js';
 
 const CHANNEL_NAME = 'E2E Traffic Search Channel';
 const MLLP_PORT = 18681;
@@ -20,19 +22,6 @@ interface SearchItem { readonly messageId: number; readonly receivedAt: string; 
 let api: APIRequestContext;
 let channelId = '';
 let message: SearchItem;
-
-// datetime-local takes local time; browser and test share the host's time zone.
-function localMinute(date: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function searchResponse(page: Page, param: string, value: string): Promise<Response> {
-  return page.waitForResponse((res) => {
-    const url = new URL(res.url());
-    return url.pathname === '/api/v1/messages' && url.searchParams.get(param) === value;
-  });
-}
 
 // Matched by ID too: Traffic still lists a deleted channel's messages, so earlier runs' rows share the channel name.
 function messageRow(page: Page): Locator {
@@ -111,16 +100,15 @@ test.describe('Traffic & Triage', () => {
   });
 
   test('search applies and table updates', async ({ page }) => {
-    const receivedAt = new Date(message.receivedAt);
+    const from = toDateTimeLocal(message.receivedAt);
     expect(message.status).not.toBe('ERROR');
     const ownStatus = message.status ?? '';
 
-    await page.goto('/messages');
-    await page.getByRole('tab', { name: 'Search' }).click();
+    await searchTrafficUpTo(page, message.receivedAt);
 
-    const fromMinute = searchResponse(page, 'dateFrom', new Date(localMinute(receivedAt)).toISOString());
-    await page.getByLabel('From', { exact: true }).fill(localMinute(receivedAt));
-    await fromMinute;
+    const fromOwnSecond = searchResponse(page, 'dateFrom', new Date(from).toISOString());
+    await page.getByLabel('From', { exact: true }).fill(from);
+    await fromOwnSecond;
     await expect(messageRow(page)).toHaveCount(1);
     // The status chip shows the status in title case (SENT as Sent).
     await expect(messageRow(page)).toContainText(new RegExp(ownStatus, 'i'));
@@ -137,7 +125,7 @@ test.describe('Traffic & Triage', () => {
     await ownStatusOnly;
     await expect(messageRow(page)).toHaveCount(1);
 
-    const tomorrow = localMinute(new Date(Date.now() + 86_400_000));
+    const tomorrow = toDateTimeLocal(new Date(Date.now() + 86_400_000).toISOString());
     const fromTomorrow = searchResponse(page, 'dateFrom', new Date(tomorrow).toISOString());
     await page.getByLabel('From', { exact: true }).fill(tomorrow);
     await fromTomorrow;

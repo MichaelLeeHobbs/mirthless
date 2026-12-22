@@ -3,15 +3,10 @@
 import { test, expect, request, type APIRequestContext } from '@playwright/test';
 import { login } from './fixtures/auth.js';
 import { API_BASE } from './fixtures/api.js';
+import { toDateTimeLocal } from '../packages/web/src/lib/datetime-local.js';
 
 const RUN_ID = Date.now().toString(36);
 const KEY_NAME = `e2e-key-${RUN_ID}`;
-
-// datetime-local takes local time; the browser runs in this machine's zone.
-function inThirtyDays(): string {
-  const when = new Date(Date.now() + 30 * 86_400_000);
-  return new Date(when.getTime() - when.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
 
 // A fresh context, so no session cookie authenticates the call instead of the token.
 async function callWith(token: string): Promise<number> {
@@ -35,7 +30,7 @@ test.describe.serial('API keys', () => {
     await dialog.getByLabel('Name').fill(KEY_NAME);
     await dialog.getByLabel('Permissions').click();
     await page.getByRole('option', { name: 'Read channels' }).click();
-    await dialog.getByLabel('Ends').fill(inThirtyDays());
+    await dialog.getByLabel('Ends').fill(toDateTimeLocal(new Date(Date.now() + 30 * 86_400_000).toISOString()));
     await dialog.getByRole('button', { name: 'Issue key' }).click();
 
     const shown = page.getByRole('dialog', { name: `Token for ${KEY_NAME}` });

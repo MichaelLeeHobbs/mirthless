@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { login } from './fixtures/auth.js';
 import { API_BASE, adminApi, deleteOk, getData, postData, removeChannel } from './fixtures/api.js';
+import { toDateTimeLocal } from '../packages/web/src/lib/datetime-local.js';
 
 const RUN_ID = Date.now().toString(36);
 const USERNAME = `e2e-access-view-${RUN_ID}`;
@@ -17,11 +18,6 @@ let groupId: string;
 let channelId: string;
 /** A whole second after the user was created as a viewer and before the scoped assignment replaced that. */
 let whileViewer: Date;
-
-// datetime-local takes local time; the browser runs in this machine's zone.
-function localInput(when: Date): string {
-  return new Date(when.getTime() - when.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
-}
 
 test.describe.serial('Who can access a channel', () => {
   test.beforeAll(async () => {
@@ -77,7 +73,7 @@ test.describe.serial('Who can access a channel', () => {
     const row = page.getByRole('row', { name: new RegExp(USERNAME) });
     await expect(row).toContainText('channel-viewer');
 
-    await page.getByLabel('As of').fill(localInput(whileViewer));
+    await page.getByLabel('As of').fill(toDateTimeLocal(whileViewer.toISOString()));
     await expect(page.getByText(/^Through GalvaniGraph, as of /)).toBeVisible();
     await expect(row).toContainText('viewer · All channels');
     await expect(row).not.toContainText('channel-viewer');
