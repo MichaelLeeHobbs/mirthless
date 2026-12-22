@@ -137,8 +137,8 @@ function AccessBody({ data, isLoading, error, groupName, time, channelName, fetc
           </Table>
         </TableContainer>
       )}
-      <OtherWays title="Through channel code (not recorded)" note="can change or deploy code in some scope, and code reaches every channel" people={data.throughCode} />
-      <OtherWays title="Through shared data and logs" note="read the server log, the maps or collections every channel shares" people={data.throughSharedData} />
+      {failed && data.throughCode.length === 0 ? null : <OtherWays title="Through channel code (not recorded)" note="can change or deploy code in some scope, and code reaches every channel" people={data.throughCode} />}
+      {failed && data.throughSharedData.length === 0 ? null : <OtherWays title="Through shared data and logs" note="read the server log, the maps or collections every channel shares" people={data.throughSharedData} />}
     </Stack>
   );
 }

@@ -3,10 +3,11 @@
 import type { ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Routes, Route } from 'react-router';
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { RouterProvider, createMemoryRouter } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import { darkTheme } from '../../styles/theme.js';
+import { queryClient } from '../../providers/QueryProvider.js';
 import { AlertsPage } from '../AlertsPage.js';
 import { ApiKeysPage } from '../ApiKeysPage.js';
 import { CertificatesPage } from '../CertificatesPage.js';
@@ -20,6 +21,7 @@ import { GlobalMapPage } from '../GlobalMapPage.js';
 import { MessageBrowserPage } from '../MessageBrowserPage.js';
 import { ResourcesPage } from '../ResourcesPage.js';
 import { RolesPage } from '../RolesPage.js';
+import { SettingsPage } from '../SettingsPage.js';
 import { TagsPage } from '../TagsPage.js';
 import { TrafficPage } from '../TrafficPage.js';
 import { UsersPage } from '../UsersPage.js';
@@ -50,7 +52,8 @@ const ANSWERS: Readonly<Record<string, readonly unknown[]>> = {
   '/datasources': [{ ...NAMED, driver: 'postgres', host: 'db.test', port: 5432, database: 'd', user: 'u', readOnly: true, tls: false, maxConnections: 5, statementTimeoutMs: 1, maxRows: 1 }],
   '/global-map': [{ key: ROW, value: 'v', updatedAt: AT }],
   '/resources': [{ ...NAMED, mimeType: null, sizeBytes: 1 }],
-  '/roles': [{ ...NAMED, description: '', isBuiltIn: false, isLocked: false, permissions: ['channels:read'], assignmentCount: 0, userCount: 0 }],
+  '/roles': [{ ...NAMED, description: '', builtIn: false, admin: false, permissions: ['channels:read'], holders: 0 }],
+  '/settings': [{ id: 's1', key: 'smtp.host', value: ROW, type: 'string', description: null, category: 'smtp', updatedAt: AT }],
   '/tags': [{ ...NAMED, color: null, assignmentCount: 0 }],
   '/users': [{ id: 'u1', username: ROW, email: 'a@example.test', firstName: null, lastName: null, role: 'viewer', enabled: true, lastLoginAt: null, createdAt: AT, assignments: [] }],
   '/channels/statistics': [STATISTICS],
@@ -62,6 +65,7 @@ const ANSWERS: Readonly<Record<string, readonly unknown[]>> = {
 let empty = false;
 /** The path whose read fails; the rest of the page's reads answer. */
 let failing: string | null = null;
+let denied: string | null = null;
 
 function answer(path: string): unknown {
   const rows = <T,>(row: T): readonly T[] => (empty ? [] : [row]);
@@ -79,7 +83,7 @@ function answer(path: string): unknown {
     case '/system/logs': return { entries: rows({ timestamp: AT, level: 30, levelLabel: 'INFO', logger: 'server', message: ROW, seq: 1 }), total };
     case '/channels/c1/access': return {
       asOf: null, throughCode: [], throughSharedData: [],
-      people: rows({ userId: 'u1', username: ROW, permissions: ['channels:read'], through: [{ kind: 'assignment', roleName: 'viewer', groupIds: null, expiresAt: null }] }),
+      people: rows({ userId: 'u1', username: ROW, permissions: ['channels:read'], through: [{ role: 'viewer', permissions: ['channels:read'], groupIds: null, expiresAt: null }] }),
     };
     default: return empty ? [] : ANSWERS[pathname] ?? [];
   }
@@ -93,7 +97,7 @@ vi.mock('../../api/client.js', () => ({
   },
 }));
 vi.mock('../../hooks/use-socket.js', () => ({ useSocketRoom: () => undefined, useSocketEvent: () => undefined, useThrottledSocketEvent: () => undefined }));
-vi.mock('../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ permissions: new Set(), has: () => true, hasEverywhere: () => true, hasOnGroups: () => true }) }));
+vi.mock('../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ permissions: new Set(), has: (permission: string) => permission !== denied, hasEverywhere: () => true, hasOnGroups: () => true }) }));
 
 interface List {
   readonly list: string;
@@ -125,6 +129,7 @@ const LISTS: readonly List[] = [
   { list: 'the global map', reads: '/global-map', element: <GlobalMapPage />, says: 'No global map entries' },
   { list: 'the resources', reads: '/resources', element: <ResourcesPage />, says: 'No resources yet' },
   { list: 'the roles', reads: '/roles', element: <RolesPage />, says: 'No roles yet' },
+  { list: 'the settings', reads: '/settings', element: <SettingsPage />, says: 'No settings yet' },
   { list: 'the tags', reads: '/tags', element: <TagsPage />, says: 'No tags yet' },
   { list: 'the users', reads: '/users', element: <UsersPage />, says: 'No users yet' },
   { list: 'the people who can reach a channel', reads: '/channels/c1/access', element: <AccessTab channelId="c1" channelName="ADT in" />, says: 'Nobody has access through an assignment' },
@@ -137,22 +142,30 @@ let client: QueryClient;
 beforeEach(() => {
   empty = false;
   failing = null;
-  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  denied = null;
+  client = new QueryClient({ defaultOptions: { queries: { ...queryClient.getDefaultOptions().queries, retry: false } } });
 });
-afterEach(() => { cleanup(); });
+afterEach(() => { cleanup(); onlineManager.setOnline(true); });
 
 function show({ element, at = '/', route = '/', tab }: List): void {
   render(
     <ThemeProvider theme={darkTheme}>
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={[at]}><Routes><Route path={route} element={element} /></Routes></MemoryRouter>
+        <RouterProvider router={createMemoryRouter([{ path: route, element }], { initialEntries: [at] })} />
       </QueryClientProvider>
     </ThemeProvider>,
   );
   if (tab !== undefined) fireEvent.click(screen.getByRole('tab', { name: tab }));
 }
 
-const row = (): Promise<HTMLElement[]> => screen.findAllByText(new RegExp(`${ROW}|4711`));
+/** Settings are fields; every other row is text. */
+const row = async (): Promise<readonly HTMLElement[]> => vi.waitFor(() => {
+  const found = [...screen.queryAllByText(new RegExp(`${ROW}|4711`)), ...screen.queryAllByDisplayValue(ROW)];
+  expect(found.length).toBeGreaterThan(0);
+  return found;
+});
+const refetch = (): Promise<void> => act(async () => { await client.refetchQueries({ type: 'active' }); });
+const NOTHING = /\b0 entries|of 0\b/;
 
 describe.each(LISTS)('$list', (list) => {
   it('say so when there is nothing in it', async () => {
@@ -166,16 +179,35 @@ describe.each(LISTS)('$list', (list) => {
     show(list);
     expect(await screen.findByText('The server failed.')).toBeTruthy();
     expect(screen.queryByText(list.says)).toBeNull();
-    expect(document.body.textContent).not.toMatch(/\b0 entries|of 0\b/);
+    expect(document.body.textContent).not.toMatch(NOTHING);
+  });
+
+  it('do not say so when the browser is offline', async () => {
+    failing = list.reads;
+    onlineManager.setOnline(false);
+    show(list);
+    expect(await screen.findByText('The server failed.')).toBeTruthy();
+    expect(screen.queryByText(list.says)).toBeNull();
+  });
+
+  it('stop saying so when a later read fails', async () => {
+    empty = true;
+    show(list);
+    await screen.findByText(list.says);
+    failing = list.reads;
+    await refetch();
+    expect(await screen.findByText('The server failed.')).toBeTruthy();
+    expect(screen.queryByText(list.says)).toBeNull();
+    expect(document.body.textContent).not.toMatch(NOTHING);
   });
 
   it('keep the rows of an earlier read, under the error', async () => {
     show(list);
     await row();
     failing = list.reads;
-    await act(async () => { await client.refetchQueries({ type: 'active' }); });
+    await refetch();
     expect(await screen.findByText('The server failed.')).toBeTruthy();
-    expect((await row()).length).toBeGreaterThan(0);
+    await row();
   });
 });
 
@@ -191,5 +223,28 @@ it('Traffic counts nothing while the statistics are not known', async () => {
   failing = '/channels/statistics';
   show({ list: '', reads: '', says: '', element: <TrafficPage /> });
   await row();
-  expect(screen.getByText('Errored').parentElement?.textContent).toBe('Errored–');
+  expect(screen.getByText('Errored').parentElement?.textContent).toBe('Errored—');
+});
+
+it.each(['/tags', '/tags/assignments'])('the dashboard says that it could not read %s, and offers no filter that would hide every channel', async (path) => {
+  failing = path;
+  show({ list: '', reads: '', says: '', element: <DashboardPage /> });
+  await row();
+  expect(await screen.findByText('The server failed.')).toBeTruthy();
+  expect(screen.queryByPlaceholderText('Filter by tags...')).toBeNull();
+});
+
+it('the dashboard does not report the tags as failed to a reader who may not list them', async () => {
+  denied = 'settings:read';
+  failing = '/tags';
+  show({ list: '', reads: '', says: '', element: <DashboardPage /> });
+  await row();
+  await act(async () => { await client.refetchQueries({ type: 'active' }); });
+  expect(screen.queryByText('The server failed.')).toBeNull();
+});
+
+it('the server log does not say that it is empty before it was read', () => {
+  show({ list: '', reads: '', says: '', element: <LogViewer /> });
+  expect(screen.queryByText('No log entries')).toBeNull();
+  expect(document.body.textContent).not.toMatch(NOTHING);
 });

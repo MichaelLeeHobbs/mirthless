@@ -12,6 +12,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import DownloadIcon from '@mui/icons-material/Download';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
 import { ErrorState } from '../common/states/ErrorState.js';
+import { LoadingBlock } from '../common/states/LoadingState.js';
 import { useHistoricalLogs, useLogStream, type LogEntry } from '../../hooks/use-logs.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 import { formatClockTime } from '../../lib/format.js';
@@ -44,7 +45,7 @@ export function LogViewer(): ReactNode {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const logContainerRef = useRef<HTMLDivElement>(null);
 
-  const { data: historicalData, error, refetch } = useHistoricalLogs({ limit: 1000 });
+  const { data: historicalData, isLoading, error, refetch } = useHistoricalLogs({ limit: 1000 });
 
   const { entries: streamEntries, paused, setPaused, clear } = useLogStream();
 
@@ -159,7 +160,7 @@ export function LogViewer(): ReactNode {
         <Typography variant="body2" sx={{
           color: 'text.secondary'
         }}>
-          {error && filteredEntries.length === 0 ? '' : `${String(filteredEntries.length)} entries`}{filteredEntries.length > MAX_ROWS ? `, the newest ${String(MAX_ROWS)} shown` : ''}
+          {(error || isLoading) && filteredEntries.length === 0 ? '' : `${String(filteredEntries.length)} entries`}{filteredEntries.length > MAX_ROWS ? `, the newest ${String(MAX_ROWS)} shown` : ''}
         </Typography>
       </Box>
 
@@ -186,7 +187,8 @@ export function LogViewer(): ReactNode {
             {formatLogLine(entry)}
           </Box>
         ))}
-        {filteredEntries.length === 0 && !error && (
+        {filteredEntries.length === 0 && isLoading && <LoadingBlock label="Loading log entries" />}
+        {filteredEntries.length === 0 && !error && !isLoading && (
           <Typography variant="body2" sx={{ color: 'text.secondary', textAlign: 'center', mt: 4 }}>
             No log entries
           </Typography>

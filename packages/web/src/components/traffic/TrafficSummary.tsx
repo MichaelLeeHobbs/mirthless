@@ -38,7 +38,7 @@ export function TrafficSummary(): ReactNode {
             {t.label}
           </Typography>
           <Typography variant="h5" sx={{ fontWeight: 700, color: t.value ? t.color : undefined }}>
-            {t.value?.toLocaleString() ?? '–'}
+            {t.value?.toLocaleString() ?? '—'}
           </Typography>
         </Paper>
       ))}
