@@ -67,7 +67,11 @@ export interface ImapClient {
   markRead(uid: number): Promise<void>;
   /** Resolves false when the mailbox does not accept custom keywords. */
   mark(uid: number, keyword: string): Promise<boolean>;
-  moveMessage(uid: number, folder: string): Promise<void>;
+  /**
+   * On a server without MOVE this is a copy and then a removal. `onCopied` is called between the two:
+   * a caller that tries again after it calls {@link deleteMessage}, or the email is copied again.
+   */
+  moveMessage(uid: number, folder: string, onCopied: () => void): Promise<void>;
   /** This email only, whatever else in the folder is flagged deleted. */
   deleteMessage(uid: number): Promise<void>;
   disconnect(): Promise<void>;
@@ -106,6 +110,7 @@ export interface ImapFlowInstance {
   search(query: Record<string, unknown>, options: ByUid): Promise<unknown>;
   fetch(range: string, query: Record<string, unknown>, options: ByUid): AsyncIterable<ImapFlowFetchMessage>;
   messageFlagsAdd(range: string, flags: readonly string[], options: ByUid): Promise<boolean>;
+  messageCopy(range: string, destination: string, options: ByUid): Promise<unknown>;
   messageMove(range: string, destination: string, options: ByUid): Promise<unknown>;
   messageDelete(range: string, options: ByUid): Promise<boolean | undefined>;
   readonly capabilities: ReadonlyMap<string, unknown>;
@@ -210,6 +215,19 @@ async function readEmail(client: ImapFlowInstance, uid: number): Promise<EmailMe
   return email;
 }
 
+async function moveEmail(client: ImapFlowInstance, uid: number, folder: string, onCopied: () => void): Promise<void> {
+  requireLastingUids(client);
+  if (client.capabilities.has('MOVE')) {
+    requireDone(client, await client.messageMove(String(uid), folder, BY_UID), `move to "${folder}"`, uid);
+    return;
+  }
+  // imapflow's messageMove would do the same two, and answers false whichever failed.
+  requireUidExpunge(client, 'MARK_READ');
+  requireDone(client, await client.messageCopy(String(uid), folder, BY_UID), `copy to "${folder}"`, uid);
+  onCopied();
+  requireDone(client, await client.messageDelete(String(uid), BY_UID), `remove it after a copy to "${folder}"`, uid);
+}
+
 export function wrapImapFlow(client: ImapFlowInstance): ImapClient {
   return {
     async connect(): Promise<void> {
@@ -226,12 +244,7 @@ export function wrapImapFlow(client: ImapFlowInstance): ImapClient {
       requireDone(client, await client.messageFlagsAdd(String(uid), [keyword], BY_UID), `set ${keyword}`, uid);
       return true;
     },
-    async moveMessage(uid: number, targetFolder: string): Promise<void> {
-      requireLastingUids(client);
-      // Without MOVE imapflow copies the email and then removes it.
-      if (!client.capabilities.has('MOVE')) requireUidExpunge(client, 'MARK_READ');
-      requireDone(client, await client.messageMove(String(uid), targetFolder, BY_UID), `move to "${targetFolder}"`, uid);
-    },
+    moveMessage: (uid, folder, onCopied) => moveEmail(client, uid, folder, onCopied),
     async deleteMessage(uid: number): Promise<void> {
       requireLastingUids(client);
       requireUidExpunge(client, 'MARK_READ or MOVE');
