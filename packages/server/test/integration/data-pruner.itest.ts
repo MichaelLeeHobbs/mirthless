@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { deleteTestChannel, describeIntegration, loadServerModules, madeUpChannelIds, unwrap, type ServerModules } from './_setup.js';
+import { describeIntegration, loadServerModules, madeUpChannelIds, unwrap, type ServerModules } from './_setup.js';
 
 const DAY_MS = 86_400_000;
 
@@ -123,9 +123,8 @@ describeIntegration('DataPruner (real Postgres)', () => {
       await resend.query(`UPDATE connector_messages SET status = 'QUEUED' WHERE channel_id = $1 AND message_id = $2 AND meta_data_id = 1`, [channelId, resent]);
 
       expect(unwrap(await DataPrunerService.pruneChannel(channelId, 30)).deletedCount).toBe(1);
-
-      await resend.query('COMMIT');
     } finally {
+      await resend.query('COMMIT');
       resend.release();
     }
     expect(await remainingIds(channelId)).toEqual([resent]);
@@ -136,7 +135,7 @@ describeIntegration('DataPruner (real Postgres)', () => {
     const [channel] = await db
       .insert(schema.channels)
       .values({
-        name: `itest-prune-${randomUUID().slice(0, 8)}`, sourceConnectorType: 'HTTP', sourceConnectorProperties: {},
+        id: channelIds.next(), name: `itest-prune-${randomUUID().slice(0, 8)}`, sourceConnectorType: 'HTTP', sourceConnectorProperties: {},
         inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', ...settings,
       } as never)
       .returning({ id: schema.channels.id });
@@ -156,7 +155,6 @@ describeIntegration('DataPruner (real Postgres)', () => {
     const all = unwrap(await DataPrunerService.pruneAll());
     expect(all.failedChannelIds).toEqual([]);
     expect(await remainingIds(channelId)).toHaveLength(2);
-    await deleteTestChannel(mods, channelId);
   });
 
   it('goes on pruning a deleted channel by the settings it had (#202)', async () => {
@@ -164,24 +162,20 @@ describeIntegration('DataPruner (real Postgres)', () => {
     const ten = await insertChannel({ pruningEnabled: true, pruningMaxAgeDays: 10 });
     const noAge = await insertChannel({ pruningEnabled: true });
     const off = await insertChannel({ pruningEnabled: false, pruningMaxAgeDays: 10 });
-    try {
-      const kept: Record<string, number[]> = {};
-      for (const id of [ten, noAge, off]) {
-        const old = await seedMessage(id, 40);
-        const inBetween = await seedMessage(id, 20);
-        const recent = await seedMessage(id, 5);
-        const unfinished = [await seedMessage(id, 40, { processed: false }), await seedMessage(id, 40, { destinationStatus: 'QUEUED' })];
-        kept[id] = id === off ? [old, inBetween, recent, ...unfinished] : id === ten ? [recent, ...unfinished] : [inBetween, recent, ...unfinished];
-        unwrap(await ChannelService.delete(id));
-      }
-
-      const stats = new Map(unwrap(await DataPrunerService.getStatistics()).map((s) => [s.channelId, s.prunableCount]));
-      expect([ten, noAge, off].map((id) => stats.get(id))).toEqual([2, 1, undefined]);
-      expect(unwrap(await DataPrunerService.pruneAll()).failedChannelIds).toEqual([]);
-
-      for (const id of [ten, noAge, off]) expect(await remainingIds(id)).toEqual(kept[id]);
-    } finally {
-      for (const id of [ten, noAge, off]) await deleteTestChannel(mods, id);
+    const kept: Record<string, number[]> = {};
+    for (const id of [ten, noAge, off]) {
+      const old = await seedMessage(id, 40);
+      const inBetween = await seedMessage(id, 20);
+      const recent = await seedMessage(id, 5);
+      const unfinished = [await seedMessage(id, 40, { processed: false }), await seedMessage(id, 40, { destinationStatus: 'QUEUED' })];
+      kept[id] = id === off ? [old, inBetween, recent, ...unfinished] : id === ten ? [recent, ...unfinished] : [inBetween, recent, ...unfinished];
+      unwrap(await ChannelService.delete(id));
     }
+
+    const stats = new Map(unwrap(await DataPrunerService.getStatistics()).map((s) => [s.channelId, s.prunableCount]));
+    expect([ten, noAge, off].map((id) => stats.get(id))).toEqual([2, 1, undefined]);
+    expect(unwrap(await DataPrunerService.pruneAll()).failedChannelIds).toEqual([]);
+
+    for (const id of [ten, noAge, off]) expect(await remainingIds(id)).toEqual(kept[id]);
   });
 });
