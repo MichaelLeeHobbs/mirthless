@@ -100,9 +100,11 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 |---|---|---|---|---|
 | MON-MET-01 | The system shall give, in the Prometheus text format, the current number of deployed and of started channels, the number of messages processed, the database connections in use and idle, the API requests by method, route and outcome with their duration, and its own memory and CPU use, each equal to the true value when read. | P1 | Test | Proposed |
 | MON-MET-02 | The system shall give, per channel and connector, the Prometheus metrics for messages received, filtered, sent and errored, messages queued, time from receipt to delivery at the 50th, 95th and 99th percentile, and state, labelled by channel and connector and by nothing taken from a message. | P2 | Test | Proposed |
+| MON-MET-03 | The system shall label its HTTP metrics only with values from a fixed set (the method, the pattern of the route that was reached or one fixed label where none was, and the status code), never with a path or other text a caller sent. | P1 | Test | Proposed |
 
 - MON-MET-01: source: docs/user/capabilities.md "Prometheus metrics" (Yes); docs/ops/resource-and-observability.md "Metrics"; the list of metrics is from code and docs/ops/upgrade.md.
 - MON-MET-02: source: ROADMAP N10 and v1.2 "Prometheus metrics enhancement" ("per-channel throughput, latency percentiles, queue depth"); the label rule follows from docs/ops/resource-and-observability.md "PHI in logs". The percentiles are the drafter's.
+- MON-MET-03: source: D-406; docs/ops/resource-and-observability.md "Metrics".
 
 ## Event log (EVT)
 

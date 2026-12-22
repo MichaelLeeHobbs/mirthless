@@ -9,6 +9,7 @@ import { ServiceError, type ServiceErrorCode } from '../lib/service-error.js';
 import { errorResponse, mapErrorToStatus } from '../lib/controller-helpers.js';
 import { emitAuditEvent } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
+import { routeTemplate } from '../lib/route-template.js';
 
 /** Stored in ACCESS_DENIED events. */
 export const DENY_REASON = {
@@ -101,19 +102,6 @@ function openWindow(key: string, refusal: Refusal, now: number): boolean {
   windows.set(key, { start: now, refusal, repeats: 0 });
   sweeper ??= setInterval(() => { sweep(Date.now()); }, WINDOW_MS).unref();
   return true;
-}
-
-/**
- * Never the URL. Express matches mount paths in any case and keeps the
- * caller's, so the mount path is lower-cased: every mount in routes/index.ts is
- * lower case.
- */
-function routeTemplate(req: Request): string | null {
-  const path: unknown = (req.route as { path?: unknown } | undefined)?.path;
-  if (typeof path !== 'string') return null;
-  const base = req.baseUrl.toLowerCase();
-  // A router's own '/' is the mount path itself: /api/v1/users, not /api/v1/users/.
-  return path === '/' && base !== '' ? base : `${base}${path}`;
 }
 
 function recordRefusal(req: Request, reason: DenyReason, status: number, userId: string | undefined): void {
