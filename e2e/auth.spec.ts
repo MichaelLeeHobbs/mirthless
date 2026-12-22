@@ -16,7 +16,7 @@ test.describe('Authentication', () => {
     await page.getByLabel('Password').fill('wrongpassword123');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
-    await expect(page.getByText(/invalid|incorrect|failed/i)).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText('Wrong username or password, or the account is locked or disabled.')).toBeVisible({ timeout: 5_000 });
     await expect(page).toHaveURL('/login');
   });
 
