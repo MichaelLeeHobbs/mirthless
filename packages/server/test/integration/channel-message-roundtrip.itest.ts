@@ -4,11 +4,12 @@ import { beforeAll, afterAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { CreateChannelInput } from '@galvanigraph/core-models';
 import { createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 
 describeIntegration('Channel CRUD + message round trip (real Postgres)', () => {
   let mods: ServerModules;
   let actor: TestActor;
+  const channelIds: string[] = [];
 
   beforeAll(async () => {
     mods = await loadServerModules();
@@ -16,6 +17,7 @@ describeIntegration('Channel CRUD + message round trip (real Postgres)', () => {
   });
 
   afterAll(async () => {
+    for (const id of channelIds) await deleteTestChannel(mods, id);
     await mods?.pool.end();
   });
 
@@ -39,6 +41,7 @@ describeIntegration('Channel CRUD + message round trip (real Postgres)', () => {
     const created = unwrap(await ChannelService.create(input, actor));
     expect(created.name).toBe(input.name);
     const channelId = created.id;
+    channelIds.push(channelId);
 
     const fetched = unwrap(await ChannelService.getById(channelId));
     expect(fetched.id).toBe(channelId);
@@ -61,7 +64,7 @@ describeIntegration('Channel CRUD + message round trip (real Postgres)', () => {
     const { ChannelService } = mods;
     const input = makeChannelInput();
 
-    unwrap(await ChannelService.create(input, actor));
+    channelIds.push(unwrap(await ChannelService.create(input, actor)).id);
     const dup = await ChannelService.create({ ...input }, actor);
     expect(dup.ok).toBe(false);
   });
@@ -82,6 +85,7 @@ describeIntegration('Channel CRUD + message round trip (real Postgres)', () => {
     });
 
     const created = unwrap(await ChannelService.create(input, actor));
+    channelIds.push(created.id);
     const detail = unwrap(await ChannelService.getById(created.id));
 
     expect(detail.transformers).toHaveLength(1);
@@ -93,7 +97,5 @@ describeIntegration('Channel CRUD + message round trip (real Postgres)', () => {
     const filter = detail.filters[0];
     expect(filter?.rules).toHaveLength(1);
     expect(filter?.rules[0]?.type).toBe('JAVASCRIPT');
-
-    unwrap(await ChannelService.delete(created.id));
   });
 });

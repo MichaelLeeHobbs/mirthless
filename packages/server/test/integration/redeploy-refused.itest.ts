@@ -7,7 +7,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 
 describeIntegration('A refused redeploy leaves the running channel running (#480)', () => {
   let mods: ServerModules;
@@ -28,9 +28,11 @@ describeIntegration('A refused redeploy leaves the running channel running (#480
 
   afterEach(async () => {
     for (const id of created.splice(0)) {
-      if (!engineMod.getEngine().getRuntime(id)) continue;
-      unwrap(await deployment.DeploymentService.stop(id));
-      unwrap(await deployment.DeploymentService.undeploy(id));
+      if (engineMod.getEngine().getRuntime(id)) {
+        unwrap(await deployment.DeploymentService.stop(id));
+        unwrap(await deployment.DeploymentService.undeploy(id));
+      }
+      await deleteTestChannel(mods, id);
     }
   });
 
