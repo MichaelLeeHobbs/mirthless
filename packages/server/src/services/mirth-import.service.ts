@@ -21,16 +21,17 @@ import {
   type CodeTemplateImportCounts, type MirthCodeTemplateLibrary,
 } from './mirth-code-templates.js';
 import { connectorType, connectorTypeOfClass, connectorTypeOfTransport } from './mirth-connectors.js';
+import { httpListenerHold, httpListenerProperties, httpListenerWarnings, httpSenderHold, httpSenderProperties, httpSenderWarnings } from './mirth-http.js';
 import { mirthOnlyWarning } from './mirth-only-constructs.js';
 import {
   ackWarnings, attachmentHolds, attachmentWarnings, backupHolds, backupWarnings, exportDataWarnings,
-  httpListenerAuth, isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings,
+  isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings,
 } from './mirth-not-carried.js';
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
 import {
   filterOf, unrunnableStepWarnings, mirthDataType, responseTransformer, responseTransformerWarnings, scriptElements, transforms, transformerSteps,
 } from './mirth-steps.js';
-import { getBoolean, getNestedRecord, getNumber, getString, stringList, toRecordList } from './mirth-xml.js';
+import { getBoolean, getNestedRecord, getNumber, getString, numberOrReference, stringList, toRecordList } from './mirth-xml.js';
 import { withCopies } from '../lib/import-copies.js';
 import { batchRefusal } from '../lib/batch-source.js';
 import { isPlainObject, placeholderNames, unescapeControlChars } from '@galvanigraph/core-util';
@@ -782,6 +783,8 @@ function sourceHolds(mirthChannel: Record<string, unknown>): string[] {
   const type = connectorType(source);
   const plugin = pluginHold(propsNode, getString(source, 'transportName') ?? 'source', type === 'HTTP');
   if (plugin) reasons.push(plugin);
+  const http = type === 'HTTP' ? httpListenerHold(propsNode) : null;
+  if (http) reasons.push(http);
   if (type === 'TCP_MLLP' && getBoolean(propsNode, 'dataTypeBinary', false)) {
     reasons.push('its TCP Listener receives binary data, which GalvaniGraph reads as text');
   }
@@ -831,8 +834,8 @@ function destinationHolds(dest: Record<string, unknown>): string[] {
   }
   const plugin = pluginHold(propsNode, `${getString(dest, 'transportName') ?? 'destination'} "${name}"`);
   if (plugin) reasons.push(plugin);
-  const smtp = type === 'SMTP' ? smtpHold(propsNode, name) : null;
-  if (smtp) reasons.push(smtp);
+  const changed = type === 'SMTP' ? smtpHold(propsNode, name) : type === 'HTTP' ? httpSenderHold(propsNode, name) : null;
+  if (changed) reasons.push(changed);
   reasons.push(...templateHolds(dest, propsNode, name));
   return [...reasons, ...responseTransformer(dest).holds];
 }
@@ -913,7 +916,7 @@ function extractConnectorProperties(propsNode: Record<string, unknown>, connecto
       const remoteAddress = getString(propsNode, 'remoteAddress');
       if (remoteAddress) result['host'] = remoteAddress;
       const remotePort = getString(propsNode, 'remotePort');
-      if (remotePort) result['port'] = portValue(remotePort);
+      if (remotePort) result['port'] = numberOrReference(remotePort);
       Object.assign(result, sendTemplate(propsNode, 'template'), tcpFraming(propsNode), mirthCharset(propsNode));
       break;
     }
@@ -923,7 +926,7 @@ function extractConnectorProperties(propsNode: Record<string, unknown>, connecto
         const host = getString(listener, 'host');
         const port = getString(listener, 'port');
         if (host) result['host'] = host;
-        if (port) result['port'] = portValue(port);
+        if (port) result['port'] = numberOrReference(port);
         Object.assign(result, httpListenerProperties(propsNode));
       }
       const url = getString(propsNode, 'host');
@@ -968,39 +971,6 @@ function extractConnectorProperties(propsNode: Record<string, unknown>, connecto
   return result;
 }
 
-/**
- * A Mirth `linked-hash-map` of name to list of values. A name with several
- * values keeps them joined with ", ", as one HTTP header carries them.
- */
-function linkedMap(node: unknown): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!isPlainObject(node)) return result;
-  for (const entry of toRecordList(node['entry'])) {
-    const name = getString(entry, 'string');
-    if (name) result[name] = stringList(entry['list']).join(', ');
-  }
-  return result;
-}
-
-function httpSenderProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = {
-    method: (getString(propsNode, 'method') ?? 'post').toUpperCase(),
-    headers: linkedMap(propsNode['headers']),
-    parameters: linkedMap(propsNode['parameters']),
-  };
-  const contentType = getString(propsNode, 'contentType');
-  if (contentType) result['contentType'] = contentType;
-  if (getBoolean(propsNode, 'useAuthentication', false) && getString(propsNode, 'authenticationType') === 'Basic') {
-    result['basicAuth'] = { username: getString(propsNode, 'username') ?? '', password: getString(propsNode, 'password') ?? '' };
-  }
-  return result;
-}
-
-function httpDigestWarning(propsNode: Record<string, unknown>, connector: string, channelName: string): string | null {
-  if (!getBoolean(propsNode, 'useAuthentication', false) || getString(propsNode, 'authenticationType') !== 'Digest') return null;
-  return `Channel "${channelName}": the ${connector} uses Digest authentication, which GalvaniGraph does not have; its credentials were dropped, so requests go without them. Build the Authorization header in a JavaScript writer`;
-}
-
 /** Mirth's names for two values that an email's texts can use. */
 const MIRTH_SMTP_VALUES: Readonly<Record<string, string>> = { 'message.encodedData': 'msg', 'message.messageId': 'messageId' };
 const SMTP_TEXTS: ReadonlySet<string> = new Set(['subject', 'bodyTemplate']);
@@ -1008,7 +978,7 @@ const SMTP_TEXTS: ReadonlySet<string> = new Set(['subject', 'bodyTemplate']);
 function smtpProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   const port = getString(propsNode, 'smtpPort');
-  if (port) result['port'] = portValue(port);
+  if (port) result['port'] = numberOrReference(port);
   const fields = [['smtpHost', 'host'], ['to', 'to'], ['from', 'from'], ['cc', 'cc'], ['bcc', 'bcc'], ['subject', 'subject'], ['body', 'bodyTemplate']] as const;
   for (const [from, to] of fields) {
     const value = getString(propsNode, from);
@@ -1038,7 +1008,7 @@ function smtpProperties(propsNode: Record<string, unknown>): Record<string, unkn
 function dicomListenerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = { postAction: 'NONE' };
   const port = getString(getNestedRecord(propsNode, 'listenerConnectorProperties') ?? {}, 'port');
-  if (port) result['port'] = portValue(port);
+  if (port) result['port'] = numberOrReference(port);
   const dest = getString(propsNode, 'dest');
   if (dest) result['storageDir'] = dest;
   const aeTitle = getString(propsNode, 'applicationEntity');
@@ -1064,7 +1034,7 @@ function dicomSenderProperties(propsNode: Record<string, unknown>): Record<strin
   const host = getString(propsNode, 'host');
   if (host) result['host'] = host;
   const port = getString(propsNode, 'port');
-  if (port) result['port'] = portValue(port);
+  if (port) result['port'] = numberOrReference(port);
   return { ...result, ...dicomTls(propsNode) };
 }
 
@@ -1104,11 +1074,11 @@ const RUNNABLE_DB_VENDORS: ReadonlySet<string> = new Set(Object.values(DATABASE_
 function jdbcLocation(url: string): Record<string, unknown> {
   if (unreadableUrl(url)) return {};
   const standard = JDBC_URL.exec(url);
-  if (standard) return { host: standard[2], ...(standard[3] ? { port: portValue(standard[3]) } : {}), database: standard[4] };
+  if (standard) return { host: standard[2], ...(standard[3] ? { port: numberOrReference(standard[3]) } : {}), database: standard[4] };
   const sqlServer = SQLSERVER_URL.exec(url);
   if (!sqlServer) return {};
   const database = SQLSERVER_DATABASE.exec(url)?.[1];
-  return { host: sqlServer[1], ...(sqlServer[2] ? { port: portValue(sqlServer[2]) } : {}), ...(database ? { database } : {}) };
+  return { host: sqlServer[1], ...(sqlServer[2] ? { port: numberOrReference(sqlServer[2]) } : {}), ...(database ? { database } : {}) };
 }
 
 /** MySQL Connector/J's `jdbc:mysql:loadbalance://` and `jdbc:mysql:replication://` URLs. */
@@ -1182,43 +1152,6 @@ function tcpFraming(propsNode: Record<string, unknown>): Record<string, unknown>
   const start = (getString(mode, 'startOfMessageBytes') ?? '0B').toUpperCase();
   const end = (getString(mode, 'endOfMessageBytes') ?? '1C0D').toUpperCase();
   return start === '0B' && end === '1C0D' ? {} : { frameStart: start, frameEnd: end };
-}
-
-/** A port as a number, or as written when it is a `${...}` reference resolved at deploy. */
-function portValue(port: string): number | string {
-  return /^\d+$/.test(port.trim()) ? Number(port) : port;
-}
-
-/**
- * Mirth's HTTP Listener serves every path under its context path (empty: all
- * paths) and answers with its configured content type and status.
- */
-function httpListenerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
-  const contextPath = getString(propsNode, 'contextPath') ?? '';
-  const result: Record<string, unknown> = {
-    path: contextPath.startsWith('/') ? contextPath : `/${contextPath}`,
-    matchSubpaths: true,
-    ...httpListenerAuth(propsNode),
-  };
-  const contentType = getString(propsNode, 'responseContentType');
-  if (contentType) result['responseContentType'] = contentType;
-  const status = Number(getString(propsNode, 'responseStatusCode') ?? '');
-  if (Number.isInteger(status) && status >= 100 && status <= 599) result['responseStatusCode'] = status;
-  return result;
-}
-
-/**
- * The listener's `charset` is no guide to its request bodies, so it does not set
- * `bodyCharset`: Mirth encodes responses in it, and reads a body in the charset the
- * request declares, else as UTF-8 for JSON and ISO-8859-1 for the rest.
- */
-function httpListenerWarnings(propsNode: Record<string, unknown>, channelName: string): string[] {
-  const prefix = `Channel "${channelName}": the HTTP Listener`;
-  const warnings = [`${prefix} refuses (415) text that is not UTF-8 unless its charset is declared or bodyCharset is set; Mirth reads it as ISO-8859-1`];
-  if ((getString(propsNode, 'binaryMimeTypes') ?? '').trim() !== '') {
-    warnings.push(`${prefix} keeps binary bodies as base64 in Mirth; GalvaniGraph refuses them (415) unless bodyCharset is base64, which applies to every body`);
-  }
-  return warnings;
 }
 
 interface ChannelContext extends WarningSink {
@@ -1325,7 +1258,7 @@ function destinationSettingWarnings({ type, propsNode, properties, name, queued 
       ...tcpAnswerWarnings(propsNode, queued, `Channel "${channelName}": the TCP Sender "${name}"`),
     ];
     case 'SMTP': return smtpWarnings(propsNode, name, channelName);
-    case 'HTTP': return [httpDigestWarning(propsNode, `HTTP Sender "${name}"`, channelName) ?? []].flat();
+    case 'HTTP': return httpSenderWarnings(propsNode, name, channelName);
     default: return [];
   }
 }
