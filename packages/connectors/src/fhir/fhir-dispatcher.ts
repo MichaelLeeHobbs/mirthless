@@ -215,7 +215,7 @@ function splitQName(qname: string): [string | undefined, string] {
   return colon === -1 ? [undefined, qname] : [qname.slice(0, colon), qname.slice(colon + 1)];
 }
 
-/** Why the content is not sent, without a word of it (D-415), or null: a server takes the type in the URL as given and may store content that is no FHIR. */
+/** Why the content is not sent, without a word of it (D-416), or null: a server takes the type in the URL as given and may store content that is no FHIR. */
 function refusedContent(content: string, resourceId: string | undefined, config: Pick<FhirDispatcherConfig, 'format' | 'resourceType' | 'method'>): string | null {
   const type = resourceTypeOf(content, config.format);
   if (type === null) return `The message is not a FHIR resource in ${config.format.toUpperCase()}`;

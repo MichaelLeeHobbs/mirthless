@@ -808,6 +808,12 @@ A FHIR destination with `method` PUT takes the id for the address from the resou
 
 An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
 
+## Wrong current passwords count towards the account lock (D-415)
+
+Five wrong passwords lock an account for 15 minutes. A wrong current password when users change their own now counts as one, and while the account is locked the change is refused too (423). Each refusal is recorded in the audit log as `PASSWORD_CHANGE_FAILED`, with its reason: a new action for anything that reads or alerts on the audit log.
+
+A password reset or a disable now also covers a sign-in, a token refresh and a change of one's own password that were under way when it was saved. The last is answered 409, and the password the admin set stays.
+
 ## Signing out ends the session on the server (D-414)
 
 Logout in the console now ends the session on the server and waits for it. When the server cannot end it, the console says so and stays signed in. A sign-out also signs out the browser's other open tabs.
@@ -829,7 +835,7 @@ When a message cannot be read as its channel's data type, the stored error and t
 
 Errors stored before the upgrade keep their text until the message is pruned, and alert emails and log lines already written keep theirs.
 
-## A FHIR destination's errors quote nothing of the message (D-415)
+## A FHIR destination's errors quote nothing of the message (D-416)
 
 The error a FHIR destination stores and alerts with no longer holds text from the message. An alert or a script that matches the old wording needs changing:
 

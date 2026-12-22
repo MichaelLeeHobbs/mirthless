@@ -2,12 +2,17 @@
 // in test/integration/auth-concurrency.itest.ts.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { sessions } from '../../db/schema/index.js';
 
+let known: unknown[] = [];
 let consumed: unknown[] = [];
 let userRows: unknown[] = [];
 
-const mockSelectWhere = vi.fn(() => Promise.resolve(userRows));
-const mockSelect = vi.fn(() => ({ from: () => ({ where: mockSelectWhere }) }));
+const mockSelect = vi.fn(() => ({
+  from: (table: unknown) => ({
+    where: () => Object.assign(Promise.resolve(table === sessions ? known : userRows), { for: () => Promise.resolve([]) }),
+  }),
+}));
 
 const mockDeleteReturning = vi.fn(() => Promise.resolve(consumed));
 const mockDelete = vi.fn(() => ({ where: () => ({ returning: mockDeleteReturning }) }));
@@ -15,7 +20,10 @@ const mockDelete = vi.fn(() => ({ where: () => ({ returning: mockDeleteReturning
 const mockInsertReturning = vi.fn().mockResolvedValue([{ id: 'new-session' }]);
 const mockInsert = vi.fn(() => ({ values: () => ({ returning: mockInsertReturning }) }));
 
-const mockDb = { select: mockSelect, delete: mockDelete, insert: mockInsert };
+const mockDb = {
+  select: mockSelect, delete: mockDelete, insert: mockInsert,
+  transaction: (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(mockDb),
+};
 
 vi.mock('../../lib/db.js', () => ({ db: mockDb, default: mockDb }));
 
@@ -32,6 +40,7 @@ const { AuthService } = await import('../auth.service.js');
 
 beforeEach(() => {
   vi.clearAllMocks();
+  known = [{ userId: 'user-1' }];
   consumed = [];
   userRows = [];
   mockInsertReturning.mockResolvedValue([{ id: 'new-session' }]);
@@ -63,6 +72,15 @@ describe('AuthService.refreshSession', () => {
     expect(mockInsert).not.toHaveBeenCalled();
   });
 
+  it('rejects a token of no session, and consumes nothing', async () => {
+    known = [];
+
+    const result = await AuthService.refreshSession('some-token');
+
+    expect(result).toMatchObject({ ok: false, error: { name: 'ServiceError', code: 'UNAUTHORIZED' } });
+    expect(mockDelete).not.toHaveBeenCalled();
+  });
+
   it('rejects when the user no longer exists', async () => {
     consumed = [{ userId: 'user-1', expiresAt: future }];
 
@@ -78,7 +96,6 @@ describe('AuthService.refreshSession', () => {
 
     // UNAUTHORIZED is what clears the cookie; any other failure keeps the person signed in (#473).
     expect(result).toMatchObject({ ok: false, error: { name: 'ServiceError', code: 'UNAUTHORIZED' } });
-    expect(mockSelect).not.toHaveBeenCalled();
     expect(mockInsert).not.toHaveBeenCalled();
   });
 
