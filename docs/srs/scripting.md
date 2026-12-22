@@ -101,7 +101,7 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-TPL-03 | A saved change to a shared function shall reach a deployed channel only when that channel is deployed again, and the system shall show which deployed channels run an older version of it. | P2 | Test | Proposed |
 
 - SCR-TPL-01: source: docs/user/capabilities.md "Code templates shared across channels" (Yes); docs/user/scripting-api.md "Code templates"; docs/design/04-transformer-sandbox.md "Code Template Integration".
-- SCR-TPL-02: source: docs/user/capabilities.md "Limit a code template library to some channels" (Partial: the page cannot set it); ROADMAP N12; D-249, D-242. conflict: access-control.md "What scope promises" and doc 20 slice 10d say the Code Templates page's Channels field sets it, and the code agrees; capabilities.md and ROADMAP N12 are out of date.
+- SCR-TPL-02: source: docs/user/capabilities.md "Limit a code template library to some channels"; ROADMAP N12; D-249, D-242; access-control.md "What scope promises".
 - SCR-TPL-03: source: docs/design/02-engine.md "Deploy Sequence" ("needs redeploy" indicator); D-328 (a deployment records the templates compiled into it). The indicator does not exist (code).
 
 ## Writing and trying scripts (EDT)
