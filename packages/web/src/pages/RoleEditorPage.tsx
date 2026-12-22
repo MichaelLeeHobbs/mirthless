@@ -83,8 +83,8 @@ export function RoleEditorPage(): ReactNode {
   // A new role, a clone included, is unsaved until it is saved.
   const changes = locked ? 0 : isNew ? 1 : changeCount(initial, draft);
   const saved = useRef(false);
-  const blocker = useBlocker(() => dirty && !saving && !saved.current);
-  useBeforeUnload(dirty && !saving);
+  const blocker = useBlocker(() => dirty && !saved.current);
+  useBeforeUnload(dirty);
 
   const toggle = (p: Permission): void => {
     const next = new Set(draft.permissions);

@@ -39,9 +39,9 @@ export function IssueKeyDialog({ open, saving, error, onIssue, onClose }: IssueK
   const chosen = groups.filter((g) => (draft.groupIds ?? []).includes(g.id));
 
   return (
-    <Dialog open={open} onClose={close} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={() => { if (!saving) close(); }} maxWidth="sm" fullWidth>
       <DialogTitle>New API key</DialogTitle>
-      <DialogContent>
+      <DialogContent inert={saving}>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
           <TextField label="Name" value={draft.name} required autoFocus
@@ -78,7 +78,7 @@ export function IssueKeyDialog({ open, saving, error, onIssue, onClose }: IssueK
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={close}>Cancel</Button>
+        <Button onClick={close} disabled={saving}>Cancel</Button>
         <Button variant="contained" disabled={problem !== null || saving} title={problem ?? ''}
           // The form stays filled until the key is issued: a refusal is fixed here, not retyped.
           onClick={() => { onIssue(toIssueInput(draft)); }}>

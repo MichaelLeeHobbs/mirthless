@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { StrictMode, type ReactElement } from 'react';
+import { StrictMode, useState, type ReactElement, type ReactNode } from 'react';
 import { PERMISSIONS } from '@galvanigraph/core-models';
 import { lightTheme } from '../../styles/theme.js';
 import { getDestDefaultProperties } from '../../components/channels/destinations/connector-defaults.js';
@@ -16,9 +16,18 @@ import { CodeTemplatePage } from '../CodeTemplatePage.js';
 import { CollectionRecordsPage } from '../CollectionRecordsPage.js';
 import { CollectionsPage } from '../CollectionsPage.js';
 import { GlobalScriptsPage } from '../GlobalScriptsPage.js';
+import { ConfigMapPage } from '../ConfigMapPage.js';
+import { DataSourcesPage } from '../DataSourcesPage.js';
+import { GlobalMapPage } from '../GlobalMapPage.js';
 import { ResourcesPage } from '../ResourcesPage.js';
 import { RoleEditorPage } from '../RoleEditorPage.js';
 import { SettingsPage } from '../SettingsPage.js';
+import { TagsPage } from '../TagsPage.js';
+import { UsersPage } from '../UsersPage.js';
+import { ChangePasswordDialog } from '../../components/account/ChangePasswordDialog.js';
+import { NewChannelDialog } from '../../components/channels/NewChannelDialog.js';
+import { CreateGroupDialog } from '../../components/dashboard/CreateGroupDialog.js';
+import { EditGroupDialog } from '../../components/dashboard/EditGroupDialog.js';
 import { storedChannel } from './support/stored-channel.js';
 
 vi.mock('../../lib/socket.js', () => ({ getSocket: () => ({ emit: vi.fn(), on: vi.fn(), off: vi.fn() }) }));
@@ -42,15 +51,17 @@ const refused = (status: number, message: string): Response => Response.json({ s
 let answers: Record<string, Answer>;
 let sent: Json[];
 let client: QueryClient;
+let router: ReturnType<typeof createMemoryRouter>;
 
 /** `cached`: what other pages have read already. */
 function open(path: string, address: string, element: ReactElement, cached: ReadonlyArray<readonly [readonly string[], unknown]> = []): void {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   for (const [key, data] of cached) client.setQueryData(key, data);
+  router = createMemoryRouter([{ path, element }, { path: '*', element: <p>Another page</p> }], { initialEntries: [address] });
   render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={THEME}>
-        <RouterProvider router={createMemoryRouter([{ path, element }], { initialEntries: [address] })} />
+        <RouterProvider router={router} />
       </ThemeProvider>
     </QueryClientProvider>,
   );
@@ -628,22 +639,48 @@ describe('the settings', () => {
   });
 });
 
-describe('the dialogs of collections and resources', () => {
+/** A dialog that its page opens and closes. */
+function Shown({ dialog }: { readonly dialog: (close: () => void) => ReactNode }): ReactNode {
+  const [open, setOpen] = useState(true);
+  return open ? dialog(() => { setOpen(false); }) : null;
+}
+
+describe('the dialogs', () => {
+  const GROUP = { id: A, name: 'Lab', description: '', revision: 1, memberCount: 0, createdAt: AT, updatedAt: AT };
+  const SOURCE = {
+    id: A, name: 'lis', description: '', driver: 'postgres', host: 'db.example.test', port: 5432, database: 'lis', user: 'reader', readOnly: true, tls: true,
+    maxConnections: 5, statementTimeoutMs: 1000, maxRows: 100, createdAt: AT, updatedAt: AT,
+  };
+  const USER = { id: A, username: 'kpatel', email: 'kpatel@example.test', firstName: 'K', lastName: 'Patel', role: 'Viewer', enabled: true, lastLoginAt: null, createdAt: AT, updatedAt: AT };
   const COLLECTION = { id: A, name: 'orders', description: '', indexedFields: ['accession'], defaultTtlSeconds: null, createdAt: AT, updatedAt: AT };
   const RESOURCE = { id: A, name: 'units.txt', description: '', mimeType: 'text/plain', sizeBytes: 2, createdAt: AT, updatedAt: AT };
 
   it.each([
     ['a resource', '/resources', <ResourcesPage key="s" />, `PUT /resources/${A}`, 'Edit resource', 'Description', 'Update'],
     ['a collection', '/collections', <CollectionsPage key="c" />, `PUT /collections/${A}`, 'Edit collection', 'Description', 'Update'],
+    ['a tag', '/tags', <TagsPage key="t" />, `PUT /tags/${A}`, 'Edit tag', 'Name', 'Update'],
+    ['a data source', '/datasources', <DataSourcesPage key="d" />, `PUT /datasources/${A}`, 'Edit data source', 'Name', 'Update'],
+    ['a configuration map value', '/config-map', <ConfigMapPage key="m" />, 'PUT /config-map/flags/acks', 'Edit entry', 'Value', 'Save'],
+    ['a global map value', '/global-map', <GlobalMapPage key="g" />, 'PUT /global-map/last', 'Edit entry', 'Value', 'Save'],
+    ['a user', '/users', <UsersPage key="u" />, `PUT /users/${A}`, 'Edit user', 'First Name', 'Save'],
+    ['a new group', '/', <Shown key="ng" dialog={(close) => <CreateGroupDialog open onClose={close} />} />, 'POST /channel-groups', null, /^Name/, 'Create'],
+    ['a group', '/', <Shown key="eg" dialog={(close) => <EditGroupDialog group={GROUP} onClose={close} />} />, `PUT /channel-groups/${A}`, null, 'Description', 'Save'],
+    ['a new channel', '/', <Shown key="nc" dialog={(close) => <NewChannelDialog open onClose={close} />} />, 'POST /channels', null, /^Channel Name/, 'Create'],
     ['a record', `/collections/${A}/records`, <CollectionRecordsPage key="r" />, `PUT /collections/${A}/records/r1`, 'Edit record', 'Payload', 'Save'],
   ])('keeps the dialog of %s open and closed to input while its save runs', async (_what, address, element, route, edit, label, save) => {
+    answers['GET /tags'] = () => ok([{ id: A, name: 'lab', color: '#336699', createdAt: AT }]);
+    answers['GET /tags/assignments'] = () => ok([]);
+    answers['GET /datasources'] = () => ok([SOURCE]);
+    answers['GET /config-map'] = () => ok([{ category: 'flags', name: 'acks', value: 'on' }]);
+    answers['GET /global-map'] = () => ok([{ key: 'last', value: '1', updatedAt: AT }]);
+    answers['GET /users'] = () => ok([USER]);
     answers['GET /resources'] = () => ok([RESOURCE]);
     answers[`GET /resources/${A}`] = () => ok({ ...RESOURCE, content: 'mg' });
     answers['GET /collections'] = () => ok([COLLECTION]);
     answers[`GET /collections/${A}`] = () => ok(COLLECTION);
     answers[`GET /collections/${A}/records`] = () => ok({ items: [{ id: 'r1', fields: { accession: 'A1' }, payload: 'p', expireAt: null, createdAt: AT }], total: 1 });
     open(address.replace(A, ':id'), address, element);
-    fireEvent.click(await screen.findByRole('button', { name: edit }));
+    if (edit !== null) fireEvent.click(await screen.findByRole('button', { name: edit }));
     const end = heldSave(route, () => ok({}));
     type(label, 'typed');
     press(save);
@@ -657,5 +694,80 @@ describe('the dialogs of collections and resources', () => {
     await end();
 
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+  });
+
+  it('keeps the dialog of your own password open and closed to input while its save runs', async () => {
+    open('/', '/', <Shown dialog={(close) => <ChangePasswordDialog open onClose={close} />} />);
+    const end = heldSave('POST /users/me/password', () => ok({}));
+    for (const label of [/^Current Password/, /^New Password/, /^Confirm New Password/]) type(label, 'long enough 1');
+    press('Change Password');
+    await sends(1);
+
+    await waitFor(() => { expect(takesInput(/^New Password/)).toBe(false); });
+    await end();
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+  });
+});
+
+describe('leaving an editor while its save runs (#654)', () => {
+  const NAME = /^Name/;
+  const ALERT = {
+    id: A, name: 'Lab errors', description: '', enabled: true, revision: 3, channelIds: [], actions: [], subjectTemplate: null, bodyTemplate: null,
+    reAlertIntervalMs: null, maxAlerts: null, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null }, createdAt: AT, updatedAt: AT,
+  };
+  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0 };
+  const leave = async (): Promise<void> => { await act(async () => { await router.navigate('/elsewhere'); }); };
+
+  async function saving(what: 'alerts' | 'roles', answer: Answer): Promise<() => Promise<void>> {
+    answers[`GET /alerts/${A}`] = () => ok(ALERT);
+    answers['GET /roles'] = () => ok([ROLE]);
+    open(`/${what}/:id`, `/${what}/${A}`, what === 'alerts' ? <AlertEditorPage /> : <RoleEditorPage />);
+    await waitFor(() => { expect(field(NAME).value).not.toBe(''); });
+    type(NAME, 'Typed');
+    const end = heldSave(`PUT /${what}/${A}`, answer);
+    press(what === 'alerts' ? 'Save' : 'Save changes');
+    await sends(1);
+    return end;
+  }
+
+  it.each(['alerts', 'roles'] as const)('of %s asks first, so a save that fails takes nothing with it', async (what) => {
+    const end = await saving(what, () => refused(503, 'Server is starting'));
+    await leave();
+    expect(await screen.findByRole('button', { name: 'Leave' })).toBeTruthy();
+
+    await end();
+    press('Stay');
+
+    expect(await screen.findByText('Server is starting')).toBeTruthy();
+    expect(field(NAME).value).toBe('Typed');
+  });
+
+  it('of an alert goes on to the other page once the save has worked', async () => {
+    const end = await saving('alerts', () => ok({ ...ALERT, name: 'Typed', revision: 4 }));
+    await leave();
+    expect(await screen.findByRole('button', { name: 'Leave' })).toBeTruthy();
+
+    await end();
+
+    expect(await screen.findByText('Another page')).toBeTruthy();
+  });
+
+  it('of a role goes to the roles without a question once the save has worked', async () => {
+    const end = await saving('roles', () => ok(ROLE));
+
+    await end();
+
+    expect(await screen.findByText('Another page')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/roles');
+  });
+
+  it('opens a new alert without a question once it was saved', async () => {
+    answers['POST /alerts'] = () => ok({ ...ALERT, name: 'Typed' });
+    answers[`GET /alerts/${A}`] = () => ok({ ...ALERT, name: 'Typed' });
+    open('/alerts/new', '/alerts/new', <AlertEditorPage />);
+    type(NAME, 'Typed');
+    press('Create');
+
+    await waitFor(() => { expect(router.state.location.pathname).toBe(`/alerts/${A}`); });
   });
 });

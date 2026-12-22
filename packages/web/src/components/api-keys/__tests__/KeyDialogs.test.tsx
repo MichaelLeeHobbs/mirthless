@@ -97,6 +97,16 @@ describe('IssueKeyDialog', () => {
     await waitFor(() => { expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe('Feed'); });
   });
 
+  it('takes no input and stays open while the key is being issued', () => {
+    const onClose = vi.fn();
+    themed(<IssueKeyDialog open saving error={null} onIssue={vi.fn()} onClose={onClose} />);
+
+    expect(screen.getByLabelText(/^Name/).closest('[inert]')).not.toBeNull();
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('cannot be sent until it names permissions and an end', () => {
     themed(<IssueKeyDialog open saving={false} error={null} onIssue={vi.fn()} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Feed' } });

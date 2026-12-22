@@ -282,7 +282,7 @@ export function UsersPage(): ReactNode {
         onClose={handleClose}
         onSave={handleSave}
         error={dialogError}
-        saving={createUser.isPending || updateUser.isPending || changePassword.isPending}
+        saving={createUser.isPending || updateUser.isPending || changePassword.isPending || setAssignments.isPending}
       />
 
       <OffboardKeysDialog
