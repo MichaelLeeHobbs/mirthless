@@ -1,5 +1,6 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
+import { surviveConnectionLoss } from '@galvanigraph/core-util';
 import { config } from '../config/index.js';
 import * as schema from '../db/schema/index.js';
 import logger from './logger.js';
@@ -34,9 +35,7 @@ export function buildPoolConfig(): pg.PoolConfig {
 
 const pool = new pg.Pool(buildPoolConfig());
 
-pool.on('error', (err) => {
-  logger.error({ errMsg: err.message, stack: err.stack }, 'Unexpected database pool error');
-});
+surviveConnectionLoss(pool, logger);
 
 export { pool };
 

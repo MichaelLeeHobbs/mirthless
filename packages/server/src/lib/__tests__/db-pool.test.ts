@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { describe, it, expect, vi } from 'vitest';
 
 const cfg = vi.hoisted(() => ({
@@ -11,7 +12,21 @@ const cfg = vi.hoisted(() => ({
 vi.mock('../../config/index.js', () => ({ config: cfg }));
 vi.mock('../logger.js', () => ({ default: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } }));
 
-const { buildPoolConfig } = await import('../db.js');
+const { buildPoolConfig, pool } = await import('../db.js');
+const { default: logger } = await import('../logger.js');
+
+describe('the pool', () => {
+  it('does not throw when a connection breaks while a transaction has it, and logs it once (#699)', () => {
+    const client = new EventEmitter();
+    pool.emit('connect', client);
+
+    expect(() => {
+      client.emit('error', new Error('Connection terminated unexpectedly'));
+      client.emit('error', new Error('write EPIPE'));
+    }).not.toThrow();
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'Connection terminated unexpectedly' }), expect.stringContaining('ended a connection'));
+  });
+});
 
 describe('buildPoolConfig', () => {
   it('gives every statement a time limit so a stuck query cannot hold a connection for good', () => {

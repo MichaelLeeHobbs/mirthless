@@ -10,6 +10,7 @@ export * from './placeholders.js';
 export * from './throttle.js';
 export * from './slots.js';
 export * from './settle-within.js';
+export * from './survive-connection-loss.js';
 export * from './csv.js';
 export * from './windows-1252.js';
 export * from './trim-end-of.js';
