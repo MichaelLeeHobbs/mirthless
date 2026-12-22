@@ -170,20 +170,17 @@ export class AuthService {
         // An API key's principal never signs in with a password (D-313).
         .where(and(eq(users.username, username), eq(users.kind, USER_KIND.PERSON)));
 
+      // Before anything else is looked at, so that every refusal takes as long.
+      const valid = await verifyPassword(password, user?.passwordHash ?? UNKNOWN_USER_HASH);
+
       if (!user) {
-        // Spend the same time as a real password check, so the response time
-        // does not tell a caller which usernames exist.
-        await verifyPassword(password, UNKNOWN_USER_HASH);
         auditLoginFailure(username, null, 'unknown_user', metadata);
         throw new ServiceError('INVALID_CREDENTIALS', 'Invalid credentials');
       }
 
       if (user.lockedUntil && user.lockedUntil > new Date()) {
         auditLoginFailure(username, user.id, 'account_locked', metadata);
-        const minutesRemaining = Math.ceil(
-          (user.lockedUntil.getTime() - Date.now()) / 60_000
-        );
-        throw new ServiceError('ACCOUNT_LOCKED', 'Account is locked', { minutesRemaining });
+        throw lockedOutError();
       }
 
       if (!user.enabled) {
@@ -191,7 +188,6 @@ export class AuthService {
         throw new ServiceError('ACCOUNT_DEACTIVATED', 'Account is deactivated');
       }
 
-      const valid = await verifyPassword(password, user.passwordHash);
       if (!valid) {
         const outcome = await recordFailedAttempt(user.id, new Date());
         auditLoginFailure(username, user.id, FAILED_ATTEMPT_REASON[outcome], metadata);

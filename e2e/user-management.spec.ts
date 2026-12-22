@@ -108,9 +108,8 @@ test.describe('User Management', () => {
   });
 
   test('unlock user', async ({ page }) => {
-    for (let i = 1; i < MAX_FAILED_ATTEMPTS; i++) expect(await loginAs('wrong-password')).toBe('INVALID_CREDENTIALS');
-    expect(await loginAs('wrong-password')).toBe('ACCOUNT_LOCKED');
-    expect(await loginAs(TEST_USER.password)).toBe('ACCOUNT_LOCKED');
+    for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) expect(await loginAs('wrong-password')).toBe('INVALID_CREDENTIALS');
+    expect(await loginAs(TEST_USER.password)).toBe('INVALID_CREDENTIALS');
 
     const { id } = await testUser();
     await page.goto('/users');
@@ -133,6 +132,6 @@ test.describe('User Management', () => {
     await expect(confirm).toBeHidden();
     await expect(row.getByRole('switch', { name: `Enable ${USERNAME}` })).not.toBeChecked({ timeout: 5_000 });
     await expect.poll(async () => (await testUser()).enabled).toBe(false);
-    expect(await loginAs(TEST_USER.password)).toBe('ACCOUNT_DEACTIVATED');
+    expect(await loginAs(TEST_USER.password)).toBe('INVALID_CREDENTIALS');
   });
 });

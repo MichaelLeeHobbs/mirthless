@@ -808,6 +808,16 @@ A FHIR destination with `method` PUT takes the id for the address from the resou
 
 An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
 
+## Every failed sign-in gets the same answer, and long passwords count in full (D-416)
+
+`POST /api/v1/auth/login` now answers every refused sign-in 401 `INVALID_CREDENTIALS`, with a message that says the username or password is wrong or the account is locked or disabled.
+
+- A client that looked for 429 `ACCOUNT_LOCKED` or 403 `ACCOUNT_DEACTIVATED` from this route no longer gets them. 429 now means only the limit per client address.
+- Someone whose account is locked is no longer told so, or for how long. The Users page shows a locked or disabled account, and the audit log has the reason of each refusal (`USER_LOGIN_FAILED`).
+- When the database cannot be read, the route answers 503 instead of 401.
+
+Every character of a password now counts. bcrypt reads 72 bytes, so a longer password was checked by its first 72 (72 characters without accents or symbols outside ASCII). Every existing password keeps working as it did. People with a password that long should set it again, under Change Password; it can be the same one. The server cannot tell who they are. After a downgrade, a password of 72 bytes or more set on the new version does not work, and an admin has to reset it.
+
 ## Wrong current passwords count towards the account lock (D-415)
 
 Five wrong passwords lock an account for 15 minutes. A wrong current password when users change their own now counts as one, and while the account is locked the change is refused too (423). Each refusal is recorded in the audit log as `PASSWORD_CHANGE_FAILED`, with its reason: a new action for anything that reads or alerts on the audit log.

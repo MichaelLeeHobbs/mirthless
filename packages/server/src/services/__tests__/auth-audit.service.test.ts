@@ -62,11 +62,17 @@ describe('AuthService.login audit', () => {
     expect(attrs?.username).toHaveLength(100);
   });
 
-  it('does a password comparison for an unknown username, so timing does not reveal which accounts exist', async () => {
-    selectResult = [];
+  it.each([
+    { account: 'unknown', found: [], hash: expect.stringMatching(/^\$2b\$12\$/) as string },
+    { account: 'locked', found: [user({ lockedUntil: new Date(Date.now() + 60_000) })], hash: 'h' },
+    { account: 'disabled', found: [user({ enabled: false })], hash: 'h' },
+    { account: 'enabled', found: [user()], hash: 'h' },
+  ])('checks one password for an account that is $account, so that each answer takes as long', async ({ found, hash }) => {
+    selectResult = found;
+    countedRow = [{ failedLoginAttempts: 1 }];
     const bcrypt = (await import('bcrypt')).default;
     await AuthService.login('alice', 'pw', META);
-    expect(bcrypt.compare).toHaveBeenCalledWith('pw', expect.stringMatching(/^\$2b\$12\$/));
+    expect(bcrypt.compare).toHaveBeenCalledExactlyOnceWith('pw', hash);
   });
 
   it('records a login attempt against a locked account', async () => {

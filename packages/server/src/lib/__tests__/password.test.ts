@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import bcrypt from 'bcrypt';
 import { describe, it, expect } from 'vitest';
 import { hashPassword, verifyPassword, PASSWORD_HASH_COST } from '../password.js';
 
@@ -25,6 +26,23 @@ describe('password hashing', () => {
   ])('verifies a stored %s hash, so no one has to reset a password', async (_label, hash) => {
     expect(await verifyPassword(PASSWORD, hash)).toBe(true);
     expect(await verifyPassword('wrong password', hash)).toBe(false);
+  });
+
+  // 72 and 128 characters; and 71 bytes and a two-byte character, which bcrypt alone would cut in half.
+  it.each(['a1'.repeat(36), 'a1'.repeat(64), `${'a'.repeat(70)}1é`])('verifies a long password only with every character of it (#%#)', async (password) => {
+    const hash = await hashPassword(password);
+
+    expect(await verifyPassword(password, hash)).toBe(true);
+    expect(await verifyPassword(`${password}x`, hash)).toBe(false);
+    expect(await verifyPassword(`${password.slice(0, -1)}è`, hash)).toBe(false);
+    expect(await verifyPassword(password.slice(0, -1), hash)).toBe(false);
+  });
+
+  it('verifies a long password against the bcrypt hash it was stored as before', async () => {
+    const password = 'a1'.repeat(64);
+
+    expect(await verifyPassword(password, await bcrypt.hash(password, 4))).toBe(true);
+    expect(await verifyPassword(`b${password}`, await bcrypt.hash(password, 4))).toBe(false);
   });
 
   it('leaves the event loop free while several comparisons run', async () => {

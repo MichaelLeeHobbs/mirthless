@@ -6,7 +6,7 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 | Capability | Supported | Notes |
 |---|---|---|
-| Local accounts | Yes | An admin creates each account. There is no self-registration. Passwords are stored as bcrypt hashes (cost 12). |
+| Local accounts | Yes | An admin creates each account. There is no self-registration. Passwords are stored as bcrypt hashes (cost 12); one of 72 bytes or more is reduced to a digest first, because bcrypt reads only 72. |
 | SSO (OIDC, SAML) | No | |
 | LDAP or Active Directory | No | |
 | Multi-factor authentication | No | |
@@ -18,7 +18,9 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 ## Signing in
 
-**Password rules.** 8 to 128 characters, with at least one letter and at least one digit. The same rule applies when an admin creates a user, when an admin resets a password, and when users change their own. Changing your own password always needs the current one; there is no way to reset it yourself, so an admin who forgot theirs needs another admin to reset it.
+**Password rules.** 8 to 128 characters, with at least one letter and at least one digit. The same rule applies when an admin creates a user, when an admin resets a password, and when users change their own. Changing your own password always needs the current one; there is no way to reset it yourself, so an admin who forgot theirs needs another admin to reset it. Every character counts, except in a password of more than 72 bytes set before the version that brought this ([upgrade notes](../ops/upgrade.md#every-failed-sign-in-gets-the-same-answer-and-long-passwords-count-in-full-d-416)): it works as before, by its first 72 bytes, until it is set again.
+
+**A failed login always gets the same answer**, 401 `INVALID_CREDENTIALS`, which says that the username or password is wrong or that the account is locked or disabled. It does not say which, also when the password is right, and takes as long in each case. Whoever cannot sign in asks an admin, who sees the account's state on the Users page and the reason of each refusal in the audit log. When the server cannot check the login it answers 503.
 
 **Account lockout.** Five wrong passwords for a username, with no successful login in between, lock that account for 15 minutes. A wrong current password when users change their own counts too, and changing the password with the right one starts the count again, as a login does. While the account is locked, even the correct password is refused, at login and for changing the password; sessions that are already open go on. When the lock expires the count starts again, so it takes another five failures to lock the account again. Lockout is per username, not per client, so anyone who knows a username can lock that account out. An admin can unlock it early from the Users page (`POST /api/v1/users/:id/unlock`, permission `users:write`).
 
