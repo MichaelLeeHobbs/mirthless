@@ -440,9 +440,9 @@ export function route(pathname, search) {
     { category: 'endpoints', name: 'ehr.port', value: '7001' },
     { category: 'flags', name: 'sendAcks', value: 'true' },
   ];
-  if (p === '/certificates') return [
-    { id: 'cert1', name: 'ehr-mllp-tls', description: 'TLS for the EHR MLLP link', type: 'CERTIFICATE', fingerprint: 'AB:CD:EF:01:23:45:67:89', issuer: 'CN=Example Test CA', subject: 'CN=ehr.example.test', notBefore: ago(400000), notAfter: new Date(NOW + 20 * 86400000).toISOString(), hasPrivateKey: true, createdAt: ago(400000), updatedAt: ago(400000) },
-  ];
+  const certificate = { id: 'cert1', name: 'ehr-mllp-tls', description: 'TLS for the EHR MLLP link', type: 'SERVER', fingerprint: 'AB:CD:EF:01:23:45:67:89', issuer: 'CN=Example Test CA', subject: 'CN=ehr.example.test', notBefore: ago(400000), notAfter: new Date(NOW + 20 * 86400000).toISOString(), hasPrivateKey: true, createdAt: ago(400000), updatedAt: ago(400000) };
+  if (p === '/certificates') return [certificate];
+  if (p === '/certificates/cert1') return { ...certificate, certificatePem: '-----BEGIN CERTIFICATE-----\nMIIDexample\n-----END CERTIFICATE-----' };
   if (p === '/extensions') return [
     { id: 'x1', name: 'HL7 v2 data type', version: '0.1.0', type: 'DATA_TYPE', description: 'Parse and serialize HL7 v2', enabled: true, capabilities: ['parse', 'serialize'] },
     { id: 'x2', name: 'DICOM connector', version: '0.1.0', type: 'CONNECTOR', description: 'C-STORE SCP and SCU', enabled: true, capabilities: ['source', 'destination'] },

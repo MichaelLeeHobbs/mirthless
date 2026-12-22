@@ -106,6 +106,7 @@ const PAGES = {
   system: '/system',
   'system-logs': '/system/logs',
   'system-pruner': '/system/pruner',
+  'system-pruner-failed': { url: '/system/pruner', fail: '/admin/prune/schedule' },
   'system-pruner-purge': { url: '/system/pruner', click: 'Delete messages' },
   'system-pruner-run': { url: '/system/pruner', click: 'Run Now' },
   // Each export and the backup ask for a reason first (D-318).
@@ -118,6 +119,7 @@ const PAGES = {
   'alert-channels': { url: '/alerts/a1', scrollTo: 'Trigger' },
   'alert-templates': { url: '/alerts/a1', keys: 'End' },
   'code-templates': '/code-templates',
+  'code-templates-failed': { url: '/code-templates', fail: '/code-templates/libraries' },
   'code-template': { url: '/code-templates', click: 'getPatientName' },
   'library-links': { url: '/code-templates', click: 'Edit library' },
   'global-scripts': '/global-scripts',
@@ -135,9 +137,11 @@ const PAGES = {
   'global-map': '/global-map',
   'config-map': '/config-map',
   certificates: '/certificates',
+  'certificate-edit': { url: '/certificates', click: 'Edit certificate' },
   extensions: '/extensions',
   'message-generator': '/tools/message-generator',
   'jump-to': { url: '/', keys: 'Control+k', type: 'ad' },
+  'jump-to-failed': { url: '/code-templates', keys: 'Control+k', type: 'ad', fail: '/channels' },
 };
 
 const VARIANTS = {

@@ -8,6 +8,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
 import { useChannelRevision } from '../../hooks/use-channel-revisions.js';
 import { CodeDiffEditor } from '../editors/CodeDiffEditor.js';
+import { ErrorState } from '../common/states/ErrorState.js';
 
 interface Props {
   readonly channelId: string;
@@ -19,13 +20,9 @@ interface Props {
 }
 
 export function RevisionDiffView({ channelId, leftRev, rightRev, open, onBack, onClose }: Props): ReactNode {
-  const { data: leftData, isLoading: leftLoading } = useChannelRevision(channelId, leftRev);
-  const { data: rightData, isLoading: rightLoading } = useChannelRevision(channelId, rightRev);
-
-  const isLoading = leftLoading || rightLoading;
-
-  const leftText = leftData ? JSON.stringify(leftData.snapshot, null, 2) : '';
-  const rightText = rightData ? JSON.stringify(rightData.snapshot, null, 2) : '';
+  const left = useChannelRevision(channelId, leftRev);
+  const right = useChannelRevision(channelId, rightRev);
+  const error = left.error ?? right.error;
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xl" fullWidth>
@@ -33,19 +30,26 @@ export function RevisionDiffView({ channelId, leftRev, rightRev, open, onBack, o
         Compare Revisions: {String(leftRev)} vs {String(rightRev)}
       </DialogTitle>
       <DialogContent>
-        {isLoading ? (
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
-            <CircularProgress />
-          </Box>
-        ) : (
+        {/* A revision never changes, so two that were read before are still right. One alone would look like a whole channel added or removed. */}
+        {left.data && right.data ? (
           <CodeDiffEditor
             label={`Revision ${String(leftRev)} compared with revision ${String(rightRev)}`}
             originalLabel={`Revision ${String(leftRev)}`}
             modifiedLabel={`Revision ${String(rightRev)}`}
-            original={leftText}
-            modified={rightText}
+            original={JSON.stringify(left.data.snapshot, null, 2)}
+            modified={JSON.stringify(right.data.snapshot, null, 2)}
             height="62vh"
           />
+        ) : error ? (
+          <ErrorState
+            title="Couldn't load the revisions to compare"
+            error={error}
+            onRetry={() => { for (const read of [left, right]) if (read.error) void read.refetch(); }}
+          />
+        ) : (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
+            <CircularProgress />
+          </Box>
         )}
       </DialogContent>
       <DialogActions>

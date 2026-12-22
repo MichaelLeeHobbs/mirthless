@@ -988,6 +988,31 @@ After a 409, read again and make the change on what is stored now. Channel scrip
 
 The migration adds a column to three tables. That is quick on a large `collection_records` too, because Postgres does not rewrite the table for it.
 
+## Certificates edited on the page may have lost their private key (#645)
+
+In earlier versions, changing anything about a certificate on the **Certificates** page, even only its description, also deleted its stored private key. The page did not say so, and nothing brings the key back after the upgrade. From this version on, an update keeps the key unless you paste another one or press **Remove Private Key**. Changes made through the API kept the key all along, unless the request sent `privateKeyPem` as `null` or empty.
+
+**A channel that uses such a certificate still runs, and fails at its next deploy or server restart**, the restart of this upgrade included: an HTTP source with `scheme` HTTPS, or an HTTP, KAFKA or AMQP connector with a client certificate. The error is `Server certificate <id> has no private key; cannot terminate TLS` or `Client certificate <id> has no private key; cannot use for mutual TLS`.
+
+So before you upgrade or restart, list the channels that need a key which is not there:
+
+```sql
+SELECT ch.name AS channel, c.name AS certificate, c.id AS certificate_id
+FROM (
+  SELECT id AS channel_id, source_connector_properties -> 'tls' AS tls FROM channels
+  UNION ALL
+  SELECT channel_id, properties -> 'tls' FROM channel_connectors
+) used
+JOIN channels ch ON ch.id = used.channel_id
+JOIN certificates c ON c.id::text IN (lower(used.tls ->> 'serverCertId'), lower(used.tls ->> 'clientCertId'))
+WHERE coalesce(c.private_key_pem, '') = '' AND ch.deleted_at IS NULL
+ORDER BY 1, 2;
+```
+
+It also lists a connector whose TLS is off, which needs no key. Open each other certificate it lists on the **Certificates** page of the version you run, paste its key (from where the certificate was issued, or from `private_key_pem` in a database backup made before the edit), and press **Update**. Then run the query again: it should list nothing more. Until you have upgraded, a later edit there deletes the key again.
+
+The query does not see a certificate that no connector uses at the moment. `SELECT name, type FROM certificates WHERE coalesce(private_key_pem, '') = ''` lists every one without a key; a CA certificate needs none. After the upgrade, the page's **Private Key** column shows the same.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
