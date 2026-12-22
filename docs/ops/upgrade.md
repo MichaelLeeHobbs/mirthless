@@ -763,6 +763,12 @@ A DATABASE source with an update mode now logs a WARN at deploy when its query, 
 
 An SMTP destination read SENT when the mail server refused some of the recipients and took the others, and said only how many. It now reads ERROR and raises its alert, the response names the recipients accepted and refused, and the message is not sent again by a queue, which would mail the others twice (D-398). An address that a mail server has always refused, for a recipient nobody noticed was gone, now makes every such message an error: remove it from the destination's settings.
 
+## HTTP metrics label requests by route only (D-406)
+
+In `http_requests_total` and `http_request_duration_seconds`, a request that was answered before it reached a route now has the `route` label `unmatched`: an unknown path, a file of `/api-docs`, and anything refused earlier, such as no valid sign-in (401), a rate limit (429) or a database that cannot be reached to check the sign-in (503). Before, the label was the path that was asked for, with each UUID as `:id`. So a panel or alert on a named route, such as `/api/v1/channels`, no longer counts those refusals: add `route="unmatched"` with the status code. With `LOG_LEVEL` at `info` or `debug`, the request log has the paths.
+
+Two labels of real routes change too. A list or create route loses the slash at its end (`/api/v1/channels/` is now `/api/v1/channels`), which is how the refusal audit already writes it, and the part a router is mounted at is always in lower case.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
