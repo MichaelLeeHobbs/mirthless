@@ -1,5 +1,5 @@
 import { useState, useCallback, type ReactNode, type MouseEvent } from 'react';
-import { Outlet, useNavigate, useLocation, Link as RouterLink } from 'react-router';
+import { Outlet, useLocation, Link as RouterLink } from 'react-router';
 import AppBar from '@mui/material/AppBar';
 import Box from '@mui/material/Box';
 import Drawer from '@mui/material/Drawer';
@@ -27,6 +27,8 @@ import Brightness7Icon from '@mui/icons-material/Brightness7';
 import MonitorHeartIcon from '@mui/icons-material/MonitorHeart';
 import { useAuthStore } from '../../stores/auth.store.js';
 import { useUiStore } from '../../stores/ui.store.js';
+import { useNotification } from '../../stores/notification.store.js';
+import { signOut } from '../../lib/sign-out.js';
 import { useSocketConnection } from '../../hooks/use-socket.js';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts.js';
 import { usePermissions } from '../../hooks/use-permissions.js';
@@ -48,12 +50,11 @@ const COLLAPSED_DRAWER_WIDTH = 64;
 export function AppLayout(): ReactNode {
   useSocketConnection();
 
-  const navigate = useNavigate();
   const location = useLocation();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const user = useAuthStore((state) => state.user);
-  const clearAuth = useAuthStore((state) => state.clearAuth);
+  const { notify } = useNotification();
   const mustChangePassword = useAuthStore((state) => state.mustChangePassword);
   const { hasAny } = usePermissions();
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
@@ -66,6 +67,7 @@ export function AppLayout(): ReactNode {
   const userMenuOpen = Boolean(anchorEl);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [myAccessOpen, setMyAccessOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -82,10 +84,14 @@ export function AppLayout(): ReactNode {
     setAnchorEl(null);
   };
 
-  const handleLogout = (): void => {
+  // Signed out, ProtectedRoute goes to the sign-in page and this layout unmounts.
+  const handleLogout = async (): Promise<void> => {
+    setSigningOut(true);
+    const failure = await signOut();
+    if (failure === null) return;
+    setSigningOut(false);
     handleUserMenuClose();
-    clearAuth();
-    navigate('/login');
+    notify(`Could not sign you out, so your session may still be open. ${failure}`, 'error');
   };
 
   const handleNavClick = (): void => {
@@ -299,11 +305,11 @@ export function AppLayout(): ReactNode {
                 About
               </MenuItem>
               <Divider />
-              <MenuItem onClick={handleLogout}>
+              <MenuItem onClick={() => { void handleLogout(); }} disabled={signingOut}>
                 <ListItemIcon>
                   <LogoutIcon fontSize="small" />
                 </ListItemIcon>
-                Logout
+                {signingOut ? 'Signing out…' : 'Logout'}
               </MenuItem>
             </Menu>
           </Box>

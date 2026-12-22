@@ -137,8 +137,10 @@ export function generateOpenAPISpec(): OpenAPISpec {
           operationId: 'authLogout',
           security: bearerSecurity,
           responses: {
-            '204': noContent,
-            '401': openApiErrorResponse('Not authenticated'),
+            '200': successResponse('The session has ended', { type: 'object', properties: { message: { type: 'string' } } }),
+            '401': openApiErrorResponse('Not authenticated, or a refresh replaced the session: sign out with its new token'),
+            '403': openApiErrorResponse('Signed in with an API key, which has no session'),
+            '503': openApiErrorResponse('The session could not be ended and still works'),
           },
         },
       },

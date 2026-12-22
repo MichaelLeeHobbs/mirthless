@@ -8,7 +8,8 @@ const mockSelect = vi.fn(() => ({ from: () => ({ where: () => Promise.resolve(se
 let countedRow: unknown[] = [];
 const mockSet = vi.fn((_values: Record<string, unknown>) => ({ where: () => ({ returning: () => Promise.resolve(countedRow) }) }));
 const mockUpdate = vi.fn(() => ({ set: mockSet }));
-const mockDelete = vi.fn(() => ({ where: () => Promise.resolve(undefined) }));
+let endedSessions: unknown[] = [];
+const mockDelete = vi.fn(() => ({ where: () => ({ returning: () => Promise.resolve(endedSessions) }) }));
 const mockDb = { select: mockSelect, update: mockUpdate, delete: mockDelete };
 
 vi.mock('../../lib/db.js', () => ({ db: mockDb, default: mockDb }));
@@ -108,11 +109,20 @@ describe('AuthService.login audit', () => {
 
 describe('AuthService.logout audit', () => {
   it('deletes the session and records the logout', async () => {
-    const result = await AuthService.logout('sess-1', 'u-1', '10.0.0.9');
+    // The session itself, and the one another tab's refresh token renews.
+    endedSessions = [{ userId: 'u-1' }, { userId: 'u-1' }];
+    const result = await AuthService.logout('sess-1', 'refresh-1', '10.0.0.9');
     expect(result.ok).toBe(true);
     expect(mockDelete).toHaveBeenCalled();
-    expect(emitEvent).toHaveBeenCalledWith(expect.objectContaining({
+    expect(emitEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       action: 'USER_LOGOUT', outcome: 'SUCCESS', userId: 'u-1', ipAddress: '10.0.0.9',
     }));
+  });
+
+  it('is refused and records nothing when there was no session to end', async () => {
+    endedSessions = [];
+    const result = await AuthService.logout('sess-1', undefined, null);
+    expect(result.ok ? undefined : (result.error as { code?: string }).code).toBe('UNAUTHORIZED');
+    expect(emitEvent).not.toHaveBeenCalled();
   });
 });
