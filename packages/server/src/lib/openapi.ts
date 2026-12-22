@@ -365,7 +365,8 @@ export function generateOpenAPISpec(): OpenAPISpec {
           },
           responses: {
             '201': successResponse('Channel imported', { $ref: '#/components/schemas/Channel' }),
-            '400': openApiErrorResponse('Invalid Mirth XML'),
+            '400': openApiErrorResponse('Invalid Mirth XML, or an import the server refused'),
+            '500': openApiErrorResponse('The import failed for a reason that is not in the file'),
             '401': openApiErrorResponse('Not authenticated'),
           },
         },

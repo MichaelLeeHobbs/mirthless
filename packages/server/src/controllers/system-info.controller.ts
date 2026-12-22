@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { SystemInfoService } from '../services/system-info.service.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
@@ -8,7 +9,7 @@ export class SystemInfoController {
     const result = await SystemInfoService.getInfo();
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to get system info');
+      logger.error(errorInfo(result.error), 'Failed to get system info');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }

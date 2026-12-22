@@ -480,7 +480,7 @@ An import with `OVERWRITE` keeps a credential in a URL or in text headers when t
 
 ## The log no longer holds the parameters of a failed statement (D-347)
 
-When a database statement failed, for example during a database restart, its parameters were in the error's text: passwords when saving a channel, a setting or a certificate failed (with the certificate's private key), and message content when storing it failed. The server logged that text. Alerts, events, the errors stored with a message (from a script's use of a collection) and a few API answers (a backup restore's, for one) could carry it too. It now names the statement and the database's error code. What was written before stays: treat those logs as you treat the database, and replace the passwords and keys they show. The log pages of the web UI did not show them.
+When a database statement failed, for example during a database restart, its parameters were in the error's text: passwords when saving a channel, a setting or a certificate failed (with the certificate's private key), and message content when storing it failed. The server logged that text. Alerts, events, the errors stored with a message (from a script's use of a collection) and a few API answers (a backup restore's, for one) could carry it too. It now names the statement and the database's error code (the statement has [a field of its own](#the-text-of-a-failed-database-statement-is-shorter-688) since #688). What was written before stays: treat those logs as you treat the database, and replace the passwords and keys they show. The log pages of the web UI did not show them.
 
 ## Destinations keep their numbers (#395)
 
@@ -905,7 +905,7 @@ Then deploy the channel again: a restart alone brings back what was deployed.
 
 A File or SFTP source left a file whose message could not be stored in place and read it again at the next poll without a word, and a TCP/MLLP source answered AE without one. Each now logs an ERROR with the reason, at every poll and for every file, so new errors after the upgrade can be about files that have been waiting for a while, and an outage of the database logs one for each waiting file. A file that can never be stored (text with U+0000 on a channel that stores its content without encryption, database error 22021) logs it until you take it out.
 
-"Failed to initialize message" and "Failed to create message" now go on with the reason, which for a database error is its code and the statement, without the values. Wherever that error already went, the reason goes too: the log, the alerts for an HL7 batch and for a Kafka or AMQP source that stopped, the error stored with a message sent to another channel, and what `routeMessage` throws. The answer to someone who sends or reprocesses a message no longer carries it ([below](#a-sent-message-that-may-be-stored-is-answered-500-not-409-d-459-683)).
+"Failed to initialize message" and "Failed to create message" now go on with the reason, which for a database error is its code (the statement went with it until [#688](#the-text-of-a-failed-database-statement-is-shorter-688)). Wherever that error already went, the reason goes too: the log, the alerts for an HL7 batch and for a Kafka or AMQP source that stopped, the error stored with a message sent to another channel, and what `routeMessage` throws. The answer to someone who sends or reprocesses a message no longer carries it ([below](#a-sent-message-that-may-be-stored-is-answered-500-not-409-d-459-683)).
 
 ## A destination refuses content it cannot write as it is (D-419, #441)
 
@@ -1029,6 +1029,14 @@ If a client of yours sends messages this way, check what it does with each answe
 The console says so too: "It is not known whether the message to ... arrived."
 
 `POST /channels/:id/messages/:msgId/reprocess` answered 500 for this before, and still does. The same holds for it: look for the new message before you reprocess again. In the answer to `bulk-reprocess`, each message without a `newMessageId` now has a `code` beside its `error`, and `INTERNAL` means that the new message may be there (D-460, #685). These answers no longer carry the failed SQL statement; the server log has it.
+
+## The text of a failed database statement is shorter (#688)
+
+When one of the server's own database statements fails, the error text says why and no longer holds the statement: `Failed query (23505, notes_body_idx)`, where it went on with `: insert into "notes" ...`. The text is in API answers, alert emails, the errors stored with messages, events and the `errMsg` of log lines. Nothing changes in texts stored before the upgrade.
+
+- **Alerts:** a pattern (regex) that names a table or a part of a statement no longer matches. Use the error code or the constraint, or `^Failed query` for any of them. Look for it in the patterns of your alerts, and in log monitoring that reads `errMsg`.
+- **Log:** the statement is in a field of its own, `statement`, beside `errMsg`. On the request line of a 500 it is `err.statement`. More error lines now have `name` and `stack` too.
+- **API clients:** `POST /connectors/test` answers 500 `INTERNAL` when the database could not be read for a certificate, and `POST /channels/import/mirth` when the import failed for a reason that is not in the file. So does `PUT /channels/{id}/dependencies` when the existing dependencies could not be read. All three were 400. A file or a setting that is wrong is still 400.
 
 ## Standard upgrade (Docker)
 

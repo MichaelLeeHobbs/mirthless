@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { ChannelImportInput } from '@galvanigraph/core-models';
 import { ChannelExportService } from '../services/channel-export.service.js';
@@ -14,7 +15,7 @@ export class ChannelExportController {
     const result = await ChannelExportService.exportChannel(id, context);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack, channelId: id }, 'Failed to export channel');
+      logger.error({ ...errorInfo(result.error), channelId: id }, 'Failed to export channel');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }
@@ -27,7 +28,7 @@ export class ChannelExportController {
     const result = await ChannelExportService.exportAll(context, await channelScopeOf(req, 'channels:read'));
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to export all channels');
+      logger.error(errorInfo(result.error), 'Failed to export all channels');
       // A service error names the channel that could not be read; anything else stays generic.
       const error = isServiceError(result.error) ? errorResponse(result.error) : { code: 'INTERNAL', message: 'Export failed' };
       res.status(mapErrorToStatus(result.error)).json({ success: false, error });
@@ -46,7 +47,7 @@ export class ChannelExportController {
     if (!result.ok) {
       // A group the caller cannot use answers 400/403/404; anything else is 500.
       const status = mapErrorToStatus(result.error);
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to import channels');
+      logger.error(errorInfo(result.error), 'Failed to import channels');
       res.status(status).json({ success: false, error: status === 500 ? { code: 'INTERNAL', message: 'Import failed' } : errorResponse(result.error) });
       return;
     }

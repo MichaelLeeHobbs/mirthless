@@ -47,7 +47,7 @@ import {
   type HandOff,
 } from '@galvanigraph/engine';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { isPlainObject, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
+import { errorInfo, isPlainObject, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import {
   createSourceConnector,
@@ -311,12 +311,12 @@ async function buildConnectors(channel: ChannelDetail): Promise<BuiltConnectors>
 }
 
 function withTls(resolved: Result<Record<string, unknown>>, connector: string): Record<string, unknown> {
-  if (!resolved.ok) throw new Error(`${connector} TLS resolution failed: ${resolved.error.message}`);
+  if (!resolved.ok) throw new Error(`${connector} TLS resolution failed: ${resolved.error.message}`, { cause: resolved.error });
   return resolved.value;
 }
 
 function runtimeNotDeployed(cause: Error): Error {
-  return new Error(`Failed to deploy channel runtime: ${cause.message}`);
+  return new Error(`Failed to deploy channel runtime: ${cause.message}`, { cause });
 }
 
 export interface BatchRules {
@@ -364,8 +364,8 @@ function batchOutcome(recorded: readonly SourceDispatchOutcome[]): SourceDispatc
   };
 }
 
-function batchNotTaken(message: string): Result<SourceDispatchOutcome> {
-  return { ok: false, value: null, error: new Error(message) } as Result<SourceDispatchOutcome>;
+function batchNotTaken(message: string, cause?: unknown): Result<SourceDispatchOutcome> {
+  return { ok: false, value: null, error: new Error(message, { cause }) } as Result<SourceDispatchOutcome>;
 }
 
 const BATCH_HALTED ='The channel was halted';
@@ -399,18 +399,18 @@ export async function processBatch(content: string, run: BatchRun): Promise<Resu
   if (!parts.ok) return { ok: false, value: null, error: parts.error } as Result<SourceDispatchOutcome>;
   const total = parts.value.length;
   const recorded: SourceDispatchOutcome[] = [];
-  const unrecorded: { readonly number: number; readonly reason: string }[] = [];
+  const unrecorded: { readonly number: number; readonly error: Error }[] = [];
   for (const [index, part] of parts.value.entries()) {
     if (unrecorded.length > 0 && !run.offeredOnce) break;
     if (run.haltSignal.aborted && !run.offeredOnce) return batchNotTaken(haltedText(index, total));
     const outcome = await run.processOne(part);
     if (outcome.ok) recorded.push(outcome.value);
-    else unrecorded.push({ number: index + 1, reason: outcome.error.message });
+    else unrecorded.push({ number: index + 1, error: outcome.error });
   }
   const [first] = unrecorded;
   if (first !== undefined) {
     const numbers = unrecorded.map((message) => String(message.number)).join(', ');
-    return batchNotTaken(`Not recorded of the ${String(total)} messages in the batch: ${numbers}. ${first.reason}`);
+    return batchNotTaken(`Not recorded of the ${String(total)} messages in the batch: ${numbers}. ${first.error.message}`, first.error);
   }
   if (run.haltSignal.aborted && !run.offeredOnce) return batchNotTaken(haltedText(total, total));
   return { ok: true, value: batchOutcome(recorded), error: null };
@@ -623,6 +623,17 @@ function toBridgeRecord(v: CollectionRecordResult): {
   };
 }
 
+/**
+ * What a script's call of the server gives back. A failure is thrown into the script as its text alone, so a
+ * statement of the server's own that failed is logged here (D-462). Any other failure is the script's to handle.
+ */
+function forScript<T>(call: string, result: Result<T>): T {
+  if (result.ok) return result.value;
+  const record = errorInfo(result.error);
+  if (record['statement'] !== undefined) logger.error({ ...record, call }, 'A call that a script made failed in the database');
+  throw new Error(result.error.message);
+}
+
 /** Validates script input with Zod; service errors are thrown into the script. */
 export function createCollectionBridge(): NonNullable<BridgeDependencies['collections']> {
   return {
@@ -630,47 +641,30 @@ export function createCollectionBridge(): NonNullable<BridgeDependencies['collec
       const input = storeRecordSchema.parse({
         fields, payload, expireAt: options.expireAt, ttlSeconds: options.ttlSeconds,
       });
-      const result = await CollectionService.store(name, input);
-      if (!result.ok) throw new Error(result.error.message);
-      return toBridgeRecord(result.value);
+      return toBridgeRecord(forScript('getCollection', await CollectionService.store(name, input)));
     },
     find: async (name, match, options) => {
       const query = findRecordsSchema.parse({
         match, filter: options.filter, latest: options.latest, limit: options.limit, order: options.order,
       });
-      const result = await CollectionService.find(name, query);
-      if (!result.ok) throw new Error(result.error.message);
-      return result.value.map(toBridgeRecord);
+      return forScript('getCollection', await CollectionService.find(name, query)).map(toBridgeRecord);
     },
     update: async (name, id, changes) => {
       const recordId = collectionRecordIdSchema.parse(id);
       const input = updateRecordSchema.parse(changes);
-      const result = await CollectionService.updateByName(name, recordId, input);
-      if (!result.ok) throw new Error(result.error.message);
-      return result.value ? toBridgeRecord(result.value) : null;
+      const updated = forScript('getCollection', await CollectionService.updateByName(name, recordId, input));
+      return updated ? toBridgeRecord(updated) : null;
     },
-    delete: async (name, id) => {
-      const result = await CollectionService.removeByName(name, collectionRecordIdSchema.parse(id));
-      if (!result.ok) throw new Error(result.error.message);
-      return result.value;
-    },
+    delete: async (name, id) => forScript('getCollection', await CollectionService.removeByName(name, collectionRecordIdSchema.parse(id))),
   };
 }
 
 export function createResourceBridge(): NonNullable<BridgeDependencies['getResource']> {
-  return async (name) => {
-    const result = await ResourceService.getByName(name);
-    if (!result.ok) throw new Error(result.error.message);
-    return result.value;
-  };
+  return async (name) => forScript('getResource', await ResourceService.getByName(name));
 }
 
 function createDbQueryBridge(): NonNullable<BridgeDependencies['dbQuery']> {
-  return async (dataSourceName, sql, params) => {
-    const result = await DataSourceService.runQuery(dataSourceName, sql, params);
-    if (!result.ok) throw new Error(result.error.message);
-    return result.value;
-  };
+  return async (dataSourceName, sql, params) => forScript('dbQuery', await DataSourceService.runQuery(dataSourceName, sql, params));
 }
 
 /**
@@ -740,7 +734,7 @@ export class EngineManager {
       logger.info({ ...send, targetChannelId: to.channelId, targetMessageId: to.messageId }, 'A send to another channel that a server stop interrupted had been delivered there; it is not sent again');
     },
     onUnread: (send, error) => {
-      logger.error({ ...send, errMsg: error.message }, 'Could not read or remove what the target channel recorded for a send; a send that a server stop interrupts may be delivered twice');
+      logger.error({ ...send, ...errorInfo(error) }, 'Could not read or remove what the target channel recorded for a send; a send that a server stop interrupts may be delivered twice');
     },
     pause: pauseBeforeNextLook,
   };
@@ -787,7 +781,7 @@ export class EngineManager {
         throw new Error(`routeMessage: no deployed channel named "${channelName}"`);
       }
       const result = await routeDepthStore.run(depth + 1, () => this.sendMessage(targetId, rawData));
-      if (!result.ok) throw new Error(result.error.message);
+      if (!result.ok) throw new Error(result.error.message, { cause: result.error });
       // The target took the message but could not process it. That is a failed
       // route, not a success: the calling script must be able to see it.
       if (result.value.status === DISPATCH_STATUS.ERROR) {
@@ -802,9 +796,7 @@ export class EngineManager {
 
   private createRouteMessageBridge(): NonNullable<BridgeDependencies['routeMessage']> {
     return async (channelName, rawData) => {
-      const result = await this.routeMessage(channelName, rawData);
-      if (!result.ok) throw new Error(result.error.message);
-      const { messageId, status, response } = result.value;
+      const { messageId, status, response } = forScript('routeMessage', await this.routeMessage(channelName, rawData));
       const filtered = status === DISPATCH_STATUS.FILTERED;
       return response === undefined ? { success: true, messageId, filtered } : { success: true, messageId, filtered, response };
     };
@@ -880,7 +872,7 @@ export class EngineManager {
     const emailSender = async (to: readonly string[], subject: string, body: string): Promise<void> => {
       const result = await EmailService.sendMail(to, subject, body);
       if (!result.ok) {
-        logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to send alert email');
+        logger.error(errorInfo(result.error), 'Failed to send alert email');
       }
       // An alert can carry message details out by email: who it went to, never what it said (D-312).
       emitAuditEvent({
@@ -911,7 +903,7 @@ export class EngineManager {
     // message wait on the mail server, and the sender on the message.
     const raiseAlert: AlertEventHandler = (event) => {
       alertManager.handleEvent(event).catch((error: unknown) => {
-        logger.error({ channelId: channel.id, errMsg: error instanceof Error ? error.message : String(error) }, 'Alert handling failed');
+        logger.error({ channelId: channel.id, ...errorInfo(error) }, 'Alert handling failed');
       });
       return Promise.resolve();
     };
@@ -1007,7 +999,7 @@ export class EngineManager {
       const sourceMap = await storedSourceMap(store, channel.id, messageId);
       if (!sourceMap.ok) {
         // Sent all the same: a message that is not delivered is worse than a loop that is stopped some hops later.
-        logger.error({ ...key, errMsg: sourceMap.error.message }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
+        logger.error({ ...key, ...errorInfo(sourceMap.error) }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
       }
       return withHopsOf(sourceMap.ok ? sourceMap.value : {}, () => once(resolved.includes('${') ? null : resolved));
     };
@@ -1078,10 +1070,10 @@ export class EngineManager {
       if (result.ok) return result;
       // Someone halted the channel; nothing failed, and the source offers the batch again.
       if (result.error.message.startsWith(BATCH_HALTED)) {
-        logger.warn({ channelId: channel.id, errMsg: result.error.message }, 'HL7 batch ended by a halt; it is not taken');
+        logger.warn({ channelId: channel.id, ...errorInfo(result.error) }, 'HL7 batch ended by a halt; it is not taken');
         return result;
       }
-      logger.error({ channelId: channel.id, errMsg: result.error.message }, 'HL7 batch not recorded whole');
+      logger.error({ channelId: channel.id, ...errorInfo(result.error) }, 'HL7 batch not recorded whole');
       await raiseAlert({ channelId: channel.id, errorType: 'SOURCE_CONNECTOR', errorMessage: `HL7 batch not recorded whole: ${result.error.message}`, timestamp: Date.now() });
       return result;
     };
@@ -1154,7 +1146,7 @@ export class EngineManager {
   private async reportHeldQueues(channel: ChannelDetail, raiseAlert: AlertEventHandler): Promise<boolean> {
     const queues = await MessageService.waitingByDestination(channel.id);
     if (!queues.ok) {
-      logger.error({ channelId: channel.id, errMsg: queues.error.message }, 'Could not read whether messages wait on a queue that nothing is sent from');
+      logger.error({ channelId: channel.id, ...errorInfo(queues.error) }, 'Could not read whether messages wait on a queue that nothing is sent from');
       return false;
     }
     const held: string[] = [];
@@ -1188,14 +1180,14 @@ export class EngineManager {
     const run = async (): Promise<boolean> => {
       const queues = await MessageService.waitingByDestination(channel.id);
       if (!queues.ok) {
-        logger.error({ channelId: channel.id, errMsg: queues.error.message }, 'Could not read which destinations messages wait for; the next start of the channel tries again');
+        logger.error({ channelId: channel.id, ...errorInfo(queues.error) }, 'Could not read which destinations messages wait for; the next start of the channel tries again');
       }
       let complete = queues.ok;
       for (const { metaDataId } of queues.ok ? queues.value : channel.destinations) {
         const reset = await MessageService.resetPending(channel.id, metaDataId);
         if (!reset.ok) {
           complete = false;
-          logger.error({ channelId: channel.id, metaDataId, errMsg: reset.error.message }, 'Failed to reset PENDING messages; the next start of the channel tries again');
+          logger.error({ channelId: channel.id, metaDataId, ...errorInfo(reset.error) }, 'Failed to reset PENDING messages; the next start of the channel tries again');
         }
       }
       return complete;
@@ -1257,10 +1249,10 @@ export class EngineManager {
     // Only the running deployment that registered the handler may stop the
     // channel; a late report from a stopped or replaced one is logged and dropped.
     if (!deployed || deployed.runtime !== runtime || (state !== 'STARTED' && state !== 'PAUSED')) {
-      logger.warn({ channelId, state, errMsg: error.message }, 'Ignoring a fatal source report from a source that is no longer running');
+      logger.warn({ channelId, state, ...errorInfo(error) }, 'Ignoring a fatal source report from a source that is no longer running');
       return;
     }
-    logger.error({ channelId, errMsg: error.message }, 'Source connector stopped after a fatal error; stopping the channel');
+    logger.error({ channelId, ...errorInfo(error) }, 'Source connector stopped after a fatal error; stopping the channel');
     emitEvent({
       level: 'ERROR', name: 'CHANNEL_STOPPED', outcome: 'FAILURE', userId: null, channelId,
       serverId: null, ipAddress: null, attributes: { reason: 'SOURCE_FAILED', error: error.message },
@@ -1269,7 +1261,7 @@ export class EngineManager {
 
     const stopped = await deployed.runtime.stop();
     if (!stopped.ok) {
-      logger.error({ channelId, errMsg: stopped.error.message }, 'Could not stop the channel after its source failed');
+      logger.error({ channelId, ...errorInfo(stopped.error) }, 'Could not stop the channel after its source failed');
     }
     emitToChannelAudience(channelId, SOCKET_EVENT.CHANNEL_STATE, { channelId, state: deployed.runtime.getState() });
   }
@@ -1295,7 +1287,7 @@ export class EngineManager {
       for (const { channelId, alertManager } of this.runtimes.values()) alertManager.loadAlerts(alertsFor(channelId, enabled.value));
     });
     this.alertsStale = !read.ok;
-    if (!read.ok) logger.error({ errMsg: read.error.message }, 'Changed alerts could not be read: the running channels keep those they have, and it is tried again');
+    if (!read.ok) logger.error(errorInfo(read.error), 'Changed alerts could not be read: the running channels keep those they have, and it is tried again');
   }
 
   /**
@@ -1312,7 +1304,7 @@ export class EngineManager {
       try {
         await deployed.alertManager.checkSilence(deployed.channelId, deployed.activity.lastAt, now);
       } catch (err) {
-        logger.error({ errMsg: err instanceof Error ? err.message : String(err), channelId: deployed.channelId }, 'NO_MESSAGES alert check failed');
+        logger.error({ ...errorInfo(err), channelId: deployed.channelId }, 'NO_MESSAGES alert check failed');
       }
     }
   }
@@ -1353,7 +1345,7 @@ export class EngineManager {
       if (!deployed.ok) throw deployed.error;
       const result = await deployed.value.processMessage(content);
       if (!result.ok) {
-        throw new ServiceError('INTERNAL', result.error.message);
+        throw new ServiceError('INTERNAL', result.error.message, undefined, { cause: result.error });
       }
       return result.value;
     });
@@ -1374,7 +1366,7 @@ export class EngineManager {
       if (!stopResult.ok) {
         // Fall back to a force-halt so teardown can still proceed.
         const halted = await deployed.runtime.halt();
-        if (!halted.ok) logger.error({ channelId, errMsg: halted.error.message }, 'A connector did not halt while its channel was being undeployed');
+        if (!halted.ok) logger.error({ channelId, ...errorInfo(halted.error) }, 'A connector did not halt while its channel was being undeployed');
       }
     }
 
@@ -1395,7 +1387,7 @@ export class EngineManager {
       try {
         await this.runDeployScript(script, deployed.config, maps, name);
       } catch (error) {
-        logger.error({ errMsg: error instanceof Error ? error.message : String(error), channelId }, 'Undeploy script failed; continuing with undeploy');
+        logger.error({ ...errorInfo(error), channelId }, 'Undeploy script failed; continuing with undeploy');
       }
     }
 
@@ -1427,7 +1419,7 @@ export class EngineManager {
     // running channel is working on right now, and recovering the latter would
     // process it twice. Skip, and say so.
     if (!horizon.ok) {
-      logger.error({ channelId: channel.id, errMsg: horizon.error.message }, 'Channel recovery skipped: could not read the newest message id at deploy');
+      logger.error({ channelId: channel.id, ...errorInfo(horizon.error) }, 'Channel recovery skipped: could not read the newest message id at deploy');
       return true;
     }
     const maxId = horizon.value;
@@ -1451,7 +1443,7 @@ export class EngineManager {
     let toldOfUnstored = false;
     const reprocessSource = async (channelId: string, messageId: number): Promise<Result<void>> => {
       const leave = (error: Error): Result<void> => {
-        logger.error({ channelId, messageId, errMsg: error.message }, 'Crash recovery could not run a message again and left it as it was');
+        logger.error({ channelId, messageId, ...errorInfo(error) }, 'Crash recovery could not run a message again and left it as it was');
         return { ok: false, value: null, error } as Result<void>;
       };
       const raw = await store.loadContent(channelId, messageId, 0, CONTENT_TYPE.RAW);
@@ -1487,7 +1479,7 @@ export class EngineManager {
       const result = await redispatcher.redispatch(destination);
       if (!result.ok && !runSignal.aborted) {
         const { messageId, metaDataId } = destination;
-        logger.error({ channelId, messageId, metaDataId, errMsg: result.error.message }, 'Crash recovery left a destination as it was; the next deployment recovers it');
+        logger.error({ channelId, messageId, metaDataId, ...errorInfo(result.error) }, 'Crash recovery left a destination as it was; the next deployment recovers it');
       }
       return result;
     };
@@ -1495,7 +1487,7 @@ export class EngineManager {
     const manager = new RecoveryManager(recoveryStore, reprocessSource, redispatchDestination);
     const recovered = await manager.recover(channel.id, runSignal);
     if (!recovered.ok) {
-      logger.error({ channelId: channel.id, errMsg: recovered.error.message }, 'Channel recovery failed; it goes on at the next start');
+      logger.error({ channelId: channel.id, ...errorInfo(recovered.error) }, 'Channel recovery failed; it goes on at the next start');
       return false;
     }
     const { interrupted, ...summary } = recovered.value;
@@ -1861,13 +1853,13 @@ function alertsFor(channelId: string, alerts: readonly AlertDetail[]): readonly 
 
 function logStoreFailure(failure: StoreFailure): void {
   logger.error(
-    { channelId: failure.channelId, messageId: failure.messageId, metaDataId: failure.metaDataId, what: failure.what, errMsg: failure.errorMessage },
+    { channelId: failure.channelId, messageId: failure.messageId, metaDataId: failure.metaDataId, what: failure.what, ...errorInfo(failure.error) },
     'Message store write failed: part of a message could not be saved',
   );
 }
 
-function logReadFailure({ channelId, messageId, metaDataId, errorMessage }: StoreReadFailure): void {
-  logger.error({ channelId, messageId, metaDataId, errMsg: errorMessage }, 'A destination queue could not be worked on as it should');
+function logReadFailure({ channelId, messageId, metaDataId, errorMessage, error }: StoreReadFailure): void {
+  logger.error({ channelId, messageId, metaDataId, ...errorInfo(error), errMsg: errorMessage }, 'A destination queue could not be worked on as it should');
 }
 
 interface FilterRuleRow {
@@ -1893,7 +1885,7 @@ function templateData(bundle: DeploymentBundle): ReadonlyArray<CodeTemplateData>
 }
 
 function deployLoadError(channelId: string, what: string, cause: Error): Error {
-  return new Error(`Channel ${channelId} cannot deploy: failed to load ${what}: ${cause.message}`);
+  return new Error(`Channel ${channelId} cannot deploy: failed to load ${what}: ${cause.message}`, { cause });
 }
 
 function unwrapGenerated(result: Result<string | null>, where: string): string | null {
@@ -1962,7 +1954,7 @@ async function loadGlobalMap(): Promise<GlobalMapProxy> {
       if (!result.ok) throw result.error;
     },
     onFlushError: (key, error) => {
-      logger.error({ key, errMsg: error instanceof Error ? error.message : String(error) }, 'Failed to save a global map entry; it will be retried');
+      logger.error({ key, ...errorInfo(error) }, 'Failed to save a global map entry; it will be retried');
     },
   });
   proxy.load(rows.value);

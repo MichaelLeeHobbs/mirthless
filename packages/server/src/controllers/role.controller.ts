@@ -1,6 +1,7 @@
 // Roles are rows (D-310). Every write goes through GrantService in one
 // transaction with its audit row.
 
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { tryCatch, type Result } from 'stderr-lib';
 import { holdsPermission, type CreateRoleInput, type UpdateRoleInput } from '@galvanigraph/core-models';
@@ -16,7 +17,7 @@ function actorOf(req: Request): GrantActor {
 
 function fail(res: Response, error: unknown, what: string): void {
   const status = mapErrorToStatus(error);
-  if (status === 500) logger.error({ errMsg: error instanceof Error ? error.message : String(error) }, `Failed to ${what}`);
+  if (status === 500) logger.error(errorInfo(error), `Failed to ${what}`);
   const details = isServiceError(error) ? error.details : undefined;
   res.status(status).json({ success: false, error: Object.assign(errorResponse(error), details ? { details } : {}) });
 }

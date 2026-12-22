@@ -1605,7 +1605,7 @@ describe('MirthImportService.importFromXml', () => {
   it('returns error for invalid XML input', async () => {
     const result = await MirthImportService.importFromXml('<foo>bar</foo>', { collisionMode: 'SKIP', dryRun: false });
 
-    expect(result.ok).toBe(false);
+    expect(result.error).toMatchObject({ code: 'INVALID_INPUT' });
   });
 
   it('leaves code templates untouched when a channel in the backup fails to import (regression)', async () => {

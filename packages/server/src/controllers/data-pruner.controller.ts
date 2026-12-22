@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { PurgeDeletedChannelInput } from '@galvanigraph/core-models';
 import { DataPrunerService } from '../services/data-pruner.service.js';
@@ -19,7 +20,7 @@ export class DataPrunerController {
     const result = await DataPrunerService.pruneAll(auditContext(req), SWEEP_BUDGET_MS.REQUEST);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to prune all channels');
+      logger.error(errorInfo(result.error), 'Failed to prune all channels');
       res.status(500).json({
         success: false,
         error: { code: 'INTERNAL', message: 'Internal server error' },
@@ -62,7 +63,7 @@ export class DataPrunerController {
     const result = await DataPrunerService.getStatistics(await channelScopeOf(req, 'settings:read'));
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to get pruner statistics');
+      logger.error(errorInfo(result.error), 'Failed to get pruner statistics');
       res.status(500).json({
         success: false,
         error: { code: 'INTERNAL', message: 'Internal server error' },
@@ -76,7 +77,7 @@ export class DataPrunerController {
   static async listDeletedChannels(req: Request, res: Response): Promise<void> {
     const result = await DeletedChannelService.list(await channelScopeOf(req, 'settings:read'));
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list deleted channels');
+      logger.error(errorInfo(result.error), 'Failed to list deleted channels');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }
@@ -89,7 +90,7 @@ export class DataPrunerController {
     const result = await DeletedChannelService.purge(channelId, reason, auditContext(req));
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
-      logger[status >= 500 ? 'error' : 'warn']({ channelId, errMsg: result.error.message, stack: result.error.stack }, 'The messages of a deleted channel were not removed');
+      logger[status >= 500 ? 'error' : 'warn']({ channelId, ...errorInfo(result.error) }, 'The messages of a deleted channel were not removed');
       res.status(status).json({ success: false, error: errorResponse(result.error) });
       return;
     }

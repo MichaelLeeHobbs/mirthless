@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { CreateCertificateInput, UpdateCertificateInput, CertificateListQuery } from '@galvanigraph/core-models';
 import { CertificateService } from '../services/certificate.service.js';
@@ -10,7 +11,7 @@ export class CertificateController {
     const result = await CertificateService.list(query);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list certificates');
+      logger.error(errorInfo(result.error), 'Failed to list certificates');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

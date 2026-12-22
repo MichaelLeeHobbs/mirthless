@@ -47,7 +47,7 @@ type SmtpKey = (typeof SMTP_KEYS)[number];
 /** In one read, so a password is never paired with the host of a later save. */
 async function readSmtpSettings(): Promise<(key: SmtpKey) => string> {
   const result = await SettingsService.getStoredValues(SMTP_KEYS);
-  if (!result.ok) throw new Error(`Failed to read the SMTP settings: ${result.error.message}`);
+  if (!result.ok) throw new Error(`Failed to read the SMTP settings: ${result.error.message}`, { cause: result.error });
   return (key) => result.value.get(key) ?? '';
 }
 
@@ -85,7 +85,7 @@ export class EmailService {
     return tryCatch(async () => {
       const configResult = await EmailService.getSmtpConfig();
       if (!configResult.ok) {
-        throw new Error(`SMTP config error: ${configResult.error.message}`);
+        throw new Error(`SMTP config error: ${configResult.error.message}`, { cause: configResult.error });
       }
 
       const config = configResult.value;

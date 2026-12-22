@@ -1,6 +1,8 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { MirthImportInput } from '@galvanigraph/core-models';
 import { MirthImportService } from '../services/mirth-import.service.js';
+import { errorResponse, mapErrorToStatus } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 
 export class MirthImportController {
@@ -11,10 +13,12 @@ export class MirthImportController {
     const result = await MirthImportService.importFromXml(input.xml, input, context);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Mirth Connect XML import failed');
-      res.status(400).json({
+      logger.error(errorInfo(result.error), 'Mirth Connect XML import failed');
+      // What the server refused says so in its own words. Anything else is no fault of the file.
+      const refused = mapErrorToStatus(result.error) !== 500;
+      res.status(refused ? 400 : 500).json({
         success: false,
-        error: { code: 'IMPORT_FAILED', message: result.error.message ?? 'Failed to import Mirth Connect XML' },
+        error: refused ? { code: 'IMPORT_FAILED', message: result.error.message } : errorResponse(result.error),
       });
       return;
     }
@@ -28,7 +32,7 @@ export class MirthImportController {
     const convertResult = MirthImportService.convertXml(input.xml);
 
     if (!convertResult.ok) {
-      logger.error({ errMsg: convertResult.error.message, stack: convertResult.error.stack }, 'Mirth Connect XML preview failed');
+      logger.error(errorInfo(convertResult.error), 'Mirth Connect XML preview failed');
       res.status(400).json({
         success: false,
         error: { code: 'PARSE_FAILED', message: convertResult.error.message ?? 'Failed to parse Mirth Connect XML' },

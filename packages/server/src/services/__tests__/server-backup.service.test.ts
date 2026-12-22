@@ -120,8 +120,8 @@ function notFound(): { ok: false; value: null; error: Error } {
 const SCRIPT_REVISIONS = { deploy: 7, undeploy: 1, preprocessor: 0, postprocessor: 2 };
 
 /** As GlobalScriptService refuses a save. */
-function refused(code: 'INVALID_INPUT' | 'UNAVAILABLE', message: string): { ok: false; value: null; error: { name: string; code: string; message: string } } {
-  return { ok: false, value: null, error: { name: 'ServiceError', code, message } };
+function refused(code: 'INVALID_INPUT' | 'UNAVAILABLE', message: string): { ok: false; value: null; error: Error } {
+  return { ok: false, value: null, error: new ServiceError(code, message) };
 }
 
 function makeMinimalBackup(overrides?: Partial<ServerBackup>): ServerBackup {
@@ -644,7 +644,7 @@ describe('ServerBackupService', () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const channelSection = result.value.sections.find((s) => s.section === 'channels');
-      expect(channelSection?.errors).toContain('Import failed');
+      expect(channelSection?.errors).toEqual(['Channels: Import failed']);
     });
 
     it('restores global scripts', async () => {

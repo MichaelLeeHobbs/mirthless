@@ -746,6 +746,7 @@ describe('MessageProcessor', () => {
       expect(store.removeCompletedContent).not.toHaveBeenCalled();
       expect(onReadFailure).toHaveBeenCalledExactlyOnceWith({
         channelId: '00000000-0000-0000-0000-000000000001', messageId: 1, errorMessage: expect.stringContaining('db down') as string,
+        error: new Error('db down'),
       });
       expect(onError).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining('db down') }));
     });
@@ -1487,7 +1488,7 @@ describe('MessageProcessor reports where an error happened', () => {
 
       expect(result.ok && result.value.destinationResults[0]?.status).toBe('SENT');
       expect(onStoreFailure).toHaveBeenCalledWith(expect.objectContaining({
-        channelId: '00000000-0000-0000-0000-000000000001', metaDataId: 1, what: 'the SENT status of a delivered destination', errorMessage: 'db down',
+        channelId: '00000000-0000-0000-0000-000000000001', metaDataId: 1, what: 'the SENT status of a delivered destination', error: new Error('db down'),
       }));
     });
 

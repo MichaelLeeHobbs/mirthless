@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { GenerateMessagesInput } from '@galvanigraph/core-models';
 import { MessageGeneratorService } from '../services/message-generator.service.js';
@@ -10,7 +11,7 @@ export class MessageGeneratorController {
     const result = MessageGeneratorService.generate(input);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to generate messages');
+      logger.error(errorInfo(result.error), 'Failed to generate messages');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }

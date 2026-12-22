@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { QueryError } from '../../lib/query-error.js';
 
 vi.mock('../../lib/db.js', () => {
   const db: Record<string, unknown> = { select: vi.fn(), execute: vi.fn(), update: vi.fn(), delete: vi.fn() };
@@ -158,13 +159,13 @@ describe('MessageReprocessService.reprocessMessage', () => {
 
   it('says to look for the new message, and logs why instead of saying it, when the server failed while storing it (#685)', async () => {
     mockRawContent('MSH|...');
-    const processMessage = vi.fn().mockResolvedValue({ ok: false, value: null, error: { message: 'Failed query: INSERT INTO messages' } });
+    const processMessage = vi.fn().mockResolvedValue({ ok: false, value: null, error: new QueryError('INSERT INTO messages', new Error('Connection terminated')) });
     mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
 
     const result = await MessageReprocessService.reprocessMessage('ch-001', 1);
 
     expect(result.error).toMatchObject({ code: 'INTERNAL', message: 'The server failed while storing the new message. Look for it in the channel before you reprocess this one again.' });
-    expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'Failed query: INSERT INTO messages', channelId: 'ch-001', messageId: 1 }), expect.any(String));
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'Failed query (Connection terminated)', statement: 'INSERT INTO messages', channelId: 'ch-001', messageId: 1 }), expect.any(String));
   });
 
   it('returns error on DB failure', async () => {
@@ -281,13 +282,13 @@ describe('MessageReprocessService.bulkReprocess', () => {
   });
 
   it('lists a message whose content could not be read without the failed statement, and logs it (#685)', async () => {
-    mockSelect.mockReturnValue({ from: () => ({ where: () => Promise.reject(new Error('Failed query: select content')) }) } as never);
+    mockSelect.mockReturnValue({ from: () => ({ where: () => Promise.reject(new QueryError('select content', new Error('timeout'))) }) } as never);
     mockGetRuntime.mockReturnValue(deployedChannel('STARTED', vi.fn()));
 
     const result = await MessageReprocessService.bulkReprocess('ch-001', [1]);
 
     expect(result.value?.results).toEqual([{ messageId: 1, code: 'INTERNAL', error: 'Internal server error' }]);
-    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'Failed query: select content', messageId: 1 }), expect.any(String));
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'Failed query (timeout)', statement: 'select content', messageId: 1 }), expect.any(String));
   });
 
   it('returns CONFLICT up front when the channel is not deployed', async () => {

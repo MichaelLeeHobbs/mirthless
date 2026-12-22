@@ -83,7 +83,7 @@ export class RecoveryManager {
       while (more && !stop.aborted) {
         const page = await this.store.getUnprocessedMessages(channelId, afterMessageId, PAGE_SIZE);
         if (!page.ok) {
-          throw new Error(`Failed to get unprocessed messages: ${page.error.message}`);
+          throw new Error(`Failed to get unprocessed messages: ${page.error.message}`, { cause: page.error });
         }
         for (let i = 0; i < page.value.length && !stop.aborted; i += CONCURRENCY) {
           const results = await Promise.all(

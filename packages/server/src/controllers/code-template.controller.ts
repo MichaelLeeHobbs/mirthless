@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type {
   CreateCodeTemplateLibraryInput,
@@ -22,7 +23,7 @@ export class CodeTemplateController {
     const result = await CodeTemplateService.listLibraries(scope);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list libraries');
+      logger.error(errorInfo(result.error), 'Failed to list libraries');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }
@@ -84,7 +85,7 @@ export class CodeTemplateController {
     const result = await CodeTemplateService.listTemplates(query.libraryId);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list templates');
+      logger.error(errorInfo(result.error), 'Failed to list templates');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

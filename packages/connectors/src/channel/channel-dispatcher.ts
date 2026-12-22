@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fillPlaceholders, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
 import { DISPATCH_STATUS, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse, type DispatchResult } from '../base.js';
+import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { getChannelDispatcher, hasChannel } from './channel-registry.js';
 
 export interface ChannelDispatcherConfig {
@@ -53,10 +54,12 @@ function handedOff(target: string, result: DispatchResult, waitForResponse: bool
 
 export class ChannelDispatcher implements DestinationConnectorRuntime {
   private readonly config: ChannelDispatcherConfig;
+  private readonly logger: ConnectorLogger;
   private started = false;
 
-  constructor(config: ChannelDispatcherConfig) {
+  constructor(config: ChannelDispatcherConfig, logger?: ConnectorLogger) {
     this.config = config;
+    this.logger = logger ?? createConnectorLogger('CHANNEL');
   }
 
   async onDeploy(): Promise<Result<void>> {
@@ -123,6 +126,8 @@ export class ChannelDispatcher implements DestinationConnectorRuntime {
       }));
 
       if (!result.ok) {
+        const { channelId, messageId, metaDataId } = message;
+        this.logger.error({ ...errorInfo(result.error), channelId, messageId, metaDataId, targetChannelId: target }, 'The target channel did not take the message');
         return {
           status: 'ERROR' as const,
           content: '',

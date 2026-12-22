@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { CrossChannelSearchService, type SearchFilters } from '../services/cross-channel-search.service.js';
 import { AUDIT_ACTION } from '@galvanigraph/core-models';
@@ -21,7 +22,7 @@ export class CrossChannelSearchController {
     const result = await CrossChannelSearchService.search(filters, await channelScopeOf(req, 'messages:read'));
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to search messages across channels');
+      logger.error(errorInfo(result.error), 'Failed to search messages across channels');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }

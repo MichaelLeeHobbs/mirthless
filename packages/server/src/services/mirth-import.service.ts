@@ -16,6 +16,7 @@ import { ChannelImportService } from './channel-import.service.js';
 import { CodeTemplateService } from './code-template.service.js';
 import type { AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
+import { ServiceError } from '../lib/service-error.js';
 import {
   extractCodeTemplateLibraries, importCodeTemplateLibraries, keptLibraryNotes,
   type CodeTemplateImportCounts, type MirthCodeTemplateLibrary,
@@ -39,7 +40,7 @@ import { tcpListenerHold, tcpListenerProperties, tcpListenerWarnings, tcpSenderH
 import { destinationGroup, getBoolean, getNestedRecord, getNumber, getString, numberOrReference, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 import { withCopies } from '../lib/import-copies.js';
 import { batchRefusal } from '../lib/batch-source.js';
-import { isPlainObject, placeholderNames, unescapeControlChars } from '@galvanigraph/core-util';
+import { errorInfo, isPlainObject, placeholderNames, unescapeControlChars } from '@galvanigraph/core-util';
 import { DATABASE_VENDOR, unknownPlaceholders } from '@galvanigraph/connectors';
 
 export interface MirthConvertResult {
@@ -129,7 +130,7 @@ export class MirthImportService {
     const { collisionMode, dryRun } = options;
     return tryCatch(async () => {
       const convertResult = MirthImportService.convertXml(xml);
-      if (!convertResult.ok) throw convertResult.error;
+      if (!convertResult.ok) throw new ServiceError('INVALID_INPUT', convertResult.error.message, undefined, { cause: convertResult.error });
 
       if (dryRun) {
         return {
@@ -231,7 +232,7 @@ async function importLibraries(converted: MirthConvertResult, overwrite: boolean
   const replace = overwrite && converted.isBackup;
   const imported = here.ok ? await importCodeTemplateLibraries(libraries, replace, context) : here;
   if (!imported.ok) {
-    logger.error({ errMsg: imported.error.message, stack: imported.error.stack }, 'Code template libraries of a Mirth import were not imported');
+    logger.error(errorInfo(imported.error), 'Code template libraries of a Mirth import were not imported');
     return { ...NO_LIBRARIES, errors: [`Code template libraries were not imported: ${imported.error.message}`] };
   }
   const kept = here.ok && !replace ? here.value : [];

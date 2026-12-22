@@ -31,7 +31,7 @@ import {
   type SftpClientFactory,
   type SftpPathKind,
 } from '@galvanigraph/connectors';
-import { ServiceError } from '../lib/service-error.js';
+import { ServiceError, isServiceError } from '../lib/service-error.js';
 import { buildFileRoots } from '../lib/file-roots.js';
 import { config } from '../config/index.js';
 import { DESTINATION_TLS_RESOLVERS, SOURCE_TLS_RESOLVERS } from './connector-tls-resolver.js';
@@ -142,7 +142,10 @@ const THIS_CHANNEL = 'this channel';
 async function asDeployed(type: string, mode: ConnectionTestInput['mode'], properties: Record<string, unknown>): Promise<Properties> {
   const resolve = (mode === 'SOURCE' ? SOURCE_TLS_RESOLVERS : DESTINATION_TLS_RESOLVERS)[type];
   const resolved = resolve === undefined ? null : await resolve(properties);
-  if (resolved !== null && !resolved.ok) throw new ServiceError('INVALID_INPUT', `TLS certificate resolution failed: ${resolved.error.message}`);
+  if (resolved !== null && !resolved.ok) {
+    if (!isServiceError(resolved.error)) throw new ServiceError('INTERNAL', 'The certificates could not be read', undefined, { cause: resolved.error });
+    throw new ServiceError('INVALID_INPUT', `TLS certificate resolution failed: ${resolved.error.message}`);
+  }
   const ready = resolved?.value ?? properties;
   const env = { fileRoots: buildFileRoots(config.FILE_CONNECTOR_ROOTS), channelId: THIS_CHANNEL };
   const connector = mode === 'SOURCE' ? createSourceConnector(type, ready, env) : createDestinationConnector(type, ready, env);
