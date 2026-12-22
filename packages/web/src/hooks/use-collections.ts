@@ -41,7 +41,7 @@ export interface RecordListParams {
   readonly in: RecordColumn | '';
 }
 
-const COL_KEYS = {
+export const COL_KEYS = {
   all: ['collections'] as const,
   list: () => [...COL_KEYS.all, 'list'] as const,
   detail: (id: string) => [...COL_KEYS.all, 'detail', id] as const,

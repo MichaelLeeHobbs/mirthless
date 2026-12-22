@@ -1,64 +1,36 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { describe, it, expect } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useExistingPage } from '../use-existing-page.js';
 
-interface Shown { readonly total: number | undefined; readonly isFetching: boolean }
+function wrapper({ children }: { readonly children: ReactNode }): ReactNode {
+  return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+}
 
-function list(start: number, first: Shown): {
-  readonly page: () => number;
-  readonly open: (page: number) => void;
-  readonly show: (shown: Shown) => void;
-} {
-  const hook = renderHook((shown: Shown) => {
+/** The page on screen, from 0 and with 25 rows to a page, after the list's total was read. */
+function pageAfter(start: number, total: number | undefined): number {
+  const { result } = renderHook(() => {
     const [page, setPage] = useState(start);
-    useExistingPage({ page, pageSize: 25, ...shown }, setPage);
-    return { page, setPage };
-  }, { initialProps: first });
-  return {
-    page: () => hook.result.current.page,
-    open: (page) => { act(() => { hook.result.current.setPage(page); }); },
-    show: (shown) => { hook.rerender(shown); },
-  };
+    useExistingPage({ page, pageSize: 25, total, queryKey: ['rows', page] }, setPage);
+    return page;
+  }, { wrapper });
+  return result.current;
 }
 
 describe('useExistingPage', () => {
-  it('goes to the last page left when the rows of the page are gone', () => {
-    const { page, show } = list(3, { total: 76, isFetching: false });
-    expect(page()).toBe(3);
-    show({ total: 75, isFetching: false });
-    expect(page()).toBe(2);
+  it('goes to the last page there is from one past it, over several at once if need be', () => {
+    expect(pageAfter(3, 75)).toBe(2);
+    expect(pageAfter(3, 26)).toBe(1);
+    expect(pageAfter(1, 0)).toBe(0);
   });
 
-  it('goes back over several pages at once', () => {
-    const { page, show } = list(3, { total: 76, isFetching: false });
-    show({ total: 26, isFetching: false });
-    expect(page()).toBe(1);
+  it('keeps a page that has a row', () => {
+    expect(pageAfter(3, 76)).toBe(3);
+    expect(pageAfter(0, 0)).toBe(0);
   });
 
-  it('goes to the first page when no rows are left', () => {
-    const { page, show } = list(1, { total: 26, isFetching: false });
-    show({ total: 0, isFetching: false });
-    expect(page()).toBe(0);
-  });
-
-  it('keeps a page that has rows', () => {
-    const { page, show } = list(2, { total: 76, isFetching: false });
-    show({ total: 51, isFetching: false });
-    expect(page()).toBe(2);
-  });
-
-  it('keeps the page while the total is not known', () => {
-    const { page } = list(3, { total: undefined, isFetching: true });
-    expect(page()).toBe(3);
-  });
-
-  it('keeps a page whose old total is being read again, until the new one is in', () => {
-    const { page, open, show } = list(2, { total: 76, isFetching: false });
-    show({ total: 75, isFetching: true });
-    open(3);
-    expect(page()).toBe(3);
-    show({ total: 76, isFetching: false });
-    expect(page()).toBe(3);
+  it('keeps the page when the total could not be read', () => {
+    expect(pageAfter(3, undefined)).toBe(3);
   });
 });

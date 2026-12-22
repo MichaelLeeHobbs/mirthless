@@ -96,7 +96,6 @@ export async function deployAndStart(api: APIRequestContext, id: string): Promis
 }
 
 export async function removeChannelsNamed(api: APIRequestContext, name: string): Promise<void> {
-  // Not `/channels/statistics`, which has every channel at once: it can deadlock with another spec's new channel (#602).
   for (const ch of await getAllPages<{ id: string; name: string }>(api, '/channels')) {
     if (ch.name === name) await removeChannel(api, ch.id);
   }

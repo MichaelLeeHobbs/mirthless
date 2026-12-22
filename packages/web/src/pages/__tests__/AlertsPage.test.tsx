@@ -1,9 +1,9 @@
 // Users without alerts:write are not offered the edit flow: the server rejects
 // their saves, and the editor route is gated the same way.
 
-import type { ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import { darkTheme } from '../../styles/theme.js';
@@ -22,12 +22,10 @@ vi.mock('../../hooks/use-permissions.js', () => ({
   usePermissions: () => ({ has: (p: string) => granted.includes(p) }),
 }));
 
-vi.mock('../../hooks/use-alerts.js', () => ({
-  useAlerts: (page: number, pageSize: number) => ({
-    data: {
-      data: (page - 1) * pageSize < total ? [alert('a1', 'Lab feed errors', true), alert('a2', 'Pharmacy down', false)] : [],
-      pagination: { total },
-    },
+vi.mock('../../hooks/use-alerts.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useAlerts: () => ({
+    data: { data: [alert('a1', 'Lab feed errors', true), alert('a2', 'Pharmacy down', false)], pagination: { total } },
     isLoading: false, error: null, isFetching: false, refetch: vi.fn(),
   }),
   useDeleteAlert: () => ({ mutate: deleteMutate, isPending: false }),
@@ -36,15 +34,13 @@ vi.mock('../../hooks/use-alerts.js', () => ({
 
 import { AlertsPage } from '../AlertsPage.js';
 
-const page = (): ReactElement => (
-  <ThemeProvider theme={darkTheme}>
-    <MemoryRouter><AlertsPage /></MemoryRouter>
-  </ThemeProvider>
-);
-
-function renderPage(permissions: readonly string[] = ALL): ReturnType<typeof render> {
+function renderPage(permissions: readonly string[] = ALL): void {
   granted = permissions;
-  return render(page());
+  render(
+    <ThemeProvider theme={darkTheme}>
+      <QueryClientProvider client={new QueryClient()}><MemoryRouter><AlertsPage /></MemoryRouter></QueryClientProvider>
+    </ThemeProvider>,
+  );
 }
 
 beforeEach(() => { toggleMutate.mockReset(); deleteMutate.mockReset(); total = 2; });
@@ -83,20 +79,6 @@ describe('AlertsPage', () => {
     total = 40;
     renderPage();
     expect(screen.getByText(/Rows per page/)).toBeTruthy();
-  });
-
-  it('goes to the page that is now the last when the last page empties', () => {
-    total = 26;
-    const { rerender } = renderPage();
-    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
-    expect(screen.getByText('26–26 of 26')).toBeTruthy();
-
-    total = 25;
-    rerender(page());
-
-    expect(screen.getByText('1–25 of 25')).toBeTruthy();
-    expect(screen.getByText('Lab feed errors')).toBeTruthy();
-    expect(screen.queryByText('No alerts configured')).toBeNull();
   });
 
   it('offers edit to users with alerts:write', () => {

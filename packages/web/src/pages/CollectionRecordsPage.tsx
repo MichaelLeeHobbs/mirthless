@@ -28,6 +28,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import StorageIcon from '@mui/icons-material/Storage';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import {
+  COL_KEYS,
   useCollection,
   useCollectionRecords,
   useCreateRecord,
@@ -110,7 +111,7 @@ function RecordsGrid({ collection }: { readonly collection: CollectionSummary })
 
   const params: RecordListParams = { page: page + 1, pageSize, sort: sort.sort, order: sort.order, q, in: searchIn };
   const { data, isLoading, isFetching, error, refetch } = useCollectionRecords(collection.id, params);
-  useExistingPage({ page, pageSize, total: data?.total, isFetching }, setPage);
+  useExistingPage({ page, pageSize, total: data?.total, queryKey: COL_KEYS.recordPage(collection.id, params) }, setPage);
   const createRecord = useCreateRecord(collection.id);
   const updateRecord = useUpdateRecord(collection.id);
   const deleteRecord = useDeleteRecord(collection.id);
