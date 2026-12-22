@@ -686,6 +686,8 @@ Delivery is at least once: a record's offset is committed only after the pipelin
 
 Set `useTls` to connect over TLS. The broker's certificate is verified against `tls.caCertId` or the system trust store, and `tls.clientCertId` adds a client certificate. At deploy the server replaces the IDs with PEM and refuses to deploy if one is missing or a client certificate has no private key. SASL sends its password inside that connection, so use SASL with `useTls`.
 
+Each broker is given its host name in the handshake (SNI). If one name in `brokers` ends in a dot, or has an underscore or another character that host names cannot have, no broker is given a name, because a Java broker refuses such a name. The certificate is still checked against the host.
+
 ### KAFKA as a source
 
 | Property | Required | Notes |
@@ -726,6 +728,7 @@ Set `useTls` to connect over TLS. The broker's certificate is verified against `
 
 - The destination writes the value, key and headers as UTF-8 only; it has no `charset` setting.
 - The source reads keys and header values as UTF-8 whatever `charset` says.
+- Over TLS, a broker that advertises a name with an underscore or a dot at its end refuses the connection (`alert illegal parameter`) unless `brokers` has such a name too. Add the advertised `host:port` to `brokers`.
 - TLS and the `maxStoreAttempts` stop have not been tested against a real Kafka broker ([#151](https://github.com/MichaelLeeHobbs/mirthless/issues/151)).
 
 ## AMQP
@@ -744,7 +747,7 @@ Delivery is at least once: a message is acked only after the pipeline has stored
 
 ### AMQP security
 
-Set `useTls` to connect with AMQPS. The broker's certificate is verified against `tls.caCertId` or the system trust store, and has to be for the `host` as you give it, a name or an IP address. `tls.clientCertId` adds a client certificate. At deploy the server replaces the IDs with PEM and refuses to deploy if one is missing or a client certificate has no private key. Without `useTls` the broker password and the PHI travel in plaintext. Turning on `useTls` does not change the port, which defaults to 5672; AMQPS brokers usually listen on 5671, so set `port` too.
+Set `useTls` to connect with AMQPS. The broker's certificate is verified against `tls.caCertId` or the system trust store, and has to be for the `host` as you give it, a name or an IP address. A host name is sent in the handshake (SNI), without a dot at its end. An address is not, nor a name with an underscore or another character that host names cannot have. `tls.clientCertId` adds a client certificate. At deploy the server replaces the IDs with PEM and refuses to deploy if one is missing or a client certificate has no private key. Without `useTls` the broker password and the PHI travel in plaintext. Turning on `useTls` does not change the port, which defaults to 5672; AMQPS brokers usually listen on 5671, so set `port` too.
 
 ### AMQP as a source
 
