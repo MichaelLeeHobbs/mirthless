@@ -1,5 +1,10 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api, apiFetch } from '../api/client.js';
+import { changeError } from '../lib/lost-answer.js';
+import { bulkReprocessFailure, reprocessFailure } from '../lib/message-reprocess.js';
+import { useNotificationStore } from '../stores/notification.store.js';
+import { SEARCH_KEYS } from './use-cross-channel-search.js';
+import { MESSAGE_KEYS } from './use-messages.js';
 
 interface ReprocessResult {
   readonly messageId: number;
@@ -16,6 +21,7 @@ export interface BulkReprocessItemResult {
   readonly messageId: number;
   readonly newMessageId?: number;
   readonly error?: string;
+  readonly code?: string;
 }
 
 export interface BulkReprocessResult {
@@ -31,6 +37,11 @@ export interface ResendDestinationResult {
   readonly message?: string;
 }
 
+/** A failed one too: the new message can be there all the same. */
+async function readMessagesAgain(queryClient: QueryClient): Promise<void> {
+  await Promise.all([MESSAGE_KEYS.all, SEARCH_KEYS.all].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+}
+
 export function useReprocessMessage(): ReturnType<typeof useMutation<ReprocessResult, Error, { channelId: string; messageId: number }>> {
   const queryClient = useQueryClient();
 
@@ -40,11 +51,13 @@ export function useReprocessMessage(): ReturnType<typeof useMutation<ReprocessRe
         `/channels/${channelId}/messages/${String(messageId)}/reprocess`,
         {},
       );
-      if (!result.success) throw new Error(result.error.message);
+      if (!result.success) throw changeError(result.error);
       return result.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['messages'] });
+    onSuccess: () => readMessagesAgain(queryClient),
+    onError: (error, { messageId }) => {
+      useNotificationStore.getState().notify(reprocessFailure(error, messageId), 'error');
+      void readMessagesAgain(queryClient);
     },
   });
 }
@@ -76,11 +89,13 @@ export function useBulkReprocessMessages(): ReturnType<typeof useMutation<BulkRe
         `/channels/${channelId}/messages/bulk-reprocess`,
         { messageIds: [...messageIds] },
       );
-      if (!result.success) throw new Error(result.error.message);
+      if (!result.success) throw changeError(result.error);
       return result.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['messages'] });
+    onSuccess: () => readMessagesAgain(queryClient),
+    onError: (error, { messageIds }) => {
+      useNotificationStore.getState().notify(bulkReprocessFailure(error, messageIds.length), 'error');
+      void readMessagesAgain(queryClient);
     },
   });
 }

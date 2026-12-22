@@ -905,7 +905,7 @@ Then deploy the channel again: a restart alone brings back what was deployed.
 
 A File or SFTP source left a file whose message could not be stored in place and read it again at the next poll without a word, and a TCP/MLLP source answered AE without one. Each now logs an ERROR with the reason, at every poll and for every file, so new errors after the upgrade can be about files that have been waiting for a while, and an outage of the database logs one for each waiting file. A file that can never be stored (text with U+0000 on a channel that stores its content without encryption, database error 22021) logs it until you take it out.
 
-"Failed to initialize message" and "Failed to create message" now go on with the reason, which for a database error is its code and the statement, without the values. Wherever that error already went, the reason goes too: the log, the alerts for an HL7 batch and for a Kafka or AMQP source that stopped, the error stored with a message sent to another channel, what `routeMessage` throws, and the answer to someone who sends or reprocesses a message.
+"Failed to initialize message" and "Failed to create message" now go on with the reason, which for a database error is its code and the statement, without the values. Wherever that error already went, the reason goes too: the log, the alerts for an HL7 batch and for a Kafka or AMQP source that stopped, the error stored with a message sent to another channel, and what `routeMessage` throws. The answer to someone who sends or reprocesses a message no longer carries it ([below](#a-sent-message-that-may-be-stored-is-answered-500-not-409-d-459-683)).
 
 ## A destination refuses content it cannot write as it is (D-419, #441)
 
@@ -1027,6 +1027,8 @@ If a client of yours sends messages this way, check what it does with each answe
 - 500, a proxy's 502 or 504, or no answer at all: it is not known whether the message is stored. Wait a moment and look for it in the channel's messages before you send it again. A client that sends again by itself after one of these can make a duplicate.
 
 The console says so too: "It is not known whether the message to ... arrived."
+
+`POST /channels/:id/messages/:msgId/reprocess` answered 500 for this before, and still does. The same holds for it: look for the new message before you reprocess again. In the answer to `bulk-reprocess`, each message that was not reprocessed now has a `code` beside its `error`, and `INTERNAL` means that the new message may be there (D-460, #685). These answers no longer carry the failed SQL statement; the server log has it.
 
 ## Standard upgrade (Docker)
 

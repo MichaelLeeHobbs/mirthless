@@ -1,5 +1,4 @@
-import { useState, useCallback, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import Tabs from '@mui/material/Tabs';
@@ -27,7 +26,6 @@ import { PERMISSION } from '../lib/permissions.js';
 const STATUS_OPTIONS = Object.values(MESSAGE_STATUS);
 
 export function TrafficPage(): ReactNode {
-  const queryClient = useQueryClient();
   const { notify } = useNotification();
   const [tab, setTab] = useState(0);
 
@@ -67,19 +65,13 @@ export function TrafficPage(): ReactNode {
   const canReprocess = has(PERMISSION.MESSAGES_REPROCESS);
   const { may, groupsError, retryGroups } = useChannelPermissions();
   const mayReprocess = (channelId: string): boolean | undefined => may(PERMISSION.MESSAGES_REPROCESS, channelId);
-  const handleReprocess = useCallback(async (channelId: string, messageId: number): Promise<void> => {
-    const key = `${channelId}-${String(messageId)}`;
-    setReprocessingKey(key);
-    try {
-      await reprocess.mutateAsync({ channelId, messageId });
-      notify(`Message ${String(messageId)} reprocessed`, 'success');
-      await queryClient.invalidateQueries({ queryKey: SEARCH_KEYS.all });
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'Reprocess failed', 'error');
-    } finally {
-      setReprocessingKey(null);
-    }
-  }, [reprocess, notify, queryClient]);
+  const handleReprocess = (channelId: string, messageId: number): void => {
+    setReprocessingKey(`${channelId}-${String(messageId)}`);
+    reprocess.mutate({ channelId, messageId }, {
+      onSuccess: () => { notify(`Message ${String(messageId)} reprocessed`, 'success'); },
+      onSettled: () => { setReprocessingKey(null); },
+    });
+  };
 
   const errorCount = triage.data?.total ?? 0;
 
@@ -116,7 +108,7 @@ export function TrafficPage(): ReactNode {
             emptyDescription="No errored messages across any channel. Nice."
             onPageChange={(page) => { setTriageOffset(page * triageLimit); }}
             onRowsPerPageChange={(rows) => { setTriageLimit(rows); setTriageOffset(0); }}
-            onReprocess={canReprocess ? (channelId, messageId) => { void handleReprocess(channelId, messageId); } : undefined}
+            onReprocess={canReprocess ? handleReprocess : undefined}
             mayReprocess={mayReprocess}
             reprocessingKey={reprocessingKey}
           />}

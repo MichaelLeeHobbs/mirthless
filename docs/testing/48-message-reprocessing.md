@@ -23,4 +23,5 @@
 - [ ] Selection clears after successful delete
 - [ ] Buttons disabled during pending operation
 - [ ] Error snackbar shown on failure
+- [ ] When the server fails or does not answer, Reprocess says that it is not known whether the message was reprocessed and to look in the channel first; for a selection it names those messages. When it was refused, it says that it was not reprocessed *(automated: reprocess-outcome.test.tsx, answer-lost.itest.ts)*
 - [ ] Snackbar auto-hides after 4 seconds

@@ -27,14 +27,14 @@ The contract that scripts, other systems and the console itself call: response f
 | API-CHG-03 | The system shall treat an identifier written in capitals and the same identifier in lower case as one object in every lookup, check, lock and record. | P1 | Test | Proposed |
 | API-CHG-04 | A request that fails shall leave what is stored as it was, unless its answer lists the outcome of each item it was asked to change or says that the outcome is not known. | P1 | Test | Proposed |
 | API-CHG-05 | Repeating a redeploy, or an overwriting import of an unchanged file, shall leave the same channels, configuration, credentials and running state as doing it once. | P1 | Test | Proposed |
-| API-CHG-06 | The system shall refuse a message sent through the API as not found or as a conflict only when it stored nothing of the message, and shall answer an internal error that says to look for the message when it failed after it began to store it. | P1 | Test | Proposed |
+| API-CHG-06 | The system shall refuse a message sent or reprocessed through the API as not found or as a conflict only when it stored nothing of the new message, and shall answer an internal error that says to look for the message when it failed after it began to store it. | P1 | Test | Proposed |
 
 - API-CHG-01: source: D-146 (channels), D-039 (code templates); docs/design/05-server-api.md "Channels". D-442 (global scripts), D-444 (roles). Built for all of them but settings (#655); extended by the drafter to the other objects two people edit.
 - API-CHG-02: source: #400; D-294 (the same class of fault for script languages).
 - API-CHG-03: source: #397.
 - API-CHG-04: source: D-146; docs/ops/api-automation.md "Import it on another server" (`errors` per channel). The outcome that is not known: D-459, #683.
 - API-CHG-05: source: docs/ops/api-automation.md "Import it on another server", "Credentials" and "Deploy it"; D-335. The only operations a source says may be repeated.
-- API-CHG-06: source: D-459, #683.
+- API-CHG-06: source: D-459, D-460, #683, #685.
 
 ## Limits (LIM)
 

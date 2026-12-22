@@ -13,6 +13,7 @@ import { useNotification } from '../../stores/notification.store.js';
 import { missingOnChannel, useChannelPermissions } from '../../hooks/use-channel-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
 import { DELETE_WARNING, deleteNotice } from '../../lib/message-delete.js';
+import { reprocessNotice } from '../../lib/message-reprocess.js';
 
 interface BulkMessageActionsToolbarProps {
   readonly channelId: string;
@@ -46,16 +47,9 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
       { channelId, messageIds: ids },
       {
         onSuccess: (data) => {
-          const failed = data.requested - data.reprocessed;
-          notify(
-            failed > 0
-              ? `Reprocessed ${String(data.reprocessed)}/${String(data.requested)}; ${String(failed)} failed`
-              : `Reprocessed ${String(data.reprocessed)}/${String(data.requested)}`,
-            failed > 0 ? 'warning' : 'success',
-          );
+          notify(...reprocessNotice(data));
           onClear();
         },
-        onError: (err) => { notify(`Bulk reprocess failed: ${err.message}`, 'error'); },
       },
     );
   };

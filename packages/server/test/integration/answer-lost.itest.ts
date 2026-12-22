@@ -1,5 +1,6 @@
 // A message can be stored although the server never hears so: the connection to Postgres breaks after
-// the commit of its first insert. The send then answered 409, which says that nothing was sent (#683).
+// the commit of its first insert. A send then answered 409, which says that nothing was sent (#683), and a
+// reprocess answered with the failed statement (#685).
 
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
@@ -65,7 +66,7 @@ class BreakingProxy {
   }
 }
 
-describeIntegration('A send whose answer from the database is lost (#683)', () => {
+describeIntegration('A message whose first insert gets no answer from the database (#683, #685)', () => {
   let proxy: BreakingProxy;
   let mods: ServerModules;
   let actor: TestActor;
@@ -136,6 +137,37 @@ describeIntegration('A send whose answer from the database is lost (#683)', () =
     expect(await stored()).toBe(messages);
     expect(answer).toMatchObject({ status: 500, json: { error: { code: 'INTERNAL' } } });
     expect((await send()).status).toBe(200);
+  });
+
+  const LOOK_FIRST = { code: 'INTERNAL', message: 'The server failed while storing the new message. Look for it in the channel before you reprocess this one again.' };
+
+  it.each<[Break, number]>([
+    ['after its commit', 1],
+    ['before the insert arrives', 0],
+  ])('reprocessed, and broken %s, it is answered as not known, without the failed statement', async (when, made) => {
+    const { messageId } = (await send()).json.data!;
+    proxy.breakNext(when);
+
+    const answer = await apiCall(base, sender.token, 'POST', `/channels/${channelId}/messages/${String(messageId)}/reprocess`);
+
+    expect(proxy.broken).toBe(true);
+    expect(await stored()).toBe(1 + made);
+    expect(answer).toMatchObject({ status: 500, json: { error: LOOK_FIRST } });
+  });
+
+  it('reprocessed with others, it is the one listed as not known, and the others are reprocessed', async () => {
+    // A send answers the id as text, and the bulk route takes numbers (#686).
+    const first = Number((await send()).json.data!.messageId);
+    const second = Number((await send()).json.data!.messageId);
+    proxy.breakNext('after its commit');
+
+    const answer = await apiCall(base, sender.token, 'POST', `/channels/${channelId}/messages/bulk-reprocess`, { messageIds: [first, second] });
+
+    expect(await stored()).toBe(4);
+    expect(answer.json.data).toEqual({
+      requested: 2, reprocessed: 1,
+      results: [{ messageId: first, error: LOOK_FIRST.message, code: LOOK_FIRST.code }, { messageId: second, newMessageId: expect.anything() as unknown }],
+    });
   });
 
   it('refused because the channel is stopped, it is a conflict and nothing is stored', async () => {
