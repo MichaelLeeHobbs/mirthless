@@ -802,11 +802,11 @@ An update of a data source that changes its host, port, database, user or TLS se
 
 When a message cannot be read as its channel's data type, the stored error and the alert name the fault and, where the parser gives one, its position. They no longer hold text from the message. Look at the message itself to see what is wrong. An alert or a script that matches the old wording needs changing:
 
-- JSON: `Unexpected token ...` is now `Invalid JSON: unexpected character`. The other JSON errors keep their text and position.
-- XML: a tag that is not closed is `Invalid XML: a tag is not closed at position N`. Errors that quoted the message are `Invalid XML: cannot be read as XML`.
+- JSON: `Unexpected token ...` is now `Invalid JSON: unexpected character`, with no position. A message nested too deeply is `Invalid JSON: nested too deeply`. The other usual JSON errors keep their text and position.
+- XML: a tag that is not closed is `Invalid XML: a tag is not closed at position N`. The limits on entities and nesting, and comments, CDATA and other parts that are not closed, are still named. Any other XML error is `Invalid XML: cannot be read as XML`. The position counts a line end as one character, also where the message has two.
 - HL7 v2: the error for bad encoding characters in MSH-2 no longer shows them.
 
-Errors stored before the upgrade keep their text until the message is pruned.
+Errors stored before the upgrade keep their text until the message is pruned, and alert emails and log lines already written keep theirs.
 
 ## Standard upgrade (Docker)
 
