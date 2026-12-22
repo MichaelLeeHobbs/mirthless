@@ -90,6 +90,8 @@ export class EmailReceiver implements SourceConnectorRuntime {
    * is what `DELETE` goes by: the keyword does not say which channel recorded the email.
    */
   private readonly recorded = new Map<string, { done: boolean }>();
+  /** Emails that `MOVE` has copied, and whether the server said that it removed them. */
+  private readonly copied = new Map<string, { removed: boolean }>();
   /** Emails the pipeline recorded with an error. Backs up {@link ERROR_KEYWORD} in the same way. */
   private readonly heldAfterError = new Set<string>();
   /** Emails already reported as left in the folder: not deleted, or not dispatched. */
@@ -317,6 +319,9 @@ export class EmailReceiver implements SourceConnectorRuntime {
     for (const [key, { done }] of this.recorded) {
       if (otherFolder(key) || (done && !listed.has(key))) this.recorded.delete(key);
     }
+    for (const [key, { removed }] of this.copied) {
+      if (otherFolder(key) || (removed && !listed.has(key))) this.copied.delete(key);
+    }
     for (const keys of [this.heldAfterError, this.reported, this.reportedUnreadable]) {
       for (const key of keys) {
         if (otherFolder(key)) keys.delete(key);
@@ -391,13 +396,22 @@ export class EmailReceiver implements SourceConnectorRuntime {
   /** False when the server refused it. */
   private async postProcessed(client: ImapClient, email: EmailMessage, key: string): Promise<boolean> {
     try {
-      await this.postProcess(client, email);
+      await this.postProcess(client, email, key);
+      const copy = this.copied.get(key);
+      if (copy) copy.removed = true;
       const entry = this.recorded.get(key);
       if (entry) entry.done = true;
       return true;
     } catch (err) {
       // Still in `recorded`, so the next poll retries only the post-action.
-      this.logger.error({ ...errorInfo(err), uid: email.uid }, 'Email post-action failed after dispatch; will retry the post-action only');
+      if (this.copied.has(key)) {
+        this.logger.error(
+          { ...errorInfo(err), uid: email.uid, copiedTo: this.config.moveToFolder },
+          'Email copied and not removed from its folder; will retry only the removal. A restart or a redeploy before that copies it once more',
+        );
+      } else {
+        this.logger.error({ ...errorInfo(err), uid: email.uid }, 'Email post-action failed after dispatch; will retry the post-action only');
+      }
       if (!(err instanceof ImapRefusal)) throw err;
       return false;
     }
@@ -515,7 +529,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
     }
   }
 
-  private async postProcess(client: ImapClient, email: EmailMessage): Promise<void> {
+  private async postProcess(client: ImapClient, email: EmailMessage, key: string): Promise<void> {
     const { uid } = email;
     switch (this.config.postAction) {
       case EMAIL_POST_ACTION.DELETE:
@@ -530,7 +544,11 @@ export class EmailReceiver implements SourceConnectorRuntime {
         await withTimeout(client.markRead(uid), IMAP_OP_TIMEOUT_MS, 'IMAP markRead');
         break;
       case EMAIL_POST_ACTION.MOVE:
-        await withTimeout(client.moveMessage(uid, this.config.moveToFolder), IMAP_OP_TIMEOUT_MS, 'IMAP moveMessage');
+        if (this.copied.has(key)) {
+          await withTimeout(client.deleteMessage(uid), IMAP_OP_TIMEOUT_MS, 'IMAP deleteMessage');
+        } else {
+          await withTimeout(client.moveMessage(uid, this.config.moveToFolder, () => { this.copied.set(key, { removed: false }); }), IMAP_OP_TIMEOUT_MS, 'IMAP moveMessage');
+        }
         break;
     }
   }

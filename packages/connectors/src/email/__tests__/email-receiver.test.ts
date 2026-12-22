@@ -81,7 +81,7 @@ function makeMockClient(messages: readonly EmailMessage[] = []): MockClient {
     read: vi.fn<ImapClient['read']>(async (uid) => found.emails.find((email) => email.uid === uid) ?? null),
     markRead: vi.fn<(uid: number) => Promise<void>>().mockResolvedValue(undefined),
     mark: vi.fn<(uid: number, keyword: string) => Promise<boolean>>().mockResolvedValue(true),
-    moveMessage: vi.fn<(uid: number, folder: string) => Promise<void>>().mockResolvedValue(undefined),
+    moveMessage: vi.fn<ImapClient['moveMessage']>().mockResolvedValue(undefined),
     deleteMessage: vi.fn<(uid: number) => Promise<void>>().mockResolvedValue(undefined),
     disconnect: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     destroy: vi.fn<() => void>(),
@@ -456,7 +456,95 @@ describe('EmailReceiver', () => {
 
       await vi.advanceTimersByTimeAsync(5_000);
 
-      expect(client.moveMessage).toHaveBeenCalledWith(15, 'Processed');
+      expect(client.moveMessage).toHaveBeenCalledWith(15, 'Processed', expect.any(Function));
+    });
+
+    describe('by a copy, on a server without MOVE (#484)', () => {
+      const MOVE = { postAction: EMAIL_POST_ACTION.MOVE, moveToFolder: 'Processed' };
+
+      async function startMoving(client: MockClient): Promise<{ readonly dispatched: string[]; readonly errors: ReturnType<typeof makeMockLogger>['errors'] }> {
+        const dispatched: string[] = [];
+        const { logger, errors } = makeMockLogger();
+        receiver = new EmailReceiver(makeConfig(MOVE), makeClientFactory(client), logger);
+        receiver.setDispatcher(makeDispatcher((raw) => { dispatched.push(raw.content); return { messageId: 1 }; }));
+        await receiver.onStart();
+        return { dispatched, errors };
+      }
+
+      /** The server copies, and does not remove. */
+      function copiesOnly(client: MockClient, err: Error): void {
+        vi.mocked(client.moveMessage).mockImplementation(async (_uid, _folder, onCopied) => { onCopied(); throw err; });
+      }
+
+      it.each([
+        ['whose removal the server refuses', new ImapRefusal('refused')],
+        ['whose connection is lost before the removal', new Error('Connection closed')],
+      ])('copies an email once %s, and tries only the removal again', async (_what, err) => {
+        const client = makeMockClient([makeMessage({ uid: 15 })]);
+        copiesOnly(client, err);
+        vi.mocked(client.deleteMessage).mockRejectedValueOnce(new ImapRefusal('refused')).mockResolvedValue(undefined);
+        const { dispatched, errors } = await startMoving(client);
+
+        await vi.advanceTimersByTimeAsync(15_000);
+
+        expect(dispatched).toHaveLength(1);
+        expect(client.moveMessage).toHaveBeenCalledOnce();
+        expect(vi.mocked(client.deleteMessage).mock.calls).toEqual([[15], [15]]);
+        expect(errors.filter((e) => e.msg.includes('copied and not removed')).map((e) => e.obj)).toEqual([
+          expect.objectContaining({ uid: 15, copiedTo: 'Processed' }),
+          expect.objectContaining({ uid: 15, copiedTo: 'Processed' }),
+        ]);
+      });
+
+      it('copies again an email whose copy failed', async () => {
+        const client = makeMockClient([makeMessage({ uid: 15 })]);
+        vi.mocked(client.moveMessage).mockRejectedValue(new ImapRefusal('no such folder'));
+        const { errors } = await startMoving(client);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(client.moveMessage).toHaveBeenCalledTimes(2);
+        expect(client.deleteMessage).not.toHaveBeenCalled();
+        expect(errors.map((e) => e.msg)).toEqual(Array(2).fill('Email post-action failed after dispatch; will retry the post-action only'));
+      });
+
+      it('does not copy an email again that the server says it removed and goes on listing', async () => {
+        const client = makeMockClient([makeMessage({ uid: 15 })]);
+        vi.mocked(client.moveMessage).mockImplementation(async (_uid, _folder, onCopied) => { onCopied(); });
+        await startMoving(client);
+
+        await vi.advanceTimersByTimeAsync(15_000);
+
+        expect(client.moveMessage).toHaveBeenCalledOnce();
+        expect(client.deleteMessage).toHaveBeenCalledTimes(2);
+      });
+
+      it('copies an email that only its keyword says was dispatched once too, as after a restart', async () => {
+        const client = makeMockClient([makeMessage({ uid: 15, dispatched: true })]);
+        copiesOnly(client, new ImapRefusal('refused'));
+        vi.mocked(client.deleteMessage).mockRejectedValue(new ImapRefusal('refused'));
+        await startMoving(client);
+
+        await vi.advanceTimersByTimeAsync(15_000);
+
+        expect(client.moveMessage).toHaveBeenCalledOnce();
+        expect(client.deleteMessage).toHaveBeenCalledTimes(2);
+      });
+
+      it('does not take an email for one it copied from a folder that was made anew', async () => {
+        const client = makeMockClient();
+        client.fetchUnread
+          .mockResolvedValueOnce(listing([makeMessage({ uid: 15, body: 'old' })], '1'))
+          .mockResolvedValue(listing([makeMessage({ uid: 15, body: 'new' })], '2'));
+        copiesOnly(client, new ImapRefusal('refused'));
+        const { dispatched } = await startMoving(client);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(dispatched).toEqual(['old', 'new']);
+        expect(client.moveMessage).toHaveBeenCalledTimes(2);
+        expect(client.deleteMessage).not.toHaveBeenCalled();
+      });
     });
   });
 
