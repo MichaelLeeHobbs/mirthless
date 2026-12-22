@@ -931,6 +931,12 @@ Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls`
 
 An HTTP or FHIR destination made a message an ERROR ("terminated") when the partner took it and answered with a body that is not valid in its `Content-Encoding`, such as plain text under `gzip`, and a queue sent the message again. The message is now SENT. What could be decompressed of the answer is stored, often nothing, and a warning in the log names the message. A response transformer on such a destination now runs, with that text. A message of this kind that waits in a queue is sent once more after the upgrade, and then leaves it.
 
+## A message stops after 10 channels, also through queues (D-433, #512)
+
+A CHANNEL destination refuses a message that has passed through 10 channels, which ends a routing loop. With a destination in the loop that queues, or a restart in between, the count began again, so such a loop went round without end, storing a message at each turn. The hops are now counted there too, from the messages handed on after the upgrade, and the send that goes over the limit ends in ERROR with an alert ("Channel routing loop detected"). A channel that starts to show this has a loop, or a chain of more than 10 channels: change where it sends, or join channels.
+
+A channel with a CHANNEL source now stores the source map of every message it takes when its storage mode stores raw content: the ids of the message it came from, and `channelHops`.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
