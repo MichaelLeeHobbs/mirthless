@@ -90,6 +90,14 @@ describe('GET /metrics', () => {
 });
 
 describe('the route label of the HTTP metrics', () => {
+  const CHANNEL_ID = '5c000533-0000-4000-8000-000000000001';
+  const routeOf = (line: string): string | undefined => /route="([^"]*)"/.exec(line)?.[1];
+
+  async function signedIn(): Promise<{ readonly authorization: string }> {
+    const { signAccessToken } = await import('../../lib/jwt.js');
+    return { authorization: `Bearer ${signAccessToken({ userId: 'u-1', sessionId: 's-1' })}` };
+  }
+
   async function requestLines(): Promise<readonly string[]> {
     const res = await fetch(url, { headers: { connection: 'close' } });
     return (await res.text()).split('\n').filter((l) => l.startsWith('http_requests_total{'));
@@ -102,13 +110,12 @@ describe('the route label of the HTTP metrics', () => {
   }
 
   it('MON-MET-03: gives unknown and refused paths one series per status code, with nothing of the path', async () => {
-    const { signAccessToken } = await import('../../lib/jwt.js');
-    const token = signAccessToken({ userId: 'u-1', sessionId: 's-1' });
+    const headers = await signedIn();
 
     for (const n of [1, 2, 3]) {
       expect(await request(`/MRN-${String(n)}`)).toBe(404);
       expect(await request(`/api/v1/patients/MRN-${String(n)}`)).toBe(401);
-      expect(await request(`/api/v1/patients/MRN-${String(n)}`, { headers: { authorization: `Bearer ${token}` } })).toBe(404);
+      expect(await request(`/api/v1/patients/MRN-${String(n)}`, { headers })).toBe(404);
     }
 
     const lines = await requestLines();
@@ -124,5 +131,29 @@ describe('the route label of the HTTP metrics', () => {
     const login = (await requestLines()).filter((l) => l.includes('/login'));
     expect(login).toHaveLength(1);
     expect(login[0]).toContain('route="/api/v1/auth/login"');
+  });
+
+  it('gives an answer of the error handler the whole pattern of its route (#533)', async () => {
+    const { ChannelService } = await import('../../services/channel.service.js');
+    vi.spyOn(ChannelService, 'getById').mockRejectedValue(new Error('unexpected'));
+
+    expect(await request('/api/v1/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{' })).toBe(400);
+    expect(await request(`/api/v1/channels/${CHANNEL_ID}`, { headers: await signedIn() })).toBe(500);
+
+    const lines = await requestLines();
+    expect(lines.filter((l) => l.includes('status_code="500"')).map(routeOf)).toEqual(['/api/v1/channels/:id']);
+    expect(lines.map(routeOf)).not.toContain('/login');
+  });
+
+  it('gives a HEAD the route that answers it, and none on a path that only has other methods (#533)', async () => {
+    const { ChannelService } = await import('../../services/channel.service.js');
+    vi.spyOn(ChannelService, 'getById').mockResolvedValue({ ok: true, value: {} as never, error: null });
+    const init = { method: 'HEAD', headers: await signedIn() };
+
+    expect(await request(`/api/v1/channels/${CHANNEL_ID}/deploy`, init)).toBe(404);
+    expect(await request(`/api/v1/channels/${CHANNEL_ID}`, init)).toBe(200);
+
+    const heads = (await requestLines()).filter((l) => l.includes('method="HEAD"'));
+    expect(heads.map(routeOf)).toEqual(['unmatched', '/api/v1/channels/:id']);
   });
 });
