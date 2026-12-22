@@ -50,12 +50,18 @@ const onConnection = new WeakMap<pg.PoolClient, NodePgDatabase<typeof schema>>()
  */
 const transaction: typeof pooled.transaction = async (run, config) => {
   const client = await pool.connect();
+  let begun = false;
   try {
     const own = onConnection.get(client) ?? drizzle(client, { schema });
     onConnection.set(client, own);
-    return await own.transaction(run, config);
+    return await own.transaction((tx) => {
+      begun = true;
+      return run(tx);
+    }, config);
   } finally {
-    client.release();
+    // One that is not known to be out of its transaction is closed: Postgres may be ending it, or what the next
+    // user writes would be lost with the open transaction. After a `begin` that failed the status is the one before it.
+    client.release(!begun || client.getTransactionStatus() !== 'I');
   }
 };
 
