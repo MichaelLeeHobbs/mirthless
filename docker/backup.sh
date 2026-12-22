@@ -17,3 +17,5 @@ trap 'exit 1' HUP INT TERM
 # Never -t: a TTY writes each newline byte of the dump as CR LF, and it cannot be restored (#361).
 docker exec "$container" pg_dump -U "${POSTGRES_USER:-galvanigraph}" -d "${POSTGRES_DB:-galvanigraph}" -F c > "$file.partial"
 sh "$(dirname "$0")/check-dump.sh" "$file.partial" "$file"
+# A check-dump.sh from before #694 exits 0 without renaming.
+[ -f "$file" ] || { echo "$file was not kept: check-dump.sh is of an older version" >&2; exit 1; }

@@ -318,12 +318,23 @@ describe.skipIf(!RUN_DOCKER)('the documented backups, run against Postgres', { t
     const run = withDocker(NEVER_CHECKED, `sh docker/backup.sh "${backups}"`);
 
     expect(run.status).toBe(2);
-    expect(run.output).not.toMatch(/dump OK:|NOT OK/);
+    expect(run.output).not.toMatch(/dump OK|NOT OK/);
     expect(dumps()).toEqual([expect.stringMatching(/^galvanigraph-\d{8}-\d{6}\.dump\.unchecked$/)]);
     const [file = ''] = dumps();
-    expect(run.output).toContain(`sh docker/check-dump.sh ${backups}/${file}`);
+    expect(run.output).toContain(`sh docker/check-dump.sh "${backups}/${file}"`);
     if (process.platform !== 'win32') expect(statSync(path(file)).mode & 0o777).toBe(0o600);
     expect(check(file)).toMatchObject({ status: 0, output: expect.stringContaining('dump OK') as string });
+  });
+
+  it.each([['backup.sh', ''], ['repair-dump.sh', '/example.dump']])('%s fails when the check beside it is an older one, which leaves the dump under its first name', (script, argument) => {
+    writeFileSync(path('example.dump'), throughTty(goodDump()));
+    mkdirSync(path('scripts'));
+    writeFileSync(path(`scripts/${script}`), readRepoFile(`docker/${script}`));
+    writeFileSync(path('scripts/check-dump.sh'), 'echo "dump OK: $1"\n');
+
+    const run = sh(`sh "${backups}/scripts/${script}" "${backups}${argument}"`);
+
+    expect(run).toMatchObject({ status: 1, output: expect.stringContaining('was not kept') as string });
   });
 
   it('a repaired dump that could not be checked is kept, under a name that says so', () => {
@@ -334,6 +345,7 @@ describe.skipIf(!RUN_DOCKER)('the documented backups, run against Postgres', { t
 
     expect(dumps()).toEqual(['example.dump', 'example.dump.repaired.unchecked', 'good.dump']);
     expect(readFileSync(path('example.dump.repaired.unchecked')).equals(original)).toBe(true);
+    expect(repairExample()).toMatchObject({ status: 1, output: expect.stringContaining('already exists') as string });
   });
 
   it('the check refuses a dump whose contents could not be listed to the end', () => {

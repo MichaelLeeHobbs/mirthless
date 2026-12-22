@@ -1036,7 +1036,7 @@ The console says so too: "It is not known whether the message to ... arrived."
 
 - Change your nightly job's clean-up so that it deletes these files too, or they pile up, and they hold PHI. The new line is in [Backup & restore](backup-restore.md#logical-backup-with-pg_dump-recommended).
 - If your nightly job reported `NOT OK` beside a Docker error, such as `connection reset by peer`, the dump was probably good, and there is no backup from that night. Take one now.
-- If you copied the scripts elsewhere, copy `backup.sh`, `repair-dump.sh` and `check-dump.sh` together: the first two now leave the renaming to the third.
+- If you copied the scripts elsewhere, copy `backup.sh`, `repair-dump.sh` and `check-dump.sh` together: the first two now leave the renaming to the third, and fail beside an older one.
 
 ## Standard upgrade (Docker)
 

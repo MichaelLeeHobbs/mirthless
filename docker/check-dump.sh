@@ -18,11 +18,11 @@ newline='
 in_container='pg_restore "$@"; said=$?; cat > /dev/null; printf "\npg_restore exited %s\n" "$said"'
 
 could_not_check() {
-  echo "The check could not be run, after 3 tries. This says nothing about $name" >&2
+  echo "The check could not be run, each time it was tried. This says nothing about $name" >&2
   if [ "$name" != "$file" ]; then
-    mv "$file" "$name.unchecked" || exit 1
-    echo "The dump is kept as $name.unchecked. Check it with: sh $0 $name.unchecked" >&2
-    echo 'If that says "dump OK", take ".unchecked" off its name.' >&2
+    mv "$file" "$name.unchecked" || exit 2
+    echo "It is kept, unchecked. To check it: sh $0 \"$name.unchecked\"" >&2
+    echo 'If that exits 0, take ".unchecked" off its name.' >&2
   fi
   exit 2
 }
