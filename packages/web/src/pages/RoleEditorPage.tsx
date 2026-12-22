@@ -1,7 +1,7 @@
 // A clone (?from=<id>) saves with clonedFrom, which the audit log records.
 
 import { useEffect, useState, type ReactNode, type ChangeEvent } from 'react';
-import { Link as RouterLink, useNavigate } from 'react-router';
+import { Link as RouterLink } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -53,7 +53,6 @@ const changeCount = (before: Draft, after: Draft): number => Object.keys(changed
 export function RoleEditorPage(): ReactNode {
   const id = useAddressId();
   const fromId = useAddressQueryId('from');
-  const navigate = useNavigate();
   const { data: roles, isLoading, error, refetch } = useRoles();
   const { permissions: held } = usePermissions();
   const createRole = useCreateRole();
@@ -81,7 +80,7 @@ export function RoleEditorPage(): ReactNode {
   const saving = createRole.isPending || updateRole.isPending;
   // A new role, a clone included, is unsaved until it is saved.
   const changes = locked ? 0 : isNew ? 1 : changeCount(initial, draft);
-  const { blocker, leaveUnasked } = useLeaveQuestion(dirty);
+  const question = useLeaveQuestion(dirty);
 
   const toggle = (p: Permission): void => {
     const next = new Set(draft.permissions);
@@ -92,7 +91,7 @@ export function RoleEditorPage(): ReactNode {
   const save = (): void => {
     setSaveError(null);
     const onError = (err: Error): void => { setSaveError(err.message); };
-    const done = (): void => { leaveUnasked(); void navigate('/roles'); };
+    const done = (): void => { question.leaveSaved('/roles'); };
     if (id) {
       updateRole.mutate({ id, input: { ...changedFields(initial, draft), revision: seed?.revision } }, { onSuccess: done, onError });
     } else {
@@ -138,14 +137,14 @@ export function RoleEditorPage(): ReactNode {
       {changes > 0 && (
         <UnsavedChangesBar count={changes} saving={saving}
           blockedReason={draft.name.trim().length === 0 ? 'Give the role a name' : null}
-          onDiscard={() => { setDraft(initial); if (isNew) { leaveUnasked(); void navigate('/roles'); } }} onSave={save} />
+          onDiscard={() => { setDraft(initial); if (isNew) question.leaveSaved('/roles'); }} onSave={save} />
       )}
-      <Dialog open={blocker.state === 'blocked'}>
+      <Dialog open={question.asked}>
         <DialogTitle>Leave without saving?</DialogTitle>
         <DialogContent>The changes to this role are not saved.</DialogContent>
         <DialogActions>
-          <Button onClick={() => { blocker.reset?.(); }}>Stay</Button>
-          <Button color="error" onClick={() => { blocker.proceed?.(); }}>Leave</Button>
+          <Button onClick={question.stay}>Stay</Button>
+          <Button color="error" onClick={question.leave}>Leave</Button>
         </DialogActions>
       </Dialog>
     </Box>

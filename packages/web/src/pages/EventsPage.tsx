@@ -282,9 +282,9 @@ export function EventsPage(): ReactNode {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={purgeDialogOpen} onClose={() => { setPurgeDialogOpen(false); }}>
+      <Dialog open={purgeDialogOpen} onClose={() => { if (!purgeEvents.isPending) setPurgeDialogOpen(false); }}>
         <DialogTitle>Purge Old Events</DialogTitle>
-        <DialogContent>
+        <DialogContent inert={purgeEvents.isPending}>
           <DialogContentText sx={{ mb: 2 }}>
             Delete all events older than the specified number of days. This action cannot be undone.
           </DialogContentText>
@@ -299,7 +299,7 @@ export function EventsPage(): ReactNode {
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setPurgeDialogOpen(false); }}>Cancel</Button>
+          <Button onClick={() => { setPurgeDialogOpen(false); }} disabled={purgeEvents.isPending}>Cancel</Button>
           <Button
             color="error"
             onClick={handlePurge}
