@@ -53,8 +53,7 @@ test('HARNESS a natively built TCP channel delivers through the real server', as
   const sink = new MllpSink(16692);
   await sink.listen();
   try {
-    const list = await api.get<{ data: Array<{ id: string; name: string }> }>('/channels?pageSize=100');
-    let id = list.data.find((c) => c.name === 'HARNESS native TCP')?.id;
+    let id = await api.findChannel('HARNESS native TCP');
     if (!id) {
       const created = await api.post<{ id: string }>('/channels', {
         name: 'HARNESS native TCP',

@@ -85,8 +85,9 @@ async function login(args) {
 const TRANSFORMER_SCRIPT = "channelMap.mrn = msg.get('PID.3.1');\nmsg.set('PID.8', 'U');";
 
 async function createChannel(args, token) {
-  const list = await api(args, token, 'GET', '/channels?pageSize=100');
-  for (const ch of list.data.filter((c) => c.name === CHANNEL_NAME)) await removeChannel(args, token, ch.id);
+  // Every channel, where `/channels` gives a page of them (#581).
+  const all = await api(args, token, 'GET', '/channels/statistics');
+  for (const ch of all.filter((c) => c.channelName === CHANNEL_NAME)) await removeChannel(args, token, ch.channelId);
   const created = await api(args, token, 'POST', '/channels', {
     name: CHANNEL_NAME,
     enabled: true,

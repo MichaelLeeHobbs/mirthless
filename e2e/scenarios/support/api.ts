@@ -85,11 +85,16 @@ export class Api {
     return result;
   }
 
+  /** Looks at every channel, where `/channels` gives a page of them (#581). */
+  async findChannel(name: string): Promise<string | undefined> {
+    const all = await this.get<Array<{ channelId: string; channelName: string }>>('/channels/statistics');
+    return all.find((c) => c.channelName === name)?.channelId;
+  }
+
   async channelId(name: string): Promise<string> {
-    const list = await this.get<{ data: Array<{ id: string; name: string }> }>('/channels?pageSize=100');
-    const found = list.data.find((c) => c.name === name);
+    const found = await this.findChannel(name);
     expect(found, `channel "${name}" not found after import`).toBeTruthy();
-    return found!.id;
+    return found!;
   }
 
   async deployAndStart(channelId: string): Promise<void> {

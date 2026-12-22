@@ -84,8 +84,9 @@ export async function deployAndStart(api: APIRequestContext, id: string): Promis
 }
 
 export async function removeChannelsNamed(api: APIRequestContext, name: string): Promise<void> {
-  const list = await getData<{ data: Array<{ id: string; name: string }> }>(api, '/channels?pageSize=100');
-  for (const ch of list.data) {
-    if (ch.name === name) await removeChannel(api, ch.id);
+  // Every channel in one answer: `/channels` has pages, and another spec's delete moves a row between them (#581).
+  const all = await getData<Array<{ channelId: string; channelName: string }>>(api, '/channels/statistics');
+  for (const ch of all) {
+    if (ch.channelName === name) await removeChannel(api, ch.channelId);
   }
 }
