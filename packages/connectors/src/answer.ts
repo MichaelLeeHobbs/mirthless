@@ -45,12 +45,42 @@ export async function readAnswer(bytes: Uint8Array, headers: AnswerHeaders, maxB
 export interface HttpAnswer extends AnswerHeaders {
   readonly status: number;
   readonly bytes: Uint8Array;
+  /** Why `bytes` is not the whole body. */
+  readonly problem?: string | undefined;
+}
+
+/** The codes of Node's zlib, for gzip and deflate, brotli and zstd. A dropped connection has another. */
+const DECODING_ERROR = /^(Z_|ERR__ERROR_|ERR_BROTLI_|ZSTD_)/;
+
+/**
+ * An answer that `fetch` got. `fetch` decompresses by itself and keeps no compressed bytes, so of one
+ * that is not valid in its coding there is only what came out before the error. Throws when the
+ * connection was dropped or the send was aborted.
+ */
+export async function fetchedAnswer(response: Response): Promise<HttpAnswer> {
+  const contentType = response.headers.get('content-type');
+  const chunks: Uint8Array[] = [];
+  let problem: string | undefined;
+  try {
+    for await (const chunk of response.body ?? []) chunks.push(chunk);
+  } catch (err: unknown) {
+    if (!DECODING_ERROR.test(causeCode(err))) throw err;
+    problem = `it is not valid ${codingName(response.headers.get('content-encoding') ?? undefined)}, so only what could be decompressed was kept`;
+  }
+  return { status: response.status, contentType, bytes: Buffer.concat(chunks), problem };
+}
+
+/** `fetch` throws the same "terminated" for each of them; the cause tells them apart. */
+function causeCode(err: unknown): string {
+  const cause = err instanceof Error ? err.cause : undefined;
+  return cause instanceof Error && 'code' in cause ? String(cause.code) : '';
 }
 
 /** The text of an answer to a message, which is delivered or refused whatever its answer reads like. */
 export async function answerText(answer: HttpAnswer, message: ConnectorMessage, logger: ConnectorLogger): Promise<string> {
   const { status, contentType, bytes } = answer;
-  const { text, problem } = await readAnswer(bytes, answer, DEFAULT_MAX_BODY_BYTES);
+  const read = await readAnswer(bytes, answer, DEFAULT_MAX_BODY_BYTES);
+  const problem = answer.problem ?? read.problem;
   if (problem !== null) {
     const { channelId, messageId, metaDataId } = message;
     logger.warn(
@@ -58,5 +88,5 @@ export async function answerText(answer: HttpAnswer, message: ConnectorMessage, 
       'The answer to a message could not be read as it was sent; bytes that could not be read are stored as U+FFFD',
     );
   }
-  return text;
+  return read.text;
 }

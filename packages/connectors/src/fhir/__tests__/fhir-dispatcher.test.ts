@@ -609,6 +609,20 @@ describe('FhirDispatcher redirects', () => {
     if (running) await new Promise<void>((resolve) => { running.close(() => { resolve(); }); });
   });
 
+  it('counts a message as sent when its answer is not valid in its coding (#562)', async () => {
+    const created = http.createServer((_req, res) => { res.writeHead(201, { 'Content-Encoding': 'gzip' }); res.end('{}'); });
+    server = created;
+    await new Promise<void>((resolve) => { created.listen(0, '127.0.0.1', resolve); });
+    const { logger, warnings } = makeMockLogger();
+    const dispatcher = new FhirDispatcher(makeConfig({ baseUrl: `http://127.0.0.1:${String((created.address() as AddressInfo).port)}/fhir` }), logger);
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+    expect(result.value).toEqual({ status: 'SENT', content: '' });
+    expect(warnings.map((w) => w.obj['problem'])).toEqual(['it is not valid gzip, so only what could be decompressed was kept']);
+  });
+
   it.each([301, 302, 303, 307, 308])('reports a %i redirect as an error naming the target and does not follow it', async (status) => {
     const baseUrl = await startRedirectingServer(status);
     const dispatcher = new FhirDispatcher(makeConfig({ baseUrl }));
