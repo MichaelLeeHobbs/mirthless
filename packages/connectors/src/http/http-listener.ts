@@ -1,7 +1,7 @@
 import type * as http from 'node:http';
 import * as https from 'node:https';
 import type * as net from 'node:net';
-import { settleWithin } from '@galvanigraph/core-util';
+import { settleUnlessAborted, settleWithin } from '@galvanigraph/core-util';
 
 /** How long a stop waits for bodies that are still arriving. */
 const STOP_ARRIVAL_MS = 5_000;
@@ -16,6 +16,7 @@ export interface Exchange {
   readonly inTime: boolean;
   /** Aborted once a stop has waited long enough for the body. */
   readonly arrivalEnded: AbortSignal;
+  readonly halted: AbortSignal;
   /** For a connection that will close before it could answer another request. */
   readonly takeNoMore: () => void;
 }
@@ -37,8 +38,7 @@ export class HttpListener {
   private readonly inProgress = new Set<Promise<void>>();
   private readonly arrival = new AbortController();
   private stopping = false;
-  private markHalted = (): void => undefined;
-  private readonly halted = new Promise<void>((resolve) => { this.markHalted = resolve; });
+  private readonly halted = new AbortController();
 
   /** `handle` never rejects, and settles once it has answered. */
   constructor(server: http.Server | https.Server, handle: (exchange: Exchange) => Promise<void>) {
@@ -81,7 +81,7 @@ export class HttpListener {
     for (const socket of this.requestSockets) this.announceClose(socket);
 
     const arrival = setTimeout(() => { this.arrival.abort(); }, STOP_ARRIVAL_MS);
-    await Promise.race([Promise.all(this.inProgress), this.halted]);
+    await settleUnlessAborted(Promise.all(this.inProgress), this.halted.signal);
     clearTimeout(arrival);
     // Any body still arriving came after the stop.
     this.arrival.abort();
@@ -93,7 +93,7 @@ export class HttpListener {
 
   halt(): void {
     this.server.close();
-    this.markHalted();
+    this.halted.abort();
     this.destroyConnections();
   }
 
@@ -103,6 +103,7 @@ export class HttpListener {
       res,
       inTime: !this.stopping,
       arrivalEnded: this.arrival.signal,
+      halted: this.halted.signal,
       takeNoMore: () => { this.takenNoMore.add(req.socket); },
     };
   }

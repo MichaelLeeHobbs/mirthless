@@ -5,7 +5,7 @@ import type { IncomingMessage } from 'node:http';
 import * as https from 'node:https';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
-import { answerText } from '../answer.js';
+import { answerText, fetchedAnswer } from '../answer.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { redirectMessage } from '../redirect.js';
 import { refuseQuotedCredentials } from '../request-credentials.js';
@@ -119,11 +119,7 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
         redirect: 'manual',
       });
 
-      const responseBody = await answerText({
-        status: response.status,
-        contentType: response.headers.get('content-type'),
-        bytes: new Uint8Array(await response.arrayBuffer()),
-      }, message, this.logger);
+      const responseBody = await answerText(await fetchedAnswer(response), message, this.logger);
 
       if (response.status >= 300 && response.status < 400) {
         return {

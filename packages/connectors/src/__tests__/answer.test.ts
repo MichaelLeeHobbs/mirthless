@@ -1,6 +1,8 @@
-import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
-import { describe, it, expect } from 'vitest';
-import { readAnswer } from '../answer.js';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib';
+import { afterEach, describe, it, expect } from 'vitest';
+import { fetchedAnswer, readAnswer } from '../answer.js';
 
 const LIMIT = 1_000;
 const contentType = 'text/plain; charset=ISO-8859-1';
@@ -46,5 +48,77 @@ describe('readAnswer (#441)', () => {
 
   it('says what it could not read once it is decompressed', async () => {
     expect(await readAnswer(gzipSync(latin1), { contentType: 'text/plain', contentEncoding: 'gzip' }, LIMIT)).toMatchObject({ text: 'M\ufffdl', problem: 'it is not valid utf-8' });
+  });
+});
+
+describe('fetchedAnswer (#562)', () => {
+  let server: http.Server | undefined;
+
+  afterEach(async () => {
+    const running = server;
+    server = undefined;
+    running?.closeAllConnections();
+    await new Promise<void>((resolve) => { if (running) running.close(() => { resolve(); }); else resolve(); });
+  });
+
+  async function fetched(contentEncoding: string, answer: (res: http.ServerResponse) => void, length?: number): Promise<{ text: string; problem: string | undefined }> {
+    const created = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Encoding': contentEncoding, ...(length === undefined ? {} : { 'Content-Length': length }) });
+      answer(res);
+    });
+    const { bytes, problem } = await fetchedFrom(created);
+    return { text: Buffer.from(bytes).toString(), problem };
+  }
+
+  async function fetchedFrom(created: http.Server): ReturnType<typeof fetchedAnswer> {
+    server = created;
+    await new Promise<void>((resolve) => { created.listen(0, '127.0.0.1', resolve); });
+    return fetchedAnswer(await fetch(`http://127.0.0.1:${String((created.address() as AddressInfo).port)}/`));
+  }
+
+  const long = Array.from({ length: 60_000 }, (_, i) => `${String(i * 7919 % 10_007)},`).join('');
+  const compressed = gzipSync(long);
+  const half = compressed.subarray(0, compressed.length / 2);
+
+  it('gives the decompressed body and no problem', async () => {
+    expect(await fetched('gzip', (res) => { res.end(compressed); })).toEqual({ text: long, problem: undefined });
+  });
+
+  it.each(['gzip', 'deflate', 'br', 'zstd'])('gives nothing for plain text that says it is %s, and says so', async (coding) => {
+    expect(await fetched(coding, (res) => { res.end('OK, stored'); }))
+      .toEqual({ text: '', problem: `it is not valid ${coding}, so only what could be decompressed was kept` });
+  });
+
+  it('gives what came before the damage', async () => {
+    const damaged = Buffer.from(compressed);
+    damaged.fill(0xff, damaged.length - 8);
+
+    const { text, problem } = await fetched('gzip', (res) => { res.end(damaged); });
+
+    expect(text.length).toBeGreaterThan(0);
+    expect(long.startsWith(text)).toBe(true);
+    expect(problem).toBe('it is not valid gzip, so only what could be decompressed was kept');
+  });
+
+  it.each([
+    ['with its length given', compressed.length],
+    ['in chunks', undefined],
+  ])('throws when the connection drops in a body sent %s', async (_what, length) => {
+    const cut = (res: http.ServerResponse): void => { res.write(half, () => { res.socket?.destroy(); }); };
+
+    await expect(fetched('gzip', cut, length)).rejects.toThrow('terminated');
+  });
+
+  // Node 26 throws for it, and 24.13 ends it without an error.
+  it('does not call a zstd body invalid that the connection cut short, when only its close marks the end', async () => {
+    const body = zstdCompressSync(long);
+    const created = http.createServer((_req, res) => {
+      res.removeHeader('Transfer-Encoding');
+      res.writeHead(200, { 'Content-Encoding': 'zstd' });
+      res.end(body.subarray(0, body.length / 2));
+    });
+    const problem = await fetchedFrom(created).then((answer) => answer.problem, () => undefined);
+
+    expect(problem).toBeUndefined();
   });
 });

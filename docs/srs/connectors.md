@@ -74,7 +74,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DST-10: source: srs-debate 2026-11-24, finding C7 (Contractor 6, Customer 5, Tester 4). Replaces CONN-DST-01: when this row is accepted, that row becomes Superseded by CONN-DST-10.
 - CONN-DST-11: source: srs-debate 2026-11-24, finding C8 (Tester 3; Contractor 7, Domain 7, Scope 2 on PIPE-LIF-02). Replaces CONN-DST-07: when this row is accepted, that row becomes Superseded by CONN-DST-11.
 - CONN-DST-12: source: srs-debate 2026-11-24, finding C18 (Scope 3). Replaces CONN-DST-02: when this row is accepted, that row becomes Superseded by CONN-DST-12.
-- CONN-DST-13: source: D-358, D-422, #441. Not met when `fetch` cannot decompress the answer: the send fails (#562).
+- CONN-DST-13: source: D-358, D-422, D-425, #441, #562. Not met by a send through `fetch` when the compressed data ends too early: part of the answer is stored without a warning (#577).
 
 ## Configuration and Test Connection (CFG)
 
