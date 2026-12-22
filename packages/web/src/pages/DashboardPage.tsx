@@ -138,6 +138,9 @@ export function DashboardPage(): ReactNode {
 
   const isLoading = statsQuery.isLoading || deployQuery.isLoading;
   const error = statsQuery.error ?? deployQuery.error;
+  // The list of tags needs settings:read, which most readers of this page do not hold.
+  const mayReadTags = has(PERMISSION.SETTINGS_READ);
+  const tagsError = assignmentsQuery.error ?? (mayReadTags ? tagsQuery.error : null);
 
   return (
     <Box>
@@ -190,7 +193,7 @@ export function DashboardPage(): ReactNode {
           </Box>
           <Skeleton variant="rounded" height={320} sx={{ borderRadius: 3 }} />
         </Box>
-      ) : (
+      ) : !statsQuery.data || !deployQuery.data || (error && statistics.length === 0) ? null : (
         <>
           <NeedsAttention statistics={filteredStatistics} statuses={deploymentStatuses} />
           <SummaryCards
@@ -201,11 +204,13 @@ export function DashboardPage(): ReactNode {
           />
           <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
             <Box sx={{ flex: '1 1 260px', minWidth: 0 }}>
-              <TagFilter
-                tags={tags}
-                selectedTagIds={selectedTagIds}
-                onChangeTagIds={setSelectedTagIds}
-              />
+              {tagsQuery.data && assignmentsQuery.data ? (
+                <TagFilter
+                  tags={tags}
+                  selectedTagIds={selectedTagIds}
+                  onChangeTagIds={setSelectedTagIds}
+                />
+              ) : null}
             </Box>
             {hasEverywhere(PERMISSION.CHANNELS_WRITE) ? (
               <Button
@@ -231,6 +236,14 @@ export function DashboardPage(): ReactNode {
               </ToggleButton>
             </ToggleButtonGroup>
           </Box>
+          {tagsError ? (
+            <ErrorState
+              title="Couldn't load the channels' tags"
+              error={tagsError}
+              onRetry={() => { void assignmentsQuery.refetch(); if (mayReadTags) void tagsQuery.refetch(); }}
+              sx={{ mb: 2 }}
+            />
+          ) : null}
           {viewMode === 'grouped' && knownGroups.error ? (
             <ErrorState title="Couldn't load the channel groups" error={knownGroups.error} onRetry={knownGroups.retry} sx={{ mb: 2 }} />
           ) : null}

@@ -267,7 +267,7 @@ function RecordsGrid({ collection }: { readonly collection: CollectionSummary })
                   </TableCell>
                 </TableRow>
               ))
-            ) : (
+            ) : error ? null : (
               <TableRow>
                 <TableCell colSpan={columnCount}>
                   {searching ? (

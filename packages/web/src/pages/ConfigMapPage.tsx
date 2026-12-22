@@ -151,7 +151,7 @@ export function ConfigMapPage(): ReactNode {
             <TableBody>
               {isLoading ? (
                 <TableSkeleton rows={5} columns={4} />
-              ) : filteredEntries.length === 0 ? (
+              ) : filteredEntries.length === 0 ? (error ? null : (
                 <TableRow>
                   <TableCell colSpan={4} sx={{ border: 0 }}>
                     <EmptyState
@@ -162,7 +162,7 @@ export function ConfigMapPage(): ReactNode {
                     />
                   </TableCell>
                 </TableRow>
-              ) : (
+              )) : (
                 filteredEntries.map((entry) => (
                   <TableRow key={`${entry.category}/${entry.name}`} hover>
                     <TableCell>

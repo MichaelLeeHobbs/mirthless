@@ -23,6 +23,10 @@ export const queryClient = new QueryClient({
       staleTime: 30_000,
       retry: 1,
       refetchOnWindowFocus: false,
+      // By default a read waits while the browser is offline, with neither an answer nor an error (#625).
+      networkMode: 'always',
+      // 'always' turns this off unless it is set.
+      refetchOnReconnect: true,
     },
     mutations: {
       retry: 0,

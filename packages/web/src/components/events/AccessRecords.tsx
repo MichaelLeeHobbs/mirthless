@@ -127,7 +127,7 @@ export function AccessRecords(): ReactNode {
                 <EntryRow key={`${String(entry.id)}-${entry.occurredAt}`} entry={entry} open={expanded === entry.id}
                   onToggle={() => { setExpanded(expanded === entry.id ? null : entry.id); }} />
               ))
-            ) : (
+            ) : error ? null : (
               <TableRow>
                 <TableCell colSpan={COLUMNS}>
                   <EmptyState dense icon={<ShieldIcon />} title="No access records"

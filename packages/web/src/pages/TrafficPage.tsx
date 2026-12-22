@@ -100,7 +100,7 @@ export function TrafficPage(): ReactNode {
           {triage.error ? (
             <ErrorState title="Couldn't load the triage feed" error={triage.error} onRetry={() => void triage.refetch()} sx={{ mb: 2 }} />
           ) : null}
-          <MessageResultsTable
+          {triage.error && !triage.data?.items.length ? null : <MessageResultsTable
             items={triage.data?.items ?? []}
             total={triage.data?.total ?? 0}
             limit={triageLimit}
@@ -112,7 +112,7 @@ export function TrafficPage(): ReactNode {
             onRowsPerPageChange={(rows) => { setTriageLimit(rows); setTriageOffset(0); }}
             onReprocess={canReprocess ? (channelId, messageId) => { void handleReprocess(channelId, messageId); } : undefined}
             reprocessingKey={reprocessingKey}
-          />
+          />}
         </>
       ) : (
         <>
@@ -133,7 +133,7 @@ export function TrafficPage(): ReactNode {
           {search.error ? (
             <ErrorState title="Couldn't search messages" error={search.error} onRetry={() => void search.refetch()} sx={{ mb: 2 }} />
           ) : null}
-          <MessageResultsTable
+          {search.error && !search.data?.items.length ? null : <MessageResultsTable
             items={search.data?.items ?? []}
             total={search.data?.total ?? 0}
             limit={searchLimit}
@@ -143,7 +143,7 @@ export function TrafficPage(): ReactNode {
             emptyDescription="Try widening the date range or clearing the status filter."
             onPageChange={(page) => { setSearchOffset(page * searchLimit); }}
             onRowsPerPageChange={(rows) => { setSearchLimit(rows); setSearchOffset(0); }}
-          />
+          />}
         </>
       )}
     </Box>

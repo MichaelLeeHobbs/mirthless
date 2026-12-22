@@ -180,7 +180,7 @@ export function TagsPage(): ReactNode {
                     </TableCell>
                   </TableRow>
                 ))
-            ) : (
+            ) : error ? null : (
               <TableRow>
                 <TableCell colSpan={4}>
                   <EmptyState

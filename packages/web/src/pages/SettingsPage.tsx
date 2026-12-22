@@ -201,7 +201,7 @@ export function SettingsPage(): ReactNode {
 
       {isLoading ? (
         <LoadingBlock label="Loading settings" />
-      ) : settings && settings.length === 0 ? (
+      ) : settings && settings.length === 0 && !error ? (
         <EmptyState icon={<TuneIcon />} title="No settings yet" description="The server seeds its settings on first start. Run the seed, then reload." />
       ) : (
         groupSettings(all).map((group) => (
