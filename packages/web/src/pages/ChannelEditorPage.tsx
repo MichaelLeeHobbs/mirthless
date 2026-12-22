@@ -27,6 +27,7 @@ import { useNewChannelGroups } from '../hooks/use-new-channel-groups.js';
 import { NewChannelGroupField } from '../components/channels/NewChannelGroupField.js';
 import { AccessTab } from '../components/channels/AccessTab.js';
 import type { ScriptsFormValues } from '../components/channels/ScriptsTab.js';
+import { missingOnChannel, useChannelPermissions } from '../hooks/use-channel-permissions.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { SummaryTab } from '../components/channels/SummaryTab.js';
@@ -135,6 +136,12 @@ function openingTab(state: unknown): number {
   return isPlainObject(state) && typeof state['tab'] === 'number' ? state['tab'] : 0;
 }
 
+function saveTitle(mayWrite: boolean | undefined, isEditMode: boolean, groupsFailed: boolean): string {
+  if (!isEditMode) return mayWrite === true ? '' : 'Requires channels:write permission';
+  if (mayWrite === undefined && groupsFailed) return "Couldn't load the channel groups, so it is not known whether you may save this channel";
+  return missingOnChannel(PERMISSION.CHANNELS_WRITE, mayWrite);
+}
+
 export function ChannelEditorPage(): ReactNode {
   const id = useAddressId();
   return <ChannelEditor key={id ?? 'new'} id={id} />;
@@ -167,7 +174,9 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const updateChannel = useUpdateChannel();
   const isSaving = createChannel.isPending || updateChannel.isPending;
   const { has: hasPermission } = usePermissions();
-  const canWrite = hasPermission(PERMISSION.CHANNELS_WRITE);
+  const { may, groupsError } = useChannelPermissions();
+  // A new channel is in no group yet: someone who may change those of one group creates it there.
+  const mayWrite = id === undefined ? hasPermission(PERMISSION.CHANNELS_WRITE) : may(PERMISSION.CHANNELS_WRITE, id);
   // Who can access a channel lists people and their roles: users:read (D-310).
   const canSeeAccess = hasPermission(PERMISSION.USERS_READ);
 
@@ -628,13 +637,13 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
                 History
               </Button>
             ) : null}
-            <Tooltip title={canWrite ? '' : 'Requires channels:write permission'}>
+            <Tooltip title={saveTitle(mayWrite, isEditMode, groupsError !== null)}>
               <span>
                 <Button
                   variant="contained"
                   size="small"
                   startIcon={isSaving ? <CircularProgress size={16} /> : <SaveIcon />}
-                  disabled={isSaving || (!isDirty && isEditMode) || !canWrite || (!isEditMode && needsGroup && newGroupId === '')}
+                  disabled={isSaving || (!isDirty && isEditMode) || mayWrite !== true || (!isEditMode && needsGroup && newGroupId === '')}
                   onClick={handleSubmit(onSubmit)}
                 >
                   {isEditMode ? 'Save' : 'Create'}

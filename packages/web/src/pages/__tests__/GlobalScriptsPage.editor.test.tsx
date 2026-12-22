@@ -19,7 +19,7 @@ vi.mock('react-router', () => ({
 vi.mock('../../hooks/use-beforeunload.js', () => ({ useBeforeUnload: () => undefined }));
 vi.mock('../../stores/notification.store.js', () => ({ useNotification: () => ({ notify: vi.fn() }) }));
 // One object for every render, as TanStack Query returns: the page reloads its form when data changes.
-const scriptsData = { deploy: 'deploy-src', undeploy: 'undeploy-src', preprocessor: '', postprocessor: '' };
+const scriptsData = { deploy: 'deploy-src', undeploy: 'undeploy-src', preprocessor: '', postprocessor: '', revisions: { deploy: 1, undeploy: 1, preprocessor: 0, postprocessor: 0 } };
 vi.mock('../../hooks/use-global-scripts.js', () => ({
   useGlobalScripts: () => ({
     data: scriptsData,

@@ -2,11 +2,12 @@ import { assertScriptCompiles } from './script-validation.service.js';
 import { assertGlobalScriptsTypeCheck } from './script-type-gate.service.js';
 import { CodeTemplateService } from './code-template.service.js';
 import { tryCatch, type Result } from 'stderr-lib';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { ScriptLanguageCode, UpdateGlobalScriptsInput } from '@galvanigraph/core-models';
 import { GLOBAL_SCRIPT_TYPE, toScriptLanguage } from '@galvanigraph/core-models';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { db, type DbReader } from '../lib/db.js';
+import { ServiceError } from '../lib/service-error.js';
 import { globalScripts } from '../db/schema/index.js';
 
 type GlobalScriptKey = 'deploy' | 'undeploy' | 'preprocessor' | 'postprocessor';
@@ -17,6 +18,15 @@ export interface GlobalScriptsData {
   readonly preprocessor: string;
   readonly postprocessor: string;
   readonly languages: Readonly<Record<GlobalScriptKey, ScriptLanguageCode>>;
+}
+
+export interface StoredGlobalScripts extends GlobalScriptsData {
+  readonly revisions: Readonly<Record<GlobalScriptKey, number>>;
+}
+
+/** What a deployment and a backup keep. A deployment stored before there were revisions has none (D-328). */
+export function withoutRevisions({ revisions: _revisions, ...scripts }: StoredGlobalScripts): GlobalScriptsData {
+  return scripts;
 }
 
 const ENTRIES: ReadonlyArray<{ readonly key: string; readonly field: GlobalScriptKey }> = [
@@ -31,9 +41,10 @@ const ENTRIES: ReadonlyArray<{ readonly key: string; readonly field: GlobalScrip
  * the language out stores this, the language the script was type-checked in (#228).
  */
 const NEVER_SAVED_LANGUAGE: ScriptLanguageCode = 'TYPESCRIPT';
+const NEVER_SAVED_REVISION = 0;
 
 /** A saved script keeps its language even when empty (#183). */
-async function readAll(reader: DbReader = db): Promise<GlobalScriptsData> {
+async function readAll(reader: DbReader = db): Promise<StoredGlobalScripts> {
   const rows = await reader.select().from(globalScripts);
   const byType = new Map(rows.map((r) => [r.scriptType, r]));
   const script = (key: string): string => byType.get(key)?.script ?? '';
@@ -41,6 +52,7 @@ async function readAll(reader: DbReader = db): Promise<GlobalScriptsData> {
     const row = byType.get(key);
     return row ? toScriptLanguage(row.language) : NEVER_SAVED_LANGUAGE;
   };
+  const revision = (key: string): number => byType.get(key)?.revision ?? NEVER_SAVED_REVISION;
   return {
     deploy: script(GLOBAL_SCRIPT_TYPE.DEPLOY),
     undeploy: script(GLOBAL_SCRIPT_TYPE.UNDEPLOY),
@@ -51,6 +63,12 @@ async function readAll(reader: DbReader = db): Promise<GlobalScriptsData> {
       undeploy: language(GLOBAL_SCRIPT_TYPE.UNDEPLOY),
       preprocessor: language(GLOBAL_SCRIPT_TYPE.PREPROCESSOR),
       postprocessor: language(GLOBAL_SCRIPT_TYPE.POSTPROCESSOR),
+    },
+    revisions: {
+      deploy: revision(GLOBAL_SCRIPT_TYPE.DEPLOY),
+      undeploy: revision(GLOBAL_SCRIPT_TYPE.UNDEPLOY),
+      preprocessor: revision(GLOBAL_SCRIPT_TYPE.PREPROCESSOR),
+      postprocessor: revision(GLOBAL_SCRIPT_TYPE.POSTPROCESSOR),
     },
   };
 }
@@ -79,20 +97,41 @@ async function assertTouchedScriptsTypeCheck(input: UpdateGlobalScriptsInput): P
   await assertGlobalScriptsTypeCheck(next, touched, templates.value);
 }
 
+/** False when the script is no longer at the revision it was read at. */
+async function saveScript(
+  tx: Pick<typeof db, 'insert' | 'update'>,
+  scriptType: string,
+  read: number | undefined,
+  changes: { readonly script?: string; readonly language?: ScriptLanguageCode },
+): Promise<boolean> {
+  if (read === undefined) return false;
+  const saved = read === NEVER_SAVED_REVISION
+    ? await tx.insert(globalScripts)
+      .values({ scriptType, script: '', language: NEVER_SAVED_LANGUAGE, ...changes })
+      .onConflictDoNothing()
+      .returning({ revision: globalScripts.revision })
+    : await tx.update(globalScripts)
+      .set({ ...changes, revision: sql`${globalScripts.revision} + 1`, updatedAt: new Date() })
+      .where(and(eq(globalScripts.scriptType, scriptType), eq(globalScripts.revision, read)))
+      .returning({ revision: globalScripts.revision });
+  return saved.length > 0;
+}
+
 export class GlobalScriptService {
   /** A deploy passes its transaction, so the scripts are read with the channel. */
-  static async getAll(reader: DbReader = db): Promise<Result<GlobalScriptsData>> {
+  static async getAll(reader: DbReader = db): Promise<Result<StoredGlobalScripts>> {
     return tryCatch(() => readAll(reader));
   }
 
   /**
    * Refuses a script that does not compile or has type errors: global scripts run for
    * every channel, so they are not left to fail each channel's deploy (D-285).
+   * CONFLICT, and nothing saved, when one of them was changed since it was read (D-442).
    */
   static async update(
     input: UpdateGlobalScriptsInput,
     context?: AuditContext,
-  ): Promise<Result<GlobalScriptsData>> {
+  ): Promise<Result<StoredGlobalScripts>> {
     return tryCatch(async () => {
       // Check every script before saving any, so a bad one changes nothing.
       for (const entry of ENTRIES) {
@@ -101,31 +140,17 @@ export class GlobalScriptService {
       }
       await assertTouchedScriptsTypeCheck(input);
 
-      for (const entry of ENTRIES) {
-        const value = input[entry.field];
-        const language = input.languages?.[entry.field];
-        if (value === undefined && language === undefined) continue;
-
-        const [existing] = await db
-          .select({ scriptType: globalScripts.scriptType })
-          .from(globalScripts)
-          .where(eq(globalScripts.scriptType, entry.key));
-
-        if (existing) {
-          await db
-            .update(globalScripts)
-            .set({
-              ...(value !== undefined ? { script: value } : {}),
-              ...(language !== undefined ? { language } : {}),
-              updatedAt: new Date(),
-            })
-            .where(eq(globalScripts.scriptType, entry.key));
-        } else {
-          await db
-            .insert(globalScripts)
-            .values({ scriptType: entry.key, script: value ?? '', language: language ?? NEVER_SAVED_LANGUAGE });
+      await db.transaction(async (tx) => {
+        for (const { key, field } of ENTRIES) {
+          const script = input[field];
+          const language = input.languages?.[field];
+          if (script === undefined && language === undefined) continue;
+          const changes = { ...(script !== undefined ? { script } : {}), ...(language !== undefined ? { language } : {}) };
+          if (!(await saveScript(tx, key, input.revisions?.[field], changes))) {
+            throw new ServiceError('CONFLICT', `The global ${field} script has been modified by another user`);
+          }
         }
-      }
+      });
 
       emitEvent({
         level: 'INFO', name: 'GLOBAL_SCRIPT_UPDATED', outcome: 'SUCCESS',

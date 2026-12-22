@@ -22,7 +22,7 @@ const COLLECTION = {
 };
 
 function record(id: string, accession: string, payload: string): Record<string, unknown> {
-  return { id, fields: { accession, facility: 'North' }, payload, expireAt: null, createdAt: '2026-10-27T12:00:00Z' };
+  return { id, fields: { accession, facility: 'North' }, payload, expireAt: null, revision: 4, createdAt: '2026-10-27T12:00:00Z' };
 }
 
 vi.mock('../../hooks/use-permissions.js', () => ({
@@ -121,7 +121,7 @@ describe('CollectionRecordsPage', () => {
     fireEvent.change(within(dialog).getByLabelText('accession'), { target: { value: 'B201' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(updateMutate).toHaveBeenCalledWith(
-      { recordId: 'r2', input: { fields: { accession: 'B201', facility: 'North' }, payload: '{"status":"pending"}', expireAt: null } },
+      { recordId: 'r2', input: { fields: { accession: 'B201', facility: 'North' }, payload: '{"status":"pending"}', expireAt: null, revision: 4 } },
       expect.anything(),
     );
   });

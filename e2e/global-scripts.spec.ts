@@ -7,6 +7,7 @@ interface GlobalScripts {
   readonly undeploy: string;
   readonly preprocessor: string;
   readonly postprocessor: string;
+  readonly revisions: Readonly<Record<string, number>>;
 }
 
 let api: APIRequestContext;
@@ -14,6 +15,13 @@ let original: GlobalScripts;
 
 async function savedScripts(): Promise<GlobalScripts> {
   return getData<GlobalScripts>(api, '/global-scripts');
+}
+
+/** Whatever was saved since: the revisions are those of now. */
+async function replaceScripts(scripts: Partial<GlobalScripts>): Promise<void> {
+  const { revisions } = await savedScripts();
+  const answer = await api.put(`${API_BASE}/global-scripts`, { data: { ...scripts, revisions } });
+  expect(answer.ok()).toBe(true);
 }
 
 // One insertText: typing key by key raced the editor and saved a script with characters missing.
@@ -35,7 +43,7 @@ test.describe('Global Scripts', () => {
 
   // The scripts are server-wide: put them back so later specs deploy with the seeded ones.
   test.afterAll(async () => {
-    if (original) await api.put(`${API_BASE}/global-scripts`, { data: original });
+    if (original) await replaceScripts(original);
     await api?.dispose();
   });
 
@@ -71,7 +79,7 @@ test.describe('Global Scripts', () => {
   // #626: a script stored with \r\n puts the editor in the state that an empty one is in on Windows.
   test('saves \\n for a script stored with \\r\\n, once someone edits it', async ({ page }) => {
     const stored = '// line one\r\n// line two';
-    await api.put(`${API_BASE}/global-scripts`, { data: { undeploy: stored } });
+    await replaceScripts({ undeploy: stored });
     await page.goto('/global-scripts');
     await page.getByRole('tab', { name: 'Undeploy' }).click();
     await expect(page.locator('.monaco-editor').first()).toContainText('line two');

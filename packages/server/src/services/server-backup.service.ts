@@ -9,6 +9,7 @@ import type {
   ServerRestoreResult,
   SettingType,
   ScriptLanguageCode,
+  UpdateGlobalScriptsInput,
 } from '@galvanigraph/core-models';
 import { createHash } from 'node:crypto';
 import { AUDIT_ACTION, DEFAULT_STORED_SCRIPT_LANGUAGE } from '@galvanigraph/core-models';
@@ -20,7 +21,7 @@ import { ChannelImportService } from './channel-import.service.js';
 import { GrantService } from './grant.service.js';
 import { CodeTemplateService } from './code-template.service.js';
 import { AlertService } from './alert.service.js';
-import { GlobalScriptService } from './global-script.service.js';
+import { GlobalScriptService, withoutRevisions, type StoredGlobalScripts } from './global-script.service.js';
 import { UserService } from './user.service.js';
 import { SettingsService } from './settings.service.js';
 import { REDACTED } from '../lib/secret-redaction.js';
@@ -182,7 +183,7 @@ export class ServerBackupService {
           reAlertIntervalMs: a.reAlertIntervalMs,
           maxAlerts: a.maxAlerts,
         })),
-        globalScripts: { ...globalScriptsResult.value },
+        globalScripts: { ...withoutRevisions(globalScriptsResult.value) },
         users: usersResult.value.map((u) => ({
           id: u.id,
           username: u.username,
@@ -491,6 +492,12 @@ const ALL_JAVASCRIPT = { deploy: 'JAVASCRIPT', undeploy: 'JAVASCRIPT', preproces
 
 const GLOBAL_SCRIPT_KEYS = ['deploy', 'undeploy', 'preprocessor', 'postprocessor'] as const;
 
+/** A restore replaces what is stored now, whoever saved it last. */
+async function replaceScripts(scripts: Omit<UpdateGlobalScriptsInput, 'revisions'>): Promise<Result<StoredGlobalScripts>> {
+  const stored = await GlobalScriptService.getAll();
+  return stored.ok ? GlobalScriptService.update({ ...scripts, revisions: stored.value.revisions }) : stored;
+}
+
 /**
  * Falls back to JavaScript only when the save refused the script itself
  * (INVALID_INPUT); after a type checker failure the script is not restored (D-303, #228).
@@ -498,10 +505,10 @@ const GLOBAL_SCRIPT_KEYS = ['deploy', 'undeploy', 'preprocessor', 'postprocessor
 async function restoreGlobalScript(
   key: (typeof GLOBAL_SCRIPT_KEYS)[number], script: string, language: ScriptLanguageCode,
 ): Promise<{ readonly restored: boolean; readonly error: string | null }> {
-  const first = await GlobalScriptService.update({ [key]: script, languages: { [key]: language } });
+  const first = await replaceScripts({ [key]: script, languages: { [key]: language } });
   if (first.ok) return { restored: true, error: null };
   if (language === 'TYPESCRIPT' && isServiceError(first.error, 'INVALID_INPUT')) {
-    const asJs = await GlobalScriptService.update({ [key]: script, languages: { [key]: 'JAVASCRIPT' } });
+    const asJs = await replaceScripts({ [key]: script, languages: { [key]: 'JAVASCRIPT' } });
     if (asJs.ok) {
       return { restored: true, error: `The global ${key} script was restored as JavaScript because as TypeScript it was refused (type errors): ${first.error.message}. Fix it and switch it back to TypeScript.` };
     }
@@ -515,7 +522,7 @@ async function restoreGlobalScripts(
   // A backup taken before languages were stored holds JavaScript: restore it as
   // such, not in whatever language each script has now.
   const languages = scripts.languages ?? ALL_JAVASCRIPT;
-  const all = await GlobalScriptService.update({ ...scripts, languages });
+  const all = await replaceScripts({ ...scripts, languages });
   if (all.ok) return { section: 'globalScripts', created: 0, updated: GLOBAL_SCRIPT_KEYS.length, skipped: 0, errors: [] };
 
   // One script was refused: restore them one at a time so the others are not lost with it (#183).

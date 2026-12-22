@@ -23,7 +23,14 @@ import { MessageStatusChip } from '../common/StatusChip.js';
 import { EmptyState } from '../common/states/EmptyState.js';
 import { TableSkeleton } from '../common/states/LoadingState.js';
 import type { CrossChannelSearchItem } from '../../hooks/use-cross-channel-search.js';
+import { missingOnChannel } from '../../hooks/use-channel-permissions.js';
+import { PERMISSION } from '../../lib/permissions.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
+
+function reprocessTitle(channelDeleted: boolean, may: boolean | undefined): string {
+  if (channelDeleted) return 'The channel is deleted: its messages cannot be reprocessed';
+  return may === true ? 'Reprocess this message' : missingOnChannel(PERMISSION.MESSAGES_REPROCESS, may);
+}
 
 interface MessageResultsTableProps {
   readonly items: readonly CrossChannelSearchItem[];
@@ -36,12 +43,14 @@ interface MessageResultsTableProps {
   readonly onPageChange: (page: number) => void;
   readonly onRowsPerPageChange: (rows: number) => void;
   readonly onReprocess?: ((channelId: string, messageId: number) => void) | undefined;
+  /** Whether the reader may reprocess the messages of a channel; undefined while that is not known. */
+  readonly mayReprocess?: ((channelId: string) => boolean | undefined) | undefined;
   readonly reprocessingKey?: string | null | undefined;
 }
 
 export function MessageResultsTable({
   items, total, limit, offset, isLoading, emptyTitle, emptyDescription,
-  onPageChange, onRowsPerPageChange, onReprocess, reprocessingKey,
+  onPageChange, onRowsPerPageChange, onReprocess, mayReprocess, reprocessingKey,
 }: MessageResultsTableProps): ReactNode {
   const navigate = useNavigate();
   const isPhone = useMediaQuery(useTheme().breakpoints.down('sm'));
@@ -75,7 +84,9 @@ export function MessageResultsTable({
             ) : (
               items.map((item) => {
                 const key = `${item.channelId}-${String(item.messageId)}`;
-                const reprocessTitle = item.channelDeleted ? 'The channel is deleted: its messages cannot be reprocessed' : 'Reprocess this message';
+                const may = mayReprocess?.(item.channelId);
+                const title = reprocessTitle(item.channelDeleted, may);
+                const disabled = reprocessingKey === key || item.channelDeleted || may !== true;
                 return (
                   <TableRow key={key} hover>
                     <TableCell sx={{ fontFamily: FONT_FAMILY_MONO, fontSize: '0.8125rem' }}>{item.messageId}</TableCell>
@@ -98,12 +109,12 @@ export function MessageResultsTable({
                                 <OpenInNewIcon fontSize="small" />
                               </IconButton>
                             </Tooltip>
-                            <Tooltip title={reprocessTitle}>
+                            <Tooltip title={title}>
                               <span>
                                 <IconButton
                                   size="small"
                                   aria-label="Reprocess"
-                                  disabled={reprocessingKey === key || item.channelDeleted}
+                                  disabled={disabled}
                                   onClick={() => { onReprocess?.(item.channelId, item.messageId); }}
                                 >
                                   <ReplayIcon fontSize="small" />
@@ -118,12 +129,12 @@ export function MessageResultsTable({
                                 Open
                               </Button>
                             </Tooltip>
-                            <Tooltip title={reprocessTitle}>
+                            <Tooltip title={title}>
                               <span>
                                 <Button
                                   size="small"
                                   startIcon={<ReplayIcon />}
-                                  disabled={reprocessingKey === key || item.channelDeleted}
+                                  disabled={disabled}
                                   onClick={() => { onReprocess?.(item.channelId, item.messageId); }}
                                 >
                                   Reprocess

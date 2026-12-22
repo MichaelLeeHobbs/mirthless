@@ -839,7 +839,7 @@ Logout in the console now ends the session on the server and waits for it. When 
 
 ## Editing a collection record answers with its id (D-410)
 
-`PUT /collections/:id/records/:recordId` answers with `{ "id": "..." }` instead of the whole record. A client that used the rest of the answer reads the record with `GET /collections/:id/records`, which needs `collections:read`, is recorded in the audit log and counts toward an API key's daily rows. That route has no filter by id: find the record by one of its indexed fields. The web page and channel scripts work as before.
+`PUT /collections/:id/records/:recordId` answers with `{ "id": "...", "revision": 4 }` instead of the whole record. A client that used the rest of the answer reads the record with `GET /collections/:id/records`, which needs `collections:read`, is recorded in the audit log and counts toward an API key's daily rows. That route has no filter by id: find the record by one of its indexed fields. The web page and channel scripts work as before.
 
 ## The reason a message could not be read quotes nothing of it (D-411)
 
@@ -977,6 +977,43 @@ Another broker, or a proxy in front of one, may have accepted the name, and can 
 - Kafka: when one name in `brokers` is of that kind, no broker is given a name, those with a valid name included.
 
 It then answers with its default certificate. If that is not for the host, or not from the issuer in `tls.caCertId`, the connection fails: use a valid host name for the broker.
+
+## A save of a global script or a collection needs its revision (D-442)
+
+A global script, a collection and a collection record now have a revision, which every change raises. A save made on an older one is refused with 409, and nothing is changed. The pages send it by themselves, but a tab that was open before the upgrade gets 400 for such a save until it is reloaded. A client of the API has to be changed before the upgrade if it saves global scripts or collections:
+
+- `PUT /global-scripts` needs `revisions` with the number of each script it changes, by script or by language, such as `{ "deploy": "...", "revisions": { "deploy": 3 } }`. `GET /global-scripts` gives them; 0 is a script that was never saved. Without it the answer is 400.
+- `PUT /collections/:id` needs `revision`, from `GET /collections/:id`. Without it the answer is 400.
+- `PUT /collections/:id/records/:recordId` takes `revision`, and works as before without it: the edit is then written over what is stored, a change somebody made in between included. Send it if your client can: `GET /collections/:id/records` gives it. The answer is now `{ "id": "...", "revision": 4 }`.
+
+After a 409, read again and make the change on what is stored now. Channel scripts are not affected: `getCollection(...).update` is never refused.
+
+The migration adds a column to three tables. That is quick on a large `collection_records` too, because Postgres does not rewrite the table for it.
+
+## Certificates edited on the page may have lost their private key (#645)
+
+In earlier versions, changing anything about a certificate on the **Certificates** page, even only its description, also deleted its stored private key. The page did not say so, and nothing brings the key back after the upgrade. From this version on, an update keeps the key unless you paste another one or press **Remove Private Key**. Changes made through the API kept the key all along, unless the request sent `privateKeyPem` as `null` or empty.
+
+**A channel that uses such a certificate still runs, and fails at its next deploy or server restart**, the restart of this upgrade included: an HTTP source with `scheme` HTTPS, or an HTTP, KAFKA or AMQP connector with a client certificate. The error is `Server certificate <id> has no private key; cannot terminate TLS` or `Client certificate <id> has no private key; cannot use for mutual TLS`.
+
+So before you upgrade or restart, list the channels that need a key which is not there:
+
+```sql
+SELECT ch.name AS channel, c.name AS certificate, c.id AS certificate_id
+FROM (
+  SELECT id AS channel_id, source_connector_properties -> 'tls' AS tls FROM channels
+  UNION ALL
+  SELECT channel_id, properties -> 'tls' FROM channel_connectors
+) used
+JOIN channels ch ON ch.id = used.channel_id
+JOIN certificates c ON c.id::text IN (lower(used.tls ->> 'serverCertId'), lower(used.tls ->> 'clientCertId'))
+WHERE coalesce(c.private_key_pem, '') = '' AND ch.deleted_at IS NULL
+ORDER BY 1, 2;
+```
+
+It also lists a connector whose TLS is off, which needs no key. Open each other certificate it lists on the **Certificates** page of the version you run, paste its key (from where the certificate was issued, or from `private_key_pem` in a database backup made before the edit), and press **Update**. Then run the query again: it should list nothing more. Until you have upgraded, a later edit there deletes the key again.
+
+The query does not see a certificate that no connector uses at the moment. `SELECT name, type FROM certificates WHERE coalesce(private_key_pem, '') = ''` lists every one without a key; a CA certificate needs none. After the upgrade, the page's **Private Key** column shows the same.
 
 ## Standard upgrade (Docker)
 

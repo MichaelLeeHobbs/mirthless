@@ -141,7 +141,7 @@ describeIntegration('CollectionService (real Postgres)', () => {
       const { id, name } = await makeCollection(['k'], 1);
       const record = unwrap(await CollectionService.store(name, { fields: { k: 'a' }, payload: 'p' }));
       await mods.db.update(mods.schema.collectionRecords).set({ expireAt: new Date(record.expireAt!.getTime() - 60_000) }).where(mods.eq(mods.schema.collectionRecords.id, record.id));
-      unwrap(await CollectionService.update(id, { defaultTtlSeconds: null }));
+      unwrap(await CollectionService.update(id, { defaultTtlSeconds: null, revision: 1 }));
 
       expect(unwrap(await CollectionService.find(name, query({ k: 'a' })))).toEqual([]);
     });

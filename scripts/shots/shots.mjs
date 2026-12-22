@@ -15,6 +15,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
 const DEPLOYS_IMAGING = { permissions: ['channels:read', 'channels:deploy'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'channels:deploy', scope: ['g2'] }] };
 
+const REPROCESSES_IMAGING = { permissions: ['channels:read', 'messages:read', 'messages:reprocess'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'messages:read', scope: 'all' }, { permission: 'messages:reprocess', scope: ['g2'] }] };
+
 // Add a page when it joins the visual language catalog; shoot() reads each target's fields.
 const PAGES = {
   login: '/login',
@@ -68,6 +70,9 @@ const PAGES = {
   'message-browser': '/channels/c1/messages',
   'message-script-log': { url: '/channels/c1/messages', click: ['48210'] },
   'message-delete': { url: '/channels/c1/messages', click: ['48210', 'Delete'] },
+  // Someone who reprocesses the messages of another group than this channel's (#639).
+  'message-other-group': { url: '/channels/c1/messages', click: '48210', user: REPROCESSES_IMAGING },
+  'message-groups-failed': { url: '/channels/c1/messages', click: ['48210'], user: REPROCESSES_IMAGING, fail: '/channel-groups/memberships' },
   traffic: '/messages',
   alerts: '/alerts',
   users: '/users',
@@ -137,6 +142,7 @@ const PAGES = {
   'global-map': '/global-map',
   'config-map': '/config-map',
   certificates: '/certificates',
+  'certificate-edit': { url: '/certificates', click: 'Edit certificate' },
   extensions: '/extensions',
   'message-generator': '/tools/message-generator',
   'jump-to': { url: '/', keys: 'Control+k', type: 'ad' },

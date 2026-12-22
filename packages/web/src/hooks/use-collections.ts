@@ -3,7 +3,7 @@ import type {
   CreateCollectionInput,
   UpdateCollectionInput,
   StoreRecordInput,
-  UpdateRecordInput,
+  UpdateRecordRequest,
 } from '@galvanigraph/core-models';
 import { api } from '../api/client.js';
 import type { RecordColumn } from '../lib/collections.js';
@@ -14,6 +14,7 @@ export interface CollectionSummary {
   readonly description: string;
   readonly indexedFields: readonly string[];
   readonly defaultTtlSeconds: number | null;
+  readonly revision: number;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -23,6 +24,7 @@ export interface CollectionRecord {
   readonly fields: Readonly<Record<string, string>>;
   readonly payload: string | null;
   readonly expireAt: string | null;
+  readonly revision: number;
   readonly createdAt: string;
 }
 
@@ -113,15 +115,16 @@ export function useCreateRecord(collectionId: string): ReturnType<typeof useMuta
   });
 }
 
-export function useUpdateRecord(collectionId: string): ReturnType<typeof useMutation<{ readonly id: string }, Error, { recordId: string; input: UpdateRecordInput }>> {
+export function useUpdateRecord(collectionId: string): ReturnType<typeof useMutation<{ readonly id: string }, Error, { recordId: string; input: UpdateRecordRequest }>> {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ recordId, input }: { recordId: string; input: UpdateRecordInput }) => {
+    mutationFn: async ({ recordId, input }: { recordId: string; input: UpdateRecordRequest }) => {
       const result = await api.put<{ readonly id: string }>(`/collections/${collectionId}/records/${recordId}`, input);
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    onSuccess: async () => {
+    // After a conflict too, so that the dialog opened again shows the version that came between.
+    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: COL_KEYS.records(collectionId) });
     },
   });
@@ -162,7 +165,8 @@ export function useUpdateCollection(): ReturnType<typeof useMutation<CollectionS
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    onSuccess: async () => {
+    // As for a record: after a conflict too.
+    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: COL_KEYS.all });
     },
   });
