@@ -195,7 +195,7 @@ export class HttpReceiver implements SourceConnectorRuntime {
   }
 
   private async dispatchRequest(exchange: Exchange, reqPath: string): Promise<void> {
-    const { req, res } = exchange;
+    const { req } = exchange;
     // Undefined once the connection has closed.
     const { remoteAddress } = req.socket;
     let body: RequestBody;
@@ -217,13 +217,13 @@ export class HttpReceiver implements SourceConnectorRuntime {
         this.refuseBody(exchange, stopping());
         return;
       }
-      await this.dispatchAndAnswer(res, this.buildRawMessage(req, body.text, reqPath));
+      await this.dispatchAndAnswer(exchange, this.buildRawMessage(req, body.text, reqPath));
     } finally {
       body.release();
     }
   }
 
-  private async dispatchAndAnswer(res: http.ServerResponse, raw: RawMessage): Promise<void> {
+  private async dispatchAndAnswer({ res, halted }: Exchange, raw: RawMessage): Promise<void> {
     const { dispatcher } = this;
     if (!dispatcher) {
       this.writePlain(res, 503, 'Service Unavailable');
@@ -241,7 +241,8 @@ export class HttpReceiver implements SourceConnectorRuntime {
 
     // The pipeline failed, or took the message and recorded an error. Either
     // way surface an error status so the sender never believes it succeeded.
-    this.logger.error(errorInfo(failure), 'Pipeline dispatch failed');
+    if (!result.ok && halted.aborted) this.logger.warn(errorInfo(failure), 'Pipeline did not take the request while the source was being halted');
+    else this.logger.error(errorInfo(failure), 'Pipeline dispatch failed');
     res.writeHead(this.config.errorStatusCode, { 'Content-Type': this.config.responseContentType });
     res.end();
   }
