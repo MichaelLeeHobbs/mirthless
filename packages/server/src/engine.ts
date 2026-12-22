@@ -56,6 +56,7 @@ import {
   JavaScriptDispatcher,
   DISPATCH_STATUS,
   resolveTarget,
+  withHopsOf,
   type DispatchStatus,
   type ConnectorMessage,
   type SourceConnectorRuntime,
@@ -428,6 +429,8 @@ export interface StorageConfig {
   readonly removeContentOnCompletion: boolean;
   readonly removeAttachmentsOnCompletion: boolean;
   readonly encryptData: boolean;
+  /** Its source is a Channel Reader. */
+  readonly takesFromChannels?: boolean;
 }
 
 const OK_VOID = { ok: true as const, value: undefined, error: null } as Result<void>;
@@ -496,6 +499,9 @@ function storesPlainText(channel: Pick<ChannelDetail, 'encryptData' | 'messageSt
 export function createMessageStoreAdapter(config?: StorageConfig): MessageStore {
   const mode = config?.messageStorageMode ?? MESSAGE_STORAGE_MODE.DEVELOPMENT;
   const encrypt = config?.encryptData ?? false;
+  // Whatever the mode: the hops are counted on from it (#512), and a run again without it can route the
+  // message another way than the send that is not sent again (D-403).
+  const keepsSourceMap = config?.takesFromChannels === true && shouldStoreContent(mode, CONTENT_TYPE.RAW);
   const removesOnCompletion = Boolean(config?.removeContentOnCompletion) || Boolean(config?.removeAttachmentsOnCompletion);
   const removeContent = async (channelId: string, messageId: number): Promise<Result<void>> => {
     const deletes: Promise<Result<void>>[] = [];
@@ -571,8 +577,7 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
     storeCustomMetadata: (channelId, messageId, metaDataId, metadata) =>
       MessageService.storeCustomMetadata(channelId, messageId, metaDataId, metadata),
     initializeMessage: (channelId, serverId, connectorName, contentRows, correlationId, handOff) => {
-      // Whatever the mode: a run again without it can route the message another way than the send that is not sent again (D-403).
-      const filtered = contentRows.filter((r) => shouldStoreContent(mode, r.contentType) || (handOff && r.contentType === CONTENT_TYPE.SOURCE_MAP));
+      const filtered = contentRows.filter((r) => shouldStoreContent(mode, r.contentType) || (keepsSourceMap && r.contentType === CONTENT_TYPE.SOURCE_MAP));
       if (!encrypt) {
         return MessageService.initializeMessage(channelId, serverId, connectorName, filtered, correlationId, { handOff });
       }
@@ -591,6 +596,19 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
     finalizeMessage: (channelId, messageId, serverId) =>
       MessageService.finalizeMessage(channelId, messageId, serverId),
   };
+}
+
+/** Empty under a storage mode that does not keep it. */
+async function storedSourceMap(store: MessageStore, channelId: string, messageId: number): Promise<Result<Record<string, unknown>>> {
+  const stored = await store.loadContent(channelId, messageId, 0, CONTENT_TYPE.SOURCE_MAP);
+  if (!stored.ok) return fail(stored.error);
+  try {
+    const parsed: unknown = stored.value === null ? {} : JSON.parse(stored.value);
+    return { ok: true, value: isPlainObject(parsed) ? parsed : {}, error: null };
+  } catch {
+    // Not the parser's own message, which quotes the text: a source map can hold PHI.
+    return { ok: false, value: null, error: new Error('Its stored source map is not valid JSON') } as Result<Record<string, unknown>>;
+  }
 }
 
 function toBridgeRecord(v: CollectionRecordResult): {
@@ -826,6 +844,7 @@ export class EngineManager {
       removeContentOnCompletion: channel.removeContentOnCompletion,
       removeAttachmentsOnCompletion: channel.removeAttachmentsOnCompletion,
       encryptData: channel.encryptData,
+      takesFromChannels: channel.sourceConnectorType === 'CHANNEL',
     });
 
     const { source, destinations } = await buildConnectors(channel);
@@ -976,9 +995,17 @@ export class EngineManager {
       };
       const target = channelTargets.get(metaDataId);
       if (target === undefined) return send();
-      const resolved = firstSend ? null : resolveTarget(target, sent);
       const key = { channelId: channel.id, messageId, metaDataId };
-      return sendOnce({ key, target: resolved?.includes('${') ? null : resolved, halt: signal, waitUntil: backstop(), send }, this.handOffStore);
+      const once = (to: string | null): Promise<Result<DestinationResponse>> =>
+        sendOnce({ key, target: to, halt: signal, waitUntil: backstop(), send }, this.handOffStore);
+      if (firstSend) return once(null);
+      const resolved = resolveTarget(target, sent);
+      const sourceMap = await storedSourceMap(store, channel.id, messageId);
+      if (!sourceMap.ok) {
+        // Sent all the same: a message that is not delivered is worse than a loop that is stopped some hops later.
+        logger.error({ ...key, errMsg: sourceMap.error.message }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
+      }
+      return withHopsOf(sourceMap.ok ? sourceMap.value : {}, () => once(resolved.includes('${') ? null : resolved));
     };
     const sendFn = sendVia(false);
 
@@ -1100,7 +1127,7 @@ export class EngineManager {
       const run = async (): Promise<void> => {
         if ((recovered && heldReported) || !(await this.earlierWorkEnds(channel.id, earlierWork, { runSignal, raiseAlert }))) return;
         recovered ||= await this.recoverChannel({
-          channel, store, runAgain: (message, raw, sourceMap) => processOne(raw, sourceMap, message), sendFn, destinations: destConfigs, variablesUsed, raiseAlert, horizon: recoveryHorizon, runSignal, haltSignal,
+          channel, store, runAgain: (message, raw, sourceMap) => withHopsOf(sourceMap, () => processOne(raw, sourceMap, message)), sendFn, destinations: destConfigs, variablesUsed, raiseAlert, horizon: recoveryHorizon, runSignal, haltSignal,
         });
         // Only then: recovery, and what an earlier deployment was sending, may have put some on a queue.
         heldReported ||= recovered && await this.reportHeldQueues(channel, raiseAlert);
@@ -1417,20 +1444,6 @@ export class EngineManager {
       },
     };
 
-    // Empty under a storage mode that does not keep it. One that cannot be read is not
-    // taken as empty: scripts that read it would route or fill the message differently.
-    const loadSourceMap = async (channelId: string, messageId: number): Promise<Result<Record<string, unknown>>> => {
-      const stored = await store.loadContent(channelId, messageId, 0, CONTENT_TYPE.SOURCE_MAP);
-      if (!stored.ok) return fail(stored.error);
-      try {
-        const parsed: unknown = stored.value === null ? {} : JSON.parse(stored.value);
-        return { ok: true, value: isPlainObject(parsed) ? parsed : {}, error: null };
-      } catch {
-        // Not the parser's own message, which quotes the text: a source map can hold PHI.
-        return { ok: false, value: null, error: new Error('Its stored source map is not valid JSON') } as Result<Record<string, unknown>>;
-      }
-    };
-
     let toldOfUnstored = false;
     const reprocessSource = async (channelId: string, messageId: number): Promise<Result<void>> => {
       const leave = (error: Error): Result<void> => {
@@ -1453,7 +1466,8 @@ export class EngineManager {
         }
         return { ok: false, value: null, error: new Error(RAW_NOT_STORED) } as Result<void>;
       }
-      const sourceMap = await loadSourceMap(channelId, messageId);
+      // One that cannot be read is not taken as empty: scripts that read it would route or fill the message differently.
+      const sourceMap = await storedSourceMap(store, channelId, messageId);
       if (!sourceMap.ok) return leave(sourceMap.error);
       if (runSignal.aborted) return INTERRUPTED;
       const received = await MessageService.resetToReceived(channelId, messageId);

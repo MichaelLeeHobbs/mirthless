@@ -9,11 +9,21 @@ export interface ChannelDispatcherConfig {
 }
 
 /**
- * Without a cap, A routing to B routing back to A recurses in memory until the process dies.
- * AsyncLocalStorage keeps the depth per message across the awaited chain.
+ * Without a cap, A routing to B routing back to A recurses in memory until the process dies, or goes
+ * round without end where one of them queues. AsyncLocalStorage keeps the depth per message across the
+ * awaited chain, and the target's source map for a send that is made after it ({@link withHopsOf}).
  */
 const MAX_CHANNEL_HOPS = 10;
 const hopDepth = new AsyncLocalStorage<number>();
+
+/**
+ * Runs work on a message whose hand-off is over, a send from its queue or its run after a restart, so
+ * that a Channel Writer in it counts on from the hops the message has made.
+ */
+export function withHopsOf<T>(sourceMap: Readonly<Record<string, unknown>>, run: () => T): T {
+  const hops = sourceMap['connectorType'] === 'CHANNEL' ? sourceMap['channelHops'] : undefined;
+  return hopDepth.run(typeof hops === 'number' && Number.isSafeInteger(hops) ? hops : 0, run);
+}
 
 /** By the shared placeholder rule (D-275); an unknown name is left as written. */
 export function resolveTarget(target: string, variables: Readonly<Record<string, unknown>> | undefined): string {
@@ -79,6 +89,7 @@ export class ChannelDispatcher implements DestinationConnectorRuntime {
           status: 'ERROR' as const,
           content: '',
           errorMessage: `Channel routing loop detected: exceeded ${String(MAX_CHANNEL_HOPS)} chained channel hops (target ${this.config.targetChannelId})`,
+          final: true as const,
         };
       }
 
@@ -106,6 +117,7 @@ export class ChannelDispatcher implements DestinationConnectorRuntime {
           sourceChannelId: message.channelId,
           sourceMessageId: message.messageId,
           sourceMetaDataId: message.metaDataId,
+          channelHops: depth + 1,
           ...(message.correlationId ? { correlationId: message.correlationId } : {}),
         },
       }));

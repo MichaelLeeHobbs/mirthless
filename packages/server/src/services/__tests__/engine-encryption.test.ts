@@ -162,8 +162,8 @@ describe('message store adapter — encryptData enabled', () => {
       { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: PHI, dataType: 'HL7V2' },
       { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: '{"connectorType":"CHANNEL"}', dataType: 'JSON' },
     ];
-    const production = (encryptData: boolean): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
-      messageStorageMode: 'PRODUCTION', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData,
+    const production = (encryptData: boolean, takesFromChannels = true): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
+      messageStorageMode: 'PRODUCTION', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData, takesFromChannels,
     });
     const storedTypes = (): unknown => (mockInitializeMessage.mock.calls[0]![3] as { contentType: number }[]).map((r) => r.contentType);
 
@@ -174,10 +174,25 @@ describe('message store adapter — encryptData enabled', () => {
       expect(mockInitializeMessage.mock.calls[0]![5]).toEqual(encrypted ? { encrypted: true, handOff } : { handOff });
     });
 
-    it('leaves the source map out for any other message', async () => {
+    it('keeps the source map of a message whose send is not recorded, for the hops in it (#512)', async () => {
       await production(false).initializeMessage!('ch1', 'srv', 'Source', rows);
 
+      expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
+    });
+
+    it('leaves the source map out for a channel with another source', async () => {
+      await production(false, false).initializeMessage!('ch1', 'srv', 'Source', rows);
+
       expect(storedTypes()).toEqual([CONTENT_TYPE.RAW]);
+    });
+
+    it('leaves the source map out where the storage mode keeps no raw content either', async () => {
+      const store = createMessageStoreAdapter({
+        messageStorageMode: 'METADATA', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false, takesFromChannels: true,
+      });
+      await store.initializeMessage!('ch1', 'srv', 'Source', rows);
+
+      expect(storedTypes()).toEqual([]);
     });
   });
 

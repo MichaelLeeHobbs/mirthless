@@ -5,6 +5,7 @@ import { messagesProcessedTotal } from '../../lib/metrics.js';
 
 const mockSend = vi.hoisted(() => vi.fn());
 const mockVariablesUsed = vi.hoisted(() => vi.fn());
+const mockWithHopsOf = vi.hoisted(() => vi.fn((_sourceMap: Readonly<Record<string, unknown>>, run: () => unknown) => run()));
 
 vi.mock('@galvanigraph/connectors', () => ({
   createSourceConnector: vi.fn().mockReturnValue({
@@ -26,6 +27,8 @@ vi.mock('@galvanigraph/connectors', () => ({
   }),
   JavaScriptReceiver: vi.fn(),
   JavaScriptDispatcher: vi.fn(),
+  resolveTarget: (target: string) => target,
+  withHopsOf: mockWithHopsOf,
   DISPATCH_STATUS: { PROCESSED: 'PROCESSED', FILTERED: 'FILTERED', ERROR: 'ERROR' },
 }));
 
@@ -251,6 +254,38 @@ describe('EngineManager recovery', () => {
       { channelId: CHANNEL_ID, messageId: 7, metaDataId: 1, reason: expect.stringContaining('nothing is stored to send') }, expect.stringContaining('marked the destination ERROR'),
     );
     await engine.dispose();
+  });
+
+  describe('a send to another channel that was ready when the server stopped (#512)', () => {
+    const TO_CHANNEL = { ...DEST, connectorType: 'CHANNEL', properties: { targetChannelId: '00000000-0000-0000-0000-000000000002' } };
+    const FROM_CHANNEL = { connectorType: 'CHANNEL', channelHops: 3 };
+
+    it('counts on from the hops in the source map of its message', async () => {
+      unfinished([0, 'TRANSFORMED'], [1, 'RECEIVED']);
+      ms.loadContent.mockImplementation(stored({ [SENT]: 'payload', [SOURCE_MAP]: JSON.stringify(FROM_CHANNEL) }));
+
+      const engine = await deployAndRecover(TO_CHANNEL);
+
+      expect(mockWithHopsOf).toHaveBeenCalledExactlyOnceWith(FROM_CHANNEL, expect.any(Function));
+      expect(mockSend).toHaveBeenCalledOnce();
+      await engine.dispose();
+    });
+
+    it('is sent all the same when that source map cannot be read, and the log says so', async () => {
+      const logger = (await import('../../lib/logger.js')).default;
+      unfinished([0, 'TRANSFORMED'], [1, 'RECEIVED']);
+      const load = stored({ [SENT]: 'payload' });
+      ms.loadContent.mockImplementation(async (c: string, m: number, d: number, contentType: number) => (contentType === SOURCE_MAP ? FAILED : load(c, m, d, contentType)));
+
+      const engine = await deployAndRecover(TO_CHANNEL);
+
+      expect(mockSend).toHaveBeenCalledOnce();
+      expect(ms.updateConnectorMessageStatus).toHaveBeenCalledWith(CHANNEL_ID, 7, 1, 'SENT', undefined);
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        { channelId: CHANNEL_ID, messageId: 7, metaDataId: 1, errMsg: 'cannot decrypt' }, expect.stringContaining('its hops are counted from the start'),
+      );
+      await engine.dispose();
+    });
   });
 
   describe('a destination that was ready to send when the server stopped', () => {
