@@ -101,8 +101,8 @@ export class EventService {
         .from(events);
 
       const rows = where !== undefined
-        ? await dataQuery.where(where).orderBy(desc(events.createdAt)).limit(query.pageSize).offset(offset)
-        : await dataQuery.orderBy(desc(events.createdAt)).limit(query.pageSize).offset(offset);
+        ? await dataQuery.where(where).orderBy(desc(events.createdAt), desc(events.id)).limit(query.pageSize).offset(offset)
+        : await dataQuery.orderBy(desc(events.createdAt), desc(events.id)).limit(query.pageSize).offset(offset);
 
       const data: EventSummary[] = rows.map((row) => ({
         id: row.id,

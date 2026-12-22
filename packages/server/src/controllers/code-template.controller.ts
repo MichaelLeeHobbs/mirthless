@@ -6,6 +6,7 @@ import type {
   UpdateCodeTemplateInput,
   CodeTemplateListQuery,
 } from '@galvanigraph/core-models';
+import { ALL_CHANNELS } from '@galvanigraph/core-models';
 import { CodeTemplateService } from '../services/code-template.service.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
@@ -13,7 +14,12 @@ import { channelScopeOf } from '../lib/channel-scope.js';
 
 export class CodeTemplateController {
   static async listLibraries(req: Request, res: Response): Promise<void> {
-    const result = await CodeTemplateService.listLibraries(await channelScopeOf(req, 'code_templates:read'));
+    // The editor saves the links back, so someone who may change them on a channel outside
+    // what they read must be sent that link, or their save drops it (#609).
+    const read = await channelScopeOf(req, 'code_templates:read');
+    const write = await channelScopeOf(req, 'code_templates:write');
+    const scope = read === ALL_CHANNELS || write === ALL_CHANNELS ? ALL_CHANNELS : [...read, ...write];
+    const result = await CodeTemplateService.listLibraries(scope);
 
     if (!result.ok) {
       logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list libraries');
