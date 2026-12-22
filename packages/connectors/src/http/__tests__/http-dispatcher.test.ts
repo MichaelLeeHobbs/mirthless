@@ -1,4 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { gzipSync } from 'node:zlib';
+import { DEFAULT_MAX_BODY_BYTES } from '@galvanigraph/core-models';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -324,12 +326,15 @@ describe('HttpDispatcher', () => {
     expect(result.value).toEqual({ status: 'SENT', content: 'M\u00fcl' });
   });
 
-  it('says that a compressed answer over node:https was not decompressed', async () => {
+  it.each([
+    ['decompresses an answer', gzipSync(Buffer.from('M\u00fcl', 'latin1')), 'M\u00fcl', []],
+    ['keeps an answer that is not valid gzip, and says so,', Buffer.from('M\u00fcl', 'latin1'), 'M\u00fcl', ['it is not valid gzip, so it was not decompressed']],
+  ])('%s over node:https (#441)', async (_what, body, content, problems) => {
     const { logger, warnings } = makeMockLogger();
     mockHttpsServer = {
       server: https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, (_req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=ISO-8859-1', 'Content-Encoding': 'gzip' });
-        res.end(Buffer.from([0x1f, 0x8b]));
+        res.end(body);
       }),
       close: () => new Promise<void>((resolve) => { mockHttpsServer!.server.close(() => { resolve(); }); }),
     };
@@ -339,8 +344,28 @@ describe('HttpDispatcher', () => {
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result.value?.status).toBe('SENT');
-    expect(warnings.map((w) => w.obj['problem'])).toEqual(['it is compressed (gzip) and was not decompressed']);
+    expect(result.value).toEqual({ status: 'SENT', content });
+    expect(warnings.map((w) => w.obj['problem'])).toEqual(problems);
+  });
+
+  it('counts a message as sent when its answer is too large to decompress (#441)', async () => {
+    const { logger, warnings } = makeMockLogger();
+    const answer = gzipSync(Buffer.alloc(DEFAULT_MAX_BODY_BYTES + 1, 'a'));
+    mockHttpsServer = {
+      server: https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, (_req, res) => {
+        res.writeHead(200, { 'Content-Encoding': 'gzip' });
+        res.end(answer);
+      }),
+      close: () => new Promise<void>((resolve) => { mockHttpsServer!.server.close(() => { resolve(); }); }),
+    };
+    await new Promise<void>((resolve) => { mockHttpsServer!.server.listen(DEST_HTTPS_PORT, '127.0.0.1', () => { resolve(); }); });
+    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl, tls: { rejectUnauthorized: false } }), logger);
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+    expect(result.value).toMatchObject({ status: 'SENT' });
+    expect(warnings.map((w) => w.obj['problem'])).toEqual([`it is compressed (gzip) and larger than ${String(DEFAULT_MAX_BODY_BYTES)} bytes decompressed, so it was not decompressed`]);
   });
 
   it('rejects a self-signed HTTPS server when no TLS options are provided', async () => {

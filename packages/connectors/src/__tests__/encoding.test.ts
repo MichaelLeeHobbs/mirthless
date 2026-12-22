@@ -92,22 +92,14 @@ describe('decodeAnswer (#415)', () => {
     ['the first of two Content-Types that fetch joined', 'text/plain; charset=ISO-8859-1, text/plain', [0xfc], '\u00fc'],
     ['an empty answer in a charset nobody knows', 'text/plain; charset=x-none', [], ''],
   ])('reads %s', (_name, contentType, bytes, text) => {
-    expect(decodeAnswer(Buffer.from(bytes), { contentType })).toEqual({ text, problem: null });
+    expect(decodeAnswer(Buffer.from(bytes), contentType)).toEqual({ text, problem: null });
   });
 
   it('says what it could not read, and keeps what it could', () => {
-    expect(decodeAnswer(Buffer.from([0x4d, 0xfc, 0x6c]), { contentType: 'text/plain' })).toEqual({ text: 'M�l', problem: 'it is not valid utf-8' });
-    expect(decodeAnswer(Buffer.from([0x41, 0x82]), { contentType: 'text/plain; charset=shift_jis' })).toEqual({ text: 'A�', problem: 'it is not valid shift_jis' });
-    expect(decodeAnswer(Buffer.from('Mül'), { contentType: 'text/plain; charset=x-none' })).toEqual({ text: 'Mül', problem: 'its charset is not known, so it was read as utf-8' });
-    expect(decodeAnswer(Buffer.from([0x4d, 0xfc]), { contentType: 'text/plain; charset=x-none' })).toEqual({ text: 'M�', problem: 'its charset is not known, so it was read as utf-8, which it is not' });
-  });
-});
-
-describe('decodeAnswer of a compressed answer', () => {
-  it('says that it was not decompressed, whatever charset it declares', () => {
-    const contentType = 'text/plain; charset=ISO-8859-1';
-    expect(decodeAnswer(Buffer.from([0x1f, 0x8b]), { contentType, contentEncoding: 'gzip' })).toEqual({ text: '\u001f\u2039', problem: 'it is compressed (gzip) and was not decompressed' });
-    expect(decodeAnswer(Buffer.from('ok'), { contentType, contentEncoding: 'Identity' })).toEqual({ text: 'ok', problem: null });
+    expect(decodeAnswer(Buffer.from([0x4d, 0xfc, 0x6c]), 'text/plain')).toEqual({ text: 'M�l', problem: 'it is not valid utf-8' });
+    expect(decodeAnswer(Buffer.from([0x41, 0x82]), 'text/plain; charset=shift_jis')).toEqual({ text: 'A�', problem: 'it is not valid shift_jis' });
+    expect(decodeAnswer(Buffer.from('Mül'), 'text/plain; charset=x-none')).toEqual({ text: 'Mül', problem: 'its charset is not known, so it was read as utf-8' });
+    expect(decodeAnswer(Buffer.from([0x4d, 0xfc]), 'text/plain; charset=x-none')).toEqual({ text: 'M�', problem: 'its charset is not known, so it was read as utf-8, which it is not' });
   });
 });
 
@@ -120,7 +112,7 @@ describe('decodeAnswer on a Node that decodes windows-1252 as Latin-1 (#391)', (
         return this.encoding === 'windows-1252' ? Buffer.from(args[0] as Uint8Array).toString('latin1') : super.decode(...args);
       }
     });
-    expect(decodeAnswer(Buffer.from([0x93, 0x41]), { contentType: 'text/plain; charset=windows-1252' })).toEqual({ text: '\u201cA', problem: null });
+    expect(decodeAnswer(Buffer.from([0x93, 0x41]), 'text/plain; charset=windows-1252')).toEqual({ text: '\u201cA', problem: null });
   });
 });
 

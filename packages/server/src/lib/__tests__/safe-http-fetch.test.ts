@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { gzipSync } from 'node:zlib';
 
 const resolveTo = vi.hoisted(() => ({ address: '127.0.0.1', family: 4 }));
 const policy = vi.hoisted(() => ({ narrow: false }));
@@ -41,6 +42,8 @@ beforeAll(async () => {
     if (req.url === '/huge') { res.writeHead(200); res.end(Buffer.alloc(MAX_RESPONSE_BYTES + 1, 'a')); return; }
     if (req.url === '/latin1') { res.writeHead(200, { 'content-type': 'text/plain; charset=ISO-8859-1' }); res.end(Buffer.from([0x4d, 0xfc, 0x6c])); return; }
     if (req.url === '/undeclared') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(Buffer.from([0x4d, 0xfc, 0x6c])); return; }
+    if (req.url === '/gzip') { res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip' }); res.end(gzipSync('M\u00fcl')); return; }
+    if (req.url === '/huge-gzip') { res.writeHead(200, { 'content-encoding': 'gzip' }); res.end(gzipSync(Buffer.alloc(MAX_RESPONSE_BYTES + 1, 'a'))); return; }
     let body = '';
     req.on('data', (c: Buffer) => { body += c.toString(); });
     req.on('end', () => {
@@ -130,7 +133,11 @@ describe('safeHttpFetch — transport', () => {
     expect(res.headers['location']).toBe('http://169.254.169.254/');
   });
 
-  it('fails when the response exceeds the size cap', async () => {
-    await expect(safeHttpFetch(`http://api.test:${String(port)}/huge`, {})).rejects.toThrow(/exceeds/);
+  it('decompresses the body (#441)', async () => {
+    expect((await safeHttpFetch(`http://api.test:${String(port)}/gzip`, {})).body).toBe('M\u00fcl');
+  });
+
+  it.each(['/huge', '/huge-gzip'])('fails when the response exceeds the size cap: %s', async (path) => {
+    await expect(safeHttpFetch(`http://api.test:${String(port)}${path}`, {})).rejects.toThrow(`httpFetch response exceeds ${String(MAX_RESPONSE_BYTES)} bytes`);
   });
 });

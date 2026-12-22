@@ -9,6 +9,7 @@ import { deflateRawSync } from 'node:zlib';
 import pkg from 'dcmjs-dimse';
 import { createDimseReceiver } from '../dcmjs-dimse-adapter.js';
 import { createDimseSender } from '../dimse-sender.js';
+import { DicomDispatcher } from '../dicom-dispatcher.js';
 import { explicitToImplicit, fileHeader, readDicomFile } from '../dicom-file.js';
 import type { DcmtkFileData, DcmtkReceiver } from '../dicom-receiver.js';
 import { startFakeScp, type FakeScp } from '../../__fixtures__/fake-scp.js';
@@ -287,6 +288,53 @@ describe('a sent image', () => {
   });
 });
 
+// The C-STORE command holds at most 64 characters of a UID, and the dataset has the whole of it (#482).
+describe('an image whose UID is longer than DICOM allows', () => {
+  const uidOf = (length: number): string => `1.2.${'3'.repeat(length - 4)}`;
+  const imageOf = (sopClass: string, sopInstance: string): Buffer => encode([
+    { tag: [0x0008, 0x0016], vr: 'UI', value: sopClass.padEnd(sopClass.length + (sopClass.length % 2), '\0') },
+    { tag: [0x0008, 0x0018], vr: 'UI', value: sopInstance.padEnd(sopInstance.length + (sopInstance.length % 2), '\0') },
+  ], true);
+
+  it.each([
+    ['SOP Instance UID', SOP_CLASS, uidOf(65)],
+    ['SOP Class UID', uidOf(65), SOP_INSTANCE],
+  ])('is not sent, and the error names the %s and not its value', async (name, sopClass, sopInstance) => {
+    const outcome = await send(imageOf(sopClass, sopInstance), EXPLICIT, null);
+
+    expect(outcome).toContain(`${name} is longer than the 64 characters`);
+    expect(outcome).not.toContain('3333');
+    expect(scp?.stores()).toBe(0);
+  });
+
+  it('is sent when the UID has exactly 64 characters', async () => {
+    expect(await send(imageOf(SOP_CLASS, uidOf(64)), EXPLICIT, null)).toBe('sent');
+    expect(scp?.stores()).toBe(1);
+  });
+
+  it('is an ERROR no queue retries, after one attempt', async () => {
+    scp = await startFakeScp({ answer: 0x0000 });
+    const file = await fileOf(imageOf(SOP_CLASS, uidOf(80)), EXPLICIT);
+    // A second attempt would wait longer than the test may take.
+    const dispatcher = new DicomDispatcher({ host: '127.0.0.1', port: scp.port, calledAETitle: 'A', callingAETitle: 'B', maxRetries: 1, retryDelayMs: 600_000, timeoutMs: 10_000, roots: { allowed: [dir], denied: [] } });
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send({ channelId: 'ch', messageId: 1, metaDataId: 1, content: file, dataType: 'DICOM' }, new AbortController().signal);
+
+    expect(result.ok && result.value).toMatchObject({ status: 'ERROR', final: true });
+    expect(scp.stores()).toBe(0);
+  });
+
+  it('is retried when the file cannot be read, which may pass', async () => {
+    const dispatcher = new DicomDispatcher({ host: '127.0.0.1', port, calledAETitle: 'A', callingAETitle: 'B', maxRetries: 0, retryDelayMs: 0, timeoutMs: 10_000, roots: { allowed: [dir], denied: [] } });
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send({ channelId: 'ch', messageId: 1, metaDataId: 1, content: path.join(dir, 'missing.dcm'), dataType: 'DICOM' }, new AbortController().signal);
+
+    expect(result.value).toEqual({ status: 'ERROR', content: '', errorMessage: expect.stringContaining('cannot be read: open failed: ENOENT') as string });
+  });
+});
+
 describe('explicitToImplicit', () => {
   it('keeps a sequence of unknown VR and undefined length as it is, which is implicit VR already', () => {
     const inner = encode([{ tag: [0x0009, 0x1004], vr: 'SQ', value: [{ tag: [0x0009, 0x1005], vr: 'LO', value: 'ab' }] }], false);
@@ -350,5 +398,35 @@ describe('explicitToImplicit', () => {
 
   it('refuses compressed pixel data', () => {
     expect(() => explicitToImplicit(ENCAPSULATED)).toThrow('compressed');
+  });
+
+  it('refuses a value that overruns an outer item, from within a sequence of undefined length', () => {
+    const inner = Buffer.concat([
+      header([0x0009, 0x1002], 'SQ', UNDEFINED), header(ITEM, null, UNDEFINED),
+      header([0x0009, 0x1004], 'LO', 4), Buffer.from('ab'),
+    ]);
+    const bytes = Buffer.concat([
+      header([0x0009, 0x1002], 'SQ', inner.length + 8), header(ITEM, null, inner.length), inner,
+      Buffer.from('cd'), header(ITEM_END, null, 0), header(SEQUENCE_END, null, 0),
+    ]);
+
+    expect(() => explicitToImplicit(bytes)).toThrow('cut short');
+  });
+
+  it('takes time that follows the size of the dataset, however deep its sequences are', () => {
+    const levels = 10_000;
+    const value = Buffer.concat([header([0x0009, 0x1004], 'LO', 2), Buffer.from('ab')]);
+    const bytes = Buffer.concat([
+      ...Array.from({ length: levels }, () => Buffer.concat([header([0x0009, 0x1002], 'SQ', UNDEFINED), header(ITEM, null, UNDEFINED)])),
+      ...Array.from({ length: 8 * levels }, () => value),
+      ...Array.from({ length: levels }, () => Buffer.concat([header(ITEM_END, null, 0), header(SEQUENCE_END, null, 0)])),
+    ]);
+
+    const started = performance.now();
+    const converted = explicitToImplicit(bytes);
+
+    expect(performance.now() - started).toBeLessThan(1_000);
+    // The header of a sequence is four bytes shorter in implicit VR.
+    expect(converted.length).toBe(bytes.length - 4 * levels);
   });
 });

@@ -90,7 +90,7 @@ export class FhirDispatcher implements DestinationConnectorRuntime {
         redirect: 'manual',
       });
 
-      const responseBody = answerText({
+      const responseBody = await answerText({
         status: response.status,
         contentType: response.headers.get('content-type'),
         bytes: new Uint8Array(await response.arrayBuffer()),

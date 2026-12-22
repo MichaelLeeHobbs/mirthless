@@ -11,7 +11,7 @@ export type {
 } from './base.js';
 export { DISPATCH_STATUS } from './base.js';
 
-export { decodeAnswer } from './encoding.js';
+export { readAnswer } from './answer.js';
 
 export { createConnectorLogger, errorInfo, type ConnectorLogger } from './logger.js';
 export {

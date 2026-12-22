@@ -911,6 +911,14 @@ A message in which a script left half of a character, by cutting text in the mid
 
 An object or an array that the script of a JAVASCRIPT destination returned was stored as the response `[object Object]`, or as its items with commas between them. It is now JSON. A response transformer, a later destination or a postprocessor that reads such a response gets the JSON, and so does the sender when the source answers with this destination's response.
 
+## Compressed answers are decompressed for `httpFetch` and over `node:https` too (D-422, #441)
+
+The answer to `httpFetch`, and to an HTTP destination with `scheme` HTTPS or a TLS setting (a certificate, or a server certificate that is not checked), was kept compressed when the server sent it so, as unreadable text with a warning in the log. It is now decompressed (gzip, deflate in the zlib format, and br), up to 10 MB for `httpFetch` and 50 MiB for a destination. A script that calls `httpFetch` gets an error when the decompressed answer is larger, where it got the unreadable text before.
+
+## A DICOM Sender refuses an image whose UID is too long (D-423, #482)
+
+An image whose SOP Instance UID or SOP Class UID has more than the 64 characters DICOM allows was sent under the first 64 of them, and could read SENT. It is now an ERROR that says which UID is too long, and nothing is sent. The message is not retried and does not hold its queue. Only broken software makes such UIDs, and the DICOM Listener already refuses an image with such a SOP Instance UID, so this is mostly about files from elsewhere: have the system that made one give it a valid UID.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

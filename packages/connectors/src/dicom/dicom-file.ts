@@ -18,6 +18,9 @@ const SHORT_VRS: ReadonlySet<string> = new Set([
   'AE', 'AS', 'AT', 'CS', 'DA', 'DS', 'DT', 'FD', 'FL', 'IS', 'LO', 'LT', 'PN', 'SH', 'SL', 'SS', 'ST', 'TM', 'UI', 'UL', 'US',
 ]);
 
+/** PS3.5 9.1. */
+export const MAX_UID_LENGTH = 64;
+
 export interface DicomFile {
   readonly transferSyntax: string;
   /** The dataset as its transfer syntax encodes it: what a C-STORE sends. */
@@ -158,6 +161,8 @@ function endOfUnknownSequence(bytes: Buffer, start: number): number {
 interface Container {
   /** Where one of a defined length ends; Infinity for one that a delimiter ends. */
   readonly end: number;
+  /** The nearest end of it and of what holds it: what is in it ends by then. */
+  readonly within: number;
   readonly delimiter: number;
 }
 
@@ -174,7 +179,7 @@ export function explicitToImplicit(dataset: Buffer): Buffer {
     if (at >= dataset.length) break;
     const { group, element, vr, length, start } = explicitHeader(dataset, at);
     const isItem = group === ITEM_GROUP;
-    const within = open.reduce((end, container) => Math.min(end, container.end), dataset.length);
+    const within = open.at(-1)?.within ?? dataset.length;
     if (isItem && element !== ITEM) {
       const ended = open.pop();
       if (ended?.delimiter !== element || ended.end !== Infinity) throw new Error('The dataset has a delimiter that ends nothing');
@@ -183,7 +188,7 @@ export function explicitToImplicit(dataset: Buffer): Buffer {
     } else if (length !== 0 && (isItem || vr === 'SQ')) {
       const end = length === UNDEFINED_LENGTH ? Infinity : start + length;
       if (end !== Infinity && end > within) throw new Error(CUT_SHORT);
-      open.push({ end, delimiter: isItem ? ITEM_END : SEQUENCE_END });
+      open.push({ end, within: Math.min(end, within), delimiter: isItem ? ITEM_END : SEQUENCE_END });
       out.push(implicitHeader(group, element, UNDEFINED_LENGTH));
       at = start;
     } else {

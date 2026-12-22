@@ -7,7 +7,7 @@ import * as dns from 'node:dns';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import type { LookupFunction } from 'node:net';
-import { decodeAnswer } from '@galvanigraph/connectors';
+import { readAnswer } from '@galvanigraph/connectors';
 import { isAllowedHost, isBlockedAddress, isBlockedHostname, type HttpFetchOptions, type HttpFetchResult } from '@galvanigraph/engine';
 import logger from './logger.js';
 
@@ -41,6 +41,10 @@ function vetUrl(url: string, allowedHosts: ReadonlyArray<string>): URL {
   return parsed;
 }
 
+function tooLarge(): Error {
+  return new Error(`httpFetch response exceeds ${String(MAX_RESPONSE_BYTES)} bytes`);
+}
+
 function readCapped(res: http.IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -48,7 +52,7 @@ function readCapped(res: http.IncomingMessage): Promise<Buffer> {
     res.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_RESPONSE_BYTES) {
-        res.destroy(new Error(`httpFetch response exceeds ${String(MAX_RESPONSE_BYTES)} bytes`));
+        res.destroy(tooLarge());
         return;
       }
       chunks.push(chunk);
@@ -58,9 +62,10 @@ function readCapped(res: http.IncomingMessage): Promise<Buffer> {
   });
 }
 
-function bodyText(bytes: Buffer, res: http.IncomingMessage, host: string): string {
+async function bodyText(bytes: Buffer, res: http.IncomingMessage, host: string): Promise<string> {
   const contentType = res.headers['content-type'] ?? null;
-  const { text, problem } = decodeAnswer(bytes, { contentType, contentEncoding: res.headers['content-encoding'] });
+  const { text, problem, tooLarge: isTooLarge } = await readAnswer(bytes, { contentType, contentEncoding: res.headers['content-encoding'] }, MAX_RESPONSE_BYTES);
+  if (isTooLarge) throw tooLarge();
   if (problem !== null) {
     logger.warn(
       { host, status: res.statusCode ?? 0, contentType, problem },
@@ -94,8 +99,8 @@ export function safeHttpFetch(
       ...(allowed ? {} : { lookup: guardedLookup }),
       signal: AbortSignal.timeout(options.timeout ?? DEFAULT_TIMEOUT_MS),
     }, (res) => {
-      readCapped(res).then(
-        (bytes) => resolve({ status: res.statusCode ?? 0, statusText: res.statusMessage ?? '', headers: toHeaders(res), body: bodyText(bytes, res, parsed.host) }),
+      readCapped(res).then((bytes) => bodyText(bytes, res, parsed.host)).then(
+        (body) => { resolve({ status: res.statusCode ?? 0, statusText: res.statusMessage ?? '', headers: toHeaders(res), body }); },
       ).catch(reject);
     });
     req.on('error', reject);
