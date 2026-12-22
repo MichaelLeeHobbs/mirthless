@@ -867,7 +867,7 @@ Importing a channel, or restoring a backup, whose ID a deleted channel had faile
 
 The answer of `POST /channels/import` has a new field `notices`, and the event `CHANNEL_UNDELETED` is new on the Events page.
 
-## Channels imported from Mirth: settings an import left out without a word (D-420)
+## Channels imported from Mirth: settings an import left out without a word (D-421)
 
 The Mirth importer now carries or names more of a connector's settings, and imports a channel disabled where running without one would change a message. An import before this release left them out and said nothing. To see what it left out of the channels you run, preview their Mirth export again (`POST /api/v1/channels/import/mirth` with `dryRun`): that changes nothing here, and it names each setting. Do not import the export again over a channel you have edited since.
 
