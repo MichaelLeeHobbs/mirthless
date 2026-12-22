@@ -21,7 +21,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-USR-01: source: docs/user/capabilities.md "Local user accounts with passwords"; docs/user/access-control.md "What is supported and what is not"; #148 (automatic creation is an opt-in setting). Who holds the permission is ACC's.
 - AUTH-USR-02: source: docs/ops/hipaa-security-checklist.md "Unique user identification"; docs/user/access-control.md "Cutting someone off" (Delete the user: the row stays); docs/testing/11-users.md (duplicate username and email refused). D-379 (the email address). The row does not say whether an email address that differs only in letter case is the same one; the product takes it for another.
 - AUTH-USR-03: source: #210, #209, ROADMAP V4, capabilities.md "Password rules" (Partial). conflict: capabilities.md and access-control.md say 8 characters with a letter and a digit, not configurable; #210 says a configurable minimum, 15 by default, with composition rules optional and off; intent (#210) kept. The floor of 8 is today's rule carried over; #210 names no floor. By #209 and #210 a stricter rule applies the next time a password is set and does not stop an existing password from signing in. conflict: docs/design/06-web-admin.md lists password expiry as a setting; #210 does not carry it over, so there is no row for it. #210's rule against a password equal to the username and its optional change at next sign-in, and #209's strength rule for inbound connector credentials, have no row.
-- AUTH-USR-04: source: access-control.md "Password rules" (8 to 128 characters).
+- AUTH-USR-04: source: access-control.md "Password rules" (8 to 128 characters); D-417.
 - AUTH-USR-05: source: #362; D-147 (the first administrator); access-control.md "Forced password change"; capabilities.md "Password rules" (an admin reset does not force a change today).
 - AUTH-USR-06: source: D-148, D-344, access-control.md "Password rules" and "Cutting someone off".
 - AUTH-USR-07: source: access-control.md "What is supported and what is not", "Session record" and "API keys" (the token is shown once); D-313, D-324. One strength is named because users are told it today.
@@ -51,13 +51,13 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-LOG-02: source: #396, #174; access-control.md "Account lockout" (while it is locked, even the correct password is refused).
 - AUTH-LOG-03: source: #142 (second-factor failures count towards the existing lockout), #140 (the re-authentication window). Extending the rule to every prompt, and refusing answers while locked, is the drafter's.
 - AUTH-LOG-04: source: capabilities.md "Rate-limit sign-in attempts"; access-control.md "Login rate limit". conflict: D-074 gave session renewals the same limit as sign-ins; hipaa-security-checklist.md and access-control.md give them their own, because the shared limit signed users out; the later rule kept. Behind one shared address, 5 failures stop sign-in for everyone there; access-control.md states this.
-- AUTH-LOG-05: source: code only (`packages/server/src/services/auth.service.ts`, the reason given beside the check for an unknown user); no page states it.
+- AUTH-LOG-05: source: `packages/server/src/services/auth.service.ts` (the check for an unknown user); access-control.md "Signing in".
 - AUTH-LOG-06: source: srs-debate 2026-11-24, finding A4 (Tester 1, Contractor 3, Scope). "Successful sign-in" was undefined once a second factor exists. Replaces AUTH-LOG-01: when this row is accepted, that row becomes Superseded by AUTH-LOG-06.
 - AUTH-LOG-07: source: srs-debate 2026-11-24, finding A4 (Contractor 3, Tester).
 - AUTH-LOG-08: source: srs-debate 2026-11-24, finding A5 (Customer 1, Domain 6, Contractor). Today the number is 5 and fixed. The Customer asked for 30: decision D-A2. Replaces AUTH-LOG-04: when this row is accepted, that row becomes Superseded by AUTH-LOG-08.
-- AUTH-LOG-09: source: srs-debate 2026-11-24, finding A6 (Tester 6; Customer, that the answer mention a possible lock). Replaces AUTH-LOG-05: when this row is accepted, that row becomes Superseded by AUTH-LOG-09.
+- AUTH-LOG-09: source: srs-debate 2026-11-24, finding A6 (Tester 6; Customer, that the answer mention a possible lock). Replaces AUTH-LOG-05: when this row is accepted, that row becomes Superseded by AUTH-LOG-09. Applied by D-417.
 - AUTH-LOG-10: source: srs-debate 2026-11-24, finding A7 (Customer 2, Domain, reworded by Tester; Scope and Contractor against). Decision D-A1.
-- AUTH-LOG-11: source: srs-debate 2026-11-24, finding A6 (Tester 6, Scope). The timing half of AUTH-LOG-05; a measured 10% bound was cut because it would fail at random in CI.
+- AUTH-LOG-11: source: srs-debate 2026-11-24, finding A6 (Tester 6, Scope). The timing half of AUTH-LOG-05; a measured 10% bound was cut because it would fail at random in CI. Applied by D-417.
 - AUTH-LOG-12: source: srs-debate 2026-11-24, finding A8 (Domain 2; Scope keeps).
 
 ## Sessions (SES)

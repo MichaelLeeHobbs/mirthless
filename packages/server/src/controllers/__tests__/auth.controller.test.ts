@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Request, Response } from 'express';
 
-const mockService = { logout: vi.fn() };
+const mockService = { login: vi.fn(), logout: vi.fn() };
 
 vi.mock('../../services/auth.service.js', () => ({ AuthService: mockService }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitAuditEvent: vi.fn() }));
@@ -21,6 +21,36 @@ function makeReq(overrides: Record<string, unknown> = {}): Request {
 }
 
 const refused = (error: Error): { ok: false; value: null; error: Error } => ({ ok: false, value: null, error });
+
+describe('AuthController.login', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  const login = async (error: Error): Promise<Response> => {
+    mockService.login.mockResolvedValue(refused(error));
+    const res = makeRes();
+    await AuthController.login(makeReq({ headers: {}, body: { username: 'alice', password: 'pw' } }), res);
+    return res;
+  };
+
+  it.each(['INVALID_CREDENTIALS', 'ACCOUNT_LOCKED', 'ACCOUNT_DEACTIVATED'] as const)('AUTH-LOG-09: gives the one answer of every failed sign-in for %s', async (code) => {
+    const res = await login(new ServiceError(code, 'the reason, for the log'));
+
+    expect(res.status).toHaveBeenCalledExactlyOnceWith(401);
+    expect(res.json).toHaveBeenCalledExactlyOnceWith({
+      success: false,
+      error: { code: 'INVALID_CREDENTIALS', message: 'Wrong username or password, or the account is locked or disabled. An administrator can check the account.' },
+    });
+  });
+
+  it('answers 503 when the sign-in could not be checked, and logs why', async () => {
+    const res = await login(new Error('connection terminated'));
+
+    expect(res.status).toHaveBeenCalledExactlyOnceWith(503);
+    expect(res.json).toHaveBeenCalledExactlyOnceWith({ success: false, error: { code: 'UNAVAILABLE', message: 'Sign-in is not possible right now. Try again shortly.' } });
+    const logger = (await import('../../lib/logger.js')).default;
+    expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ errMsg: 'connection terminated' }), expect.any(String));
+  });
+});
 
 describe('AuthController.logout', () => {
   beforeEach(() => { vi.clearAllMocks(); });

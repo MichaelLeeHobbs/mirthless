@@ -121,6 +121,15 @@ describe('POST /auth/refresh', () => {
   });
 });
 
+describe('POST /auth/login', () => {
+  it('refuses a username the database cannot hold with 400, not 503', async () => {
+    const res = await fetch(`${base}/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kpatel\0', password: 'pw' }),
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
 describe('POST /auth/refresh when the database cannot be read (#473)', () => {
   const post = (): Promise<Response> => fetch(`${base}/auth/refresh`, { method: 'POST', headers: { cookie: 'refreshToken=current-refresh' } });
 
