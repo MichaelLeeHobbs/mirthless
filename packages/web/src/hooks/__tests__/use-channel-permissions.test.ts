@@ -60,6 +60,13 @@ describe('useChannelPermissions', () => {
   });
 });
 
+describe('for someone who reads the channels of one group only', () => {
+  it('leaves a channel that the server gives no groups of to the server, and decides on the others', () => {
+    signIn([{ permission: 'channels:read', scope: ['g1'] }, { permission: 'messages:read', scope: 'all' }, { permission: REPROCESS, scope: ['g2'] }]);
+    expect([may('c1'), may('c2')]).toEqual([false, true]);
+  });
+});
+
 describe('missingOnChannel', () => {
   it.each([[false, 'Requires messages:reprocess permission on this channel'], [true, ''], [undefined, '']] as const)('for %s says %j', (held, text) => {
     expect(missingOnChannel(REPROCESS, held)).toBe(text);

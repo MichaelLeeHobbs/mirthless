@@ -22,7 +22,7 @@ vi.mock('../../../hooks/use-channel-groups.js', () => ({
   useSetChannelGroups: () => ({ mutateAsync: setGroups }),
 }));
 vi.mock('../../../hooks/use-permissions.js', () => ({
-  usePermissions: () => ({ has: (p: string) => granted.has(p), hasOnGroups: (p: string) => granted.has(p) }),
+  usePermissions: () => ({ has: (p: string) => granted.has(p), hasEverywhere: () => true, hasOnGroups: (p: string) => granted.has(p) }),
 }));
 vi.mock('../../../stores/notification.store.js', () => ({
   useNotification: () => ({ notify }),

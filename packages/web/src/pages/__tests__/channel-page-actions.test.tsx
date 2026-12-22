@@ -91,8 +91,8 @@ describe('the message browser', () => {
   it('offers them none in the channels of another group, and says what is missing', async () => {
     signIn({ 'messages:read': ALL_CHANNELS, 'messages:reprocess': ['g1'], 'messages:delete': ['g1'] });
     const now = await offered(OTHER);
-    expect((await screen.findAllByLabelText('Requires messages:reprocess permission on this channel')).length).toBe(2);
-    expect(screen.getAllByLabelText('Requires messages:delete permission on this channel').length).toBeGreaterThan(0);
+    expect(await screen.findAllByLabelText('Requires messages:reprocess permission on this channel')).toHaveLength(3);
+    expect(screen.getAllByLabelText('Requires messages:delete permission on this channel')).toHaveLength(3);
     expect(now()).toEqual(all(false));
   });
 

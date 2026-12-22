@@ -26,7 +26,7 @@
 - [ ] Response includes channelName from channels table join
 - [ ] Returns empty items array when no messages match
 - [ ] Requires authentication (401 without token)
-- [ ] Requires channels:read permission
+- [ ] Requires messages:read permission
 
 ## UI Tests
 

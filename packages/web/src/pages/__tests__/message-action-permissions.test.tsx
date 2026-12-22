@@ -14,7 +14,7 @@ const idle = (): Record<string, unknown> => ({ mutate: vi.fn(), mutateAsync: vi.
 const ERRORED = { channelId: 'c1', channelName: 'ADT', messageId: 7, status: 'ERROR', receivedAt: '2026-11-15T10:00:00Z' };
 
 vi.mock('../../hooks/use-permissions.js', () => ({
-  usePermissions: () => ({ has: (p: string) => granted.includes(p), hasOnGroups: (p: string) => granted.includes(p) }),
+  usePermissions: () => ({ has: (p: string) => granted.includes(p), hasEverywhere: () => true, hasOnGroups: (p: string) => granted.includes(p) }),
 }));
 vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: { name: 'ADT', destinations: [], encryptData: false } }) }));
 vi.mock('../../hooks/use-messages.js', async (importOriginal) => ({

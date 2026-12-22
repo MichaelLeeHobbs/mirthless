@@ -21,7 +21,7 @@ vi.mock('../../../hooks/use-messages.js', () => ({
   useDeleteMessage: idle,
 }));
 vi.mock('../../../hooks/use-message-actions.js', () => ({ useResendDestination: idle }));
-vi.mock('../../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true, hasOnGroups: () => true }) }));
+vi.mock('../../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true, hasEverywhere: () => true, hasOnGroups: () => true }) }));
 
 vi.mock('../../../api/client.js', () => ({ api: { get: () => Promise.resolve({ success: true, data: [] }) } }));
 

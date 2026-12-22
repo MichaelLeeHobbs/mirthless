@@ -84,7 +84,7 @@ vi.mock('../../api/client.js', () => ({
 
 vi.mock('../../hooks/use-socket.js', () => ({ useSocketRoom: () => undefined, useSocketEvent: () => undefined, useThrottledSocketEvent: () => undefined }));
 
-vi.mock('../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true, hasOnGroups: () => true }) }));
+vi.mock('../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true, hasEverywhere: () => true, hasOnGroups: () => true }) }));
 
 const row = (n: number): string => `row-${String(n).padStart(2, '0')}`;
 

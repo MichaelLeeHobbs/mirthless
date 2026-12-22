@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
+import Tooltip from '@mui/material/Tooltip';
 import IconButton from '@mui/material/IconButton';
 import ReplayIcon from '@mui/icons-material/Replay';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -9,7 +10,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useBulkReprocessMessages, useBulkDeleteMessages } from '../../hooks/use-message-actions.js';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
 import { useNotification } from '../../stores/notification.store.js';
-import { useChannelPermissions } from '../../hooks/use-channel-permissions.js';
+import { missingOnChannel, useChannelPermissions } from '../../hooks/use-channel-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
 import { DELETE_WARNING, deleteNotice } from '../../lib/message-delete.js';
 
@@ -29,8 +30,10 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
   const [confirmReprocess, setConfirmReprocess] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const canReprocess = may(PERMISSION.MESSAGES_REPROCESS, channelId) === true && !channelDeleted;
-  const canDelete = may(PERMISSION.MESSAGES_DELETE, channelId) === true;
+  const mayReprocess = may(PERMISSION.MESSAGES_REPROCESS, channelId);
+  const mayDelete = may(PERMISSION.MESSAGES_DELETE, channelId);
+  const canReprocess = mayReprocess === true && !channelDeleted;
+  const canDelete = mayDelete === true;
   const count = selectedIds.size;
 
   if (count === 0) return null;
@@ -96,23 +99,31 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
         <Typography variant="body2" sx={{ fontWeight: 600, mr: 1 }}>
           {count} selected
         </Typography>
-        <Button
-          size="small"
-          startIcon={<ReplayIcon />}
-          onClick={() => { setConfirmReprocess(true); }}
-          disabled={pending || !canReprocess}
-        >
-          Reprocess
-        </Button>
-        <Button
-          size="small"
-          color="error"
-          startIcon={<DeleteIcon />}
-          onClick={() => { setConfirmDelete(true); }}
-          disabled={pending || !canDelete}
-        >
-          Delete
-        </Button>
+        <Tooltip title={missingOnChannel(PERMISSION.MESSAGES_REPROCESS, mayReprocess)}>
+          <span>
+            <Button
+              size="small"
+              startIcon={<ReplayIcon />}
+              onClick={() => { setConfirmReprocess(true); }}
+              disabled={pending || !canReprocess}
+            >
+              Reprocess
+            </Button>
+          </span>
+        </Tooltip>
+        <Tooltip title={missingOnChannel(PERMISSION.MESSAGES_DELETE, mayDelete)}>
+          <span>
+            <Button
+              size="small"
+              color="error"
+              startIcon={<DeleteIcon />}
+              onClick={() => { setConfirmDelete(true); }}
+              disabled={pending || !canDelete}
+            >
+              Delete
+            </Button>
+          </span>
+        </Tooltip>
         <IconButton size="small" onClick={onClear} aria-label="Clear selection">
           <CloseIcon fontSize="small" />
         </IconButton>

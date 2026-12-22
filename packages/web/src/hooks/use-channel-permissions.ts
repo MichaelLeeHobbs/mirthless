@@ -14,17 +14,21 @@ export interface ChannelPermissions {
 }
 
 export function useChannelPermissions(): ChannelPermissions {
-  const { has, hasOnGroups } = usePermissions();
+  const { has, hasEverywhere, hasOnGroups } = usePermissions();
   const readsGroups = has(PERMISSION.CHANNELS_READ);
+  const readsEveryChannel = hasEverywhere(PERMISSION.CHANNELS_READ);
   const { known, error, retry } = useKnownGroups(readsGroups);
 
   const may = useCallback((permission: PermissionString, channelId: string): boolean | undefined => {
     if (!has(permission)) return false;
     if (hasOnGroups(permission, [])) return true;
-    // The groups take channels:read. Without it only the server can tell, so offer what it may refuse.
+    // The server gives the groups of a channel only to someone with channels:read on it. For anyone else only the server
+    // can tell, so offer what it may refuse.
     if (!readsGroups) return true;
-    return known ? hasOnGroups(permission, channelGroupIds(known, channelId)) : undefined;
-  }, [has, hasOnGroups, readsGroups, known]);
+    if (!known) return undefined;
+    const groupIds = channelGroupIds(known, channelId);
+    return (groupIds.length === 0 && !readsEveryChannel) || hasOnGroups(permission, groupIds);
+  }, [has, hasOnGroups, readsGroups, readsEveryChannel, known]);
 
   return { may, groupsError: error, retryGroups: retry };
 }
