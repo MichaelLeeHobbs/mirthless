@@ -765,13 +765,18 @@ An SMTP destination read SENT when the mail server refused some of the recipient
 
 ## A DICOM Listener has a largest image
 
-A DICOM Listener now takes images of at most `maxInstanceBytes`, 2 GB unless you set it; every channel gets that default without a change. A larger image is refused with C-STORE status 0xA700 (out of resources), the log says so, and the other images of its association are taken (D-406). An image takes up to about four times its size in memory while it is read, so set the limit lower on a server that has less than that for the modalities that send at once ([DICOM limits](../user/connector-reference.md#dicom-limits)). Raise it only for images that no DICOM Sender has to send on: it cannot read a file of 2 GiB or more.
+A DICOM Listener now takes images of at most `maxInstanceBytes`, 2 GB unless you set it; every channel gets that default without a change. A larger image is refused with C-STORE status 0xA700 (out of resources), the log says so, and the other images of its association are taken (D-407). An image takes up to about four times its size in memory while it is read, so set the limit lower on a server that has less than that for the modalities that send at once ([DICOM limits](../user/connector-reference.md#dicom-limits)). Raise it only for images that no DICOM Sender has to send on: it cannot read a file of 2 GiB or more.
 
 A sender that sends more than 1 MiB in one PDU, or in commands and requests that are no image, has its connection closed, with `More than 1048576 bytes came in one PDU` in the log. The listener tells every sender that a PDU may be 262,144 bytes, also one that says it has no maximum itself, which was told 0 (no maximum) before. A sender that does not wait for the answer to one image before it sends the next is read more slowly: one image at a time.
 
 ## A PostgreSQL connection that its server ends
 
 A DATABASE connector or data source on PostgreSQL logs `The database ended a connection` as a warning, with the host and the database, when the server ends a connection that no query is running on, and opens another for the next query. A restart or a failover of a partner's database no longer needs a restart here.
+## HTTP metrics label requests by route only (D-406)
+
+In `http_requests_total` and `http_request_duration_seconds`, a request that was answered before it reached a route now has the `route` label `unmatched`: an unknown path, a file of `/api-docs`, and anything refused earlier, such as no valid sign-in (401), a rate limit (429) or a database that cannot be reached to check the sign-in (503). Before, the label was the path that was asked for, with each UUID as `:id`. So a panel or alert on a named route, such as `/api/v1/channels`, no longer counts those refusals: add `route="unmatched"` with the status code. With `LOG_LEVEL` at `info` or `debug`, the request log has the paths.
+
+Two labels of real routes change too. A list or create route loses the slash at its end (`/api/v1/channels/` is now `/api/v1/channels`), which is how the refusal audit already writes it, and the part a router is mounted at is always in lower case.
 
 ## Standard upgrade (Docker)
 

@@ -1,14 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import { httpRequestDuration, httpRequestTotal } from '../lib/metrics.js';
-
-const UUID_REGEX = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+import { routeTemplate } from '../lib/route-template.js';
 
 const SKIP_PATHS = new Set(['/health', '/health/live', '/health/ready', '/metrics']);
-
-/** UUIDs become :id to keep metric label cardinality bounded. */
-export function normalizePath(path: string): string {
-  return path.replace(UUID_REGEX, ':id');
-}
 
 export function metricsMiddleware(req: Request, res: Response, next: NextFunction): void {
   const path = req.path;
@@ -22,12 +16,9 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
   res.on('finish', () => {
     const durationNs = Number(process.hrtime.bigint() - start);
     const durationSec = durationNs / 1e9;
-    const route = normalizePath(
-      req.route?.path ? `${req.baseUrl}${req.route.path as string}` : req.path,
-    );
     const labels = {
       method: req.method,
-      route,
+      route: routeTemplate(req) ?? 'unmatched',
       status_code: String(res.statusCode),
     };
     httpRequestDuration.observe(labels, durationSec);
