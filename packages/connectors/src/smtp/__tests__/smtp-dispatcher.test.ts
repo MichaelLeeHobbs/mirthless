@@ -79,6 +79,10 @@ describe('substituteTemplate', () => {
     expect(substituteTemplate('${note}', 'PHI body', withVars)).toBe('see ${msg} and ${channelId}');
   });
 
+  it('refuses a variable with half of a surrogate pair, which would be sent as U+FFFD', () => {
+    expect(() => substituteTemplate('Report ${name}', '', { ...msg, variables: { name: 'a\ud83d' } })).toThrow('half of a character (U+D83D)');
+  });
+
   it('substitutes ${msg} with content', () => {
     expect(substituteTemplate('Body: ${msg}', 'hello', msg)).toBe('Body: hello');
   });

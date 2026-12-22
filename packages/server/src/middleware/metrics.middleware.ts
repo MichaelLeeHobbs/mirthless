@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { httpRequestDuration, httpRequestTotal } from '../lib/metrics.js';
-import { routeTemplate } from '../lib/route-template.js';
+import { trackRoute } from '../lib/route-template.js';
 
 const SKIP_PATHS = new Set(['/health', '/health/live', '/health/ready', '/metrics']);
 
@@ -12,13 +12,14 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
   }
 
   const start = process.hrtime.bigint();
+  const routeReached = trackRoute(req);
 
   res.on('finish', () => {
     const durationNs = Number(process.hrtime.bigint() - start);
     const durationSec = durationNs / 1e9;
     const labels = {
       method: req.method,
-      route: routeTemplate(req) ?? 'unmatched',
+      route: routeReached() ?? 'unmatched',
       status_code: String(res.statusCode),
     };
     httpRequestDuration.observe(labels, durationSec);
