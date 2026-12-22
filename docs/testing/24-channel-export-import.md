@@ -42,6 +42,6 @@
 
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
-| 25 | Export then import produces identical channel | Export a channel, delete it, import the export JSON | Re-created channel matches original in all fields (name, description, script timeout, connectors, scripts, filters, transformers, metadata columns), except that connector credentials are empty | |
-| 26 | Export all then import all | Export all channels, delete all, import with collisionMode=SKIP | All channels recreated, created count matches original count | |
+| 25 | Export then import produces identical channel | Export a channel, delete it, import the export JSON | Re-created channel matches original in all fields (name, description, script timeout, connectors, scripts, filters, transformers, metadata columns), and is back under its ID: the result names it, and its messages are in the message browser. Stored credentials are kept as for an overwrite | |
+| 26 | Export all then import all | Export all channels, delete all, import with collisionMode=SKIP | All channels are back under their IDs, created count matches original count, each is named in `notices` | |
 | 27 | Export + import preserves connector properties | Export channel with FILE source and SMTP destination | Imported channel has identical sourceConnectorProperties and destination properties, except that credentials are empty in a new channel | |

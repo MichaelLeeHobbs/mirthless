@@ -274,6 +274,7 @@ export class ServerBackupService {
           updated: channelResult.value.updated,
           skipped: channelResult.value.skipped,
           errors: channelResult.value.errors,
+          notices: channelResult.value.notices,
         });
       } else {
         sections.push({

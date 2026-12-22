@@ -366,7 +366,7 @@ describe('ServerBackupService', () => {
   describe('restoreBackup', () => {
     it('restores empty backup with zero totals', async () => {
       const backup = makeMinimalBackup();
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -388,7 +388,7 @@ describe('ServerBackupService', () => {
       async function restoreAlert(item: ServerBackup['alerts'][number]): Promise<RestoreSectionResult | undefined> {
         mockAlertGetById.mockResolvedValue(notFound());
         mockAlertCreate.mockResolvedValue(okResult({ id: item.id }));
-        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
         mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
         const result = await ServerBackupService.restoreBackup(makeMinimalBackup({ alerts: [item] }), 'SKIP');
         if (!result.ok) throw new Error('restore failed');
@@ -422,7 +422,7 @@ describe('ServerBackupService', () => {
       it('reports a failed create as an error, not as created', async () => {
         mockAlertGetById.mockResolvedValue(notFound());
         mockAlertCreate.mockResolvedValue({ ok: false, value: null, error: new Error('name taken') });
-        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
         mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
         const result = await ServerBackupService.restoreBackup(
           makeMinimalBackup({ alerts: [alertItem({ type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null })] }), 'SKIP',
@@ -435,7 +435,7 @@ describe('ServerBackupService', () => {
 
       it('reports an alert that cannot be read as an error, and creates no copy of it', async () => {
         mockAlertGetById.mockResolvedValue(errResult('connection reset'));
-        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
         mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
         const result = await ServerBackupService.restoreBackup(
           makeMinimalBackup({ alerts: [alertItem({ type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null })] }), 'SKIP',
@@ -454,7 +454,7 @@ describe('ServerBackupService', () => {
 
       it('skips an alert the server has, whatever its regex', async () => {
         mockAlertGetById.mockResolvedValue(okResult({ id: CH, revision: 3 }));
-        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
         mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
         const result = await ServerBackupService.restoreBackup(
           makeMinimalBackup({ alerts: [alertItem({ type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: '[unclosed' })] }), 'SKIP',
@@ -466,7 +466,7 @@ describe('ServerBackupService', () => {
       it('reports an alert whose regex does not compile, and restores the alert after it', async () => {
         mockAlertGetById.mockResolvedValue(notFound());
         mockAlertCreate.mockResolvedValue(okResult({ id: CH }));
-        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+        mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
         mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
         const result = await ServerBackupService.restoreBackup(makeMinimalBackup({
           alerts: [
@@ -487,7 +487,7 @@ describe('ServerBackupService', () => {
         settings: [{ key: 'test.key', value: 'val', type: 'string', description: null, category: 'test' }],
       });
       mockSettingsGetByKey.mockResolvedValue(okResult({ key: 'test.key', value: 'old' }));
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -505,7 +505,7 @@ describe('ServerBackupService', () => {
       });
       mockSettingsGetByKey.mockResolvedValue(okResult({ key: 'test.key', value: 'old' }));
       mockSettingsUpsert.mockResolvedValue(okResult({ key: 'test.key', value: 'val' }));
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'OVERWRITE');
@@ -522,7 +522,7 @@ describe('ServerBackupService', () => {
       });
       mockSettingsGetByKey.mockResolvedValue(notFound());
       mockSettingsUpsert.mockResolvedValue(okResult({ key: 'new.key', value: 'val' }));
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -538,7 +538,7 @@ describe('ServerBackupService', () => {
       const backup = makeMinimalBackup({ settings: [item('smtp.auth_pass', 'P'), item('smtp.from', 'a@example.test'), item('smtp.host', 'mail.example.test')] });
       mockSettingsGetByKey.mockImplementation(async (key: string) => okResult({ key, value: 'old' }));
       mockSettingsUpsert.mockResolvedValue(okResult({}));
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       await ServerBackupService.restoreBackup(backup, 'OVERWRITE');
@@ -551,7 +551,7 @@ describe('ServerBackupService', () => {
         settings: [{ key: 'smtp.auth_pass', value: '__REDACTED__', type: 'password', description: null, category: 'smtp' }],
       });
       mockSettingsGetByKey.mockResolvedValue(errResult('connection reset'));
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, mode);
@@ -567,7 +567,7 @@ describe('ServerBackupService', () => {
         tags: [{ id: 't-1', name: 'ER', color: '#FF0000' }],
       });
       mockSelectWhere.mockResolvedValue([{ id: 't-1' }]);
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -583,7 +583,7 @@ describe('ServerBackupService', () => {
         tags: [{ id: 't-1', name: 'ER', color: '#FF0000' }],
       });
       mockSelectWhere.mockResolvedValue([]);
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -598,7 +598,7 @@ describe('ServerBackupService', () => {
       const backup = makeMinimalBackup({
         channels: [{ id: 'ch-1', name: 'Test' } as never],
       });
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 1, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 1, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -630,7 +630,7 @@ describe('ServerBackupService', () => {
       const backup = makeMinimalBackup({
         globalScripts: { deploy: 'console.log("deploy")', undeploy: '', preprocessor: '', postprocessor: '' },
       });
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult(backup.globalScripts));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -646,7 +646,7 @@ describe('ServerBackupService', () => {
     it('restores global scripts in the languages the backup recorded', async () => {
       const languages = { deploy: 'TYPESCRIPT', undeploy: 'JAVASCRIPT', preprocessor: 'JAVASCRIPT', postprocessor: 'JAVASCRIPT' } as const;
       const backup = makeMinimalBackup({ globalScripts: { deploy: "logger.info('up');", undeploy: '', preprocessor: '', postprocessor: '', languages } });
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult(backup.globalScripts));
 
       await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -659,7 +659,7 @@ describe('ServerBackupService', () => {
     it('restores a TypeScript global script with type errors as JavaScript and keeps the rest', async () => {
       const languages = { deploy: 'TYPESCRIPT', undeploy: 'JAVASCRIPT', preprocessor: 'JAVASCRIPT', postprocessor: 'JAVASCRIPT' } as const;
       const backup = makeMinimalBackup({ globalScripts: { deploy: 'const n: number = "x";', undeploy: 'logger.info(1);', preprocessor: '', postprocessor: '', languages } });
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockImplementation(async (input: { languages?: Record<string, string> }) =>
         (input.languages?.['deploy'] === 'TYPESCRIPT' ? refused('INVALID_INPUT', 'type errors') : okResult(backup.globalScripts)));
 
@@ -679,7 +679,7 @@ describe('ServerBackupService', () => {
     it('does not restore a TypeScript global script as JavaScript when the type checker failed', async () => {
       const languages = { deploy: 'TYPESCRIPT', undeploy: 'JAVASCRIPT', preprocessor: 'JAVASCRIPT', postprocessor: 'JAVASCRIPT' } as const;
       const backup = makeMinimalBackup({ globalScripts: { deploy: "logger.info('up');", undeploy: 'logger.info(1);', preprocessor: '', postprocessor: '', languages } });
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       const timeout = 'Could not type-check the TypeScript scripts: Type-checking took longer than 30000 ms and was stopped.';
       mockGlobalScriptUpdate.mockImplementation(async (input: { languages?: Record<string, string> }) =>
         // Only the TypeScript save fails: a JavaScript retry would succeed, so the fallback shows if it runs.
@@ -697,7 +697,7 @@ describe('ServerBackupService', () => {
 
     it('reports a global script that fails in either language and restores the rest', async () => {
       const backup = makeMinimalBackup({ globalScripts: { deploy: 'not js (', undeploy: 'logger.info(1);', preprocessor: '', postprocessor: '' } });
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockImplementation(async (input: { deploy?: string }) =>
         (input.deploy === 'not js (' ? errResult('does not compile') : okResult(backup.globalScripts)));
 
@@ -716,7 +716,7 @@ describe('ServerBackupService', () => {
       });
       mockGlobalMapGetByKey.mockResolvedValue(okResult({ key: 'counter', value: '10' }));
       mockGlobalMapUpsert.mockResolvedValue(okResult({ key: 'counter', value: '42' }));
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'OVERWRITE');
@@ -733,7 +733,7 @@ describe('ServerBackupService', () => {
       });
       mockGlobalMapGetByKey.mockResolvedValue(notFound());
       mockGlobalMapUpsert.mockResolvedValue(okResult({ key: 'counter', value: '42' }));
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'OVERWRITE');
@@ -749,7 +749,7 @@ describe('ServerBackupService', () => {
       });
       mockConfigMapGetByKey.mockResolvedValue(notFound());
       mockConfigMapUpsert.mockResolvedValue(okResult({ category: 'app', name: 'version', value: '1.0' }));
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -765,7 +765,7 @@ describe('ServerBackupService', () => {
         groupMemberships: [{ channelGroupId: 'g-1', channelId: 'ch-1' }],
       });
       mockSelectWhere.mockResolvedValue([]);
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -781,7 +781,7 @@ describe('ServerBackupService', () => {
         tagAssignments: [{ tagId: 't-1', channelId: 'ch-1' }],
       });
       mockSelectWhere.mockResolvedValue([]);
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -795,7 +795,7 @@ describe('ServerBackupService', () => {
     it('emits SERVER_RESTORED event', async () => {
       const { emitEvent } = await import('../../lib/event-emitter.js');
       const backup = makeMinimalBackup();
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -817,7 +817,7 @@ describe('ServerBackupService', () => {
       mockSettingsUpsert.mockResolvedValue(okResult({}));
       mockGlobalMapGetByKey.mockResolvedValue(notFound());
       mockGlobalMapUpsert.mockResolvedValue(okResult({}));
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
 
       const result = await ServerBackupService.restoreBackup(backup, 'SKIP');
@@ -835,7 +835,7 @@ describe('ServerBackupService', () => {
       mode: 'SKIP' | 'OVERWRITE',
       section: string,
     ): Promise<RestoreSectionResult> {
-      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [] }));
+      mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
       mockGlobalScriptUpdate.mockResolvedValue(okResult({ deploy: '', undeploy: '', preprocessor: '', postprocessor: '' }));
       const result = await ServerBackupService.restoreBackup(makeMinimalBackup(overrides as Partial<ServerBackup>), mode);
       if (!result.ok) throw new Error('restore failed');

@@ -173,6 +173,7 @@ export interface RestoreSectionResult {
   readonly updated: number;
   readonly skipped: number;
   readonly errors: readonly string[];
+  readonly notices?: readonly string[];
 }
 
 export interface ServerRestoreResult {
