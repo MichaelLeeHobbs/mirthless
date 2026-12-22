@@ -95,6 +95,8 @@ const PAGES = {
   'collection-records': '/collections/k1/records',
   'collection-record-edit': { url: '/collections/k1/records', click: 'ACC20480' },
   datasources: '/datasources',
+  // Another host asks for the password again (D-409).
+  'datasource-edit': { url: '/datasources', click: 'Edit data source', fill: { Host: 'ehr-replica-2.example.test' } },
   'global-map': '/global-map',
   'config-map': '/config-map',
   certificates: '/certificates',

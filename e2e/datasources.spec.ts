@@ -72,7 +72,7 @@ test.describe('Data Sources', () => {
     expect(stored).not.toHaveProperty('password');
   });
 
-  test('password field is never pre-filled on edit', async ({ page }) => {
+  test('password field is never pre-filled on edit, and is asked for when the host changes', async ({ page }) => {
     await openDataSources(page);
     await sourceRow(page, TEST_DS_NAME).getByRole('button', { name: 'Edit data source' }).click();
 
@@ -82,8 +82,15 @@ test.describe('Data Sources', () => {
     await expect(dialog.getByLabel('User')).toHaveValue('galvanigraph');
     await expect(dialog.getByLabel('Password (leave blank to keep)')).toHaveValue('');
 
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(dialog).toBeHidden();
+    const update = dialog.getByRole('button', { name: 'Update', exact: true });
+    await expect(update).toBeEnabled();
+    await dialog.getByLabel('Host').fill('127.0.0.1');
+    await expect(dialog.getByText('Type the password again', { exact: false })).toBeVisible();
+    await expect(update).toBeDisabled();
+    await dialog.getByLabel('Password').fill('galvanigraph_dev');
+    await update.click();
+    await expect(dialog).toBeHidden({ timeout: 10_000 });
+    await expect(sourceRow(page, TEST_DS_NAME).getByText('127.0.0.1:5432/galvanigraph', { exact: true })).toBeVisible();
   });
 
   test('create stays disabled until required fields are filled', async ({ page }) => {

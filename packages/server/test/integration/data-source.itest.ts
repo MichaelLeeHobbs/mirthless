@@ -2,7 +2,7 @@
 
 import { beforeAll, afterAll, afterEach, expect, it } from 'vitest';
 import { ConnectionPool } from '@galvanigraph/connectors';
-import { describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { describeIntegration, heldTransactions, loadServerModules, unwrap, waitForBlocked, type ServerModules } from './_setup.js';
 
 function dbParts(): { host: string; port: number; database: string; user: string; password: string } {
   const url = new URL(process.env.DATABASE_URL ?? '');
@@ -18,12 +18,14 @@ function dbParts(): { host: string; port: number; database: string; user: string
 describeIntegration('DataSourceService (real Postgres)', () => {
   let mods: ServerModules;
   const created: string[] = [];
+  const { hold, end, endAll } = heldTransactions(() => mods.pool);
 
   beforeAll(async () => {
     mods = await loadServerModules();
   });
 
   afterEach(async () => {
+    await endAll();
     const { db, schema, eq } = mods;
     for (const id of created.splice(0)) {
       await db.delete(schema.dataSources).where(eq(schema.dataSources.id, id));
@@ -96,6 +98,35 @@ describeIntegration('DataSourceService (real Postgres)', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.message).toMatch(/exceeding maxRows/);
+  });
+
+  it('SEC-CRD-04: changes its connection only with a password, and keeps the stored one otherwise', async () => {
+    const name = await makeSource(true);
+    const id = created[0]!;
+
+    const refused = await mods.DataSourceService.update(id, { host: 'other.example.test', maxRows: 7 });
+    expect(refused).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+    expect(unwrap(await mods.DataSourceService.getById(id))).toMatchObject({ host: dbParts().host, maxRows: 10_000 });
+
+    const { host, port, database, user, password } = dbParts();
+    unwrap(await mods.DataSourceService.update(id, { host, port, database, user, tls: false, maxRows: 7 }));
+    expect(unwrap(await mods.DataSourceService.runQuery(name, 'SELECT 1 AS n', []))).toEqual([{ n: 1 }]);
+
+    unwrap(await mods.DataSourceService.update(id, { host: 'other.example.test', password: 'typed' }));
+    unwrap(await mods.DataSourceService.update(id, { host, password }));
+    expect(unwrap(await mods.DataSourceService.runQuery(name, 'SELECT 2 AS n', []))).toEqual([{ n: 2 }]);
+  });
+
+  it('SEC-CRD-04: compares an update with the connection saved just before it', async () => {
+    await makeSource(true);
+    const id = created[0]!;
+    const holder = await hold("UPDATE data_sources SET host = 'moved.example.test' WHERE id = $1", [id]);
+
+    const update = mods.DataSourceService.update(id, { host: dbParts().host });
+    await waitForBlocked(mods.pool, 'select');
+    await end(holder, 'COMMIT');
+
+    expect(await update).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
   });
 
   it('fails with NOT_FOUND after the data source is deleted (pool invalidated)', async () => {

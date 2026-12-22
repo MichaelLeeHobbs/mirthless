@@ -794,6 +794,10 @@ An import before this release left all of these settings out and said nothing. *
 
 Do not import the export again over a channel you have edited since: OVERWRITE replaces the whole channel, scripts and destinations included, with what the export holds.
 
+## Moving a data source needs its password again (D-409)
+
+An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
