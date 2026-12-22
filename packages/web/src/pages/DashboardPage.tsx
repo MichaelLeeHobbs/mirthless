@@ -291,7 +291,6 @@ export function DashboardPage(): ReactNode {
       {sendMessageTarget ? (
         <Suspense fallback={null}>
           <SendMessageDialog
-            open
             onClose={() => { setSendMessageTarget(null); }}
             channelId={sendMessageTarget.id}
             channelName={sendMessageTarget.name}

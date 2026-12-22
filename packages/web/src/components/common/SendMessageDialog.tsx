@@ -3,50 +3,41 @@ import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogContent from '@mui/material/DialogContent';
 import DialogActions from '@mui/material/DialogActions';
+import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import { TextEditor } from '../editors/TextEditor.js';
-import { useNotification } from '../../stores/notification.store.js';
 import { useSendMessage } from '../../hooks/use-deployment.js';
+import { changeUnsentMessage, unsentMessage } from '../../lib/unsent-messages.js';
 
 interface SendMessageDialogProps {
-  readonly open: boolean;
   readonly onClose: () => void;
   readonly channelId: string;
   readonly channelName: string;
 }
 
-export function SendMessageDialog({ open, onClose, channelId, channelName }: SendMessageDialogProps): ReactNode {
-  const [content, setContent] = useState('');
-  const { notify } = useNotification();
+/** Mount it to open it: what it holds is the channel's it was mounted for. */
+export function SendMessageDialog({ onClose, channelId, channelName }: SendMessageDialogProps): ReactNode {
+  const [unsent] = useState(() => unsentMessage(channelId));
+  const [content, setContent] = useState(unsent?.content ?? '');
   const sendMessage = useSendMessage();
 
   const handleSend = (): void => {
     if (!content.trim()) return;
-    // Fire-and-forget: the dialog closes now and the outcome arrives as a notification.
-    sendMessage.mutate(
-      { channelId, content },
-      {
-        onSuccess: () => {
-          notify('Message sent successfully', 'success');
-        },
-        onError: (error) => {
-          notify(`Failed to send message: ${error.message}`, 'error');
-        },
-      },
-    );
-    setContent('');
+    if (unsent !== undefined) changeUnsentMessage(channelId, unsent, '');
+    // The dialog closes now and the outcome arrives as a notification (D-116).
+    sendMessage.mutate({ channelId, channelName, content });
     onClose();
   };
 
   const handleClose = (): void => {
-    setContent('');
+    if (unsent !== undefined) changeUnsentMessage(channelId, unsent, content);
     onClose();
   };
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
+    <Dialog open onClose={handleClose} maxWidth="md" fullWidth>
       <DialogTitle>
         Send Message
         <Typography variant="body2" sx={{
@@ -56,6 +47,13 @@ export function SendMessageDialog({ open, onClose, channelId, channelName }: Sen
         </Typography>
       </DialogTitle>
       <DialogContent>
+        {unsent !== undefined ? (
+          <Alert severity="warning">
+            {unsent.mayHaveArrived
+              ? "It is not known whether this message arrived. Look at the channel's messages before you send it again."
+              : 'This message was not sent.'}
+          </Alert>
+        ) : null}
         <Box sx={{ mt: 1 }}>
           <TextEditor label="Message" value={content} onChange={setContent} language="hl7" height="300px" />
         </Box>

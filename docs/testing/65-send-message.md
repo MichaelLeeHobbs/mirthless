@@ -19,8 +19,8 @@
 | 65.5 | Send to stopped channel           | Attempt to send message to a STOPPED channel                    | Error notification displayed (channel not accepting messages)       |        |       |
 | 65.6 | Send to undeployed channel        | Attempt to send message to an UNDEPLOYED channel                | Error notification displayed (channel not deployed)                 |        |       |
 | 65.7 | Send empty message                | Open dialog, leave editor empty, click Send                     | Validation error prevents send (empty message not allowed)          |        |       |
-| 65.8 | Dialog closes after success       | Send a valid message                                            | Dialog automatically closes after successful send                   |        |       |
-| 65.9 | Dialog shows error on failure     | Send message when server returns an error (e.g., network issue) | Error message displayed within dialog or as toast, dialog stays open|        |       |
+| 65.8 | Dialog closes at once             | Send a valid message                                            | Dialog closes before the answer, then a success toast               |        |       |
+| 65.9 | Text is kept on failure           | Send while the server refuses or cannot be reached *(automated: SendMessageDialog.test.tsx, channel-deploy.spec.ts)* | Error toast with the channel and the reason: "was not sent" when the server refused, "It is not known whether" when nobody answered. Opening the dialog for that channel again shows the text and a warning; sending it or emptying it clears it, Cancel keeps it |        |       |
 
 ## Edge Cases
 
