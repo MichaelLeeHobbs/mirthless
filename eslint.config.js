@@ -43,6 +43,7 @@ const SHARED_HELPERS = [
   { names: 'createSlots|withSlot|withHashSlot', home: '@galvanigraph/core-util (slots.ts)' },
   { names: 'decodeWindows1252|windows1252Decoder', home: '@galvanigraph/core-util (windows-1252.ts, D-351)' },
   { names: 'settleWithin', home: '@galvanigraph/core-util (settle-within.ts)' },
+  { names: 'trimEndOf', home: '@galvanigraph/core-util (trim-end-of.ts)' },
   { names: 'routeTemplate|routeLabel', home: 'packages/server/src/lib/route-template.ts' },
   { names: 'closeServer|waitForBlocked', home: 'packages/server/test/integration/_setup.ts' },
 ];
@@ -65,7 +66,13 @@ const permissionCheckSelectors = [
 const idSchemaSelectors = [
   { selector: 'CallExpression[callee.property.name=/^(uuid|uuidv[0-9]+|guid)$/]', message: 'Read an id with idSchema from @galvanigraph/core-models (schemas/id.schema.ts), which lowercases it.' },
 ];
-const sharedHelperSelectors = [...permissionCheckSelectors, ...idSchemaSelectors, ...SHARED_HELPERS.flatMap(({ names, home }) => [
+const trimEndSelectors = [
+  {
+    selector: 'CallExpression[callee.property.name=/^replace(All)?$/] > Literal[regex.pattern=/^(\\\\.|\\[[^\\]]+\\]|[^\\\\[])[+*]\\$$/]',
+    message: 'This pattern takes time that grows with the square of a run: use trimEndOf from @galvanigraph/core-util, or trimEnd() for white space.',
+  },
+];
+const sharedHelperSelectors = [...permissionCheckSelectors, ...trimEndSelectors, ...idSchemaSelectors, ...SHARED_HELPERS.flatMap(({ names, home }) => [
   { selector: `:not(ExportNamedDeclaration) > FunctionDeclaration[id.name=/^(${names})$/]`, message: `Import this from ${home} instead of copying it.` },
   { selector: `:not(ExportNamedDeclaration) > VariableDeclaration > VariableDeclarator[id.name=/^(${names})$/][init.type=/^(ArrowFunctionExpression|FunctionExpression)$/]`, message: `Import this from ${home} instead of copying it.` },
 ])];

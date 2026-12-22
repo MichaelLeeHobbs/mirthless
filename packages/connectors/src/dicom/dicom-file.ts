@@ -1,4 +1,5 @@
 import { inflateRawSync } from 'node:zlib';
+import { trimEndOf } from '@galvanigraph/core-util';
 
 // The bytes of a DICOM file (PS3.10): its file meta information and its dataset, which is kept as
 // it is. The library's own reader and writer rewrite a dataset and leave out what they do not know
@@ -50,7 +51,7 @@ function explicitHeader(bytes: Buffer, at: number): ElementHeader {
 }
 
 function text(bytes: Buffer): string {
-  return bytes.toString('latin1').replace(/[\0 ]+$/, '');
+  return trimEndOf(bytes.toString('latin1'), '\0 ');
 }
 
 /** Far more than a dataset worth deflating; what a hostile one may grow to. */
