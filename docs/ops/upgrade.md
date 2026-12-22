@@ -871,7 +871,7 @@ A File or SFTP source left a file whose message could not be stored in place and
 
 A File destination with `binary` on wrote what it could decode when the message was not base64: HL7 text gave a file of a few wrong bytes, and the message read SENT. It is now an ERROR that says so, and nothing is written. If a channel starts to fail this way, its content is plain text: turn `binary` off, or have a transformer make the base64. On a destination whose queue has retry count 0, such a message holds those behind it until you do one of these or remove it from the queue.
 
-A message in which a script left half of a character, by cutting text in the middle of an emoji, was sent by most destinations with U+FFFD (a question mark in a diamond) in its place, and read SENT. It is now an ERROR on every destination, and nothing is sent. See "Every destination" in the [connector reference](../user/connector-reference.md) for how to cut text instead.
+A message in which a script left half of a character, by cutting text in the middle of an emoji, was sent by most destinations with U+FFFD (a question mark in a diamond) in its place, and read SENT. It is now an ERROR on every destination, nothing is sent, and no queue retries it. See "Every destination" in the [connector reference](../user/connector-reference.md) for how to cut text instead.
 
 ## Standard upgrade (Docker)
 

@@ -322,6 +322,7 @@ describe('DatabaseDispatcher', () => {
   it.each([
     ['a variable', false, { content: 'HL7', variables: { name: 'a\ud83d' } }],
     ['a variable, in a transaction', true, { content: 'HL7', variables: { name: 'a\ud83d' } }],
+    ['an item of an array, which the driver writes as text too', false, { content: 'HL7', variables: { name: ['b', ['a\ud83d']] } }],
     ['the message\'s own JSON', false, { content: '{"name":"a\\ud83d"}' }],
   ])('runs no statement with half of a surrogate pair from %s', async (_from, useTransaction, message) => {
     const { pool, queryFn, txQueryFn } = makeMockPool();
@@ -330,7 +331,7 @@ describe('DatabaseDispatcher', () => {
 
     const result = await dispatcher.send(makeMessage(message), AbortSignal.timeout(5_000));
 
-    expect(!result.ok && result.error.message).toContain('half of a character (U+D83D)');
+    expect(result.value).toMatchObject({ status: 'ERROR', final: true, errorMessage: expect.stringContaining('half of a character (U+D83D)') });
     expect(queryFn).not.toHaveBeenCalled();
     expect(txQueryFn).not.toHaveBeenCalled();
   });

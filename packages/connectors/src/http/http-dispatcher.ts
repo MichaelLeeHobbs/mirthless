@@ -3,7 +3,7 @@
 
 import * as https from 'node:https';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import { fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { answerText } from '../answer.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { redirectMessage } from '../redirect.js';
@@ -84,7 +84,7 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
   }
 
   async send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>> {
-    return tryCatch(async () => {
+    return attemptSend(async () => {
       if (!this.started) {
         throw new Error('Dispatcher not started');
       }

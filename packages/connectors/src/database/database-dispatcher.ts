@@ -1,5 +1,5 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import { variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { toPoolConfig, type DatabasePool } from './connection-pool.js';
 import { prepare, type PreparedQuery } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
@@ -103,9 +103,9 @@ export class DatabaseDispatcher implements DestinationConnectorRuntime {
   }
 
   private async execute(message: ConnectorMessage, useTransaction: boolean): Promise<Result<ConnectorResponse>> {
-    return tryCatch(async () => {
+    return attemptSend(async () => {
       const { sql, params } = this.prepared(message);
-      for (const param of params) if (typeof param === 'string') wholeCharacters(param);
+      for (const value of params.flat(Infinity)) if (typeof value === 'string') wholeCharacters(value);
       const result = useTransaction
         ? await this.pool.transaction((tx) => tx.query(sql, params))
         : await this.pool.query(sql, params);

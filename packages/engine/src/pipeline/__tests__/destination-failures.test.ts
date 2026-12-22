@@ -84,8 +84,9 @@ describe('content with half of a surrogate pair (#441)', () => {
 
   it('is found after the template is filled in', async () => {
     const send = vi.fn();
-    await run('NEVER', send, '$c("name", "\ud83d");', undefined, 'name=${name}');
+    const store = await run('NEVER', send, '$c("name", "\ud83d");', undefined, 'name=${name}');
     expect(send).not.toHaveBeenCalled();
+    expect(store.storeContent).toHaveBeenCalledWith(CHANNEL, 3, 1, CONTENT_TYPE.PROCESSING_ERROR, expect.stringContaining('half of a character (U+D83D)'), 'TEXT');
   });
 
   it('is sent when both halves are there', async () => {

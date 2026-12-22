@@ -131,7 +131,7 @@ describe('decodeBase64 (#441)', () => {
     ['as Node writes it', 'APv/AQ=='],
     ['in the URL-safe alphabet', 'APv_AQ=='],
     ['without padding', 'APv/AQ'],
-    ['in lines, with a line break at the end', 'APv/\r\nAQ==\r\n'],
+    ['in indented lines, with a line break at the end', '  APv/\r\n\tAQ==\r\n'],
   ])('reads base64 %s', (_how, text) => {
     expect(decodeBase64(text)).toEqual(bytes);
   });
@@ -142,6 +142,7 @@ describe('decodeBase64 (#441)', () => {
 
   it.each([
     ['HL7 text', 'MSH|^~\\&|A', 'The content is not base64: it holds the character U+007C'],
+    ['words of a length that fits', 'PATIENT NOT FOUND', 'The content is not base64: it holds the character U+0020'],
     ['two values one after the other', 'QQ==QQ==', 'The content is not base64: it holds the character U+003D'],
     ['a character outside the first plane', 'QQ\ud83d\ude00', 'The content is not base64: it holds the character U+1F600'],
     ['a value that is cut short', 'APv/A', 'The content is not base64: its length is that of no base64 text'],

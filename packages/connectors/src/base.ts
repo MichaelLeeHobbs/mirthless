@@ -1,4 +1,4 @@
-import { fillPlaceholders, halfCharacter, loneSurrogate, placeholderNames, recordLookup, type Result } from '@galvanigraph/core-util';
+import { fillPlaceholders, halfCharacter, loneSurrogate, placeholderNames, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
 
 export interface ConnectorLifecycle {
   onDeploy(): Promise<Result<void>>;
@@ -118,11 +118,22 @@ export function fillVariables(text: string, message: Pick<ConnectorMessage, 'var
   return message.variables ? wholeCharacters(fillPlaceholders(text, recordLookup(message.variables))) : text;
 }
 
-/** Throws for a value a script cut through a character: it would be sent with U+FFFD in it, and read SENT. */
+/** Why a message can never be sent as it is. Thrown in {@link attemptSend}, which makes it final. */
+export class UnsendableError extends Error {}
+
+/** `tryCatch` for a send: an {@link UnsendableError} is an ERROR that no queue retries. */
+export function attemptSend(send: () => Promise<ConnectorResponse>): Promise<Result<ConnectorResponse>> {
+  return tryCatch(() => send().catch((err: unknown) => {
+    if (!(err instanceof UnsendableError)) throw err;
+    return { status: 'ERROR' as const, content: '', errorMessage: err.message, final: true as const };
+  }));
+}
+
+/** Throws an {@link UnsendableError} for a value a script cut through a character: it would be sent with U+FFFD in it, and read SENT. */
 export function wholeCharacters(filled: string): string {
   const half = loneSurrogate(filled);
   if (half === null) return filled;
-  throw new Error(`A value filled in from the message holds ${halfCharacter(half)}; nothing was sent`);
+  throw new UnsendableError(`A value filled in from the message holds ${halfCharacter(half)}; nothing was sent`);
 }
 
 /** The names {@link fillVariables} looks up in these texts. */

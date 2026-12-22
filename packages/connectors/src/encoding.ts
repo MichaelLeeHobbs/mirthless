@@ -141,9 +141,9 @@ export function encodeText(text: string, charset: BufferEncoding): Buffer {
   throw new Error(`The text holds the character ${codePointName(text.slice(at, at + 2))}, which the charset ${charset} does not have`);
 }
 
-/** Node leaves out what is not base64, without an error, and stops at the padding. */
+/** Node leaves out what is not base64, without an error, and stops at the padding. Spaces between words are not base64. */
 export function decodeBase64(text: string): Buffer {
-  const compact = text.replace(/\s+/g, '');
+  const compact = text.split(/[\r\n]+/).map((line) => line.trim()).join('');
   const digits = trimEndOf(compact, '=');
   const other = /[^A-Za-z0-9+/_-]/u.exec(digits);
   if (other !== null) throw new Error(`The content is not base64: it holds the character ${codePointName(other[0])}`);
