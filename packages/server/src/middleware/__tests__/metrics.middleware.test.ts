@@ -11,7 +11,7 @@ vi.mock('../../lib/metrics.js', () => ({
   httpRequestTotal: { inc: mockInc },
 }));
 
-import { metricsMiddleware, normalizePath } from '../metrics.middleware.js';
+import { metricsMiddleware } from '../metrics.middleware.js';
 import type { Request, Response } from 'express';
 
 interface MockRequest {
@@ -53,7 +53,7 @@ describe('metricsMiddleware', () => {
   });
 
   it('records duration and count after response finishes', () => {
-    const req = createMockRequest({ method: 'POST', path: '/api/v1/channels' });
+    const req = createMockRequest({ method: 'POST', baseUrl: '/api/v1', route: { path: '/channels' } });
     const res = createMockResponse();
     const next = vi.fn();
 
@@ -100,20 +100,25 @@ describe('metricsMiddleware', () => {
     expect(labels['route']).toBe('/api/v1/channels/:id');
   });
 
-  it('normalizes UUIDs in path when req.route is absent', () => {
-    const req = createMockRequest({
-      method: 'GET',
-      path: '/api/v1/channels/550e8400-e29b-41d4-a716-446655440000',
-    });
-    delete (req as Partial<MockRequest>).route;
-    const res = createMockResponse();
-    const next = vi.fn();
+  it('labels a request that matched no route the same whatever its path', () => {
+    for (const path of ['/nothing-1', '/api/v1/patients/MRN123', '/api/v1/channels/550e8400-e29b-41d4-a716-446655440000']) {
+      const res = createMockResponse();
+      metricsMiddleware(createMockRequest({ path }) as unknown as Request, res, vi.fn());
+      res.emit('finish');
+    }
 
-    metricsMiddleware(req as unknown as Request, res, next);
+    const routes = mockInc.mock.calls.map(([labels]) => (labels as Record<string, string>)['route']);
+    expect(routes).toEqual(['unmatched', 'unmatched', 'unmatched']);
+  });
+
+  it('labels a route the same however the caller wrote the case of its mount', () => {
+    const req = createMockRequest({ baseUrl: '/API/v1/Channels', route: { path: '/:id' } });
+    const res = createMockResponse();
+
+    metricsMiddleware(req as unknown as Request, res, vi.fn());
     res.emit('finish');
 
-    const labels = mockObserve.mock.calls[0]![0] as Record<string, string>;
-    expect(labels['route']).toBe('/api/v1/channels/:id');
+    expect(mockInc).toHaveBeenCalledWith({ method: 'GET', route: '/api/v1/channels/:id', status_code: '200' });
   });
 
   it('includes correct status_code label', () => {
@@ -187,45 +192,5 @@ describe('metricsMiddleware', () => {
     res.emit('finish');
 
     expect(mockObserve).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('normalizePath', () => {
-  it('replaces a single UUID with :id', () => {
-    const result = normalizePath('/api/v1/channels/550e8400-e29b-41d4-a716-446655440000');
-    expect(result).toBe('/api/v1/channels/:id');
-  });
-
-  it('replaces multiple UUIDs in the same path', () => {
-    const result = normalizePath(
-      '/api/v1/channels/550e8400-e29b-41d4-a716-446655440000/messages/a1b2c3d4-e5f6-7890-abcd-ef1234567890',
-    );
-    expect(result).toBe('/api/v1/channels/:id/messages/:id');
-  });
-
-  it('leaves paths without UUIDs unchanged', () => {
-    const result = normalizePath('/api/v1/channels');
-    expect(result).toBe('/api/v1/channels');
-  });
-
-  it('handles path with only a UUID', () => {
-    const result = normalizePath('/550e8400-e29b-41d4-a716-446655440000');
-    expect(result).toBe('/:id');
-  });
-
-  it('handles empty string', () => {
-    const result = normalizePath('');
-    expect(result).toBe('');
-  });
-
-  it('handles uppercase hex in UUIDs', () => {
-    const result = normalizePath('/api/v1/channels/550E8400-E29B-41D4-A716-446655440000');
-    expect(result).toBe('/api/v1/channels/:id');
-  });
-
-  it('does not replace partial UUID-like strings', () => {
-    // 7 hex digits in the first group, not 8
-    const result = normalizePath('/api/v1/channels/50e8400-e29b-41d4-a716-446655440000');
-    expect(result).toBe('/api/v1/channels/50e8400-e29b-41d4-a716-446655440000');
   });
 });

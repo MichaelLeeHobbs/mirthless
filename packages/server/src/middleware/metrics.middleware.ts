@@ -1,13 +1,14 @@
 import type { Request, Response, NextFunction } from 'express';
 import { httpRequestDuration, httpRequestTotal } from '../lib/metrics.js';
 
-const UUID_REGEX = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-
 const SKIP_PATHS = new Set(['/health', '/health/live', '/health/ready', '/metrics']);
 
-/** UUIDs become :id to keep metric label cardinality bounded. */
-export function normalizePath(path: string): string {
-  return path.replace(UUID_REGEX, ':id');
+/** A series is kept until the server restarts, so a label never holds text the caller wrote. */
+function routeLabel(req: Request): string {
+  const route = req.route as { readonly path: string } | undefined;
+  // baseUrl is the mount path as the caller typed it, which Express matches in any case.
+  // A parameter in a mount path would put its value here, so none may have one.
+  return route === undefined ? 'unmatched' : `${req.baseUrl.toLowerCase()}${route.path}`;
 }
 
 export function metricsMiddleware(req: Request, res: Response, next: NextFunction): void {
@@ -22,12 +23,9 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
   res.on('finish', () => {
     const durationNs = Number(process.hrtime.bigint() - start);
     const durationSec = durationNs / 1e9;
-    const route = normalizePath(
-      req.route?.path ? `${req.baseUrl}${req.route.path as string}` : req.path,
-    );
     const labels = {
       method: req.method,
-      route,
+      route: routeLabel(req),
       status_code: String(res.statusCode),
     };
     httpRequestDuration.observe(labels, durationSec);

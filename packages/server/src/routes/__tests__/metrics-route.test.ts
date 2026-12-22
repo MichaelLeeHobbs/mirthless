@@ -6,6 +6,16 @@ import type { AddressInfo } from 'node:net';
 import type { DeployedChannel, EngineManager } from '../../engine.js';
 import { ROUTE_TREE_LOAD_MS } from '../../../test/time-budgets.js';
 
+vi.mock('../../lib/principal.js', async (importOriginal) => {
+  const { standingFor } = await import('../../../test/standing.js');
+  return {
+    ...await importOriginal<typeof import('../../lib/principal.js')>(),
+    loadUserStanding: (): Promise<unknown> => Promise.resolve(standingFor({ id: 'u-1', username: 'kpatel', email: 'kpatel@example.test', role: 'viewer' })),
+  };
+});
+
+vi.mock('../../lib/session-live.js', () => ({ isSessionLive: (): Promise<boolean> => Promise.resolve(true) }));
+
 let server: Server;
 let url: string;
 let engine: EngineManager;
@@ -76,5 +86,43 @@ describe('GET /metrics', () => {
 
     expect(lines).toHaveLength(5);
     expect(lines.filter((l) => l.includes('{'))).toEqual([]);
+  });
+});
+
+describe('the route label of the HTTP metrics', () => {
+  async function requestLines(): Promise<readonly string[]> {
+    const res = await fetch(url, { headers: { connection: 'close' } });
+    return (await res.text()).split('\n').filter((l) => l.startsWith('http_requests_total{'));
+  }
+
+  async function request(path: string, init: RequestInit = {}): Promise<number> {
+    const res = await fetch(url.replace('/metrics', path), { ...init, headers: { connection: 'close', ...init.headers } });
+    await res.arrayBuffer();
+    return res.status;
+  }
+
+  it('gives unknown and refused paths one series per status code, with nothing of the path', async () => {
+    const { signAccessToken } = await import('../../lib/jwt.js');
+    const token = signAccessToken({ userId: 'u-1', sessionId: 's-1' });
+
+    for (const n of [1, 2, 3]) {
+      expect(await request(`/MRN-${String(n)}`)).toBe(404);
+      expect(await request(`/api/v1/patients/MRN-${String(n)}`)).toBe(401);
+      expect(await request(`/api/v1/patients/MRN-${String(n)}`, { headers: { authorization: `Bearer ${token}` } })).toBe(404);
+    }
+
+    const lines = await requestLines();
+    expect(lines.filter((l) => l.includes('MRN'))).toEqual([]);
+    expect(lines.filter((l) => l.includes('route="unmatched"')).map((l) => l.replace(/^.*status_code="(\d+)".*$/, '$1'))).toEqual(['404', '401']);
+  });
+
+  it('gives a route one series however the caller wrote its case', async () => {
+    const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' };
+    expect(await request('/api/v1/auth/login', init)).toBe(400);
+    expect(await request('/API/V1/Auth/login', init)).toBe(400);
+
+    const login = (await requestLines()).filter((l) => l.includes('/login'));
+    expect(login).toHaveLength(1);
+    expect(login[0]).toContain('route="/api/v1/auth/login"');
   });
 });

@@ -84,6 +84,8 @@ The server exposes Prometheus metrics at **`/metrics`**: Node's process metrics,
 | `galvanigraph_db_pool_total` | Gauge | Connections the server's database pool holds, idle ones and ones still connecting included, when read. The job queue has a pool of its own, which is not in it |
 | `galvanigraph_db_pool_idle` | Gauge | Idle connections of that pool, when read |
 
+A request's `route` label is the route's pattern, such as `/api/v1/channels/:id`, never the path that was asked for. A request that reached no route, because the path is unknown or it was refused before its route (no valid sign-in, or a rate limit), has the label `unmatched`, as do the files of `/api-docs`; its status code says which. The request log has the path of each one.
+
 **Access control — auth-gated by default.** `/metrics` requires authentication and the
 `system:info` permission **unless** `METRICS_PUBLIC=true` is set. Only set
 `METRICS_PUBLIC=true` when the endpoint is reachable solely by a **network-isolated**

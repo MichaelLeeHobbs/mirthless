@@ -763,6 +763,10 @@ A DATABASE source with an update mode now logs a WARN at deploy when its query, 
 
 An SMTP destination read SENT when the mail server refused some of the recipients and took the others, and said only how many. It now reads ERROR and raises its alert, the response names the recipients accepted and refused, and the message is not sent again by a queue, which would mail the others twice (D-398). An address that a mail server has always refused, for a recipient nobody noticed was gone, now makes every such message an error: remove it from the destination's settings.
 
+## HTTP metrics label requests by route only (D-406)
+
+In `http_requests_total` and `http_request_duration_seconds`, a request that reached no route now has the `route` label `unmatched`: an unknown path, a request refused before its route (no valid sign-in, or a rate limit) and the files of `/api-docs`. Before, the label was the path that was asked for. A dashboard or alert that selects one of those paths by its label finds nothing any more: select `route="unmatched"` with the status code, and read the paths in the request log.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
