@@ -867,6 +867,17 @@ Importing a channel, or restoring a backup, whose ID a deleted channel had faile
 
 The answer of `POST /channels/import` has a new field `notices`, and the event `CHANNEL_UNDELETED` is new on the Events page.
 
+## Channels imported from Mirth: settings an import left out without a word (D-420)
+
+The Mirth importer now carries or names more of a connector's settings, and imports a channel disabled where running without one would change a message. An import before this release left them out and said nothing. To see what it left out of the channels you run, preview their Mirth export again (`POST /api/v1/channels/import/mirth` with `dryRun`): that changes nothing here, and it names each setting. Do not import the export again over a channel you have edited since.
+
+Look first for:
+
+- an HTTP Sender with its headers or parameters from a map variable, a multipart form, base64 content, or a charset other than UTF-8;
+- an HTTP Listener that gave its channel XML of the request, or whose answer status a script sets: here it answers 200 to every message it takes.
+
+A new import also adds `charset=UTF-8` to the Content-Type of an HTTP Sender and of an HTTP Listener's answer, as Mirth does.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

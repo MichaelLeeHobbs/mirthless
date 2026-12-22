@@ -27,6 +27,11 @@ export function getNumber(obj: unknown, key: string, defaultValue: number): numb
   return defaultValue;
 }
 
+/** A number, or the text as written when it is not one: a `${...}` reference is filled at deploy. */
+export function numberOrReference(text: string): number | string {
+  return /^\d+$/.test(text.trim()) ? Number(text) : text;
+}
+
 export function getNestedRecord(obj: Record<string, unknown>, key: string): Record<string, unknown> | null {
   const val = obj[key];
   return isPlainObject(val) ? val : null;
