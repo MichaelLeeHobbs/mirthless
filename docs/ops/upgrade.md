@@ -446,7 +446,7 @@ An email that is not valid UTF-8, such as one in ISO-8859-1 with 8-bit parts, ha
 
 ## Messages of deleted channels (#202)
 
-Deleting a channel has always kept its messages, and the data pruner left them alone. It no longer does: a channel deleted from now on goes on being pruned by the settings it had (30 days when it had pruning on and no age), at the next scheduled run or **Run Now**. Turn its pruning off before you delete a channel whose messages are to stay; nobody can change its settings afterwards. Messages that are not processed or wait on a queue are not pruned.
+Deleting a channel has always kept its messages, and the data pruner left them alone. It no longer does: a channel deleted from now on goes on being pruned by the settings it had (30 days when it had pruning on and no age), at the next scheduled run or **Run Now**. Turn its pruning off before you delete a channel whose messages are to stay; afterwards only an import that brings the channel back changes its settings. Messages that are not processed or wait on a queue are not pruned.
 
 Channels deleted before the upgrade keep their messages: migration 0029 turns their pruning off. The Data pruner page lists every deleted channel that still has messages, and an administrator can remove them there, for a reason and with a record in the audit log (D-389). To have one of them pruned after all, run `UPDATE channels SET pruning_enabled = true, pruning_max_age_days = <days> WHERE id = '<id>';` as the owner.
 
@@ -861,6 +861,12 @@ A DATABASE connector on MySQL 8 without `tls` used to ask the server for its pub
 
 Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls` off. Turn on `tls`, or set the new `serverPublicKey` (in the editor, **Server public key**) to the server's key, and deploy the channel again ([DATABASE security](../user/connector-reference.md#database-security)). A user with `sha256_password` needs one of them at every login. A user with `mysql_native_password` is not affected.
 
+## Importing a channel that was deleted brings it back (#489)
+
+Importing a channel, or restoring a backup, whose ID a deleted channel had failed with a database error for that channel. Now Skip, Overwrite and a restore bring the deleted channel back under its ID, with its kept messages and the file's settings, and Create new makes a new channel ([details](api-automation.md#a-channel-that-was-deleted)). It comes back undeployed. The result of the import says how many of its messages are not delivered yet. Once you deploy and start it, it goes on with those its destinations can still take, however old they are.
+
+The answer of `POST /channels/import` has a new field `notices`, and the event `CHANNEL_UNDELETED` is new on the Events page.
+
 ## A message that could not be stored is in the log, with the reason (#441)
 
 A File or SFTP source left a file whose message could not be stored in place and read it again at the next poll without a word, and a TCP/MLLP source answered AE without one. Each now logs an ERROR with the reason, at every poll and for every file, so new errors after the upgrade can be about files that have been waiting for a while, and an outage of the database logs one for each waiting file. A file that can never be stored (text with U+0000 on a channel that stores its content without encryption, database error 22021) logs it until you take it out.
@@ -877,7 +883,7 @@ A message in which a script left half of a character, by cutting text in the mid
 
 An object or an array that the script of a JAVASCRIPT destination returned was stored as the response `[object Object]`, or as its items with commas between them. It is now JSON. A response transformer, a later destination or a postprocessor that reads such a response gets the JSON, and so does the sender when the source answers with this destination's response.
 
-## Compressed answers are decompressed for `httpFetch` and over `node:https` too (D-420, #441)
+## Compressed answers are decompressed for `httpFetch` and over `node:https` too (D-421, #441)
 
 The answer to `httpFetch`, and to an HTTP destination with `scheme` HTTPS or a TLS setting (a certificate, or a server certificate that is not checked), was kept compressed when the server sent it so, as unreadable text with a warning in the log. It is now decompressed (gzip, deflate in the zlib format, and br), up to 10 MB for `httpFetch` and 50 MiB for a destination. A script that calls `httpFetch` gets an error when the decompressed answer is larger, where it got the unreadable text before.
 

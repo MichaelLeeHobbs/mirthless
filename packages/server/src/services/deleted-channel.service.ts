@@ -1,7 +1,7 @@
 // Deleting a channel keeps its messages. Here they are listed, and removed at an administrator's word (#202, D-389).
 
 import { tryCatch, type Result } from 'stderr-lib';
-import { and, desc, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { ALL_CHANNELS, AUDIT_ACTION } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
 import { getEngine } from '../engine.js';
@@ -11,11 +11,11 @@ import { inTurn } from '../lib/channel-turns.js';
 import { db } from '../lib/db.js';
 import type { AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
+import { holdsMessageRows, messageCounts, type MessageCountRow } from '../lib/message-counts.js';
 import { PG_ERROR, pgCode } from '../lib/pg-error.js';
 import { ServiceError } from '../lib/service-error.js';
 import { AuditService, type AuditTransaction } from './audit.service.js';
 import { DEFAULT_MAX_AGE_DAYS } from './data-pruner.service.js';
-import { MESSAGE_CHILD_TABLES } from './message-delete-helper.js';
 
 export interface MessageNumbers {
   readonly messages: number;
@@ -33,39 +33,9 @@ export interface DeletedChannel extends MessageNumbers {
   readonly prunedAfterDays: number | null;
 }
 
-interface CountRow extends Record<string, unknown> {
-  readonly messages: string;
-  readonly undelivered: string;
-  readonly first: string | null;
-  readonly last: string | null;
-}
-
-// A row an earlier delete left behind is of no message, so it is not an undelivered one.
-// purge_deleted_channel (migration 0029) counts them the same way for its record.
-function counts(channelId: SQL): SQL {
-  return sql`
-    SELECT count(*) AS messages, min(received_at) AS first, max(received_at) AS last, (
-      SELECT count(*) FROM (
-        SELECT id FROM messages WHERE channel_id = ${channelId} AND NOT processed
-        UNION
-        SELECT cm.message_id FROM connector_messages cm
-        WHERE cm.channel_id = ${channelId} AND cm.status IN ('QUEUED', 'PENDING')
-          AND EXISTS (SELECT 1 FROM messages m WHERE m.channel_id = ${channelId} AND m.id = cm.message_id)
-      ) waiting
-    ) AS undelivered
-    FROM messages WHERE channel_id = ${channelId}
-  `;
-}
-
-/** Rows that an earlier delete left behind are of no message, and hold content all the same. */
-function holdsAnything(channelId: SQL): SQL {
-  const tables = ['messages', ...MESSAGE_CHILD_TABLES];
-  return sql.join(tables.map((table) => sql`EXISTS (SELECT 1 FROM ${sql.identifier(table)} WHERE channel_id = ${channelId})`), sql` OR `);
-}
-
 const isoOrNull = (value: string | null): string | null => (value === null ? null : new Date(value).toISOString());
 
-type Counted = CountRow & { readonly holds: boolean };
+type Counted = MessageCountRow & { readonly holds: boolean };
 
 /**
  * One statement for each channel. With the id a constant, Postgres plans only that channel's
@@ -74,7 +44,7 @@ type Counted = CountRow & { readonly holds: boolean };
  */
 async function countsOf(channelId: string): Promise<Counted | undefined> {
   const id = sql`${channelId}::uuid`;
-  return (await db.execute<Counted>(sql`SELECT (${holdsAnything(id)}) AS holds, n.* FROM (${counts(id)}) n`)).rows[0];
+  return (await db.execute<Counted>(sql`SELECT (${holdsMessageRows(id)}) AS holds, n.* FROM (${messageCounts(id)}) n`)).rows[0];
 }
 
 /** Counted by the function once it holds the channel's partitions, so the numbers are of what it removed. */

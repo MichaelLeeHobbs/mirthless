@@ -187,4 +187,6 @@ export interface ImportResult {
   readonly updated: number;
   readonly skipped: number;
   readonly errors: readonly string[];
+  /** What the importer has to know of channels that were imported: each one that had been deleted and is back. */
+  readonly notices: readonly string[];
 }

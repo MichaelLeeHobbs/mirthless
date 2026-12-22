@@ -127,6 +127,7 @@ describe('ChannelImportService.importChannels', () => {
         updated: 0,
         skipped: 0,
         errors: [],
+        notices: [],
       });
     }
   });
@@ -137,7 +138,7 @@ describe('ChannelImportService.importChannels', () => {
       retryCount: 0, retryIntervalMs: 0, rotateQueue: false, queueThreadCount: 1, waitForPrevious: false,
     };
     const result = await ChannelImportService.importChannels([makeEntry({ destinations: [database] })], 'SKIP');
-    expect(result.ok && result.value).toEqual({ created: 1, updated: 0, skipped: 0, errors: [] });
+    expect(result.ok && result.value).toEqual({ created: 1, updated: 0, skipped: 0, errors: [], notices: [] });
   });
 
   it('checks the group for new channels once before importing, and refuses the whole import when it fails', async () => {
@@ -205,7 +206,7 @@ describe('ChannelImportService metadata column names', () => {
     const result = await ChannelImportService.importChannels(entries, 'SKIP');
 
     expect(result.ok && result.value).toEqual({
-      created: 1, updated: 0, skipped: 0, errors: ['Channel "Orders": two metadata columns are named "PatientId"; not imported'],
+      created: 1, updated: 0, skipped: 0, errors: ['Channel "Orders": two metadata columns are named "PatientId"; not imported'], notices: [],
     });
   });
 });
