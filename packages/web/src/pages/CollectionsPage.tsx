@@ -51,7 +51,8 @@ export function CollectionsPage(): ReactNode {
   const deleteCollection = useDeleteCollection();
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  /** As it was when the dialog was filled from it. */
+  const [editing, setEditing] = useState<CollectionSummary | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [fieldsInput, setFieldsInput] = useState('');
@@ -64,7 +65,7 @@ export function CollectionsPage(): ReactNode {
   const canDelete = has(PERMISSION.COLLECTIONS_DELETE);
 
   const handleOpenCreate = (): void => {
-    setEditingId(null);
+    setEditing(null);
     setName('');
     setDescription('');
     setFieldsInput('');
@@ -74,7 +75,7 @@ export function CollectionsPage(): ReactNode {
   };
 
   const handleOpenEdit = (collection: CollectionSummary): void => {
-    setEditingId(collection.id);
+    setEditing(collection);
     setName(collection.name);
     setDescription(collection.description);
     setFieldsInput(collection.indexedFields.join(', '));
@@ -85,7 +86,7 @@ export function CollectionsPage(): ReactNode {
 
   const handleClose = (): void => {
     setDialogOpen(false);
-    setEditingId(null);
+    setEditing(null);
     setDialogError(null);
   };
 
@@ -102,8 +103,8 @@ export function CollectionsPage(): ReactNode {
     const onError = (err: Error): void => { setDialogError(err.message); };
     const onSuccess = (): void => { handleClose(); };
 
-    if (editingId) {
-      updateCollection.mutate({ id: editingId, input: { name, description, indexedFields, defaultTtlSeconds } }, { onSuccess, onError });
+    if (editing) {
+      updateCollection.mutate({ id: editing.id, input: { name, description, indexedFields, defaultTtlSeconds, revision: editing.revision } }, { onSuccess, onError });
     } else {
       createCollection.mutate({ name, description, indexedFields, defaultTtlSeconds }, { onSuccess, onError });
     }
@@ -213,7 +214,7 @@ export function CollectionsPage(): ReactNode {
       </TableContainer>
 
       <Dialog open={dialogOpen} onClose={() => { if (!saving) handleClose(); }} maxWidth="sm" fullWidth>
-        <DialogTitle>{editingId ? 'Edit Collection' : 'Create Collection'}</DialogTitle>
+        <DialogTitle>{editing ? 'Edit Collection' : 'Create Collection'}</DialogTitle>
         <DialogContent inert={saving}>
           {dialogError && <Alert severity="error" sx={{ mb: 2 }}>{dialogError}</Alert>}
           <TextField autoFocus margin="dense" label="Name" fullWidth value={name} onChange={(e) => { setName(e.target.value); }} />
@@ -243,7 +244,7 @@ export function CollectionsPage(): ReactNode {
             variant="contained"
             disabled={!name.trim() || parseFields(fieldsInput).length === 0 || !canWrite || saving}
           >
-            {editingId ? 'Update' : 'Create'}
+            {editing ? 'Update' : 'Create'}
           </Button>
         </DialogActions>
       </Dialog>

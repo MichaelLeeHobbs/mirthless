@@ -63,6 +63,7 @@ collection_records(
   fields       jsonb not null,
   payload      text,                    -- opaque to the store; scripts parse
   expire_at    timestamptz,             -- null = never
+  revision     integer not null default 1,  -- raised by every change (D-442)
   created_at   timestamptz not null default now()
 )
   index gin (fields)                              -- @> containment (equality match)

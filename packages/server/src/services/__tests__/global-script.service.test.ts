@@ -32,10 +32,12 @@ const mockSelectFrom = vi.fn().mockImplementation(() => {
 
 const mockSelect = vi.fn().mockReturnValue({ from: mockSelectFrom });
 
-const mockInsertValues = vi.fn().mockResolvedValue(undefined);
+/** What a write answers: the row it wrote, or none when the script was changed since it was read. */
+const mockWritten = vi.fn().mockResolvedValue([{ revision: 2 }]);
+const mockInsertValues = vi.fn().mockReturnValue({ onConflictDoNothing: () => ({ returning: mockWritten }) });
 const mockInsert = vi.fn().mockReturnValue({ values: mockInsertValues });
 
-const mockUpdateWhere = vi.fn().mockResolvedValue(undefined);
+const mockUpdateWhere = vi.fn().mockReturnValue({ returning: mockWritten });
 const mockSet = vi.fn().mockReturnValue({ where: mockUpdateWhere });
 const mockUpdate = vi.fn().mockReturnValue({ set: mockSet });
 
@@ -43,6 +45,7 @@ const mockDb = {
   select: mockSelect,
   insert: mockInsert,
   update: mockUpdate,
+  transaction: (work: (tx: unknown) => Promise<unknown>) => work(mockDb),
 };
 
 vi.mock('../../lib/db.js', () => ({
@@ -51,7 +54,9 @@ vi.mock('../../lib/db.js', () => ({
 }));
 
 vi.mock('drizzle-orm', () => ({
+  and: vi.fn((...conditions: unknown[]) => conditions),
   eq: vi.fn((_col: unknown, val: unknown) => ({ type: 'eq', val })),
+  sql: vi.fn(() => 'sql'),
 }));
 
 vi.mock('../../lib/event-emitter.js', () => ({
@@ -68,6 +73,7 @@ vi.setConfig({ testTimeout: 60_000 });
 
 const { GlobalScriptService } = await import('../global-script.service.js');
 const { isServiceError } = await import('../../lib/service-error.js');
+const { emitEvent } = await import('../../lib/event-emitter.js');
 
 function makeScriptRows(): Array<{ scriptType: string; script: string; updatedAt: Date }> {
   const now = new Date('2026-02-28T12:00:00Z');
@@ -153,17 +159,41 @@ describe('GlobalScriptService', () => {
   describe('update', () => {
     it('updates existing script row', async () => {
       pushFromResponse(makeScriptRows());
-      pushFromResponse([{ scriptType: 'DEPLOY' }]);
       pushFromResponse([
-        { scriptType: 'DEPLOY', script: 'new deploy', updatedAt: new Date() },
+        { scriptType: 'DEPLOY', script: 'new deploy', revision: 2, updatedAt: new Date() },
       ]);
 
-      const result = await GlobalScriptService.update({ deploy: 'new deploy' });
+      const result = await GlobalScriptService.update({ deploy: 'new deploy', revisions: { deploy: 1 } });
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.deploy).toBe('new deploy');
+      expect(result.value.revisions).toEqual({ deploy: 2, undeploy: 0, preprocessor: 0, postprocessor: 0 });
       expect(mockUpdate).toHaveBeenCalled();
+    });
+
+    it.each([['was changed since', 1], ['was saved first by someone else', 0]])(
+      'answers CONFLICT for a script that %s, and records no change',
+      async (_what, read) => {
+        pushFromResponse(makeScriptRows());
+        mockWritten.mockResolvedValueOnce([]);
+
+        const result = await GlobalScriptService.update({ deploy: 'mine', revisions: { deploy: read } });
+
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatchObject({ code: 'CONFLICT', message: 'The global deploy script has been modified by another user' });
+        expect(emitEvent).not.toHaveBeenCalled();
+      },
+    );
+
+    it('answers CONFLICT and writes nothing for a script that comes without its revision', async () => {
+      pushFromResponse(makeScriptRows());
+
+      const result = await GlobalScriptService.update({ deploy: 'mine' });
+
+      expect(result.error).toMatchObject({ code: 'CONFLICT' });
+      expect(mockUpdate).not.toHaveBeenCalled();
+      expect(mockInsert).not.toHaveBeenCalled();
     });
 
     it('refuses a script that does not compile and saves nothing', async () => {
@@ -178,12 +208,11 @@ describe('GlobalScriptService', () => {
 
     it('inserts when script row does not exist', async () => {
       pushFromResponse([]);
-      pushFromResponse([]);
       pushFromResponse([
         { scriptType: 'PREPROCESSOR', script: '// new pre', updatedAt: new Date() },
       ]);
 
-      const result = await GlobalScriptService.update({ preprocessor: '// new pre' });
+      const result = await GlobalScriptService.update({ preprocessor: '// new pre', revisions: { preprocessor: 0 } });
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
@@ -193,10 +222,9 @@ describe('GlobalScriptService', () => {
     // #228: the insert stored JavaScript for a never-saved script type-checked as TypeScript.
     it('stores a never-saved script sent without a language as TypeScript, the language it was checked in', async () => {
       pushFromResponse([]);
-      pushFromResponse([]);
       pushFromResponse([{ scriptType: 'PREPROCESSOR', script: 'return msg;', language: 'TYPESCRIPT' }]);
 
-      const result = await GlobalScriptService.update({ preprocessor: 'return msg;' });
+      const result = await GlobalScriptService.update({ preprocessor: 'return msg;', revisions: { preprocessor: 0 } });
 
       expect(result.ok).toBe(true);
       expect(mockInsertValues).toHaveBeenCalledWith({ scriptType: 'PREPROCESSOR', script: 'return msg;', language: 'TYPESCRIPT' });
@@ -205,9 +233,8 @@ describe('GlobalScriptService', () => {
     it('stores the language the request gives for a never-saved script', async () => {
       pushFromResponse([]);
       pushFromResponse([]);
-      pushFromResponse([]);
 
-      await GlobalScriptService.update({ preprocessor: 'return msg;', languages: { preprocessor: 'JAVASCRIPT' } });
+      await GlobalScriptService.update({ preprocessor: 'return msg;', languages: { preprocessor: 'JAVASCRIPT' }, revisions: { preprocessor: 0 } });
 
       expect(mockInsertValues).toHaveBeenCalledWith({ scriptType: 'PREPROCESSOR', script: 'return msg;', language: 'JAVASCRIPT' });
     });
@@ -224,10 +251,6 @@ describe('GlobalScriptService', () => {
 
     it('handles all 4 fields', async () => {
       pushFromResponse(makeScriptRows());
-      pushFromResponse([{ scriptType: 'DEPLOY' }]);
-      pushFromResponse([{ scriptType: 'UNDEPLOY' }]);
-      pushFromResponse([{ scriptType: 'PREPROCESSOR' }]);
-      pushFromResponse([{ scriptType: 'POSTPROCESSOR' }]);
       pushFromResponse(makeScriptRows());
 
       const result = await GlobalScriptService.update({
@@ -235,6 +258,7 @@ describe('GlobalScriptService', () => {
         undeploy: 'b',
         preprocessor: 'c',
         postprocessor: 'd',
+        revisions: { deploy: 1, undeploy: 1, preprocessor: 1, postprocessor: 1 },
       });
 
       expect(result.ok).toBe(true);
@@ -259,9 +283,8 @@ describe('GlobalScriptService', () => {
 
     it('saves a TypeScript script without type errors', async () => {
       pushFromResponse(makeScriptRows());
-      pushFromResponse([{ scriptType: 'DEPLOY' }]);
       pushFromResponse(makeScriptRows());
-      const result = await GlobalScriptService.update({ deploy: 'logger.info(`${channelName} deployed`);', languages: { deploy: 'TYPESCRIPT' } });
+      const result = await GlobalScriptService.update({ deploy: 'logger.info(`${channelName} deployed`);', languages: { deploy: 'TYPESCRIPT' }, revisions: { deploy: 1 } });
       expect(result.ok).toBe(true);
       expect(mockUpdate).toHaveBeenCalled();
     });
@@ -269,9 +292,8 @@ describe('GlobalScriptService', () => {
     it('does not let an older broken TypeScript script block saving another one', async () => {
       const rows = makeScriptRows().map((r) => (r.scriptType === 'UNDEPLOY' ? { ...r, script: 'const n: number = "x";', language: 'TYPESCRIPT' } : r));
       pushFromResponse(rows);
-      pushFromResponse([{ scriptType: 'DEPLOY' }]);
       pushFromResponse(rows);
-      const result = await GlobalScriptService.update({ deploy: '// fixed', languages: { deploy: 'TYPESCRIPT' } });
+      const result = await GlobalScriptService.update({ deploy: '// fixed', languages: { deploy: 'TYPESCRIPT' }, revisions: { deploy: 1 } });
       expect(result.ok).toBe(true);
     });
   });

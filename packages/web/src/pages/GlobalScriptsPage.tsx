@@ -32,6 +32,7 @@ interface ScriptsState {
   preprocessor: string;
   postprocessor: string;
   languages: Record<ScriptKey, ScriptLanguageCode>;
+  revisions: Record<ScriptKey, number>;
 }
 
 const EMPTY_SCRIPTS: ScriptsState = {
@@ -40,6 +41,7 @@ const EMPTY_SCRIPTS: ScriptsState = {
   preprocessor: '',
   postprocessor: '',
   languages: { ...NEW_CHANNEL_SCRIPT_LANGUAGES },
+  revisions: { deploy: 0, undeploy: 0, preprocessor: 0, postprocessor: 0 },
 };
 
 function scriptsFromApi(data: GlobalScriptsData): ScriptsState {
@@ -54,15 +56,17 @@ function scriptsFromApi(data: GlobalScriptsData): ScriptsState {
       preprocessor: loadedScriptLanguage(data.preprocessor, data.languages?.preprocessor),
       postprocessor: loadedScriptLanguage(data.postprocessor, data.languages?.postprocessor),
     },
+    revisions: data.revisions,
   };
 }
 
-/** Global scripts have no revision, so a script nobody touched here is left out: it may have been changed elsewhere since (D-441). */
+/** A script nobody touched here is left out: one changed elsewhere since would refuse the whole save (D-442). */
 function changedScripts(before: ScriptsState, after: ScriptsState): UpdateGlobalScriptsInput {
   const changed = TABS.map((t) => t.key).filter((k) => before[k] !== after[k] || before.languages[k] !== after.languages[k]);
   return {
     ...Object.fromEntries(changed.map((k) => [k, after[k]])),
     languages: Object.fromEntries(changed.map((k) => [k, after.languages[k]])),
+    revisions: Object.fromEntries(changed.map((k) => [k, before.revisions[k]])),
   };
 }
 

@@ -144,7 +144,7 @@ function RecordsGrid({ collection }: { readonly collection: CollectionSummary })
         options,
       );
     } else {
-      updateRecord.mutate({ recordId: record.id, input: draft }, options);
+      updateRecord.mutate({ recordId: record.id, input: { ...draft, revision: record.revision } }, options);
     }
   };
 

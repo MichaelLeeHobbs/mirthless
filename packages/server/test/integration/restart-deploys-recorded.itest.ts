@@ -137,18 +137,19 @@ describeIntegration('A restart deploys the recorded deployment, not the saved he
   it('runs the deployed global preprocessor after a restart, not one edited since', async () => {
     const { GlobalScriptService } = globals;
     const before = unwrap(await GlobalScriptService.getAll());
+    let { revisions } = before;
     try {
-      unwrap(await GlobalScriptService.update({ preprocessor: "msg = 'g1:' + String(msg);", languages: { preprocessor: 'JAVASCRIPT' } }, actor));
+      ({ revisions } = unwrap(await GlobalScriptService.update({ preprocessor: "msg = 'g1:' + String(msg);", languages: { preprocessor: 'JAVASCRIPT' }, revisions }, actor)));
       const { id } = await createChannel("msg = 't:' + String(msg);");
       unwrap(await deployment.DeploymentService.deploy(id, actor));
       expect(await transformedBy(id, 'a')).toBe('t:g1:a');
 
-      unwrap(await GlobalScriptService.update({ preprocessor: "msg = 'g2:' + String(msg);" }, actor));
+      ({ revisions } = unwrap(await GlobalScriptService.update({ preprocessor: "msg = 'g2:' + String(msg);", revisions }, actor)));
       expect(await restart()).toBeNull();
 
       expect(await transformedBy(id, 'b')).toBe('t:g1:b');
     } finally {
-      unwrap(await GlobalScriptService.update({ preprocessor: before.preprocessor, languages: { preprocessor: before.languages.preprocessor } }, actor));
+      unwrap(await GlobalScriptService.update({ preprocessor: before.preprocessor, languages: { preprocessor: before.languages.preprocessor }, revisions }, actor));
     }
   });
 

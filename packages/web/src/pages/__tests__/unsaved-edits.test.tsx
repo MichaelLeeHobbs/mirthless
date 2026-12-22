@@ -282,7 +282,7 @@ describe('the global scripts', () => {
   const DEPLOY = 'Global deploy script';
   const UNDEPLOY = 'Global undeploy script';
   const LANGUAGES = { deploy: 'JAVASCRIPT', undeploy: 'JAVASCRIPT', preprocessor: 'JAVASCRIPT', postprocessor: 'JAVASCRIPT' };
-  const SCRIPTS = { deploy: 'a();', undeploy: 'b();', preprocessor: '', postprocessor: '', languages: LANGUAGES };
+  const SCRIPTS = { deploy: 'a();', undeploy: 'b();', preprocessor: '', postprocessor: '', languages: LANGUAGES, revisions: { deploy: 3, undeploy: 1, preprocessor: 0, postprocessor: 0 } };
   const store = (changes: Json): void => { answers['GET /global-scripts'] = () => ok({ ...SCRIPTS, ...changes }); };
 
   async function openScripts(): Promise<void> {
@@ -301,11 +301,49 @@ describe('the global scripts', () => {
     expect(field(DEPLOY).value).toBe('typed();');
     answers['PUT /global-scripts'] = (body) => { store({ ...body, undeploy: 'theirs();' }); return ok({ ...SCRIPTS, ...body, undeploy: 'theirs();' }); };
     press('Save');
-    expect(await sends(1)).toEqual({ deploy: 'typed();', languages: { deploy: 'JAVASCRIPT' } });
+    expect(await sends(1)).toEqual({ deploy: 'typed();', languages: { deploy: 'JAVASCRIPT' }, revisions: { deploy: 3 } });
 
     await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true); });
     fireEvent.click(screen.getByRole('tab', { name: 'Undeploy' }));
     expect(field(UNDEPLOY).value).toBe('theirs();');
+  });
+
+  it('keeps a script that was typed on the version it was typed on, so that its save gets the conflict, and still has it after that', async () => {
+    await openScripts();
+    type(DEPLOY, 'typed();');
+    store({ deploy: 'theirs();', revisions: { ...SCRIPTS.revisions, deploy: 4 } });
+    await readAgain();
+    answers['PUT /global-scripts'] = () => {
+      store({ deploy: 'newer();' });
+      return refused(409, 'The global deploy script has been modified by another user');
+    };
+
+    press('Save');
+
+    expect(await sends(1)).toMatchObject({ revisions: { deploy: 3 } });
+    await waitFor(() => { expect(takesInput(DEPLOY)).toBe(true); });
+    // What the page shows when it is opened again.
+    expect(client.getQueryData(['global-scripts'])).toMatchObject({ deploy: 'newer();' });
+    expect(field(DEPLOY).value).toBe('typed();');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(false);
+  });
+
+  it('saves again after a save, on the version that one made', async () => {
+    await openScripts();
+    answers['PUT /global-scripts'] = () => {
+      const saved = { ...SCRIPTS, deploy: 'one();', revisions: { ...SCRIPTS.revisions, deploy: 4 } };
+      store(saved);
+      return ok(saved);
+    };
+    type(DEPLOY, 'one();');
+    press('Save');
+    await sends(1);
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true); });
+
+    type(DEPLOY, 'two();');
+    press('Save');
+
+    expect(await sends(2)).toMatchObject({ revisions: { deploy: 4 } });
   });
 
   it('offers no editor until the stored scripts are read, so none is replaced unseen', async () => {
@@ -629,8 +667,36 @@ describe('the settings', () => {
 });
 
 describe('the dialogs of collections and resources', () => {
-  const COLLECTION = { id: A, name: 'orders', description: '', indexedFields: ['accession'], defaultTtlSeconds: null, createdAt: AT, updatedAt: AT };
+  const COLLECTION = { id: A, name: 'orders', description: '', indexedFields: ['accession'], defaultTtlSeconds: null, revision: 1, createdAt: AT, updatedAt: AT };
+  const RECORD = { id: 'r1', fields: { accession: 'A1' }, payload: 'p', expireAt: null, revision: 1, createdAt: AT };
   const RESOURCE = { id: A, name: 'units.txt', description: '', mimeType: 'text/plain', sizeBytes: 2, createdAt: AT, updatedAt: AT };
+
+  it.each([
+    ['a collection', '/collections', <CollectionsPage key="c" />, `PUT /collections/${A}`, 'Edit collection', 'Description', 'Update',
+      (theirs: string | null): void => { answers['GET /collections'] = () => ok([theirs === null ? COLLECTION : { ...COLLECTION, description: theirs, revision: 2 }]); }],
+    ['a record', `/collections/${A}/records`, <CollectionRecordsPage key="r" />, `PUT /collections/${A}/records/r1`, 'Edit record', 'Payload', 'Save',
+      (theirs: string | null): void => { answers[`GET /collections/${A}/records`] = () => ok({ items: [theirs === null ? RECORD : { ...RECORD, payload: theirs, revision: 2 }], total: 1 }); }],
+  ])('saves %s on the version its dialog was filled from, and after a conflict opens the one that came between', async (_what, address, element, route, edit, label, save, store) => {
+    answers[`GET /collections/${A}`] = () => ok(COLLECTION);
+    store(null);
+    open(address.replace(A, ':id'), address, element);
+    fireEvent.click(await screen.findByRole('button', { name: edit }));
+    type(label, 'typed');
+    answers[route] = () => { store('theirs'); return refused(409, 'It has been modified by another user'); };
+
+    press(save);
+
+    expect(await sends(1)).toMatchObject({ revision: 1 });
+    expect(await screen.findByText('It has been modified by another user')).toBeTruthy();
+    expect(field(label).value).toBe('typed');
+
+    press('Cancel');
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    fireEvent.click(screen.getByRole('button', { name: edit }));
+    expect(field(label).value).toBe('theirs');
+    press(save);
+    expect(await sends(2)).toMatchObject({ revision: 2 });
+  });
 
   it.each([
     ['a resource', '/resources', <ResourcesPage key="s" />, `PUT /resources/${A}`, 'Edit resource', 'Description', 'Update'],
@@ -641,7 +707,7 @@ describe('the dialogs of collections and resources', () => {
     answers[`GET /resources/${A}`] = () => ok({ ...RESOURCE, content: 'mg' });
     answers['GET /collections'] = () => ok([COLLECTION]);
     answers[`GET /collections/${A}`] = () => ok(COLLECTION);
-    answers[`GET /collections/${A}/records`] = () => ok({ items: [{ id: 'r1', fields: { accession: 'A1' }, payload: 'p', expireAt: null, createdAt: AT }], total: 1 });
+    answers[`GET /collections/${A}/records`] = () => ok({ items: [RECORD], total: 1 });
     open(address.replace(A, ':id'), address, element);
     fireEvent.click(await screen.findByRole('button', { name: edit }));
     const end = heldSave(route, () => ok({}));
