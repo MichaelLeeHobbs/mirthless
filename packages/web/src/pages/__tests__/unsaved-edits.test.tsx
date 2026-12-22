@@ -750,9 +750,15 @@ describe('the settings', () => {
   it("say that all but the pruner's were saved when only its request failed, and keep only that one unsaved (#669)", async () => {
     const password = setting('smtp.auth_pass', REDACTED);
     await openSettings();
-    answers['GET /settings'] = () => ok([setting('general.server_name', 'Lab'), password, setting('pruner.enabled', 'false', 'boolean'), setting('pruner.cron_expression', '0 3 * * *')]);
+    const stored = (name: string): void => {
+      answers['GET /settings'] = () => ok([setting('general.server_name', name), password, setting('pruner.enabled', 'false', 'boolean'), setting('pruner.cron_expression', '0 3 * * *')]);
+    };
+    stored('Lab');
     await readAgain();
-    answers['PUT /settings/bulk'] = () => ok([setting('general.server_name', 'Lab 2'), password]);
+    answers['PUT /settings/bulk'] = () => {
+      stored('Lab 2');
+      return ok([setting('general.server_name', 'Lab 2'), password]);
+    };
     answers['GET /admin/prune/schedule'] = () => ok({ enabled: false, cronExpression: '0 3 * * *', lastRunAt: null, lastRunResult: null });
     answers['PUT /admin/prune/schedule'] = () => refused(503, 'Server is starting');
     type(NAME, 'Lab 2');
@@ -763,6 +769,7 @@ describe('the settings', () => {
 
     await waitFor(() => { expect(notices()).toContain("Settings saved, except the pruner's: Server is starting"); });
     expect(screen.getAllByText('Edited')).toHaveLength(1);
+    expect(field(NAME).value).toBe('Lab 2');
     expect(field('Schedule').value).toBe('30 1 * * *');
   });
 
