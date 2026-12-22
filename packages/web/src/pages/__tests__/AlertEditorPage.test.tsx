@@ -172,6 +172,21 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
     expect(await saved()).toMatchObject({ channelIds: ['c1', 'c2'], revision: 5 });
   });
 
+  it('has nothing unsaved after a save, and shows what was saved', async () => {
+    open(['c1']);
+    const save = (): HTMLButtonElement => screen.getByRole('button', { name: 'Save' });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed 2' } });
+    pick('Watched channels', 'Orders Out');
+    await saved();
+
+    await screen.findByText('Alert saved successfully.');
+    expect(save().disabled).toBe(true);
+    expect(screen.getByRole('heading', { name: 'Lab feed 2' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed' } });
+    expect(save().disabled).toBe(false);
+  });
+
   it('shows an alert that watches every channel as that', () => {
     open([]);
     expect(screen.getByRole('combobox', { name: 'Channels' }).textContent).toBe('Every channel');

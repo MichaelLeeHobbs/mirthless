@@ -1,7 +1,7 @@
 import { useAddressId } from '../hooks/use-address-id.js';
 import { useBeforeUnload } from '../hooks/use-beforeunload.js';
 import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode, type SyntheticEvent } from 'react';
-import { useNavigate, useBlocker } from 'react-router';
+import { useLocation, useNavigate, useBlocker } from 'react-router';
 import { useForm } from 'react-hook-form';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
@@ -21,7 +21,8 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SaveIcon from '@mui/icons-material/Save';
 import HistoryIcon from '@mui/icons-material/History';
 import { type CreateChannelInput, type ScriptLanguageCode, type UpdateChannelInput } from '@galvanigraph/core-models';
-import { useChannel, useCreateChannel, useUpdateChannel, type ChannelDetail } from '../hooks/use-channels.js';
+import { isPlainObject } from '@galvanigraph/core-util';
+import { useChannel,useCreateChannel, useUpdateChannel, type ChannelDetail } from '../hooks/use-channels.js';
 import { useNewChannelGroups } from '../hooks/use-new-channel-groups.js';
 import { NewChannelGroupField } from '../components/channels/NewChannelGroupField.js';
 import { AccessTab } from '../components/channels/AccessTab.js';
@@ -129,15 +130,24 @@ function TabPanel({ children, value, index }: TabPanelProps): ReactNode {
   return <Box>{children}</Box>;
 }
 
+/** The tab a channel was created from, or the first. */
+function openingTab(state: unknown): number {
+  return isPlainObject(state) && typeof state['tab'] === 'number' ? state['tab'] : 0;
+}
+
 export function ChannelEditorPage(): ReactNode {
   const id = useAddressId();
+  return <ChannelEditor key={id ?? 'new'} id={id} />;
+}
+
+function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const navigate = useNavigate();
   const isEditMode = id !== undefined;
   // Asked only of a writer scoped to several groups (D-310).
   const [newGroupId, setNewGroupId] = useState('');
   const needsGroup = useNewChannelGroups() !== null;
 
-  const [activeTab, setActiveTab] = useState(0);
+  const [activeTab, setActiveTab] = useState(openingTab(useLocation().state));
   const [saveError, setSaveError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -565,7 +575,7 @@ export function ChannelEditorPage(): ReactNode {
           },
           ...(newGroupId === '' ? {} : { groupId: newGroupId }),
         });
-        navigate(`/channels/${created.id}`, { replace: true });
+        navigate(`/channels/${created.id}`, { replace: true, state: { tab: activeTab } });
       }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save channel');

@@ -96,7 +96,7 @@ export function CollectionRecordsPage(): ReactNode {
       </Box>
     );
   }
-  return <RecordsGrid collection={collection} />;
+  return <RecordsGrid key={collection.id} collection={collection} />;
 }
 
 function RecordsGrid({ collection }: { readonly collection: CollectionSummary }): ReactNode {
