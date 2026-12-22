@@ -779,6 +779,12 @@ In `http_requests_total` and `http_request_duration_seconds`, a request that was
 
 Two labels of real routes change too. A list or create route loses the slash at its end (`/api/v1/channels/` is now `/api/v1/channels`), which is how the refusal audit already writes it, and the part a router is mounted at is always in lower case.
 
+## An EMAIL source reads one email at a time
+
+An EMAIL source now lists the unread emails and then reads each by itself, so that one the mail server cannot hand over costs only itself: it stays unread, the log has `Emails could not be read` with its UID, the source shows as failing until it is read or gone, and every poll tries it again after all others ([EMAIL](../user/connector-reference.md#email-what-it-does)). A folder with more emails than can be downloaded in 30 seconds no longer fails the poll.
+
+`subject`, `from`, `to` and `date` in the source map are read from the email's header and no longer from what the mail server makes of it. They are the same for an ordinary email. They can differ for one that has a field twice, where servers differ among themselves; then the first counts.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

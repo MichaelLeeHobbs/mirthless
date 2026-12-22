@@ -111,7 +111,8 @@ function email(): Partner {
   const client: ImapClient = {
     connect: async () => undefined, markRead: async () => undefined, mark: async () => true, destroy: () => undefined, moveMessage: async () => undefined,
     deleteMessage: async () => undefined, disconnect: async () => undefined,
-    fetchUnread: async () => { await gate.passed(); if (down) throw new Error('IMAP gone'); return { uidValidity: '1', emails: [], unreadable: [] }; },
+    listUnread: async () => { await gate.passed(); if (down) throw new Error('IMAP gone'); return { uidValidity: '1', emails: [] }; },
+    read: async () => null,
   };
   const source = new EmailReceiver({
     host: 'mail.test', port: 993, secure: true, username: 'u', password: 'p', protocol: EMAIL_PROTOCOL.IMAP, folder: 'INBOX',
@@ -288,7 +289,8 @@ describe('an EMAIL source whose server closed the connection it kept', () => {
       return {
         connect: async () => undefined, markRead: async () => undefined, mark: async () => true, moveMessage: async () => undefined,
         deleteMessage: async () => undefined, disconnect: async () => undefined, destroy: () => undefined,
-        fetchUnread: async () => { reads += 1; if (reads > 1) throw new Error('connection closed'); return { uidValidity: '1', emails: [], unreadable: [] }; },
+        listUnread: async () => { reads += 1; if (reads > 1) throw new Error('connection closed'); return { uidValidity: '1', emails: [] }; },
+        read: async () => null,
       };
     }, logger);
     source.setDispatcher(dispatcher);

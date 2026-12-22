@@ -1,6 +1,8 @@
 // How many attachments an email has, from its own bytes (#369, D-388). Anyone can send one, and this
 // runs while the engine waits: it is linear in the bytes, and gives up on what no real email is made of.
 
+import { lineEnd, readFields } from './email-header.js';
+
 /** A multipart whose parts are being read. */
 interface OpenMultipart {
   /** The line before each part. The one after the last has two more hyphens. */
@@ -40,16 +42,11 @@ const MAX_DEPTH = 20;
 /** RFC 5322 allows a line 998 characters. */
 const MAX_DELIMITER_LENGTH = 1_000;
 const MAX_VALUE_LENGTH = 200;
-const LINE_FEED = 0x0a;
 const HYPHEN = 0x2d;
 const DELIMITER_AHEAD = Buffer.from('\n--');
 const CONTENT_TYPE = 'content-type';
 const DISPOSITION = 'content-disposition';
-
-function lineEnd(source: Buffer, at: number): number {
-  const end = source.indexOf(LINE_FEED, at);
-  return end === -1 ? source.length : end;
-}
+const PART_FIELDS: ReadonlySet<string> = new Set([CONTENT_TYPE, DISPOSITION]);
 
 function isBlank(character: string | undefined): boolean {
   return character === ' ' || character === '\t' || character === '\r';
@@ -123,33 +120,12 @@ function findDelimiter(line: string, open: readonly OpenMultipart[]): { readonly
 
 /** Null when there is too much of it. */
 function readHeader(email: Email, start: number): PartHeader | null {
-  const { source, open } = email;
-  const fields = new Map<string, string[]>();
-  let current: string[] | undefined;
-  let at = start;
-  let bodyAt = source.length;
-  while (at < source.length) {
-    const end = lineEnd(source, at);
-    email.headerBytes -= end + 1 - at;
-    if (email.headerBytes < 0) return null;
-    const line = source.toString('latin1', at, end).replace(/\r$/, '');
-    if (line === '') { bodyAt = end + 1; break; }
-    if (findDelimiter(line, open) !== null) { bodyAt = at; break; }
-    if (line.startsWith(' ') || line.startsWith('\t')) {
-      current?.push(line);
-    } else {
-      const colon = line.indexOf(':');
-      const name = line.slice(0, Math.max(colon, 0)).trim().toLowerCase();
-      current = undefined;
-      if ((name === CONTENT_TYPE || name === DISPOSITION) && !fields.has(name)) {
-        current = [line.slice(colon + 1)];
-        fields.set(name, current);
-      }
-    }
-    at = end + 1;
-  }
-  const read = (name: string): Field => parseField(fields.get(name)?.join('') ?? '');
-  return { contentType: read(CONTENT_TYPE), disposition: read(DISPOSITION), bodyAt };
+  const { source, open, headerBytes } = email;
+  const header = readFields(source, start, PART_FIELDS, { maxBytes: headerBytes, endsBefore: (line) => findDelimiter(line, open) !== null });
+  if (header === null) return null;
+  email.headerBytes -= header.bodyAt - start;
+  const read = (name: string): Field => parseField(header.fields.get(name) ?? '');
+  return { contentType: read(CONTENT_TYPE), disposition: read(DISPOSITION), bodyAt: header.bodyAt };
 }
 
 /** Where the header of the next part starts. Closes the multiparts that end before it. Null when there is too much to look through. */

@@ -14,6 +14,7 @@ import {
   type EmailMessage,
   type ImapClient,
   type ImapConnectionOptions,
+  type UnreadEmail,
   type UnreadEmails,
 } from './imap-client.js';
 
@@ -60,11 +61,12 @@ interface Session {
   closed: Promise<void>;
 }
 
-interface ListedEmail {
-  readonly key: string;
-  readonly email: EmailMessage;
-  /** Dispatched before, by this source or another, or recorded with an error. */
-  readonly known: boolean;
+/** What one poll leaves in the folder and has to say so, by key, and why the source is failing although it went on. */
+interface LeftEmails {
+  readonly unreadable: string[];
+  readonly notDeleted: string[];
+  readonly held: string[];
+  failure: Error | null;
 }
 
 export class EmailReceiver implements SourceConnectorRuntime {
@@ -91,6 +93,10 @@ export class EmailReceiver implements SourceConnectorRuntime {
   /** Emails already reported as left in the folder: not deleted, or not dispatched. */
   private readonly reported = new Set<string>();
   private readonly reportedUnreadable = new Set<string>();
+  /** Emails whose reading failed, longest ago first: a poll tries them after all others, because one may end the connection. */
+  private readonly failedReads = new Set<string>();
+  /** By the subject filter. An email does not change, so it is not downloaded again. */
+  private readonly filteredOut = new Set<string>();
   private warnedNoKeywords = false;
 
   constructor(config: EmailReceiverConfig, createClient?: ImapClientFactory, logger?: ConnectorLogger) {
@@ -203,23 +209,74 @@ export class EmailReceiver implements SourceConnectorRuntime {
   private async takeEmails(session: Session): Promise<void> {
     const { client, unread } = await this.list(session);
     if (!session.live) return;
-    this.health(null);
     this.forgetGone(unread);
-    const listed = unread.emails.filter((email) => this.matchesSubjectFilter(email)).map((email) => this.known(unread, email));
-    this.report(unread, listed);
-    // New ones first: one whose mark or post-action always fails ends the poll.
-    for (const item of [...listed.filter(({ known }) => !known), ...listed.filter(({ known }) => known)]) {
-      if (!session.live) return;
-      session.inHand = true;
-      const processing = this.processEmail(client, item);
-      this.emailInHand = processing.then(() => undefined, () => undefined);
-      try {
-        await processing;
-      } finally {
-        this.emailInHand = null;
-        session.inHand = false;
+    if (this.failedReads.size === 0) this.health(null);
+    const left: LeftEmails = { unreadable: [], notDeleted: [], held: [], failure: null };
+    try {
+      for (const [key, listed] of this.inOrder(unread)) {
+        if (this.filteredOut.has(key) || this.isLeftAsBefore(key, listed)) continue;
+        const email = await this.read(session, client, key, listed.uid, left);
+        if (!session.live) return;
+        if (email === null) continue;
+        if (this.matchesSubjectFilter(email)) await this.take(session, client, key, email, left);
+        else this.filteredOut.add(key);
+        if (!session.live) return;
       }
+    } finally {
+      this.report(left);
     }
+    this.health(left.failure === null ? null : stderr(left.failure));
+  }
+
+  private async take(session: Session, client: ImapClient, key: string, email: EmailMessage, left: LeftEmails): Promise<void> {
+    session.inHand = true;
+    const processing = this.processEmail(client, key, email, left);
+    this.emailInHand = processing.then(() => undefined, () => undefined);
+    try {
+      await processing;
+    } finally {
+      this.emailInHand = null;
+      session.inHand = false;
+    }
+  }
+
+  /** New ones first: one whose mark or post-action always fails ends the poll, and so may one that could not be read. */
+  private inOrder({ uidValidity, emails }: UnreadEmails): readonly (readonly [key: string, email: UnreadEmail])[] {
+    const byKey = new Map(emails.map((email) => [keyOf(uidValidity, email.uid), email]));
+    const known = ([key, email]: readonly [string, UnreadEmail]): boolean =>
+      email.held || email.dispatched || this.recorded.has(key) || this.heldAfterError.has(key);
+    const readable = [...byKey].filter(([key]) => !this.failedReads.has(key));
+    const failed = [...this.failedReads].flatMap((key) => {
+      const email = byKey.get(key);
+      return email === undefined ? [] : [[key, email] as const];
+    });
+    return [...readable.filter((item) => !known(item)), ...readable.filter(known), ...failed];
+  }
+
+  /** Null for one that costs only itself. Rejects when the connection is lost or in doubt. */
+  private async read(session: Session, client: ImapClient, key: string, uid: number, left: LeftEmails): Promise<EmailMessage | null> {
+    // First, so that it goes to the end: one that always ends the connection must not keep the others from their next try.
+    const failedBefore = this.failedReads.delete(key);
+    try {
+      const email = await withTimeout(client.read(uid), IMAP_OP_TIMEOUT_MS, `IMAP read of UID ${String(uid)}`);
+      if (email !== null) return email;
+      // Once can be an email that was removed since the listing.
+      if (failedBefore) left.failure ??= new Error(`The IMAP server lists UID ${String(uid)} and does not send it`);
+    } catch (err) {
+      if (!session.live) throw err;
+      if (!(err instanceof ImapRefusal)) {
+        this.leaveUnread(key, left);
+        throw err;
+      }
+      left.failure ??= err;
+    }
+    this.leaveUnread(key, left);
+    return null;
+  }
+
+  private leaveUnread(key: string, left: LeftEmails): void {
+    this.failedReads.add(key);
+    left.unreadable.push(key);
   }
 
   /** A server may close a connection that is kept from poll to poll, so one that fails is replaced at once. */
@@ -239,17 +296,12 @@ export class EmailReceiver implements SourceConnectorRuntime {
   }
 
   private unreadOf(client: ImapClient): Promise<UnreadEmails> {
-    return withTimeout(client.fetchUnread(this.config.folder), IMAP_OP_TIMEOUT_MS, 'IMAP fetchUnread');
-  }
-
-  private known({ uidValidity }: UnreadEmails, email: EmailMessage): ListedEmail {
-    const key = keyOf(uidValidity, email.uid);
-    return { key, email, known: email.held || email.dispatched || this.recorded.has(key) || this.heldAfterError.has(key) };
+    return withTimeout(client.listUnread(this.config.folder), IMAP_OP_TIMEOUT_MS, 'IMAP listUnread');
   }
 
   /** A listing can lack an email that is still there, so only one that was dealt with is forgotten when it is gone. */
-  private forgetGone({ uidValidity, emails, unreadable }: UnreadEmails): void {
-    const listed = new Set([...emails.map(({ uid }) => uid), ...unreadable].map((uid) => keyOf(uidValidity, uid)));
+  private forgetGone({ uidValidity, emails }: UnreadEmails): void {
+    const listed = new Set(emails.map(({ uid }) => keyOf(uidValidity, uid)));
     const otherFolder = (key: string): boolean => !key.startsWith(keyOf(uidValidity, ''));
     for (const [key, { done }] of this.recorded) {
       if (otherFolder(key) || (done && !listed.has(key))) this.recorded.delete(key);
@@ -257,6 +309,11 @@ export class EmailReceiver implements SourceConnectorRuntime {
     for (const keys of [this.heldAfterError, this.reported, this.reportedUnreadable]) {
       for (const key of keys) {
         if (otherFolder(key)) keys.delete(key);
+      }
+    }
+    for (const keys of [this.failedReads, this.filteredOut]) {
+      for (const key of keys) {
+        if (!listed.has(key)) keys.delete(key);
       }
     }
   }
@@ -295,17 +352,19 @@ export class EmailReceiver implements SourceConnectorRuntime {
   }
 
   /** Rejects when the connection is in doubt, so no further email is dispatched that it could not mark. */
-  private async processEmail(client: ImapClient, { key, email }: ListedEmail): Promise<void> {
+  private async processEmail(client: ImapClient, key: string, email: EmailMessage, left: LeftEmails): Promise<void> {
     if (email.held) {
-      // What the server shows counts from here on: without the keyword, the email is dispatched again.
-      if (this.heldAfterError.delete(key)) this.reported.add(key);
+      left.held.push(key);
       return;
     }
     if (this.heldAfterError.has(key)) {
       await this.markOnServer(client, email.uid, ERROR_KEYWORD);
       return;
     }
-    if (this.isLeft(key, email)) return;
+    if (this.isLeft(key, email)) {
+      left.notDeleted.push(key);
+      return;
+    }
     const before = email.dispatched || this.recorded.has(key);
     if (!before && !(await this.dispatch(client, email, key))) return;
     const done = await this.postProcessed(client, email, key);
@@ -329,25 +388,31 @@ export class EmailReceiver implements SourceConnectorRuntime {
   }
 
   /** Its keyword is from before this channel was deployed, or another channel's: `DELETE` goes only by what this instance recorded. */
-  private isLeft(key: string, email: EmailMessage): boolean {
+  private isLeft(key: string, email: UnreadEmail): boolean {
     return this.config.postAction === EMAIL_POST_ACTION.DELETE && email.dispatched && !this.recorded.has(key);
   }
 
-  private report(unread: UnreadEmails, listed: readonly ListedEmail[]): void {
-    const keysOf = (items: readonly ListedEmail[]): string[] => items.map(({ key }) => key);
+  /** One the log has named already: nothing is done with it, so it is not downloaded at every poll. */
+  private isLeftAsBefore(key: string, email: UnreadEmail): boolean {
+    // What the server shows counts from here on: without the keyword, the email is dispatched again.
+    if (email.held && this.heldAfterError.delete(key)) this.reported.add(key);
+    return this.reported.has(key) && (email.held || this.isLeft(key, email));
+  }
+
+  private report({ unreadable, notDeleted, held }: LeftEmails): void {
     this.reportOnce(
       this.reportedUnreadable,
-      unread.unreadable.map((uid) => keyOf(unread.uidValidity, uid)),
-      'Emails could not be read: the mail server listed them and did not answer with their content. They stay in the folder, unread, or are gone from it',
+      unreadable,
+      'Emails could not be read: the mail server listed them and did not answer with their content. Those that are still in the folder stay there, unread, and are tried again at every poll, after all others',
     );
     this.reportOnce(
       this.reported,
-      keysOf(listed.filter(({ key, email }) => this.isLeft(key, email))),
+      notDeleted,
       'Emails not deleted: their keyword says that they were dispatched before this channel was deployed, or by another channel. They stay in the folder; delete them there if their messages are recorded',
     );
     this.reportOnce(
       this.reported,
-      keysOf(listed.filter(({ key, email }) => email.held && !this.heldAfterError.has(key))),
+      held,
       `Emails not read: their keyword ${ERROR_KEYWORD} says that their messages were recorded with an error, by this channel or another. They stay in the folder until it is removed`,
     );
   }
