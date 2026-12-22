@@ -29,17 +29,6 @@
 | 2.9  | Toggle enabled/disabled     | Click the enable/disable toggle on a channel row | Channel enabled state toggles, visual indicator updates        |        |       |
 | 2.10 | Delete channel              | Click delete on a channel, confirm in dialog     | Channel removed from list                                      |        |       |
 
-## Manage Groups
-
-| #    | Scenario                          | Steps                                                        | Expected                                                          | Result | Notes |
-|------|-----------------------------------|--------------------------------------------------------------|-------------------------------------------------------------------|--------|-------|
-| 2.11 | Groups button visible             | Navigate to `/channels`                                      | "Groups" button visible in toolbar                                |        |       |
-| 2.12 | Open Manage Groups dialog         | Click "Groups" button                                        | Manage Groups dialog opens showing existing groups                |        |       |
-| 2.13 | Create group from dialog          | Click "Create Group" in dialog, enter name, click Create     | New group appears in group list                                   |        |       |
-| 2.14 | Edit group from dialog            | Click Edit icon on a group, change name, click Save          | Group name updates in list                                        |        |       |
-| 2.15 | Delete group from dialog          | Click Delete icon on a group, confirm                        | Group removed from list                                           |        |       |
-| 2.16 | Default group not deletable       | Locate "Default" group in Manage Groups dialog               | Delete button disabled or absent for Default group                |        |       |
-
 ## Deploy Notification Feedback
 
 | #    | Scenario                          | Steps                                                        | Expected                                                          | Result | Notes |

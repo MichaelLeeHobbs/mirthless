@@ -39,18 +39,19 @@
 
 ## UI Tests
 
-### Manage Groups Dialog (Channels Page)
-- [ ] Click "Groups" button in Channels page toolbar — Manage Groups dialog opens
-- [ ] Dialog shows list of existing groups with member counts
-- [ ] Dialog shows empty state when no custom groups exist (only "Default" group)
-- [ ] Click "Create Group" within dialog — inline form or sub-dialog appears
-- [ ] Fill name and description, click Create — group appears in group list
-- [ ] Click Edit icon on a group — form pre-fills with group data
-- [ ] Update name, click Save — group list updates
-- [ ] Click Delete icon on a group — confirm dialog appears, group removed after confirm
-- [ ] "Default" group cannot be deleted (delete button disabled or absent)
-- [ ] Member count column shows correct count per group
-- [ ] Closing the dialog returns to the Channels page
+### Groups on the Dashboard
+
+[`09-dashboard.md`](09-dashboard.md) covers the rest of the group menu, and moving channels between groups.
+
+- [ ] Click "New Group" above the channel table: the New Group dialog opens, and Create stays disabled until there is a name
+- [ ] Fill in a name and a description, click Create: the dialog closes and a message says the group was created
+- [ ] Create a group with a name that is taken: the dialog stays open and shows the error
+- [ ] Click the grouped view button: every group has a row with its name and how many of its channels are listed, the new one with `(0)`
+- [ ] Right-click a group's row, or click the button with three dots that shows when the pointer is on it: the group's menu opens
+- [ ] Choose Rename, change the name, click Rename: the row shows the new name
+- [ ] Open the menu of an empty group and choose Delete: the question names the group and says that it has no channels. Confirm: the row goes away
+- [ ] Open the menu of a group with channels: Delete is disabled and says how many channels the group has
+- [ ] Open the menu of the Default group: Delete is disabled and says "This group always stays"
 
 ### Permissions
 - [ ] Viewer role cannot create/edit/delete groups (buttons disabled or 403)

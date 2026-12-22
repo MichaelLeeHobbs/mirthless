@@ -14,14 +14,9 @@ export interface ChannelGroupSummary {
   readonly updatedAt: string;
 }
 
-export interface ChannelGroupDetail extends ChannelGroupSummary {
-  readonly channels: ReadonlyArray<{ readonly id: string; readonly name: string }>;
-}
-
 export const GROUP_KEYS = {
   all: ['channel-groups'] as const,
   list: () => [...GROUP_KEYS.all, 'list'] as const,
-  detail: (id: string) => [...GROUP_KEYS.all, 'detail', id] as const,
 } as const;
 
 export function useChannelGroups(): ReturnType<typeof useQuery<readonly ChannelGroupSummary[]>> {
@@ -32,18 +27,6 @@ export function useChannelGroups(): ReturnType<typeof useQuery<readonly ChannelG
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-  });
-}
-
-export function useChannelGroup(id: string): ReturnType<typeof useQuery<ChannelGroupDetail>> {
-  return useQuery({
-    queryKey: GROUP_KEYS.detail(id),
-    queryFn: async () => {
-      const result = await api.get<ChannelGroupDetail>(`/channel-groups/${id}`);
-      if (!result.success) throw new Error(result.error.message);
-      return result.data;
-    },
-    enabled: id.length > 0,
   });
 }
 
