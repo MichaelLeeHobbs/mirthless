@@ -1346,14 +1346,14 @@ export class EngineManager {
     });
   }
 
-  /** Refused as `takingMessages` refuses, and CONFLICT when not processed. */
+  /** Refused as `takingMessages` refuses, with nothing stored. INTERNAL when it failed after that: the message may be stored (D-459). */
   async sendMessage(channelId: string, content: string): Promise<Result<SourceDispatchOutcome>> {
     return tryCatch(async () => {
       const deployed = this.takingMessages(channelId);
       if (!deployed.ok) throw deployed.error;
       const result = await deployed.value.processMessage(content);
       if (!result.ok) {
-        throw new ServiceError('CONFLICT', result.error.message);
+        throw new ServiceError('INTERNAL', result.error.message);
       }
       return result.value;
     });

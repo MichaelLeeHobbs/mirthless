@@ -72,11 +72,8 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
   const handleReprocessConfirm = useCallback((): void => {
     if (selectedMessageId === null) return;
     setConfirmReprocessOpen(false);
-    reprocessMutation.mutate(
-      { channelId, messageId: selectedMessageId },
-      { onSuccess: () => { notify('Message submitted for reprocessing', 'success'); } },
-    );
-  }, [channelId, selectedMessageId, reprocessMutation, notify]);
+    reprocessMutation.mutate({ channelId, messageId: selectedMessageId });
+  }, [channelId, selectedMessageId, reprocessMutation]);
 
   const handleDeleteConfirm = useCallback((): void => {
     if (selectedMessageId === null) return;

@@ -20,6 +20,7 @@ vi.mock('../../lib/audited-read.js', () => ({ recordReadOrRefuse }));
 
 const { EngineManager: RealEngineManager } = await import('../../engine.js');
 const { DeploymentController } = await import('../deployment.controller.js');
+const { internalCause } = await import('../../lib/controller-helpers.js');
 
 const CHANNEL_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -119,17 +120,19 @@ describe('DeploymentController.sendMessage', () => {
     expect(res.status).toHaveBeenCalledWith(409);
   });
 
-  it('answers 409 CONFLICT with the cause when the channel fails to process the message', async () => {
-    const processMessage = vi.fn().mockResolvedValue({ ok: false, value: null, error: new Error('Processing failed') });
+  it('answers 500 INTERNAL, says to look for the message, and keeps the cause for the log, when the channel failed while storing it (#683)', async () => {
+    const processMessage = vi.fn().mockResolvedValue({ ok: false, value: null, error: new Error('Failed query (Connection terminated): INSERT INTO messages') });
     deploy('STARTED', processMessage);
     const res = makeRes();
 
     await DeploymentController.sendMessage(makeReq(), res);
 
-    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.status).toHaveBeenCalledWith(500);
     expect(res.json).toHaveBeenCalledWith({
       success: false,
-      error: { code: 'CONFLICT', message: 'Processing failed' },
+      error: { code: 'INTERNAL', message: 'The server failed while storing the message. Look for it in the channel before you send it again.' },
     });
+    const { error } = vi.mocked(res.json).mock.calls[0]![0] as { error: unknown };
+    expect(internalCause(error)?.cause).toMatchObject({ message: 'Failed query (Connection terminated): INSERT INTO messages' });
   });
 });

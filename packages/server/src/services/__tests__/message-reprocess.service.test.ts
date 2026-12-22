@@ -10,6 +10,10 @@ vi.mock('../../lib/event-emitter.js', () => ({
   emitEvent: vi.fn(),
 }));
 
+vi.mock('../../lib/logger.js', () => ({
+  default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+}));
+
 const mockGetRuntime = vi.fn();
 const mockIsAtRest = vi.fn();
 vi.mock('../../engine.js', () => ({
@@ -24,6 +28,7 @@ vi.mock('../message-delete-helper.js', () => ({
 import { MessageReprocessService } from '../message-reprocess.service.js';
 import { db } from '../../lib/db.js';
 import { emitEvent } from '../../lib/event-emitter.js';
+import logger from '../../lib/logger.js';
 import { messageContent } from '../../db/schema/index.js';
 
 const mockSelect = vi.mocked(db.select);
@@ -70,6 +75,8 @@ beforeEach(() => {
   mockIsAtRest.mockReset();
   mockDeleteMessagesByIds.mockReset();
   vi.mocked(emitEvent).mockReset();
+  vi.mocked(logger.error).mockReset();
+  vi.mocked(logger.warn).mockReset();
   mockVariablesUsed.mockReset().mockReturnValue([]);
   mockIsForItsNumber.mockReset().mockResolvedValue({ ok: true, value: true, error: null });
 });
@@ -149,14 +156,15 @@ describe('MessageReprocessService.reprocessMessage', () => {
     expect(processMessage).not.toHaveBeenCalled();
   });
 
-  it('returns error when the pipeline rejects the re-injected message', async () => {
+  it('says to look for the new message, and logs why instead of saying it, when the server failed while storing it (#685)', async () => {
     mockRawContent('MSH|...');
-    const processMessage = vi.fn().mockResolvedValue({ ok: false, value: null, error: { message: 'pipeline error' } });
+    const processMessage = vi.fn().mockResolvedValue({ ok: false, value: null, error: { message: 'Failed query: INSERT INTO messages' } });
     mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
 
     const result = await MessageReprocessService.reprocessMessage('ch-001', 1);
 
-    expect(result.ok).toBe(false);
+    expect(result.error).toMatchObject({ code: 'INTERNAL', message: 'The server failed while storing the new message. Look for it in the channel before you reprocess this one again.' });
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'Failed query: INSERT INTO messages', channelId: 'ch-001', messageId: 1 }), expect.any(String));
   });
 
   it('returns error on DB failure', async () => {
@@ -269,8 +277,17 @@ describe('MessageReprocessService.bulkReprocess', () => {
     if (!result.ok) return;
     expect(result.value.reprocessed).toBe(1);
     expect(result.value.results[0]).toHaveProperty('newMessageId', 100);
-    expect(result.value.results[1]).toHaveProperty('error');
-    expect(result.value.results[1]!.newMessageId).toBeUndefined();
+    expect(result.value.results[1]).toEqual({ messageId: 999, code: 'NOT_FOUND', error: expect.stringContaining('Raw content not found') as string });
+  });
+
+  it('lists a message whose content could not be read without the failed statement, and logs it (#685)', async () => {
+    mockSelect.mockReturnValue({ from: () => ({ where: () => Promise.reject(new Error('Failed query: select content')) }) } as never);
+    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', vi.fn()));
+
+    const result = await MessageReprocessService.bulkReprocess('ch-001', [1]);
+
+    expect(result.value?.results).toEqual([{ messageId: 1, code: 'INTERNAL', error: 'Internal server error' }]);
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'Failed query: select content', messageId: 1 }), expect.any(String));
   });
 
   it('returns CONFLICT up front when the channel is not deployed', async () => {

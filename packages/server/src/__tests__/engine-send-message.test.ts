@@ -56,7 +56,7 @@ describe('EngineManager.sendMessage', () => {
     expect(processMessage).not.toHaveBeenCalled();
   });
 
-  it('fails with CONFLICT carrying the cause when processMessage fails', async () => {
+  it('fails with INTERNAL carrying the cause when processMessage fails: the message may be stored (#683)', async () => {
     const processMessage = vi.fn().mockResolvedValue({ ok: false, value: null, error: new Error('Processing failed') });
     const engine = engineWith('STARTED', processMessage);
 
@@ -64,8 +64,16 @@ describe('EngineManager.sendMessage', () => {
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error).toHaveProperty('code', 'CONFLICT');
+    expect(result.error).toHaveProperty('code', 'INTERNAL');
     expect(result.error.message).toBe('Processing failed');
+  });
+
+  it('keeps the routeMessage error text when the target channel could not store the message', async () => {
+    const engine = engineWith('STARTED', vi.fn().mockResolvedValue({ ok: false, value: null, error: new Error('Processing failed') }));
+
+    const result = await engine.routeMessage('Target', 'x');
+
+    expect(result.error?.message).toBe('Processing failed');
   });
 
   it('keeps the routeMessage error text when the target channel is not STARTED', async () => {

@@ -1,6 +1,8 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { eq, and, sql } from 'drizzle-orm';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
+import { errorResponse } from '../lib/controller-helpers.js';
+import logger from '../lib/logger.js';
 import { ServiceError } from '../lib/service-error.js';
 import { whyNotTaking } from '../lib/taking-messages.js';
 import { db } from '../lib/db.js';
@@ -26,6 +28,8 @@ export interface BulkReprocessItemResult {
   readonly messageId: number;
   readonly newMessageId?: number;
   readonly error?: string;
+  /** Beside `error`. INTERNAL: the new message may be stored (D-460). */
+  readonly code?: string;
 }
 
 export interface BulkReprocessResult {
@@ -105,7 +109,8 @@ export class MessageReprocessService {
 
       const injected = await deployed.processMessage(rawContent, { reprocessedFrom: messageId });
       if (!injected.ok) {
-        throw new ServiceError('INTERNAL', injected.error.message);
+        logger.error({ errMsg: injected.error.message, channelId, messageId }, 'Failed to store a reprocessed message');
+        throw new ServiceError('INTERNAL', 'The server failed while storing the new message. Look for it in the channel before you reprocess this one again.');
       }
 
       emitEvent({
@@ -143,7 +148,9 @@ export class MessageReprocessService {
           reprocessed += 1;
           results.push({ messageId, newMessageId: r.value.newMessageId });
         } else {
-          results.push({ messageId, error: r.error.message });
+          logger.warn({ errMsg: r.error.message, channelId, messageId }, 'Failed to reprocess message');
+          const { code, message } = errorResponse(r.error);
+          results.push({ messageId, error: message, code });
         }
       }
 

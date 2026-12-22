@@ -905,7 +905,7 @@ Then deploy the channel again: a restart alone brings back what was deployed.
 
 A File or SFTP source left a file whose message could not be stored in place and read it again at the next poll without a word, and a TCP/MLLP source answered AE without one. Each now logs an ERROR with the reason, at every poll and for every file, so new errors after the upgrade can be about files that have been waiting for a while, and an outage of the database logs one for each waiting file. A file that can never be stored (text with U+0000 on a channel that stores its content without encryption, database error 22021) logs it until you take it out.
 
-"Failed to initialize message" and "Failed to create message" now go on with the reason, which for a database error is its code and the statement, without the values. Wherever that error already went, the reason goes too: the log, the alerts for an HL7 batch and for a Kafka or AMQP source that stopped, the error stored with a message sent to another channel, what `routeMessage` throws, and the answer to someone who sends or reprocesses a message.
+"Failed to initialize message" and "Failed to create message" now go on with the reason, which for a database error is its code and the statement, without the values. Wherever that error already went, the reason goes too: the log, the alerts for an HL7 batch and for a Kafka or AMQP source that stopped, the error stored with a message sent to another channel, and what `routeMessage` throws. The answer to someone who sends or reprocesses a message no longer carries it ([below](#a-sent-message-that-may-be-stored-is-answered-500-not-409-d-459-683)).
 
 ## A destination refuses content it cannot write as it is (D-419, #441)
 
@@ -1016,6 +1016,19 @@ ORDER BY 1, 2;
 It also lists a connector whose TLS is off, which needs no key. Open each other certificate it lists on the **Certificates** page of the version you run, paste its key (from where the certificate was issued, or from `private_key_pem` in a database backup made before the edit), and press **Update**. Then run the query again: it should list nothing more. Until you have upgraded, a later edit there deletes the key again.
 
 The query does not see a certificate that no connector uses at the moment. `SELECT name, type FROM certificates WHERE coalesce(private_key_pem, '') = ''` lists every one without a key; a CA certificate needs none. After the upgrade, the page's **Private Key** column shows the same.
+
+## A sent message that may be stored is answered 500, not 409 (D-459, #683)
+
+`POST /channels/:id/send-message` answered 409 also when the server failed while it was storing the message, for example because the connection to Postgres broke. The message can be stored then all the same, so a client that sent it again could deliver it twice. That failure is now answered 500 with the code `INTERNAL`.
+
+If a client of yours sends messages this way, check what it does with each answer:
+
+- 404 and 409: the channel is not there for you, not deployed or not started, and nothing was stored. Sending again later is safe.
+- 500, a proxy's 502 or 504, or no answer at all: it is not known whether the message is stored. Wait a moment and look for it in the channel's messages before you send it again. A client that sends again by itself after one of these can make a duplicate.
+
+The console says so too: "It is not known whether the message to ... arrived."
+
+`POST /channels/:id/messages/:msgId/reprocess` answered 500 for this before, and still does. The same holds for it: look for the new message before you reprocess again. In the answer to `bulk-reprocess`, each message without a `newMessageId` now has a `code` beside its `error`, and `INTERNAL` means that the new message may be there (D-460, #685). These answers no longer carry the failed SQL statement; the server log has it.
 
 ## Standard upgrade (Docker)
 
