@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client.js';
+import { unsentMessageKeeper, type KeepUnsent } from '../lib/unsent-messages.js';
 import { useNotificationStore } from '../stores/notification.store.js';
 
 export interface ChannelStatus {
@@ -71,6 +72,7 @@ export function useDeploymentAction(): ReturnType<typeof useMutation<ChannelStat
 
 interface SendMessageInput {
   readonly channelId: string;
+  readonly channelName: string;
   readonly content: string;
 }
 
@@ -79,7 +81,7 @@ interface SendMessageResult {
 }
 
 /** The channel must be deployed and started. */
-export function useSendMessage(): ReturnType<typeof useMutation<SendMessageResult, Error, SendMessageInput>> {
+export function useSendMessage(): ReturnType<typeof useMutation<SendMessageResult, Error, SendMessageInput, KeepUnsent>> {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -90,8 +92,15 @@ export function useSendMessage(): ReturnType<typeof useMutation<SendMessageResul
       }
       return result.data;
     },
+    onMutate: ({ channelId }) => unsentMessageKeeper(channelId),
+    // Here and not at the call, whose callbacks are dropped when the dialog is gone.
     onSuccess: async () => {
+      useNotificationStore.getState().notify('Message sent successfully', 'success');
       await queryClient.invalidateQueries({ queryKey: ['statistics'] });
+    },
+    onError: (error, { channelName, content }, keep) => {
+      const kept = keep?.(content) === true ? ' Send Message still has its text.' : '';
+      useNotificationStore.getState().notify(`The message to ${channelName} was not sent.${kept} ${error.message}`, 'error');
     },
   });
 }

@@ -51,6 +51,7 @@ What every screen of the web console must do, whatever it shows. Area code `UI`.
 | UI-ACT-05 | When a request fails or is refused, the console shall show what was not done, the reason the server gave and what the user can do next, and shall never show the failure as an empty list or a success. | P1 | Test | Proposed |
 | UI-ACT-06 | When a session ends while a page holds unsaved edits, the console shall give those edits back only to the same user, after they sign in again on that page. | P2 | Test | Proposed |
 | UI-ACT-07 | While an editor holds changes that are not saved, the console shall not replace them with a version it reads or saves, and shall save them only over the version they were made on. | P1 | Test | Proposed |
+| UI-ACT-08 | When a message that a user sends from the console cannot be sent, the console shall give its text back to that user for the same channel, and shall keep the text only in memory and only until the user signs out. | P2 | Test | Proposed |
 
 - UI-ACT-01: source: doc 15 "Interaction" (asks before navigating away with unsaved changes). Six editor pages do so today.
 - UI-ACT-02: source: doc 15 "Interaction" (confirm, and name the target); docs/testing/61-confirm-dialogs.md; #339 (reprocess guardrails). "How many" is the drafter's addition.
@@ -59,6 +60,7 @@ What every screen of the web console must do, whatever it shows. Area code `UI`.
 - UI-ACT-05: source: doc 15 "Layout and page anatomy" ("A failed request must never look like 'no data'"); D-312 (a refused read is explained to the user); AGENTS.md "Fail safe, not silent".
 - UI-ACT-06: source: srs-debate 2026-11-24, finding A10 (Customer 6 at P2; Scope moved it here and would make it P3).
 - UI-ACT-07: source: #619, #633, D-441. Global scripts, collections, roles, resources and settings have no version to compare, so there the last save wins (#632 for the first two, #655 for the others).
+- UI-ACT-08: source: #650, D-439.
 
 ## Permissions on screen (PRM)
 

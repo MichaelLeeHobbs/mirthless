@@ -85,6 +85,35 @@ test.describe('Channel Deployment', () => {
     expect(await channelState()).toBe('STARTED');
   });
 
+  test('a message that could not be sent is offered again, and says when it is sent (#650)', async ({ page }) => {
+    const text = 'MSH|^~\\&|E2E|LAB|||20261222||ADT^A01|E2E650|T|2.5';
+    const path = `**/api/v1/channels/${channelId}/send-message`;
+    const said = page.locator('.MuiSnackbar-root').getByRole('alert');
+    const dialog = page.getByRole('dialog');
+    const open = async (): Promise<void> => {
+      await page.getByRole('row', { name: new RegExp(DEPLOY_CHANNEL.name) }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Send Message' }).click();
+      await expect(dialog.locator('.monaco-editor').first()).toBeVisible();
+    };
+    await page.goto('/');
+    await page.getByRole('button', { name: 'flat view' }).click();
+    await page.route(path, (route) => route.abort());
+    await open();
+    await dialog.locator('.monaco-editor').first().click();
+    await page.keyboard.insertText(text);
+    await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(said).toContainText(`The message to ${DEPLOY_CHANNEL.name} was not sent.`);
+
+    await page.unroute(path);
+    await open();
+    await expect(dialog.getByRole('alert')).toContainText('This message could not be sent');
+    await expect(dialog.locator('.view-lines')).toContainText('E2E650');
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/send-message'));
+    await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+    expect((await sent).postDataJSON()).toEqual({ content: text });
+    await expect(said).toContainText('Message sent successfully');
+  });
+
   test('stop running channel', async ({ page }) => {
     await runAction(page, 'Stop', 'STOPPED');
   });
