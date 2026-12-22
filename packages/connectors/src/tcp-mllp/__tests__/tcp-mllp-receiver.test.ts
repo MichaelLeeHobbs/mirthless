@@ -12,6 +12,7 @@ import { DISPATCH_STATUS } from '../../base.js';
 import { stderr, type Result } from '@galvanigraph/core-util';
 import { TEST_CERT_PEM, TEST_KEY_PEM } from '../../__fixtures__/tls-certs.js';
 import { freePort } from '../../__fixtures__/free-port.js';
+import { makeMockLogger, type CapturedLog } from '../../__fixtures__/mock-logger.js';
 
 const TEST_PORT = await freePort();
 
@@ -975,5 +976,89 @@ describe('TcpMllpReceiver over TLS', () => {
     await closed;
 
     expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  describe('a connection that does not finish its handshake', () => {
+    const HANDSHAKE_MS = 1_000;
+    const WARNING = { obj: expect.objectContaining({ remoteAddress: '127.0.0.1' }), msg: 'MLLP TLS handshake failed; connection closed' };
+    let warnings: readonly CapturedLog[];
+
+    async function startWithOnePlace(): Promise<void> {
+      const log = makeMockLogger();
+      warnings = log.warnings;
+      receiver = new TcpMllpReceiver(makeConfig({ tls: { cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, maxConnections: 1 }), log.logger, HANDSHAKE_MS);
+      receiver.setDispatcher(makeDispatcher());
+      await receiver.onStart();
+    }
+
+    /** The one place is free again: a sender is taken and answered. */
+    async function expectPlaceFree(): Promise<void> {
+      const { client, acks } = await openPersistent(TEST_PORT, true);
+      client.write(wrapMllp(VALID_HL7));
+      await expect.poll(() => acks.length).toBe(1);
+      client.destroy();
+    }
+
+    /** The first bytes a TLS client sends. */
+    async function clientHello(): Promise<Buffer> {
+      const server = net.createServer();
+      await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+      const hello = new Promise<Buffer>((resolve) => {
+        server.once('connection', (socket) => { socket.once('data', (data: Buffer) => { resolve(data); socket.destroy(); }); });
+      });
+      tls.connect({ host: '127.0.0.1', port: (server.address() as net.AddressInfo).port }).on('error', () => undefined);
+      const bytes = await hello;
+      await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
+      return bytes;
+    }
+
+    it('is closed after a time when it sends nothing, and its place is free', async () => {
+      await startWithOnePlace();
+      const { closed } = await openPersistent(TEST_PORT);
+
+      await closed;
+
+      expect(warnings).toEqual([WARNING]);
+      await expectPlaceFree();
+    });
+
+    it('is closed after the same time when it goes on sending parts of it', async () => {
+      const hello = await clientHello();
+      await startWithOnePlace();
+      const { client, closed } = await openPersistent(TEST_PORT);
+      let sent = 0;
+      const dripping = setInterval(() => { client.write(hello.subarray(sent, sent + 1)); sent += 1; }, 50);
+
+      try {
+        await closed;
+      } finally {
+        clearInterval(dripping);
+      }
+
+      expect(sent).toBeLessThan(hello.length);
+      await expectPlaceFree();
+    });
+
+    it('is closed at once and logged when what it sends is no TLS', async () => {
+      await startWithOnePlace();
+      const { client, closed } = await openPersistent(TEST_PORT);
+
+      client.write(wrapMllp(VALID_HL7));
+      await closed;
+
+      expect(warnings).toEqual([WARNING]);
+      await expectPlaceFree();
+    });
+
+    it('says nothing of one that only connects and leaves, as a port check does', async () => {
+      await startWithOnePlace();
+      const { client, closed } = await openPersistent(TEST_PORT);
+
+      client.end();
+      await closed;
+
+      await expectPlaceFree();
+      expect(warnings).toEqual([]);
+    });
   });
 });

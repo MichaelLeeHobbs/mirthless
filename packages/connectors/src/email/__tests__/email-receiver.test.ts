@@ -676,7 +676,7 @@ describe('EmailReceiver', () => {
 
     it('a stop during a fetch dispatches nothing of what it brings (#413)', async () => {
       const client = makeMockClient();
-      let fetched = (unread: UnreadEmails): void => { void unread; };
+      let fetched = (unread: Folder): void => { void unread; };
       vi.mocked(client.fetchUnread).mockReturnValue(new Promise((resolve) => { fetched = resolve; }));
       const pending = pendingDispatcher();
       receiver = new EmailReceiver(makeConfig(), makeClientFactory(client));
@@ -1533,7 +1533,7 @@ describe('EmailReceiver and an email that cannot be read', () => {
     vi.mocked(client.disconnect).mockImplementation(async () => { cut(new Error('Connection closed')); });
     await vi.advanceTimersByTimeAsync(5_000);
 
-    await receiver.onStop();
+    await receiver!.onStop();
 
     expect(log.warnings).toEqual([]);
   });
@@ -1560,10 +1560,10 @@ describe('EmailReceiver and an email that cannot be read', () => {
     client.read.mockReturnValueOnce(new Promise((_resolve, reject) => { cut = reject; }));
     vi.mocked(client.disconnect).mockImplementation(async () => { cut(new Error('Connection closed')); });
     await vi.advanceTimersByTimeAsync(5_000);
-    await receiver.onStop();
+    await receiver!.onStop();
     health.length = 0;
 
-    await receiver.onStart();
+    await receiver!.onStart();
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(health.filter((reason) => reason === null)).toEqual([]);

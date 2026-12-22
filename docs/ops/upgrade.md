@@ -785,6 +785,10 @@ An EMAIL source now lists the unread emails and then reads each by itself, so th
 
 `subject`, `from`, `to` and `date` in the source map are read from the email's header and no longer from what the mail server makes of it. They are the same for an ordinary email. They can differ for one that has a field twice, where servers differ among themselves and the first now counts, for an address without a domain (`From: root`), which is now empty where it had a domain made up by the server, and for a subject in 8-bit text that is not UTF-8, which is now readable. If a `subjectFilter` or a script relies on one of these, check it.
 
+## An MLLP source over TLS gives a sender 30 seconds for the handshake
+
+A TCP_MLLP source with `tls` now closes a connection whose TLS handshake is not finished after 30 seconds. It logs that, and a handshake that fails, as the warning `MLLP TLS handshake failed; connection closed` with the sender's address, so a sender set to plain MLLP by mistake now shows in the log. A sender that leaves before the handshake is finished is not logged: a port check does that, and so can a sender that does not trust the source's certificate.
+
 ## Channels imported from Mirth: check their sign-in and TLS (D-408)
 
 The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic sign-in is carried over when it is one login, in ASCII characters and without a `${...}` or `$name` reference. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A destination that is disabled gets the warning only.
