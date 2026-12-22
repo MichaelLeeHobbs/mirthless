@@ -54,7 +54,7 @@
 |---|---|---|---|---|
 | 21 | General section | View alert editor | Name, Description, Enabled switch visible | |
 | 22 | Trigger section | View alert editor | Trigger type selector and type-specific config visible | |
-| 23 | Channels section | View alert editor | Channel selector for associating channels | |
+| 23 | Channels section | View alert editor | Asks for every channel or chosen channels, and for which. An alert with chosen channels and none of them is not saved. A chosen channel that is deleted, or outside your access, is counted under the field and kept | |
 | 24 | Actions section | View alert editor | Action type selector for adding actions | |
 
 ## Unsaved Changes

@@ -64,7 +64,8 @@ export function AlertEditorPage(): ReactNode {
   const formInitializedRef = useRef(false);
 
   const [trigger, setTrigger] = useState<TriggerFormValues>(DEFAULT_TRIGGER);
-  const [channelIds, setChannelIds] = useState<readonly string[]>([]);
+  // null: every channel. The API says that with an empty list, which here means that none is chosen yet.
+  const [channelIds, setChannelIds] = useState<readonly string[] | null>(null);
   const [actions, setActions] = useState<readonly ActionFormValues[]>([]);
   const [templates, setTemplates] = useState<TemplateFormValues>(DEFAULT_TEMPLATES);
   const [extraDirty, setExtraDirty] = useState(false);
@@ -107,7 +108,7 @@ export function AlertEditorPage(): ReactNode {
         windowMinutes: alert.trigger.windowMinutes ?? DEFAULT_TRIGGER.windowMinutes,
       });
 
-      setChannelIds([...alert.channelIds]);
+      setChannelIds(alert.channelIds.length > 0 ? alert.channelIds : null);
 
       setActions(alert.actions.map((a) => ({
         type: a.actionType as 'EMAIL' | 'CHANNEL',
@@ -142,7 +143,7 @@ export function AlertEditorPage(): ReactNode {
     setExtraDirty(true);
   }, []);
 
-  const handleChannelIdsChange = useCallback((updated: readonly string[]): void => {
+  const handleChannelIdsChange = useCallback((updated: readonly string[] | null): void => {
     setChannelIds(updated);
     setExtraDirty(true);
   }, []);
@@ -177,6 +178,11 @@ export function AlertEditorPage(): ReactNode {
     setSaveError(null);
     setSaveSuccess(false);
 
+    if (channelIds?.length === 0) {
+      setSaveError('Choose the channels this alert watches, or set it to every channel.');
+      return;
+    }
+
     const triggerPayload = buildTriggerPayload(trigger);
 
     try {
@@ -188,7 +194,7 @@ export function AlertEditorPage(): ReactNode {
             description: data.description,
             enabled: data.enabled,
             trigger: triggerPayload,
-            channelIds: [...channelIds],
+            channelIds: [...(channelIds ?? [])],
             actions: buildActionsPayload(),
             subjectTemplate: templates.subjectTemplate || null,
             bodyTemplate: templates.bodyTemplate || null,
@@ -205,7 +211,7 @@ export function AlertEditorPage(): ReactNode {
           description: data.description,
           enabled: data.enabled,
           trigger: triggerPayload,
-          channelIds: [...channelIds],
+          channelIds: [...(channelIds ?? [])],
           actions: buildActionsPayload(),
           subjectTemplate: templates.subjectTemplate || null,
           bodyTemplate: templates.bodyTemplate || null,

@@ -1,59 +1,19 @@
 import type { ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
-import Autocomplete from '@mui/material/Autocomplete';
-import TextField from '@mui/material/TextField';
-import Alert from '@mui/material/Alert';
-import { useChannels } from '../../hooks/use-channels.js';
+import { ChannelsField } from '../common/ChannelsField.js';
 
 interface ChannelsSectionProps {
-  readonly channelIds: readonly string[];
-  readonly onChange: (channelIds: readonly string[]) => void;
+  /** null: every channel. */
+  readonly channelIds: readonly string[] | null;
+  readonly onChange: (channelIds: readonly string[] | null) => void;
 }
 
 export function ChannelsSection({ channelIds, onChange }: ChannelsSectionProps): ReactNode {
-  const { data, isLoading } = useChannels(1, 100);
-  const channels = data?.data ?? [];
-
-  const selectedChannels = channels.filter((ch) => channelIds.includes(ch.id));
-
   return (
     <Box>
-      <Typography variant="h6" gutterBottom>Channels</Typography>
-      <Typography
-        variant="body2"
-        sx={{
-          color: 'text.secondary',
-          mb: 2
-        }}>
-        Select which channels this alert monitors. Leave empty to monitor all channels.
-      </Typography>
-
-      {channelIds.length === 0 ? (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          No channels selected — this alert will apply to all channels.
-        </Alert>
-      ) : null}
-
-      <Autocomplete
-        multiple
-        options={channels}
-        getOptionLabel={(option) => option.name}
-        value={selectedChannels}
-        onChange={(_e, newValue) => { onChange(newValue.map((ch) => ch.id)); }}
-        loading={isLoading}
-        renderInput={(params) => {
-          return (
-            <TextField
-              {...params}
-              label="Channels"
-              placeholder="Select channels..."
-              size="small"
-            />
-          );
-        }}
-        isOptionEqualToValue={(option, value) => option.id === value.id}
-      />
+      <Typography variant="h6" sx={{ mb: 2 }}>Channels</Typography>
+      <ChannelsField value={channelIds} onChange={onChange} helperText="The channels this alert watches." chosenLabel="Watched channels" />
     </Box>
   );
 }

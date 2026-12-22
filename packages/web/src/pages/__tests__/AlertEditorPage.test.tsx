@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@mui/material/styles';
 import type { ReactElement } from 'react';
@@ -9,12 +9,14 @@ import { darkTheme } from '../../styles/theme.js';
 const navigateMock = vi.fn();
 const createMutateAsync = vi.fn();
 const updateMutateAsync = vi.fn();
+let params: { id?: string } = {}; // no id -> create mode
+let stored: Record<string, unknown> | undefined;
 
 vi.mock('react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router')>();
   return {
     ...actual,
-    useParams: () => ({}), // no id -> create mode
+    useParams: () => params,
     useNavigate: () => navigateMock,
     useBlocker: () => ({ state: 'unblocked', reset: vi.fn(), proceed: vi.fn() }),
   };
@@ -25,13 +27,13 @@ vi.mock('../../hooks/use-beforeunload.js', () => ({
 }));
 
 vi.mock('../../hooks/use-alerts.js', () => ({
-  useAlert: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
+  useAlert: () => ({ data: stored, isLoading: false, isError: false, error: null }),
   useCreateAlert: () => ({ mutateAsync: createMutateAsync, isPending: false }),
   useUpdateAlert: () => ({ mutateAsync: updateMutateAsync, isPending: false }),
 }));
 
 vi.mock('../../hooks/use-channels.js', () => ({
-  useChannels: () => ({ data: { data: [] }, isLoading: false }),
+  useChannels: () => ({ data: [{ id: 'c1', name: 'ADT In' }, { id: 'c2', name: 'Orders Out' }], isLoading: false, error: null }),
 }));
 
 import { AlertEditorPage } from '../AlertEditorPage.js';
@@ -54,6 +56,8 @@ beforeEach(() => {
   navigateMock.mockReset();
   createMutateAsync.mockReset();
   updateMutateAsync.mockReset();
+  params = {};
+  stored = undefined;
 });
 afterEach(() => { cleanup(); });
 
@@ -107,5 +111,67 @@ describe('AlertEditorPage (create mode)', () => {
     expect(screen.getByText('Action 1')).toBeTruthy();
     const typeField = screen.getByLabelText('Type');
     expect(within(typeField.closest('.MuiFormControl-root') as HTMLElement).getByText('Email')).toBeTruthy();
+  });
+});
+
+describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
+  const ID = 'a0000000-0000-4000-8000-000000000001';
+
+  function open(channelIds: readonly string[], actions: readonly unknown[] = []): void {
+    params = { id: ID };
+    stored = {
+      id: ID, name: 'Lab feed', description: '', enabled: true, revision: 3, channelIds, actions,
+      trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null },
+      subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
+    };
+    updateMutateAsync.mockResolvedValue(stored);
+    renderPage();
+  }
+  function pick(field: string, option: string): void {
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: field }));
+    fireEvent.click(screen.getByRole('option', { name: option }));
+  }
+  async function saved(): Promise<unknown> {
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => { expect(updateMutateAsync).toHaveBeenCalledTimes(1); });
+    return (updateMutateAsync.mock.calls[0]?.[0] as { input: unknown }).input;
+  }
+
+  it('keeps one that is not in the list when another is chosen', async () => {
+    open(['hidden']);
+    pick('Watched channels', 'ADT In');
+    expect(await saved()).toMatchObject({ channelIds: ['hidden', 'c1'], revision: 3 });
+  });
+
+  it('refuses to save with none chosen, which the server would take as every channel', async () => {
+    open(['c1']);
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Watched channels' }), { key: 'Backspace' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Choose the channels this alert watches, or set it to every channel.')).toBeTruthy();
+    expect(updateMutateAsync).not.toHaveBeenCalled();
+
+    pick('Channels', 'Every channel');
+    expect(await saved()).toMatchObject({ channelIds: [] });
+  });
+
+  it('shows an alert that watches every channel as that', () => {
+    open([]);
+    expect(screen.getByRole('combobox', { name: 'Channels' }).textContent).toBe('Every channel');
+  });
+
+  it('keeps and names the lack of an action\'s channel that is not in the list', async () => {
+    open([], [{ id: 'x', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'hidden' } }]);
+    expect(screen.getByText(/^This action has a channel that is not in your list/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed 2' } });
+    expect(await saved()).toMatchObject({ actions: [{ type: 'CHANNEL', channelId: 'hidden' }] });
+  });
+
+  it('says nothing under an action whose channel is listed, or not chosen yet', () => {
+    open([], [
+      { id: 'x', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'c1' } },
+      { id: 'y', actionType: 'CHANNEL', recipients: [], properties: null },
+    ]);
+    expect(screen.getAllByRole('combobox', { name: 'Target Channel' }).map((e) => (e as HTMLInputElement).value)).toEqual(['ADT In', '']);
+    expect(screen.queryByText(/not in your list/)).toBeNull();
   });
 });
