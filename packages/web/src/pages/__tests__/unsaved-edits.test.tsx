@@ -479,6 +479,24 @@ describe('the code templates', () => {
     expect(field('Template code').value).toBe('typed();');
   });
 
+  it('stops asking to open a template once the library it is in has been deleted', async () => {
+    await openTemplates();
+    press('second');
+    const end = heldSave('DELETE /code-templates/libraries/lib', () => ok(null));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete library' })[0]!);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await sends(1);
+    await nextTask();
+    type('Template code', 'typed();');
+    press('first');
+    await screen.findByText('You have unsaved template changes. Discard them?');
+
+    await end();
+
+    await waitFor(() => { expect(screen.queryByText('You have unsaved template changes. Discard them?')).toBeNull(); });
+    expect(field('Template code').value).toBe('typed();');
+  });
+
   it("keeps a library's dialog open and closed to input while its save runs", async () => {
     await openTemplates();
     const end = heldSave('POST /code-templates/libraries', () => ok({ id: 'lib2', name: 'New', revision: 1 }));

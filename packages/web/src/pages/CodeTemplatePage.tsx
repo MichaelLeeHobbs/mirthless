@@ -113,6 +113,7 @@ export function CodeTemplatePage(): ReactNode {
   /** The open one only if it is gone: another may have been opened while the delete ran. */
   const closeTemplates = (isGone: (template: CodeTemplateDetail) => boolean): void => {
     setSelectedTemplate((current) => (current && isGone(current) ? null : current));
+    setPendingSwitch((next) => (next && isGone(next) ? undefined : next));
   };
 
   const handleDeselectTemplate = useCallback((): void => {
