@@ -37,7 +37,11 @@ Run this on the Docker host, from the checkout. The directory must exist, and sh
 sh docker/backup.sh /backups
 ```
 
-It takes a compressed custom-format dump from the running container, reads it back, and prints `dump OK` with the file's name, `galvanigraph-<UTC time>.dump`. If anything fails it exits non-zero and leaves no dump. A `.partial` file stays only if the script is killed outright or the machine goes down; delete it, it holds PHI. Only the user who ran it can read the dump.
+It takes a compressed custom-format dump from the running container, reads it back, and prints `dump OK` with the file's name, `galvanigraph-<UTC time>.dump`. If anything fails it exits non-zero, and leaves no dump unless only the check could not be run.
+
+When Docker fails to run the check three times, nobody knows whether the dump is good. It is then kept as `galvanigraph-<UTC time>.dump.unchecked`, and `backup.sh` exits 2 and prints how to check it: [run the check](#check-a-dump) on that file. If it prints `dump OK`, take `.unchecked` off the name. If it prints `NOT OK`, delete the file and take a new backup.
+
+A `.partial` file stays only if the script is killed outright or the machine goes down; delete it, it holds PHI. Only the user who ran it can read the dump.
 
 If your database user, database or container has another name, set `POSTGRES_USER`, `POSTGRES_DB` or `DB_CONTAINER`, in the cron job too. An install created as Mirthless always needs the first two, and the third until its container is renamed:
 
@@ -48,10 +52,10 @@ DB_CONTAINER=mirthless-db-prod POSTGRES_USER=mirthless POSTGRES_DB=mirthless sh 
 Automate it with a cron job on the host (example: nightly at 02:00, keep 14 days, checkout in `/opt/galvanigraph`):
 
 ```cron
-0 2 * * * sh /opt/galvanigraph/docker/backup.sh /backups && find /backups -maxdepth 1 -type f -name 'galvanigraph-*.dump' -mtime +14 -delete
+0 2 * * * sh /opt/galvanigraph/docker/backup.sh /backups && find /backups -maxdepth 1 -type f \( -name 'galvanigraph-*.dump' -o -name 'galvanigraph-*.dump.unchecked' \) -mtime +14 -delete
 ```
 
-Old dumps are deleted only after a new one has been read back. Make sure someone sees the job fail: cron mails the output only if the host can send mail.
+Old dumps, unchecked ones too, are deleted only after a new one has been read back. Make sure someone sees the job fail: cron mails the output only if the host can send mail.
 
 The read-back finds a file that is cut short or garbled, and one without GalvaniGraph's tables. It doesn't find everything, and can't tell whether the data is what you expect. Only a restore proves a backup, so restore one into a spare Postgres from time to time.
 
@@ -61,7 +65,7 @@ The read-back finds a file that is cut short or garbled, and one without Galvani
 sh docker/check-dump.sh /backups/galvanigraph-20260712-020000.dump
 ```
 
-This reads the dump back as `backup.sh` does and restores nothing. Use it on custom-format dumps (`-F c`). It needs the `postgres:17-alpine` image. If Docker can't run the check, it says so, and that says nothing about the dump.
+This reads the dump back as `backup.sh` does and restores nothing. Use it on custom-format dumps (`-F c`). It needs the `postgres:17-alpine` image. If Docker can't run the check, or loses its connection while it runs, the check is tried again, three times in all with 10 seconds between. After that it exits 2, which says nothing about the dump. It says `NOT OK` and exits 1 only when `pg_restore` itself could not read the dump, or the dump lacks GalvaniGraph's tables.
 
 Don't use `pg_restore`'s exit status alone. It reads some damaged files as an empty archive, exits 0, and restores nothing.
 
@@ -76,7 +80,7 @@ Until 2026-11-23 this page and the upgrade guide ran `pg_dump` through `docker e
    sh docker/repair-dump.sh /backups/galvanigraph-20260712-020000.dump
    ```
 
-   It writes `galvanigraph-20260712-020000.dump.repaired` without exactly those carriage returns, and prints `dump OK` if that can be read. It never changes the original, and refuses a dump that wasn't damaged this way. The cron job above doesn't delete repaired files.
+   It writes `galvanigraph-20260712-020000.dump.repaired` without exactly those carriage returns, and prints `dump OK` if that can be read. It never changes the original, and refuses a dump that wasn't damaged this way. If the check could not be run, the repaired dump is kept as `galvanigraph-20260712-020000.dump.repaired.unchecked`: check it as above, or delete it and repair again. The cron job above doesn't delete repaired files.
 3. Keep the original until you have restored the repaired file somewhere.
 
 If the repaired dump is reported `NOT OK`, it has other damage too. A warning from `pg_dump` inside the file is one cause. Plain-SQL dumps (`-F p`) taken with `-t` load with the same rows; only the text of database functions gains carriage returns.

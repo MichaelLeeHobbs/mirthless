@@ -1030,6 +1030,14 @@ The console says so too: "It is not known whether the message to ... arrived."
 
 `POST /channels/:id/messages/:msgId/reprocess` answered 500 for this before, and still does. The same holds for it: look for the new message before you reprocess again. In the answer to `bulk-reprocess`, each message without a `newMessageId` now has a `code` beside its `error`, and `INTERNAL` means that the new message may be there (D-460, #685). These answers no longer carry the failed SQL statement; the server log has it.
 
+## A backup that could not be checked is kept (#694)
+
+`docker/check-dump.sh` called a good dump damaged when the Docker client lost its connection during the check, and `docker/backup.sh` then deleted it. On Linux the check itself caused that, for some runs and not for others, once a dump was large (it did in 4 of 10 runs with 32 MB). It no longer does. It also asks again after any other lost connection, and says `NOT OK` only when `pg_restore` itself refused the dump or it lacks GalvaniGraph's tables (D-465). If the check still can't be run, `backup.sh` exits 2 and keeps the dump as `galvanigraph-<UTC time>.dump.unchecked`.
+
+- Change your nightly job's clean-up so that it deletes these files too, or they pile up, and they hold PHI. The new line is in [Backup & restore](backup-restore.md#logical-backup-with-pg_dump-recommended).
+- If your nightly job reported `NOT OK` beside a Docker error, such as `connection reset by peer`, the dump was probably good, and there is no backup from that night. Take one now.
+- If you copied the scripts elsewhere, copy `backup.sh`, `repair-dump.sh` and `check-dump.sh` together: the first two now leave the renaming to the third.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
