@@ -398,6 +398,32 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
 
   const outages = (log: MockLogger): number => log.errors.filter((e) => e.msg.includes('cannot be reached')).length;
 
+  /** Sends until one was refused in its time: on a busy machine the wait can end before the refusal comes (#497). */
+  async function refused({ send, log }: Started, outagesLogged: number): Promise<void> {
+    await vi.waitFor(async () => {
+      expect((await send()).ok).toBe(false);
+      expect(outages(log)).toBe(outagesLogged);
+    }, WAIT);
+  }
+
+  /** Sends until one had its connection in time. */
+  async function delivered({ send }: Started): Promise<void> {
+    await vi.waitFor(async () => { expect((await send()).ok).toBe(true); }, WAIT);
+  }
+
+  /** Runs with a send's wait on a faked clock, so what comes before its end gets the real time it needs. */
+  async function onFakedClock(run: () => Promise<void>): Promise<void> {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  /** Longer than every `vi.waitFor` before it can move the faked clock. */
+  const FAKED_WAIT = { acquireTimeoutMs: 30_000, responseTimeout: 60_000 };
+
   it('waits between connection attempts', async () => {
     let attempts = 0;
     const count = (): void => { attempts += 1; };
@@ -414,9 +440,13 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
 
   it('fails with what it waited for and why it did not come', async () => {
     const port = await freePort();
-    const { send } = await startAgainst(port);
-    const result = await send();
-    expect(result.error?.message).toMatch(new RegExp(`^No connection to 127\\.0\\.0\\.1:${String(port)} within 400ms: .*ECONNREFUSED`));
+    const { send, log } = await startAgainst(port, FAKED_WAIT);
+    await onFakedClock(async () => {
+      const sending = send();
+      await vi.waitFor(() => { expect(outages(log)).toBe(1); }, WAIT);
+      await vi.advanceTimersByTimeAsync(FAKED_WAIT.acquireTimeoutMs);
+      expect((await sending).error?.message).toMatch(new RegExp(`^No connection to 127\\.0\\.0\\.1:${String(port)} within 30000ms: .*ECONNREFUSED`));
+    });
   });
 
   it('gives each address\'s reason for a host with several, in the error and the log', async () => {
@@ -467,38 +497,49 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
 
   it('tries again for a send that comes during the pause, however short its wait', async () => {
     const port = await freePort();
-    const { send, log } = await startAgainst(port);
+    // With room for another connection the second send would not have to wait for the pause.
+    const started = await startAgainst(port, { maxConnections: 1 });
+    const { send, log } = started;
     const aborter = new AbortController();
     const first = send(aborter.signal);
     await vi.waitFor(() => { expect(outages(log)).toBe(1); }, WAIT);
     aborter.abort();
     expect((await first).ok).toBe(false);
     await listenOn(port);
-    expect((await send()).ok).toBe(true);
+
+    let attempts = 0;
+    const count = (): void => { attempts += 1; };
+    diagnostics.subscribe('net.client.socket', count);
+    try {
+      // Whether it connects in time is up to the machine; that it tries is not.
+      await started.send();
+      expect(attempts).toBeGreaterThanOrEqual(1);
+    } finally {
+      diagnostics.unsubscribe('net.client.socket', count);
+    }
+    await delivered(started);
   });
 
   it('logs an outage once, and the next outage again', async () => {
     const port = await freePort();
-    const { send, log } = await startAgainst(port);
-    expect((await send()).ok).toBe(false);
-    expect((await send()).ok).toBe(false);
-    expect(outages(log)).toBe(1);
+    const started = await startAgainst(port);
+    await refused(started, 1);
+    expect((await started.send()).ok).toBe(false);
+    expect(outages(started.log)).toBe(1);
 
     const remote = await listenOn(port);
-    expect((await send()).ok).toBe(true);
+    await delivered(started);
     remote.stopListening();
     await remote.dropConnections();
 
     // A send may still be given the pooled connection that just closed.
-    await vi.waitFor(async () => {
-      expect((await send()).ok).toBe(false);
-      expect(outages(log)).toBe(2);
-    }, WAIT);
+    await refused(started, 2);
   });
 
   it('does not take a refused extra connection for an outage, and logs the outage that follows', async () => {
     const port = await freePort();
-    const { send, log } = await startAgainst(port, { acquireTimeoutMs: 1_000 });
+    const started = await startAgainst(port, { acquireTimeoutMs: 3_000 });
+    const { send, log } = started;
     const remote = await listenOn(port);
     expect((await send()).ok).toBe(true);
 
@@ -516,10 +557,7 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
     expect(outages(log)).toBe(0);
 
     await remote.dropConnections();
-    await vi.waitFor(async () => {
-      expect((await send()).ok).toBe(false);
-      expect(outages(log)).toBe(1);
-    }, WAIT);
+    await refused(started, 1);
   });
 
   it('says no connection was free when the remote is up and all are busy', async () => {
@@ -527,13 +565,22 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
     await new Promise<void>((resolve) => { silent.listen(0, '127.0.0.1', resolve); });
     const { port } = silent.address() as net.AddressInfo;
     const sockets: net.Socket[] = [];
-    silent.on('connection', (socket) => { sockets.push(socket); });
-    const { send } = await startAgainst(port, { maxConnections: 1 });
-    const first = send();
-    await vi.waitFor(() => { expect(sockets).toHaveLength(1); }, WAIT);
-    expect((await send()).error?.message).toBe(`No free connection to 127.0.0.1:${String(port)} within 400ms`);
-    for (const socket of sockets) socket.destroy();
-    expect((await first).ok).toBe(false);
+    let received = 0;
+    silent.on('connection', (socket) => {
+      sockets.push(socket);
+      socket.on('data', (chunk: Buffer) => { received += chunk.length; });
+    });
+    const { send } = await startAgainst(port, { ...FAKED_WAIT, maxConnections: 1 });
+    await onFakedClock(async () => {
+      const first = send();
+      // It has sent, so it holds the one connection.
+      await vi.waitFor(() => { expect(received).toBeGreaterThan(0); }, WAIT);
+      const second = send();
+      await vi.advanceTimersByTimeAsync(FAKED_WAIT.acquireTimeoutMs);
+      expect((await second).error?.message).toBe(`No free connection to 127.0.0.1:${String(port)} within 30000ms`);
+      for (const socket of sockets) socket.destroy();
+      expect((await first).ok).toBe(false);
+    });
     await new Promise<void>((resolve) => { silent.close(() => { resolve(); }); });
   });
 
@@ -546,22 +593,32 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
 
   it('takes a connection as reaching the remote, even when the send then fails', async () => {
     const port = await freePort();
-    const { send, log } = await startAgainst(port);
-    expect((await send()).ok).toBe(false);
+    const started = await startAgainst(port);
+    await refused(started, 1);
 
-    const server = net.createServer((socket) => { socket.on('data', () => { socket.destroy(); }); });
+    const sockets: net.Socket[] = [];
+    let dropped = 0;
+    const server = net.createServer((socket) => {
+      sockets.push(socket);
+      socket.on('data', () => { dropped += 1; socket.destroy(); });
+    });
     await new Promise<void>((resolve) => { server.listen(port, '127.0.0.1', resolve); });
-    expect((await send()).ok).toBe(false);
+    await vi.waitFor(async () => {
+      expect((await started.send()).ok).toBe(false);
+      expect(dropped).toBeGreaterThan(0);
+    }, WAIT);
+    for (const socket of sockets) socket.destroy();
     await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
-    expect(outages(log)).toBe(1);
+    expect(outages(started.log)).toBe(1);
 
-    expect((await send()).ok).toBe(false);
-    expect(outages(log)).toBe(2);
+    await refused(started, 2);
   });
 
   describe('and is halted', () => {
     /** What a halt took before: the longest a send may wait. */
     const LONG_WAIT = { acquireTimeoutMs: 20_000 };
+    /** Well under that, so what ends in this time was not waited out. */
+    const NOT_WAITED_OUT_MS = 10_000;
 
     /** With nothing to wait for it ends before any timer can fire, however busy the machine. */
     async function halt(started: TcpMllpDispatcher): Promise<void> {
@@ -643,10 +700,10 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
         sockets[0]?.write(wrapMllp(ackFrame('AA')));
         expect((await sending).ok).toBe(true);
         expect((await taken.dispatcher.onStop()).ok).toBe(true);
-        const refused = await startAgainst(await freePort());
-        expect((await refused.send()).ok).toBe(false);
+        const down = await startAgainst(await freePort());
+        expect((await down.send()).ok).toBe(false);
         // Which also waits for a connect that is being tried now.
-        expect((await refused.dispatcher.onStop()).ok).toBe(true);
+        expect((await down.dispatcher.onStop()).ok).toBe(true);
 
         const signals = added.mock.calls.flatMap(([, listener], i) =>
           (typeof listener === 'function' && listener.name === 'onHalt' ? [added.mock.contexts[i] as EventTarget] : []));
@@ -669,7 +726,7 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
       await halt(started);
 
       expect((await Promise.all([sending, behind])).map((result) => result.ok)).toEqual([false, false]);
-      await withTimeout(closed, 2_000, 'Connection close');
+      await withTimeout(closed, NOT_WAITED_OUT_MS, 'Connection close');
       expect(received()).toBe(once);
       expect(sockets).toHaveLength(1);
     });
@@ -685,7 +742,7 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
 
       await halt(started);
 
-      await withTimeout(closed, 2_000, 'Connection close');
+      await withTimeout(closed, NOT_WAITED_OUT_MS, 'Connection close');
     });
 
     it('sends nothing when it comes between the connection and the send', async () => {
@@ -699,7 +756,7 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
         if (typeof args[1] === 'function' && args[1].name === 'onAbort') queueMicrotask(() => { aborter.abort(); });
       });
       try {
-        const result = await withTimeout(send(aborter.signal), 2_000, 'Send');
+        const result = await withTimeout(send(aborter.signal), NOT_WAITED_OUT_MS, 'Send');
         expect(result.error?.message).toBe('Send aborted');
       } finally {
         spy.mockRestore();
@@ -718,7 +775,7 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
       const halted = started.onHalt();
       expect((await started.onStart()).ok).toBe(true);
 
-      expect((await withTimeout(Promise.all([stopped, halted]), 2_000, 'Stop and halt')).map((result) => result.ok)).toEqual([true, true]);
+      expect((await withTimeout(Promise.all([stopped, halted]), NOT_WAITED_OUT_MS, 'Stop and halt')).map((result) => result.ok)).toEqual([true, true]);
       expect((await waiting).ok).toBe(false);
       await listenOn(port);
       expect((await send()).ok).toBe(true);
@@ -726,11 +783,10 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
   });
 
   it('logs an outage again after a restart', async () => {
-    const { send, log, dispatcher: started } = await startAgainst(await freePort());
-    expect((await send()).ok).toBe(false);
-    expect((await started.onStop()).ok).toBe(true);
-    expect((await started.onStart()).ok).toBe(true);
-    expect((await send()).ok).toBe(false);
-    expect(outages(log)).toBe(2);
+    const started = await startAgainst(await freePort());
+    await refused(started, 1);
+    expect((await started.dispatcher.onStop()).ok).toBe(true);
+    expect((await started.dispatcher.onStart()).ok).toBe(true);
+    await refused(started, 2);
   });
 });

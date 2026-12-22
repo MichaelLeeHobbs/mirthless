@@ -718,7 +718,8 @@ describe('TcpMllpReceiver stop', () => {
     try {
       const stopping = receiver.onStop();
       letGo();
-      await vi.waitFor(() => { expect(end).toHaveBeenCalled(); });
+      // Each try moves the faked clock by the interval, so all of them stay under the 15 s.
+      await vi.waitFor(() => { expect(end).toHaveBeenCalled(); }, { timeout: 10_000, interval: 10 });
       await vi.advanceTimersByTimeAsync(15_000);
       expect((await stopping).ok).toBe(true);
     } finally {
