@@ -336,6 +336,18 @@ interface BroughtBack {
   readonly inGroup: boolean;
 }
 
+interface KeptMessages {
+  readonly any: boolean;
+  readonly undelivered: number;
+}
+
+async function keptMessages(tx: ImportTx, channelId: string): Promise<KeptMessages> {
+  const id = sql`${channelId}::uuid`;
+  const { rows } = await tx.execute<Pick<MessageCountRow, 'undelivered'> & { readonly holds: boolean }>(
+    sql`SELECT (${holdsMessageRows(id)}) AS holds, n.undelivered FROM (${messageCounts(id)}) n`);
+  return { any: rows[0]?.holds === true, undelivered: Number(rows[0]?.undelivered ?? 0) };
+}
+
 /**
  * A restart deploys what the record says is deployed (D-328), and a channel that failed to deploy at a
  * start can be deleted while its record still says so.
@@ -343,15 +355,12 @@ interface BroughtBack {
  * A channel in no group stays in none: a group's people would get its kept messages, which only
  * someone who holds what they do may give them, and placing a new channel does not check that.
  */
-async function finishBringingBack(tx: ImportTx, channelId: string): Promise<Pick<BroughtBack, 'undelivered' | 'inGroup'>> {
+async function finishBringingBack(tx: ImportTx, channelId: string, kept: KeptMessages): Promise<Pick<BroughtBack, 'undelivered' | 'inGroup'>> {
   await tx.update(channelDeployments).set({ undeployedAt: new Date() })
     .where(and(eq(channelDeployments.channelId, channelId), isNull(channelDeployments.undeployedAt)));
-  const id = sql`${channelId}::uuid`;
-  const { rows } = await tx.execute<Pick<MessageCountRow, 'undelivered'> & { readonly holds: boolean }>(
-    sql`SELECT (${holdsMessageRows(id)}) AS holds, n.undelivered FROM (${messageCounts(id)}) n`);
   // Postgres refuses a partition for rows that are in the default one, where a channel without partitions has them.
-  if (rows[0]?.holds !== true) await createPartitions(tx, channelId);
-  return { undelivered: Number(rows[0]?.undelivered ?? 0), inGroup: (await groupsOf(tx, channelId)).length > 0 };
+  if (!kept.any) await createPartitions(tx, channelId);
+  return { undelivered: kept.undelivered, inGroup: (await groupsOf(tx, channelId)).length > 0 };
 }
 
 function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt, oldName, undelivered, inGroup }: BroughtBack): void {
@@ -375,6 +384,8 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
     const refusal = await replaceRefusal(tx, file.id, run, deletedAt !== null);
     if (refusal !== null) return `Channel "${file.name}": not imported; ${refusal}`;
     const overwritten = await readOverwritten(tx, file.id);
+    // Before numbersWaitedFor: it names `messages` first (D-434).
+    const kept = deletedAt === null ? null : await keptMessages(tx, file.id);
     const plan = importPlan(file, {
       stored: overwritten.destinations, next: overwritten.next,
       waiting: await numbersWaitedFor(tx, file.id), takenIds: await idsOfOtherChannels(tx, file),
@@ -399,7 +410,7 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
     await insertRelations(tx, entry, plan.rows);
-    return deletedAt === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id) };
+    return deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept) };
   });
 
   if (typeof result === 'string') return result;

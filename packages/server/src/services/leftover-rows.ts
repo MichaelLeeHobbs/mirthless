@@ -64,15 +64,15 @@ async function deletePage({ channelId, table, afterId }: Position, last: number)
   // On each table, so that every one of them is read through its index and no further than the page.
   const inPage = (id: SQL): SQL => sql`${id} > ${afterId} AND ${id} <= ${last}`;
   const deleted = await db.execute(sql`
+    WITH stored AS (
+      SELECT id FROM messages WHERE channel_id = ${channelId} AND ${inPage(sql`id`)}
+    ), waiting AS (
+      SELECT message_id FROM connector_messages WHERE channel_id = ${channelId} AND ${inPage(sql`message_id`)} AND status IN ('QUEUED', 'PENDING')
+    )
     DELETE FROM ${sql.identifier(table)} r
     WHERE r.channel_id = ${channelId} AND ${inPage(sql`r.message_id`)}
-      AND NOT EXISTS (
-        SELECT 1 FROM messages m WHERE m.channel_id = ${channelId} AND m.id = r.message_id AND ${inPage(sql`m.id`)}
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM connector_messages q
-        WHERE q.channel_id = ${channelId} AND q.message_id = r.message_id AND ${inPage(sql`q.message_id`)} AND q.status IN ('QUEUED', 'PENDING')
-      )
+      AND NOT EXISTS (SELECT 1 FROM stored WHERE stored.id = r.message_id)
+      AND NOT EXISTS (SELECT 1 FROM waiting WHERE waiting.message_id = r.message_id)
   `);
   return deleted.rowCount ?? 0;
 }

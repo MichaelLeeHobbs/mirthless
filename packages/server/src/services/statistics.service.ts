@@ -108,13 +108,13 @@ export class StatisticsService {
           COALESCE(SUM(ms.errored), 0) as errored,
           COALESCE(q.queued, 0) as queued
         FROM channels c
-        LEFT JOIN message_statistics ms ON ms.channel_id = c.id
         LEFT JOIN (
           SELECT channel_id, COUNT(*) as queued
           FROM connector_messages
           WHERE status = 'QUEUED' ${inQueued}
           GROUP BY channel_id
         ) q ON q.channel_id = c.id
+        LEFT JOIN message_statistics ms ON ms.channel_id = c.id
         WHERE c.deleted_at IS NULL ${inChannels}
         GROUP BY c.id, c.name, c.enabled, c.source_connector_type,
           c.inbound_data_type, c.outbound_data_type, c.revision, c.updated_at, q.queued
