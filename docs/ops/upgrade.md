@@ -794,6 +794,10 @@ An import before this release left all of these settings out and said nothing. *
 
 Do not import the export again over a channel you have edited since: OVERWRITE replaces the whole channel, scripts and destinations included, with what the export holds.
 
+## A FHIR update goes only to the resource's own id
+
+A FHIR destination with `method` PUT takes the id for the address from the resource itself. In XML that is the `id` element directly under the root: a resource that has none, but contains one that has, is now an ERROR and is not sent. An id of `.` or `..` is refused, as an id outside the FHIR id rules is. A PUT without a usable id is an ERROR that a queue does not retry, where a queue tried it again before ([FHIR](../user/connector-reference.md#fhir-what-it-does)). If a channel has such messages waiting in its queue, they end in ERROR after the upgrade; correct the transformer and reprocess them.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

@@ -71,6 +71,14 @@ describe('buildFhirUrl', () => {
     expect(() => buildFhirUrl('https://fhir.example.com/r4', 'Patient', 'p1?evil=1')).toThrow(/Invalid FHIR resource id/);
     expect(() => buildFhirUrl('https://fhir.example.com/r4', 'Patient', 'a/b')).toThrow(/Invalid FHIR resource id/);
   });
+
+  it.each(['.', '..'])('rejects "%s", which a URL reads as a step of the path', (id) => {
+    expect(() => buildFhirUrl('https://fhir.example.com/r4', 'Patient', id)).toThrow(/Invalid FHIR resource id/);
+  });
+
+  it.each(['a.b', '1.2.840', '...', '-'])('keeps "%s" as the last step of the path', (id) => {
+    expect(new URL(buildFhirUrl('https://fhir.example.com/r4', 'Patient', id)).pathname).toBe(`/r4/Patient/${id}`);
+  });
 });
 
 describe('extractResourceId', () => {
@@ -88,6 +96,49 @@ describe('extractResourceId', () => {
 
   it('reads id from an XML resource', () => {
     expect(extractResourceId('<Patient><id value="xyz"/></Patient>', 'xml')).toBe('xyz');
+  });
+
+  it.each([
+    ['in single quotes', "<Patient><id value='xyz'/></Patient>"],
+    ['in an element with an end tag', '<Patient><id value="xyz"></id></Patient>'],
+    ['with other attributes', '<Patient><id extension-value="no" id="no" value = "xyz" /></Patient>'],
+    ['with another attribute that holds one', `<Patient><id id=' value="no"' value="xyz"/></Patient>`],
+    ['with the prefix of the resource', '<f:Patient xmlns:f="http://hl7.org/fhir"><f:id value="xyz"/></f:Patient>'],
+    ['after a declaration and comments that name another', '<?xml version="1.0"?><!-- <id value="no"/> --><Patient><!-- <id value="no"/> --><id value="xyz"/></Patient>'],
+    ['after other elements', '<Patient><meta><versionId value="1"/></meta><active value="true"/><id value="xyz"/></Patient>'],
+    ['after a contained resource with its own', '<Patient><contained><Practitioner><id value="no"/></Practitioner></contained><id value="xyz"/></Patient>'],
+    ['after an attribute that holds a tag', '<Patient><name value="a > b <id"/><id value="xyz"/></Patient>'],
+    ['before a contained resource with its own', '<Patient><id value="xyz"/><contained><Practitioner><id value="no"/></Practitioner></contained></Patient>'],
+  ])('reads the id of an XML resource %s', (_what, content) => {
+    expect(extractResourceId(content, 'xml')).toBe('xyz');
+  });
+
+  it.each([
+    ['only a contained resource has one', '<Patient><contained><Practitioner><id value="no"/></Practitioner></contained></Patient>'],
+    ['only a comment has one', '<Patient><!-- <id value="no"/> --></Patient>'],
+    ['only character data has one', '<Patient><text><![CDATA[</text><id value="no"/>]]></text></Patient>'],
+    ['only another namespace has one', '<f:Patient xmlns:f="http://hl7.org/fhir"><id value="no"/></f:Patient>'],
+    ['it has no value', '<Patient><id/></Patient>'],
+    ['its value is empty', '<Patient><id value=""/></Patient>'],
+    ['the tag before it has no end', '<Patient><name value="><id value=no/></Patient>'],
+  ])('finds no id in an XML resource when %s', (_what, content) => {
+    expect(extractResourceId(content, 'xml')).toBeUndefined();
+  });
+
+  it('reads no id of a contained resource in JSON', () => {
+    expect(extractResourceId('{"resourceType":"Patient","contained":[{"resourceType":"Practitioner","id":"no"}]}', 'json')).toBeUndefined();
+  });
+
+  it.each([
+    ['comments that do not end', `<Patient>${'<!--'.repeat(250_000)}`],
+    ['quotes that do not end', `<Patient>${'<a b="'.repeat(200_001)}`],
+    ['an id with a very long tag', `<Patient><id${' a'.repeat(500_000)}/></Patient>`],
+    ['an id with a very long attribute name', `<Patient><id ${'a'.repeat(1_000_000)}/></Patient>`],
+    ['elements without an id', `<Patient>${'<a/>'.repeat(250_000)}</Patient>`],
+  ])('reads %s in one pass', (_what, content) => {
+    const started = performance.now();
+    expect(extractResourceId(content, 'xml')).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it('returns undefined for XML without an id', () => {
@@ -455,13 +506,30 @@ describe('FhirDispatcher.send', () => {
     expect(url).toContain('/Patient/pat-42');
   });
 
-  it('errors on PUT when the resource body has no id', async () => {
-    const dispatcher = new FhirDispatcher(makeConfig({ method: 'PUT' }));
+  it.each([
+    ['no id', 'json', '{"resourceType":"Patient"}', 'has no id'],
+    ['an id that is not text', 'json', '{"resourceType":"Patient","id":7}', 'has no id'],
+    ['only a contained resource\'s id', 'xml', '<Patient xmlns="http://hl7.org/fhir"><contained><Practitioner><id value="p1"/></Practitioner></contained></Patient>', 'has no id'],
+    ['an id outside the FHIR rules', 'json', '{"resourceType":"Patient","id":"a/b"}', 'is not one a FHIR address can hold'],
+    ['an id that is a step of the path', 'json', '{"resourceType":"Patient","id":".."}', 'is not one a FHIR address can hold'],
+  ] as const)('refuses a PUT of a resource with %s without sending it, and no queue tries it again', async (_what, format, content, why) => {
+    const dispatcher = new FhirDispatcher(makeConfig({ method: 'PUT', format }));
     await dispatcher.onStart();
-    const result = await dispatcher.send(makeMessage(), makeSignal());
 
-    expect(result.ok).toBe(false);
+    const result = await dispatcher.send(makeMessage({ content }), makeSignal());
+
+    expect(result.ok && result.value).toMatchObject({ status: 'ERROR', content: '', errorMessage: expect.stringContaining(why), final: true });
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('posts a resource whatever its id, which a create does not use', async () => {
+    mockFetch.mockResolvedValue(new Response('{}', { status: 201 }));
+    const dispatcher = new FhirDispatcher(makeConfig());
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage({ content: '{"resourceType":"Patient","id":".."}' }), makeSignal());
+
+    expect(result.ok && result.value.status).toBe('SENT');
   });
 });
 
