@@ -81,7 +81,7 @@ export function ScriptEditor({
 }: ScriptEditorProps): ReactNode {
   const theme = useEditorTheme();
   const channelDataType = useScriptDataType();
-  const { data: templates } = useCodeTemplates();
+  const { data: templates, error: templatesError, refetch: refetchTemplates } = useCodeTemplates();
   const surface = useMemo((): ScriptSurface => ({
     dataType: surfaceProp?.message === false ? undefined : channelDataType,
     message: surfaceProp?.message,
@@ -192,7 +192,15 @@ export function ScriptEditor({
           onClick={() => { if (testOpen) runTest(); else setTestOpen(true); }}
         />
       ) : null}
-      {!readOnly ? <ScriptReferenceButton editor={editor} surface={surface} templates={templates ?? []} /> : null}
+      {!readOnly ? (
+        <ScriptReferenceButton
+          editor={editor}
+          surface={surface}
+          templates={templates ?? []}
+          templatesError={surface.templateContext !== undefined && has('code_templates:read') ? templatesError : null}
+          onRetryTemplates={() => { void refetchTemplates(); }}
+        />
+      ) : null}
       <ShortcutsButton />
       {!readOnly ? (
         <EditorToolbarButton

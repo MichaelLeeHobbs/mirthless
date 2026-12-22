@@ -13,6 +13,7 @@ import { useCollections } from '../../hooks/use-collections.js';
 import { useUiStore } from '../../stores/ui.store.js';
 import { PERMISSION } from '../../lib/permissions.js';
 import { rankCommands, type Command } from '../../lib/command-search.js';
+import { ErrorState } from '../common/states/ErrorState.js';
 import { NAV_SECTIONS } from './nav-items.js';
 
 export interface PaletteCommand extends Command {
@@ -28,15 +29,28 @@ interface CommandPaletteProps {
   readonly onShowShortcuts: () => void;
 }
 
-function usePaletteCommands(onShowShortcuts: () => void): readonly PaletteCommand[] {
+interface PaletteSource {
+  readonly commands: readonly PaletteCommand[];
+  /** Reads that failed, of what the person may read. */
+  readonly failed: ReadonlyArray<{ readonly what: string; readonly error: Error; readonly retry: () => void }>;
+}
+
+function usePaletteCommands(onShowShortcuts: () => void): PaletteSource {
   const navigate = useNavigate();
   const { has, hasAny } = usePermissions();
-  const { data: channels } = useChannels();
-  const { data: collections } = useCollections(has(PERMISSION.COLLECTIONS_READ));
+  const channelsRead = useChannels();
+  const collectionsRead = useCollections(has(PERMISSION.COLLECTIONS_READ));
+  const channels = channelsRead.data;
+  const collections = collectionsRead.data;
   const themeMode = useUiStore((state) => state.themeMode);
   const toggleThemeMode = useUiStore((state) => state.toggleThemeMode);
 
-  return useMemo(() => {
+  const failed = [
+    { what: 'channels', read: channelsRead, may: has(PERMISSION.CHANNELS_READ) },
+    { what: 'collections', read: collectionsRead, may: has(PERMISSION.COLLECTIONS_READ) },
+  ].flatMap(({ what, read, may }) => (may && read.error ? [{ what, error: read.error, retry: (): void => { void read.refetch(); } }] : []));
+
+  const commands = useMemo(() => {
     const go = (path: string) => (): void => { navigate(path); };
     const pages: PaletteCommand[] = NAV_SECTIONS.flatMap((section) => section.items
       .filter((item) => (item.anyOf ? hasAny(item.anyOf) : true))
@@ -61,10 +75,11 @@ function usePaletteCommands(onShowShortcuts: () => void): readonly PaletteComman
     ];
     return [...pages, ...systemTabs, ...channelCommands, ...collectionCommands, ...actions];
   }, [navigate, has, hasAny, channels, collections, themeMode, toggleThemeMode, onShowShortcuts]);
+  return { commands, failed };
 }
 
 export function CommandPalette({ open, onClose, onShowShortcuts }: CommandPaletteProps): ReactNode {
-  const commands = usePaletteCommands(onShowShortcuts);
+  const { commands, failed } = usePaletteCommands(onShowShortcuts);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const results = rankCommands(commands, query).slice(0, MAX_RESULTS);
@@ -107,7 +122,10 @@ export function CommandPalette({ open, onClose, onShowShortcuts }: CommandPalett
           }}
         />
       </Box>
-      <PaletteResults results={results} active={active} onHover={setActive} onChoose={choose} />
+      {failed.map(({ what, error, retry }) => (
+        <ErrorState key={what} title={`Couldn't load the ${what}`} error={error} onRetry={retry} sx={{ borderRadius: 0 }} />
+      ))}
+      {results.length === 0 && failed.length > 0 ? null : <PaletteResults results={results} active={active} onHover={setActive} onChoose={choose} />}
     </Dialog>
   );
 }

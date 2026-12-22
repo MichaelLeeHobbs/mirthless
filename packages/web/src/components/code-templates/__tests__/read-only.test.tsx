@@ -35,7 +35,7 @@ function renderTree(readOnly: boolean, canDelete = !readOnly): void {
   themed(
     <LibraryTree
       libraries={[LIBRARY]} templates={[TEMPLATE]} selectedTemplateId={null}
-      onSelectTemplate={vi.fn()} onCreateTemplate={vi.fn()} onEditLibrary={vi.fn()} onDeleteLibrary={vi.fn()}
+      onSelectTemplate={vi.fn()} onCreateTemplate={vi.fn()} onEditLibrary={vi.fn()} onDeleteLibrary={vi.fn()} templatesFailed={false}
       readOnly={readOnly} canDelete={canDelete}
     />,
   );

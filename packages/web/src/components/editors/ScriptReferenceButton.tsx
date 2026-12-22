@@ -13,12 +13,16 @@ import type { ScriptSurface, TemplateSource } from '@galvanigraph/core-models';
 import type { monaco } from './monaco.js';
 import { scriptReference, type ReferenceEntry } from './script-reference.js';
 import { EditorToolbarButton } from './EditorToolbarButton.js';
+import { ErrorState } from '../common/states/ErrorState.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 
 interface ScriptReferenceButtonProps {
   readonly editor: monaco.editor.IStandaloneCodeEditor | null;
   readonly surface: ScriptSurface;
   readonly templates: readonly TemplateSource[];
+  /** Why the templates could not be read. Null for a script that gets none, or someone who may not read them. */
+  readonly templatesError: Error | null;
+  readonly onRetryTemplates: () => void;
 }
 
 interface SnippetController { insert(template: string): void }
@@ -39,7 +43,7 @@ function matches(entry: ReferenceEntry, query: string): boolean {
   return q === '' || entry.name.toLowerCase().includes(q) || entry.doc.toLowerCase().includes(q);
 }
 
-export function ScriptReferenceButton({ editor, surface, templates }: ScriptReferenceButtonProps): ReactNode {
+export function ScriptReferenceButton({ editor, surface, templates, templatesError, onRetryTemplates }: ScriptReferenceButtonProps): ReactNode {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const entries = useMemo(() => scriptReference(surface, templates), [surface, templates]);
@@ -77,6 +81,9 @@ export function ScriptReferenceButton({ editor, surface, templates }: ScriptRefe
             Click to insert at the cursor. Tab moves between the parameters.
           </Typography>
         </Box>
+        {templatesError ? (
+          <ErrorState title="Couldn't load the code templates" error={templatesError} onRetry={onRetryTemplates} sx={{ borderRadius: 0, flexShrink: 0 }} />
+        ) : null}
         <List dense disablePadding sx={{ overflowY: 'auto' }}>
           {groups.map((group) => (
             <li key={group}>
@@ -107,7 +114,7 @@ export function ScriptReferenceButton({ editor, surface, templates }: ScriptRefe
               </ul>
             </li>
           ))}
-          {shown.length === 0 ? (
+          {shown.length === 0 && !templatesError ? (
             <Typography variant="body2" sx={{ color: 'text.secondary', p: 2 }}>Nothing matches "{query}".</Typography>
           ) : null}
         </List>

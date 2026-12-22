@@ -11,6 +11,7 @@ import { queryClient } from '../../providers/QueryProvider.js';
 import { AlertsPage } from '../AlertsPage.js';
 import { ApiKeysPage } from '../ApiKeysPage.js';
 import { CertificatesPage } from '../CertificatesPage.js';
+import { CodeTemplatePage } from '../CodeTemplatePage.js';
 import { CollectionRecordsPage } from '../CollectionRecordsPage.js';
 import { CollectionsPage } from '../CollectionsPage.js';
 import { ConfigMapPage } from '../ConfigMapPage.js';
@@ -47,6 +48,7 @@ const RECORD = { id: 1, createdAt: AT, occurredAt: AT, level: 'INFO', name: 'USE
 const ANSWERS: Readonly<Record<string, readonly unknown[]>> = {
   '/api-keys': [{ ...NAMED, prefix: 'gk_1', permissions: ['channels:read'], groupIds: null, status: 'active', expiresAt: AT, lastUsedAt: null, issuedBy: { id: 'u1', username: 'admin' }, reason: null, revokedAt: null }],
   '/certificates': [{ ...NAMED, type: 'CA', fingerprint: 'AA', issuer: 'CN=a', subject: 'CN=a', notBefore: AT, notAfter: '2036-10-27T12:00:00Z', hasPrivateKey: false }],
+  '/code-templates/libraries': [{ ...NAMED, revision: 1, channelIds: null }],
   '/collections': [{ ...COLLECTION, name: ROW }],
   '/config-map': [{ category: 'general', name: ROW, value: 'v' }],
   '/datasources': [{ ...NAMED, driver: 'postgres', host: 'db.test', port: 5432, database: 'd', user: 'u', readOnly: true, tls: false, maxConnections: 5, statementTimeoutMs: 1, maxRows: 1 }],
@@ -122,6 +124,7 @@ const LISTS: readonly List[] = [
   { list: 'the alerts', reads: '/alerts', element: <AlertsPage />, says: 'No alerts configured' },
   { list: 'the API keys', reads: '/api-keys', element: <ApiKeysPage />, says: 'No API keys' },
   { list: 'the certificates', reads: '/certificates', element: <CertificatesPage />, says: 'No certificates yet' },
+  { list: 'the code template libraries', reads: '/code-templates/libraries', element: <CodeTemplatePage />, says: 'No libraries yet. Create one to get started.' },
   { list: 'the collections', reads: '/collections', element: <CollectionsPage />, says: 'No collections yet' },
   { list: 'the records of a collection', reads: '/collections/k1/records', element: <CollectionRecordsPage />, says: 'No records yet', at: '/collections/k1', route: '/collections/:id' },
   { list: 'the configuration map', reads: '/config-map', element: <ConfigMapPage />, says: 'No configuration entries' },
@@ -217,6 +220,17 @@ it('the dashboard shows no channel as stopped or undeployed when their states co
   expect(await screen.findByText('The server failed.')).toBeTruthy();
   expect(screen.queryByText(ROW)).toBeNull();
   expect(screen.queryByText('Stopped')).toBeNull();
+});
+
+it('a code template library does not look empty when the templates could not be read', async () => {
+  show({ list: '', reads: '', says: '', element: <CodeTemplatePage /> });
+  await row();
+  expect(screen.getByText('No templates')).toBeTruthy();
+  failing = '/code-templates';
+  await refetch();
+  expect(await screen.findByText('The server failed.')).toBeTruthy();
+  await row();
+  expect(screen.queryByText('No templates')).toBeNull();
 });
 
 it('Traffic counts nothing while the statistics are not known', async () => {

@@ -4,6 +4,7 @@ import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
 import CircularProgress from '@mui/material/CircularProgress';
 import { useEvent } from '../../hooks/use-events.js';
+import { ErrorState } from '../common/states/ErrorState.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 
 interface EventDetailPanelProps {
@@ -11,7 +12,7 @@ interface EventDetailPanelProps {
 }
 
 export function EventDetailPanel({ eventId }: EventDetailPanelProps): ReactNode {
-  const { data: event, isLoading } = useEvent(eventId);
+  const { data: event, isLoading, error, refetch } = useEvent(eventId);
 
   if (isLoading) {
     return (
@@ -21,7 +22,10 @@ export function EventDetailPanel({ eventId }: EventDetailPanelProps): ReactNode 
     );
   }
 
-  if (!event) return null;
+  // An event never changes, so one that was read before is still right.
+  if (!event) {
+    return error ? <ErrorState title="Couldn't load the event's details" error={error} onRetry={() => void refetch()} sx={{ my: 2 }} /> : null;
+  }
 
   return (
     <Box sx={{ p: 2 }}>
