@@ -50,3 +50,19 @@ export function stringList(node: unknown): string[] {
   const list: readonly unknown[] = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
   return list.map(String);
 }
+
+/** The settings every source has: Mirth 3.0 named the group otherwise. */
+export function sourceGroup(propsNode: Record<string, unknown>): Record<string, unknown> | null {
+  return getNestedRecord(propsNode, 'sourceConnectorProperties') ?? getNestedRecord(propsNode, 'responseConnectorProperties');
+}
+
+/** The settings every destination has, its queue among them: Mirth 3.0 named the group otherwise. */
+export function destinationGroup(propsNode: Record<string, unknown>): Record<string, unknown> | null {
+  return getNestedRecord(propsNode, 'destinationConnectorProperties') ?? getNestedRecord(propsNode, 'queueConnectorProperties');
+}
+
+/** The entries of a Mirth map of strings. */
+export function stringEntries(node: unknown): ReadonlyArray<readonly [string, string]> {
+  if (!isPlainObject(node)) return [];
+  return toRecordList(node['entry']).map(stringList).map(([key, value]) => [key ?? '', value ?? ''] as const);
+}

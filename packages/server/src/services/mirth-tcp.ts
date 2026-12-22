@@ -2,7 +2,7 @@
 // Their charset and binary data are with the File connector's in mirth-import.service.ts.
 
 import { answerWait, type AnswerWait } from './mirth-answer-wait.js';
-import { getBoolean, getNestedRecord, getString, numberOrReference } from './mirth-xml.js';
+import { destinationGroup, getBoolean, getNestedRecord, getString, numberOrReference, sourceGroup } from './mirth-xml.js';
 
 const MIRTH_SENDER_WAIT_MS = 5_000;
 
@@ -50,7 +50,7 @@ export function tcpListenerProperties(propsNode: Record<string, unknown>): Recor
 }
 
 function answers(propsNode: Record<string, unknown>): boolean {
-  return text(getNestedRecord(propsNode, 'sourceConnectorProperties') ?? {}, 'responseVariable') !== 'None';
+  return text(sourceGroup(propsNode) ?? {}, 'responseVariable') !== 'None';
 }
 
 function listenerChanges(propsNode: Record<string, unknown>): readonly string[] {
@@ -108,7 +108,7 @@ function counts(codes: readonly string[], answer: string): boolean {
 
 function validates({ dest, propsNode }: TcpSender): boolean {
   const transformer = getNestedRecord(dest, 'responseTransformer') ?? {};
-  const settings = getNestedRecord(propsNode, 'destinationConnectorProperties') ?? {};
+  const settings = destinationGroup(propsNode) ?? {};
   // Mirth 3.0 kept the setting with the connector, under another name.
   const validated = getBoolean(settings, 'validateResponse', getBoolean(propsNode, 'processHL7ACK', true));
   return validated && (getString(transformer, 'inboundDataType') ?? 'HL7V2') === 'HL7V2';

@@ -41,12 +41,12 @@ function connector({ transport, className, properties, transformer: steps, respo
     + `<transportName>${transport}</transportName><enabled>${String(enabled)}</enabled>`;
 }
 
-/** Its destination, if any, is "Out". */
-export function convertChannel(source: MirthConnector, destination?: MirthConnector): MirthConvertResult {
+/** Its destination, if any, is "Out". `properties` are the channel's own. */
+export function convertChannel(source: MirthConnector, destination?: MirthConnector, properties = ''): MirthConvertResult {
   const result = MirthImportService.convertXml('<channel version="4.5.0"><id>5c000455-0000-4000-8000-000000000001</id><name>C</name><revision>1</revision>'
     + `<sourceConnector version="4.5.0"><metaDataId>0</metaDataId><name>sourceConnector</name>${connector(source)}</sourceConnector>`
     + `<destinationConnectors>${destination === undefined ? '' : `<connector version="4.5.0"><metaDataId>1</metaDataId><name>Out</name>${connector(destination)}</connector>`}</destinationConnectors>`
-    + '<properties version="4.5.0"/></channel>');
+    + `<properties version="4.5.0">${properties}</properties></channel>`);
   if (!result.ok) throw result.error;
   return result.value;
 }
