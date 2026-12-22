@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { AUDIT_ACTION, type MessageExportQuery } from '@galvanigraph/core-models';
 import { MessageExportService } from '../services/message-export.service.js';
@@ -13,7 +14,7 @@ export class MessageExportController {
 
     const result = await MessageExportService.collect(channelId, query);
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, channelId }, 'Failed to export messages');
+      logger.error({ ...errorInfo(result.error), channelId }, 'Failed to export messages');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }

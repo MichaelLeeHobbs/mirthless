@@ -288,7 +288,7 @@ describe('a change to an alert, on a channel that is running (#417)', () => {
 
     alerts.listEnabled.mockResolvedValueOnce({ ok: false, value: null, error: new Error('db down') });
     alertsChanged();
-    await vi.waitFor(() => { expect(logger.error).toHaveBeenCalledWith({ errMsg: 'db down' }, expect.stringContaining('alerts')); }, WAIT);
+    await vi.waitFor(() => { expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ errMsg: 'db down' }), expect.stringContaining('alerts')); }, WAIT);
     expect(loaded()).toHaveLength(1);
 
     alerts.listEnabled.mockResolvedValue(OK_EMPTY);
@@ -304,7 +304,7 @@ describe('a change to an alert, on a channel that is running (#417)', () => {
       alerts.listEnabled.mockImplementationOnce(() => new Promise(() => undefined));
       alertsChanged();
       await vi.advanceTimersByTimeAsync(30_000);
-      expect(logger.error).toHaveBeenCalledWith({ errMsg: expect.stringContaining('30 s') as string }, expect.stringContaining('alerts'));
+      expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ errMsg: expect.stringContaining('30 s') as string }), expect.stringContaining('alerts'));
 
       alertWith(EMAIL);
       await engine.checkSilentChannels();

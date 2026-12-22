@@ -205,7 +205,7 @@ describe('createShutdownHandler', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(deps.logger.error).toHaveBeenCalledWith(
-      { errMsg: 'engine boom', stack: expect.any(String), phase: 'shutdown' },
+      expect.objectContaining({ errMsg: 'engine boom', stack: expect.any(String), phase: 'shutdown' }),
       'Error during shutdown',
     );
     expect(mockExit).toHaveBeenCalledWith(1);
@@ -221,7 +221,7 @@ describe('createShutdownHandler', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(deps.logger.error).toHaveBeenCalledWith(
-      { errMsg: 'string error', stack: undefined, phase: 'shutdown' },
+      expect.objectContaining({ errMsg: 'string error', phase: 'shutdown' }),
       'Error during shutdown',
     );
     expect(mockExit).toHaveBeenCalledWith(1);
@@ -324,7 +324,7 @@ describe('undeployAll', () => {
 
     expect(undeployed).toEqual(['a', 'c']);
     expect(error).toHaveBeenCalledWith(
-      { channelId: 'b', errMsg: 'undeploy script failed' },
+      expect.objectContaining({ channelId: 'b', errMsg: 'undeploy script failed' }),
       'Channel failed to undeploy during shutdown',
     );
   });

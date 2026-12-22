@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import { eq } from 'drizzle-orm';
 import { verifyPassword } from './password.js';
 import { db } from './db.js';
@@ -28,7 +29,7 @@ export async function warnIfDefaultAdminPassword(): Promise<void> {
     }
   } catch (err: unknown) {
     logger.warn(
-      { errMsg: err instanceof Error ? err.message : String(err) },
+      errorInfo(err),
       'Default admin password check failed',
     );
   }

@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { eq, isNull, and, count, asc, inArray, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -864,7 +865,7 @@ export class ChannelService {
         // (#260). Last, because it locks the six message tables until commit.
         const partitions = await PartitionManagerService.createPartitions(channelId, tx);
         if (!partitions.ok) {
-          throw new ServiceError('INTERNAL', `Channel "${input.name}" was not created: its message partitions could not be created: ${partitions.error.message}`);
+          throw new ServiceError('INTERNAL', `Channel "${input.name}" was not created: its message partitions could not be created: ${partitions.error.message}`, undefined, { cause: partitions.error });
         }
 
         return inserted;
@@ -1002,7 +1003,7 @@ export class ChannelService {
         context?.userId,
       ).then((result) => {
         if (!result.ok) {
-          logger.error({ errMsg: result.error.message, stack: result.error.stack, channelId: id }, 'Failed to save channel revision');
+          logger.error({ ...errorInfo(result.error), channelId: id }, 'Failed to save channel revision');
         }
       });
 

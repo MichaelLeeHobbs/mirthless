@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { randomUUID } from 'node:crypto';
 import { eq, inArray, isNull, and, ne, sql } from 'drizzle-orm';
@@ -23,6 +24,7 @@ import { PartitionManagerService } from './partition-manager.service.js';
 import { GrantService } from './grant.service.js';
 import { assertCertificatesInScope } from './connector-tls-resolver.js';
 import { queryUserStanding } from '../lib/principal.js';
+import { logEntryFailure } from '../lib/entry-failure.js';
 import { QueryError } from '../lib/query-error.js';
 import { stripRedactedProperties } from '../lib/secret-redaction.js';
 import { numberError, planImport, type ImportedRow, type ImportPlan, type ImportTarget, type StoredDestination } from '../lib/import-destinations.js';
@@ -162,7 +164,9 @@ async function importSingleChannel(
 
     return await createChannel(entry, run);
   } catch (err) {
-    return `Error importing "${entry.name}": ${importErrorText(err)}`;
+    const what = `Error importing "${entry.name}"`;
+    logEntryFailure(what, err);
+    return `${what}: ${importErrorText(err)}`;
   }
 }
 
@@ -237,7 +241,7 @@ async function createChannel(
 async function createPartitions(tx: ImportTx, channelId: string): Promise<void> {
   const partitions = await PartitionManagerService.createPartitions(channelId, tx);
   if (!partitions.ok) {
-    throw new Error(`its message partitions could not be created, so it was not imported: ${partitions.error.message}`);
+    throw new Error(`its message partitions could not be created, so it was not imported: ${partitions.error.message}`, { cause: partitions.error });
   }
 }
 
@@ -323,7 +327,7 @@ function withStoredCredentials(entry: ChannelExportEntry, { source }: Overwritte
 async function numbersWaitedFor(tx: ImportTx, channelId: string): Promise<ReadonlySet<number>> {
   const waiting = await MessageService.waitingByDestination(channelId, tx);
   if (!waiting.ok) {
-    logger.error({ channelId, errMsg: waiting.error.message }, 'An import could not read whether messages wait for the channel\'s destinations');
+    logger.error({ channelId, ...errorInfo(waiting.error) }, 'An import could not read whether messages wait for the channel\'s destinations');
     throw new Error('whether messages wait for its destinations could not be read');
   }
   return new Set(waiting.value.filter((w) => w.waiting > w.notKnown).map((w) => w.metaDataId));

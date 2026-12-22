@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { BackupCollisionMode, BackupExportQuery, ServerBackup } from '@galvanigraph/core-models';
 import { exportHeader } from '../lib/export-header.js';
@@ -12,7 +13,7 @@ export class ServerBackupController {
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to export backup');
+      logger.error(errorInfo(result.error), 'Failed to export backup');
       res.status(status).json({ success: false, error: errorResponse(result.error) });
       return;
     }
@@ -29,7 +30,7 @@ export class ServerBackupController {
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to restore backup');
+      logger.error(errorInfo(result.error), 'Failed to restore backup');
       res.status(status).json({ success: false, error: errorResponse(result.error) });
       return;
     }

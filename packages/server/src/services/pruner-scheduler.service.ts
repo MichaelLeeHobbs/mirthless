@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { PgBoss } from 'pg-boss';
 import { tryCatch, type Result } from 'stderr-lib';
 import { getBoss } from '../lib/queue.js';
@@ -53,7 +54,7 @@ async function runScheduled(): Promise<void> {
 
   if (!result.ok) {
     lastRunResult = { ...NOTHING_PRUNED, failed: true, completedAt: now };
-    logger.error({ errMsg: result.error.message, stack: result.error.stack }, enabled.ok ? 'Auto data pruner failed' : 'Whether the auto data pruner is on could not be read: nothing pruned');
+    logger.error(errorInfo(result.error), enabled.ok ? 'Auto data pruner failed' : 'Whether the auto data pruner is on could not be read: nothing pruned');
     return;
   }
   const { channelsPruned, totalDeleted, failedChannelIds, expiredRecordsDeleted, expiredRecordsComplete, expiredRecordsFailed } = result.value;

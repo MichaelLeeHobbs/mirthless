@@ -81,9 +81,7 @@ export function createShutdownHandler(deps: ShutdownDeps): (signal: string, exit
         deps.logger.info({ phase: 'shutdown' }, 'Graceful shutdown complete');
         process.exit(exitCode);
       } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        const stack = err instanceof Error ? err.stack : undefined;
-        deps.logger.error({ errMsg, stack, phase: 'shutdown' }, 'Error during shutdown');
+        deps.logger.error({ ...errorInfo(err), phase: 'shutdown' }, 'Error during shutdown');
         process.exit(1);
       }
     })();
@@ -111,7 +109,7 @@ export async function undeployAll(
       await engine.undeploy(id);
     } catch (err) {
       log.error(
-        { channelId: id, errMsg: err instanceof Error ? err.message : String(err) },
+        { channelId: id, ...errorInfo(err) },
         'Channel failed to undeploy during shutdown',
       );
     }

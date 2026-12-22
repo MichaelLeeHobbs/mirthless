@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { UpsertSettingInput } from '@galvanigraph/core-models';
@@ -107,7 +108,7 @@ let applying: Promise<void> = Promise.resolve();
 
 async function readScriptLogging(): Promise<void> {
   const stored = await SettingsService.getStoredValues([SCRIPT_LOG_SETTING]);
-  if (!stored.ok) logger.error({ key: SCRIPT_LOG_SETTING, errMsg: stored.error.message }, 'Whether scripts log to the server log could not be read: they do not');
+  if (!stored.ok) logger.error({ key: SCRIPT_LOG_SETTING, ...errorInfo(stored.error) }, 'Whether scripts log to the server log could not be read: they do not');
   setScriptLogging(stored.ok && stored.value.get(SCRIPT_LOG_SETTING) === 'true');
 }
 

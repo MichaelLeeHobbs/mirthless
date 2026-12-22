@@ -14,7 +14,7 @@ The contract that scripts, other systems and the console itself call: response f
 
 - API-RSP-01: source: docs/ops/api-automation.md (opening section); docs/design/05-server-api.md "Response Format"; AGENTS.md "API Response Format".
 - API-RSP-02: source: D-263; docs/design/05-server-api.md "Response Format"; the codes exist in code, no page lists them.
-- API-RSP-03: source: D-299 (a body the parser refuses is answered with a fixed message); error handling in packages/server/src/middleware for the production message. The internal-error half is from code only.
+- API-RSP-03: source: D-299 (a body the parser refuses is answered with a fixed message); D-462 (the text of a failed statement gives its error code and constraint, never the SQL; #688); error handling in packages/server/src/middleware for the production message. The internal-error half is from code only.
 - API-RSP-04: source: D-027; docs/design/05-server-api.md "Response Format"; page limits in packages/core-models/src/schemas (100 on most lists, 200 for search across channels, 500 for collection records). Conflict: the design gives an offset and limit, while lists today use either that or page and page size; one scheme (either) is kept as the rule.
 - API-RSP-05: source: D-437, #613.
 

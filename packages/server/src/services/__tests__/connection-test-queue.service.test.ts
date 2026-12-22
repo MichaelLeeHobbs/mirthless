@@ -2,6 +2,9 @@
 // connectors integration suite, so they are replaced here.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { errorInfo } from '@galvanigraph/core-util';
+import { QueryError } from '../../lib/query-error.js';
+import { ServiceError } from '../../lib/service-error.js';
 
 const mockGetMaterialById = vi.fn();
 vi.mock('../certificate.service.js', () => ({
@@ -46,7 +49,7 @@ describe('KAFKA', () => {
 
   it('passes resolved PEM, not certificate ids, when TLS is on', async () => {
     mockGetMaterialById.mockResolvedValueOnce({ ok: true, value: { certificatePem: 'CA-PEM', privateKeyPem: null }, error: null });
-    await ConnectionTestService.testConnection('KAFKA', 'SOURCE', { ...source, useTls: true, tls: { caCertId: 'ca-1' } });
+    await ConnectionTestService.testConnection('KAFKA', 'SOURCE', { ...source, useTls: true, tls: { caCertId: '00000000-0000-4000-8000-0000000000ca' } });
     expect(mockTestKafka.mock.calls[0]?.[0]).toMatchObject({ tls: { ca: 'CA-PEM', rejectUnauthorized: true } });
   });
 
@@ -105,14 +108,23 @@ describe('AMQP', () => {
 
   it('tests with the certificates it deploys with', async () => {
     mockGetMaterialById.mockResolvedValue({ ok: true, value: { certificatePem: 'CA-PEM', privateKeyPem: null }, error: null });
-    await ConnectionTestService.testConnection('AMQP', 'SOURCE', { host: 'rabbit.example.com', queue: 'adt', useTls: true, tls: { caCertId: 'ca-1' } });
+    await ConnectionTestService.testConnection('AMQP', 'SOURCE', { host: 'rabbit.example.com', queue: 'adt', useTls: true, tls: { caCertId: '00000000-0000-4000-8000-0000000000ca' } });
     expect(mockTestAmqp.mock.calls[0]?.[0]).toMatchObject({ tls: { ca: 'CA-PEM', rejectUnauthorized: true } });
   });
 
   it('fails loud when a referenced certificate cannot be resolved', async () => {
-    mockGetMaterialById.mockResolvedValueOnce({ ok: false, value: null, error: { message: 'Certificate ca-9 not found' } });
-    const result = await ConnectionTestService.testConnection('AMQP', 'SOURCE', { host: 'rabbit.example.com', queue: 'adt', useTls: true, tls: { caCertId: 'ca-9' } });
+    mockGetMaterialById.mockResolvedValueOnce({ ok: false, value: null, error: new ServiceError('NOT_FOUND', 'Certificate 00000000-0000-4000-8000-0000000000ca not found') });
+    const result = await ConnectionTestService.testConnection('AMQP', 'SOURCE', { host: 'rabbit.example.com', queue: 'adt', useTls: true, tls: { caCertId: '00000000-0000-4000-8000-0000000000ca' } });
     expect(result.ok).toBe(false);
-    expect(result.error?.message).toContain('ca-9');
+    expect(result.error?.message).toContain('00000000-0000-4000-8000-0000000000ca');
+  });
+
+  it('blames the server, not the settings, for a certificate that the database could not read (#688)', async () => {
+    const failed = new QueryError('select "id" from "certificates"', new Error('timeout'));
+    mockGetMaterialById.mockResolvedValueOnce({ ok: false, value: null, error: failed });
+    const result = await ConnectionTestService.testConnection('AMQP', 'SOURCE', { host: 'rabbit.example.com', queue: 'adt', useTls: true, tls: { caCertId: '00000000-0000-4000-8000-0000000000ca' } });
+    expect(result.error).toMatchObject({ name: 'ServiceError', code: 'INTERNAL', message: 'The certificates could not be read' });
+    expect(errorInfo(result.error)).toMatchObject({ statement: 'select "id" from "certificates"' });
+    expect(mockTestAmqp).not.toHaveBeenCalled();
   });
 });

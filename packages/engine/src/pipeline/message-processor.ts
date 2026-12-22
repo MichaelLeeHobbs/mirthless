@@ -228,7 +228,7 @@ export interface PipelineConfig {
   readonly configMap?: Readonly<Record<string, unknown>> | undefined;
   readonly onError?: AlertEventHandler | undefined;
   readonly onTiming?: TimingCallback | undefined;
-  /** Called when a message store write fails after the point where the message can still be failed cleanly. */
+  /** For the log: a message store write failed. The message was failed for it where that was still possible. */
   readonly onStoreFailure?: ((failure: StoreFailure) => void) | undefined;
   /** For the log: a message store read failed, and the message was not failed for it. */
   readonly onReadFailure?: ((failure: StoreReadFailure) => void) | undefined;
@@ -260,7 +260,7 @@ export interface StoreFailure {
   readonly metaDataId: number;
   /** In words a log reader can act on. */
   readonly what: string;
-  readonly errorMessage: string;
+  readonly error: Error;
 }
 
 export interface StoreReadFailure {
@@ -270,6 +270,8 @@ export interface StoreReadFailure {
   /** Absent when it was a queue. */
   readonly messageId?: number | undefined;
   readonly errorMessage: string;
+  /** What `errorMessage` tells of. */
+  readonly error: unknown;
 }
 
 /** The connector a script runs for, and the script's name for a reader. */
@@ -398,6 +400,10 @@ export class MessageProcessor {
       };
       const errorOut = (stage: string, errMsg: string): Promise<ProcessedMessage> =>
         failSource(stage, errMsg, `Script error in ${stage}: ${errMsg}`);
+      const unsaved = (stage: string, what: string, error: Error): Promise<ProcessedMessage> => {
+        this.config.onStoreFailure?.({ channelId, messageId, metaDataId: 0, what, error });
+        return errorOut(stage, error.message);
+      };
 
       // A preprocessor may repair it, so it is refused only if it does not parse after them either.
       const invalid = this.whyInvalid(content);
@@ -482,9 +488,9 @@ export class MessageProcessor {
         ...activeDests.map((d) => this.store.createConnectorMessage(channelId, messageId, d.metaDataId, d.name, 'RECEIVED')),
       ]);
       const notPrepared = prepared.find((r) => !r.ok);
-      if (notPrepared && !notPrepared.ok) return errorOut('prepareDestinations', notPrepared.error.message);
+      if (notPrepared && !notPrepared.ok) return unsaved('prepareDestinations', 'what a message is to be sent from', notPrepared.error);
       const routed = await this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'TRANSFORMED');
-      if (!routed.ok) return errorOut('storeTransformed', routed.error.message);
+      if (!routed.ok) return unsaved('storeTransformed', 'the TRANSFORMED status of a message', routed.error);
       mark('storeTransformed');
 
       const destResults = await this.routeToDestinations(
@@ -608,11 +614,11 @@ export class MessageProcessor {
         { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: input.rawContent, dataType },
         { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: JSON.stringify(input.sourceMap), dataType: 'JSON' },
       ], input.correlationId, input.handOff);
-      if (!initResult.ok) throw new Error(`Failed to initialize message: ${initResult.error.message}`);
+      if (!initResult.ok) throw new Error(`Failed to initialize message: ${initResult.error.message}`, { cause: initResult.error });
       return initResult.value;
     }
     const createResult = await this.store.createMessage(channelId, serverId, input.correlationId);
-    if (!createResult.ok) throw new Error(`Failed to create message: ${createResult.error.message}`);
+    if (!createResult.ok) throw new Error(`Failed to create message: ${createResult.error.message}`, { cause: createResult.error });
     const { messageId } = createResult.value;
     const initial = await Promise.all([
       this.store.createConnectorMessage(channelId, messageId, 0, 'Source', 'RECEIVED'),
@@ -623,7 +629,7 @@ export class MessageProcessor {
     // A message whose raw content was not stored cannot be recovered or
     // reprocessed, so refuse it: the sender gets an error and resends.
     const refused = initial.find((r) => !r.ok);
-    if (refused?.error) throw new Error(`Failed to initialize message: ${refused.error.message}`);
+    if (refused?.error) throw new Error(`Failed to initialize message: ${refused.error.message}`, { cause: refused.error });
     return createResult.value;
   }
 
@@ -641,7 +647,7 @@ export class MessageProcessor {
     const { channelId } = this.config;
     const errorMessage = `Message ${String(messageId)} has a queued destination, and whether it has delivered could not be read: ` +
       `${delivered.error.message}. If it has, the source's after-processing action and content removal will not run.`;
-    this.config.onReadFailure?.({ channelId, messageId, errorMessage });
+    this.config.onReadFailure?.({ channelId, messageId, errorMessage, error: delivered.error });
     if (this.config.onError) {
       await this.config.onError({ channelId, errorType: 'DESTINATION_CONNECTOR', errorMessage, timestamp: Date.now() });
     }
@@ -738,7 +744,7 @@ export class MessageProcessor {
       }
       const variablesStored = await this.storeVariables(messageId, dest, variables, destContent);
       if (!variablesStored.ok) {
-        return this.destErrorOut(messageId, dest, 'storeVariables', variablesStored.error.message);
+        return this.destUnsaved(messageId, dest, 'storeVariables', 'the variables of a destination', variablesStored.error);
       }
 
       // Stored before queuing or sending: a queued destination reloads exactly this
@@ -748,7 +754,7 @@ export class MessageProcessor {
         channelId, messageId, dest.metaDataId, CONTENT_TYPE.SENT, destContent, dataType,
       );
       if (!storeSentResult.ok) {
-        return this.destErrorOut(messageId, dest, 'storeSentContent', storeSentResult.error.message);
+        return this.destUnsaved(messageId, dest, 'storeSentContent', 'what a destination is to send', storeSentResult.error);
       }
 
       if (dest.queueMode === 'ALWAYS') {
@@ -879,9 +885,14 @@ export class MessageProcessor {
     if (!enqueueResult.ok) {
       // Otherwise it would be marked QUEUED but sit undelivered forever (the queue
       // consumer never sees it, recovery skips processed rows). Fail loud, not lost.
-      return this.destErrorOut(messageId, dest, 'enqueue', enqueueResult.error.message);
+      return this.destUnsaved(messageId, dest, 'enqueue', 'the QUEUED status of a destination', enqueueResult.error);
     }
     return { metaDataId: dest.metaDataId, status: 'QUEUED' as const };
+  }
+
+  private destUnsaved(messageId: number, dest: DestinationConfig, stage: string, what: string, error: Error): Promise<DestinationResult> {
+    this.config.onStoreFailure?.({ channelId: this.config.channelId, messageId, metaDataId: dest.metaDataId, what, error });
+    return this.destErrorOut(messageId, dest, stage, error.message);
   }
 
   private async destErrorOut(

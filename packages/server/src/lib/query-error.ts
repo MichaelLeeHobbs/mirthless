@@ -26,10 +26,13 @@ function withoutQuotedValues(cause: unknown): unknown {
   return cause;
 }
 
-/** `cause` is the database's or the driver's error. Its message can quote a value: never log it. */
+/**
+ * The SQL is in `statement` and not in the message, which goes into answers, alerts and stored errors (D-462).
+ * `errorInfo` logs it. `cause` is the database's or the driver's error. Its message can quote a value: never log it.
+ */
 export class QueryError extends Error {
-  constructor(query: string, cause: unknown) {
-    super(`Failed query${reason(cause)}: ${query}`, { cause: withoutQuotedValues(cause) });
+  constructor(public readonly statement: string, cause: unknown) {
+    super(`Failed query${reason(cause)}`, { cause: withoutQuotedValues(cause) });
     this.name = 'QueryError';
   }
 }

@@ -2,6 +2,7 @@
 // does not use the job queue (destination queues are tables the engine polls),
 // so it runs alongside it; only the pruner scheduler needs the queue.
 
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Logger } from 'pino';
 import { tryCatch, type Result } from 'stderr-lib';
 import type { CreateEventInput } from '@galvanigraph/core-models';
@@ -75,7 +76,7 @@ export async function runStartupSteps(deps: StartupDeps): Promise<void> {
     queueThenPruner(),
     runStep(deps, STARTUP_STEP.CHANNEL_REDEPLOY, async () => {
       const applied = await tryCatch(deps.applySettings);
-      if (!applied.ok) deps.logger.error({ phase: 'startup', errMsg: applied.error.message }, 'Settings could not be put into force');
+      if (!applied.ok) deps.logger.error({ phase: 'startup', ...errorInfo(applied.error) }, 'Settings could not be put into force');
       return deps.redeployChannels();
     }),
     runStep(deps, STARTUP_STEP.AUDIT_PARTITIONS, deps.ensureAuditPartitions),
@@ -116,7 +117,7 @@ async function runStep(
 }
 
 function reportFailure(deps: StartupDeps, step: StartupStepName, error: Error): void {
-  deps.logger.error({ phase: 'startup', step, errMsg: error.message, stack: error.stack }, 'Startup step failed');
+  deps.logger.error({ phase: 'startup', step, ...errorInfo(error) }, 'Startup step failed');
   deps.status.recordFailure({ step, errMsg: error.message, failedAt: new Date().toISOString() });
   deps.emitEvent({
     level: 'ERROR', name: 'SERVER_STARTUP_STEP_FAILED', outcome: 'FAILURE', userId: null, channelId: null,

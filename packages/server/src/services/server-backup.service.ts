@@ -26,6 +26,7 @@ import { UserService } from './user.service.js';
 import { SettingsService } from './settings.service.js';
 import { PRUNER_ENABLED, scheduleOf } from './pruner-schedule.js';
 import { REDACTED } from '../lib/secret-redaction.js';
+import { restoreFailure } from '../lib/entry-failure.js';
 import { foundOrThrow, isServiceError, ServiceError } from '../lib/service-error.js';
 import { ResourceService } from './resource.service.js';
 import { ChannelGroupService } from './channel-group.service.js';
@@ -282,7 +283,7 @@ export class ServerBackupService {
         sections.push({
           section: 'channels',
           created: 0, updated: 0, skipped: 0,
-          errors: [channelResult.error.message],
+          errors: [restoreFailure('Channels', channelResult.error)],
         });
       }
 
@@ -352,7 +353,7 @@ async function restoreSettings(
         created++;
       }
     } catch (err) {
-      errors.push(`Settings "${item.key}": ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(restoreFailure(`Settings "${item.key}"`, err));
     }
   }
 
@@ -374,7 +375,7 @@ async function restoreEach<T>(
     try {
       counts[await restoreOne(item)]++;
     } catch (err) {
-      errors.push(`${label(item)}: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(restoreFailure(label(item), err));
     }
   }
 
@@ -523,7 +524,7 @@ async function restoreGlobalScript(
       return { restored: true, error: `The global ${key} script was restored as JavaScript because as TypeScript it was refused (type errors): ${first.error.message}. Fix it and switch it back to TypeScript.` };
     }
   }
-  return { restored: false, error: `The global ${key} script was not restored: ${first.error.message}` };
+  return { restored: false, error: restoreFailure(`The global ${key} script was not restored`, first.error) };
 }
 
 async function restoreGlobalScripts(
@@ -594,7 +595,7 @@ async function restoreAlerts(
         created++;
       }
     } catch (err) {
-      errors.push(`Alert "${item.name}": ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(restoreFailure(`Alert "${item.name}"`, err));
     }
   }
 

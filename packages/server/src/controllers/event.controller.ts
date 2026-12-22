@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { AUDIT_ACTION, type EventListQuery, type EventIdParam, type PurgeEventsQuery } from '@galvanigraph/core-models';
 import { EventService } from '../services/event.service.js';
@@ -12,7 +13,7 @@ export class EventController {
     const result = await EventService.list(query, await channelScopeOf(req, 'events:read'));
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list events');
+      logger.error(errorInfo(result.error), 'Failed to list events');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }
@@ -44,7 +45,7 @@ export class EventController {
     const result = await EventService.purge(olderThanDays, { userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to purge events');
+      logger.error(errorInfo(result.error), 'Failed to purge events');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }
