@@ -2,17 +2,18 @@
 // and that concurrent pollers never double-claim a queued message.
 
 import { beforeAll, afterAll, expect, it } from 'vitest';
-import { randomUUID } from 'node:crypto';
-import { describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { describeIntegration, loadServerModules, madeUpChannelIds, unwrap, type ServerModules } from './_setup.js';
 
 describeIntegration('QueueManager (real Postgres)', () => {
   let mods: ServerModules;
+  const channelIds = madeUpChannelIds(() => mods);
 
   beforeAll(async () => {
     mods = await loadServerModules();
   });
 
   afterAll(async () => {
+    await channelIds.removeAll();
     await mods?.pool.end();
   });
 
@@ -33,7 +34,7 @@ describeIntegration('QueueManager (real Postgres)', () => {
 
   it('claims QUEUED messages and transitions them to PENDING (SKIP LOCKED)', async () => {
     const { MessageService, QueueManagerService } = mods;
-    const channelId = randomUUID();
+    const channelId = channelIds.next();
     const metaDataId = 1;
     await seedQueued(channelId, metaDataId, 5);
 
@@ -50,7 +51,7 @@ describeIntegration('QueueManager (real Postgres)', () => {
 
   it('never double-claims under concurrent dequeue', async () => {
     const { MessageService } = mods;
-    const channelId = randomUUID();
+    const channelId = channelIds.next();
     const metaDataId = 1;
     await seedQueued(channelId, metaDataId, 10);
 
@@ -70,7 +71,7 @@ describeIntegration('QueueManager (real Postgres)', () => {
 
   it('release() moves a claimed message to a terminal status', async () => {
     const { MessageService, QueueManagerService } = mods;
-    const channelId = randomUUID();
+    const channelId = channelIds.next();
     const metaDataId = 1;
     await seedQueued(channelId, metaDataId, 1);
 

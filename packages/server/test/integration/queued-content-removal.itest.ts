@@ -4,10 +4,11 @@
 
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { describeIntegration, loadServerModules, madeUpChannelIds, unwrap, type ServerModules } from './_setup.js';
 
 describeIntegration('Content removal after queued delivery (real Postgres)', () => {
   let mods: ServerModules;
+  const channelIds = madeUpChannelIds(() => mods);
   let createMessageStoreAdapter: typeof import('../../src/engine.js').createMessageStoreAdapter;
 
   beforeAll(async () => {
@@ -16,11 +17,12 @@ describeIntegration('Content removal after queued delivery (real Postgres)', () 
   });
 
   afterAll(async () => {
+    await channelIds.removeAll();
     await mods?.pool.end();
   });
 
   async function seed(sourceStatus: string, destinations: readonly string[]): Promise<{ channelId: string; messageId: number }> {
-    const channelId = randomUUID();
+    const channelId = channelIds.next();
     const { messageId } = unwrap(await mods.MessageService.createMessage(channelId, 'itest'));
     const statuses = [sourceStatus, ...destinations];
     for (const [metaDataId, status] of statuses.entries()) {

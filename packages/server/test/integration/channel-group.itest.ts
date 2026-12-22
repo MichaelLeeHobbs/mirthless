@@ -7,29 +7,28 @@
 import { beforeAll, afterAll, afterEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, describeIntegration, unwrap, waitForBlocked, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
 
 describeIntegration('ChannelGroupService (real Postgres)', () => {
   let ChannelGroupService: typeof import('../../src/services/channel-group.service.js').ChannelGroupService;
   let ChannelService: typeof import('../../src/services/channel.service.js').ChannelService;
-  let pool: typeof import('../../src/lib/db.js').pool;
+  let mods: ServerModules;
+  let pool: ServerModules['pool'];
   let groupIds: string[] = [];
   let channelIds: string[] = [];
   let actor: TestActor;
 
   beforeAll(async () => {
     ({ ChannelGroupService } = await import('../../src/services/channel-group.service.js'));
-    ({ ChannelService } = await import('../../src/services/channel.service.js'));
-    ({ pool } = await import('../../src/lib/db.js'));
+    mods = await loadServerModules();
+    ({ ChannelService, pool } = mods);
     actor = await adminActor(pool);
   });
 
   afterEach(async () => {
     // A group the test deleted itself answers NOT_FOUND here, which is fine.
     for (const id of groupIds) await ChannelGroupService.delete(id);
-    // ChannelService.delete only marks a channel deleted. Remove the rows so runs
-    // don't pile up channels and their Default group memberships (cascade).
-    if (channelIds.length > 0) await pool.query('DELETE FROM channels WHERE id = ANY($1::uuid[])', [channelIds]);
+    for (const id of channelIds) await deleteTestChannel(mods, id);
     groupIds = [];
     channelIds = [];
   });

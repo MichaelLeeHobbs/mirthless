@@ -2,17 +2,18 @@
 // able to page through them without reading one twice.
 
 import { beforeAll, afterAll, expect, it } from 'vitest';
-import { randomUUID } from 'node:crypto';
-import { describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { describeIntegration, loadServerModules, madeUpChannelIds, unwrap, type ServerModules } from './_setup.js';
 
 describeIntegration('Recovery queries (real Postgres)', () => {
   let mods: ServerModules;
+  const channelIds = madeUpChannelIds(() => mods);
 
   beforeAll(async () => {
     mods = await loadServerModules();
   });
 
   afterAll(async () => {
+    await channelIds.removeAll();
     await mods?.pool.end();
   });
 
@@ -25,18 +26,18 @@ describeIntegration('Recovery queries (real Postgres)', () => {
   }
 
   it('getLatestMessageId returns 0 for a channel with no messages, else its newest id', async () => {
-    const channelId = randomUUID();
+    const channelId = channelIds.next();
     expect(unwrap(await mods.MessageService.getLatestMessageId(channelId))).toBe(0);
 
     await seed(channelId, true);
     const newest = await seed(channelId, false);
-    await seed(randomUUID(), false);
+    await seed(channelIds.next(), false);
 
     expect(unwrap(await mods.MessageService.getLatestMessageId(channelId))).toBe(newest);
   });
 
   it('pages unprocessed messages in id order and leaves out processed ones', async () => {
-    const channelId = randomUUID();
+    const channelId = channelIds.next();
     const a = await seed(channelId, false);
     await seed(channelId, true);
     const b = await seed(channelId, false);
@@ -49,7 +50,7 @@ describeIntegration('Recovery queries (real Postgres)', () => {
   });
 
   it('never returns a message newer than the deploy horizon', async () => {
-    const channelId = randomUUID();
+    const channelId = channelIds.next();
     const old = await seed(channelId, false);
     const horizon = unwrap(await mods.MessageService.getLatestMessageId(channelId));
     await seed(channelId, false); // arrives after the channel started

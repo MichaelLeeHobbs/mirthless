@@ -32,7 +32,6 @@ describeIntegration('A new channel and what reads or writes several message tabl
 
   afterEach(async () => {
     await held.endAll();
-    unwrap(await mods.PartitionManagerService.dropPartitions(channelId));
     await deleteTestChannel(mods, channelId);
   });
 
@@ -140,7 +139,6 @@ describeIntegration('A new channel and what reads or writes several message tabl
       await work();
     } finally {
       await held.endAll();
-      unwrap(await mods.PartitionManagerService.dropPartitions(channelId));
       await deleteTestChannel(mods, channelId);
       channelId = before;
     }
