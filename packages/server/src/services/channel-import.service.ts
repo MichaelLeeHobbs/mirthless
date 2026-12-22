@@ -151,7 +151,7 @@ async function importSingleChannel(
       .where(eq(channels.id, entry.id));
 
     if (existing && mode !== 'CREATE_NEW') {
-      // Skip leaves alone what is here, and a deleted channel is not (D-419).
+      // Skip leaves alone what is here, and a deleted channel is not (D-420).
       if (existing.deletedAt === null && mode === 'SKIP') return 'skipped';
       return await replaceChannel(entry, run, existing.deletedAt);
     }
