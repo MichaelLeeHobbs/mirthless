@@ -184,8 +184,9 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
   const openMenuTarget = groupMenuPos === null ? null : groupMenuTarget;
   const deployAction = useDeploymentAction();
 
-  const { has, hasEverywhere, hasOnGroups } = usePermissions();
-  const mayChangeGroups = has(PERMISSION.CHANNELS_WRITE);
+  const { hasEverywhere, hasOnGroups } = usePermissions();
+  const mayChangeGroup = (channelId: string): boolean =>
+    known !== undefined && hasOnGroups(PERMISSION.CHANNELS_WRITE, channelGroupIds(known, channelId));
   const mayEditGroups = hasEverywhere(PERMISSION.CHANNELS_WRITE);
   const mayDeployChannel = useCallback(
     (channelId: string): boolean => hasOnGroups(PERMISSION.CHANNELS_DEPLOY, channelGroupIds(known, channelId)),
@@ -485,7 +486,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
                         key={row.channelId}
                         channelId={row.channelId}
                         fromGroupId={section.groupId}
-                        canDrag={mayChangeGroups && known !== undefined}
+                        canDrag={mayChangeGroup(row.channelId)}
                         onContextMenu={(e) => handleContextMenu(e, row)}
                       >
                         <TableCell width={40}>
@@ -530,6 +531,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
         menuState={menuState}
         channelId={menuTarget?.channelId ?? null}
         channelName={menuTarget?.channelName ?? null}
+        groupIds={channelGroupIds(known, menuTarget?.channelId)}
         state={menuTarget === null ? null : (menuTarget.state === 'UNDEPLOYED' ? null : menuTarget.state)}
         enabled={menuTarget?.enabled}
         onClose={handleClose}

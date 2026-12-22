@@ -1,18 +1,20 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
-import { useChannels, useDeleteChannel } from '../use-channels.js';
-import { GROUP_KEYS } from '../use-channel-groups.js';
+import { useChannels, useCloneChannel, useCreateChannel, useDeleteChannel } from '../use-channels.js';
+import { GROUP_KEYS, useGroupMemberships } from '../use-channel-groups.js';
 import { STATS_KEYS } from '../use-statistics.js';
 
 const deleteMock = vi.fn();
 const getMock = vi.fn();
+const postMock = vi.fn();
 
 vi.mock('../../api/client.js', () => ({
   api: {
     delete: (path: string) => deleteMock(path),
     get: (path: string) => getMock(path),
+    post: (path: string) => postMock(path),
   },
   apiFetch: vi.fn(),
 }));
@@ -52,6 +54,40 @@ describe('useChannels (#598)', () => {
     const { result } = renderHook(() => useChannels(), { wrapper: setup().wrapper });
     await waitFor(() => { expect(result.current.error?.message).toBe('down'); });
     expect(result.current.data).toBeUndefined();
+  });
+});
+
+// A person's rights on a channel follow its groups, so one the page has not read has no actions (#624).
+describe('the groups of a channel that is new to the page', () => {
+  beforeEach(() => { postMock.mockReset().mockResolvedValue({ success: true, data: { id: 'c2' } }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('are read after a clone', async () => {
+    const { client, wrapper } = setup();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useCloneChannel(), { wrapper });
+    await result.current.mutateAsync({ id: 'c1', name: 'Copy' });
+    expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([['channels', 'list'], GROUP_KEYS.all]);
+  });
+
+  it('are read after a create', async () => {
+    const { client, wrapper } = setup();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useCreateChannel(), { wrapper });
+    await result.current.mutateAsync({} as Parameters<typeof result.current.mutateAsync>[0]);
+    expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([['channels', 'list'], GROUP_KEYS.all]);
+  });
+
+  it('are read within a minute of a change that someone else made', async () => {
+    vi.useFakeTimers();
+    getMock.mockReset().mockResolvedValue({ success: true, data: [] });
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useGroupMemberships(), { wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.data).toEqual([]);
+    getMock.mockResolvedValue({ success: true, data: [{ channelGroupId: 'g1', channelId: 'c1' }] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+    expect(result.current.data).toEqual([{ channelGroupId: 'g1', channelId: 'c1' }]);
   });
 });
 

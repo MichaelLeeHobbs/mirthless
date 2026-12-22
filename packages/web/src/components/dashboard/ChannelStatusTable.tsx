@@ -16,6 +16,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import Checkbox from '@mui/material/Checkbox';
 import type { ChannelStatisticsSummary } from '../../hooks/use-statistics.js';
 import type { ChannelStatus } from '../../hooks/use-deployment.js';
+import { channelGroupIds, type KnownGroups } from '../../hooks/use-known-groups.js';
 import type { TagSummary } from '../../hooks/use-tags.js';
 import { TagChips } from '../common/TagChips.js';
 import { ChannelContextMenu } from '../common/ChannelContextMenu.js';
@@ -29,6 +30,7 @@ import { ChannelBodyCells } from './ChannelColumnCells.js';
 interface ChannelStatusTableProps {
   readonly statistics: readonly ChannelStatisticsSummary[];
   readonly deploymentStatuses: readonly ChannelStatus[];
+  readonly known: KnownGroups | undefined;
   readonly selectedIds?: ReadonlySet<string> | undefined;
   readonly onToggleSelect?: ((id: string) => void) | undefined;
   readonly onSelectAll?: ((ids: readonly string[]) => void) | undefined;
@@ -75,7 +77,7 @@ function sortValue(row: ChannelRow, field: SortField): string | number {
   }
 }
 
-export function ChannelStatusTable({ statistics, deploymentStatuses, selectedIds, onToggleSelect, onSelectAll, isAllSelected, onSendMessage, onClone, onDelete, onExport, tagsByChannel, visibleColumns }: ChannelStatusTableProps): ReactNode {
+export function ChannelStatusTable({ statistics, deploymentStatuses, known, selectedIds, onToggleSelect, onSelectAll, isAllSelected, onSendMessage, onClone, onDelete, onExport, tagsByChannel, visibleColumns }: ChannelStatusTableProps): ReactNode {
   const showCheckboxes = Boolean(onToggleSelect);
   const visible = visibleColumns ?? DEFAULT_VISIBLE;
   const shownColumns = DASHBOARD_COLUMNS.filter((c) => visible.has(c.id));
@@ -196,7 +198,10 @@ export function ChannelStatusTable({ statistics, deploymentStatuses, selectedIds
                 <TableRow key={row.channelId} hover onContextMenu={(e) => handleContextMenu(e, row)}>
                   {showCheckboxes ? (
                     <TableCell padding="checkbox">
-                      <Checkbox size="small" checked={selectedIds?.has(row.channelId) ?? false} onChange={() => onToggleSelect?.(row.channelId)} />
+                      <Checkbox
+                        size="small" checked={selectedIds?.has(row.channelId) ?? false} onChange={() => onToggleSelect?.(row.channelId)}
+                        slotProps={{ input: { 'aria-label': `Select ${row.channelName}` } }}
+                      />
                     </TableCell>
                   ) : null}
                   <TableCell>
@@ -224,6 +229,7 @@ export function ChannelStatusTable({ statistics, deploymentStatuses, selectedIds
         menuState={menuState}
         channelId={menuTarget?.channelId ?? null}
         channelName={menuTarget?.channelName ?? null}
+        groupIds={channelGroupIds(known, menuTarget?.channelId)}
         state={menuTarget === null ? null : (menuTarget.state === 'UNDEPLOYED' ? null : menuTarget.state)}
         enabled={menuTarget?.enabled}
         onClose={handleClose}
