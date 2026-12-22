@@ -24,6 +24,7 @@ describeIntegration('A restart deploys the recorded deployment, not the saved he
   let templates: typeof import('../../src/services/code-template.service.js');
   let globals: typeof import('../../src/services/global-script.service.js');
   const created: Array<{ readonly id: string; readonly name: string }> = [];
+  const libraries: string[] = [];
   const silent = { error: (): void => {} };
 
   beforeAll(async () => {
@@ -39,6 +40,7 @@ describeIntegration('A restart deploys the recorded deployment, not the saved he
   // Each test starts with nothing deployed and no channel from an earlier test.
   afterEach(async () => {
     await shutdown.undeployAll(engineMod.getEngine(), silent);
+    for (const id of libraries.splice(0)) unwrap(await templates.CodeTemplateService.deleteLibrary(id, actor));
     for (const ch of created.splice(0)) await deleteTestChannel(mods, ch.id);
   });
 
@@ -118,6 +120,7 @@ describeIntegration('A restart deploys the recorded deployment, not the saved he
     const fn = `tag${randomUUID().replace(/-/g, '')}`;
     const { id } = await createChannel(`msg = ${fn}(String(msg));`);
     const library = unwrap(await CodeTemplateService.createLibrary({ name: `itest-225-${randomUUID()}`, description: '', channelIds: [id] }, actor));
+    libraries.push(library.id);
     const template = unwrap(await CodeTemplateService.createTemplate({
       libraryId: library.id, name: fn, description: '', type: 'FUNCTION', language: 'JAVASCRIPT',
       code: `function ${fn}(s) { return 'v1:' + s; }`, contexts: ['SOURCE_FILTER_TRANSFORMER'],

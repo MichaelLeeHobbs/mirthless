@@ -10,7 +10,7 @@ import type { PoolConfig } from 'pg';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
 import {
-  adminActor, apiCall, closeServer, describeIntegration, listen, loadServerModules, unwrap, userWithRole, WAIT,
+  adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, userWithRole, WAIT,
   type ServerModules, type TestActor,
 } from './_setup.js';
 
@@ -53,7 +53,7 @@ describeIntegration('the log of a failed statement (real Postgres)', () => {
   afterAll(async () => {
     for (const s of [server, partner]) await closeServer(s);
     await engineMod?.getEngine().dispose();
-    if (channels.length > 0) await mods.pool.query('DELETE FROM channels WHERE id = ANY($1::uuid[])', [channels]);
+    for (const id of channels) await deleteTestChannel(mods, id);
     if (users.length > 0) await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
     await mods?.pool.end();
   });

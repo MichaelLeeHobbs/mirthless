@@ -3,7 +3,7 @@
 
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
 
 describeIntegration('Message content search (real Postgres)', () => {
   let mods: ServerModules;
@@ -22,6 +22,7 @@ describeIntegration('Message content search (real Postgres)', () => {
   });
 
   afterAll(async () => {
+    if (mods) await deleteTestChannel(mods, channelId);
     await mods?.pool.end();
   });
 

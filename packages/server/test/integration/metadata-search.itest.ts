@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { messageSearchQuerySchema } from '@galvanigraph/core-models';
-import { describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
 
 describeIntegration('Message search by custom metadata (real Postgres)', () => {
   let mods: ServerModules;
@@ -23,6 +23,7 @@ describeIntegration('Message search by custom metadata (real Postgres)', () => {
   });
 
   afterAll(async () => {
+    if (mods) await deleteTestChannel(mods, channelId);
     await mods?.pool.end();
   });
 

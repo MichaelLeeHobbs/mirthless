@@ -6,7 +6,7 @@ import type { Server } from 'node:http';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createChannelSchema, updateChannelSchema } from '@galvanigraph/core-models';
 import {
-  adminActor, apiCall, closeServer, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole, WAIT,
+  adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole, WAIT,
   type ServerModules, type TestActor, type TestUser,
 } from './_setup.js';
 
@@ -97,7 +97,7 @@ describeIntegration('who reads connector credentials (real Postgres)', () => {
 
   afterAll(async () => {
     await closeServer(server);
-    if (channels.length > 0) await mods.pool.query('DELETE FROM channels WHERE id = ANY($1::uuid[])', [channels]);
+    for (const id of channels) await deleteTestChannel(mods, id);
     if (users.length > 0) await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
     if (roles.length > 0) await mods.pool.query('DELETE FROM roles WHERE name = ANY($1)', [roles]);
     if (groups.length > 0) await mods.pool.query('DELETE FROM channel_groups WHERE id = ANY($1::uuid[])', [groups]);

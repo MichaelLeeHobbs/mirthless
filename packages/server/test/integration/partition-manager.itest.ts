@@ -39,7 +39,6 @@ describeIntegration('PartitionManager (real Postgres)', () => {
       );
       expect(inserted.rows[0]?.part).toBe(`messages_p_${channelId.replace(/-/g, '_')}`);
     } finally {
-      unwrap(await PartitionManagerService.dropPartitions(channelId));
       await deleteTestChannel(mods, channelId);
     }
   });

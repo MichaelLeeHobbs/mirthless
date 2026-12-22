@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { db } from '../lib/db.js';
 import logger from '../lib/logger.js';
 
-const PARTITIONED_TABLES = [
+export const PARTITIONED_TABLES = [
   'messages',
   'connector_messages',
   'message_content',

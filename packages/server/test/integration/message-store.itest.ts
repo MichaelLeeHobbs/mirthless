@@ -18,7 +18,6 @@ describeIntegration('Message store statements (real Postgres)', () => {
   });
 
   afterAll(async () => {
-    await mods?.PartitionManagerService.dropPartitions(channelId);
     if (mods) await deleteTestChannel(mods, channelId);
     await mods?.pool.end();
   });

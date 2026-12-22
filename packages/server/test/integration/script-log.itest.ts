@@ -7,7 +7,7 @@ import { Writable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CONTENT_TYPE, MAX_SCRIPT_LOG_FIRST_RUNS, MAX_SCRIPT_LOG_LINES, MAX_SCRIPT_LOG_RUNS, createChannelSchema, readScriptLog, type ScriptLog } from '@galvanigraph/core-models';
 import {
-  adminActor, apiCall, closeServer, describeIntegration, listen, loadServerModules, unwrap, userWithRole, WAIT,
+  adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, userWithRole, WAIT,
   type ServerModules, type TestActor,
 } from './_setup.js';
 
@@ -54,7 +54,7 @@ describeIntegration('what scripts log (real Postgres)', () => {
   afterAll(async () => {
     await closeServer(server);
     await engineMod?.getEngine().dispose();
-    if (channels.length > 0) await mods.pool.query('DELETE FROM channels WHERE id = ANY($1::uuid[])', [channels]);
+    for (const id of channels) await deleteTestChannel(mods, id);
     if (users.length > 0) await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
     await mods?.pool.end();
   });
