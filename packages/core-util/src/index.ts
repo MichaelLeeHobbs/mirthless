@@ -13,3 +13,4 @@ export * from './settle-within.js';
 export * from './csv.js';
 export * from './windows-1252.js';
 export * from './trim-end-of.js';
+export * from './lone-surrogate.js';

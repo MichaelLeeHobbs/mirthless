@@ -68,6 +68,34 @@ describe('a failed send keeps its reason', () => {
   });
 });
 
+describe('content with half of a surrogate pair (#441)', () => {
+  const HALF = 'msg = "OBX|\ud83d";';
+
+  // The store keeps U+FFFD in its place, so a queued message would be sent garbled and read SENT.
+  it.each(['NEVER', 'ON_FAILURE', 'ALWAYS'] as const)('is not sent, stored or queued, and the destination ends ERROR (queue %s)', async (queueMode) => {
+    const send = vi.fn();
+    const store = await run(queueMode, send, HALF);
+    expect(send).not.toHaveBeenCalled();
+    expect(store.enqueue).not.toHaveBeenCalled();
+    expect(store.storeContent).not.toHaveBeenCalledWith(CHANNEL, 3, 1, CONTENT_TYPE.SENT, expect.anything(), expect.anything());
+    expect(store.updateConnectorMessageStatus).toHaveBeenCalledWith(CHANNEL, 3, 1, 'ERROR');
+    expect(store.storeContent).toHaveBeenCalledWith(CHANNEL, 3, 1, CONTENT_TYPE.PROCESSING_ERROR, expect.stringContaining('half of a character (U+D83D)'), 'TEXT');
+  });
+
+  it('is found after the template is filled in', async () => {
+    const send = vi.fn();
+    const store = await run('NEVER', send, '$c("name", "\ud83d");', undefined, 'name=${name}');
+    expect(send).not.toHaveBeenCalled();
+    expect(store.storeContent).toHaveBeenCalledWith(CHANNEL, 3, 1, CONTENT_TYPE.PROCESSING_ERROR, expect.stringContaining('half of a character (U+D83D)'), 'TEXT');
+  });
+
+  it('is sent when both halves are there', async () => {
+    const send = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: '' }));
+    await run('NEVER', send, 'msg = "\ud83d\ude00";');
+    expect(send.mock.calls[0]![2]).toBe('\ud83d\ude00');
+  });
+});
+
 describe('the variables a destination sends with', () => {
   it('are passed to the send, without the source map', async () => {
     const send = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: '' }));
