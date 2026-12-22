@@ -63,6 +63,12 @@ const EMPTY_FORM: FormState = {
   readOnly: true, tls: false, maxConnections: '5', statementTimeoutMs: '30000', maxRows: '10000',
 };
 
+/** The server refuses such an update without a password. */
+function changesConnection(form: FormState, stored: DataSourceSummary): boolean {
+  return form.host !== stored.host || Number(form.port) !== stored.port || form.database !== stored.database
+    || form.user !== stored.user || form.tls !== stored.tls;
+}
+
 export function DataSourcesPage(): ReactNode {
   const { data: sources, isLoading, error, isFetching, refetch } = useDataSources();
   const createSource = useCreateDataSource();
@@ -71,7 +77,7 @@ export function DataSourcesPage(): ReactNode {
   const testSource = useTestDataSource();
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<DataSourceSummary | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -87,7 +93,7 @@ export function DataSourcesPage(): ReactNode {
   };
 
   const handleOpenCreate = (): void => {
-    setEditingId(null);
+    setEditing(null);
     setForm(EMPTY_FORM);
     setDialogError(null);
     setTestResult(null);
@@ -95,7 +101,7 @@ export function DataSourcesPage(): ReactNode {
   };
 
   const handleOpenEdit = (s: DataSourceSummary): void => {
-    setEditingId(s.id);
+    setEditing(s);
     setForm({
       name: s.name, description: s.description, host: s.host, port: String(s.port),
       database: s.database, user: s.user, password: '', readOnly: s.readOnly, tls: s.tls,
@@ -108,7 +114,7 @@ export function DataSourcesPage(): ReactNode {
 
   const handleClose = (): void => {
     setDialogOpen(false);
-    setEditingId(null);
+    setEditing(null);
     setDialogError(null);
   };
 
@@ -128,7 +134,7 @@ export function DataSourcesPage(): ReactNode {
     const onError = (err: Error): void => { setDialogError(err.message); };
     const onSuccess = (): void => { handleClose(); };
 
-    if (editingId) {
+    if (editing) {
       // Omit password when left blank so the stored credential is kept.
       const input = {
         name: form.name, description: form.description, host: form.host, port: Number(form.port),
@@ -136,7 +142,7 @@ export function DataSourcesPage(): ReactNode {
         maxConnections: Number(form.maxConnections), statementTimeoutMs: Number(form.statementTimeoutMs), maxRows: Number(form.maxRows),
         ...(form.password ? { password: form.password } : {}),
       };
-      updateSource.mutate({ id: editingId, input }, { onSuccess, onError });
+      updateSource.mutate({ id: editing.id, input }, { onSuccess, onError });
     } else {
       createSource.mutate({
         name: form.name, description: form.description, driver: 'postgres', host: form.host, port: Number(form.port),
@@ -152,8 +158,10 @@ export function DataSourcesPage(): ReactNode {
     setDeleteTarget(null);
   };
 
+  const connectionChanged = editing !== null && changesConnection(form, editing);
+  const keepsPassword = editing !== null && !connectionChanged;
   const saveDisabled = !form.name.trim() || !form.host.trim() || !form.database.trim() || !form.user.trim()
-    || (!editingId && !form.password) || !canWrite || createSource.isPending || updateSource.isPending;
+    || (!keepsPassword && !form.password) || !canWrite || createSource.isPending || updateSource.isPending;
 
   return (
     <Box>
@@ -237,7 +245,7 @@ export function DataSourcesPage(): ReactNode {
       </TableContainer>
 
       <Dialog open={dialogOpen} onClose={handleClose} maxWidth="sm" fullWidth>
-        <DialogTitle>{editingId ? 'Edit Data Source' : 'Create Data Source'}</DialogTitle>
+        <DialogTitle>{editing ? 'Edit Data Source' : 'Create Data Source'}</DialogTitle>
         <DialogContent>
           {dialogError && <Alert severity="error" sx={{ mb: 2 }}>{dialogError}</Alert>}
           {testResult && <Alert severity={testResult.ok ? 'success' : 'error'} sx={{ mb: 2 }}>{testResult.message}</Alert>}
@@ -251,7 +259,8 @@ export function DataSourcesPage(): ReactNode {
           <TextField margin="dense" label="User" fullWidth value={form.user} onChange={(e) => { setField('user', e.target.value); }} />
           <TextField
             margin="dense"
-            label={editingId ? 'Password (leave blank to keep)' : 'Password'}
+            label={keepsPassword ? 'Password (leave blank to keep)' : 'Password'}
+            helperText={connectionChanged ? 'Type the password again: the stored one is kept only for the connection it was saved for' : undefined}
             type="password"
             fullWidth
             value={form.password}
@@ -283,7 +292,7 @@ export function DataSourcesPage(): ReactNode {
           <Box sx={{ flex: 1 }} />
           <Button onClick={handleClose}>Cancel</Button>
           <Button onClick={handleSave} variant="contained" disabled={saveDisabled}>
-            {editingId ? 'Update' : 'Create'}
+            {editing ? 'Update' : 'Create'}
           </Button>
         </DialogActions>
       </Dialog>

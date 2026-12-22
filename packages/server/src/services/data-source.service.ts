@@ -62,6 +62,16 @@ function toSummary(row: typeof dataSources.$inferSelect): DataSourceSummary {
   };
 }
 
+/** What decides where the password is sent, over what protection and as whom (D-332, D-335). */
+const LOGIN_FIELDS = ['host', 'port', 'database', 'user', 'tls'] as const;
+
+function requirePasswordForNewLogin(stored: DataSourceSummary, input: UpdateDataSourceInput): void {
+  if (input.password !== undefined) return;
+  const changed = LOGIN_FIELDS.filter((field) => input[field] !== undefined && input[field] !== stored[field]);
+  if (changed.length === 0) return;
+  throw new ServiceError('INVALID_INPUT', `Enter the password again: ${changed.join(', ')} changed, and the stored password is kept only for the connection it was saved for`);
+}
+
 /** With no key configured, refuse rather than store plaintext. */
 function encryptPassword(password: string): string {
   if (!isContentEncryptionConfigured()) {
@@ -123,33 +133,38 @@ export class DataSourceService {
 
   static async update(id: string, input: UpdateDataSourceInput, context?: AuditContext): Promise<Result<DataSourceSummary>> {
     return tryCatch(async () => {
-      const [existing] = await db.select().from(dataSources).where(eq(dataSources.id, id));
-      if (!existing) throw new ServiceError('NOT_FOUND', `Data source ${id} not found`);
+      const row = await db.transaction(async (tx) => {
+        // Locked, so the password kept is the one of the connection compared here.
+        const [existing] = await tx.select().from(dataSources).where(eq(dataSources.id, id)).for('update');
+        if (!existing) throw new ServiceError('NOT_FOUND', `Data source ${id} not found`);
+        requirePasswordForNewLogin(toSummary(existing), input);
 
-      if (input.name && input.name !== existing.name) {
-        const [dup] = await db.select({ id: dataSources.id }).from(dataSources).where(eq(dataSources.name, input.name));
-        if (dup) throw nameTaken(input.name);
-      }
+        if (input.name && input.name !== existing.name) {
+          const [dup] = await tx.select({ id: dataSources.id }).from(dataSources).where(eq(dataSources.name, input.name));
+          if (dup) throw nameTaken(input.name);
+        }
 
-      const updates: Record<string, unknown> = { updatedAt: new Date() };
-      if (input.name !== undefined) updates['name'] = input.name;
-      if (input.description !== undefined) updates['description'] = input.description;
-      if (input.host !== undefined) updates['host'] = input.host;
-      if (input.port !== undefined) updates['port'] = input.port;
-      if (input.database !== undefined) updates['database'] = input.database;
-      if (input.user !== undefined) updates['dbUser'] = input.user;
-      if (input.password !== undefined) updates['passwordEncrypted'] = encryptPassword(input.password);
-      if (input.readOnly !== undefined) updates['readOnly'] = input.readOnly;
-      if (input.tls !== undefined) updates['tls'] = input.tls;
-      if (input.maxConnections !== undefined) updates['maxConnections'] = input.maxConnections;
-      if (input.statementTimeoutMs !== undefined) updates['statementTimeoutMs'] = input.statementTimeoutMs;
-      if (input.maxRows !== undefined) updates['maxRows'] = input.maxRows;
+        const updates: Record<string, unknown> = { updatedAt: new Date() };
+        if (input.name !== undefined) updates['name'] = input.name;
+        if (input.description !== undefined) updates['description'] = input.description;
+        if (input.host !== undefined) updates['host'] = input.host;
+        if (input.port !== undefined) updates['port'] = input.port;
+        if (input.database !== undefined) updates['database'] = input.database;
+        if (input.user !== undefined) updates['dbUser'] = input.user;
+        if (input.password !== undefined) updates['passwordEncrypted'] = encryptPassword(input.password);
+        if (input.readOnly !== undefined) updates['readOnly'] = input.readOnly;
+        if (input.tls !== undefined) updates['tls'] = input.tls;
+        if (input.maxConnections !== undefined) updates['maxConnections'] = input.maxConnections;
+        if (input.statementTimeoutMs !== undefined) updates['statementTimeoutMs'] = input.statementTimeoutMs;
+        if (input.maxRows !== undefined) updates['maxRows'] = input.maxRows;
 
-      const [row] = await db.update(dataSources).set(updates).where(eq(dataSources.id, id)).returning()
-        .catch((err: unknown) => { throw input.name && uniqueConstraint(err) === dataSources.name.uniqueName ? nameTaken(input.name) : err; });
+        const [updated] = await tx.update(dataSources).set(updates).where(eq(dataSources.id, id)).returning()
+          .catch((err: unknown) => { throw input.name && uniqueConstraint(err) === dataSources.name.uniqueName ? nameTaken(input.name) : err; });
+        return updated!;
+      });
       await dataSourcePoolManager.invalidate(id);
       emitSuccessEvent('DATASOURCE_UPDATED', context, { action: 'update', dataSourceId: id });
-      return toSummary(row!);
+      return toSummary(row);
     });
   }
 

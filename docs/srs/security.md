@@ -14,7 +14,7 @@ How the product keeps secrets, encrypts traffic, limits what it can reach and wh
 - SEC-CRD-01: source: docs/ops/hipaa-security-checklist.md "Encryption at rest" and "Known gaps" 2; docs/user/capabilities.md "Certificate store with issuer and expiry" (private keys in plaintext); docs/design/11-datasources.md "Open follow-ups"; D-178 for data source passwords, which already refuse to save without a key. A known gap, written as the rule that must hold.
 - SEC-CRD-02: source: D-145; docs/user/access-control.md "Where PHI and secrets can leave" (connector credentials, data sources). D-145 says credentials are only masked on read; access-control.md says channel writers read them in clear. The later page is kept.
 - SEC-CRD-03: source: D-145; docs/ops/api-automation.md "Credentials"; docs/ops/hipaa-security-checklist.md "Retention and disposal". A credential typed into a script, query, URL or header text is not recognised (api-automation.md), so it is outside this row.
-- SEC-CRD-04: source: D-335 (import and restore); D-332 (alert email password and its server); docs/ops/api-automation.md "Credentials".
+- SEC-CRD-04: source: D-335 (import and restore); D-332 (alert email password and its server); D-409 (data sources, where the update is refused, so nothing is saved with the old password); docs/ops/api-automation.md "Credentials".
 
 ## Encryption keys (KEY)
 

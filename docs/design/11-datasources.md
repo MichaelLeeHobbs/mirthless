@@ -98,6 +98,7 @@ now (YAGNI).
 ## Security summary
 
 - Credentials server-side, encrypted at rest, never logged, never returned by the API.
+- The stored password stays with its connection: an update that changes the host, port, database, user or TLS setting must give the password (D-409).
 - Reachable databases limited to configured sources (allowlist by construction).
 - Read-only by default, enforced by DB role + read-only transactions.
 - Parameterized queries; statement timeout; row cap.

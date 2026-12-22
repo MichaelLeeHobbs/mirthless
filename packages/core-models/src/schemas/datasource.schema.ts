@@ -41,7 +41,7 @@ export const updateDataSourceSchema = z.object({
   port: portSchema.optional(),
   database: z.string().min(1).max(255).optional(),
   user: z.string().min(1).max(255).optional(),
-  /** Omit to leave the stored password unchanged. */
+  /** Omit to leave the stored password unchanged. Required when `host`, `port`, `database`, `user` or `tls` changes. */
   password: z.string().optional(),
   readOnly: z.boolean().optional(),
   tls: z.boolean().optional(),
