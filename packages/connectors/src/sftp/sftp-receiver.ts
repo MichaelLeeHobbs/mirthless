@@ -296,6 +296,7 @@ export class SftpReceiver implements SourceConnectorRuntime {
       },
       dispatcher,
       stopped: () => !session.taken,
+      live: () => session.live,
       postProcess: this.config.afterProcessing === SFTP_POST_ACTION.NONE ? null : () => this.postProcess(client, entry.name),
     });
   }

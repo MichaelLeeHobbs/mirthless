@@ -346,6 +346,7 @@ export class FileReceiver implements SourceConnectorRuntime {
       version: () => versionOf(entry.fullPath),
       read: (version) => this.readMessage(entry, version),
       dispatcher: this.dispatcher,
+      live: () => this.running,
       postProcess: this.config.postAction === FILE_POST_ACTION.NONE ? null : () => this.postProcess(entry),
     });
   }
