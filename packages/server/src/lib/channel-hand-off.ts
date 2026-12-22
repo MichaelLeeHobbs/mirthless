@@ -9,7 +9,7 @@ import { tryCatch, type Result } from 'stderr-lib';
 import { idSchema, wholeNumberSchema } from '@galvanigraph/core-models';
 import type { DestinationResponse, HandOff } from '@galvanigraph/engine';
 
-// A queued send's message id is the text Postgres returns for a bigint.
+// A source map stored before #686 holds the message id as text.
 const positiveWholeNumber = wholeNumberSchema(1);
 const handOffSchema = z.object({ channelId: idSchema, messageId: positiveWholeNumber, metaDataId: positiveWholeNumber });
 const handedToSchema = z.object({ channelId: idSchema, messageId: positiveWholeNumber });

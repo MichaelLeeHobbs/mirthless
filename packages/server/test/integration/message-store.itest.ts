@@ -74,10 +74,10 @@ describeIntegration('Message store statements (real Postgres)', () => {
     unwrap(await MessageService.updateConnectorMessageStatus(channelId, first, metaDataId, 'QUEUED'));
 
     const inOrder = unwrap(await MessageService.dequeue(channelId, metaDataId, 1));
-    unwrap(await MessageService.release(channelId, Number(inOrder[0]!.messageId), metaDataId, 'QUEUED'));
+    unwrap(await MessageService.release(channelId, inOrder[0]!.messageId, metaDataId, 'QUEUED'));
     const rotated = unwrap(await MessageService.dequeue(channelId, metaDataId, 1, true));
 
-    expect(Number(inOrder[0]!.messageId)).toBe(first);
-    expect(Number(rotated[0]!.messageId)).toBe(second);
+    expect(inOrder[0]!.messageId).toBe(first);
+    expect(rotated[0]!.messageId).toBe(second);
   });
 });

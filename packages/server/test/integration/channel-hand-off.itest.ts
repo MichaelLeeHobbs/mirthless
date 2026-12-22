@@ -88,7 +88,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
       { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'order', dataType: 'RAW' },
       { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: '{}', dataType: 'JSON' },
     ]));
-    return Number(messageId);
+    return messageId;
   }
 
   async function restart(): Promise<void> {

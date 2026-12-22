@@ -42,7 +42,7 @@
 | 21 | EMAIL action logs warning (deferred) | Create alert with EMAIL action, trigger error | Warning logged with alertId, alertName, channelId, recipients | |
 | 22 | CHANNEL action routes to target | Create alert with CHANNEL action targeting channelX, trigger error | Alert content dispatched to channelX via channelSender | |
 | 23 | CHANNEL action with no channelSender | CHANNEL action but channelSender not provided | Warning logged instead of dispatch | |
-| 24 | CHANNEL action with send failure | channelSender throws an error | Warning logged with "Failed to dispatch alert to channel" | |
+| 24 | CHANNEL action with send failure | channelSender throws an error | Warning logged with "Failed to dispatch alert to channel" and the reason in `errMsg` | |
 | 25 | Multiple actions on one alert | Alert has EMAIL + CHANNEL actions, trigger error | Both actions executed (EMAIL logged, CHANNEL dispatched) | |
 | 26 | Alert content uses body template | bodyTemplate="${alertName}: ${errorMessage} on ${channelId}" | Template variables substituted in dispatched content | |
 | 27 | Default alert body format | No bodyTemplate configured | Content includes "Alert: name", "Channel: id", "Error Type: type", "Error: message", "Time: ISO timestamp" | |

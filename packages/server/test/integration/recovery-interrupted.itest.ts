@@ -56,7 +56,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
       { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'order', dataType: 'RAW' },
       { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: '{}', dataType: 'JSON' },
     ]));
-    return Number(messageId);
+    return messageId;
   }
 
   async function restart(): Promise<string | null> {
@@ -93,7 +93,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
 
   it('ends in ERROR at the next start when its raw content is not stored (#416)', async () => {
     const { id } = await stoppedChannel({ messageStorageMode: 'METADATA' });
-    const messageId = Number(unwrap(await mods.MessageService.initializeMessage(id, 'itest', 'Source', [])).messageId);
+    const { messageId } = unwrap(await mods.MessageService.initializeMessage(id, 'itest', 'Source', []));
     unwrap(await mods.MessageService.createConnectorMessage(id, messageId, 1, 'Partner', 'RECEIVED'));
     unwrap(await mods.MessageService.storeCustomMetadata(id, messageId, 0, { mrn: '42' }));
 
