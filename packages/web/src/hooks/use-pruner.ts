@@ -35,7 +35,7 @@ const PRUNER_KEYS = {
   status: () => [...PRUNER_KEYS.all, 'status'] as const,
 } as const;
 
-export function usePrunerStatus(): ReturnType<typeof useQuery<PrunerScheduleStatus>> {
+export function usePrunerStatus(enabled: boolean): ReturnType<typeof useQuery<PrunerScheduleStatus>> {
   return useQuery({
     queryKey: PRUNER_KEYS.status(),
     queryFn: async () => {
@@ -44,6 +44,7 @@ export function usePrunerStatus(): ReturnType<typeof useQuery<PrunerScheduleStat
       return result.data;
     },
     refetchInterval: 30_000,
+    enabled,
   });
 }
 
@@ -56,7 +57,9 @@ export function useUpdatePrunerSchedule(): ReturnType<typeof useMutation<PrunerS
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    onSuccess: ({ enabled, cronExpression }) => {
+    onSuccess: (saved) => {
+      const { enabled, cronExpression } = saved;
+      queryClient.setQueryData(PRUNER_KEYS.status(), saved);
       showSavedSettings(queryClient, [
         { key: PRUNER_SETTINGS.enabled, value: String(enabled) },
         { key: PRUNER_SETTINGS.cron, value: cronExpression },

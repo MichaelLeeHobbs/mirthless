@@ -29,6 +29,8 @@
 - [ ] Toggle switch reflects enabled/disabled state
 - [ ] Cron expression text field editable
 - [ ] Save Schedule button persists changes
+- [ ] An unsaved change stays when a run ends or the schedule is read again *(automated: pruner-schedule-form.test.tsx)*
+- [ ] Without `settings:read` the section names the permission and has no form
 - [ ] Success alert shown after save
 - [ ] Run Now button says what it deletes, and prunes once that is confirmed *(automated: PrunerSection.test.tsx)*
 - [ ] Run result shown in info alert
