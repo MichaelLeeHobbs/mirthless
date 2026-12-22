@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import type { GrantEntry } from '@galvanigraph/core-models';
+import type { ChannelGroupId, GrantEntry } from '@galvanigraph/core-models';
 import { usePermissions } from '../use-permissions.js';
 import { useAuthStore } from '../../stores/auth.store.js';
 import { PERMISSION } from '../../lib/permissions.js';
@@ -48,7 +48,7 @@ describe('usePermissions', () => {
   it('hasEverywhere is false for a permission held on some groups only', () => {
     setPermissions([PERMISSION.CHANNELS_READ, PERMISSION.CHANNELS_WRITE], [
       { permission: PERMISSION.CHANNELS_READ, scope: 'all' },
-      { permission: PERMISSION.CHANNELS_WRITE, scope: ['g1'] },
+      { permission: PERMISSION.CHANNELS_WRITE, scope: ['g1' as ChannelGroupId] },
     ]);
     const { result } = renderHook(() => usePermissions());
     expect(result.current.has(PERMISSION.CHANNELS_WRITE)).toBe(true);
