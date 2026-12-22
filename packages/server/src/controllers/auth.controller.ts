@@ -15,6 +15,17 @@ function sessionMetadata(req: Request): SessionMetadata {
   return metadata;
 }
 
+const SIGN_IN_REFUSALS = ['INVALID_CREDENTIALS', 'ACCOUNT_LOCKED', 'ACCOUNT_DEACTIVATED'] as const;
+
+/**
+ * The one answer of every refused sign-in, also to the right password of a locked
+ * or disabled account (AUTH-LOG-09). The reason is in the audit log.
+ */
+const SIGN_IN_REFUSED = {
+  code: 'INVALID_CREDENTIALS',
+  message: 'Wrong username or password, or the account is locked or disabled. An administrator can check the account.',
+} as const;
+
 export class AuthController {
   static async login(req: Request, res: Response): Promise<void> {
     const { username, password } = req.body as { username: string; password: string };
@@ -22,35 +33,13 @@ export class AuthController {
     const result = await AuthService.login(username, password, sessionMetadata(req));
 
     if (!result.ok) {
+      if (!SIGN_IN_REFUSALS.some((code) => isServiceError(result.error, code))) {
+        logger.error({ ...errorInfo(result.error) }, 'Could not check a sign-in');
+        res.status(503).json({ success: false, error: { code: 'UNAVAILABLE', message: 'Sign-in is not possible right now. Try again shortly.' } });
+        return;
+      }
       logger.warn({ username, errMsg: result.error.message }, 'Login failed');
-
-      if (isServiceError(result.error, 'ACCOUNT_LOCKED')) {
-        const details = result.error.details;
-        if (details?.['lockedNow']) {
-          res.status(429).json({
-            success: false,
-            error: { code: 'ACCOUNT_LOCKED', message: 'Too many failed attempts. Account has been temporarily locked.' },
-          });
-        } else {
-          res.status(429).json({
-            success: false,
-            error: { code: 'ACCOUNT_LOCKED', message: `Account is locked. Try again in ${String(details?.['minutesRemaining'])} minute(s).` },
-          });
-        }
-        return;
-      }
-
-      if (isServiceError(result.error, 'INVALID_CREDENTIALS')) {
-        res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid username or password' } });
-        return;
-      }
-
-      if (isServiceError(result.error, 'ACCOUNT_DEACTIVATED')) {
-        res.status(403).json({ success: false, error: { code: 'ACCOUNT_DEACTIVATED', message: 'Account is deactivated' } });
-        return;
-      }
-
-      res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid username or password' } });
+      res.status(401).json({ success: false, error: SIGN_IN_REFUSED });
       return;
     }
 

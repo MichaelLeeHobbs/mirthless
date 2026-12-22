@@ -15,11 +15,7 @@ function notLockedAt(now: Date): SQL | undefined {
 }
 
 export function lockedOutError(): ServiceError {
-  return new ServiceError(
-    'ACCOUNT_LOCKED',
-    'Too many failed attempts. Account has been temporarily locked.',
-    { lockedNow: true }
-  );
+  return new ServiceError('ACCOUNT_LOCKED', 'Too many failed attempts. Account has been temporarily locked.');
 }
 
 type FailedAttemptOutcome = 'counted' | 'locked_now' | 'already_locked';

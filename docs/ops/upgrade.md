@@ -808,6 +808,16 @@ A FHIR destination with `method` PUT takes the id for the address from the resou
 
 An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
 
+## Every failed sign-in gets the same answer, and long passwords count in full (D-417)
+
+`POST /api/v1/auth/login` now answers every refused sign-in 401 `INVALID_CREDENTIALS`, with a message that says the username or password is wrong or the account is locked or disabled.
+
+- A client that looked for 429 `ACCOUNT_LOCKED` or 403 `ACCOUNT_DEACTIVATED` from this route no longer gets them. 429 now means only the limit per client address.
+- Someone whose account is locked is no longer told so, or for how long. An administrator finds the reason of each refusal in the audit log (`USER_LOGIN_FAILED`; for a lock `invalid_password_locked` and then `account_locked`), and can use Unlock on the Users page at any time. That page shows whether an account is disabled, not whether it is locked.
+- When the server cannot check the sign-in, because of the database for example, the route answers 503 instead of 401. It still counts as a failed attempt of the client address.
+
+Every character of a password now counts. bcrypt reads 72 bytes (72 characters, fewer with accents or symbols outside ASCII), so a password of 72 bytes or more was checked by its first 72. Every existing password keeps working as it did. People with a password that long should set it again, under Change Password; it can be the same one. The server cannot tell who they are. After a downgrade, a password of 72 bytes or more set on the new version does not work, and another admin has to reset it: before a downgrade, make sure that one admin has a shorter one.
+
 ## Wrong current passwords count towards the account lock (D-415)
 
 Five wrong passwords lock an account for 15 minutes. A wrong current password when users change their own now counts as one, and while the account is locked the change is refused too (423). Each refusal is recorded in the audit log as `PASSWORD_CHANGE_FAILED`, with its reason: a new action for anything that reads or alerts on the audit log.
