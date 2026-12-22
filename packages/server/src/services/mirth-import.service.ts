@@ -22,6 +22,7 @@ import {
 } from './mirth-code-templates.js';
 import { connectorType, connectorTypeOfClass, connectorTypeOfTransport } from './mirth-connectors.js';
 import { databaseReaderHold, databaseReaderWarnings } from './mirth-database-reader.js';
+import { databaseUrlHolds, databaseUrlProperties, databaseUrlWarnings } from './mirth-database-url.js';
 import { dataTypeChanges, dataTypeWarnings } from './mirth-data-types.js';
 import { httpListenerHold, httpListenerProperties, httpListenerWarnings, httpSenderHold, httpSenderProperties, httpSenderWarnings } from './mirth-http.js';
 import { mirthOnlyWarning } from './mirth-only-constructs.js';
@@ -810,6 +811,7 @@ function sourceHolds(mirthChannel: Record<string, unknown>): string[] {
   if (tcp) reasons.push(tcp);
   const rows = type === 'DATABASE' ? databaseReaderHold(propsNode) : null;
   if (rows) reasons.push(rows);
+  if (type === 'DATABASE') reasons.push(...databaseUrlHolds(propsNode, 'Database Reader'));
   const split = batchScriptHold(source);
   if (split) reasons.push(split);
   reasons.push(...dataTypeChanges(source, SOURCE_TRANSFORMER));
@@ -865,6 +867,7 @@ function destinationHolds(dest: Record<string, unknown>): string[] {
   const changed = type === 'SMTP' ? smtpHold(propsNode, name) : type === 'HTTP' ? httpSenderHold(propsNode, name) : null;
   if (changed) reasons.push(changed);
   reasons.push(...templateHolds(dest, propsNode, name), ...dataTypeChanges(dest, `the transformer of "${name}"`));
+  if (connectorType(dest) === 'DATABASE') reasons.push(...databaseUrlHolds(propsNode, `Database Writer "${name}"`));
   return [...reasons, ...destinationRunHolds(dest), ...responseTransformer(dest).holds];
 }
 
@@ -1115,16 +1118,19 @@ const MYSQL_MULTI_HOST_MODE = /^jdbc:mysql:(loadbalance|replication):\/\//i;
 /** A JDBC URL whose host part lists several hosts (`//h1,h2/db`). */
 const MULTI_HOST_URL = /^jdbc:[\w:]+\/\/[^/?;]*,/i;
 
-/** The text never quotes the URL, which can carry credentials, except a bare `${...}`. */
+/** Names only the references: the rest of a URL can carry credentials. */
+function referencesIn(url: string): string {
+  const names = placeholderNames(url).filter((name) => name !== '').map((name) => `\${${name}}`);
+  return names.length === 0 ? 'a reference with no name or no closing brace' : names.join(', ');
+}
+
 function unreadableUrl(url: string): string | null {
-  if (!/^jdbc:/i.test(url) && url.includes('${')) return `URL is the reference ${url}, whose database type, host, port and database the import cannot read`;
+  if (!/^jdbc:/i.test(url) && url.includes('${')) return `URL is the reference ${referencesIn(url)}, whose database type, host, port and database the import cannot read`;
   const mode = MYSQL_MULTI_HOST_MODE.exec(url)?.[1]?.toLowerCase();
   if (mode) return `URL uses MySQL's ${mode} mode over several hosts, which GalvaniGraph does not have`;
   if (MULTI_HOST_URL.test(url)) return 'URL lists several hosts, and GalvaniGraph connects to one';
   if (url.includes('${') && !JDBC_URL.test(url) && !SQLSERVER_URL.test(url)) {
-    // Name only the references: the rest of a URL can carry credentials.
-    const names = placeholderNames(url).filter((name) => name !== '').map((name) => `\${${name}}`);
-    return `URL uses ${names.length === 0 ? 'a reference with no name or no closing brace' : names.join(', ')} where the import needs a host and a database, so it cannot read them`;
+    return `URL uses ${referencesIn(url)} where the import needs a host and a database, so it cannot read them`;
   }
   return null;
 }
@@ -1133,11 +1139,12 @@ function databaseWarnings(propsNode: Record<string, unknown>, vendor: unknown, c
   const warnings: string[] = [];
   const unreadable = unreadableUrl(getString(propsNode, 'url') ?? '');
   if (unreadable) {
-    warnings.push(`Channel "${channelName}": the ${connector}'s ${unreadable}; fill in the database type, host, port and database by hand before deploying`);
+    warnings.push(`Channel "${channelName}": the ${connector}'s ${unreadable}; fill in the database type, host, port and database by hand before deploying, and TLS if the URL asks for it`);
   }
   if (typeof vendor === 'string' && !RUNNABLE_DB_VENDORS.has(vendor)) {
     warnings.push(`Channel "${channelName}": the ${connector} uses ${vendor}, which GalvaniGraph cannot connect to (PostgreSQL and MySQL/MariaDB only); it will not deploy`);
   }
+  warnings.push(...databaseUrlWarnings(propsNode, connector, channelName));
   if (getBoolean(propsNode, 'useScript', false)) {
     warnings.push(`Channel "${channelName}": the ${connector} uses Mirth's JavaScript mode, which GalvaniGraph does not have; its script was copied into the SQL query field and will fail as SQL. Rewrite it as SQL or use a JavaScript connector`);
   }
@@ -1158,7 +1165,7 @@ function databaseProperties(propsNode: Record<string, unknown>): Record<string, 
   const url = getString(propsNode, 'url') ?? '';
   const scheme = /^jdbc:(\w+):/.exec(url)?.[1]?.toLowerCase();
   if (scheme) result['vendor'] = scheme === 'mariadb' ? 'mysql' : scheme;
-  Object.assign(result, jdbcLocation(url));
+  Object.assign(result, jdbcLocation(url), databaseUrlProperties(propsNode));
   for (const [from, to] of [['username', 'username'], ['password', 'password'], ['query', 'query'], ['select', 'selectQuery'], ['update', 'updateQuery']] as const) {
     const value = getString(propsNode, from);
     if (value) result[to] = value;
