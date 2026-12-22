@@ -28,7 +28,7 @@ import { ErrorState } from '../components/common/states/ErrorState.js';
 import { LoadingBlock } from '../components/common/states/LoadingState.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
 import { useNotification } from '../stores/notification.store.js';
-import { usePermissions } from '../hooks/use-permissions.js';
+import { missingOnChannel, UNKNOWN_MESSAGE_ACTIONS, useChannelPermissions } from '../hooks/use-channel-permissions.js';
 import { sentDateTimeLocal } from '../lib/datetime-local.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { DELETE_WARNING, deleteNotice } from '../lib/message-delete.js';
@@ -61,9 +61,10 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const { notify } = useNotification();
-  const { has } = usePermissions();
+  const { may, groupsError, retryGroups } = useChannelPermissions();
   // The same permissions the server checks on the reprocess and delete routes.
-  const canDelete = has(PERMISSION.MESSAGES_DELETE);
+  const mayDelete = may(PERMISSION.MESSAGES_DELETE, channelId);
+  const mayReprocess = may(PERMISSION.MESSAGES_REPROCESS, channelId);
   const reprocessMutation = useReprocessMessage();
   const bulkDeleteMutation = useBulkDeleteMessages();
   const { exportMessages, isExporting } = useMessageExport();
@@ -132,7 +133,6 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
     (page) => { setOffset(page * limit); },
   );
   const channelDeleted = searchResult?.channelDeleted ?? false;
-  const canReprocess = has(PERMISSION.MESSAGES_REPROCESS) && !channelDeleted;
 
   const handlePageChange = useCallback((newOffset: number) => {
     setOffset(newOffset);
@@ -236,25 +236,25 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
         </Menu>
         {selectedMessageId !== null ? (
           <>
-            <Tooltip title={canReprocess || channelDeleted ? '' : 'Requires messages:reprocess permission'}>
+            <Tooltip title={channelDeleted ? '' : missingOnChannel(PERMISSION.MESSAGES_REPROCESS, mayReprocess)}>
               <span>
                 <Button
                   variant="outlined"
                   startIcon={<ReplayIcon />}
-                  disabled={reprocessMutation.isPending || !canReprocess}
+                  disabled={reprocessMutation.isPending || channelDeleted || mayReprocess !== true}
                   onClick={() => { setConfirmReprocessOpen(true); }}
                 >
                   Reprocess
                 </Button>
               </span>
             </Tooltip>
-            <Tooltip title={canDelete ? '' : 'Requires messages:delete permission'}>
+            <Tooltip title={missingOnChannel(PERMISSION.MESSAGES_DELETE, mayDelete)}>
               <span>
                 <Button
                   variant="outlined"
                   color="error"
                   startIcon={<DeleteIcon />}
-                  disabled={bulkDeleteMutation.isPending || !canDelete}
+                  disabled={bulkDeleteMutation.isPending || mayDelete !== true}
                   onClick={() => { setConfirmDeleteOpen(true); }}
                 >
                   Delete
@@ -268,6 +268,10 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
 
       {channelDeleted ? (
         <Alert severity="info" sx={{ mb: 2 }}>This channel is deleted. Its messages are kept; they cannot be reprocessed or sent again.</Alert>
+      ) : null}
+
+      {groupsError && (mayDelete === undefined || mayReprocess === undefined) ? (
+        <ErrorState title={UNKNOWN_MESSAGE_ACTIONS} error={groupsError} onRetry={retryGroups} sx={{ mb: 2 }} />
       ) : null}
 
       <MessageSearchBar

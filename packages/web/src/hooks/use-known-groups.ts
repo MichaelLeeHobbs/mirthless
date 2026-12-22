@@ -14,9 +14,10 @@ export interface KnownGroupsState {
   readonly retry: () => void;
 }
 
-export function useKnownGroups(): KnownGroupsState {
-  const { data: groups, error: groupsError, refetch: refetchGroups } = useChannelGroups();
-  const { data: memberships, error: membershipsError, refetch: refetchMemberships } = useGroupMemberships();
+/** Not enabled, it asks for nothing and knows nothing. */
+export function useKnownGroups(enabled = true): KnownGroupsState {
+  const { data: groups, error: groupsError, refetch: refetchGroups } = useChannelGroups(enabled);
+  const { data: memberships, error: membershipsError, refetch: refetchMemberships } = useGroupMemberships(enabled);
 
   const known = useMemo(() => (groups && memberships ? { groups, memberships } : undefined), [groups, memberships]);
   const retry = useCallback((): void => {
