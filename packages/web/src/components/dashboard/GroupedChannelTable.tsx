@@ -186,7 +186,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onS
   const [deleteTarget, setDeleteTarget] = useState<GroupSection | null>(null);
   const deleteGroup = useDeleteChannelGroup();
 
-  const [assignGroupTarget, setAssignGroupTarget] = useState<string | null>(null);
+  const [assignGroupTarget, setAssignGroupTarget] = useState<{ readonly channelId: string; readonly movingTo?: string | null } | null>(null);
 
   const handleGroupMenuOpen = useCallback((e: React.MouseEvent, section: GroupSection): void => {
     e.preventDefault();
@@ -274,7 +274,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onS
   }, [deleteTarget, deleteGroup, notify]);
 
   const handleChangeGroup = useCallback((channelId: string): void => {
-    setAssignGroupTarget(channelId);
+    setAssignGroupTarget({ channelId });
   }, []);
 
   const handleDragStart = useCallback((e: DragStartEvent): void => {
@@ -291,7 +291,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onS
     const targetGroupId = overId === '__ungrouped__' ? null : overId;
     // The table shows such a channel in one group only; the dialog names them all before the move drops the rest.
     if (channelGroupIds(known, channelId).length > 1) {
-      setAssignGroupTarget(channelId);
+      setAssignGroupTarget({ channelId, movingTo: targetGroupId });
       return;
     }
 
@@ -397,7 +397,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onS
     if (ungrouped.length > 0) {
       result.push({
         groupId: '__ungrouped__',
-        groupName: known ? 'Ungrouped' : 'All channels',
+        groupName: known ? 'Ungrouped' : 'Channels',
         givesAccess: false,
         channels: ungrouped,
         totals: sumTotals(ungrouped),
@@ -621,7 +621,8 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onS
         <AssignGroupDialog
           open
           onClose={() => { setAssignGroupTarget(null); }}
-          channelId={assignGroupTarget}
+          channelId={assignGroupTarget.channelId}
+          movingTo={assignGroupTarget.movingTo}
         />
       ) : null}
     </Paper>

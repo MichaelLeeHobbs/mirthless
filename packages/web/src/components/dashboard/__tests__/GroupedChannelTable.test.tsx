@@ -1,7 +1,7 @@
 // #223. jsdom has no layout for dnd-kit to measure, so a drop is delivered by calling the DndContext's onDragEnd with the event dnd-kit would send.
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, act, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
 import type { ComponentProps, ReactNode } from 'react';
 import type { DragEndEvent } from '@dnd-kit/core';
@@ -28,7 +28,7 @@ vi.mock('../../../hooks/use-channel-groups.js', () => ({
   useUpdateChannelGroup: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteChannelGroup: () => ({ mutate: vi.fn(), isPending: false }),
   useSetChannelGroups: () => ({ mutateAsync: setGroups, isPending: false }),
-  useChannelGroups: () => ({ data: [{ id: 'g1', name: 'Lab' }, { id: 'g2', name: 'Radiology' }], error: null, refetch: vi.fn() }),
+  useChannelGroups: () => ({ data: [{ id: 'g1', name: 'Lab' }, { id: 'g2', name: 'Radiology' }, { id: 'g3', name: 'Pharmacy' }], error: null, refetch: vi.fn() }),
   useGroupMemberships: () => ({ data: IN_BOTH, error: null, refetch: vi.fn() }),
 }));
 vi.mock('../../../hooks/use-deployment.js', () => ({
@@ -76,7 +76,7 @@ function table(memberships: Memberships | undefined): ReactNode {
       <GroupedChannelTable
         statistics={[stats('c1', 'ADT In'), stats('c2', 'Orders Out')]}
         deploymentStatuses={[]}
-        known={memberships && { groups: [group('g1', 'Lab'), group('g2', 'Radiology')], memberships }}
+        known={memberships && { groups: [group('g1', 'Lab'), group('g2', 'Radiology'), group('g3', 'Pharmacy')], memberships }}
       />
     </ThemeProvider>
   );
@@ -135,20 +135,26 @@ describe('GroupedChannelTable without the memberships (#459)', () => {
   it('lists every channel in one section that is not called Ungrouped, with nothing to drag', () => {
     renderTable();
     rerenderWith(undefined);
-    expect(sectionOf('ADT In')).toBe('All channels');
-    expect(sectionOf('Orders Out')).toBe('All channels');
+    expect(sectionOf('ADT In')).toBe('Channels');
+    expect(sectionOf('Orders Out')).toBe('Channels');
     expect(screen.queryByRole('button', { name: 'Drag to change group' })).toBeNull();
   });
 });
 
 describe('GroupedChannelTable drop', () => {
-  it('asks in the Change Group dialog, naming every group, before moving a channel in several (#459)', async () => {
+  it.each([
+    { over: 'g3', choice: 'Pharmacy', sent: ['g3'] },
+    { over: '__ungrouped__', choice: 'None', sent: [] },
+  ])('asks in the Change Group dialog, naming every group, before moving a channel in several to $choice (#459)', async ({ over, choice, sent }) => {
     renderTable();
     rerenderWith(IN_BOTH);
-    await drop('c1', 'g2', 'g1');
+    await drop('c1', 'g2', over);
 
     expect(setGroups).not.toHaveBeenCalled();
     expect(screen.getByText('In 2 groups: Lab, Radiology. Saving keeps only the group you choose.')).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Group' }).textContent).toBe(choice);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => { expect(setGroups).toHaveBeenCalledWith({ channelId: 'c1', groupIds: sent }); });
   });
 
   it('moves the channel with one call naming only the target group, showing it there while the call runs', async () => {

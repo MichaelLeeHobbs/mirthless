@@ -22,11 +22,13 @@ interface AssignGroupDialogProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly channelId: string;
+  /** The group chosen when it opens, null for none; the channel's own when left out. */
+  readonly movingTo?: string | null | undefined;
 }
 
 const NONE_VALUE = '__none__';
 
-export function AssignGroupDialog({ open, onClose, channelId }: AssignGroupDialogProps): ReactNode {
+export function AssignGroupDialog({ open, onClose, channelId, movingTo }: AssignGroupDialogProps): ReactNode {
   const { known, error, retry } = useKnownGroups();
   const setGroups = useSetChannelGroups();
   const { notify } = useNotification();
@@ -37,7 +39,7 @@ export function AssignGroupDialog({ open, onClose, channelId }: AssignGroupDialo
 
   const currentGroupIds = useMemo(() => channelGroupIds(known, channelId), [known, channelId]);
 
-  const initialGroupId = currentGroupIds[0] ?? NONE_VALUE;
+  const initialGroupId = (movingTo === undefined ? currentGroupIds[0] : movingTo) ?? NONE_VALUE;
 
   useEffect(() => {
     setSelectedGroupId(initialGroupId);
