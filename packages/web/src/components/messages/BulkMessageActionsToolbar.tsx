@@ -9,10 +9,9 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import CloseIcon from '@mui/icons-material/Close';
 import { useBulkReprocessMessages, useBulkDeleteMessages } from '../../hooks/use-message-actions.js';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
-import { useNotification } from '../../stores/notification.store.js';
 import { missingOnChannel, useChannelPermissions } from '../../hooks/use-channel-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
-import { DELETE_WARNING, deleteNotice } from '../../lib/message-delete.js';
+import { DELETE_WARNING } from '../../lib/message-delete.js';
 
 interface BulkMessageActionsToolbarProps {
   readonly channelId: string;
@@ -24,7 +23,6 @@ interface BulkMessageActionsToolbarProps {
 
 export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDeleted, onClear }: BulkMessageActionsToolbarProps): ReactNode {
   const { may } = useChannelPermissions();
-  const { notify } = useNotification();
   const reprocess = useBulkReprocessMessages();
   const bulkDelete = useBulkDeleteMessages();
   const [confirmReprocess, setConfirmReprocess] = useState(false);
@@ -47,16 +45,7 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
 
   const handleDelete = (): void => {
     setConfirmDelete(false);
-    bulkDelete.mutate(
-      { channelId, messageIds: ids },
-      {
-        onSuccess: (data) => {
-          notify(...deleteNotice(data));
-          onClear();
-        },
-        onError: (err) => { notify(`Bulk delete failed: ${err.message}`, 'error'); },
-      },
-    );
+    bulkDelete.mutate({ channelId, messageIds: ids }, { onSuccess: onClear });
   };
 
   const pending = reprocess.isPending || bulkDelete.isPending;

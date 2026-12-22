@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api, apiFetch } from '../api/client.js';
 import { changeError } from '../lib/lost-answer.js';
-import { bulkReprocessFailure, reprocessFailure, reprocessNotice } from '../lib/message-reprocess.js';
+import { deleteNotice } from '../lib/message-delete.js';
+import { bulkReprocessFailure, reprocessFailure, reprocessNotice, resendFailure } from '../lib/message-reprocess.js';
 import { useNotificationStore } from '../stores/notification.store.js';
 import { SEARCH_KEYS } from './use-cross-channel-search.js';
 import { MESSAGE_KEYS } from './use-messages.js';
@@ -33,11 +34,10 @@ export interface BulkReprocessResult {
 export interface ResendDestinationResult {
   readonly messageId: number;
   readonly metaDataId: number;
-  readonly newMessageId?: number;
-  readonly message?: string;
+  readonly status: 'QUEUED';
 }
 
-/** A failed one too: the new message can be there all the same. */
+/** After a change that failed too: it can have been made all the same. */
 async function readMessagesAgain(queryClient: QueryClient): Promise<void> {
   await Promise.all([MESSAGE_KEYS.all, SEARCH_KEYS.all].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
@@ -54,7 +54,7 @@ export function useReprocessMessage(): ReturnType<typeof useMutation<ReprocessRe
       if (!result.success) throw changeError(result.error);
       return result.data;
     },
-    // Said here, not at the call: its callbacks are dropped when the page is left or another message is reprocessed meanwhile.
+    // Said here, as for the others below, not at the call: its callbacks are dropped when the page is left or another message is reprocessed meanwhile.
     onSuccess: (_result, { messageId }) => {
       useNotificationStore.getState().notify(`Message ${String(messageId)} reprocessed`, 'success');
       return readMessagesAgain(queryClient);
@@ -78,8 +78,13 @@ export function useBulkDeleteMessages(): ReturnType<typeof useMutation<BulkDelet
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['messages'] });
+    onSuccess: (result) => {
+      useNotificationStore.getState().notify(...deleteNotice(result));
+      return readMessagesAgain(queryClient);
+    },
+    onError: (error) => {
+      useNotificationStore.getState().notify(`Delete failed: ${error.message}`, 'error');
+      void readMessagesAgain(queryClient);
     },
   });
 }
@@ -107,11 +112,6 @@ export function useBulkReprocessMessages(): ReturnType<typeof useMutation<BulkRe
   });
 }
 
-/**
- * Resend a single message to one destination connector. The server may implement
- * this as a whole-message reprocess fallback or return 501 Not Implemented; the
- * caller must handle both — this hook only surfaces the server's error/message.
- */
 export function useResendDestination(): ReturnType<typeof useMutation<ResendDestinationResult, Error, { channelId: string; messageId: number; metaDataId: number }>> {
   const queryClient = useQueryClient();
 
@@ -121,11 +121,16 @@ export function useResendDestination(): ReturnType<typeof useMutation<ResendDest
         `/channels/${channelId}/messages/${String(messageId)}/connectors/${String(metaDataId)}/resend`,
         {},
       );
-      if (!result.success) throw new Error(result.error.message);
+      if (!result.success) throw changeError(result.error);
       return result.data;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['messages'] });
+    onSuccess: (_result, { messageId, metaDataId }) => {
+      useNotificationStore.getState().notify(`Message ${String(messageId)} was queued again for destination ${String(metaDataId)}`, 'success');
+      return readMessagesAgain(queryClient);
+    },
+    onError: (error, { messageId, metaDataId }) => {
+      useNotificationStore.getState().notify(resendFailure(error, messageId, metaDataId), 'error');
+      void readMessagesAgain(queryClient);
     },
   });
 }

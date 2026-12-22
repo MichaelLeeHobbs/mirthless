@@ -10,6 +10,13 @@ export function reprocessFailure(error: Error, messageId: number): string {
     : `Message ${String(messageId)} was not reprocessed: ${error.message}`;
 }
 
+export function resendFailure(error: Error, messageId: number, metaDataId: number): string {
+  const queued = `queued again for destination ${String(metaDataId)}`;
+  return mayBeDone(error)
+    ? `It is not known whether message ${String(messageId)} was ${queued}. Look at its status, and at Events, before you resend it.`
+    : `Message ${String(messageId)} was not ${queued}: ${error.message}`;
+}
+
 export function bulkReprocessFailure(error: Error, count: number): string {
   return mayBeDone(error) ? `It is not known which of the ${String(count)} messages were reprocessed. ${LOOK_FIRST}` : `Bulk reprocess failed: ${error.message}`;
 }
