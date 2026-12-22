@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
+import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { POSTGRES_TYPES } from './postgres-values.js';
 
 export interface PoolConfig {
@@ -65,8 +66,24 @@ export interface DatabasePool {
   destroy(): Promise<Result<void>>;
 }
 
+/** Without a listener, pg throws the loss of a connection as an uncaught exception, which ends the process. */
+function surviveLoss(pool: pg.Pool, logger: ConnectorLogger): void {
+  pool.on('connect', (client) => {
+    let logged = false;
+    // Stays on while the client is checked out, when the pool takes its own listener off.
+    client.on('error', (err) => {
+      if (!logged) logger.warn(errorInfo(err), 'The database ended a connection; the pool opens another when it needs one');
+      logged = true;
+    });
+  });
+  // The same error again, for a client that was idle.
+  pool.on('error', () => undefined);
+}
+
 export class ConnectionPool implements DatabasePool {
   private pool: pg.Pool | null = null;
+
+  constructor(private readonly logger: ConnectorLogger = createConnectorLogger('DATABASE')) {}
 
   async create(config: PoolConfig): Promise<Result<void>> {
     return tryCatch(async () => {
@@ -87,6 +104,7 @@ export class ConnectionPool implements DatabasePool {
         statement_timeout: timeoutMs,
         query_timeout: timeoutMs + CLIENT_MARGIN_MS,
       });
+      surviveLoss(this.pool, this.logger);
 
       const client = await this.pool.connect();
       client.release();

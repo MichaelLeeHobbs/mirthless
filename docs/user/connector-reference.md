@@ -358,6 +358,8 @@ The name in `${name}` is everything between the braces, without surrounding spac
 
 It talks to PostgreSQL and to MySQL or MariaDB, picked with `vendor` (D-259 in [DECISIONS.md](../progress/DECISIONS.md)). Any other vendor, such as SQL Server or Oracle, refuses to deploy. No test has run against MariaDB.
 
+A server that ends connections, as a restart or a failover does, costs the channel no more than the poll or the message that was using one: that poll fails and is run again at the next interval, a failed message is retried as the destination's queue says, and the next query opens a new connection. For PostgreSQL the log has a warning for each connection the server ended.
+
 How a value stands in a message (D-365):
 
 - A PostgreSQL `date` is `2026-01-15`, a `timestamp` is `2026-01-15T00:30:00.123456`, in no time zone, and a `timestamptz` is the instant in UTC, `2026-01-15T08:30:00.123456Z`. Three to six digits of a second, whatever the time zone of the server. A value outside those forms (`infinity`, a year before 1 or after 9999, a `DateStyle` other than ISO) is the database's own text. MySQL dates and times are the database's own text.

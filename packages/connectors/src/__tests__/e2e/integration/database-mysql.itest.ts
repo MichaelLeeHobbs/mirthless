@@ -207,4 +207,36 @@ describeMysql('DATABASE on a real MySQL', () => {
     expect(first.rows.map((row) => row['id'])).toEqual([1]);
     expect(second.rows.map((row) => row['id'])).toEqual([2]);
   });
+
+  describe('when the server ends a connection', () => {
+    const ID = 'SELECT CONNECTION_ID() AS id';
+
+    /** Ended on the server, and long enough ago for the pool to have heard. */
+    async function end(id: unknown): Promise<void> {
+      await sql(`KILL CONNECTION ${String(id)}`);
+      await expect.poll(() => sql(`SELECT ID FROM information_schema.PROCESSLIST WHERE ID = ${String(id)}`)).toEqual([]);
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+    }
+
+    it('opens another in place of an idle one', async () => {
+      const before = await limited.query(ID, []);
+      if (!before.ok) throw before.error;
+      const id = before.value.rows[0]?.['id'];
+
+      await end(id);
+
+      const after = await limited.query(ID, []);
+      if (!after.ok) throw after.error;
+      expect(after.value.rows[0]?.['id']).not.toBe(id);
+    });
+
+    it('fails the transaction that held it, and runs the next one', async () => {
+      const lost = await limited.transaction(async (tx) => {
+        await end((await tx.query(ID, [])).rows[0]?.['id']);
+      });
+
+      expect(lost.ok).toBe(false);
+      expect((await limited.transaction((tx) => tx.query(ID, []))).ok).toBe(true);
+    });
+  });
 });
