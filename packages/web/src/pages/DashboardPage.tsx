@@ -63,7 +63,7 @@ export function DashboardPage(): ReactNode {
   const selection = useChannelSelection();
   const crud = useChannelCrud();
   const columns = useDashboardColumns();
-  const { has } = usePermissions();
+  const { has, hasEverywhere } = usePermissions();
   const canWrite = has(PERMISSION.CHANNELS_WRITE);
 
   const statistics = statsQuery.data ?? EMPTY_STATS;
@@ -207,13 +207,15 @@ export function DashboardPage(): ReactNode {
                 onChangeTagIds={setSelectedTagIds}
               />
             </Box>
-            <Button
-              size="small"
-              startIcon={<CreateNewFolderIcon />}
-              onClick={() => { setCreateGroupOpen(true); }}
-            >
-              New Group
-            </Button>
+            {hasEverywhere(PERMISSION.CHANNELS_WRITE) ? (
+              <Button
+                size="small"
+                startIcon={<CreateNewFolderIcon />}
+                onClick={() => { setCreateGroupOpen(true); }}
+              >
+                New Group
+              </Button>
+            ) : null}
             <ColumnsButton columns={columns} />
             <ToggleButtonGroup
               value={viewMode}

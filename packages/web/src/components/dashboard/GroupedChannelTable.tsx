@@ -180,10 +180,20 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
 
   const [groupMenuPos, setGroupMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [groupMenuTarget, setGroupMenuTarget] = useState<GroupSection | null>(null);
+  // The target outlives the menu, because its items are on screen, and take clicks, until the menu has faded.
+  const openMenuTarget = groupMenuPos === null ? null : groupMenuTarget;
   const deployAction = useDeploymentAction();
 
-  const { has, hasEverywhere } = usePermissions();
+  const { has, hasEverywhere, hasOnGroups } = usePermissions();
   const mayChangeGroups = has(PERMISSION.CHANNELS_WRITE);
+  const mayEditGroups = hasEverywhere(PERMISSION.CHANNELS_WRITE);
+  const mayDeployChannel = useCallback(
+    (channelId: string): boolean => hasOnGroups(PERMISSION.CHANNELS_DEPLOY, channelGroupIds(known, channelId)),
+    [hasOnGroups, known],
+  );
+  const mayDeployIn = (section: GroupSection): boolean =>
+    hasOnGroups(PERMISSION.CHANNELS_DEPLOY, [section.groupId]) || section.channels.some((c) => mayDeployChannel(c.channelId));
+  const hasMenu = (section: GroupSection): boolean => section.groupId !== '__ungrouped__' && (mayEditGroups || mayDeployIn(section));
   const setChannelGroups = useSetChannelGroups();
   const [dragOverride, setDragOverride] = useState<ReadonlyMap<string, string | null>>(new Map());
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
@@ -204,11 +214,10 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
     onRefreshGroups();
   }, [onRefreshGroups]);
 
-  // Only channels in a state the action applies to, so the rest raise no error toasts.
+  // Only channels that the person may deploy, in a state the action applies to, so the rest raise no error toasts.
   const handleGroupBulk = useCallback((action: 'deploy' | 'start' | 'stop' | 'undeploy'): void => {
-    const section = groupMenuTarget;
+    const section = openMenuTarget;
     setGroupMenuPos(null);
-    setGroupMenuTarget(null);
     if (!section) return;
     const applies = (state: string): boolean => {
       switch (action) {
@@ -219,7 +228,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
         default: return false;
       }
     };
-    const targets = section.channels.filter((c) => applies(c.state));
+    const targets = section.channels.filter((c) => applies(c.state) && mayDeployChannel(c.channelId));
     if (targets.length === 0) {
       notify(`No channels in "${section.groupName}" to ${action}`, 'info');
       return;
@@ -228,27 +237,28 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
       deployAction.mutate({ channelId: c.channelId, action });
     }
     notify(`${action.charAt(0).toUpperCase() + action.slice(1)} sent to ${String(targets.length)} channel(s)`, 'success');
-  }, [groupMenuTarget, deployAction, notify]);
+  }, [openMenuTarget, mayDeployChannel, deployAction, notify]);
 
   const handleGroupMenuClose = useCallback((): void => {
     setGroupMenuPos(null);
-    setGroupMenuTarget(null);
   }, []);
 
   const handleEditOpen = useCallback((): void => {
-    setEditTarget(known?.groups.find((g) => g.id === groupMenuTarget?.groupId) ?? null);
+    if (!openMenuTarget) return;
+    setEditTarget(known?.groups.find((g) => g.id === openMenuTarget.groupId) ?? null);
     handleGroupMenuClose();
-  }, [known, groupMenuTarget, handleGroupMenuClose]);
+  }, [known, openMenuTarget, handleGroupMenuClose]);
 
   // The group's own count: a filter hides channels, and one in several groups is listed in one of them.
   const memberCountOf = (section: GroupSection | null): number | undefined => known?.groups.find((g) => g.id === section?.groupId)?.memberCount;
   const menuMemberCount = memberCountOf(groupMenuTarget);
+  const menuDeploys = groupMenuTarget !== null && mayDeployIn(groupMenuTarget);
 
   const handleDeleteOpen = useCallback((): void => {
-    if (!groupMenuTarget) return;
-    setDeleteTarget(groupMenuTarget);
+    if (!openMenuTarget) return;
+    setDeleteTarget(openMenuTarget);
     handleGroupMenuClose();
-  }, [groupMenuTarget, handleGroupMenuClose]);
+  }, [openMenuTarget, handleGroupMenuClose]);
 
   const handleDeleteConfirm = useCallback((): void => {
     if (!deleteTarget) return;
@@ -431,7 +441,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
                     <DroppableGroupRow
                       groupId={section.groupId}
                       onClick={() => toggleGroup(section.groupId)}
-                      onContextMenu={section.groupId !== '__ungrouped__' ? (e) => handleGroupMenuOpen(e, section) : undefined}
+                      onContextMenu={hasMenu(section) ? (e) => handleGroupMenuOpen(e, section) : undefined}
                     >
                       <TableCell>
                         <IconButton size="small" aria-label={isOpen ? `Collapse ${section.groupName}` : `Expand ${section.groupName}`}>
@@ -449,7 +459,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
                               <span tabIndex={0} aria-label="Gives access: people have access to this group's channels"><StatusChip label="Gives access" level={groupAccessLevel()} /></span>
                             </Tooltip>
                           )}
-                          {section.groupId !== '__ungrouped__' ? (
+                          {hasMenu(section) ? (
                             <IconButton
                               className="group-menu-btn"
                               size="small"
@@ -544,45 +554,48 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
           </ListItemText>
         </MenuItem>
         <Divider />
-        <MenuItem onClick={() => handleGroupBulk('deploy')}>
-          <ListItemIcon><CloudUploadIcon fontSize="small" /></ListItemIcon>
-          <ListItemText>Deploy all</ListItemText>
-        </MenuItem>
-        <MenuItem onClick={() => handleGroupBulk('start')}>
-          <ListItemIcon><PlayArrowIcon fontSize="small" /></ListItemIcon>
-          <ListItemText>Start all</ListItemText>
-        </MenuItem>
-        <MenuItem onClick={() => handleGroupBulk('stop')}>
-          <ListItemIcon><StopIcon fontSize="small" /></ListItemIcon>
-          <ListItemText>Stop all</ListItemText>
-        </MenuItem>
-        <MenuItem onClick={() => handleGroupBulk('undeploy')}>
-          <ListItemIcon><CloudOffIcon fontSize="small" /></ListItemIcon>
-          <ListItemText>Undeploy all</ListItemText>
-        </MenuItem>
-        <Divider />
-        {hasEverywhere(PERMISSION.CHANNELS_WRITE) ? (
-          <MenuItem onClick={handleEditOpen}>
+        {menuDeploys ? [
+          <MenuItem key="deploy" onClick={() => handleGroupBulk('deploy')}>
+            <ListItemIcon><CloudUploadIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>Deploy all</ListItemText>
+          </MenuItem>,
+          <MenuItem key="start" onClick={() => handleGroupBulk('start')}>
+            <ListItemIcon><PlayArrowIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>Start all</ListItemText>
+          </MenuItem>,
+          <MenuItem key="stop" onClick={() => handleGroupBulk('stop')}>
+            <ListItemIcon><StopIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>Stop all</ListItemText>
+          </MenuItem>,
+          <MenuItem key="undeploy" onClick={() => handleGroupBulk('undeploy')}>
+            <ListItemIcon><CloudOffIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>Undeploy all</ListItemText>
+          </MenuItem>,
+        ] : null}
+        {menuDeploys && mayEditGroups ? <Divider /> : null}
+        {mayEditGroups ? [
+          <MenuItem key="edit" onClick={handleEditOpen}>
             <ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Edit</ListItemText>
-          </MenuItem>
-        ) : null}
-        <MenuItem
-          onClick={handleDeleteOpen}
-          disabled={
-            (groupMenuTarget?.channels.length ?? 0) > 0 ||
-            menuMemberCount !== 0 ||
-            groupMenuTarget?.groupName === DEFAULT_GROUP_NAME
-          }
-        >
-          <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon>
-          <ListItemText
-            slotProps={{ primary: { color: 'error' } }}
-            secondary={keepsGroup(groupMenuTarget?.groupName, menuMemberCount)}
+          </MenuItem>,
+          <MenuItem
+            key="delete"
+            onClick={handleDeleteOpen}
+            disabled={
+              (groupMenuTarget?.channels.length ?? 0) > 0 ||
+              menuMemberCount !== 0 ||
+              groupMenuTarget?.groupName === DEFAULT_GROUP_NAME
+            }
           >
-            Delete
-          </ListItemText>
-        </MenuItem>
+            <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon>
+            <ListItemText
+              slotProps={{ primary: { color: 'error' } }}
+              secondary={keepsGroup(groupMenuTarget?.groupName, menuMemberCount)}
+            >
+              Delete
+            </ListItemText>
+          </MenuItem>,
+        ] : null}
       </Menu>
       {editTarget ? (
         <EditGroupDialog group={editTarget} onClose={() => { setEditTarget(null); }} />

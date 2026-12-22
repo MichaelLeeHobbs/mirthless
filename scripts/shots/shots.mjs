@@ -24,6 +24,12 @@ const PAGES = {
   'users-failed': { url: '/users', fail: '/users' },
   'change-group-failed': { url: '/', fail: '/channel-groups/memberships', click: [{ last: 'ADT Inbound - Epic', button: 'right' }, 'Change Group'] },
   'group-menu': { url: '/', click: 'Group actions for Imaging' },
+  // A viewer has no New Group and no group menu; someone who deploys one group has its four actions (#605).
+  'dashboard-viewer': { url: '/', user: { permissions: ['channels:read'], grants: [{ permission: 'channels:read', scope: 'all' }] } },
+  'group-menu-deployer': {
+    url: '/', click: 'Group actions for Imaging',
+    user: { permissions: ['channels:read', 'channels:deploy'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'channels:deploy', scope: ['g2'] }] },
+  },
   'group-edit': { url: '/', click: ['Group actions for Clinical', 'Edit'] },
   'group-delete': { url: '/', click: ['Group actions for Retired', 'Delete'] },
   'channel-group-failed': { url: '/channels/c1', fail: '/channel-groups/memberships' },
