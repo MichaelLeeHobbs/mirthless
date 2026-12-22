@@ -81,9 +81,13 @@ async function fromTheBrowser(): Promise<void> {
   await confirm();
 }
 
+async function pressInTraffic(messageId: number): Promise<void> {
+  fireEvent.click(within((await screen.findByRole('cell', { name: String(messageId) })).closest('tr')!).getByRole('button', { name: 'Reprocess' }));
+}
+
 async function fromTraffic(): Promise<void> {
   open('/messages', '/messages', <TrafficPage />);
-  fireEvent.click(within((await screen.findByRole('cell', { name: '7' })).closest('tr')!).getByRole('button', { name: 'Reprocess' }));
+  await pressInTraffic(7);
 }
 
 async function fromTheSelection(): Promise<void> {
@@ -125,10 +129,37 @@ describe.each([
   });
 });
 
-it('names the messages of a selection of which it is not known, apart from those that failed', async () => {
+/** Answers each request when told to. */
+function heldAnswers(data: unknown): () => void {
+  const release: Array<() => void> = [];
+  reprocess = (): Promise<Response> => new Promise((resolve) => { release.push(() => { resolve(Response.json({ success: true, data })); }); });
+  return () => { for (const answer of release) answer(); };
+}
+
+it.each([['is still open', false], ['was left before the answer', true]])('names the messages of a selection of which it is not known, apart from those that failed, when the page %s', async (_when, left) => {
   const results = [{ messageId: 7, newMessageId: 10 }, { messageId: 8, error: 'The server failed.', code: 'INTERNAL' }, { messageId: 9, error: 'Raw content not found', code: 'NOT_FOUND' }];
-  reprocess = (): Promise<Response> => Promise.resolve(Response.json({ success: true, data: { requested: 3, reprocessed: 1, results } }));
+  const answer = heldAnswers({ requested: 3, reprocessed: 1, results });
   await fromTheSelection();
+  if (left) cleanup();
+  await act(async () => { answer(); await Promise.resolve(); });
 
   expect(await saidInAll()).toEqual(['warning: Reprocessed 1/3; 1 failed. It is not known whether these were reprocessed: #8. Look for new messages in the channel before you reprocess them again.']);
+});
+
+it('says of each of two messages reprocessed at once in Traffic that it was', async () => {
+  const answer = heldAnswers({ messageId: 7, newMessageId: 10 });
+  await fromTraffic();
+  await pressInTraffic(8);
+  await act(async () => { answer(); await Promise.resolve(); });
+
+  await waitFor(() => { expect(said()).toEqual(['success: Message 7 reprocessed', 'success: Message 8 reprocessed']); });
+});
+
+it('says that a message was reprocessed after the message browser was left', async () => {
+  const answer = heldAnswers({ messageId: 7, newMessageId: 10 });
+  await fromTheBrowser();
+  cleanup();
+  await act(async () => { answer(); await Promise.resolve(); });
+
+  expect(await saidInAll()).toEqual(['success: Message 7 reprocessed']);
 });

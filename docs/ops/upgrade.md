@@ -1028,7 +1028,7 @@ If a client of yours sends messages this way, check what it does with each answe
 
 The console says so too: "It is not known whether the message to ... arrived."
 
-`POST /channels/:id/messages/:msgId/reprocess` answered 500 for this before, and still does. The same holds for it: look for the new message before you reprocess again. In the answer to `bulk-reprocess`, each message that was not reprocessed now has a `code` beside its `error`, and `INTERNAL` means that the new message may be there (D-460, #685). These answers no longer carry the failed SQL statement; the server log has it.
+`POST /channels/:id/messages/:msgId/reprocess` answered 500 for this before, and still does. The same holds for it: look for the new message before you reprocess again. In the answer to `bulk-reprocess`, each message without a `newMessageId` now has a `code` beside its `error`, and `INTERNAL` means that the new message may be there (D-460, #685). These answers no longer carry the failed SQL statement; the server log has it.
 
 ## Standard upgrade (Docker)
 

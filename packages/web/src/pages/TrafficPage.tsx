@@ -17,7 +17,6 @@ import { PageHeader } from '../components/common/PageHeader.js';
 import { ErrorState } from '../components/common/states/ErrorState.js';
 import { TrafficSummary } from '../components/traffic/TrafficSummary.js';
 import { MessageResultsTable } from '../components/traffic/MessageResultsTable.js';
-import { useNotification } from '../stores/notification.store.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { UNKNOWN_MESSAGE_ACTIONS, useChannelPermissions } from '../hooks/use-channel-permissions.js';
 import { sentDateTimeLocal } from '../lib/datetime-local.js';
@@ -26,7 +25,6 @@ import { PERMISSION } from '../lib/permissions.js';
 const STATUS_OPTIONS = Object.values(MESSAGE_STATUS);
 
 export function TrafficPage(): ReactNode {
-  const { notify } = useNotification();
   const [tab, setTab] = useState(0);
 
   const [triageLimit, setTriageLimit] = useState(25);
@@ -67,10 +65,7 @@ export function TrafficPage(): ReactNode {
   const mayReprocess = (channelId: string): boolean | undefined => may(PERMISSION.MESSAGES_REPROCESS, channelId);
   const handleReprocess = (channelId: string, messageId: number): void => {
     setReprocessingKey(`${channelId}-${String(messageId)}`);
-    reprocess.mutate({ channelId, messageId }, {
-      onSuccess: () => { notify(`Message ${String(messageId)} reprocessed`, 'success'); },
-      onSettled: () => { setReprocessingKey(null); },
-    });
+    reprocess.mutate({ channelId, messageId }, { onSettled: () => { setReprocessingKey(null); } });
   };
 
   const errorCount = triage.data?.total ?? 0;

@@ -1,14 +1,14 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api, apiFetch } from '../api/client.js';
 import { changeError } from '../lib/lost-answer.js';
-import { bulkReprocessFailure, reprocessFailure } from '../lib/message-reprocess.js';
+import { bulkReprocessFailure, reprocessFailure, reprocessNotice } from '../lib/message-reprocess.js';
 import { useNotificationStore } from '../stores/notification.store.js';
 import { SEARCH_KEYS } from './use-cross-channel-search.js';
 import { MESSAGE_KEYS } from './use-messages.js';
 
 interface ReprocessResult {
   readonly messageId: number;
-  readonly rawContent: string;
+  readonly newMessageId: number;
 }
 
 export interface BulkDeleteResult {
@@ -54,7 +54,11 @@ export function useReprocessMessage(): ReturnType<typeof useMutation<ReprocessRe
       if (!result.success) throw changeError(result.error);
       return result.data;
     },
-    onSuccess: () => readMessagesAgain(queryClient),
+    // Said here, not at the call: its callbacks are dropped when the page is left or another message is reprocessed meanwhile.
+    onSuccess: (_result, { messageId }) => {
+      useNotificationStore.getState().notify(`Message ${String(messageId)} reprocessed`, 'success');
+      return readMessagesAgain(queryClient);
+    },
     onError: (error, { messageId }) => {
       useNotificationStore.getState().notify(reprocessFailure(error, messageId), 'error');
       void readMessagesAgain(queryClient);
@@ -92,7 +96,10 @@ export function useBulkReprocessMessages(): ReturnType<typeof useMutation<BulkRe
       if (!result.success) throw changeError(result.error);
       return result.data;
     },
-    onSuccess: () => readMessagesAgain(queryClient),
+    onSuccess: (result) => {
+      useNotificationStore.getState().notify(...reprocessNotice(result));
+      return readMessagesAgain(queryClient);
+    },
     onError: (error, { messageIds }) => {
       useNotificationStore.getState().notify(bulkReprocessFailure(error, messageIds.length), 'error');
       void readMessagesAgain(queryClient);
