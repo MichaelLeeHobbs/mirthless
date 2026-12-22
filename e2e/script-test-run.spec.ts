@@ -44,10 +44,14 @@ async function openTestRun(page: Page, id: string, sample: string): Promise<void
 
 const testRun = (page: Page): ReturnType<Page['getByRole']> => page.getByRole('region', { name: 'Test run' });
 
+/** The server gives a run 30 s to start, which a busy machine can need (#188), and then 5 s. */
+const RUN_WAIT = { timeout: 40_000 };
+
 async function expectOutput(page: Page, text: string): Promise<void> {
   await testRun(page).getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(testRun(page).getByText('Completed')).toBeVisible();
-  await expect(testRun(page).getByRole('group', { name: 'Output message' }).locator('.view-lines')).toHaveText(text);
+  await expect(testRun(page).getByText('Completed')).toBeVisible(RUN_WAIT);
+  // The last run's "Completed" can still be there, so this is a wait for the run too.
+  await expect(testRun(page).getByRole('group', { name: 'Output message' }).locator('.view-lines')).toHaveText(text, RUN_WAIT);
 }
 
 async function removeAll(): Promise<void> {
@@ -55,6 +59,9 @@ async function removeAll(): Promise<void> {
 }
 
 test.describe('Script test run in the channel editor', () => {
+  // Room for two slow runs in one test. The server takes one test run at a time, so another spec that starts one belongs in this file.
+  test.describe.configure({ timeout: 120_000 });
+
   test.beforeAll(async () => {
     api = await adminApi();
     await removeAll();
