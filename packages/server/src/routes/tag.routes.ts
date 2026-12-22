@@ -14,7 +14,7 @@ const router: IRouter = Router();
 
 router.get(
   '/',
-  requirePermission('settings:read'),
+  requirePermission('channels:read'),
   TagController.listTags,
 );
 

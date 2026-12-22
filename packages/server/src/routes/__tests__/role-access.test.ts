@@ -115,7 +115,7 @@ describe('every route is guarded first', () => {
     const fixtures: readonly WalkedRoute[] = [
       { method: 'POST', path: '/api/v1/admin/prune', handlers: [handler], paramHandlers: [] },
       { method: 'GET', path: '/api/v1/system', handlers: [handler, requirePermission('system:info'), handler], paramHandlers: [] },
-      { method: 'GET', path: '/api/v1/tags', handlers: [requirePermission('settings:read'), handler], paramHandlers: [] },
+      { method: 'GET', path: '/api/v1/certificates', handlers: [requirePermission('settings:read'), handler], paramHandlers: [] },
     ];
     expect(unguarded(fixtures)).toEqual(['POST /api/v1/admin/prune', 'GET /api/v1/system']);
   });

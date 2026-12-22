@@ -27,7 +27,7 @@ function alreadyAssigned(): ServiceError {
 const ASSIGNMENT_KEY = getTableConfig(channelTagAssignments).primaryKeys[0]?.getName();
 
 export class TagService {
-  /** `scope` is the reader's settings:read channels; only those are counted. */
+  /** `scope` is the reader's channels:read channels; only those are counted. */
   static async listTags(scope: ChannelScope = ALL_CHANNELS): Promise<Result<readonly TagSummary[]>> {
     return tryCatch(async () => {
       const tags = await db

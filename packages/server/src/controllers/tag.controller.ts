@@ -8,7 +8,7 @@ import { channelScopeOf, inScope } from '../lib/channel-scope.js';
 
 export class TagController {
   static async listTags(req: Request, res: Response): Promise<void> {
-    const result = await TagService.listTags(await channelScopeOf(req, 'settings:read'));
+    const result = await TagService.listTags(await channelScopeOf(req, 'channels:read'));
 
     if (!result.ok) {
       logger.error(errorInfo(result.error), 'Failed to list tags');
