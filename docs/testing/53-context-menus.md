@@ -14,6 +14,7 @@
   - [ ] Paused → "Resume" and "Stop" shown
 - [ ] "Send Message" shown only when the channel is STARTED
 - [ ] "Change Group", "Clone", "Export", "Delete" present
+- [ ] Apart from "Edit", "Messages" and "Export", an item is there only for someone who can do that with this channel
 - [ ] Clicking outside the menu closes it
 - [ ] Menu disappears after an action is selected
 

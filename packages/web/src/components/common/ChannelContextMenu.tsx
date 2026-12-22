@@ -30,6 +30,8 @@ interface ChannelContextMenuProps {
   readonly menuState: ContextMenuState | null;
   readonly channelId: string | null;
   readonly channelName: string | null;
+  /** The groups the channel is in, which decide what the reader may do with it. */
+  readonly groupIds: readonly string[];
   readonly state: string | null;
   /** undefined hides the Enable/Disable item. */
   readonly enabled?: boolean | undefined;
@@ -45,6 +47,7 @@ export function ChannelContextMenu({
   menuState,
   channelId,
   channelName,
+  groupIds,
   state,
   enabled,
   onClose,
@@ -57,10 +60,10 @@ export function ChannelContextMenu({
   const navigate = useNavigate();
   const deployAction = useDeploymentAction();
   const toggleEnabled = useToggleChannelEnabled();
-  const { has } = usePermissions();
-  const canDeploy = has(PERMISSION.CHANNELS_DEPLOY);
-  const canWrite = has(PERMISSION.CHANNELS_WRITE);
-  const canDelete = has(PERMISSION.CHANNELS_DELETE);
+  const { hasOnGroups } = usePermissions();
+  const canDeploy = hasOnGroups(PERMISSION.CHANNELS_DEPLOY, groupIds);
+  const canWrite = hasOnGroups(PERMISSION.CHANNELS_WRITE, groupIds);
+  const canDelete = hasOnGroups(PERMISSION.CHANNELS_DELETE, groupIds);
 
   if (!channelId) return null;
 

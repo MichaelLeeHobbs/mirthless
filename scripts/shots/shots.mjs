@@ -13,6 +13,8 @@ import { route } from './fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
+const DEPLOYS_IMAGING = { permissions: ['channels:read', 'channels:deploy'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'channels:deploy', scope: ['g2'] }] };
+
 // Add a page when it joins the visual language catalog; shoot() reads each target's fields.
 const PAGES = {
   login: '/login',
@@ -25,8 +27,11 @@ const PAGES = {
   'dashboard-viewer': { url: '/', user: { permissions: ['channels:read'], grants: [{ permission: 'channels:read', scope: 'all' }] } },
   'group-menu-deployer': {
     url: '/', click: 'Group actions for Imaging',
-    user: { permissions: ['channels:read', 'channels:deploy'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'channels:deploy', scope: ['g2'] }] },
+    user: DEPLOYS_IMAGING,
   },
+  // The same person: a channel of another group has no actions, and cannot be deployed from a selection (#624).
+  'channel-menu-deployer': { url: '/', click: [{ last: 'ADT Inbound - Epic', button: 'right' }], user: DEPLOYS_IMAGING },
+  'selection-deployer': { url: '/', click: ['flat view', 'Select ADT Inbound - Epic'], user: DEPLOYS_IMAGING },
   'group-edit': { url: '/', click: ['Group actions for Clinical', 'Edit'] },
   'group-delete': { url: '/', click: ['Group actions for Retired', 'Delete'] },
   'channel-group-failed': { url: '/channels/c1', fail: '/channel-groups/memberships' },

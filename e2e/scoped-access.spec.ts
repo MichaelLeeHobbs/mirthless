@@ -10,6 +10,7 @@ const RUN_ID = Date.now().toString(36);
 const USERNAME = `e2e-access-view-${RUN_ID}`;
 const PASSWORD = 'AccessView123!';
 const CHANNEL = `e2e-access-view-${RUN_ID}`;
+const OTHER_CHANNEL = `e2e-access-other-${RUN_ID}`;
 
 interface RoleRow { readonly id: string; readonly name: string }
 
@@ -17,6 +18,7 @@ let api: APIRequestContext;
 let userId: string;
 let groupId: string;
 let channelId: string;
+let otherChannelId: string;
 /** A whole second after the user was created as a viewer and before the scoped assignment replaced that. */
 let whileViewer: Date;
 
@@ -24,10 +26,9 @@ test.describe.serial('Who can access a channel', () => {
   test.beforeAll(async () => {
     api = await adminApi();
     groupId = (await postData<{ id: string }>(api, '/channel-groups', { name: `e2e-access-view-${RUN_ID}`, description: '' })).id;
-    channelId = (await postData<{ id: string }>(api, '/channels', {
-      name: CHANNEL, inboundDataType: 'RAW', outboundDataType: 'RAW',
-      sourceConnectorType: 'CHANNEL', sourceConnectorProperties: {}, responseMode: 'NONE', groupId,
-    })).id;
+    const channel = { inboundDataType: 'RAW', outboundDataType: 'RAW', sourceConnectorType: 'CHANNEL', sourceConnectorProperties: {}, responseMode: 'NONE' };
+    channelId = (await postData<{ id: string }>(api, '/channels', { ...channel, name: CHANNEL, groupId })).id;
+    otherChannelId = (await postData<{ id: string }>(api, '/channels', { ...channel, name: OTHER_CHANNEL })).id;
     userId = (await postData<{ id: string }>(api, '/users', {
       username: USERNAME, email: `${USERNAME}@example.test`, password: PASSWORD, role: 'viewer',
     })).id;
@@ -42,6 +43,7 @@ test.describe.serial('Who can access a channel', () => {
 
   test.afterAll(async () => {
     if (channelId) await removeChannel(api, channelId);
+    if (otherChannelId) await removeChannel(api, otherChannelId);
     if (userId) {
       await api.put(`${API_BASE}/users/${userId}/assignments`, { data: { assignments: [] } });
       await deleteOk(api, `/users/${userId}`);
@@ -118,5 +120,34 @@ test.describe.serial('Who can access a channel', () => {
     await menuButton.click();
     await expect(page.getByRole('menuitem')).toHaveText([CHANNEL, 'Deploy all', 'Start all', 'Stop all', 'Undeploy all']);
     await expect(newGroup).toHaveCount(0);
+  });
+
+  test('the dashboard offers what the person may do with a channel (#624)', async ({ page }) => {
+    const roles = await getData<RoleRow[]>(api, '/roles');
+    const roleId = (name: string): string => roles.find((r) => r.name === name)!.id;
+    const set = await api.put(`${API_BASE}/users/${userId}/assignments`, {
+      data: { assignments: [{ roleId: roleId('viewer'), groupIds: null, reason: 'e2e' }, { roleId: roleId('channel-deployer'), groupIds: [groupId], reason: 'e2e' }] },
+    });
+    expect(set.ok()).toBeTruthy();
+    await login(page, { username: USERNAME, password: PASSWORD });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'flat view' }).click();
+
+    const offers = async (channel: string, items: readonly string[]): Promise<void> => {
+      await page.getByRole('row', { name: new RegExp(channel) }).click({ button: 'right' });
+      await expect(page.getByRole('menuitem')).toHaveText([channel, ...items]);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
+    };
+    await expect(page.getByRole('checkbox', { name: `Select ${OTHER_CHANNEL}` })).toBeVisible();
+    await offers(CHANNEL, ['Edit', 'Messages', 'Enable', 'Deploy', 'Change Group', 'Clone', 'Export']);
+    await offers(OTHER_CHANNEL, ['Edit', 'Messages', 'Export']);
+
+    const deploy = page.getByRole('button', { name: 'Deploy', exact: true });
+    await page.getByRole('checkbox', { name: `Select ${CHANNEL}` }).check();
+    await expect(deploy).toBeEnabled();
+    await page.getByRole('checkbox', { name: `Select ${OTHER_CHANNEL}` }).check();
+    await expect(deploy).toBeDisabled();
+    await expect(page.getByText('You may not deploy every selected channel')).toBeVisible();
   });
 });

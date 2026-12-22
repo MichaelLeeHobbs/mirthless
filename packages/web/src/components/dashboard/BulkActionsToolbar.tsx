@@ -9,20 +9,25 @@ import CloudOffIcon from '@mui/icons-material/CloudOff';
 import CloseIcon from '@mui/icons-material/Close';
 import IconButton from '@mui/material/IconButton';
 import { useDeploymentAction } from '../../hooks/use-deployment.js';
+import { channelGroupIds, type KnownGroups } from '../../hooks/use-known-groups.js';
 import { usePermissions } from '../../hooks/use-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
 
 interface BulkActionsToolbarProps {
   readonly selectedIds: ReadonlySet<string>;
+  readonly known: KnownGroups | undefined;
   readonly onClear: () => void;
 }
 
-export function BulkActionsToolbar({ selectedIds, onClear }: BulkActionsToolbarProps): ReactNode {
+export function BulkActionsToolbar({ selectedIds, known, onClear }: BulkActionsToolbarProps): ReactNode {
   const deployAction = useDeploymentAction();
-  const { has } = usePermissions();
+  const { has, hasOnGroups } = usePermissions();
   const count = selectedIds.size;
 
   if (count === 0 || !has(PERMISSION.CHANNELS_DEPLOY)) return null;
+
+  const mayDeployAll = [...selectedIds].every((id) => hasOnGroups(PERMISSION.CHANNELS_DEPLOY, channelGroupIds(known, id)));
+  const disabled = deployAction.isPending || !mayDeployAll;
 
   const handleBulk = (action: 'deploy' | 'undeploy' | 'start' | 'stop'): void => {
     for (const channelId of selectedIds) {
@@ -39,10 +44,14 @@ export function BulkActionsToolbar({ selectedIds, onClear }: BulkActionsToolbarP
         left: '50%',
         transform: 'translateX(-50%)',
         zIndex: 1200,
+        width: 'max-content',
+        maxWidth: 'calc(100vw - 32px)',
         px: 2,
         py: 1,
         display: 'flex',
         alignItems: 'center',
+        justifyContent: 'center',
+        flexWrap: 'wrap',
         gap: 1.5,
         borderRadius: 2,
       }}
@@ -50,16 +59,19 @@ export function BulkActionsToolbar({ selectedIds, onClear }: BulkActionsToolbarP
       <Typography variant="body2" sx={{ fontWeight: 600, mr: 1 }}>
         {count} selected
       </Typography>
-      <Button size="small" startIcon={<CloudUploadIcon />} onClick={() => handleBulk('deploy')} disabled={deployAction.isPending}>
+      {mayDeployAll || !known ? null : (
+        <Typography variant="body2" color="text.secondary">You may not deploy every selected channel</Typography>
+      )}
+      <Button size="small" startIcon={<CloudUploadIcon />} onClick={() => handleBulk('deploy')} disabled={disabled}>
         Deploy
       </Button>
-      <Button size="small" startIcon={<PlayArrowIcon />} color="success" onClick={() => handleBulk('start')} disabled={deployAction.isPending}>
+      <Button size="small" startIcon={<PlayArrowIcon />} color="success" onClick={() => handleBulk('start')} disabled={disabled}>
         Start
       </Button>
-      <Button size="small" startIcon={<StopIcon />} color="error" onClick={() => handleBulk('stop')} disabled={deployAction.isPending}>
+      <Button size="small" startIcon={<StopIcon />} color="error" onClick={() => handleBulk('stop')} disabled={disabled}>
         Stop
       </Button>
-      <Button size="small" startIcon={<CloudOffIcon />} onClick={() => handleBulk('undeploy')} disabled={deployAction.isPending}>
+      <Button size="small" startIcon={<CloudOffIcon />} onClick={() => handleBulk('undeploy')} disabled={disabled}>
         Undeploy
       </Button>
       <IconButton size="small" onClick={onClear} aria-label="clear selection">

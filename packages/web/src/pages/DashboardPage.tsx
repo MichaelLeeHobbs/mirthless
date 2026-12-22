@@ -147,13 +147,18 @@ export function DashboardPage(): ReactNode {
         isFetching={(statsQuery.isFetching || deployQuery.isFetching) && !isLoading}
         actions={
           <>
-            <Button
-              size="small"
-              startIcon={<UploadIcon />}
-              onClick={() => { setImportOpen(true); }}
-            >
-              Import
-            </Button>
+            <Tooltip title={canWrite ? '' : 'Requires channels:write permission'}>
+              <span>
+                <Button
+                  size="small"
+                  startIcon={<UploadIcon />}
+                  onClick={() => { setImportOpen(true); }}
+                  disabled={!canWrite}
+                >
+                  Import
+                </Button>
+              </span>
+            </Tooltip>
             <ExportButton />
             <Tooltip title={canWrite ? '' : 'Requires channels:write permission'}>
               <span>
@@ -231,7 +236,7 @@ export function DashboardPage(): ReactNode {
               </ToggleButton>
             </ToggleButtonGroup>
           </Box>
-          {viewMode === 'grouped' && knownGroups.error ? (
+          {knownGroups.error ? (
             <ErrorState title="Couldn't load the channel groups" error={knownGroups.error} onRetry={knownGroups.retry} sx={{ mb: 2 }} />
           ) : null}
           {viewMode === 'grouped' ? (
@@ -251,6 +256,7 @@ export function DashboardPage(): ReactNode {
             <ChannelStatusTable
               statistics={filteredStatistics}
               deploymentStatuses={deploymentStatuses}
+              known={knownGroups.known}
               selectedIds={selection.selectedIds}
               onToggleSelect={selection.toggle}
               onSelectAll={(ids) => {
@@ -268,7 +274,7 @@ export function DashboardPage(): ReactNode {
           )}
         </>
       )}
-      <BulkActionsToolbar selectedIds={selection.selectedIds} onClear={selection.clearAll} />
+      <BulkActionsToolbar selectedIds={selection.selectedIds} known={knownGroups.known} onClear={selection.clearAll} />
       {sendMessageTarget ? (
         <Suspense fallback={null}>
           <SendMessageDialog
