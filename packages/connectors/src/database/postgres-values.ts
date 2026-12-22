@@ -1,6 +1,7 @@
 // What a PostgreSQL value is in a row (D-365). A row becomes JSON, so a value pg would turn into
 // a Date (shifted into UTC, cut to milliseconds) or into a number that cannot hold it is text here.
 
+import { trimEndOf } from '@galvanigraph/core-util';
 import pg from 'pg';
 
 type ParseText = (text: string) => unknown;
@@ -81,11 +82,10 @@ function canonical(decimal: string): string | null {
   if (match === null) return null;
   const places = match[2] ?? '';
   const digits = `${match[1]}${places}`;
-  let end = digits.length;
-  while (end > 0 && digits[end - 1] === '0') end -= 1;
-  const significant = digits.slice(0, end).replace(/^0+/, '');
+  const kept = trimEndOf(digits, '0');
+  const significant = kept.replace(/^0+/, '');
   if (significant === '') return '0';
-  return `${decimal.startsWith('-') ? '-' : ''}${significant}e${String(Number(match[3] ?? 0) - places.length + digits.length - end)}`;
+  return `${decimal.startsWith('-') ? '-' : ''}${significant}e${String(Number(match[3] ?? 0) - places.length + digits.length - kept.length)}`;
 }
 
 /** Where a JSON string that opens at `open` closes; the end of text that is not JSON. */

@@ -1,3 +1,4 @@
+import { trimEndOf } from '../trim-end-of.js';
 import { decodeWindows1252 } from '../windows-1252.js';
 
 export interface Hl7Encoding {
@@ -55,7 +56,7 @@ function escapeRegex(char: string): string {
 export function splitSegments(text: string, enc: Pick<Hl7Encoding, 'fieldSep'>): string[] {
   const sep = escapeRegex(enc.fieldSep);
   const boundary = new RegExp(`\\r\\n?|\\n(?=[A-Z][A-Z0-9]{2}(?:${sep}|[\\r\\n]|$)|[\\r\\n])`);
-  return text.replace(/[\r\n]+$/, '').split(boundary).filter((line) => line.trim() !== '');
+  return trimEndOf(text, '\r\n').split(boundary).filter((line) => line.trim() !== '');
 }
 
 export function escapeValue(value: string, enc: Hl7Encoding): string {

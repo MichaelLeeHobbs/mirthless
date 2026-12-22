@@ -1,4 +1,4 @@
-import { Hl7Message, X12Message, parseDelimited, serializeDelimited } from '@galvanigraph/core-util';
+import { Hl7Message, X12Message, parseDelimited, serializeDelimited, trimEndOf } from '@galvanigraph/core-util';
 import { delimitedOptionsSchema, type DelimitedOptions, type Hl7Options } from '@galvanigraph/core-models';
 import { XMLParser } from 'fast-xml-parser';
 import { buildXmlInOriginalOrder } from './xml-order.js';
@@ -97,7 +97,7 @@ function significantDigits(literal: string): string | null {
   if (!match) return null;
   const fraction = match[2] ?? '';
   const digits = ((match[1] ?? '') + fraction).replace(/^0+/, '');
-  const kept = digits.replace(/0+$/, '');
+  const kept = trimEndOf(digits, '0');
   if (kept === '') return '0';
   const exponent = Number(match[3] ?? '0') - fraction.length + (digits.length - kept.length);
   return `${kept}e${String(exponent)}`;

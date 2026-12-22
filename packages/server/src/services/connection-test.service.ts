@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { stderr, type Result } from 'stderr-lib';
 import type { z } from 'zod/v4';
 import type { ConnectionTestInput, ConnectionTestResult, DestinationConnectorType, SourceConnectorType } from '@galvanigraph/core-models';
+import { trimEndOf } from '@galvanigraph/core-util';
 import { isReservedAddress, isReservedHostname } from '@galvanigraph/engine';
 import {
   testKafkaConnection,
@@ -386,7 +387,7 @@ async function testSmtp(settings: z.output<typeof DEST_SCHEMAS.SMTP>): Promise<C
 async function testFhir({ baseUrl }: z.output<typeof DEST_SCHEMAS.FHIR>): Promise<ConnectionTestResult> {
   await assertHostAllowed(hostnameOf(baseUrl, 'baseUrl'));
 
-  const metadataUrl = baseUrl.replace(/\/+$/, '') + '/metadata';
+  const metadataUrl = `${trimEndOf(baseUrl, '/')}/metadata`;
   const start = performance.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
