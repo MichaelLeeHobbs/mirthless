@@ -845,6 +845,16 @@ When a message cannot be read as its channel's data type, the stored error and t
 
 Errors stored before the upgrade keep their text until the message is pruned, and alert emails and log lines already written keep theirs.
 
+## A FHIR destination's errors quote nothing of the message (D-416)
+
+The error a FHIR destination stores and alerts with no longer holds text from the message. An alert or a script that matches the old wording needs changing:
+
+- A resource of another type is `The message is a FHIR resource of another type than <the type set>, which this destination sends, so nothing was sent`, without the type the message has. Open the message to see it.
+- A redirect still names the target, with `{id}` in place of the resource's id in its path and query. A short id can stand in other places of the path too, and is replaced there as well.
+- An error status has its standard text, such as `FHIR 422: Unprocessable Entity`, and not the words the server put beside it. What the server says about the error is in the stored response.
+
+Errors stored before the upgrade keep their text until the message is pruned.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

@@ -72,6 +72,10 @@ describe('buildFhirUrl', () => {
     expect(() => buildFhirUrl('https://fhir.example.com/r4', 'Patient', 'a/b')).toThrow(/Invalid FHIR resource id/);
   });
 
+  it('does not quote the id it rejects', () => {
+    expect(() => buildFhirUrl('https://fhir.example.com/r4', 'Patient', 'DOE JOHN')).toThrow(/^Invalid FHIR resource id$/);
+  });
+
   it.each(['.', '..'])('rejects "%s", which a URL reads as a step of the path', (id) => {
     expect(() => buildFhirUrl('https://fhir.example.com/r4', 'Patient', id)).toThrow(/Invalid FHIR resource id/);
   });
@@ -339,14 +343,14 @@ describe('FhirDispatcher.send', () => {
 
   describe('what it posts (#414)', () => {
     it.each([
-      ['a resource of another type', 'json', '{"resourceType":"Observation","status":"final"}', 'is a resource of type Observation, and this destination sends Patient'],
+      ['a resource of another type', 'json', '{"resourceType":"Observation","status":"final"}', 'is a FHIR resource of another type than Patient, which this destination sends'],
       ['HL7 v2 text', 'json', 'MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5', 'is not a FHIR resource in JSON'],
       ['JSON that is not a resource', 'json', '{"name":"Doe"}', 'is not a FHIR resource in JSON'],
       ['a JSON array', 'json', '[{"resourceType":"Patient"}]', 'is not a FHIR resource in JSON'],
       ['XML outside the FHIR namespace', 'xml', '<Patient><name/></Patient>', 'is not a FHIR resource in XML'],
       ['XML with text before its root', 'xml', '<![CDATA[x]]><Patient xmlns="http://hl7.org/fhir"/>', 'is not a FHIR resource in XML'],
       ['a JSON resource to an XML destination', 'xml', '{"resourceType":"Patient"}', 'is not a FHIR resource in XML'],
-      ['an XML resource of another type', 'xml', '<Observation xmlns="http://hl7.org/fhir"/>', 'is a resource of type Observation, and this destination sends Patient'],
+      ['an XML resource of another type', 'xml', '<Observation xmlns="http://hl7.org/fhir"/>', 'is a FHIR resource of another type than Patient, which this destination sends'],
     ] as const)('refuses %s without sending it', async (_what, format, content, why) => {
       const dispatcher = new FhirDispatcher(makeConfig({ format }));
       await dispatcher.onStart();
@@ -356,6 +360,34 @@ describe('FhirDispatcher.send', () => {
       // final: no retry can make it one, and a queue would wait behind it for ever.
       expect(result.ok && result.value).toMatchObject({ status: 'ERROR', content: '', errorMessage: expect.stringContaining(why), final: true });
       expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [422, 'FHIR 422: Unprocessable Entity'],
+      [499, 'FHIR 499'],
+    ])('CONN-FHIR-06: reports status %i without the words the server put beside it', async (status, errorMessage) => {
+      mockFetch.mockResolvedValueOnce(new Response('{}', { status, statusText: 'Bad id Zebra' }));
+      const dispatcher = new FhirDispatcher(makeConfig());
+      await dispatcher.onStart();
+
+      const result = await dispatcher.send(makeMessage(), makeSignal());
+
+      expect(result.ok && result.value).toMatchObject({ status: 'ERROR', errorMessage });
+    });
+
+    it.each([
+      ['a type', { method: 'POST' }, '{"resourceType":"Zebra"}'],
+      ['an XML type', { method: 'POST', format: 'xml' }, '<Zebra xmlns="http://hl7.org/fhir"/>'],
+      ['an id', { method: 'PUT' }, '{"resourceType":"Patient","id":"Zebra Doe"}'],
+      ['an XML id', { method: 'PUT', format: 'xml' }, '<Patient xmlns="http://hl7.org/fhir"><id value="Zebra Doe"/></Patient>'],
+    ] as const)('CONN-FHIR-06: does not quote %s it refuses', async (_what, config, content) => {
+      const dispatcher = new FhirDispatcher(makeConfig(config));
+      await dispatcher.onStart();
+
+      const result = await dispatcher.send(makeMessage({ content }), makeSignal());
+
+      expect(result.ok && result.value.status).toBe('ERROR');
+      expect(JSON.stringify(result)).not.toContain('Zebra');
     });
 
     it.each([
@@ -549,14 +581,14 @@ describe('FhirDispatcher redirects', () => {
   let server: http.Server | undefined;
   let requests: Array<{ method: string; url: string }> = [];
 
-  async function startRedirectingServer(status: number): Promise<string> {
+  async function startRedirectingServer(status: number, location = '/moved'): Promise<string> {
     requests = [];
     const created = http.createServer((req, res) => {
       req.resume();
       req.on('end', () => {
         requests.push({ method: req.method ?? '', url: req.url ?? '' });
         if (req.url === '/moved') { res.writeHead(200); res.end('{"resourceType":"Bundle"}'); return; }
-        res.writeHead(status, { Location: '/moved' });
+        res.writeHead(status, { Location: location });
         res.end();
       });
     });
@@ -590,5 +622,22 @@ describe('FhirDispatcher redirects', () => {
     expect(result.value.errorMessage).toContain(String(status));
     expect(result.value.errorMessage).toContain('/moved');
     expect(requests).toEqual([{ method: 'POST', url: '/fhir/Patient' }]);
+  });
+
+  it.each([
+    ['an update', 'PUT', 'mrn-778', 'https://fhir.example.com/r4/Patient/mrn-778', 'https://fhir.example.com/r4/Patient/{id}'],
+    ['a create', 'POST', 'mrn-778', '/fhir/Patient/mrn-778', '/fhir/Patient/{id}'],
+    ['an update sent to a sign-in page', 'PUT', 'mrn-778', '/login?return=%2Ffhir%2FPatient%2Fmrn-778', '/login?return=%2Ffhir%2FPatient%2F{id}'],
+    ['an update with a one-character id, wherever it stands in the path', 'PUT', '4', 'https://fhir4.example.com/r4/Patient/4', 'https://fhir4.example.com/r{id}/Patient/{id}'],
+    ['an update sent to another host by name alone', 'PUT', '4', '//fhir4.example.com/Patient/4', '//fhir4.example.com/Patient/{id}'],
+  ] as const)('CONN-FHIR-06: names the target of %s, with the id in its path and query left out', async (_what, method, id, location, named) => {
+    const baseUrl = await startRedirectingServer(308, location);
+    const dispatcher = new FhirDispatcher(makeConfig({ baseUrl, method }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage({ content: JSON.stringify({ resourceType: 'Patient', id }) }), AbortSignal.timeout(5_000));
+
+    expect(requests).toEqual([{ method, url: method === 'PUT' ? `/fhir/Patient/${id}` : '/fhir/Patient' }]);
+    expect(result.ok && result.value.errorMessage).toBe(`HTTP 308: the server redirected to ${named}. Redirects are not followed; set the destination URL to the final address.`);
   });
 });
