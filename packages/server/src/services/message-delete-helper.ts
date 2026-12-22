@@ -1,5 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
-import { db } from '../lib/db.js';
+import { db, type DbTransaction } from '../lib/db.js';
 
 /**
  * Most ids deleted in one transaction. Each id is one bind parameter and Postgres
@@ -25,6 +25,9 @@ export interface DeletedMessages {
   /** They are there, and something may be working on them. */
   readonly refusedIds: readonly number[];
 }
+
+/** Runs in the transaction that deleted them, for each batch of which something was deleted. If it throws, that batch is not deleted. */
+export type RecordDeletion = (tx: DbTransaction, deleted: Pick<DeletedMessages, 'deletedIds' | 'unfinishedIds'>) => Promise<void>;
 
 type Executor = Pick<typeof db, 'execute'>;
 
@@ -85,19 +88,19 @@ async function deleteLocked(tx: Executor, channelId: string, ids: readonly numbe
   await tx.execute(sql`DELETE FROM messages WHERE channel_id = ${channelId} AND ${inIds('id', ids)}`);
 }
 
-async function deleteBatch(channelId: string, ids: readonly number[], rules: DeleteRules): Promise<DeletedMessages> {
+async function deleteBatch(channelId: string, ids: readonly number[], rules: DeleteRules, record?: RecordDeletion): Promise<DeletedMessages> {
   return db.transaction(async (tx) => {
     const unused = await lockUnused(tx, channelId, ids, rules);
     const deletedIds = unused.map((message) => message.id);
-    if (deletedIds.length > 0) await deleteLocked(tx, channelId, deletedIds);
+    const unfinishedIds = unused.filter((message) => message.unfinished).map((message) => message.id);
+    if (deletedIds.length > 0) {
+      await deleteLocked(tx, channelId, deletedIds);
+      await record?.(tx, { deletedIds, unfinishedIds });
+    }
     const left = deletedIds.length === ids.length ? [] : (await tx.execute<{ id: string }>(sql`
       SELECT id FROM messages WHERE channel_id = ${channelId} AND ${inIds('id', ids)} ORDER BY id
     `)).rows;
-    return {
-      deletedIds,
-      unfinishedIds: unused.filter((message) => message.unfinished).map((message) => message.id),
-      refusedIds: left.map((row) => Number(row.id)),
-    };
+    return { deletedIds, unfinishedIds, refusedIds: left.map((row) => Number(row.id)) };
   });
 }
 
@@ -105,10 +108,10 @@ async function deleteBatch(channelId: string, ids: readonly number[], rules: Del
  * One transaction per batch, so a message is never left with some of its child rows. A
  * failure stops at the failing batch; earlier batches stay deleted.
  */
-export async function deleteMessagesByIds(channelId: string, messageIds: readonly number[], rules: DeleteRules): Promise<DeletedMessages> {
+export async function deleteMessagesByIds(channelId: string, messageIds: readonly number[], rules: DeleteRules, record?: RecordDeletion): Promise<DeletedMessages> {
   const batches: DeletedMessages[] = [];
   for (let start = 0; start < messageIds.length; start += DELETE_BATCH_SIZE) {
-    batches.push(await deleteBatch(channelId, messageIds.slice(start, start + DELETE_BATCH_SIZE), rules));
+    batches.push(await deleteBatch(channelId, messageIds.slice(start, start + DELETE_BATCH_SIZE), rules, record));
   }
   return {
     deletedIds: batches.flatMap((batch) => batch.deletedIds),

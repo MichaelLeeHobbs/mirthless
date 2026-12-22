@@ -13,7 +13,7 @@ export function reprocessFailure(error: Error, messageId: number): string {
 export function resendFailure(error: Error, messageId: number, metaDataId: number): string {
   const queued = `queued again for destination ${String(metaDataId)}`;
   return mayBeDone(error)
-    ? `It is not known whether message ${String(messageId)} was ${queued}. If neither its status nor Events shows it, ask the receiver before you resend it.`
+    ? `It is not known whether message ${String(messageId)} was ${queued}. Events lists it if it was: look there before you resend it.`
     : `Message ${String(messageId)} was not ${queued}: ${error.message}`;
 }
 

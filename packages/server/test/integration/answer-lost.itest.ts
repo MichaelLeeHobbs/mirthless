@@ -1,24 +1,28 @@
-// A message can be stored although the server never hears so: the connection to Postgres breaks after
-// the commit of its first insert. A send then answered 409, which says that nothing was sent (#683), and a
-// reprocess answered with the failed statement (#685).
+// A change can be made although the server never hears so: the connection to Postgres breaks after its
+// commit. A send then answered 409, which says that nothing was sent (#683), a reprocess answered with the
+// failed statement (#685), and a resend and a delete left no event (#691).
 
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { connect, createServer, type AddressInfo, type Server as TcpServer, type Socket } from 'node:net';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, userWithRole, type ApiAnswer, type ServerModules, type TestActor, type TestUser } from './_setup.js';
+import { databaseDestination } from './_database-destination.js';
+import { adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, lookedTwice, unwrap, userWithRole, WAIT, type ApiAnswer, type ServerModules, type TestActor, type TestUser } from './_setup.js';
 
 const FIRST_INSERT = 'WITH new_msg AS';
-/** What Postgres sends when a statement outside a transaction is over: it is committed. */
+const RESEND = 'update "connector_messages" set "status"';
+const DELETE = 'DELETE FROM messages';
+const EVENT = 'insert into "events"';
+/** What Postgres sends when no transaction is open: what it was sent is committed, or rolled back. */
 const READY_AND_IDLE = Buffer.from([0x5a, 0, 0, 0, 5, 0x49]);
 
-type Break = 'before the insert arrives' | 'after its commit';
+type Break = 'before it arrives' | 'after its commit';
 
-/** Between the server and Postgres. `breakNext` breaks the connection of the next first insert, once. */
+/** Between the server and Postgres. `breakNext` breaks the connection of the next such statement, once. */
 class BreakingProxy {
   private readonly sockets = new Set<Socket>();
-  private next: Break | null = null;
+  private next: { readonly when: Break; readonly statement: string } | null = null;
   private readonly server: TcpServer;
 
   constructor(private readonly target: { readonly host: string; readonly port: number }) {
@@ -28,7 +32,10 @@ class BreakingProxy {
   /** Whether the break asked for last has happened. */
   get broken(): boolean { return this.next === null; }
 
-  breakNext(when: Break): void { this.next = when; }
+  /** So that a test which did not reach its break leaves none for the next. */
+  breakNone(): void { this.next = null; }
+
+  breakNext(when: Break, statement = FIRST_INSERT): void { this.next = { when, statement }; }
 
   async start(): Promise<number> {
     await new Promise<void>((resolve) => { this.server.listen(0, '127.0.0.1', resolve); });
@@ -42,7 +49,7 @@ class BreakingProxy {
 
   private join(client: Socket): void {
     const database = connect(this.target);
-    let answer: Buffer | null = null;
+    let end: Buffer | null = null;
     const drop = (): void => { client.destroy(); database.destroy(); };
     for (const socket of [client, database]) {
       this.sockets.add(socket);
@@ -50,28 +57,32 @@ class BreakingProxy {
       socket.on('close', () => { this.sockets.delete(socket); drop(); });
     }
     client.on('data', (sent) => {
-      if (this.next !== null && sent.includes(FIRST_INSERT)) {
-        const when = this.next;
+      if (this.next !== null && sent.includes(this.next.statement)) {
+        const { when } = this.next;
         this.next = null;
-        if (when === 'before the insert arrives') { drop(); return; }
-        answer = Buffer.alloc(0);
+        if (when === 'before it arrives') { drop(); return; }
+        end = Buffer.alloc(0);
       }
       database.write(sent);
     });
     database.on('data', (received) => {
-      if (answer === null) { client.write(received); return; }
-      answer = Buffer.concat([answer, received]);
-      if (answer.subarray(-READY_AND_IDLE.length).equals(READY_AND_IDLE)) drop();
+      if (end !== null) {
+        end = Buffer.concat([end, received]).subarray(-READY_AND_IDLE.length);
+        if (end.equals(READY_AND_IDLE)) { drop(); return; }
+      }
+      client.write(received);
     });
   }
 }
 
-describeIntegration('A message whose first insert gets no answer from the database (#683, #685)', () => {
+describeIntegration('A change that gets no answer from the database (#683, #685, #691)', () => {
+  const TABLE = 'itest_answer_lost';
   let proxy: BreakingProxy;
   let mods: ServerModules;
   let actor: TestActor;
   let deployment: typeof import('../../src/services/deployment.service.js').DeploymentService;
   let engineMod: typeof import('../../src/engine.js');
+  let service: typeof import('../../src/services/message-reprocess.service.js').MessageReprocessService;
   let server: Server | undefined;
   let base: string;
   let sender: TestUser;
@@ -89,25 +100,30 @@ describeIntegration('A message whose first insert gets no answer from the databa
     process.env['DATABASE_URL'] = saved;
     ({ DeploymentService: deployment } = await import('../../src/services/deployment.service.js'));
     engineMod = await import('../../src/engine.js');
+    ({ MessageReprocessService: service } = await import('../../src/services/message-reprocess.service.js'));
     actor = await adminActor(mods.pool);
     sender = await userWithRole(mods.pool, 'admin', null);
     ({ server, base } = await listen((await import('../../src/app.js')).default));
   });
 
   beforeEach(async () => {
+    await mods.pool.query(`DROP TABLE IF EXISTS ${TABLE}`);
+    await mods.pool.query(`CREATE TABLE ${TABLE} (content text)`);
     channelId = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
       name: `itest-683-${randomUUID()}`, enabled: true, properties: { initialState: 'STARTED' }, inboundDataType: 'RAW', outboundDataType: 'RAW',
       sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'return [];', pollingIntervalMs: 600_000 },
-      destinations: [{ name: 'Sink', connectorType: 'JAVASCRIPT', properties: { script: "return 'ok';" } }],
+      responseMode: 'AUTO_AFTER_DESTINATIONS', destinations: [databaseDestination('Partner', 'ON_FAILURE', `INSERT INTO ${TABLE} VALUES (\${content})`)],
     }), actor)).id;
     expect(unwrap(await deployment.deploy(channelId, actor)).state).toBe('STARTED');
   });
 
   afterEach(async () => {
+    proxy.breakNone();
     const runtime = engineMod.getEngine().getRuntime(channelId)?.runtime;
     if (runtime?.getState() === 'STARTED') unwrap(await deployment.stop(channelId));
     if (runtime) unwrap(await deployment.undeploy(channelId));
     await deleteTestChannel(mods, channelId);
+    await mods.pool.query(`DROP TABLE IF EXISTS ${TABLE}`);
   });
 
   afterAll(async () => {
@@ -127,8 +143,8 @@ describeIntegration('A message whose first insert gets no answer from the databa
 
   it.each<[Break, number]>([
     ['after its commit', 1],
-    ['before the insert arrives', 0],
-  ])('broken %s, it is answered as not known, and never as refused', async (when, messages) => {
+    ['before it arrives', 0],
+  ])('sent, and its insert broken %s, it is answered as not known, and never as refused', async (when, messages) => {
     proxy.breakNext(when);
 
     const answer = await send();
@@ -143,8 +159,8 @@ describeIntegration('A message whose first insert gets no answer from the databa
 
   it.each<[Break, number]>([
     ['after its commit', 1],
-    ['before the insert arrives', 0],
-  ])('reprocessed, and broken %s, it is answered as not known, without the failed statement', async (when, made) => {
+    ['before it arrives', 0],
+  ])('reprocessed, and its insert broken %s, it is answered as not known, without the failed statement', async (when, made) => {
     const { messageId } = (await send()).json.data!;
     proxy.breakNext(when);
 
@@ -176,5 +192,111 @@ describeIntegration('A message whose first insert gets no answer from the databa
 
     expect(answer).toMatchObject({ status: 409, json: { error: { code: 'CONFLICT' } } });
     expect(await stored()).toBe(0);
+  });
+
+  it('a connection that breaks as a transaction begins leaves its place in the pool to another (#699)', async () => {
+    const places = mods.pool.options.max;
+
+    for (let lost = 0; lost < places; lost += 1) {
+      proxy.breakNext('before it arrives', 'begin');
+      await expect(mods.db.transaction(() => Promise.resolve())).rejects.toThrow('Connection terminated unexpectedly');
+    }
+
+    expect(await mods.db.transaction(() => Promise.resolve('served'))).toBe('served');
+  });
+
+  describe('resent or deleted', () => {
+    const NO_ANSWER = { status: 500, json: { error: { code: 'INTERNAL' } } };
+    let messageId: number;
+
+    beforeEach(async () => {
+      ({ messageId } = (await send()).json.data!);
+      expect(await delivered()).toBe(1);
+    });
+
+    async function delivered(): Promise<number> {
+      return (await mods.pool.query(`SELECT 1 FROM ${TABLE}`)).rows.length;
+    }
+
+    async function eventsOf(names: readonly string[]): Promise<unknown[]> {
+      const { rows } = await mods.pool.query('SELECT name, level, user_id AS "userId", attributes FROM events WHERE channel_id = $1 AND name = ANY($2) ORDER BY id', [channelId, names]);
+      return rows;
+    }
+
+    const resends = (): Promise<unknown[]> => eventsOf(['MESSAGE_RESEND_QUEUED']);
+    const deletions = (): Promise<unknown[]> => eventsOf(['MESSAGE_DELETED', 'MESSAGES_DELETED']);
+    const resend = (): Promise<ApiAnswer<unknown>> => apiCall(base, sender.token, 'POST', `/channels/${channelId}/messages/${String(messageId)}/connectors/1/resend`);
+
+    const ways = [
+      ['alone', (id: number): Promise<ApiAnswer<unknown>> => apiCall(base, sender.token, 'DELETE', `/channels/${channelId}/messages/${String(id)}`),
+        (id: number): unknown => ({ name: 'MESSAGE_DELETED', level: 'WARN', userId: sender.id, attributes: { messageId: id } })],
+      ['in bulk', (id: number): Promise<ApiAnswer<unknown>> => apiCall(base, sender.token, 'DELETE', `/channels/${channelId}/messages/bulk`, { messageIds: [id] }),
+        (): unknown => ({ name: 'MESSAGES_DELETED', level: 'INFO', userId: sender.id, attributes: { deletedCount: 1 } })],
+    ] as const;
+
+    it('a resend that was made has its event, although its answer was lost', async () => {
+      proxy.breakNext('after its commit', RESEND);
+
+      const answer = await resend();
+
+      expect(proxy.broken).toBe(true);
+      expect(answer).toMatchObject(NO_ANSWER);
+      expect(await resends()).toEqual([{ name: 'MESSAGE_RESEND_QUEUED', level: 'INFO', userId: sender.id, attributes: { messageId, metaDataId: 1 } }]);
+      await expect.poll(delivered, WAIT).toBe(2);
+    });
+
+    it.each([
+      ['does not arrive', RESEND],
+      ['cannot have its event', EVENT],
+    ])('a resend that %s is not made, and has none', async (_what, statement) => {
+      proxy.breakNext('before it arrives', statement);
+
+      const answer = await resend();
+
+      expect(proxy.broken).toBe(true);
+      expect(answer).toMatchObject(NO_ANSWER);
+      await lookedTwice();
+      expect(await resends()).toEqual([]);
+      expect(await delivered()).toBe(1);
+      expect((await resend()).status).toBe(200);
+    });
+
+    it.each(ways)('deleted %s, a deletion that was made has its event, although its answer was lost', async (_how, remove, event) => {
+      proxy.breakNext('after its commit', DELETE);
+
+      const answer = await remove(messageId);
+
+      expect(proxy.broken).toBe(true);
+      expect(answer).toMatchObject(NO_ANSWER);
+      expect(await stored()).toBe(0);
+      expect(await deletions()).toEqual([event(messageId)]);
+    });
+
+    it.each(ways)('deleted %s, it is not deleted when the event cannot be written', async (_how, remove, event) => {
+      proxy.breakNext('before it arrives', EVENT);
+
+      const answer = await remove(messageId);
+
+      expect(proxy.broken).toBe(true);
+      expect(answer).toMatchObject(NO_ANSWER);
+      expect(await stored()).toBe(1);
+      expect(await deletions()).toEqual([]);
+      // Refused until Postgres has seen that the connection is gone and let the row go.
+      await expect.poll(async () => (await remove(messageId)).status, WAIT).toBeLessThan(300);
+      expect(await deletions()).toEqual([event(messageId)]);
+    });
+
+    it('nor is it deleted or resent when the database refuses the event', async () => {
+      const nobody = { userId: randomUUID() };
+      const noSuchUser = { ok: false, error: { message: expect.stringContaining('(23503, events_user_id') as string } };
+
+      expect(await service.deleteMessage(channelId, messageId, nobody)).toMatchObject(noSuchUser);
+      expect(await service.bulkDelete(channelId, [messageId], nobody)).toMatchObject(noSuchUser);
+      expect(await service.resendDestination(channelId, messageId, 1, nobody)).toMatchObject(noSuchUser);
+
+      await lookedTwice();
+      expect(await stored()).toBe(1);
+      expect(await delivered()).toBe(1);
+    });
   });
 });
