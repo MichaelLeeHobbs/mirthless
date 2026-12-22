@@ -72,7 +72,7 @@ export function useDeleteLibrary(): ReturnType<typeof useMutation<void, Error, s
   });
 }
 
-export function useCodeTemplates(libraryId?: string): ReturnType<typeof useQuery<readonly CodeTemplateDetail[]>> {
+export function useCodeTemplates(libraryId?: string, enabled = true): ReturnType<typeof useQuery<readonly CodeTemplateDetail[]>> {
   const queryKey = libraryId ? CT_KEYS.templatesByLibrary(libraryId) : CT_KEYS.templates();
   const path = libraryId ? `/code-templates?libraryId=${libraryId}` : '/code-templates';
 
@@ -83,6 +83,7 @@ export function useCodeTemplates(libraryId?: string): ReturnType<typeof useQuery
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
+    enabled,
   });
 }
 

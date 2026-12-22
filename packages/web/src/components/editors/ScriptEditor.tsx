@@ -81,7 +81,11 @@ export function ScriptEditor({
 }: ScriptEditorProps): ReactNode {
   const theme = useEditorTheme();
   const channelDataType = useScriptDataType();
-  const { data: templates, error: templatesError, isLoading: templatesLoading, refetch: refetchTemplates } = useCodeTemplates();
+  const { has } = usePermissions();
+  const mayReadTemplates = has('code_templates:read');
+  const {
+    data: templates, error: templatesError, isLoading: templatesLoading, refetch: refetchTemplates,
+  } = useCodeTemplates(undefined, mayReadTemplates);
   const surface = useMemo((): ScriptSurface => ({
     dataType: surfaceProp?.message === false ? undefined : channelDataType,
     message: surfaceProp?.message,
@@ -108,7 +112,6 @@ export function ScriptEditor({
   }, [editor, height]);
 
   const testSample = useScriptTestSample();
-  const { has } = usePermissions();
   const testRun = useScriptTestRun();
   const [testOpen, setTestOpen] = useState(false);
   // A test run needs the permission to write channel scripts, as the server checks (D-286).
@@ -149,7 +152,9 @@ export function ScriptEditor({
     [surface, templates, earlierKey],
   );
   const stale = useSyncExternalStore(onSurfaceApplied, () => appliedSurfaceKey() !== libs.key);
-  useScriptBodyTypeMarkers(editor, language === 'TYPESCRIPT' && !stale);
+  const typeChecked = language === 'TYPESCRIPT' && !stale;
+  const templatesMissing = surface.templateContext !== undefined && templates === undefined;
+  useScriptBodyTypeMarkers(editor, typeChecked, templatesMissing);
   useEffect(() => {
     if (!editor) return undefined;
     const apply = (): void => { applyScriptSurface(libs); };
@@ -180,7 +185,7 @@ export function ScriptEditor({
     </ToggleButtonGroup>
   ) : null;
 
-  const showsTemplates = surface.templateContext !== undefined && has('code_templates:read');
+  const showsTemplates = surface.templateContext !== undefined && mayReadTemplates;
   const end = (
     <>
       {readOnly ? <Chip size="small" variant="outlined" label="Read only" /> : null}
@@ -243,6 +248,11 @@ export function ScriptEditor({
           {stale && language === 'TYPESCRIPT' ? (
             <Tooltip title="The type checker follows the editor you are in. Click in this one to check its types.">
               <Box component="span">Types are checked when you click in</Box>
+            </Tooltip>
+          ) : null}
+          {typeChecked && templatesMissing && !templatesLoading ? (
+            <Tooltip title={`${mayReadTemplates ? 'The code templates could not be read' : 'Reading the code templates requires code_templates:read permission'}, so a name nothing here declares is not marked. The deploy checks it.`}>
+              <Box component="span">Checked without templates</Box>
             </Tooltip>
           ) : null}
           <Box sx={{ flexGrow: 1 }} />

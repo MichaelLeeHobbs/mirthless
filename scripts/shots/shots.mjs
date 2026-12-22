@@ -111,6 +111,7 @@ const PAGES = {
   system: '/system',
   'system-logs': '/system/logs',
   'system-pruner': '/system/pruner',
+  'system-pruner-deployer': { url: '/system/pruner', user: { permissions: ['system:info'], grants: [{ permission: 'system:info', scope: 'all' }] } },
   'system-pruner-failed': { url: '/system/pruner', fail: '/admin/prune/schedule' },
   'system-pruner-purge': { url: '/system/pruner', click: 'Delete messages' },
   'system-pruner-run': { url: '/system/pruner', click: 'Run Now' },
@@ -130,6 +131,7 @@ const PAGES = {
   'global-scripts': '/global-scripts',
   // Two editors with different declarations: the one not focused says types are checked when you click in.
   'channel-scripts': { url: '/channels/c1', click: ['Scripts', 'Deploy Script', 'Preprocessor'] },
+  'channel-scripts-no-templates': { url: '/channels/c1', click: ['Scripts', 'Deploy Script', 'logger'], fail: '/code-templates', failText: 'Checked without templates' },
   resources: '/resources',
   'resource-edit': { url: '/resources', click: 'Edit resource' },
   'resource-edit-failed': { url: '/resources', click: 'Edit resource', fail: '/resources/r1' },
@@ -184,7 +186,7 @@ async function launch() {
 }
 
 async function shoot(browser, name, target, variantName) {
-  const { url, keys, type, click, fill, scrollTo, user, fail, posts } = typeof target === 'string' ? { url: target } : target;
+  const { url, keys, type, click, fill, scrollTo, user, fail, failText, posts } = typeof target === 'string' ? { url: target } : target;
   const auth = user ? { ...AUTH, user: { ...AUTH.user, ...user } } : AUTH;
   const v = VARIANTS[variantName];
   const context = await browser.newContext({
@@ -232,7 +234,7 @@ async function shoot(browser, name, target, variantName) {
   for (const [label, value] of Object.entries(fill ?? {})) await page.getByLabel(label, { exact: true }).fill(value);
   if (scrollTo) await page.getByText(scrollTo, { exact: true }).first().evaluate((el) => { el.scrollIntoView({ block: 'start' }); });
   // A failed query is tried twice before the page says so.
-  if (fail) await page.getByRole('button', { name: 'Retry' }).last().scrollIntoViewIfNeeded();
+  if (fail) await (failText ? page.getByText(failText).last() : page.getByRole('button', { name: 'Retry' }).last()).scrollIntoViewIfNeeded();
   if (keys || type || click || fill || scrollTo) await page.waitForTimeout(300);
   const file = path.join(opts.out, `${name}.${variantName}.png`);
   await page.screenshot({ path: file });

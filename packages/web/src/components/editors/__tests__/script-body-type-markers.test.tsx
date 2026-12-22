@@ -70,7 +70,7 @@ function visibleModel(initial: string): {
   };
 }
 
-const diagnostic = (message: string): unknown => ({ category: 1, code: 2304, file: undefined, start: 0, length: 1, messageText: message });
+const diagnostic = (message: string, code = 2304): unknown => ({ category: 1, code, file: undefined, start: 0, length: 1, messageText: message });
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -110,6 +110,25 @@ describe('useScriptBodyTypeMarkers', () => {
     await settle();
     expect(markerMessages().at(-1)).toEqual(["Cannot find name 'msg'."]);
     expect(fake.state.setModelMarkers.mock.calls.at(-1)![0]).toBe(v.model);
+  });
+
+  it('marks no unknown name while declarations are missing, but every other error, and marks them once they are there (#658)', async () => {
+    const v = visibleModel('a');
+    const { rerender } = renderHook(({ missing }) => { useScriptBodyTypeMarkers(v.editor, true, missing); }, { initialProps: { missing: true } });
+    const found = [
+      diagnostic("Cannot find name 'padMrn'."), diagnostic("Cannot find name 'padMrm'. Did you mean 'padMrn'?", 2552),
+      diagnostic("No value exists in scope for the shorthand property 'padMrn'.", 18004), diagnostic('Expected 1 arguments, but got 0.', 2554),
+    ];
+    const first = await runCheck();
+    first.resolve(found);
+    await settle();
+    expect(markerMessages().at(-1)).toEqual(['Expected 1 arguments, but got 0.']);
+
+    rerender({ missing: false });
+    const second = await runCheck();
+    second.resolve(found);
+    await settle();
+    expect(markerMessages().at(-1)).toHaveLength(4);
   });
 
   it('keeps the newer check\'s answer when an older one finishes after it', async () => {
