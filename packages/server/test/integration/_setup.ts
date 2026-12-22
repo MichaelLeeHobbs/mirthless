@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { IssuedApiKey } from '@galvanigraph/core-models';
+import type { PoolClient } from 'pg';
 import { describe, expect } from 'vitest';
 import { INTEGRATION_WAIT_MS } from '../time-budgets.js';
 
@@ -202,8 +203,6 @@ export async function waitForBlocked(pool: ServerModules['pool'], queryPrefix: s
   }
   throw new Error(`No statement starting "${queryPrefix}" ever blocked on the locked row`);
 }
-
-type PoolClient = Awaited<ReturnType<ServerModules['pool']['connect']>>;
 
 /** Transactions that a test keeps open, so what they lock stays locked. End them all in `afterEach`. */
 export function heldTransactions(pool: () => ServerModules['pool']): {
