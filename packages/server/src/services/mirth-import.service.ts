@@ -24,7 +24,7 @@ import { connectorType, connectorTypeOfClass, connectorTypeOfTransport } from '.
 import { mirthOnlyWarning } from './mirth-only-constructs.js';
 import {
   ackWarnings, attachmentHolds, attachmentWarnings, backupHolds, backupWarnings, exportDataWarnings,
-  isMirthDefaultScript, smtpHold, smtpTextAttachments, smtpWarnings,
+  httpListenerAuth, isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings,
 } from './mirth-not-carried.js';
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
 import {
@@ -506,6 +506,7 @@ function convertSourceConnector(
   if (finalType === 'DICOM') warnings.push(...dicomWarnings(propsNode, 'source', 'DICOM Listener', channelName));
   if (finalType === 'HTTP') warnings.push(...httpListenerWarnings(propsNode, channelName));
   if (finalType === 'TCP_MLLP') warnings.push(...tcpEncodingWarnings(propsNode, properties, 'TCP Listener', channelName));
+  warnings.push(...pluginWarnings(propsNode, transportName ?? 'source', channelName, finalType === 'HTTP'));
   const type = remote?.type ?? finalType;
   warnings.push(...referenceWarnings({ type, direction: 'source', label: transportName ?? finalType, properties }, channelName));
   const polling = pollingWarning(propsNode, channelName);
@@ -778,6 +779,8 @@ function sourceHolds(mirthChannel: Record<string, unknown>): string[] {
     reasons.push('its source polls on a schedule (time of day or cron) and would poll at an interval here');
   }
   const type = connectorType(source);
+  const plugin = pluginHold(propsNode, getString(source, 'transportName') ?? 'source', type === 'HTTP');
+  if (plugin) reasons.push(plugin);
   if (type === 'TCP_MLLP' && getBoolean(propsNode, 'dataTypeBinary', false)) {
     reasons.push('its TCP Listener receives binary data, which GalvaniGraph reads as text');
   }
@@ -825,6 +828,8 @@ function destinationHolds(dest: Record<string, unknown>): string[] {
   if (type === 'FILE' && binaryOverSftp(propsNode)) {
     reasons.push(`the File Writer "${name}" writes binary files over SFTP, which GalvaniGraph writes as text`);
   }
+  const plugin = pluginHold(propsNode, `${getString(dest, 'transportName') ?? 'destination'} "${name}"`);
+  if (plugin) reasons.push(plugin);
   const smtp = type === 'SMTP' ? smtpHold(propsNode, name) : null;
   if (smtp) reasons.push(smtp);
   reasons.push(...templateHolds(dest, propsNode, name));
@@ -1192,6 +1197,7 @@ function httpListenerProperties(propsNode: Record<string, unknown>): Record<stri
   const result: Record<string, unknown> = {
     path: contextPath.startsWith('/') ? contextPath : `/${contextPath}`,
     matchSubpaths: true,
+    ...httpListenerAuth(propsNode),
   };
   const contentType = getString(propsNode, 'responseContentType');
   if (contentType) result['responseContentType'] = contentType;
@@ -1264,6 +1270,7 @@ function convertDestination(dest: Record<string, unknown>, idx: number, context:
   const queue = convertQueueSettings(dest, propsNode);
   const queued = queue.queueMode !== 'NEVER';
   warnings.push(...destinationSettingWarnings({ type: mirthType, propsNode, properties, name, queued }, channelName));
+  warnings.push(...pluginWarnings(propsNode, label, channelName));
   warnings.push(...referenceWarnings({ type, direction: 'destination', label, properties }, channelName));
   warnings.push(...queueWarnings(type, queue).map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
   const response = responseTransformer(dest);
