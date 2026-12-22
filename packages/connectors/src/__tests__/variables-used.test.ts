@@ -68,6 +68,19 @@ describe('variablesUsed names every variable that a send looks up', () => {
     ['Channel', (): DestinationConnectorRuntime => new ChannelDispatcher({ targetChannelId: '${target}', waitForResponse: false }), ['target']],
   ];
 
+  // A queue would otherwise hold it for good: the stored variables are the same at each try (D-419).
+  it.each(CASES.filter(([name]) => name !== 'Channel' && name !== 'SMTP addresses'))('%s sends nothing, and is not retried, when each holds half of a character', async (_name, create, expected) => {
+    const fetched = vi.fn();
+    vi.stubGlobal('fetch', fetched);
+    const connector = create();
+    await connector.onStart();
+
+    const result = await connector.send(message({ variables: Object.fromEntries(expected.map((name) => [name, 'a\ud83d'])) }), signal());
+
+    expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringContaining('half of a character (U+D83D)') });
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
   it.each(CASES)('%s', async (_name, create, expected) => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('ok')));
     const connector = create();

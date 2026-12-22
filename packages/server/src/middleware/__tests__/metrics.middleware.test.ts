@@ -37,6 +37,18 @@ function createMockResponse(): Response & EventEmitter {
   return res;
 }
 
+/** Express sets `route` after the middleware has run, with `baseUrl` the mount of its router. */
+function answerFrom(route: string, baseUrl: string, overrides: Partial<MockRequest> = {}): void {
+  const req = createMockRequest(overrides);
+  const res = createMockResponse();
+  metricsMiddleware(req as unknown as Request, res, vi.fn());
+  req.baseUrl = baseUrl;
+  req.route = { path: route };
+  expect(mockObserve).not.toHaveBeenCalled();
+  expect(mockInc).not.toHaveBeenCalled();
+  res.emit('finish');
+}
+
 describe('metricsMiddleware', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -53,15 +65,7 @@ describe('metricsMiddleware', () => {
   });
 
   it('records duration and count after response finishes', () => {
-    const req = createMockRequest({ method: 'POST', baseUrl: '/api/v1', route: { path: '/channels' } });
-    const res = createMockResponse();
-    const next = vi.fn();
-
-    metricsMiddleware(req as unknown as Request, res, next);
-    expect(mockObserve).not.toHaveBeenCalled();
-    expect(mockInc).not.toHaveBeenCalled();
-
-    res.emit('finish');
+    answerFrom('/channels', '/api/v1', { method: 'POST' });
 
     expect(mockObserve).toHaveBeenCalledTimes(1);
     expect(mockInc).toHaveBeenCalledTimes(1);
@@ -83,17 +87,7 @@ describe('metricsMiddleware', () => {
   });
 
   it('uses route path with baseUrl when req.route is present', () => {
-    const req = createMockRequest({
-      method: 'GET',
-      path: '/api/v1/channels/550e8400-e29b-41d4-a716-446655440000',
-      baseUrl: '/api/v1',
-      route: { path: '/channels/:id' },
-    });
-    const res = createMockResponse();
-    const next = vi.fn();
-
-    metricsMiddleware(req as unknown as Request, res, next);
-    res.emit('finish');
+    answerFrom('/channels/:id', '/api/v1', { path: '/api/v1/channels/550e8400-e29b-41d4-a716-446655440000' });
 
     expect(mockObserve).toHaveBeenCalledTimes(1);
     const labels = mockObserve.mock.calls[0]![0] as Record<string, string>;
@@ -112,21 +106,13 @@ describe('metricsMiddleware', () => {
   });
 
   it('labels a route the same however the caller wrote the case of its mount', () => {
-    const req = createMockRequest({ baseUrl: '/API/v1/Channels', route: { path: '/:id' } });
-    const res = createMockResponse();
-
-    metricsMiddleware(req as unknown as Request, res, vi.fn());
-    res.emit('finish');
+    answerFrom('/:id', '/API/v1/Channels');
 
     expect(mockInc).toHaveBeenCalledWith({ method: 'GET', route: '/api/v1/channels/:id', status_code: '200' });
   });
 
   it('labels a router\'s own route with its mount path, without a slash at the end', () => {
-    const req = createMockRequest({ baseUrl: '/api/v1/channels', route: { path: '/' } });
-    const res = createMockResponse();
-
-    metricsMiddleware(req as unknown as Request, res, vi.fn());
-    res.emit('finish');
+    answerFrom('/', '/api/v1/channels');
 
     expect(mockInc).toHaveBeenCalledWith({ method: 'GET', route: '/api/v1/channels', status_code: '200' });
   });

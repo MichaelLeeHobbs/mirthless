@@ -1,3 +1,4 @@
+import { loneSurrogate } from '../lone-surrogate.js';
 import { trimEndOf } from '../trim-end-of.js';
 import { decodeWindows1252 } from '../windows-1252.js';
 
@@ -117,7 +118,6 @@ function decodeBytes(digits: string, charset: HexEscapeCharset): string {
 /** HAPI, and the libraries that descend from it, write a carriage return as `\X000d\`. */
 const WIDE_LINE_BREAKS = /^(?:000[AaDd])+$/;
 const LINE_BREAKS = /^(?:0[AaDd])+$/;
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 interface HexEscapeReading {
   readonly charset: HexEscapeCharset;
@@ -186,7 +186,7 @@ function decodeHexRun(run: string, escapeChar: string, reading: HexEscapeReading
   let units = '';
   let unitsWritten = '';
   const endUnits = (): void => {
-    text += LONE_SURROGATE.test(units) ? unitsWritten : units;
+    text += loneSurrogate(units) === null ? units : unitsWritten;
     units = '';
     unitsWritten = '';
   };

@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fillPlaceholders, placeholderNames, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
-import { encodeText, normalizeEncoding, isKnownEncoding, unknownEncodingMessage } from '../encoding.js';
+import { decodeBase64, encodeText, normalizeEncoding, isKnownEncoding, unknownEncodingMessage } from '../encoding.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { tempFileName } from '../temp-file.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from './file-roots.js';
@@ -171,6 +171,6 @@ export class FileDispatcher implements DestinationConnectorRuntime {
   }
 
   private encode(content: string): Buffer {
-    return this.config.binary ? Buffer.from(content, 'base64') : encodeText(content, normalizeEncoding(this.config.charset));
+    return this.config.binary ? decodeBase64(content) : encodeText(content, normalizeEncoding(this.config.charset));
   }
 }
