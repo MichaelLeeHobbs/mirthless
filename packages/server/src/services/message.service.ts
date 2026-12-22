@@ -61,8 +61,11 @@ function isForItsNumber(channelId: string): SQL {
 /** Locks its connectors. Throws unless the message is open and nothing has been sent. */
 async function lockUnrouted(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], channelId: string, messageId: number): Promise<CreateMessageResult> {
   const [source, ...destinations] = await tx.select({ metaDataId: connectorMessages.metaDataId, status: connectorMessages.status })
-    .from(connectorMessages).where(and(eq(connectorMessages.channelId, channelId), eq(connectorMessages.messageId, messageId)))
-    .orderBy(asc(connectorMessages.metaDataId)).for('update');
+    .from(messages)
+    .innerJoin(connectorMessages, and(eq(connectorMessages.channelId, channelId), eq(connectorMessages.messageId, messageId)))
+    .where(and(eq(messages.channelId, channelId), eq(messages.id, messageId)))
+    .orderBy(asc(connectorMessages.metaDataId)).for('update', { of: connectorMessages });
+  // Read again: the wait for the lock can outlast what the first read saw.
   const [message] = await tx.select({ messageId: messages.id, correlationId: messages.correlationId }).from(messages)
     .where(and(eq(messages.channelId, channelId), eq(messages.id, messageId), eq(messages.processed, false)));
   // A source is TRANSFORMED once its destinations are recorded, and they are sent to only after that.
@@ -747,22 +750,22 @@ export class MessageService {
   ): Promise<Result<void>> {
     return tryCatch(async () => {
       await db.execute(sql`
-        WITH update_connector AS (
+        WITH update_message AS (
+          UPDATE messages
+          SET processed = true, processed_at = NOW()
+          WHERE channel_id = ${channelId} AND id = ${messageId}
+        ),
+        update_connector AS (
           UPDATE connector_messages
           SET status = 'SENT', send_date = NOW()
           WHERE channel_id = ${channelId} AND message_id = ${messageId} AND meta_data_id = 0
-        ),
-        update_stats AS (
-          INSERT INTO message_statistics (channel_id, meta_data_id, server_id, sent, sent_lifetime)
-          VALUES (${channelId}, 0, ${serverId}, 1, 1)
-          ON CONFLICT (channel_id, meta_data_id, server_id)
-          DO UPDATE SET
-            sent = message_statistics.sent + 1,
-            sent_lifetime = message_statistics.sent_lifetime + 1
         )
-        UPDATE messages
-        SET processed = true, processed_at = NOW()
-        WHERE channel_id = ${channelId} AND id = ${messageId}
+        INSERT INTO message_statistics (channel_id, meta_data_id, server_id, sent, sent_lifetime)
+        VALUES (${channelId}, 0, ${serverId}, 1, 1)
+        ON CONFLICT (channel_id, meta_data_id, server_id)
+        DO UPDATE SET
+          sent = message_statistics.sent + 1,
+          sent_lifetime = message_statistics.sent_lifetime + 1
       `);
 
       emitStatsUpdate();

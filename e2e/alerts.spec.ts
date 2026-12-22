@@ -1,9 +1,11 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { login } from './fixtures/auth.js';
-import { adminApi, deleteOk, getAllPages } from './fixtures/api.js';
+import { adminApi, createMllpChannel, deleteOk, getAllPages, getData, postData, removeChannel, removeChannelsNamed } from './fixtures/api.js';
 import { TEST_ALERT } from './fixtures/test-data.js';
 
 const UPDATED_NAME = `${TEST_ALERT.name} Updated`;
+const DELETED_CHANNEL = `${TEST_ALERT.name} deleted`;
+const KEPT_CHANNEL = `${TEST_ALERT.name} kept`;
 
 interface AlertRow { readonly id: string; readonly name: string; readonly description: string | null; readonly enabled: boolean }
 
@@ -31,10 +33,12 @@ test.describe('Alerts', () => {
   test.beforeAll(async () => {
     api = await adminApi();
     for (const alert of await ownAlerts()) await deleteOk(api, `/alerts/${alert.id}`);
+    for (const name of [DELETED_CHANNEL, KEPT_CHANNEL]) await removeChannelsNamed(api, name);
   });
 
   test.afterAll(async () => {
     for (const alert of await ownAlerts()) await deleteOk(api, `/alerts/${alert.id}`);
+    await removeChannelsNamed(api, KEPT_CHANNEL);
     await api?.dispose();
   });
 
@@ -108,6 +112,33 @@ test.describe('Alerts', () => {
     await expect(dialog).toBeHidden();
     await expect(row).toHaveCount(0);
     await expect.poll(async () => (await ownAlerts()).length).toBe(0);
+  });
+
+  test('an alert keeps a channel that is not in the list, and never comes to watch every channel by itself', async ({ page }) => {
+    const deleted = await createMllpChannel(api, { name: DELETED_CHANNEL, port: 26_611 });
+    const kept = await createMllpChannel(api, { name: KEPT_CHANNEL, port: 26_612 });
+    const { id } = await postData<{ id: string }>(api, '/alerts', { name: TEST_ALERT.name, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'] }, channelIds: [deleted] });
+    await removeChannel(api, deleted);
+    const watched = async (): Promise<readonly string[]> => [...(await getData<{ channelIds: string[] }>(api, `/alerts/${id}`)).channelIds].sort();
+
+    await page.goto(`/alerts/${id}`);
+    await expect(page.getByText('And 1 channel not in your list: deleted, or outside your access. Saving keeps it.')).toBeVisible();
+    await page.getByRole('combobox', { name: 'Watched channels' }).fill(KEPT_CHANNEL);
+    await page.getByRole('option', { name: KEPT_CHANNEL, exact: true }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Alert saved successfully.')).toBeVisible();
+    expect(await watched()).toEqual([deleted, kept].sort());
+
+    await page.getByRole('combobox', { name: 'Channels', exact: true }).click();
+    await page.getByRole('option', { name: 'Every channel' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(watched).toEqual([]);
+
+    await page.reload();
+    await page.getByRole('combobox', { name: 'Channels', exact: true }).click();
+    await page.getByRole('option', { name: 'Chosen channels' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Choose the channels this alert watches, or set it to every channel.')).toBeVisible();
   });
 
   test('empty state when no alerts', async ({ page }) => {

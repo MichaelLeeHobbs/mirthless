@@ -41,8 +41,9 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 | MON-ALT-09 | The system shall send one alert for one channel at most once per the alert's repeat interval (1 minute when none is set, every time when set to 0) and at most its set maximum number of times, counting an alert from when its sending begins. | P1 | Test | Proposed |
 | MON-ALT-10 | The system shall keep the time and number of alerts already sent across a server restart, so that a restart sends no alert the repeat interval or maximum would have held back. | P2 | Test | Proposed |
 | MON-ALT-11 | The system shall not delay a message's processing or its reply to the sender for the sending of an alert. | P1 | Test | Proposed |
-| MON-ALT-12 | The system shall refuse to save an enabled alert that has no action, no recipient, no channel or a pattern that does not compile, and say why. | P2 | Test | Proposed |
+| MON-ALT-12 | The system shall refuse to save an enabled alert that has no action or no recipient, that is for chosen channels with none chosen, or whose pattern does not compile, and say why. | P2 | Test | Proposed |
 | MON-ALT-13 | The system shall send an alert 30 days and again 7 days before a working API key ends, naming the key and its issuer. | P1 | Test | Proposed |
+| MON-ALT-14 | The system shall keep every channel an alert covers when someone edits the alert, one that is deleted or that they cannot see included, unless they take that channel off or change the alert to all channels. | P1 | Test | Proposed |
 
 - MON-ALT-01: source: docs/user/capabilities.md "Alert by email on channel errors" (Yes); D-060, D-122, D-132, D-228; a queued delivery alerts on the first failure of a streak, not when retries run out (D-230).
 - MON-ALT-02: source: docs/user/capabilities.md "Scope an alert to one connector or error stage" (No); ROADMAP N15; docs/design/13-non-connector-gap-analysis.md section 7 ("stage mapping thin").
@@ -55,8 +56,9 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 - MON-ALT-09: source: D-060; D-217 ("counted before they are sent"; once a minute by default, 0 means every error).
 - MON-ALT-10: source: ROADMAP "Persist alert throttle state"; docs/user/capabilities.md "Alert by email on channel errors" (limit). conflict: D-217 and D-062 accept the loss, ROADMAP plans to end it; ROADMAP kept.
 - MON-ALT-11: source: D-217.
-- MON-ALT-12: source: docs/ops/upgrade.md "An alert's regex must compile (#133)" for the pattern; the missing action is the drafter's extension of the same rule.
+- MON-ALT-12: source: docs/ops/upgrade.md "An alert's regex must compile (#133)" for the pattern; the missing action is the drafter's extension of the same rule; D-438 for the channels (an empty list in the API means all channels and is not refused).
 - MON-ALT-13: source: srs-debate 2026-11-24, finding A20 (Domain 3 and Customer 5 at P1; Scope moved it here at P2).
+- MON-ALT-14: source: D-438; #598.
 
 ## Alert delivery (DLV)
 

@@ -123,26 +123,31 @@ interface ChannelListResponse {
 const CHANNEL_KEYS = {
   all: ['channels'] as const,
   lists: () => [...CHANNEL_KEYS.all, 'list'] as const,
-  list: (page: number, pageSize: number) => [...CHANNEL_KEYS.lists(), { page, pageSize }] as const,
   details: () => [...CHANNEL_KEYS.all, 'detail'] as const,
   detail: (id: string) => [...CHANNEL_KEYS.details(), id] as const,
 } as const;
 
-export function useChannels(page: number = 1, pageSize: number = 25): ReturnType<typeof useQuery<ChannelListResponse>> {
-  return useQuery({
-    queryKey: CHANNEL_KEYS.list(page, pageSize),
-    queryFn: async () => {
-      const result = await api.get<ChannelListResponse>(
-        `/channels?page=${String(page)}&pageSize=${String(pageSize)}`
-      );
-      if (!result.success) {
-        throw new Error(result.error.message);
-      }
-      // The server returns { success, data, pagination } but our api.get unwraps to { success, data }
-      // where data = { data: [...], pagination: {...} } from the controller
-      return result.data;
-    },
-  });
+/** The most the server gives at once. */
+const PAGE_SIZE = 100;
+
+async function readEveryChannel(): Promise<readonly ChannelSummary[]> {
+  // By id: a channel created between two pages moves one it already read to the next.
+  const channels = new Map<string, ChannelSummary>();
+  let totalPages = 1;
+  for (let page = 1; page <= totalPages; page++) {
+    const result = await api.get<ChannelListResponse>(`/channels?page=${String(page)}&pageSize=${String(PAGE_SIZE)}`);
+    if (!result.success) {
+      throw new Error(result.error.message);
+    }
+    for (const channel of result.data.data) channels.set(channel.id, channel);
+    totalPages = result.data.pagination.totalPages;
+  }
+  return [...channels.values()];
+}
+
+/** Every channel the reader may see, by name. */
+export function useChannels(): ReturnType<typeof useQuery<readonly ChannelSummary[]>> {
+  return useQuery({ queryKey: CHANNEL_KEYS.lists(), queryFn: readEveryChannel });
 }
 
 export function useChannel(id: string | null): ReturnType<typeof useQuery<ChannelDetail>> {
