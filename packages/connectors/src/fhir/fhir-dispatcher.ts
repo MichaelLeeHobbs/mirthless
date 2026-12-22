@@ -71,10 +71,11 @@ export class FhirDispatcher implements DestinationConnectorRuntime {
       if (signal.aborted) throw new Error('Send aborted');
 
       // No retry can change the message or the setting, and a queue would wait behind it for ever (D-401).
-      const refused = refusedContent(message.content, this.config);
+      const resourceId = this.config.method === 'PUT' ? extractResourceId(message.content, this.config.format) : undefined;
+      const refused = refusedContent(message.content, resourceId, this.config);
       if (refused !== null) return { status: 'ERROR' as const, content: '', errorMessage: `${refused}, so nothing was sent`, final: true as const };
 
-      const { url, headers } = this.request(message);
+      const { url, headers } = this.request(message, resourceId);
       const timeoutSignal = AbortSignal.timeout(this.config.timeout);
       const combinedSignal = AbortSignal.any([signal, timeoutSignal]);
 
@@ -112,13 +113,8 @@ export class FhirDispatcher implements DestinationConnectorRuntime {
     });
   }
 
-  /** Throws for a request that cannot be made: a PUT without an id, or a URL or header that would quote a credential. */
-  private request(message: ConnectorMessage): { readonly url: string; readonly headers: Record<string, string> } {
-    // R4 servers reject a bare `PUT /{type}`: an update targets /{type}/{id}.
-    const resourceId = this.config.method === 'PUT' ? extractResourceId(message.content, this.config.format) : undefined;
-    if (this.config.method === 'PUT' && !resourceId) {
-      throw new Error('FHIR PUT requires a resource id in the message body');
-    }
+  /** Throws for a request that cannot be made: a URL or header that would quote a credential. */
+  private request(message: ConnectorMessage, resourceId: string | undefined): { readonly url: string; readonly headers: Record<string, string> } {
     const url = buildFhirUrl(fillVariables(this.config.baseUrl, message), this.config.resourceType, resourceId);
     const headers = buildHeaders({
       ...this.config,
@@ -161,9 +157,13 @@ const XML_NAME_CHAR_RE = /[\w.:-]/;
 /** An attribute that declares a namespace: `xmlns` or `xmlns:<prefix>`, and its quoted value. */
 const XMLNS_RE = /(?:^|\s)xmlns(?::([\w.-]+))?\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
+function withoutMark(content: string): string {
+  return content.startsWith('\uFEFF') ? content.slice(1) : content;
+}
+
 /** The resource's own type, or null when the content is not a FHIR resource in that format. */
 export function resourceTypeOf(content: string, format: 'json' | 'xml'): string | null {
-  const text = content.startsWith('\uFEFF') ? content.slice(1) : content;
+  const text = withoutMark(content);
   if (format === 'xml') return xmlRootType(text.slice(0, XML_HEAD_CHARS));
   try {
     const parsed: unknown = JSON.parse(text);
@@ -175,16 +175,26 @@ export function resourceTypeOf(content: string, format: 'json' | 'xml'): string 
   }
 }
 
+/** What is no element, and may hold what looks like one. */
+const XML_NO_ELEMENT = [['<!--', '-->'], ['<![CDATA[', ']]>'], ['<?', '?>']] as const;
+
+/** Where what starts at `at` ends, when it is no element: null when it is one, -1 when it has no end. */
+function noElementEnd(text: string, at: number): number | null {
+  const found = XML_NO_ELEMENT.find(([open]) => text.startsWith(open, at));
+  if (found === undefined) return null;
+  const end = text.indexOf(found[1], at + found[0].length);
+  return end === -1 ? -1 : end + found[1].length;
+}
+
 /** The root element's name when it is in the FHIR namespace, after white space, the XML declaration and comments. */
 function xmlRootType(head: string): string | null {
   let at = 0;
   for (;;) {
     while (at < head.length && /\s/.test(head[at] ?? '')) at += 1;
-    const close = head.startsWith('<?', at) ? '?>' : head.startsWith('<!--', at) ? '-->' : null;
-    if (close === null) break;
-    const end = head.indexOf(close, at);
-    if (end === -1) return null;
-    at = end + close.length;
+    const end = noElementEnd(head, at);
+    if (end === null) break;
+    if (end === -1 || head.startsWith('<![CDATA[', at)) return null;
+    at = end;
   }
   if (head[at] !== '<') return null;
   let nameEnd = at + 1;
@@ -205,23 +215,30 @@ function splitQName(qname: string): [string | undefined, string] {
 }
 
 /** Why the content is not sent, or null: a server takes the type in the URL as given and may store content that is no FHIR. */
-function refusedContent(content: string, config: Pick<FhirDispatcherConfig, 'format' | 'resourceType'>): string | null {
+function refusedContent(content: string, resourceId: string | undefined, config: Pick<FhirDispatcherConfig, 'format' | 'resourceType' | 'method'>): string | null {
   const type = resourceTypeOf(content, config.format);
   if (type === null) return `The message is not a FHIR resource in ${config.format.toUpperCase()}`;
   if (RESOURCE_TYPE_RE.test(config.resourceType) && type !== config.resourceType) {
     return `The message is a resource of type ${type}, and this destination sends ${config.resourceType}`;
   }
+  // R4 servers reject a bare `PUT /{type}`: an update targets /{type}/{id}.
+  if (config.method === 'PUT') {
+    if (resourceId === undefined) return 'The resource has no usable id of its own, which FHIR PUT requires';
+    if (!isResourceId(resourceId)) return 'The resource id is not one a FHIR address can hold (letters, digits, "-" and ".", at most 64, and not "." or "..")';
+  }
   return null;
 }
 
-/** The FHIR spec's logical id grammar. */
-const FHIR_ID_RE = /^[A-Za-z0-9\-.]{1,64}$/;
+/** The FHIR spec's logical id grammar, but for `.` and `..`: in a URL those are steps of the path (RFC 3986 5.2.4). */
+function isResourceId(id: string): boolean {
+  return /^[A-Za-z0-9\-.]{1,64}$/.test(id) && id !== '.' && id !== '..';
+}
 
-/** The id comes from message content: validated so `/`, `?` or `..` cannot rewrite the request path. */
+/** The id comes from message content: validated so that it is one step of the path, whatever the content says. */
 export function buildFhirUrl(baseUrl: string, resourceType: string, resourceId?: string): string {
   const base = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
   if (resourceId !== undefined) {
-    if (!FHIR_ID_RE.test(resourceId)) {
+    if (!isResourceId(resourceId)) {
       throw new Error(`Invalid FHIR resource id: ${resourceId}`);
     }
     return `${base}/${resourceType}/${resourceId}`;
@@ -229,17 +246,94 @@ export function buildFhirUrl(baseUrl: string, resourceType: string, resourceId?:
   return `${base}/${resourceType}`;
 }
 
+/** Where the tag at `at` ends, past any `>` in a quoted value. -1 when it does not. */
+function tagEnd(text: string, at: number): number {
+  let quote = '';
+  for (let i = at; i < text.length; i += 1) {
+    const character = text[i] ?? '';
+    if (quote !== '') {
+      if (character === quote) quote = '';
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+const XML_ATTRIBUTE_RE = /\s([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
+type Attributes = ReadonlyMap<string, string>;
+
+function attributesOf(tag: string): Attributes {
+  return new Map([...tag.matchAll(XML_ATTRIBUTE_RE)].map(([, name, double, single]) => [name ?? '', double ?? single ?? '']));
+}
+
+function declarationOf(prefix: string | undefined): string {
+  return prefix === undefined ? 'xmlns' : `xmlns:${prefix}`;
+}
+
+interface XmlRoot {
+  readonly attributes: Attributes;
+  readonly namespace: string | undefined;
+}
+
+function rootOf(tag: string): XmlRoot {
+  const attributes = attributesOf(tag);
+  const [prefix] = splitQName(tagName(tag));
+  return { attributes, namespace: attributes.get(declarationOf(prefix)) };
+}
+
+/** The value of an `id` in the root's own namespace, or null when the tag is something else. */
+function ownId(tag: string, root: XmlRoot): string | null {
+  const [prefix, name] = splitQName(tagName(tag));
+  if (name !== 'id') return null;
+  const own = attributesOf(tag);
+  const declaration = declarationOf(prefix);
+  if ((own.get(declaration) ?? root.attributes.get(declaration)) !== root.namespace) return null;
+  return own.get('value') ?? '';
+}
+
+function tagName(tag: string): string {
+  return /^[^\s/]*/.exec(tag)?.[0] ?? '';
+}
+
+/**
+ * The value of the root element's own `id`: a resource inside it has one of its own. One pass, whatever the
+ * content: message content comes from outside.
+ */
+function xmlResourceId(text: string): string | undefined {
+  let depth = 0;
+  let root: XmlRoot | null = null;
+  for (let at = text.indexOf('<'); at !== -1; at = text.indexOf('<', at)) {
+    const after = noElementEnd(text, at);
+    const end = after === null ? tagEnd(text, at) : after - 1;
+    if (end < 0) return undefined;
+    const tag = text.slice(at + 1, end);
+    at = end + 1;
+    if (after !== null) continue;
+    root ??= rootOf(tag);
+    const id = depth === 1 ? ownId(tag, root) : null;
+    if (id !== null) return id || undefined;
+    if (tag.startsWith('/')) depth -= 1;
+    else if (!tag.endsWith('/')) depth += 1;
+    if (depth === 0) return undefined;
+  }
+  return undefined;
+}
+
+/** The id of the resource itself, never of one that is contained in it. */
 export function extractResourceId(content: string, format: 'json' | 'xml'): string | undefined {
   if (format === 'json') {
     try {
-      const parsed = JSON.parse(content) as { id?: unknown };
+      const parsed = JSON.parse(withoutMark(content)) as { id?: unknown };
       return typeof parsed.id === 'string' && parsed.id.length > 0 ? parsed.id : undefined;
     } catch {
       return undefined;
     }
   }
-  const match = /<id\b[^>]*\bvalue\s*=\s*"([^"]+)"/.exec(content);
-  return match?.[1];
+  return xmlResourceId(content);
 }
 
 export function buildHeaders(config: FhirDispatcherConfig): Record<string, string> {
