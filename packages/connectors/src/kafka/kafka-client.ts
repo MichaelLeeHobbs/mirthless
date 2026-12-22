@@ -1,9 +1,10 @@
 // Group membership, partition assignment and offset storage stay with the broker and the client (D-261).
 
 import { Admin, Consumer, Producer, ProduceAcks, type SASLOptions } from '@platformatic/kafka';
+import { isIP } from 'node:net';
 import type { ConnectionOptions as TlsConnectionOptions } from 'node:tls';
 import { nestedErrorMessages } from '../nested-errors.js';
-import type { TlsClientOptions } from '../tls.js';
+import { serverName, type TlsClientOptions } from '../tls.js';
 
 export const KAFKA_SASL_MECHANISM = {
   NONE: 'NONE',
@@ -41,18 +42,25 @@ function toNodeTls(tls: TlsClientOptions): TlsConnectionOptions {
   };
 }
 
+/** The client gives each broker its host as typed or advertised, and can only be told to give none of them a name (D-436). */
+function canNameAll(brokers: readonly string[]): boolean {
+  return brokers.map((broker) => broker.replace(/:\d*$/, '')).every((host) => isIP(host) !== 0 || serverName(host).servername === host);
+}
+
 export function clientOptions(config: KafkaConnectionConfig): {
   clientId: string;
   bootstrapBrokers: string[];
   timeout: number;
   tls?: TlsConnectionOptions;
+  tlsServerName?: false;
   sasl?: SASLOptions;
 } {
+  const bootstrapBrokers = parseBrokers(config.brokers);
   return {
     clientId: config.clientId,
-    bootstrapBrokers: parseBrokers(config.brokers),
+    bootstrapBrokers,
     timeout: KAFKA_REQUEST_TIMEOUT_MS,
-    ...(config.tls ? { tls: toNodeTls(config.tls) } : {}),
+    ...(config.tls ? { tls: toNodeTls(config.tls), ...(canNameAll(bootstrapBrokers) ? {} : { tlsServerName: false }) } : {}),
     ...(config.saslMechanism === KAFKA_SASL_MECHANISM.NONE
       ? {}
       : { sasl: { mechanism: config.saslMechanism, username: config.saslUsername, password: config.saslPassword } }),

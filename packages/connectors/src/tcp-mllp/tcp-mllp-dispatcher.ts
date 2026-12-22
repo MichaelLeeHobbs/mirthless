@@ -6,7 +6,7 @@ import { tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
 import { MllpParser, wrapMllp, type Framing } from '../transmission/mllp-mode.js';
 import { nestedErrorMessages } from '../nested-errors.js';
-import type { TlsClientOptions } from '../tls.js';
+import { serverName, type TlsClientOptions } from '../tls.js';
 import { classifyAckResponse, controlIdOf, type SentControlId } from './ack-builder.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 
@@ -29,15 +29,6 @@ const MAX_CONNECT_PAUSE_MS = 1_000;
 function connectFailureText(err: unknown): string {
   if (!(err instanceof Error)) return String(err);
   return err.message || nestedErrorMessages(err).join('; ');
-}
-
-/**
- * Node sends the partner no name of its own accord, and checks the certificate against the host without one.
- * It refuses an address as a name, and Java refuses one that ends in a dot or has an underscore.
- */
-function serverName(host: string): { servername?: string } {
-  const name = host.replace(/\.$/, '');
-  return net.isIP(name) === 0 && /^[a-z\d-]+(?:\.[a-z\d-]+)*$/i.test(name) ? { servername: name } : {};
 }
 
 export interface TcpMllpDispatcherConfig {

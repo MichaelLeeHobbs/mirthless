@@ -1,10 +1,12 @@
 // Queues, exchanges and bindings are the broker administrator's: check them, never declare them (D-266).
 
+import * as net from 'node:net';
+import { checkServerIdentity } from 'node:tls';
 import { connect, type Channel, type ChannelModel, type ConfirmChannel, type ConsumeMessage, type Options, type SocketOptions } from 'amqplib';
 import { isPlainObject, settleWithin } from '@galvanigraph/core-util';
 import { STOP_CLOSE_MS } from '../client-lifecycle.js';
 import { TimeoutError } from '../timeout.js';
-import type { TlsClientOptions } from '../tls.js';
+import { serverName, type TlsClientOptions } from '../tls.js';
 
 export interface AmqpConnectionConfig {
   readonly host: string;
@@ -44,13 +46,22 @@ export function socketOptions(config: AmqpConnectionConfig): SocketOptions {
         ...(tls.ca ? { ca: [tls.ca] } : {}),
         ...(tls.cert ? { cert: tls.cert } : {}),
         ...(tls.key ? { key: tls.key } : {}),
+        ...serverName(config.host),
       }
       : {}),
   };
 }
 
 async function open(config: AmqpConnectionConfig): Promise<ChannelModel> {
-  return connect(connectOptions(config), socketOptions(config));
+  const { host, port } = config;
+  const options = socketOptions(config);
+  if (!config.tls || net.isIP(host) !== 0 || options.servername !== undefined) return connect(connectOptions(config), options);
+  // amqplib gives the broker its `hostname` as the name when `servername` has none, so it gets neither, and a socket that knows the host.
+  return connect({ ...connectOptions(config), hostname: '' }, {
+    ...options,
+    socket: net.connect({ host, port }),
+    checkServerIdentity: (_hostname, certificate) => checkServerIdentity(host, certificate),
+  });
 }
 
 /**

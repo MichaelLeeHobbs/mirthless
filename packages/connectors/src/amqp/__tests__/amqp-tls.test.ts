@@ -1,13 +1,18 @@
 import type { AddressInfo } from 'node:net';
 import * as tls from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
+import { allNamesAreLocal } from '../../__fixtures__/local-names.js';
+import { freePort } from '../../__fixtures__/free-port.js';
 import { CA_PEM, CERT_FOR, CERT_FOR_ANOTHER_ADDRESS, SERVER_KEY_PEM } from '../../__fixtures__/named-certs.js';
 import { createAmqpPublisher } from '../amqp-client.js';
 
 let server: tls.Server | undefined;
 
 afterEach(async () => {
-  await new Promise((resolve) => { server?.close(resolve); });
+  await new Promise<void>((resolve) => {
+    if (server === undefined) resolve();
+    else server.close(() => { resolve(); });
+  });
   server = undefined;
 });
 
@@ -62,5 +67,31 @@ describe('the name in the certificate of an AMQP broker (#583)', () => {
 
   it('is not looked at with verification off', async () => {
     expect(await connectTo('127.0.0.1', CERT_FOR['db.example.test'], false)).toMatchObject({ header: 'AMQP' });
+  });
+});
+
+// A broker on Java ends the handshake for a name with a dot at its end or a character that no host name has.
+describe('the name an AMQP broker is given in the handshake (#601)', () => {
+  it('has no dot at its end', async () => {
+    using _names = allNamesAreLocal();
+    expect(await connectTo('db.example.test.', CERT_FOR['db.example.test'])).toMatchObject({ header: 'AMQP', named: 'db.example.test' });
+  });
+
+  it('is left out when it is no host name', async () => {
+    using _names = allNamesAreLocal();
+    expect(await connectTo('lab_1.example.test', CERT_FOR['db.example.test'], false)).toMatchObject({ header: 'AMQP', named: false });
+  });
+
+  it('is left out, and the certificate is still checked against the host', async () => {
+    using _names = allNamesAreLocal();
+    const { error, header } = await connectTo('lab_1.example.test', CERT_FOR['db.example.test']);
+    expect(error).toContain("does not match certificate's altnames: Host: lab_1.example.test.");
+    expect(header).toBe('');
+  });
+
+  it('is left out, and a broker that is not there is reported as before', async () => {
+    using _names = allNamesAreLocal();
+    const port = await freePort();
+    await expect(createAmqpPublisher({ host: 'lab_1.example.test', port, vhost: '/', username: 'u', password: 'p', tls: {} })).rejects.toThrow('ECONNREFUSED');
   });
 });
