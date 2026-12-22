@@ -632,11 +632,11 @@ describeAmqp('AMQP connectors (real RabbitMQ)', () => {
     // A user of its own: other connections on a shared broker have the same name.
     const username = `e2e-dropped-${RUN}`;
     const password = randomUUID();
-    await ask('PUT', `/users/${username}`, { password, tags: '' });
-    await ask('PUT', `/permissions/%2F/${username}`, { configure: '', write: '.*', read: '' });
     const relay = await startRelay(cfg);
     const dispatcher = new AmqpDispatcher({ ...connection(), host: '127.0.0.1', port: relay.port, username, password, exchange: '', routingKey: names.unread, headers: {}, contentType: 'text/plain' });
+    await ask('PUT', `/users/${username}`, { password, tags: '' });
     try {
+      await ask('PUT', `/permissions/%2F/${username}`, { configure: '', write: '.*', read: '' });
       expect((await dispatcher.onStart()).ok).toBe(true);
       const send = (messageId: number): ReturnType<AmqpDispatcher['send']> => dispatcher.send(
         { channelId: 'c', messageId, metaDataId: 1, content: 'order', dataType: 'RAW' }, new AbortController().signal,

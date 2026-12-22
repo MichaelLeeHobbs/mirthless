@@ -56,7 +56,7 @@ class FakeModel extends EventEmitter {
   hangs = false;
   socketDestroyed = false;
   readonly connection = { stream: { destroy: (err: Error): void => { this.socketDestroyed = true; this.emit('error', err); } } };
-  /** As amqplib 2.4 ends a connection it did not close itself, all in one turn: only a socket that failed gives an 'error'. */
+  /** As amqplib 2.4 ends a connection it did not close itself, all in one turn. A close by the broker with 320 or 200 gives no 'error'; every other loss gives one first. */
   drop({ failed, closedByBroker }: { readonly failed?: Error; readonly closedByBroker?: Error }): void {
     if (failed) this.emit('error', failed);
     for (const cb of this.channel.unconfirmed.splice(0)) cb(new Error('channel closed'));
