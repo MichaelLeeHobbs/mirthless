@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/auth.store.js';
 import { messageFilterParts, type MessageFilters } from '../lib/message-filter-query.js';
 import { downloadFailure } from '../lib/audit-unavailable.js';
 import { saveBlob } from '../lib/download.js';
+import { signInSignal } from '../lib/sign-in-signal.js';
 
 export type ExportFormat = 'csv' | 'json';
 
@@ -44,6 +45,7 @@ export function useMessageExport(): UseMessageExportResult {
       const response = await fetch(`${BASE_URL}/channels/${channelId}/messages/export?${query}`, {
         method: 'GET',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: signInSignal(),
       });
       if (!response.ok) {
         throw new Error(await downloadFailure(response));

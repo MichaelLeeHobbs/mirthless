@@ -134,6 +134,105 @@ describe('apiFetch refresh', () => {
   });
 });
 
+describe('a request belongs to the sign-in it was started under', () => {
+  const NEXT = { ...SIGNED_IN, id: 'u2', username: 'mrossi' };
+  const PATH = '/api/v1/channels/deploy';
+  const refusal = (): Response => json(401, { success: false, error: { code: 'UNAUTHORIZED', message: 'expired' } });
+  const signInAs = (user: typeof SIGNED_IN): void => {
+    useAuthStore.getState().clearAuth();
+    useAuthStore.getState().setAuth(user, 'next-token');
+  };
+  const deploy = (): ReturnType<typeof apiFetch> => apiFetch('/channels/deploy', { method: 'POST', body: { ids: ['c1'] } });
+
+  /** The first answer of each route is its first entry, and so on. */
+  function answering(routes: Readonly<Record<string, ReadonlyArray<() => Response>>>): ReturnType<typeof vi.fn> {
+    const asked = new Map<string, number>();
+    const fetchMock = vi.fn(async (url: string) => {
+      const n = asked.get(url) ?? 0;
+      asked.set(url, n + 1);
+      return Promise.resolve(routes[url]?.[n]?.() ?? json(200, { success: true, data: {} }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+  const sentTo = (fetchMock: ReturnType<typeof vi.fn>, url: string): unknown[] => fetchMock.mock.calls.filter((c) => c[0] === url).map((c) => c[1] as unknown);
+
+  it.each([
+    ['someone else signed in', NEXT],
+    ['the same person signed out and in again', SIGNED_IN],
+  ])('is not sent again after a 401 once %s', async (_when, user) => {
+    const fetchMock = answering({ [PATH]: [() => { signInAs(user); return refusal(); }] });
+
+    expect(await deploy()).toMatchObject({ success: false, error: { code: 'UNAUTHORIZED' } });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().accessToken).toBe('next-token');
+  });
+
+  it('is not sent again when someone else signs in while the session is being renewed', async () => {
+    const fetchMock = answering({
+      [PATH]: [refusal],
+      '/api/v1/auth/refresh': [() => { signInAs(NEXT); return json(200, { success: true, data: { accessToken: 'late-token', user: SIGNED_IN } }); }],
+    });
+
+    expect(await deploy()).toMatchObject({ success: false, error: { code: 'UNAUTHORIZED' } });
+
+    expect(sentTo(fetchMock, PATH)).toHaveLength(1);
+  });
+
+  it('is not sent again when the renewal finds that another tab signed in as someone else', async () => {
+    const fetchMock = answering({
+      [PATH]: [refusal],
+      '/api/v1/auth/refresh': [() => json(200, { success: true, data: { accessToken: 'their-token', user: NEXT } })],
+    });
+
+    expect(await deploy()).toMatchObject({ success: false, error: { code: 'UNAUTHORIZED' } });
+
+    expect(sentTo(fetchMock, PATH)).toHaveLength(1);
+    expect(useAuthStore.getState().user?.id).toBe('u2');
+  });
+
+  it('is sent again, once and as it was, when the same sign-in is renewed', async () => {
+    const fetchMock = answering({
+      [PATH]: [refusal],
+      '/api/v1/auth/refresh': [() => json(200, { success: true, data: { accessToken: 'new-token', user: SIGNED_IN } })],
+    });
+
+    expect((await deploy()).success).toBe(true);
+
+    expect(sentTo(fetchMock, PATH)).toMatchObject([
+      { method: 'POST', body: '{"ids":["c1"]}', headers: { Authorization: 'Bearer old-token' } },
+      { method: 'POST', body: '{"ids":["c1"]}', headers: { Authorization: 'Bearer new-token' } },
+    ]);
+  });
+
+  it.each([
+    ['before the server answered', false],
+    ['while its answer was being read', true],
+  ])('ends at a sign-out %s, and says so', async (_when, answered) => {
+    const ended = (signal: AbortSignal): Promise<never> => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason as Error); }); });
+    let reached = (): void => undefined;
+    const underWay = new Promise<void>((resolve) => { reached = resolve; });
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: { readonly signal: AbortSignal }) => {
+      if (!answered) { reached(); return ended(signal); }
+      return Promise.resolve({ ok: true, status: 200, json: () => { reached(); return ended(signal); } });
+    }));
+    const request = deploy();
+    const outcome = expect(request).rejects.toThrow('You were signed out before the server answered.');
+    await underWay;
+
+    useAuthStore.getState().clearAuth();
+
+    await outcome;
+  });
+
+  it('still ends when its caller gives it up', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: { readonly signal: AbortSignal }) => { signal.throwIfAborted(); return Promise.resolve(json(200, {})); }));
+
+    await expect(apiFetch('/channels', { signal: AbortSignal.abort(new Error('given up')) })).rejects.toThrow('given up');
+  });
+});
+
 describe('access check (D-310)', () => {
   const groups = (...ids: string[]): readonly ChannelGroupId[] => ids as ChannelGroupId[];
   const refreshed = (grants: unknown): Response => json(200, { success: true, data: { accessToken: 'new-token', user: { ...SIGNED_IN, grants } } });

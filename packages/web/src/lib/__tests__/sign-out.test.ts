@@ -83,6 +83,18 @@ describe('signOut', () => {
     expect(await signOut()).toBeNull();
     expect(signedIn()).toBe(false);
   });
+
+  it('is signed out when another tab signs out while the server is being asked', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal, credentials }: RequestInit) => (credentials === 'omit'
+      ? Promise.resolve(json(200, { success: true, data: {} }))
+      : new Promise((_resolve, reject) => { signal?.addEventListener('abort', () => { reject(signal.reason as Error); }); }))));
+    const leaving = signOut();
+
+    otherTab.postMessage(null);
+
+    expect(await leaving).toBeNull();
+    expect(signedIn()).toBe(false);
+  });
 });
 
 describe('a sign-out in another tab', () => {
@@ -119,6 +131,21 @@ describe('a sign-out in another tab', () => {
     expect(fetchMock.mock.calls.slice(1)).toEqual([ENDED('t1'), ENDED('t2')]);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
     expect(localStorage.getItem(STORAGE_KEY)).not.toContain('"t2"');
+  });
+
+  it('leaves the next sign-in of the same person alone when a refresh of the one before is answered', async () => {
+    let answerRefresh: (response: Response) => void = () => undefined;
+    vi.stubGlobal('fetch', vi.fn((url: string) => (url.endsWith('/auth/refresh')
+      ? new Promise<Response>((resolve) => { answerRefresh = resolve; })
+      : Promise.resolve(json(200, { success: true, data: {} })))));
+    const refresh = refreshOrSignOut();
+    useAuthStore.getState().clearAuth();
+    useAuthStore.getState().setAuth(USER, 't3');
+
+    answerRefresh(refused(401, 'UNAUTHORIZED', 'Session expired or revoked'));
+
+    expect(await refresh).toBeNull();
+    expect(useAuthStore.getState().accessToken).toBe('t3');
   });
 
   it('says so when the session of this tab could not be ended', async () => {

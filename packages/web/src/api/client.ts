@@ -3,6 +3,7 @@ import { isPlainObject } from '@galvanigraph/core-util';
 import { useAuthStore, type AuthUser } from '../stores/auth.store.js';
 import { useNotificationStore } from '../stores/notification.store.js';
 import { noticeAuditUnavailable } from '../lib/audit-unavailable.js';
+import { signInSignal } from '../lib/sign-in-signal.js';
 
 const BASE_URL = '/api/v1';
 
@@ -117,13 +118,13 @@ function sharedRefresh(): Promise<RefreshOutcome> {
 }
 
 /**
- * Another tab can sign this one out while its refresh is on the way. The answer
- * must not sign it in again, and nobody but this tab can end the session it opened.
+ * The sign-in can end while its refresh is on the way, also by another tab. The
+ * answer must not sign it in again, and nobody but this tab can end the session it opened.
  */
 async function renew(): Promise<RefreshOutcome> {
-  const startedFor = useAuthStore.getState().user?.id;
+  const signIn = signInSignal();
   const refreshed = await refreshSession();
-  if (useAuthStore.getState().user?.id === startedFor) {
+  if (!signIn.aborted) {
     if (typeof refreshed !== 'string') applyRefresh(refreshed);
     return refreshed;
   }
@@ -192,6 +193,7 @@ function applyRefresh(refreshed: RefreshResult): void {
 
 export async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<ApiResponse<T>> {
   const { method = 'GET', body, headers = {}, signal } = options;
+  const signIn = signInSignal();
 
   const makeRequest = async (token: string | null): Promise<Response> => {
     const requestHeaders: Record<string, string> = {
@@ -206,12 +208,10 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
     const init: RequestInit = {
       method,
       headers: requestHeaders,
+      signal: signal ? AbortSignal.any([signIn, signal]) : signIn,
     };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
-    }
-    if (signal) {
-      init.signal = signal;
     }
 
     return fetch(`${BASE_URL}${path}`, init);
@@ -220,7 +220,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   const token = useAuthStore.getState().accessToken;
   let response = await makeRequest(token);
 
-  if (response.status === 401 && token) {
+  if (response.status === 401 && token && !signIn.aborted) {
     // A refresh that finished while this request was in flight rotated the session
     // and stored a new token: try that first rather than rotating again.
     const current = useAuthStore.getState().accessToken;
@@ -230,19 +230,24 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   }
 
   if (response.status === 401 && token) {
-    const refreshedToken = await refreshOrSignOut();
+    const refreshedToken = signIn.aborted ? null : await refreshOrSignOut();
 
-    if (refreshedToken) {
+    if (refreshedToken && !signIn.aborted) {
       response = await makeRequest(refreshedToken);
-    } else if (useAuthStore.getState().isAuthenticated) {
+    } else if (!useAuthStore.getState().isAuthenticated) {
       return {
         success: false,
-        error: { code: 'UNAVAILABLE', message: 'The server could not renew your session. Try again shortly.' },
+        error: { code: 'UNAUTHORIZED', message: 'Session expired. Please log in again.' },
+      };
+    } else if (signIn.aborted) {
+      return {
+        success: false,
+        error: { code: 'UNAUTHORIZED', message: 'This was started under an earlier sign-in and was not done.' },
       };
     } else {
       return {
         success: false,
-        error: { code: 'UNAUTHORIZED', message: 'Session expired. Please log in again.' },
+        error: { code: 'UNAVAILABLE', message: 'The server could not renew your session. Try again shortly.' },
       };
     }
   }
@@ -259,6 +264,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
       if (!errorJson.success) noticeAuditUnavailable((errorJson as { error?: { code?: string } }).error?.code);
       return errorJson;
     } catch {
+      signIn.throwIfAborted();
       return {
         success: false,
         error: {
@@ -278,6 +284,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
     const json: unknown = await response.json();
     return json as ApiResponse<T>;
   } catch {
+    signIn.throwIfAborted();
     return {
       success: false,
       error: { code: 'PARSE_ERROR', message: 'Failed to parse server response' },
