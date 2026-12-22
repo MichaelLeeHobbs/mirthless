@@ -62,15 +62,57 @@ describe('a destination queue', () => {
 
   it('that keeps messages in order by a variable gets one thread, since that variable is not kept', () => {
     const result = writer({ threadAssignmentVariable: 'mrn', threadCount: '4' });
-    expectWarned(result, 'over 4 threads in Mirth, those with the same "mrn" in order; here one message goes at a time');
+    expectWarned(result, 'over 4 threads in Mirth, those with the same "mrn" in order; here it sends one message at a time, all in order');
     expect(channelOf(result).destinations[0]?.queueThreadCount).toBe(1);
   });
 
   it('that has several threads is told that it has one here, and keeps the count', () => {
     const result = writer({ threadCount: '4' });
-    expectWarned(result, 'over 4 threads in Mirth; here one message goes at a time');
+    expectWarned(result, 'over 4 threads in Mirth; here it sends one message at a time, all in order');
     expect(channelOf(result).destinations[0]?.queueThreadCount).toBe(4);
     expect(writer({ threadAssignmentVariable: 'mrn' })).toMatchObject({ warnings: [] });
+  });
+});
+
+describe('a destination queue that does not keep the order here', () => {
+  it('because it sends a new message first is told so, and not that all go in order', () => {
+    const result = writer({ sendFirst: 'true', threadCount: '4', threadAssignmentVariable: 'mrn' });
+    expectWarned(result, 'here the new one is sent at once, ahead of them');
+    expectWarned(result, 'one message at a time, so a busy queue');
+    expectWarned(writer({ sendFirst: 'true' }), 'ahead of them');
+    expect(writer({ sendFirst: 'true', queueEnabled: 'false' }).warnings).toEqual([]);
+  });
+
+  it('because it rotates is not told that all go in order', () => {
+    expectWarned(writer({ rotate: 'true', threadCount: '4' }), 'one message at a time, so a busy queue');
+  });
+});
+
+describe('a Mirth 3.0 export, which names the groups of settings otherwise', () => {
+  const inOldGroup = (settings: Changes): MirthConvertResult => convertChannel(CHANNEL_READER, {
+    transport: 'Channel Writer', className: 'vm.VmDispatcherProperties',
+    properties: `<queueConnectorProperties>${xml(settings)}</queueConnectorProperties>${xml({ channelId: '5c000455-0000-4000-8000-000000000002', channelTemplate: '${message.encodedData}' })}`,
+  });
+  const oldListener = (group: Changes, own: Changes = {}): MirthConvertResult => convertChannel({
+    transport: 'TCP Listener', className: 'tcp.TcpReceiverProperties', transformer: transformer('HL7V2'),
+    properties: `<listenerConnectorProperties><host>0.0.0.0</host><port>6661</port></listenerConnectorProperties><responseConnectorProperties>${xml(group)}</responseConnectorProperties>${xml(own)}`,
+  });
+
+  it('keeps its queue, and names what of it runs differently', () => {
+    const result = inOldGroup({ queueEnabled: 'true', sendFirst: 'false', retryIntervalMillis: '7000', threadCount: '4' });
+    expect(channelOf(result).destinations[0]).toMatchObject({ queueMode: 'ALWAYS', retryIntervalMs: 7000 });
+    expectWarned(result, 'over 4 threads in Mirth');
+    expectHeld(inOldGroup({ queueEnabled: 'true', regenerateTemplate: 'true', includeFilterTransformer: 'true' }), 'runs its filter and transformer again');
+  });
+
+  it('keeps how its source answers', () => {
+    const result = oldListener({ responseVariable: 'Auto-generate (After source transformer)', respondAfterProcessing: 'false' });
+    expect(channelOf(result).responseMode).toBe('AUTO_AFTER_TRANSFORMER');
+    expectWarned(result, 'answers before it processes a message');
+  });
+
+  it('answers a batch as its first message', () => {
+    expectWarned(oldListener({ responseVariable: 'None' }, { processBatch: 'true' }), 'answers a batch as its first message');
   });
 });
 
@@ -91,6 +133,11 @@ describe('a source', () => {
       transport, className, properties: `<sourceConnectorProperties version="4.5.0">${xml({ ...SOURCE, respondAfterProcessing: 'false' })}</sourceConnectorProperties>${own}`,
     });
     expect(result.warnings.join(' ')).not.toContain('answers before');
+  });
+
+  it.each([['HTTP Listener', 'http.HttpReceiverProperties'], ['Channel Reader', 'vm.VmReceiverProperties']])('that answers before it processes is named for a %s too', (transport, className) => {
+    const result = convertChannel({ transport, className, properties: `<sourceConnectorProperties version="4.5.0">${xml({ ...SOURCE, respondAfterProcessing: 'false' })}</sourceConnectorProperties>` });
+    expectWarned(result, 'answers before it processes a message');
   });
 
   it('that processes several messages at once is named', () => {
@@ -121,8 +168,17 @@ describe('a channel', () => {
 
   it('that encrypts its metadata columns is held: they would be readable here', () => {
     const column = '<metaDataColumn><name>MRN</name><type>STRING</type><mappingName>mrn</mappingName></metaDataColumn>';
-    expectHeld(channel({ encryptCustomMetaData: 'true', metaDataColumns: column }), 'encrypts its custom metadata columns');
+    expectHeld(channel({ encryptCustomMetaData: 'true', metaDataColumns: column }), 'encrypts its custom metadata columns MRN in Mirth');
+    expect(channel({ encryptCustomMetaData: 'true', metaDataColumns: column.replace('STRING', 'NUMBER') }).holds).toEqual({});
     expect(channel({ encryptCustomMetaData: 'true' }).holds).toEqual({});
+  });
+
+  it.each(['false', 'true'])('that encrypts the images of its DICOM Listener is held: here they are plain files (encryptData %s)', (encryptData) => {
+    const result = convertChannel({
+      transport: 'DICOM Listener', className: 'dimse.DICOMReceiverProperties', properties: '<listenerConnectorProperties><host>0.0.0.0</host><port>104</port></listenerConnectorProperties><dest>/images</dest>',
+    }, undefined, xml({ ...CHANNEL, encryptAttachments: 'true', encryptData }));
+    expectHeld(result, 'encrypts its DICOM images in Mirth');
+    expect(result.warnings.join(' ')).not.toContain('stay inside the message');
   });
 
   it('that removes only the content of filtered messages keeps all content', () => {

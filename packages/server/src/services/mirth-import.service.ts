@@ -30,12 +30,12 @@ import {
   isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings,
 } from './mirth-not-carried.js';
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
-import { destinationRunHolds, destinationRunWarnings, queueThreads, readableColumnsHold, runWarnings, storageSettings } from './mirth-running.js';
+import { destinationRunHolds, destinationRunWarnings, queueThreads, runWarnings, splitsBatches, storageHolds, storageSettings } from './mirth-running.js';
 import {
   filterOf, unrunnableStepWarnings, mirthDataType, responseTransformer, responseTransformerWarnings, scriptElements, transforms, transformerSteps,
 } from './mirth-steps.js';
 import { tcpListenerHold, tcpListenerProperties, tcpListenerWarnings, tcpSenderHold, tcpSenderProperties, tcpSenderWarnings } from './mirth-tcp.js';
-import { getBoolean, getNestedRecord, getNumber, getString, numberOrReference, stringList, toRecordList } from './mirth-xml.js';
+import { destinationGroup, getBoolean, getNestedRecord, getNumber, getString, numberOrReference, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 import { withCopies } from '../lib/import-copies.js';
 import { batchRefusal } from '../lib/batch-source.js';
 import { isPlainObject, placeholderNames, unescapeControlChars } from '@galvanigraph/core-util';
@@ -426,7 +426,7 @@ function mapResponseVariable(
   warnings: string[],
 ): ResponseSetting {
   const props = getNestedRecord(sourceConnector ?? {}, 'properties') ?? {};
-  const variable = getString(getNestedRecord(props, 'sourceConnectorProperties') ?? {}, 'responseVariable');
+  const variable = getString(sourceGroup(props) ?? {}, 'responseVariable');
   if (variable === null) return { responseMode: 'NONE', responseConnectorName: null };
   const fixed = RESPONSE_VARIABLE_MAP.get(variable);
   if (fixed) return { responseMode: fixed, responseConnectorName: null };
@@ -779,18 +779,10 @@ function fileWriterWarnings(propsNode: Record<string, unknown>, properties: Reco
 function disablingSettings(mirthChannel: Record<string, unknown>): string[] {
   // A destination disabled in Mirth never sends, so nothing of it can lose or change data.
   const destinations = destinationConnectorsById(mirthChannel).map(([, dest]) => dest).filter((dest) => getBoolean(dest, 'enabled', true));
-  const columns = readableColumnsHold(mirthChannel);
-  return [
-    ...sourceHolds(mirthChannel), ...(columns === null ? [] : [columns]), ...attachmentHolds(mirthChannel, destinations), ...destinations.flatMap(destinationHolds),
-  ];
+  return [...sourceHolds(mirthChannel), ...storageHolds(mirthChannel), ...attachmentHolds(mirthChannel, destinations), ...destinations.flatMap(destinationHolds)];
 }
 
 const SOURCE_TRANSFORMER = 'its source transformer';
-
-/** A Mirth 3.0 TCP Listener has the setting among its own. */
-function splitsBatches(propsNode: Record<string, unknown>): boolean {
-  return getBoolean(getNestedRecord(propsNode, 'sourceConnectorProperties') ?? {}, 'processBatch', getBoolean(propsNode, 'processBatch', false));
-}
 
 /** For HL7 only: a batch of any other type is refused as such, whatever splits it. */
 function batchScriptHold(source: Record<string, unknown>): string | null {
@@ -1298,10 +1290,10 @@ type QueueSettings = Pick<ChannelExportEntry['destinations'][number],
  * Mirth 3.x/4.x keep queue settings in `properties/destinationConnectorProperties`.
  * "Queue Messages" Never / On Failure / Always is `queueEnabled` false, or true
  * with `sendFirst` true (try first, queue on failure) or false (always queue).
- * The older `queueConnectorProperties` node is still read when present.
+ * A `queueConnectorProperties` node beside the properties is still read when present.
  */
 function convertQueueSettings(dest: Record<string, unknown>, propsNode: Record<string, unknown>): QueueSettings {
-  const modern = getNestedRecord(propsNode, 'destinationConnectorProperties');
+  const modern = destinationGroup(propsNode);
   const settings = modern ?? getNestedRecord(dest, 'queueConnectorProperties') ?? {};
   return {
     queueMode: modern
