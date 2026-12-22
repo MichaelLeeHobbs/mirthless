@@ -1,6 +1,6 @@
-import { useBeforeUnload } from '../hooks/use-beforeunload.js';
+import { useLeaveQuestion } from '../hooks/use-leave-question.js';
 import { useState, useEffect, useCallback, type ReactNode } from 'react';
-import { useNavigate, useBlocker } from 'react-router';
+import { useNavigate } from 'react-router';
 import { useForm, Controller } from 'react-hook-form';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
@@ -131,8 +131,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
     }
   }, [alert, isDirty, revision, reset]);
 
-  const blocker = useBlocker(isDirty && !isSaving);
-  useBeforeUnload(isDirty && !isSaving);
+  const question = useLeaveQuestion(isDirty);
 
   useEffect(() => {
     if (!saveSuccess) return;
@@ -222,7 +221,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
           reAlertIntervalMs: templates.reAlertIntervalMs,
           maxAlerts: templates.maxAlerts,
         });
-        navigate(`/alerts/${created.id}`, { replace: true });
+        question.leaveSaved(`/alerts/${created.id}`, { replace: true });
       }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save alert');
@@ -343,7 +342,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
         <TemplatesSection values={templates} onChange={handleTemplatesChange} />
       </Paper>
 
-      <Dialog open={blocker.state === 'blocked'}>
+      <Dialog open={question.asked}>
         <DialogTitle>Unsaved Changes</DialogTitle>
         <DialogContent>
           <DialogContentText>
@@ -351,8 +350,8 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { blocker.reset?.(); }}>Stay</Button>
-          <Button color="error" onClick={() => { blocker.proceed?.(); }}>Leave</Button>
+          <Button onClick={question.stay}>Stay</Button>
+          <Button color="error" onClick={question.leave}>Leave</Button>
         </DialogActions>
       </Dialog>
     </Box>

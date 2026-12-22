@@ -94,9 +94,9 @@ export function useChannelCrud(): ChannelCrud {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={cloneTarget !== null} onClose={() => { setCloneTarget(null); }}>
+      <Dialog open={cloneTarget !== null} onClose={() => { if (!cloneChannel.isPending) setCloneTarget(null); }}>
         <DialogTitle>Clone Channel</DialogTitle>
-        <DialogContent>
+        <DialogContent inert={cloneChannel.isPending}>
           <DialogContentText sx={{ mb: 2 }}>
             Create a copy of <strong>{cloneTarget?.name}</strong> with a new name. The cloned channel will be disabled by default.
           </DialogContentText>
@@ -111,7 +111,7 @@ export function useChannelCrud(): ChannelCrud {
           <Box sx={{ mt: 2 }}><NewChannelGroupField value={cloneGroupId} onChange={setCloneGroupId} /></Box>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setCloneTarget(null); }}>Cancel</Button>
+          <Button onClick={() => { setCloneTarget(null); }} disabled={cloneChannel.isPending}>Cancel</Button>
           <Button variant="contained" onClick={handleCloneConfirm} disabled={cloneChannel.isPending || !cloneName.trim() || (needsGroup && cloneGroupId === '')}>
             Clone
           </Button>

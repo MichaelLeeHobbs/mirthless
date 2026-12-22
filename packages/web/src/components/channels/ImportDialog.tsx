@@ -102,9 +102,9 @@ export function ImportDialog({ open, onClose, onSuccess }: ImportDialogProps): R
   };
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={() => { if (!importing) handleClose(); }} maxWidth="sm" fullWidth>
       <DialogTitle>Import Channels</DialogTitle>
-      <DialogContent>
+      <DialogContent inert={importing}>
         <Box sx={{ mb: 2 }}>
           <input
             type="file"
@@ -164,7 +164,7 @@ export function ImportDialog({ open, onClose, onSuccess }: ImportDialogProps): R
         ) : null}
       </DialogContent>
       <DialogActions>
-        <Button onClick={handleClose}>
+        <Button onClick={handleClose} disabled={importing}>
           {result ? 'Close' : 'Cancel'}
         </Button>
         {!result ? (
