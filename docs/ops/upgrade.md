@@ -884,6 +884,17 @@ Look first for:
 
 A new import also adds `charset=UTF-8` to the Content-Type of an HTTP Sender and of an HTTP Listener's answer, as Mirth does, and a TCP Sender or HTTP Sender waits for an answer as long as it did in Mirth (a TCP Sender's default is 5 seconds there, and 30 here).
 
+## Channels imported from Mirth: check TLS and the schema of DATABASE connectors (D-426)
+
+The Mirth importer now reads the options after the `?` of a Database Reader's or Writer's JDBC URL. One that asks for TLS turns TLS on, one that names a PostgreSQL schema, or another server or database, imports the channel disabled, and the preview names the others. An import before this release left them all out and said nothing, and channels already imported do not change. Check the DATABASE connectors of the channels you imported from Mirth, against their URL there:
+
+- `sslmode`, `ssl`, `sslMode`, `useSSL`, `requireSSL` or `verifyServerCertificate` in the URL, unless its value turns TLS off (`disable`, `DISABLED`, `false`): turn on TLS for the connector (**Encrypt the connection (TLS)**). Mirth's drivers also use TLS when the server offers it and the URL says nothing, so turn it on for every database on another machine that has it. The connector refuses a certificate that Node does not trust, or that is for another host name than the one in **Host**; for one of a private CA, see [TLS and PHI](tls-and-phi.md#connectors-with-a-tls-switch-but-no-certificate-options);
+- `currentSchema`, or `search_path` in `options`: write the schema before each table name in the SQL (`lab.orders`), or set it as the database user's default. Without it the connector uses the user's default schema;
+- `dbname`, or for PostgreSQL also `host` or `port`: Mirth used that database or server, and the connector uses the one before the `?`. Correct it;
+- any other option, such as `serverTimezone` or `sessionVariables`: check what it changes.
+
+Then deploy the channel again: a restart alone brings back what was deployed.
+
 ## A message that could not be stored is in the log, with the reason (#441)
 
 A File or SFTP source left a file whose message could not be stored in place and read it again at the next poll without a word, and a TCP/MLLP source answered AE without one. Each now logs an ERROR with the reason, at every poll and for every file, so new errors after the upgrade can be about files that have been waiting for a while, and an outage of the database logs one for each waiting file. A file that can never be stored (text with U+0000 on a channel that stores its content without encryption, database error 22021) logs it until you take it out.
