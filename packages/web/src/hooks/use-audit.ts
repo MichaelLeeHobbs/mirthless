@@ -4,6 +4,10 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type AuditListResult } from '../api/client.js';
 import { definedSearchParams } from '../lib/search-params.js';
 
+export const AUDIT_KEYS = {
+  list: (params: AuditListParams) => ['audit', 'list', params] as const,
+} as const;
+
 export interface AuditListParams {
   readonly page?: number;
   readonly pageSize?: number;
@@ -19,7 +23,7 @@ export function buildAuditQueryString(params: AuditListParams): string {
 /** Pass `false` for a caller without audit:read. */
 export function useAuditRecords(params: AuditListParams, enabled = true): ReturnType<typeof useQuery<AuditListResult>> {
   return useQuery({
-    queryKey: ['audit', 'list', params],
+    queryKey: AUDIT_KEYS.list(params),
     queryFn: async () => {
       const result = await api.get<AuditListResult>(`/audit${buildAuditQueryString(params)}`);
       if (!result.success) throw new Error(result.error.message);

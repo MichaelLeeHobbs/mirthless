@@ -21,7 +21,8 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import ShieldIcon from '@mui/icons-material/Shield';
 import { AUDIT_ACTION } from '@galvanigraph/core-models';
-import { useAuditRecords } from '../../hooks/use-audit.js';
+import { AUDIT_KEYS, useAuditRecords } from '../../hooks/use-audit.js';
+import { useExistingPage } from '../../hooks/use-existing-page.js';
 import { StatusChip } from '../common/StatusChip.js';
 import { EmptyState } from '../common/states/EmptyState.js';
 import { ErrorState } from '../common/states/ErrorState.js';
@@ -76,11 +77,13 @@ export function AccessRecords(): ReactNode {
   const [action, setAction] = useState('');
   const [outcome, setOutcome] = useState('');
   const [expanded, setExpanded] = useState<number | null>(null);
-  const { data, isLoading, error, refetch } = useAuditRecords({
+  const params = {
     page: page + 1, pageSize,
     ...(action !== '' ? { action } : {}),
     ...(outcome !== '' ? { outcome } : {}),
-  });
+  };
+  const { data, isLoading, error, refetch } = useAuditRecords(params);
+  useExistingPage({ page, pageSize, total: data?.pagination.total, queryKey: AUDIT_KEYS.list(params) }, setPage);
 
   return (
     <Box>

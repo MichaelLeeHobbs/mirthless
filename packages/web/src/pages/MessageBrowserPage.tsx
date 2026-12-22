@@ -15,6 +15,7 @@ import { useAddressId } from '../hooks/use-address-id.js';
 import { useChannel } from '../hooks/use-channels.js';
 import { SOCKET_EVENT } from '@galvanigraph/core-models';
 import { useMessageSearch, MESSAGE_KEYS, type MessageSearchParams } from '../hooks/use-messages.js';
+import { useExistingPage } from '../hooks/use-existing-page.js';
 import { useThrottledSocketEvent, useSocketRoom } from '../hooks/use-socket.js';
 import { MessageSearchBar } from '../components/messages/MessageSearchBar.js';
 import { MessageTable } from '../components/messages/MessageTable.js';
@@ -126,6 +127,10 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
   };
 
   const { data: searchResult, isLoading, error, refetch } = useMessageSearch(searchParams);
+  useExistingPage(
+    { page: offset / limit, pageSize: limit, total: searchResult?.total, queryKey: MESSAGE_KEYS.search(channelId, searchParams) },
+    (page) => { setOffset(page * limit); },
+  );
   const channelDeleted = searchResult?.channelDeleted ?? false;
   const canReprocess = has(PERMISSION.MESSAGES_REPROCESS) && !channelDeleted;
 

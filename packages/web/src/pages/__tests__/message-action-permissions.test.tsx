@@ -17,13 +17,15 @@ vi.mock('../../hooks/use-permissions.js', () => ({
   usePermissions: () => ({ has: (p: string) => granted.includes(p) }),
 }));
 vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: { name: 'ADT', destinations: [], encryptData: false } }) }));
-vi.mock('../../hooks/use-messages.js', () => ({
+vi.mock('../../hooks/use-messages.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/use-messages.js')>()),
   useMessageSearch: () => ({ data: { items: [], channelDeleted, total: 0, limit: 25, offset: 0 }, isLoading: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock('../../hooks/use-socket.js', () => ({ useSocketEvent: vi.fn(), useSocketRoom: vi.fn(), useThrottledSocketEvent: vi.fn() }));
 vi.mock('../../hooks/use-message-actions.js', () => ({ useReprocessMessage: idle, useBulkDeleteMessages: idle }));
 vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false }) }));
-vi.mock('../../hooks/use-cross-channel-search.js', () => ({
+vi.mock('../../hooks/use-cross-channel-search.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/use-cross-channel-search.js')>()),
   useCrossChannelSearch: () => ({ data: { items: [ERRORED], total: 1 }, isLoading: false, isFetching: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock('../../components/messages/MessageSearchBar.js', () => ({ MessageSearchBar: () => null }));
