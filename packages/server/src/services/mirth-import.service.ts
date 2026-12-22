@@ -133,6 +133,7 @@ export class MirthImportService {
             updated: 0,
             skipped: 0,
             errors: [],
+            notices: [],
           },
           codeTemplates: { created: 0, updated: 0, skipped: 0 },
         };

@@ -137,7 +137,7 @@ describeIntegration('system reads and Test Connection under a scope (real Postgr
 
     const exported = await call<{ channels: unknown[] }>('GET', `/channels/${id}/export`);
     const imported = await call('POST', '/channels/import', { ...exported.json.data, collisionMode: 'OVERWRITE' });
-    expect(imported.json.data).toEqual({ created: 0, updated: 1, skipped: 0, errors: [] });
+    expect(imported.json.data).toEqual({ created: 0, updated: 1, skipped: 0, errors: [], notices: [] });
 
     const cloned = await call<{ id: string }>('POST', `/channels/${id}/clone`, { name: `${name}-clone` });
     expect(cloned.status, JSON.stringify(cloned.json.error)).toBe(201);

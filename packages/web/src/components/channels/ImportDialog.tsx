@@ -10,7 +10,10 @@ import Typography from '@mui/material/Typography';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import UploadIcon from '@mui/icons-material/Upload';
+import type { ImportResult } from '@galvanigraph/core-models';
+import { MessageList } from '../common/MessageList.js';
 import { api } from '../../api/client.js';
+import { plural } from '../../lib/format.js';
 import { useNewChannelGroups } from '../../hooks/use-new-channel-groups.js';
 import { NewChannelGroupField } from './NewChannelGroupField.js';
 
@@ -18,13 +21,6 @@ interface ImportDialogProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onSuccess: () => void;
-}
-
-interface ImportResult {
-  readonly created: number;
-  readonly updated: number;
-  readonly skipped: number;
-  readonly errors: readonly string[];
 }
 
 const COLLISION_MODES = [
@@ -144,7 +140,7 @@ export function ImportDialog({ open, onClose, onSuccess }: ImportDialogProps): R
           select
           fullWidth
           sx={{ mb: 2 }}
-          helperText="How to handle channels that already exist"
+          helperText="How to handle channels that already exist. One that was deleted here comes back with its messages, unless you choose Create New."
         >
           {COLLISION_MODES.map((mode) => (
             <MenuItem key={mode.value} value={mode.value}>{mode.label}</MenuItem>
@@ -156,11 +152,15 @@ export function ImportDialog({ open, onClose, onSuccess }: ImportDialogProps): R
         {error ? <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert> : null}
 
         {result ? (
-          <Alert severity="success" sx={{ mb: 2 }}>
-            Import complete: {String(result.created)} created, {String(result.updated)} updated,
+          <Alert severity={result.errors.length > 0 ? 'warning' : 'success'} sx={{ mb: 2 }}>
+            {result.errors.length > 0 ? 'Import partly done' : 'Import complete'}: {String(result.created)} created, {String(result.updated)} updated,
             {' '}{String(result.skipped)} skipped
-            {result.errors.length > 0 ? `, ${String(result.errors.length)} errors` : ''}
+            {result.errors.length > 0 ? `, ${plural(result.errors.length, 'error')}` : ''}
+            {result.errors.length > 0 ? <MessageList messages={result.errors} /> : null}
           </Alert>
+        ) : null}
+        {result && result.notices.length > 0 ? (
+          <Alert severity="info" sx={{ mb: 2 }}><MessageList messages={result.notices} /></Alert>
         ) : null}
       </DialogContent>
       <DialogActions>

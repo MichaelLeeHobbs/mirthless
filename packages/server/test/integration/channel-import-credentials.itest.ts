@@ -101,7 +101,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
     Object.fromEntries(Object.entries(properties).filter(([name]) => name !== key));
 
   it('keeps every stored credential and the script timeout when nothing changed', async () => {
-    expect(await importFile(file)).toEqual({ created: 0, updated: 1, skipped: 0, errors: [] });
+    expect(await importFile(file)).toEqual({ created: 0, updated: 1, skipped: 0, errors: [], notices: [] });
     expect(await stored()).toEqual(UNCHANGED);
     expect(unwrap(await mods.ChannelService.getById(channelId)).scriptTimeoutSeconds).toBe(240);
   });
@@ -298,7 +298,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
 
   it('copies no stored credential into a new channel', async () => {
     const before = await mods.pool.query<{ id: string }>('SELECT id FROM channels WHERE name = $1', [file.name]);
-    expect(await importFile(file, 'CREATE_NEW')).toEqual({ created: 1, updated: 0, skipped: 0, errors: [] });
+    expect(await importFile(file, 'CREATE_NEW')).toEqual({ created: 1, updated: 0, skipped: 0, errors: [], notices: [] });
     const after = await mods.pool.query<{ id: string }>('SELECT id FROM channels WHERE name = $1', [file.name]);
     const copies = after.rows.map((r) => r.id).filter((id) => !before.rows.some((r) => r.id === id));
     expect(copies).toHaveLength(1);
@@ -317,7 +317,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
       codeTemplateLibraries: [], codeTemplates: [], alerts: [], users: [], settings: [], resources: [], channelGroups: [], tags: [],
       channelDependencies: [], configMap: [], globalMap: [], groupMemberships: [], tagAssignments: [],
     }, 'OVERWRITE', actor));
-    expect(result.sections.find((s) => s.section === 'channels')).toEqual({ section: 'channels', created: 0, updated: 1, skipped: 0, errors: [] });
+    expect(result.sections.find((s) => s.section === 'channels')).toEqual({ section: 'channels', created: 0, updated: 1, skipped: 0, errors: [], notices: [] });
     expect(await stored()).toEqual(UNCHANGED);
     expect(unwrap(await mods.ChannelService.getById(channelId)).scriptTimeoutSeconds).toBe(240);
   });
@@ -329,7 +329,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
       const outsider = await userWithRole(mods.pool, 'channel-developer', [group]);
       users.push(outsider.id);
       const result = unwrap(await ChannelImportService.importChannels([withDestination(1, { tls: false })], 'OVERWRITE', { userId: outsider.id, ipAddress: null }));
-      expect(result).toEqual({ created: 0, updated: 0, skipped: 0, errors: [`Channel "${file.name}": not imported; it would replace a channel you cannot change`] });
+      expect(result).toEqual({ created: 0, updated: 0, skipped: 0, errors: [`Channel "${file.name}": not imported; it would replace a channel you cannot change`], notices: [] });
       expect(await stored()).toEqual(UNCHANGED);
     });
 
@@ -351,7 +351,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
         await writer.query('BEGIN');
         for (const statement of statements) await writer.query(statement, [channelId]);
         const importing = importFile(entry);
-        await waitForBlocked(mods.pool, 'select "id", "enabled" from "channels"');
+        await waitForBlocked(mods.pool, 'select "enabled", "deleted_at" from "channels"');
         await writer.query('COMMIT');
         return await importing;
       } finally {
@@ -373,7 +373,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
     it('does not overwrite a channel that was just deleted', async () => {
       const result = await importDuring({ ...file, description: 'written over a deleted channel' }, 'UPDATE channels SET deleted_at = now() WHERE id = $1');
       expect(result).toEqual({
-        created: 0, updated: 0, skipped: 0, errors: [`Channel "${file.name}": not imported; it was deleted while the import waited for it`],
+        created: 0, updated: 0, skipped: 0, errors: [`Channel "${file.name}": not imported; it was deleted while the import waited for it`], notices: [],
       });
       const { rows } = await mods.pool.query<{ description: string }>('SELECT description FROM channels WHERE id = $1', [channelId]);
       expect(rows.map((r) => r.description)).toEqual([file.description]);
