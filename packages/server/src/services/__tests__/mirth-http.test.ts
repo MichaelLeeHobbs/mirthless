@@ -69,7 +69,7 @@ describe('an HTTP Sender', () => {
   it('with Mirth\'s defaults says in its Content-Type that it sends UTF-8, as Mirth does, and warns about nothing', () => {
     const result = sender();
     expect(result).toMatchObject({ warnings: [], holds: {} });
-    expect(sent(result)).toEqual({ url: 'http://partner.example/in', method: 'POST', headers: {}, parameters: {}, contentType: 'text/plain; charset=UTF-8' });
+    expect(sent(result)).toEqual({ url: 'http://partner.example/in', method: 'POST', headers: {}, parameters: {}, contentType: 'text/plain; charset=UTF-8', responseTimeout: 30000 });
   });
 
   it.each([
@@ -95,6 +95,8 @@ describe('an HTTP Sender', () => {
   it('never names a charset it does not write', () => {
     expect(sent(sender({ contentType: 'text/xml; charset="ISO-8859-1"; x=1' }))['contentType']).toBe('text/xml; x=1; charset=UTF-8');
     expect(sent(sender({ contentType: 'text/xml; charset=utf-8', charset: 'windows-1252' }))['contentType']).toBe('text/xml; charset=UTF-8');
+    expect(sent(sender({ contentType: 'application/json; ' }))['contentType']).toBe('application/json; charset=UTF-8');
+    expect(sent(sender({ contentType: 'text/xml; charset=utf-8;' }))['contentType']).toBe('text/xml; charset=UTF-8');
   });
 
   it('leaves the Content-Type of binary content, and one a message fills, as written', () => {
@@ -102,8 +104,28 @@ describe('an HTTP Sender', () => {
     expect(sent(sender({ contentType: '${type}' }))['contentType']).toBe('${type}');
   });
 
-  it('that sends no body is not held for how it would write one', () => {
-    expect(sender({ method: 'get', multipart: 'true', dataTypeBinary: 'true', charset: 'windows-1252' })).toMatchObject({ warnings: [], holds: {} });
+  it.each(['get', 'delete'])('that sends no body with a %s is not held for how it would write one', (method) => {
+    expect(sender({ method, multipart: 'true', dataTypeBinary: 'true', charset: 'windows-1252' })).toMatchObject({ warnings: [], holds: {} });
+  });
+
+  it('sends no body with a DELETE, as in Mirth: with no template the message would go', () => {
+    expect(sent(sender({ method: 'delete' }))['template']).toBe('');
+  });
+
+  it('that compresses its content holds the channel', () => {
+    expectHeld(sender({ headers: table(['Content-Encoding', 'gzip']) }), 'compresses its content with gzip');
+    expect(sender({ method: 'get', headers: table(['Content-Encoding', 'gzip']) }).holds).toEqual({});
+  });
+
+  it('sends the Content-Type of its setting, not of its header table, as in Mirth', () => {
+    const settings = sent(sender({ headers: table(['content-type', 'text/xml'], ['X-Key', 'k']) }));
+    expect(settings['headers']).toEqual({ 'X-Key': 'k' });
+    expect(settings['contentType']).toBe('text/plain; charset=UTF-8');
+  });
+
+  it('keeps the headers and parameters of an export before Mirth 3.2, which has no lists of values', () => {
+    const row = '<entry><string>X-Key</string><string>k</string></entry>';
+    expect(sent(sender({ headers: row, parameters: row }))).toMatchObject({ headers: { 'X-Key': 'k' }, parameters: { 'X-Key': 'k' } });
   });
 
   it('that is disabled in Mirth warns and holds nothing', () => {
@@ -112,9 +134,13 @@ describe('an HTTP Sender', () => {
 
   it.each([
     ['a proxy', { useProxyServer: 'true', proxyAddress: 'proxy.example' }, 'through a proxy'],
-    ['an XML form of the answer', { responseXmlBody: 'true' }, 'wraps the answer in XML'],
+    ['an XML form of the answer', { responseXmlBody: 'true' }, 'wraps the answer in XML for scripts'],
+    ['an XML form of the answer and what came with it', { responseXmlBody: 'true', responseIncludeMetadata: 'true' }, 'wraps the answer in XML, with its status and headers, for scripts'],
+    ['an XML form of the answer in an export of Mirth 3.0', { includeHeadersInResponse: 'true' }, 'wraps the answer in XML, with its status and headers, for scripts'],
     ['the server\'s default charset', { charset: 'DEFAULT_ENCODING' }, 'default charset'],
-    ['no limit on the wait for an answer', { socketTimeout: '0' }, 'waits for an answer without a limit'],
+    ['no limit on the wait for an answer', { socketTimeout: '0' }, 'waits for an answer without a limit in Mirth; GalvaniGraph gives up on a send after 5 minutes'],
+    ['a wait longer than any send may take', { socketTimeout: '600000' }, 'waits up to 600000 ms for an answer in Mirth; GalvaniGraph gives up on a send after 5 minutes'],
+    ['a wait written in a way the deploy does not fill', { socketTimeout: '$wait' }, 'waits "$wait" for an answer'],
   ])('with %s warns', (_what, changed, text) => {
     expectWarned(sender(changed), text);
   });
@@ -128,6 +154,7 @@ describe('an HTTP Sender', () => {
     expect(result.warnings).toEqual([]);
     expect(sent(result)['responseTimeout']).toBe(5000);
     expect(validateConnectorProperties('HTTP', 'destination', sent(result)).ok).toBe(true);
+    expect(sent(sender({ socketTimeout: '600000' }))['responseTimeout']).toBe(300000);
   });
 
   it('keeps a wait that the configuration map fills', () => {
@@ -149,6 +176,13 @@ describe('an HTTP Listener', () => {
   it('that gives the channel an XML document of the request holds it', () => {
     expectHeld(listener({ xmlBody: 'true' }), 'an XML document of the request, its multipart parts read');
     expectHeld(listener({ xmlBody: 'true', parseMultipart: 'false', includeMetadata: 'true' }), 'an XML document of the request, with its headers and parameters');
+  });
+
+  it('that did so in an export of Mirth 3.0, which had another name for it, holds it', () => {
+    const { xmlBody: _xml, parseMultipart: _parts, includeMetadata: _metadata, ...old } = LISTENER;
+    const of = (bodyOnly: string): MirthConvertResult => convert(`<properties class="${HTTP}.HttpReceiverProperties" version="3.0.3"><listenerConnectorProperties version="3.0.3"><host>0.0.0.0</host><port>8081</port></listenerConnectorProperties>${xml({ ...old, bodyOnly })}</properties>`, 'HTTP Listener', '');
+    expectHeld(of('false'), 'an XML document of the request, with its headers and parameters in Mirth');
+    expect(of('true').holds).toEqual({});
   });
 
   it('says nothing of the XML settings while they are off', () => {
@@ -179,6 +213,7 @@ describe('an HTTP Listener', () => {
     ['the server\'s default charset for its answer', { charset: 'DEFAULT_ENCODING' }, 'answers in the Mirth server\'s default charset'],
     ['static resources', { staticResources: `<${HTTP}.HttpStaticResource><contextPath>/a</contextPath></${HTTP}.HttpStaticResource><${HTTP}.HttpStaticResource><contextPath>/b</contextPath></${HTTP}.HttpStaticResource>` }, 'serves static resources (/a, /b)'],
     ['a time limit of its own', { timeout: '60000' }, 'closes a connection after 60000 ms'],
+    ['no time limit', { timeout: '0' }, 'never closes a connection for being without traffic'],
   ])('with %s warns', (_what, changed, text) => {
     expectWarned(listener(changed), text);
   });

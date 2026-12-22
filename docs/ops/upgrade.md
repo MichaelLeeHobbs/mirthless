@@ -873,8 +873,8 @@ The Mirth importer now carries or names more of a connector's settings, and impo
 
 Look first for:
 
-- an HTTP Sender with its headers or parameters from a map variable, a multipart form, base64 content, or a charset other than UTF-8;
-- an HTTP Listener that gave its channel XML of the request, or whose answer status a script sets: here it answers 200 to every message it takes.
+- an HTTP Sender with its headers or parameters from a map variable, a multipart form, base64 or gzip content, or a charset other than UTF-8;
+- an HTTP Listener that gave its channel XML of the request, decoded its answer from base64, or has a script set its answer status: here it answers 200 to every message it takes.
 
 A new import also adds `charset=UTF-8` to the Content-Type of an HTTP Sender and of an HTTP Listener's answer, as Mirth does.
 

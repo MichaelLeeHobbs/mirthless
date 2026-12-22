@@ -911,7 +911,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
 
     expect(channel.destinations[0]?.properties).toEqual({
       url: 'http://api/orders/${accession}', method: 'PUT', headers: { 'X-Source': 'HUB, LAB' }, parameters: { site: '${site}' },
-      contentType: 'application/json; charset=UTF-8', basicAuth: { username: 'mirth', password: 's3cret' }, template: '{"a":"${accession}"}',
+      contentType: 'application/json; charset=UTF-8', responseTimeout: 30000, basicAuth: { username: 'mirth', password: 's3cret' }, template: '{"a":"${accession}"}',
     });
     expect(validateConnectorProperties('HTTP', 'destination', channel.destinations[0]?.properties ?? {})).toMatchObject({ ok: true });
     expect(channel.destinations[1]?.properties).toEqual({

@@ -1,17 +1,18 @@
 // A Mirth HTTP Sender and HTTP Listener: what they become here, and what of them does not (D-301).
 // What would change a message, or an answer that says whether it was taken, holds the channel.
 
-import { isPlainObject } from '@galvanigraph/core-util';
+import { isPlainObject, trimEndOf } from '@galvanigraph/core-util';
+import { answerWait, type AnswerWait } from './mirth-answer-wait.js';
 import { httpListenerAuth } from './mirth-not-carried.js';
-import { getBoolean, getNestedRecord, getString, numberOrReference, stringList, toRecordList } from './mirth-xml.js';
+import { getBoolean, getNestedRecord, getString, stringList, toRecordList } from './mirth-xml.js';
 
-const DEFAULT_TIMEOUT = '30000';
+const DEFAULT_TIMEOUT_MS = 30_000;
 const SERVER_DEFAULT = 'DEFAULT_ENCODING';
 const CHARSET_LABEL = /;\s*charset\s*=\s*"?([^";]*)"?/i;
 
 /** GalvaniGraph writes UTF-8. Mirth says which charset it wrote, and a text one that says nothing can be read as ISO-8859-1. A type that a message fills stays as written. */
 function labelledUtf8(contentType: string): string {
-  return contentType.includes('$') ? contentType : `${contentType.replace(CHARSET_LABEL, '')}; charset=UTF-8`;
+  return contentType.includes('$') ? contentType : `${trimEndOf(contentType.replace(CHARSET_LABEL, ''), '; ')}; charset=UTF-8`;
 }
 
 function text(propsNode: Record<string, unknown>, key: string): string {
@@ -24,13 +25,13 @@ function otherCharset(name: string | null): string | null {
   return name === '' ? SERVER_DEFAULT : name;
 }
 
-/** A name with several values keeps them joined with ", ", as one HTTP header carries them. */
+/** A name with several values keeps them joined with ", ", as one HTTP header carries them. Before 3.2, Mirth wrote one value beside the name and no list. */
 function linkedMap(node: unknown): Record<string, string> {
   const result: Record<string, string> = {};
   if (!isPlainObject(node)) return result;
   for (const entry of toRecordList(node['entry'])) {
-    const name = getString(entry, 'string');
-    if (name) result[name] = stringList(entry['list']).join(', ');
+    const [name, value] = stringList(entry);
+    if (name) result[name] = value ?? stringList(entry['list']).join(', ');
   }
   return result;
 }
@@ -52,18 +53,29 @@ function senderCharset(propsNode: Record<string, unknown>): string | null {
   return otherCharset(charset === 'NONE' ? 'ISO-8859-1' : charset);
 }
 
-function senderTimeout(propsNode: Record<string, unknown>): Record<string, unknown> {
-  const timeout = numberOrReference(text(propsNode, 'socketTimeout') || DEFAULT_TIMEOUT);
-  const readable = typeof timeout === 'number' ? timeout > 0 && timeout !== Number(DEFAULT_TIMEOUT) : timeout.includes('${');
-  return readable ? { responseTimeout: timeout } : {};
+function senderWait(propsNode: Record<string, unknown>): AnswerWait {
+  return answerWait(text(propsNode, 'socketTimeout'), DEFAULT_TIMEOUT_MS);
+}
+
+function isHeader(wanted: string): (row: readonly [string, string]) => boolean {
+  return ([name]) => name.trim().toLowerCase() === wanted;
+}
+
+/** With a body, Mirth sends the Content-Type of its setting, whatever the table says. */
+function senderHeaders(propsNode: Record<string, unknown>): Record<string, string> {
+  if (getBoolean(propsNode, 'useHeadersVariable', false)) return {};
+  const rows = Object.entries(linkedMap(propsNode['headers']));
+  return Object.fromEntries(sendsBody(propsNode) ? rows.filter((row) => !isHeader('content-type')(row)) : rows);
 }
 
 export function httpSenderProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {
     method: senderMethod(propsNode),
-    headers: getBoolean(propsNode, 'useHeadersVariable', false) ? {} : linkedMap(propsNode['headers']),
+    headers: senderHeaders(propsNode),
     parameters: getBoolean(propsNode, 'useParametersVariable', false) ? {} : linkedMap(propsNode['parameters']),
-    ...senderTimeout(propsNode),
+    ...senderWait(propsNode).properties,
+    // GalvaniGraph sends one with a DELETE, and with no template that is the message.
+    ...(senderMethod(propsNode) === 'DELETE' ? { template: '' } : {}),
   };
   const contentType = getString(propsNode, 'contentType');
   if (contentType) result['contentType'] = getBoolean(propsNode, 'dataTypeBinary', false) ? contentType : labelledUtf8(contentType);
@@ -80,6 +92,9 @@ function bodyChanges(propsNode: Record<string, unknown>): readonly string[] {
     changes.push('sends its content as a file of a multipart form in Mirth, and GalvaniGraph would send it as the body');
   } else if (/^application\/x-www-form-urlencoded/i.test(text(propsNode, 'contentType'))) {
     changes.push('sends its parameters as the body in Mirth, and GalvaniGraph would send them in the URL with its content as the body');
+  }
+  if (Object.entries(senderHeaders(propsNode)).filter(isHeader('content-encoding')).some(([, value]) => /^\s*(x-)?gzip\s*$/i.test(value))) {
+    changes.push('compresses its content with gzip in Mirth, and GalvaniGraph would send it as it is under a header that says gzip');
   }
   if (getBoolean(propsNode, 'dataTypeBinary', false)) changes.push('decodes its content from base64 in Mirth, and GalvaniGraph would send the base64 text');
   const charset = senderCharset(propsNode);
@@ -111,10 +126,14 @@ export function httpSenderWarnings(propsNode: Record<string, unknown>, destinati
   if (senderCharset(propsNode) === SERVER_DEFAULT) warnings.push(`${prefix} wrote the Mirth server's default charset (often windows-1252 on Windows before Java 18); GalvaniGraph writes UTF-8`);
   // Not its address, which can hold a login.
   if (getBoolean(propsNode, 'useProxyServer', false)) warnings.push(`${prefix} sends through a proxy in Mirth; GalvaniGraph connects to the server itself, so this server must be able to reach it`);
-  if (getBoolean(propsNode, 'responseXmlBody', false)) {
-    warnings.push(`${prefix} wraps the answer in XML, with its status and headers, for scripts and for a caller that gets it; GalvaniGraph gives them the answer's body`);
+  // Mirth 3.0 has one setting for both.
+  const wrapsAll = getBoolean(propsNode, 'includeHeadersInResponse', false);
+  if (wrapsAll || getBoolean(propsNode, 'responseXmlBody', false)) {
+    const metadata = wrapsAll || getBoolean(propsNode, 'responseIncludeMetadata', false) ? ', with its status and headers,' : '';
+    warnings.push(`${prefix} wraps the answer in XML${metadata} for scripts and for a caller that gets it; GalvaniGraph gives them the answer's body`);
   }
-  if (text(propsNode, 'socketTimeout') === '0') warnings.push(`${prefix} waits for an answer without a limit in Mirth; GalvaniGraph waits 30 seconds unless responseTimeout is set`);
+  const wait = senderWait(propsNode).warning;
+  if (wait !== null) warnings.push(`${prefix} ${wait}`);
   return warnings;
 }
 
@@ -149,9 +168,11 @@ function answersNothing(propsNode: Record<string, unknown>): boolean {
 
 function listenerChanges(propsNode: Record<string, unknown>): readonly string[] {
   const changes: string[] = [];
-  if (getBoolean(propsNode, 'xmlBody', false)) {
-    const parts = getBoolean(propsNode, 'parseMultipart', true) ? ', its multipart parts read' : '';
-    const metadata = getBoolean(propsNode, 'includeMetadata', false) ? ', with its headers and parameters' : '';
+  // Mirth 3.0 has one setting, with the opposite meaning, for all three.
+  const wrapsAll = !getBoolean(propsNode, 'bodyOnly', true);
+  if (wrapsAll || getBoolean(propsNode, 'xmlBody', false)) {
+    const parts = !wrapsAll && getBoolean(propsNode, 'parseMultipart', true) ? ', its multipart parts read' : '';
+    const metadata = wrapsAll || getBoolean(propsNode, 'includeMetadata', false) ? ', with its headers and parameters' : '';
     changes.push(`gives the channel an XML document of the request${parts}${metadata} in Mirth, and GalvaniGraph would give it the body (the rest is in the source map)`);
   }
   const status = filledStatus(propsNode);
@@ -175,7 +196,7 @@ function answerHeaders(propsNode: Record<string, unknown>): string | null {
 
 function staticPaths(propsNode: Record<string, unknown>): readonly string[] {
   const list = propsNode['staticResources'];
-  return isPlainObject(list) ? Object.values(list).flatMap(toRecordList).map((resource) => text(resource, 'contextPath')) : [];
+  return isPlainObject(list) ? Object.values(list).flatMap(toRecordList).map((resource) => text(resource, 'contextPath').split('?')[0] ?? '') : [];
 }
 
 function answerWarnings(propsNode: Record<string, unknown>, prefix: string): readonly string[] {
@@ -206,6 +227,8 @@ export function httpListenerWarnings(propsNode: Record<string, unknown>, channel
     warnings.push(`${prefix} keeps binary bodies as base64 in Mirth; GalvaniGraph refuses them (415) unless bodyCharset is base64, which applies to every body`);
   }
   const timeout = text(propsNode, 'timeout');
-  if (timeout !== '' && timeout !== DEFAULT_TIMEOUT) warnings.push(`${prefix} closes a connection after ${timeout} ms without traffic in Mirth, a setting GalvaniGraph does not have`);
+  if (timeout !== '' && timeout !== String(DEFAULT_TIMEOUT_MS)) {
+    warnings.push(`${prefix} ${timeout === '0' ? 'never closes a connection for being without traffic' : `closes a connection after ${timeout} ms without traffic`} in Mirth, a setting GalvaniGraph does not have`);
+  }
   return warnings;
 }
