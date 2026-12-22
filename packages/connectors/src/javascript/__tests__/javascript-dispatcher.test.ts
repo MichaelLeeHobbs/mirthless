@@ -124,16 +124,19 @@ describe('JavaScriptDispatcher.send', () => {
     }
   });
 
-  it('stringifies non-string return values', async () => {
+  it.each([
+    ['a number', 42, '42'],
+    ['false', false, 'false'],
+    ['an object', { id: 7, tags: ['a'] }, '{"id":7,"tags":["a"]}'],
+    ['an array', ['a', 1], '["a",1]'],
+    ['an empty object', {}, '{}'],
+    ['a parsed message', { get: () => '', toString: () => 'MSH|^~\\&|' }, 'MSH|^~\\&|'],
+  ])('answers with the text of %s', async (_what, value, content) => {
     const dispatcher = new JavaScriptDispatcher(makeConfig());
-    dispatcher.setScriptRunner(makeRunner(42));
+    dispatcher.setScriptRunner(makeRunner(value));
     await dispatcher.onStart();
 
-    const result = await dispatcher.send(makeMessage(), makeSignal());
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.content).toBe('42');
-    }
+    expect(await dispatcher.send(makeMessage(), makeSignal())).toMatchObject({ ok: true, value: { status: 'SENT', content } });
   });
 
   it('returns ERROR when script runner fails', async () => {

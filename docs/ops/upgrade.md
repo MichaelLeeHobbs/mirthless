@@ -873,6 +873,10 @@ A File destination with `binary` on wrote what it could decode when the message 
 
 A message in which a script left half of a character, by cutting text in the middle of an emoji, was sent by most destinations with U+FFFD (a question mark in a diamond) in its place, and read SENT. It is now an ERROR on every destination, nothing is sent, and no queue retries it. See "Every destination" in the [connector reference](../user/connector-reference.md) for how to cut text instead.
 
+## An object that a JavaScript destination returns is stored as JSON (#441)
+
+An object or an array that the script of a JAVASCRIPT destination returned was stored as the response `[object Object]`, or as its items with commas between them. It is now JSON, as from a JavaScript source. A response transformer, a later destination or a postprocessor that reads such a response gets the JSON.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
