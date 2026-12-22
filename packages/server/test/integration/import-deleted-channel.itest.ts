@@ -89,6 +89,12 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
     return id;
   }
 
+  /** In that group only. A seeded database puts a new channel in one of its own. */
+  async function moveTo(groupId: string, channelId: string): Promise<void> {
+    await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = $1', [channelId]);
+    await mods.pool.query('INSERT INTO channel_group_members (channel_group_id, channel_id) VALUES ($1, $2)', [groupId, channelId]);
+  }
+
   async function writerOf(groupId: string): Promise<TestActor> {
     const { id } = await userWithRole(mods.pool, 'channel-developer', [groupId]);
     users.push(id);
@@ -120,6 +126,8 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
   describe.each(['SKIP', 'OVERWRITE'] as const)('%s', (mode) => {
     it('brings the channel back under its id with the file\'s settings, its messages and its destinations\' numbers', async () => {
       const file = await exported();
+      const inside = await group();
+      await moveTo(inside, file.id);
       const kept = await message(file.id, 'SENT');
       const before = await row(file.id);
       await del(file.id);
@@ -129,6 +137,7 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
 
       expect(result).toMatchObject({ created: 1, updated: 0, skipped: 0, errors: [] });
       expect(result.notices).toEqual([expect.stringMatching(new RegExp(`^Channel "${file.name}" was deleted here on \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC and is back under its ID, with the messages that were kept, in the channel groups it was in$`))]);
+      expect(await groupsOf(file.id)).toEqual([inside]);
       expect(await row(file.id)).toEqual({ deleted: false, enabled: true, description: 'from the file', revision: before!.revision + 1 });
       expect(numbered(unwrap(await mods.ChannelService.getById(file.id)))).toEqual([[2, 'Clinic'], [1, 'Lab']]);
       expect((await mods.pool.query<{ id: string }>('SELECT id FROM messages WHERE channel_id = $1', [file.id])).rows.map((r) => Number(r.id))).toEqual([kept]);
@@ -245,8 +254,7 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
     it('is a writer of a group it was in, and it stays in that group', async () => {
       const file = await exported();
       const [inside, other] = [await group(), await group()];
-      await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = $1', [file.id]);
-      await mods.pool.query('INSERT INTO channel_group_members (channel_group_id, channel_id) VALUES ($1, $2)', [inside, file.id]);
+      await moveTo(inside, file.id);
       await message(file.id, 'SENT');
       await del(file.id);
 
