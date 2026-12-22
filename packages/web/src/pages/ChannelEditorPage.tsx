@@ -1,6 +1,6 @@
 import { useAddressId } from '../hooks/use-address-id.js';
 import { useBeforeUnload } from '../hooks/use-beforeunload.js';
-import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode, type SyntheticEvent } from 'react';
+import { useState, useEffect, useCallback, useMemo, type ReactNode, type SyntheticEvent } from 'react';
 import { useLocation, useNavigate, useBlocker } from 'react-router';
 import { useForm } from 'react-hook-form';
 import Box from '@mui/material/Box';
@@ -159,8 +159,10 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const [sourceTransformer, setSourceTransformer] = useState<TransformerFormValues>(createDefaultTransformer());
 
   const [extraDirty, setExtraDirty] = useState(false);
+  /** Of the channel the form was filled from. */
+  const [revision, setRevision] = useState(0);
 
-  const { data: channel, isLoading, isError, error: loadError } = useChannel(isEditMode ? id : null);
+  const { data: channel, isPending, isError, error: loadError } = useChannel(isEditMode ? id : null);
   const createChannel = useCreateChannel();
   const updateChannel = useUpdateChannel();
   const isSaving = createChannel.isPending || updateChannel.isPending;
@@ -192,128 +194,116 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   );
   const sourceConnectorProperties = watch('sourceConnectorProperties');
 
-  const prevConnectorTypeRef = useRef(sourceConnectorType);
-  // Set while loading from the server, so the type-change effect keeps the loaded properties.
-  const isResettingRef = useRef(false);
+  const fillForm = useCallback((channel: ChannelDetail): void => {
+    setRevision(channel.revision);
+    reset({
+      name: channel.name,
+      description: channel.description ?? '',
+      enabled: channel.enabled,
+      inboundDataType: channel.inboundDataType,
+      outboundDataType: channel.outboundDataType,
+      sourceConnectorType: channel.sourceConnectorType,
+      sourceConnectorProperties: channel.sourceConnectorProperties,
+      initialState: channel.initialState,
+      responseMode: channel.responseMode,
+    });
 
-  useEffect(() => {
-    if (channel && isEditMode) {
-      isResettingRef.current = true;
-      reset({
-        name: channel.name,
-        description: channel.description ?? '',
-        enabled: channel.enabled,
-        inboundDataType: channel.inboundDataType,
-        outboundDataType: channel.outboundDataType,
-        sourceConnectorType: channel.sourceConnectorType,
-        sourceConnectorProperties: channel.sourceConnectorProperties,
-        initialState: channel.initialState,
-        responseMode: channel.responseMode,
+    setDestinations(channel.destinations.map((d) => {
+      const dFilter = channel.filters.find((f) => f.connectorId === d.id);
+      const dTransformer = channel.transformers.find((t) => t.connectorId === d.id);
+
+      return {
+        id: d.id,
+        metaDataId: d.metaDataId,
+        name: d.name,
+        enabled: d.enabled,
+        connectorType: d.connectorType,
+        properties: d.properties,
+        queueMode: d.queueMode,
+        retryCount: d.retryCount,
+        retryIntervalMs: d.retryIntervalMs,
+        rotateQueue: d.rotateQueue,
+        queueThreadCount: d.queueThreadCount,
+        waitForPrevious: d.waitForPrevious,
+        filter: dFilter
+          ? {
+              rules: dFilter.rules.map(ruleFromApi),
+            }
+          : createDefaultFilter(),
+        transformer: dTransformer
+          ? {
+              inboundDataType: dTransformer.inboundDataType,
+              outboundDataType: dTransformer.outboundDataType,
+              inboundTemplate: dTransformer.inboundTemplate ?? null,
+              outboundTemplate: dTransformer.outboundTemplate ?? null,
+              inboundProperties: (dTransformer.inboundProperties as Record<string, unknown> | undefined) ?? {},
+              outboundProperties: (dTransformer.outboundProperties as Record<string, unknown> | undefined) ?? {},
+              steps: dTransformer.steps.map(stepFromApi),
+            }
+          : createDefaultTransformer(),
+        responseTransformer: d.responseTransformer ?? '',
+        responseTransformerLanguage: loadedScriptLanguage(d.responseTransformer, d.responseTransformerLanguage),
+      };
+    }));
+
+    const scriptMap: ScriptsFormValues = { ...DEFAULT_SCRIPTS, languages: { ...DEFAULT_SCRIPTS.languages } };
+    for (const s of channel.scripts) {
+      const key = s.scriptType.toLowerCase() as keyof ScriptsFormValues['languages'];
+      if (key in scriptMap.languages) {
+        scriptMap[key] = s.script;
+        scriptMap.languages[key] = loadedScriptLanguage(s.script, s.language);
+      }
+    }
+    setScripts(scriptMap);
+
+    setAdvanced({
+      messageStorageMode: channel.messageStorageMode,
+      encryptData: channel.encryptData,
+      removeContentOnCompletion: channel.removeContentOnCompletion,
+      removeAttachmentsOnCompletion: channel.removeAttachmentsOnCompletion,
+      pruningEnabled: channel.pruningEnabled,
+      pruningMaxAgeDays: channel.pruningMaxAgeDays,
+      pruningArchiveEnabled: channel.pruningArchiveEnabled,
+      scriptTimeoutSeconds: channel.scriptTimeoutSeconds ?? 30,
+      metadataColumns: channel.metadataColumns.map((c) => ({
+        name: c.name,
+        dataType: c.dataType,
+        mappingExpression: c.mappingExpression,
+      })),
+    });
+
+    const srcFilter = channel.filters.find((f) => f.connectorId === null);
+    if (srcFilter) {
+      setSourceFilter({
+        rules: srcFilter.rules.map(ruleFromApi),
       });
-      prevConnectorTypeRef.current = channel.sourceConnectorType;
+    } else {
+      setSourceFilter(createDefaultFilter());
+    }
 
-      setDestinations(channel.destinations.map((d) => {
-        const dFilter = channel.filters.find((f) => f.connectorId === d.id);
-        const dTransformer = channel.transformers.find((t) => t.connectorId === d.id);
-
-        return {
-          id: d.id,
-          metaDataId: d.metaDataId,
-          name: d.name,
-          enabled: d.enabled,
-          connectorType: d.connectorType,
-          properties: d.properties,
-          queueMode: d.queueMode,
-          retryCount: d.retryCount,
-          retryIntervalMs: d.retryIntervalMs,
-          rotateQueue: d.rotateQueue,
-          queueThreadCount: d.queueThreadCount,
-          waitForPrevious: d.waitForPrevious,
-          filter: dFilter
-            ? {
-                rules: dFilter.rules.map(ruleFromApi),
-              }
-            : createDefaultFilter(),
-          transformer: dTransformer
-            ? {
-                inboundDataType: dTransformer.inboundDataType,
-                outboundDataType: dTransformer.outboundDataType,
-                inboundTemplate: dTransformer.inboundTemplate ?? null,
-                outboundTemplate: dTransformer.outboundTemplate ?? null,
-                inboundProperties: (dTransformer.inboundProperties as Record<string, unknown> | undefined) ?? {},
-                outboundProperties: (dTransformer.outboundProperties as Record<string, unknown> | undefined) ?? {},
-                steps: dTransformer.steps.map(stepFromApi),
-              }
-            : createDefaultTransformer(),
-          responseTransformer: d.responseTransformer ?? '',
-          responseTransformerLanguage: loadedScriptLanguage(d.responseTransformer, d.responseTransformerLanguage),
-        };
-      }));
-
-      const scriptMap: ScriptsFormValues = { ...DEFAULT_SCRIPTS, languages: { ...DEFAULT_SCRIPTS.languages } };
-      for (const s of channel.scripts) {
-        const key = s.scriptType.toLowerCase() as keyof ScriptsFormValues['languages'];
-        if (key in scriptMap.languages) {
-          scriptMap[key] = s.script;
-          scriptMap.languages[key] = loadedScriptLanguage(s.script, s.language);
-        }
-      }
-      setScripts(scriptMap);
-
-      setAdvanced({
-        messageStorageMode: channel.messageStorageMode,
-        encryptData: channel.encryptData,
-        removeContentOnCompletion: channel.removeContentOnCompletion,
-        removeAttachmentsOnCompletion: channel.removeAttachmentsOnCompletion,
-        pruningEnabled: channel.pruningEnabled,
-        pruningMaxAgeDays: channel.pruningMaxAgeDays,
-        pruningArchiveEnabled: channel.pruningArchiveEnabled,
-        scriptTimeoutSeconds: channel.scriptTimeoutSeconds ?? 30,
-        metadataColumns: channel.metadataColumns.map((c) => ({
-          name: c.name,
-          dataType: c.dataType,
-          mappingExpression: c.mappingExpression,
-        })),
+    const srcTransformer = channel.transformers.find((t) => t.connectorId === null);
+    if (srcTransformer) {
+      setSourceTransformer({
+        inboundDataType: srcTransformer.inboundDataType,
+        outboundDataType: srcTransformer.outboundDataType,
+        inboundTemplate: srcTransformer.inboundTemplate ?? null,
+        outboundTemplate: srcTransformer.outboundTemplate ?? null,
+        inboundProperties: (srcTransformer.inboundProperties as Record<string, unknown> | undefined) ?? {},
+        outboundProperties: (srcTransformer.outboundProperties as Record<string, unknown> | undefined) ?? {},
+        steps: srcTransformer.steps.map(stepFromApi),
       });
-
-      const srcFilter = channel.filters.find((f) => f.connectorId === null);
-      if (srcFilter) {
-        setSourceFilter({
-          rules: srcFilter.rules.map(ruleFromApi),
-        });
-      } else {
-        setSourceFilter(createDefaultFilter());
-      }
-
-      const srcTransformer = channel.transformers.find((t) => t.connectorId === null);
-      if (srcTransformer) {
-        setSourceTransformer({
-          inboundDataType: srcTransformer.inboundDataType,
-          outboundDataType: srcTransformer.outboundDataType,
-          inboundTemplate: srcTransformer.inboundTemplate ?? null,
-          outboundTemplate: srcTransformer.outboundTemplate ?? null,
-          inboundProperties: (srcTransformer.inboundProperties as Record<string, unknown> | undefined) ?? {},
-          outboundProperties: (srcTransformer.outboundProperties as Record<string, unknown> | undefined) ?? {},
-          steps: srcTransformer.steps.map(stepFromApi),
-        });
-      } else {
-        setSourceTransformer(createDefaultTransformer());
-      }
-
-      setExtraDirty(false);
+    } else {
+      setSourceTransformer(createDefaultTransformer());
     }
-  }, [channel, isEditMode, reset]);
 
+    setExtraDirty(false);
+  }, [reset]);
+
+  // Unsaved edits stay, with the revision they were made on: their save then gets the server's conflict instead of undoing
+  // someone else's change unseen (D-441). After a save this brings the ids the server gave new destinations.
   useEffect(() => {
-    if (isResettingRef.current) {
-      isResettingRef.current = false;
-      return;
-    }
-    if (sourceConnectorType !== prevConnectorTypeRef.current) {
-      prevConnectorTypeRef.current = sourceConnectorType;
-      setValue('sourceConnectorProperties', {}, { shouldDirty: true });
-    }
-  }, [sourceConnectorType, setValue]);
+    if (channel && !isDirty && channel.revision >= revision) fillForm(channel);
+  }, [channel, isDirty, revision, fillForm]);
 
   const blocker = useBlocker(isDirty && !isSaving);
   useBeforeUnload(isDirty && !isSaving);
@@ -514,7 +504,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
 
     try {
       if (isEditMode) {
-        await updateChannel.mutateAsync({
+        const updated = await updateChannel.mutateAsync({
           id,
           input: {
             name: data.name,
@@ -547,10 +537,18 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
             metadataColumns: buildMetadataPayload(),
             filters: buildFiltersPayload() as UpdateChannelInput['filters'],
             transformers: buildTransformersPayload() as UpdateChannelInput['transformers'],
-            revision: channel!.revision,
+            revision,
           },
         });
+        // What was sent, not the answer, which masks the credentials.
+        reset(data);
+        // They come in the order sent. A new one sent again under its temporary id would be another destination.
+        setDestinations((sent) => sent.map((d, i) => {
+          const stored = updated.destinations[i];
+          return stored ? { ...d, id: stored.id, metaDataId: stored.metaDataId } : d;
+        }));
         setExtraDirty(false);
+        setRevision(updated.revision);
         setSaveSuccess(true);
       } else {
         const created = await createChannel.mutateAsync({
@@ -582,7 +580,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     }
   };
 
-  if (isEditMode && isLoading) {
+  if (isEditMode && isPending) {
     return (
       <Box>
         <Skeleton variant="text" width={300} height={48} sx={{ mb: 2 }} />
@@ -591,7 +589,8 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     );
   }
 
-  if (isEditMode && isError) {
+  // A failed read hides no unsaved edits.
+  if (isEditMode && isError && !isDirty) {
     return (
       <Box>
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -667,15 +666,17 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
 
       <ScriptDataTypeContext.Provider value={inboundDataType}>
       <ScriptTestSampleContext.Provider value={testSample}>
-      <Paper sx={{ p: { xs: 1.5, sm: 3 } }}>
+      {/* What was typed during a save would be lost with it: the form then takes what was sent as its saved state. */}
+      <Paper sx={{ p: { xs: 1.5, sm: 3 } }} inert={isSaving}>
         <TabPanel value={activeTab} index={0}>
           {!isEditMode && <Box sx={{ mb: 2, maxWidth: 480 }}><NewChannelGroupField value={newGroupId} onChange={setNewGroupId} /></Box>}
           <SummaryTab
+            onSourceTypeChange={() => { handlePropertiesChange({}); }}
             control={control}
             errors={errors}
             isEditMode={isEditMode}
             channelId={id}
-            revision={channel?.revision}
+            revision={revision}
             advancedValues={advanced}
             onAdvancedChange={handleAdvancedChange}
           />

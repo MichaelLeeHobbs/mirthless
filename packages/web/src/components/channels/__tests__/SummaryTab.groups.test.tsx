@@ -46,6 +46,7 @@ function Harness(): ReactNode {
       revision={1}
       advancedValues={ADVANCED}
       onAdvancedChange={vi.fn()}
+      onSourceTypeChange={vi.fn()}
     />
   );
 }

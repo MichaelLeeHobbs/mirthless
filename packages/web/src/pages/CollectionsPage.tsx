@@ -89,6 +89,8 @@ export function CollectionsPage(): ReactNode {
     setDialogError(null);
   };
 
+  const saving = createCollection.isPending || updateCollection.isPending;
+
   const handleSave = (): void => {
     const indexedFields = parseFields(fieldsInput);
     const trimmedTtl = ttlInput.trim();
@@ -210,9 +212,9 @@ export function CollectionsPage(): ReactNode {
         </Table>
       </TableContainer>
 
-      <Dialog open={dialogOpen} onClose={handleClose} maxWidth="sm" fullWidth>
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) handleClose(); }} maxWidth="sm" fullWidth>
         <DialogTitle>{editingId ? 'Edit Collection' : 'Create Collection'}</DialogTitle>
-        <DialogContent>
+        <DialogContent inert={saving}>
           {dialogError && <Alert severity="error" sx={{ mb: 2 }}>{dialogError}</Alert>}
           <TextField autoFocus margin="dense" label="Name" fullWidth value={name} onChange={(e) => { setName(e.target.value); }} />
           <TextField margin="dense" label="Description" fullWidth value={description} onChange={(e) => { setDescription(e.target.value); }} />
@@ -235,11 +237,11 @@ export function CollectionsPage(): ReactNode {
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={handleClose}>Cancel</Button>
+          <Button onClick={handleClose} disabled={saving}>Cancel</Button>
           <Button
             onClick={handleSave}
             variant="contained"
-            disabled={!name.trim() || parseFields(fieldsInput).length === 0 || !canWrite || createCollection.isPending || updateCollection.isPending}
+            disabled={!name.trim() || parseFields(fieldsInput).length === 0 || !canWrite || saving}
           >
             {editingId ? 'Update' : 'Create'}
           </Button>
