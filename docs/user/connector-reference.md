@@ -372,6 +372,8 @@ A statement that takes too long is stopped by the database, so a failed statemen
 
 Set `tls` to true to connect over TLS. The database server's certificate is then verified against the Node trust store, and an untrusted one fails the connection. With `tls` off the connection, and the PHI in it, is plaintext.
 
+MySQL 8 keeps the logins it has seen in memory, and forgets them when it restarts, when the user's password changes and at `FLUSH PRIVILEGES`. The next login of that user (one with `caching_sha2_password`, the default) must send the password itself, which needs TLS or, without it, the public key of the server to encrypt it with. So a MySQL connection without `tls` that has no `serverPublicKey` can work for months and then fail after the server restarts, with an error that names both settings. The server asks in the same way when the username or password is wrong, so without TLS or a key that is the same error, and not `Access denied`: check them first when the connection is new. Turn on `tls`, which protects the PHI as well, or set `serverPublicKey` to the value that `SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key'` gives on the server, from `-----BEGIN PUBLIC KEY-----` to `-----END PUBLIC KEY-----` with its line breaks (end the statement with `\G` in the `mysql` client). `public_key.pem` in the server's data directory holds the same key unless its configuration names another file; never use `private_key.pem`, which is refused. Get it over a connection you trust, such as on the server itself: whoever can put a key of their own there can read the password. The connector never asks the server for its key, because anyone on the network in between could answer (D-418). A server that is given a new key pair refuses the login as `Access denied` until the setting has the new key. While the server remembers the login, the key is not used, so Test Connection succeeds without it, or with a wrong one. A user with the older `sha256_password` needs `tls` or the key at every login.
+
 ### DATABASE as a source
 
 | Property | Required | Notes |
@@ -388,6 +390,7 @@ Set `tls` to true to connect over TLS. The database server's certificate is then
 | `pollingIntervalMs` | No | Milliseconds between polls, a whole number from 100 to 2147483647 (about 24.8 days). Defaults to 5000. |
 | `rowFormat` | No | `JSON`, the only format. |
 | `tls` | No | `true` connects over TLS with certificate verification. `true` or `false` only. |
+| `serverPublicKey` | No | MySQL without `tls` only: the public key of the server, in PEM form, which a login needs after the server restarts. See [DATABASE security](#database-security). PostgreSQL ignores it, and so does a connection with `tls` on. |
 
 ### DATABASE as a destination
 
@@ -403,6 +406,7 @@ Set `tls` to true to connect over TLS. The database server's certificate is then
 | `useTransaction` | No | `true` runs the statement in a transaction. |
 | `returnGeneratedKeys` | No | `true` makes the response a JSON array instead of the affected row count. On PostgreSQL it holds the rows the statement returns, which is `[]` unless the query has a `RETURNING` clause (such as `RETURNING id`). On MySQL a write gives `[{"insertId": <n>}]` with the first generated id, or `[]` when no id was generated; a `SELECT` gives its rows. |
 | `tls` | No | `true` connects over TLS with certificate verification. `true` or `false` only. |
+| `serverPublicKey` | No | MySQL without `tls` only: the public key of the server, in PEM form, which a login needs after the server restarts. See [DATABASE security](#database-security). PostgreSQL ignores it, and so does a connection with `tls` on. |
 
 A key neither table lists refuses to deploy, naming the key.
 

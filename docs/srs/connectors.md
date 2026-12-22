@@ -182,6 +182,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DB-04 | A Database source that marks rows shall mark each row whose message is recorded, also when marking another row fails or the poll's transaction is rolled back. | P1 | Test | Proposed |
 | CONN-DB-05 | A value from a message shall reach a database only as a bound parameter and never as part of the statement's text. | P1 | Test | Proposed |
 | CONN-DB-06 | When the system gives up on a database statement, the statement shall be ended at the database too, so that it cannot take effect after its message is sent again. | P1 | Test | Proposed |
+| CONN-DB-07 | A Database connector shall send its password over a connection without TLS only encrypted with a key that someone has set on it, never with one the server offers, and a login that needs a key it does not have shall fail with an error that names the settings. | P1 | Test | Proposed |
 
 - CONN-DB-01: source: docs/user/capabilities.md "Read and write PostgreSQL", "Read and write MySQL/MariaDB" (Partial: no CI test against a real server); D-182 (JSON only), D-259. SQL Server and Oracle are CONN-NEW-05 and CONN-NEW-06.
 - CONN-DB-02: source: D-259 ("MySQL values stay exact"), D-208 (values are never converted because of what they look like), D-182 (the same row shape for every vendor). PostgreSQL columns go through the driver's default conversion (`packages/connectors/src/database/connection-pool.ts`), which reads a date in the server's time zone.
@@ -189,6 +190,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DB-04: source: D-216 (each row in its own savepoint), D-259 (rows dispatched before a failed transaction are marked again, not sent again).
 - CONN-DB-05: source: docs/user/connector-reference.md "DATABASE: what it does"; AGENTS.md "No raw SQL".
 - CONN-DB-06: source: D-259 (the server's limit is 5 seconds below the client's on MySQL). On PostgreSQL both limits are 30 seconds.
+- CONN-DB-07: source: D-418, #538. The MySQL driver fetched the key by itself until 2026-12-21.
 
 ## JavaScript (JS)
 
