@@ -31,7 +31,7 @@ interface CommandPaletteProps {
 function usePaletteCommands(onShowShortcuts: () => void): readonly PaletteCommand[] {
   const navigate = useNavigate();
   const { has, hasAny } = usePermissions();
-  const { data: channels } = useChannels(1, 100);
+  const { data: channels } = useChannels();
   const { data: collections } = useCollections(has(PERMISSION.COLLECTIONS_READ));
   const themeMode = useUiStore((state) => state.themeMode);
   const toggleThemeMode = useUiStore((state) => state.toggleThemeMode);
@@ -46,7 +46,7 @@ function usePaletteCommands(onShowShortcuts: () => void): readonly PaletteComman
       { id: 'page:/system/pruner', label: 'Data pruner', section: 'Pages', keywords: 'system prune', run: go('/system/pruner') },
       { id: 'page:/system/backup', label: 'Backup & restore', section: 'Pages', keywords: 'system export import', run: go('/system/backup') },
     ] : [];
-    const channelCommands: PaletteCommand[] = (channels?.data ?? []).flatMap((c) => [
+    const channelCommands: PaletteCommand[] = (channels ?? []).flatMap((c) => [
       { id: `channel:${c.id}`, label: c.name, section: 'Channels', keywords: 'edit open channel', run: go(`/channels/${c.id}`) },
       { id: `messages:${c.id}`, label: `${c.name} messages`, section: 'Channels', keywords: 'browse search', run: go(`/channels/${c.id}/messages`) },
     ]);

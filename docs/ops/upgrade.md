@@ -456,6 +456,10 @@ A custom role or API key with `settings:write` can remove them too. A channel th
 
 An alert whose regex filter does not compile never fired, and nothing said so. Saving one is now refused with the reason. One saved earlier is kept, still never fires, and logs a warning when a channel it covers deploys: look for "its regex filter does not compile" after the upgrade. Restoring a backup that would create or overwrite such an alert reports it and restores the others; in Skip mode, one the server already has is skipped as before.
 
+## Check alerts on a server with more than 100 channels (#598)
+
+The alert editor showed the first 100 channels by name and saved only those it showed. A channel past them that an alert watched was taken off when someone changed the alert's channels, and an alert left with none watches every channel. The upgrade cannot tell which alerts that happened to, so open the alerts that are for chosen channels, and those that watch every channel, and check that they watch what you mean. The same goes for a deleted channel on a server of any size: an edit took it off, and it stays off when the channel is restored.
+
 ## Imports keep stored credentials and script timeouts (#334)
 
 Importing a channel with `OVERWRITE`, or restoring a backup with it, used to clear every connector credential the target had, because the file masks them. It now keeps a stored credential while the connector is the same one and still goes to the same place as the same user, and clears it otherwise ([Credentials](api-automation.md#credentials)). A pipeline that puts the credentials back after each import can stop doing so. A connector an earlier import or restore left without its credential still needs it entered: look for destinations that deploy without one, such as HTTP with an `Authorization` header.

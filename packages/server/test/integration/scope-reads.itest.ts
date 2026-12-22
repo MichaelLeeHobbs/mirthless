@@ -79,6 +79,28 @@ describeIntegration('system reads and Test Connection under a scope (real Postgr
     expect(one.json.data).toMatchObject({ channelIds: [LAB_CHANNEL], outsideScopeCount: 1 });
   });
 
+  it('gives someone who may change alerts every channel of one, and keeps those they cannot see when they save them back (#598)', async () => {
+    const writer = await userWithRole(mods.pool, await customRole(['alerts:read', 'alerts:write']), null);
+    users.push(writer.id);
+    await mods.pool.query(
+      `WITH a AS (INSERT INTO assignments (user_id, role_id, all_channels) SELECT $1, id, false FROM roles WHERE name = 'channel-viewer' RETURNING id)
+       INSERT INTO assignment_groups (assignment_id, channel_group_id) SELECT id, $2 FROM a`,
+      [writer.id, lab],
+    );
+    const asWriter = <T>(method: string, path: string, body?: unknown): Promise<ApiAnswer<T>> => apiCall<T>(base, writer.token, method, path, body);
+
+    const listed = await asWriter<{ data: Array<{ id: string }> }>('GET', '/channels?pageSize=100');
+    expect(listed.json.data!.data.map((c) => c.id)).toEqual([LAB_CHANNEL]);
+    const read = await asWriter<{ channelIds: string[]; outsideScopeCount: number; revision: number }>('GET', `/alerts/${alertId}`);
+    expect(read.json.data).toMatchObject({ outsideScopeCount: 0 });
+    expect([...read.json.data!.channelIds].sort()).toEqual([LAB_CHANNEL, RAD_CHANNEL].sort());
+
+    const saved = await asWriter('PUT', `/alerts/${alertId}`, { revision: read.json.data!.revision, channelIds: read.json.data!.channelIds });
+    expect(saved.status, JSON.stringify(saved.json.error)).toBe(200);
+    const { rows } = await mods.pool.query<{ channel_id: string }>('SELECT channel_id FROM alert_channels WHERE alert_id = $1', [alertId]);
+    expect(rows.map((r) => r.channel_id).sort()).toEqual([LAB_CHANNEL, RAD_CHANNEL].sort());
+  });
+
   it('counts only in-scope channels for a tag, and lists only in-scope pruner and channel statistics', async () => {
     const tags = await call<Array<{ id: string; assignmentCount: number }>>('GET', '/tags');
     expect(tags.json.data!.find((t) => t.id === tagId)?.assignmentCount).toBe(1);
