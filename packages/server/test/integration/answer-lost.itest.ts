@@ -231,7 +231,7 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
       ['alone', (id: number): Promise<ApiAnswer<unknown>> => apiCall(base, sender.token, 'DELETE', `/channels/${channelId}/messages/${String(id)}`),
         (id: number): unknown => ({ name: 'MESSAGE_DELETED', level: 'WARN', userId: sender.id, attributes: { messageId: id } })],
       ['in bulk', (id: number): Promise<ApiAnswer<unknown>> => apiCall(base, sender.token, 'DELETE', `/channels/${channelId}/messages/bulk`, { messageIds: [id] }),
-        (): unknown => ({ name: 'MESSAGES_DELETED', level: 'INFO', userId: sender.id, attributes: { deletedCount: 1 } })],
+        (id: number): unknown => ({ name: 'MESSAGES_DELETED', level: 'INFO', userId: sender.id, attributes: { deletedCount: 1, messageIds: [id] } })],
     ] as const;
 
     it('a resend that was made has its event, although its answer was lost', async () => {

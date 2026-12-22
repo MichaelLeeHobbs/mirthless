@@ -195,12 +195,12 @@ describe('MessageReprocessService, deleting', () => {
   };
   const context = { userId: 'user-1', ipAddress: '10.0.0.7' };
 
-  it('in bulk deletes what nothing works on, and names the rest', async () => {
+  it('in bulk deletes what nothing works on and names the rest, and the event names only what was deleted', async () => {
     outcome([1, 2], [3]);
 
     expect(await MessageReprocessService.bulkDelete('ch-001', [1, 2, 3], context)).toMatchObject({ ok: true, value: { deletedCount: 2, refusedIds: [3] } });
     expect(mockCreateInTx).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({
-      name: 'MESSAGES_DELETED', level: 'INFO', userId: 'user-1', ipAddress: '10.0.0.7', attributes: { deletedCount: 2 },
+      name: 'MESSAGES_DELETED', level: 'INFO', userId: 'user-1', ipAddress: '10.0.0.7', attributes: { deletedCount: 2, messageIds: [1, 2] },
     }));
   });
 
@@ -232,7 +232,7 @@ describe('MessageReprocessService, deleting', () => {
     await MessageReprocessService.deleteMessage('ch-001', 2, context);
 
     expect(mockCreateInTx.mock.calls.map(([, event]: { name: string; level: string; attributes: unknown }[]) => [event!.name, event!.level, event!.attributes])).toEqual([
-      ['MESSAGES_DELETED', 'WARN', { deletedCount: 2, unfinishedIds: [2] }],
+      ['MESSAGES_DELETED', 'WARN', { deletedCount: 2, messageIds: [1, 2], unfinishedIds: [2] }],
       ['MESSAGE_DELETED', 'WARN', { messageId: 2, unfinished: true }],
     ]);
   });

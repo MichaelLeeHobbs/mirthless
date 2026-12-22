@@ -192,7 +192,7 @@ describeIntegration('Deleting a message that is still worked on (real Postgres, 
       expect(await received()).toEqual(['first']);
       expect(await leftBehind()).toEqual({});
       expect(await auditEvents()).toEqual([
-        { name: 'MESSAGES_DELETED', level: 'WARN', userId: actor.userId, attributes: { deletedCount: 1, unfinishedIds: [second] } },
+        { name: 'MESSAGES_DELETED', level: 'WARN', userId: actor.userId, attributes: { deletedCount: 1, messageIds: [second], unfinishedIds: [second] } },
       ]);
     });
 
