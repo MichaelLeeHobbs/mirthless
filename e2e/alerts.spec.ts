@@ -10,8 +10,14 @@ interface AlertRow { readonly id: string; readonly name: string; readonly descri
 let api: APIRequestContext;
 
 async function ownAlerts(): Promise<readonly AlertRow[]> {
-  const list = await getData<{ data: AlertRow[] }>(api, '/alerts?pageSize=100');
-  return list.data.filter((a) => a.name.startsWith(TEST_ALERT.name));
+  const own: AlertRow[] = [];
+  let pages = 1;
+  for (let page = 1; page <= pages; page++) {
+    const list = await getData<{ data: AlertRow[]; pagination: { totalPages: number } }>(api, `/alerts?page=${String(page)}&pageSize=100`);
+    own.push(...list.data.filter((a) => a.name.startsWith(TEST_ALERT.name)));
+    pages = list.pagination.totalPages;
+  }
+  return own;
 }
 
 test.describe('Alerts', () => {
