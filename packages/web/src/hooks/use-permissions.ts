@@ -10,6 +10,8 @@ export interface PermissionApi {
   /** On every channel or on some. */
   readonly has: (permission: PermissionString) => boolean;
   readonly hasEverywhere: (permission: PermissionString) => boolean;
+  /** On a channel in these groups. */
+  readonly hasOnGroups: (permission: PermissionString, groupIds: readonly string[]) => boolean;
   readonly hasAny: (permissions: readonly PermissionString[]) => boolean;
   readonly hasAll: (permissions: readonly PermissionString[]) => boolean;
 }
@@ -26,6 +28,9 @@ export function usePermissions(): PermissionApi {
       has,
       // A server that sends no grants gave every permission on every channel.
       hasEverywhere: (permission): boolean => (grants ? grants.some((g) => g.permission === permission && g.scope === ALL_CHANNELS) : has(permission)),
+      hasOnGroups: (permission, groupIds): boolean => (grants
+        ? grants.some((g) => g.permission === permission && (g.scope === ALL_CHANNELS || g.scope.some((id) => groupIds.includes(id))))
+        : has(permission)),
       hasAny: (perms): boolean => perms.some(has),
       hasAll: (perms): boolean => perms.every(has),
     };

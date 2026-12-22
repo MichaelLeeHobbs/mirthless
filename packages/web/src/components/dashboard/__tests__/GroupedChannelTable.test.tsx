@@ -5,16 +5,17 @@ import { render, screen, cleanup, act, fireEvent, waitFor, within } from '@testi
 import { ThemeProvider } from '@mui/material/styles';
 import type { ComponentProps, ReactNode } from 'react';
 import type { DragEndEvent } from '@dnd-kit/core';
+import { ALL_CHANNELS, type ChannelGroupId, type GrantEntry, type Permission } from '@galvanigraph/core-models';
 import { darkTheme } from '../../../styles/theme.js';
+import { useAuthStore } from '../../../stores/auth.store.js';
 
 const setGroups = vi.fn();
 const updateGroup = vi.fn();
 const deleteGroup = vi.fn();
 const refreshGroups = vi.fn();
 const notify = vi.fn();
+const deploy = vi.fn();
 const IN_BOTH = [{ channelGroupId: 'g1', channelId: 'c1' }, { channelGroupId: 'g2', channelId: 'c1' }];
-let granted = new Set<string>(['channels:read', 'channels:write']);
-let everywhere = true;
 let saving = false;
 let onDragEnd: ((e: DragEndEvent) => void) | undefined;
 
@@ -37,19 +38,25 @@ vi.mock('../../../hooks/use-channel-groups.js', () => ({
   useGroupMemberships: () => ({ data: IN_BOTH, error: null, refetch: vi.fn() }),
 }));
 vi.mock('../../../hooks/use-deployment.js', () => ({
-  useDeploymentAction: () => ({ mutate: vi.fn() }),
+  useDeploymentAction: () => ({ mutate: deploy }),
 }));
 vi.mock('../../../hooks/use-channels.js', () => ({
   useToggleChannelEnabled: () => ({ mutate: vi.fn() }),
-}));
-vi.mock('../../../hooks/use-permissions.js', () => ({
-  usePermissions: () => ({ has: (p: string) => granted.has(p), hasEverywhere: (p: string) => everywhere && granted.has(p) }),
 }));
 vi.mock('../../../stores/notification.store.js', () => ({
   useNotification: () => ({ notify }),
 }));
 
 import { GroupedChannelTable } from '../GroupedChannelTable.js';
+
+/** Each permission on every channel, or on the groups named. */
+function signIn(held: Partial<Record<Permission, typeof ALL_CHANNELS | readonly string[]>>): void {
+  const grants = Object.entries(held).map(([permission, scope]) => ({ permission, scope }) as { permission: Permission; scope: typeof ALL_CHANNELS | readonly ChannelGroupId[] } satisfies GrantEntry);
+  useAuthStore.setState({
+    user: { id: 'u1', username: 'tester', email: 't@example.org', role: 'custom', permissions: grants.map((g) => g.permission), grants },
+    accessToken: 'token', isAuthenticated: true,
+  });
+}
 
 function stats(channelId: string, channelName: string): ComponentProps<typeof GroupedChannelTable>['statistics'][number] {
   return {
@@ -122,7 +129,8 @@ beforeEach(() => {
   deleteGroup.mockClear();
   refreshGroups.mockClear();
   onDragEnd = undefined;
-  granted = new Set(['channels:read', 'channels:write']);
+  deploy.mockClear();
+  signIn({ 'channels:read': ALL_CHANNELS, 'channels:write': ALL_CHANNELS });
 });
 afterEach(() => { cleanup(); });
 
@@ -133,7 +141,7 @@ describe('GroupedChannelTable drag handle', () => {
   });
 
   it('hides the drag handle without channels:write', () => {
-    granted = new Set(['channels:read']);
+    signIn({ 'channels:read': ALL_CHANNELS });
     renderTable();
     expect(screen.queryByRole('button', { name: 'Drag to change group' })).toBeNull();
     expect(screen.getByText('ADT In')).toBeTruthy();
@@ -220,10 +228,10 @@ describe('GroupedChannelTable group description (#591)', () => {
   const field = (dialog: HTMLElement, label: string): HTMLInputElement => within(dialog).getByLabelText<HTMLInputElement>(label);
   const save = (dialog: HTMLElement): void => { fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })); };
 
-  afterEach(() => { everywhere = true; saving = false; });
+  afterEach(() => { saving = false; });
 
   it('is shown in the group\'s row to someone who may not change groups, whose menu does not offer Edit', () => {
-    everywhere = false;
+    signIn({ 'channels:read': ALL_CHANNELS, 'channels:write': ['g1'], 'channels:deploy': ['g1'] });
     render(withGroups(LAB));
     expect(screen.getByText('Lab (1)').closest('tr')?.textContent).toContain('Results.\nAsk the lab team first.');
     openMenu('Lab');
@@ -282,6 +290,54 @@ describe('GroupedChannelTable group description (#591)', () => {
     fireEvent.keyDown(openEdit('Lab'), { key: 'Escape' });
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryAllByRole('dialog', { name: 'Edit Group' })).toHaveLength(open);
+  });
+});
+
+describe('GroupedChannelTable group menu (#605)', () => {
+  const menuButton = (name: string): HTMLElement | null => screen.queryByRole('button', { name: `Group actions for ${name}` });
+  const itemsOf = (name: string): readonly (string | null)[] => {
+    fireEvent.click(menuButton(name)!);
+    // The first is the group's name.
+    return screen.getAllByRole('menuitem').slice(1).map((item) => item.textContent);
+  };
+  const BULK = ['Deploy all', 'Start all', 'Stop all', 'Undeploy all'];
+
+  it('is not there for someone who may only read, by the button or a right-click', () => {
+    signIn({ 'channels:read': ALL_CHANNELS });
+    renderTable();
+    expect(menuButton('Lab')).toBeNull();
+    fireEvent.contextMenu(screen.getByText('Lab (1)'));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(refreshGroups).not.toHaveBeenCalled();
+  });
+
+  it('offers the four actions, and neither Edit nor Delete, to someone who may deploy on the group alone', () => {
+    signIn({ 'channels:read': ALL_CHANNELS, 'channels:write': ['g1'], 'channels:deploy': ['g1'] });
+    renderTable();
+    expect(menuButton('Radiology')).toBeNull();
+    expect(itemsOf('Lab')).toEqual(BULK);
+  });
+
+  it('offers only Edit and Delete to someone who may change every channel and deploy none', () => {
+    renderTable();
+    expect(itemsOf('Pharmacy')).toEqual(['Edit', 'DeleteIt has 1 channel']);
+  });
+
+  it('offers everything to someone who may do both everywhere', () => {
+    signIn({ 'channels:read': ALL_CHANNELS, 'channels:write': ALL_CHANNELS, 'channels:deploy': ALL_CHANNELS });
+    renderTable();
+    expect(itemsOf('Pharmacy')).toEqual([...BULK, 'Edit', 'DeleteIt has 1 channel']);
+  });
+
+  it('acts only on the channels that the person may deploy, in a group that lists more', () => {
+    // Of a channel in several groups, the table shows one: c1 is held through g1 and listed under g2.
+    signIn({ 'channels:read': ALL_CHANNELS, 'channels:deploy': ['g1'] });
+    render(table([{ channelGroupId: 'g1', channelId: 'c1' }, { channelGroupId: 'g2', channelId: 'c1' }, { channelGroupId: 'g2', channelId: 'c2' }]));
+    expect(sectionOf('ADT In')).toBe('Radiology');
+    expect(itemsOf('Radiology')).toEqual(BULK);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Deploy all' }));
+    expect(deploy.mock.calls).toEqual([[{ channelId: 'c1', action: 'deploy' }]]);
+    expect(notify).toHaveBeenCalledWith('Deploy sent to 1 channel(s)', 'success');
   });
 });
 
