@@ -2,17 +2,15 @@
 // change a message holds the channel.
 
 import { describe, expect, it, vi } from 'vitest';
-import type { ChannelExportEntry } from '@galvanigraph/core-models';
 
 vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
-import { MirthImportService, type MirthConvertResult } from '../mirth-import.service.js';
+import type { MirthConvertResult } from '../mirth-import.service.js';
 import { validateConnectorProperties } from '../connector-validation.service.js';
-
-const HTTP = 'com.mirth.connect.connectors.http';
-const NO_QUEUE = '<destinationConnectorProperties version="4.5.0"><queueEnabled>false</queueEnabled><sendFirst>false</sendFirst><retryCount>0</retryCount></destinationConnectorProperties>';
-const TRANSFORMER = '<transformer version="4.5.0"><elements/><inboundDataType>RAW</inboundDataType><outboundDataType>RAW</outboundDataType></transformer><filter version="4.5.0"><elements/></filter>';
+import {
+  CHANNEL_READER, NO_QUEUE, convertChannel, destinationSettings as sent, expectHeld, expectWarned, sourceSettings as answered, xml,
+} from '../../../test/mirth-channel.js';
 
 /** Mirth's defaults for a new HTTP Sender and HTTP Listener, which a test changes by name. */
 const SENDER: Readonly<Record<string, string>> = {
@@ -26,43 +24,23 @@ const LISTENER: Readonly<Record<string, string>> = {
   responseStatusCode: '', responseHeaders: '', responseHeadersVariable: '', useResponseHeadersVariable: 'false', charset: 'UTF-8', contextPath: '', timeout: '30000', staticResources: '',
 };
 
-const xml = (settings: Readonly<Record<string, string>>): string => Object.entries(settings).map(([key, value]) => `<${key}>${value}</${key}>`).join('');
 const table = (...rows: ReadonlyArray<readonly [string, string]>): string =>
   rows.map(([name, value]) => `<entry><string>${name}</string><list><string>${value}</string></list></entry>`).join('');
 
-function convert(source: string, transport: string, destinations: string): MirthConvertResult {
-  const result = MirthImportService.convertXml(`<channel version="4.5.0"><id>5c000455-0000-4000-8000-000000000001</id><name>C</name><revision>1</revision>`
-    + `<sourceConnector version="4.5.0"><metaDataId>0</metaDataId><name>sourceConnector</name>${source}${TRANSFORMER}<transportName>${transport}</transportName><enabled>true</enabled></sourceConnector>`
-    + `<destinationConnectors>${destinations}</destinationConnectors><properties version="4.5.0"/></channel>`);
-  if (!result.ok) throw result.error;
-  return result.value;
+function sender(changed: Readonly<Record<string, string>> = {}, enabled = true): MirthConvertResult {
+  return convertChannel(CHANNEL_READER, {
+    transport: 'HTTP Sender', className: 'http.HttpDispatcherProperties', enabled, properties: NO_QUEUE + xml({ ...SENDER, ...changed }),
+  });
 }
 
-function sender(changed: Readonly<Record<string, string>> = {}, enabled = true): MirthConvertResult {
-  return convert('<properties class="com.mirth.connect.connectors.vm.VmReceiverProperties" version="4.5.0"/>', 'Channel Reader',
-    `<connector version="4.5.0"><metaDataId>1</metaDataId><name>Out</name><properties class="${HTTP}.HttpDispatcherProperties" version="4.5.0">${NO_QUEUE}${xml({ ...SENDER, ...changed })}</properties>${TRANSFORMER}<transportName>HTTP Sender</transportName><enabled>${String(enabled)}</enabled></connector>`);
-}
+const httpListener = (settings: Readonly<Record<string, string>>, responseVariable: string): MirthConvertResult => convertChannel({
+  transport: 'HTTP Listener', className: 'http.HttpReceiverProperties',
+  properties: '<listenerConnectorProperties version="4.5.0"><host>0.0.0.0</host><port>8081</port></listenerConnectorProperties>'
+    + `<sourceConnectorProperties version="4.5.0"><responseVariable>${responseVariable}</responseVariable></sourceConnectorProperties>${xml(settings)}`,
+});
 
 function listener(changed: Readonly<Record<string, string>> = {}, responseVariable = 'Auto-generate (After source transformer)'): MirthConvertResult {
-  return convert(`<properties class="${HTTP}.HttpReceiverProperties" version="4.5.0"><listenerConnectorProperties version="4.5.0"><host>0.0.0.0</host><port>8081</port></listenerConnectorProperties>`
-    + `<sourceConnectorProperties version="4.5.0"><responseVariable>${responseVariable}</responseVariable></sourceConnectorProperties>${xml({ ...LISTENER, ...changed })}</properties>`, 'HTTP Listener', '');
-}
-
-const channelOf = (result: MirthConvertResult): ChannelExportEntry => result.channels[0]!;
-const sent = (result: MirthConvertResult): Readonly<Record<string, unknown>> => channelOf(result).destinations[0]!.properties;
-const answered = (result: MirthConvertResult): Readonly<Record<string, unknown>> => channelOf(result).sourceConnectorProperties;
-const holdsOf = (result: MirthConvertResult): string => Object.values(result.holds).flat().join(' ');
-
-/** Held for `text`, which the preview gives as a warning of its own too. */
-function expectHeld(result: MirthConvertResult, text: string): void {
-  expect(channelOf(result).enabled).toBe(false);
-  expect(holdsOf(result)).toContain(text);
-  expect(result.warnings.filter((w) => w.includes(text))).toHaveLength(2);
-}
-
-function expectWarned(result: MirthConvertResult, text: string): void {
-  expect(result.holds).toEqual({});
-  expect(result.warnings.filter((w) => w.includes(text))).toHaveLength(1);
+  return httpListener({ ...LISTENER, ...changed }, responseVariable);
 }
 
 describe('an HTTP Sender', () => {
@@ -180,7 +158,7 @@ describe('an HTTP Listener', () => {
 
   it('that did so in an export of Mirth 3.0, which had another name for it, holds it', () => {
     const { xmlBody: _xml, parseMultipart: _parts, includeMetadata: _metadata, ...old } = LISTENER;
-    const of = (bodyOnly: string): MirthConvertResult => convert(`<properties class="${HTTP}.HttpReceiverProperties" version="3.0.3"><listenerConnectorProperties version="3.0.3"><host>0.0.0.0</host><port>8081</port></listenerConnectorProperties>${xml({ ...old, bodyOnly })}</properties>`, 'HTTP Listener', '');
+    const of = (bodyOnly: string): MirthConvertResult => httpListener({ ...old, bodyOnly }, 'None');
     expectHeld(of('false'), 'an XML document of the request, with its headers and parameters in Mirth');
     expect(of('true').holds).toEqual({});
   });
@@ -211,7 +189,7 @@ describe('an HTTP Listener', () => {
     ['answer headers of a map variable', { useResponseHeadersVariable: 'true', responseHeadersVariable: 'hdrs', responseHeaders: table(['X-Old', 'unused']) }, 'the headers in the map variable "hdrs"'],
     ['another charset for its answer', { charset: 'windows-1252' }, 'answers in windows-1252'],
     ['the server\'s default charset for its answer', { charset: 'DEFAULT_ENCODING' }, 'answers in the Mirth server\'s default charset'],
-    ['static resources', { staticResources: `<${HTTP}.HttpStaticResource><contextPath>/a</contextPath></${HTTP}.HttpStaticResource><${HTTP}.HttpStaticResource><contextPath>/b</contextPath></${HTTP}.HttpStaticResource>` }, 'serves static resources (/a, /b)'],
+    ['static resources', { staticResources: '<com.mirth.connect.connectors.http.HttpStaticResource><contextPath>/a</contextPath></com.mirth.connect.connectors.http.HttpStaticResource><com.mirth.connect.connectors.http.HttpStaticResource><contextPath>/b</contextPath></com.mirth.connect.connectors.http.HttpStaticResource>' }, 'serves static resources (/a, /b)'],
     ['a time limit of its own', { timeout: '60000' }, 'closes a connection after 60000 ms'],
     ['no time limit', { timeout: '0' }, 'never closes a connection for being without traffic'],
   ])('with %s warns', (_what, changed, text) => {
