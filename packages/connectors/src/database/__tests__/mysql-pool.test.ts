@@ -71,7 +71,7 @@ describe('MysqlPool', () => {
     expect(connection.release).toHaveBeenCalledTimes(1);
 
     await new MysqlPool().create({ ...CONFIG, tls: true });
-    expect(createPool.mock.calls[1]![0]).toMatchObject({ ssl: { rejectUnauthorized: true } });
+    expect(createPool.mock.calls[1]![0]).toMatchObject({ ssl: { rejectUnauthorized: true, verifyIdentity: true } });
   });
 
   describe('without TLS, on a server that asks for a full login', () => {
