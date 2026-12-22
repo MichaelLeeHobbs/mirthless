@@ -60,7 +60,7 @@ export const CLUSTERS = [
   c('SCR6', 'SCR', 'Lookup tables, value mapping and cached reference data', 'MG15 OB17 QA15 WP48 WP49 OB157 OS61', 'partial', 'build', 'Collections cover keyed lookups; add a table editor UI and code-system crosswalks (LOINC/SNOMED ConceptMap import).'),
   c('SCR7', 'SCR', 'Global/shared state: persistent maps, atomic operations, shared across nodes', 'MG11 MG12 MG72 QA34', 'partial', 'build', 'Global map persists; add atomic ops; cluster sharing comes with HA1.'),
   c('SCR8', 'SCR', 'Variable maps and the message model are confusing', 'QA33 QA93 OB72 OB75 OB74 QA94 OS107', 'partial', 'build', 'Docs plus typings: one page that says which map lives where and for how long.'),
-  c('SCR9', 'SCR', 'Code template libraries: backwards dependencies, no find-usages, fragile import', 'MG13 OB69 OB70 QA36 WP7 OS82', 'partial', 'build', 'Library-to-channel scoping done (D-249); editor control and find-usages open (N12).'),
+  c('SCR9', 'SCR', 'Code template libraries: backwards dependencies, no find-usages, fragile import', 'MG13 OB69 OB70 QA36 WP7 OS82', 'partial', 'build', 'Library-to-channel scoping done, with its editor control (D-249, #266); find-usages open.'),
   c('SCR10', 'SCR', 'Server-level startup/shutdown and global scripts', 'MG10', 'have', 'have', 'Global scripts exist.'),
   c('SCR11', 'SCR', 'Python (or other languages) for scripts', 'CR48 WP46', 'gap', 'wont', 'One sandboxed language keeps security review and docs tractable. Revisit only on strong demand.'),
   c('SCR12', 'SCR', 'Scripts that hang or loop block everything', 'OB67 OS81', 'partial', 'build', '#348. Per-channel timeouts exist; worker threads still open (D-212).'),

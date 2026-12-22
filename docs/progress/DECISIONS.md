@@ -494,7 +494,7 @@ D-247: What scripts put in a message's connector, channel and response maps trav
 
 D-248: A failed send keeps its reason, whether the destination ends ERROR or waits in the queue, and the queue stores the latest reason after each failed retry. This reverses M19's "store no error while retrying": nothing reads an error row as a failed status, and an operator looking at a queued message needs to know why it is waiting. — 2026-11-12
 
-D-249: A code template library has `channelIds`: null (the default, and every library that existed before) reaches every channel, a list only those channels. One nullable jsonb column, not a join table: a deleted channel's id simply never matches. Rejected: Mirth's include/exclude lists, which the import maps to these two cases with a warning when an exclusion is lost. No editor control yet. — 2026-11-12
+D-249: A code template library has `channelIds`: null (the default, and every library that existed before) reaches every channel, a list only those channels. One nullable jsonb column, not a join table: a deleted channel's id simply never matches. Rejected: Mirth's include/exclude lists, which the import maps to these two cases with a warning when an exclusion is lost. No editor control yet (it came with #266). — 2026-11-12
 
 D-250: A JavaScript Writer's script sees the message the way every other stage does: `msg` parsed for its data type (raw text if it does not parse), `rawData` as the raw text, and the message's channel map from its variables. It used to get the raw text as `msg`. — 2026-11-13
 
