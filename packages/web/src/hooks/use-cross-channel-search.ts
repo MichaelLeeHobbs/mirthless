@@ -28,7 +28,7 @@ export interface CrossChannelFilters {
   readonly offset: number;
 }
 
-const SEARCH_KEYS = {
+export const SEARCH_KEYS = {
   all: ['cross-channel-search'] as const,
   search: (filters: CrossChannelFilters) => [...SEARCH_KEYS.all, filters] as const,
 } as const;

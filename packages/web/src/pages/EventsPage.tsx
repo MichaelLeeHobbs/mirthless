@@ -29,7 +29,8 @@ import DownloadIcon from '@mui/icons-material/Download';
 import EventIcon from '@mui/icons-material/Event';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
-import { useEvents, usePurgeEvents } from '../hooks/use-events.js';
+import { EVENT_KEYS, useEvents, usePurgeEvents } from '../hooks/use-events.js';
+import { useExistingPage } from '../hooks/use-existing-page.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { useEventExport } from '../hooks/use-event-export.js';
@@ -69,6 +70,7 @@ export function EventsPage(): ReactNode {
   };
 
   const { data, isLoading, error, isFetching, refetch } = useEvents(queryParams);
+  useExistingPage({ page, pageSize, total: data?.pagination.total, queryKey: EVENT_KEYS.list(queryParams) }, setPage);
   const purgeEvents = usePurgeEvents();
   const { has } = usePermissions();
   const canPurge = has(PERMISSION.SETTINGS_WRITE);
@@ -144,7 +146,7 @@ export function EventsPage(): ReactNode {
 
       {!onEvents ? <AccessRecords /> : (
       <>
-      <EventFilterBar filters={filters} onFilterChange={setFilters} />
+      <EventFilterBar filters={filters} onFilterChange={(next) => { setFilters(next); setPage(0); }} />
 
       {error && (
         <ErrorState title="Couldn't load events" error={error} onRetry={() => void refetch()} sx={{ mb: 2 }} />

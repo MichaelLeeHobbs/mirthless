@@ -12,7 +12,7 @@ interface PagedList {
 
 /**
  * Goes to the last page there is when the one on screen no longer exists, as after its only row is deleted (#599).
- * `setPage` must be the calling component's own state setter: it is called while rendering, so that the empty page is not drawn.
+ * `setPage` may set the calling component's own state and nothing else: it is called while rendering, so that the empty page is not drawn.
  */
 export function useExistingPage({ page, pageSize, total, queryKey }: PagedList, setPage: (page: number) => void): void {
   const queryClient = useQueryClient();
