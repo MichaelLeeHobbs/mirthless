@@ -112,6 +112,7 @@ function email(): Partner {
     connect: async () => undefined, markRead: async () => undefined, mark: async () => true, destroy: () => undefined, moveMessage: async () => undefined,
     deleteMessage: async () => undefined, disconnect: async () => undefined,
     listUnread: async () => { await gate.passed(); if (down) throw new Error('IMAP gone'); return { uidValidity: '1', emails: [] }; },
+    readHead: async () => null,
     read: async () => null,
   };
   const source = new EmailReceiver({
@@ -290,6 +291,7 @@ describe('an EMAIL source whose server closed the connection it kept', () => {
         connect: async () => undefined, markRead: async () => undefined, mark: async () => true, moveMessage: async () => undefined,
         deleteMessage: async () => undefined, disconnect: async () => undefined, destroy: () => undefined,
         listUnread: async () => { reads += 1; if (reads > 1) throw new Error('connection closed'); return { uidValidity: '1', emails: [] }; },
+        readHead: async () => null,
         read: async () => null,
       };
     }, logger);

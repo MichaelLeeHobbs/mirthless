@@ -41,7 +41,7 @@ function fakeFlow(
   return { flow, ranges, queries, messageDelete, messageMove, messageCopy, messageFlagsAdd };
 }
 
-const ROW = { uid: 4, source: Buffer.from('Subject: ORU\r\n\r\nraw'), flags: new Set<string>() };
+const ROW = { uid: 4, source: Buffer.from('Subject: ORU\r\n\r\nraw'), headers: Buffer.from('Subject: ORU\r\n\r\n'), flags: new Set<string>() };
 
 describe('the IMAP client\'s deletion', () => {
   it('removes the one email, by its UID', async () => {
@@ -168,6 +168,21 @@ describe('the IMAP client\'s fetch', () => {
   ] as ReadonlyArray<readonly [string, ImapFlowFetchMessage]>)('takes a row with %s for no email', async (_what, row) => {
     const { flow } = fakeFlow([], [row]);
     expect(await wrapImapFlow(flow).read(4)).toBeNull();
+  });
+
+  it('reads the subject and the marks of one email without its content', async () => {
+    const { flow, ranges, queries } = fakeFlow([], [{ ...ROW, headers: Buffer.from('To: a@b\r\nSubject: =?utf-8?Q?M=C3=BCller?=\r\n\r\n'), flags: new Set([DISPATCHED_KEYWORD]) }]);
+    expect(await wrapImapFlow(flow).readHead(4)).toEqual({ uid: 4, subject: 'M\u00fcller', dispatched: true, held: false });
+    expect(ranges).toEqual(['4']);
+    expect(queries).toEqual([{ headers: true, uid: true, flags: true }]);
+  });
+
+  it.each([
+    ['no header', { uid: 4, flags: new Set(['\\Seen']) }],
+    ['an empty header', { ...ROW, headers: Buffer.alloc(0) }],
+    ['no flags', { ...ROW, flags: undefined }],
+  ] as ReadonlyArray<readonly [string, ImapFlowFetchMessage]>)('takes a row with %s for no answer about the subject', async (_what, row) => {
+    expect(await wrapImapFlow(fakeFlow([], [row]).flow).readHead(4)).toBeNull();
   });
 
   it('takes no other email for the one it reads', async () => {

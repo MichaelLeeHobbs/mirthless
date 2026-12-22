@@ -43,6 +43,10 @@ export interface UnreadEmail {
   readonly held: boolean;
 }
 
+export interface EmailHead extends UnreadEmail {
+  readonly subject: string;
+}
+
 export interface EmailMessage extends UnreadEmail, Envelope {
   readonly source: Buffer;
 }
@@ -59,6 +63,8 @@ export class ImapRefusal extends Error {}
 export interface ImapClient {
   connect(): Promise<void>;
   listUnread(folder: string): Promise<UnreadEmails>;
+  /** The marks an email has now and its subject, without its content. Answers as {@link read} does. */
+  readHead(uid: number): Promise<EmailHead | null>;
   /**
    * One email of the folder listed last, so that one that cannot be read keeps no other from being read.
    * Null when the server answers without it.
@@ -90,6 +96,7 @@ export interface ImapConnectionOptions {
 export interface ImapFlowFetchMessage {
   readonly uid?: number;
   readonly source?: Buffer;
+  readonly headers?: Buffer;
   readonly flags?: ReadonlySet<string>;
 }
 
@@ -161,6 +168,11 @@ function toEmail({ uid, source, flags }: ImapFlowFetchMessage): EmailMessage | n
   return { ...toUnread(uid, flags), ...envelopeOf(source), source };
 }
 
+function toHead({ uid, headers, flags }: ImapFlowFetchMessage): EmailHead | null {
+  if (uid === undefined || headers === undefined || headers.length === 0 || flags === undefined) return null;
+  return { ...toUnread(uid, flags), subject: envelopeOf(headers).subject };
+}
+
 function toUnread(uid: number, flags: ReadonlySet<string> | undefined): UnreadEmail {
   return { uid, dispatched: hasDispatchedKeyword(flags), held: hasErrorKeyword(flags) };
 }
@@ -201,11 +213,16 @@ function isAnsweredNo(err: unknown): err is Error {
   return (err.responseStatus === 'NO' || err.responseStatus === 'BAD') && !throttled;
 }
 
-async function readEmail(client: ImapFlowInstance, uid: number): Promise<EmailMessage | null> {
-  let email: EmailMessage | null = null;
+async function readOne<T extends UnreadEmail>(
+  client: ImapFlowInstance,
+  uid: number,
+  part: 'source' | 'headers',
+  read: (row: ImapFlowFetchMessage) => T | null,
+): Promise<T | null> {
+  let email: T | null = null;
   try {
-    for await (const row of client.fetch(String(uid), { source: true, uid: true, flags: true }, BY_UID)) {
-      if (row.uid === uid) email = toEmail(row) ?? email;
+    for await (const row of client.fetch(String(uid), { [part]: true, uid: true, flags: true }, BY_UID)) {
+      if (row.uid === uid) email = read(row) ?? email;
     }
   } catch (err) {
     if (!isAnsweredNo(err)) throw err;
@@ -234,7 +251,8 @@ export function wrapImapFlow(client: ImapFlowInstance): ImapClient {
       await client.connect();
     },
     listUnread: (folder) => listUnread(client, folder),
-    read: (uid) => readEmail(client, uid),
+    readHead: (uid) => readOne(client, uid, 'headers', toHead),
+    read: (uid) => readOne(client, uid, 'source', toEmail),
     async markRead(uid: number): Promise<void> {
       requireDone(client, await client.messageFlagsAdd(String(uid), ['\\Seen'], BY_UID), 'mark read', uid);
     },
