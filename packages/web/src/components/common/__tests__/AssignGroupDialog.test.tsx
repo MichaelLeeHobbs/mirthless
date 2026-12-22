@@ -118,6 +118,17 @@ describe('AssignGroupDialog', () => {
     expect(save()).toHaveProperty('disabled', true);
   });
 
+  it('takes no input and stays open while the save runs', async () => {
+    setGroups.mockReturnValue(new Promise(() => undefined));
+    renderDialog();
+    choose('Radiology');
+    fireEvent.click(save());
+
+    await waitFor(() => { expect(screen.getByRole('combobox', { name: 'Group' }).closest('[inert]')).not.toBeNull(); });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('reports a failed save and stays open', async () => {
     setGroups.mockRejectedValue(new Error('Channel group not found: g2'));
     renderDialog();

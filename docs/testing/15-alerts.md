@@ -65,3 +65,4 @@
 | 25 | Navigate away warning | Edit form → click sidebar link | "Unsaved Changes" dialog appears | |
 | 26 | Stay on page | Click Stay in dialog | Stays on editor with changes intact | |
 | 27 | Leave page | Click Leave in dialog | Navigates away, changes discarded | |
+| 28 | Leave during a save | On a slow connection, edit form → Save → at once click sidebar link | The dialog appears. Once the save has worked, the other page opens by itself; when it fails, Stay shows the edits and the error | |

@@ -1,7 +1,7 @@
 // A clone (?from=<id>) saves with clonedFrom, which the audit log records.
 
-import { useEffect, useRef, useState, type ReactNode, type ChangeEvent } from 'react';
-import { Link as RouterLink, useBlocker, useNavigate } from 'react-router';
+import { useEffect, useState, type ReactNode, type ChangeEvent } from 'react';
+import { Link as RouterLink, useNavigate } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -16,7 +16,7 @@ import { PERMISSIONS, type Permission, type UpdateRoleInput } from '@galvanigrap
 import { useRoles, useCreateRole, useUpdateRole } from '../hooks/use-roles.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { useAddressId, useAddressQueryId } from '../hooks/use-address-id.js';
-import { useBeforeUnload } from '../hooks/use-beforeunload.js';
+import { useLeaveQuestion } from '../hooks/use-leave-question.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { UnsavedChangesBar } from '../components/common/UnsavedChangesBar.js';
 import { ErrorState } from '../components/common/states/ErrorState.js';
@@ -82,9 +82,7 @@ export function RoleEditorPage(): ReactNode {
   const saving = createRole.isPending || updateRole.isPending;
   // A new role, a clone included, is unsaved until it is saved.
   const changes = locked ? 0 : isNew ? 1 : changeCount(initial, draft);
-  const saved = useRef(false);
-  const blocker = useBlocker(() => dirty && !saving && !saved.current);
-  useBeforeUnload(dirty && !saving);
+  const { blocker, leaveUnasked } = useLeaveQuestion(dirty);
 
   const toggle = (p: Permission): void => {
     const next = new Set(draft.permissions);
@@ -95,7 +93,7 @@ export function RoleEditorPage(): ReactNode {
   const save = (): void => {
     setSaveError(null);
     const onError = (err: Error): void => { setSaveError(err.message); };
-    const done = (): void => { saved.current = true; void navigate('/roles'); };
+    const done = (): void => { leaveUnasked(); void navigate('/roles'); };
     if (id) {
       updateRole.mutate({ id, input: changedFields(initial, draft) }, { onSuccess: done, onError });
     } else {
@@ -141,7 +139,7 @@ export function RoleEditorPage(): ReactNode {
       {changes > 0 && (
         <UnsavedChangesBar count={changes} saving={saving}
           blockedReason={draft.name.trim().length === 0 ? 'Give the role a name' : null}
-          onDiscard={() => { setDraft(initial); if (isNew) { saved.current = true; void navigate('/roles'); } }} onSave={save} />
+          onDiscard={() => { setDraft(initial); if (isNew) { leaveUnasked(); void navigate('/roles'); } }} onSave={save} />
       )}
       <Dialog open={blocker.state === 'blocked'}>
         <DialogTitle>Leave without saving?</DialogTitle>

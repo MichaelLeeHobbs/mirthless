@@ -1,7 +1,7 @@
 import { useAddressId } from '../hooks/use-address-id.js';
-import { useBeforeUnload } from '../hooks/use-beforeunload.js';
+import { useLeaveQuestion } from '../hooks/use-leave-question.js';
 import { useState, useEffect, useCallback, useMemo, type ReactNode, type SyntheticEvent } from 'react';
-import { useLocation, useNavigate, useBlocker } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { useForm } from 'react-hook-form';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
@@ -314,8 +314,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     if (channel && !isDirty && channel.revision >= revision) fillForm(channel);
   }, [channel, isDirty, revision, fillForm]);
 
-  const blocker = useBlocker(isDirty && !isSaving);
-  useBeforeUnload(isDirty && !isSaving);
+  const { blocker, leaveUnasked } = useLeaveQuestion(isDirty);
 
   useEffect(() => {
     if (!saveSuccess) return;
@@ -582,6 +581,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
           },
           ...(newGroupId === '' ? {} : { groupId: newGroupId }),
         });
+        leaveUnasked();
         navigate(`/channels/${created.id}`, { replace: true, state: { tab: activeTab } });
       }
     } catch (err) {

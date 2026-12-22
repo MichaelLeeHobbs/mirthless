@@ -161,8 +161,9 @@ export function DataSourcesPage(): ReactNode {
 
   const connectionChanged = editing !== null && changesConnection(form, editing);
   const keepsPassword = editing !== null && !connectionChanged;
+  const saving = createSource.isPending || updateSource.isPending;
   const saveDisabled = !form.name.trim() || !form.host.trim() || !form.database.trim() || !form.user.trim()
-    || (!keepsPassword && !form.password) || !canWrite || createSource.isPending || updateSource.isPending;
+    || (!keepsPassword && !form.password) || !canWrite || saving;
 
   return (
     <Box>
@@ -245,9 +246,9 @@ export function DataSourcesPage(): ReactNode {
         </Table>
       </TableContainer>
 
-      <Dialog open={dialogOpen} onClose={handleClose} maxWidth="sm" fullWidth>
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) handleClose(); }} maxWidth="sm" fullWidth>
         <DialogTitle>{editing ? 'Edit Data Source' : 'Create Data Source'}</DialogTitle>
-        <DialogContent>
+        <DialogContent inert={saving}>
           {dialogError && <Alert severity="error" sx={{ mb: 2 }}>{dialogError}</Alert>}
           {testResult && <Alert severity={testResult.ok ? 'success' : 'error'} sx={{ mb: 2 }}>{testResult.message}</Alert>}
           <TextField autoFocus margin="dense" label="Name" fullWidth value={form.name} onChange={(e) => { setField('name', e.target.value); }} />
@@ -291,7 +292,7 @@ export function DataSourcesPage(): ReactNode {
             {testSource.isPending ? 'Testing…' : 'Test Connection'}
           </Button>
           <Box sx={{ flex: 1 }} />
-          <Button onClick={handleClose}>Cancel</Button>
+          <Button onClick={handleClose} disabled={saving}>Cancel</Button>
           <Button onClick={handleSave} variant="contained" disabled={saveDisabled}>
             {editing ? 'Update' : 'Create'}
           </Button>

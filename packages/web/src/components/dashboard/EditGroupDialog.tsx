@@ -48,7 +48,7 @@ export function EditGroupDialog({ group, onClose }: EditGroupDialogProps): React
   return (
     <Dialog open onClose={handleClose} maxWidth="xs" fullWidth>
       <DialogTitle>Edit Group</DialogTitle>
-      <DialogContent>
+      <DialogContent inert={updateGroup.isPending}>
         {error ? (
           <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>
         ) : null}

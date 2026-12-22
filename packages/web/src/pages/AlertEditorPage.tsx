@@ -1,6 +1,6 @@
-import { useBeforeUnload } from '../hooks/use-beforeunload.js';
+import { useLeaveQuestion } from '../hooks/use-leave-question.js';
 import { useState, useEffect, useCallback, type ReactNode } from 'react';
-import { useNavigate, useBlocker } from 'react-router';
+import { useNavigate } from 'react-router';
 import { useForm, Controller } from 'react-hook-form';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
@@ -131,8 +131,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
     }
   }, [alert, isDirty, revision, reset]);
 
-  const blocker = useBlocker(isDirty && !isSaving);
-  useBeforeUnload(isDirty && !isSaving);
+  const { blocker, leaveUnasked } = useLeaveQuestion(isDirty);
 
   useEffect(() => {
     if (!saveSuccess) return;
@@ -222,6 +221,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
           reAlertIntervalMs: templates.reAlertIntervalMs,
           maxAlerts: templates.maxAlerts,
         });
+        leaveUnasked();
         navigate(`/alerts/${created.id}`, { replace: true });
       }
     } catch (err) {

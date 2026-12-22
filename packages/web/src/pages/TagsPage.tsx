@@ -76,6 +76,8 @@ export function TagsPage(): ReactNode {
     setDialogError(null);
   };
 
+  const saving = createTag.isPending || updateTag.isPending;
+
   const handleSave = (): void => {
     if (editing) {
       updateTag.mutate(
@@ -196,9 +198,9 @@ export function TagsPage(): ReactNode {
         </Table>
       </TableContainer>
 
-      <Dialog open={dialogOpen} onClose={handleClose} maxWidth="sm" fullWidth>
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) handleClose(); }} maxWidth="sm" fullWidth>
         <DialogTitle>{editing ? 'Edit Tag' : 'Create Tag'}</DialogTitle>
-        <DialogContent>
+        <DialogContent inert={saving}>
           {dialogError && <Alert severity="error" sx={{ mb: 2 }}>{dialogError}</Alert>}
           <TextField
             autoFocus
@@ -224,11 +226,11 @@ export function TagsPage(): ReactNode {
           </Box>
         </DialogContent>
         <DialogActions>
-          <Button onClick={handleClose}>Cancel</Button>
+          <Button onClick={handleClose} disabled={saving}>Cancel</Button>
           <Button
             onClick={handleSave}
             variant="contained"
-            disabled={!name.trim() || createTag.isPending || updateTag.isPending}
+            disabled={!name.trim() || saving}
           >
             {editing ? 'Update' : 'Create'}
           </Button>

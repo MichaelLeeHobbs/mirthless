@@ -80,7 +80,7 @@ export function ChangePasswordDialog({ open, onClose, forced = false }: ChangePa
       fullWidth
     >
       <DialogTitle>Change Password</DialogTitle>
-      <DialogContent>
+      <DialogContent inert={changePassword.isPending}>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {forced ? (
             <Alert severity="warning">
