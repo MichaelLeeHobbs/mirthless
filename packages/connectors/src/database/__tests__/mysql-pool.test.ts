@@ -1,5 +1,6 @@
 // database-mysql.itest.ts runs the same against a real MySQL. No test runs against MariaDB.
 
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const OK = [{ affectedRows: 0, insertId: 0 }, undefined];
@@ -71,6 +72,53 @@ describe('MysqlPool', () => {
 
     await new MysqlPool().create({ ...CONFIG, tls: true });
     expect(createPool.mock.calls[1]![0]).toMatchObject({ ssl: { rejectUnauthorized: true } });
+  });
+
+  describe('without TLS, on a server that asks for a full login', () => {
+    const pem = (type: 'rsa' | 'ec'): string => {
+      const { publicKey } = type === 'rsa' ? generateKeyPairSync('rsa', { modulusLength: 2048 }) : generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      return publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    };
+
+    it('gives the driver the server key someone set', async () => {
+      const key = pem('rsa');
+      const result = await new MysqlPool().create({ ...CONFIG, serverPublicKey: `\n${key}\n` });
+
+      expect(result.ok).toBe(true);
+      expect(createPool.mock.calls[0]![0]).toMatchObject({ serverPublicKey: key.trim() });
+    });
+
+    it.each(['', '  \n'])('gives the driver no key, and no leave to ask the server for it, when none is set (%j)', async (serverPublicKey) => {
+      await new MysqlPool().create({ ...CONFIG, serverPublicKey });
+
+      expect(createPool.mock.calls[0]![0]).not.toHaveProperty('serverPublicKey');
+      expect(createPool.mock.calls[0]![0]).not.toHaveProperty('allowPublicKeyRetrieval');
+    });
+
+    it.each([
+      ['text that is no key', 'junk'],
+      ['a key of another kind', pem('ec')],
+      ['a private key', generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()],
+    ])('fails create at once on %s, naming the setting', async (_what, serverPublicKey) => {
+      const result = await new MysqlPool().create({ ...CONFIG, serverPublicKey });
+
+      expect(!result.ok && result.error.message).toContain('serverPublicKey');
+      expect(createPool).not.toHaveBeenCalled();
+    });
+
+    it('says what to set when the login needs the key and there is none', async () => {
+      const refused = Object.assign(new Error('Server requested authentication using caching_sha2_password, set `allowPublicKeyRetrieval`'), { code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED', fatal: true });
+      const p = await created();
+      pool.getConnection.mockRejectedValue(refused);
+
+      const result = await p.query('SELECT 1', []);
+
+      const error = result.ok ? undefined : result.error;
+      expect(error?.message).toContain('turn on tls');
+      expect(error?.message).toContain('username or password is wrong');
+      expect(error?.message).toContain('serverPublicKey');
+      expect(error?.message).not.toContain('allowPublicKeyRetrieval');
+    });
   });
 
   it('sets server-side limits below the client timeout, once per connection', async () => {

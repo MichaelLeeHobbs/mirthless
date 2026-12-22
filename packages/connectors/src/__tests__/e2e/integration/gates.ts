@@ -56,6 +56,7 @@ function readTestMysqlConfig(): PoolConfig | null {
 
 export const mysqlConfig = readTestMysqlConfig();
 export const describeMysql = mysqlConfig ? describe : describe.skip;
+export const mysqlRootPassword = process.env.MYSQL_TEST_ROOT_PASSWORD ?? 'mirthpw';
 export function requireMysql(): PoolConfig {
   if (!mysqlConfig) throw new Error('MYSQL_TEST_HOST is not set');
   return mysqlConfig;
