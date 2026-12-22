@@ -23,6 +23,7 @@ function makeConfig(overrides?: Partial<DicomReceiverConfig>): DicomReceiverConf
     storageDir: '/data/dicom',
     aeTitle: 'GALVANIGRAPH',
     connectionTimeoutMs: 10_000,
+    maxInstanceBytes: 1_000_000,
     dispatchMode: 'PER_FILE',
     postAction: 'DELETE',
     moveToDirectory: '',

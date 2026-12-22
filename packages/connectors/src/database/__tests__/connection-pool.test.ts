@@ -14,6 +14,7 @@ vi.mock('pg', () => {
       query: mockQuery,
       connect: mockConnect,
       end: mockEnd,
+      on: vi.fn(),
     };
   });
 
