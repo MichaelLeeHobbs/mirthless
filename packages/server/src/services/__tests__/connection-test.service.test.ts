@@ -616,7 +616,7 @@ describe('ConnectionTestService', () => {
       mockFetch.mockResolvedValueOnce({ ok: true, status: 200 });
 
       await ConnectionTestService.testConnection('FHIR', 'DESTINATION', {
-        baseUrl: 'https://fhir.example.com/r4/',
+        baseUrl: 'https://fhir.example.com/r4//',
       });
 
       expect(mockFetch).toHaveBeenCalledWith(

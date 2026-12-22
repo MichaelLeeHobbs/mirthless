@@ -288,6 +288,13 @@ describe('JSON numbers that cannot be held exactly', () => {
     expect(parsed[0]).toBe(Number(literal));
   });
 
+  it('reads a number with many zeros between two digits in time that follows its length', () => {
+    const literal = `1${'0'.repeat(40_000)}1`;
+    const start = performance.now();
+    expect(parseForSandbox(`[${literal}]`, 'JSON')).toEqual([literal]);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it('does not touch strings that look like numbers', () => {
     expect(parseForSandbox('{"mrn":"000123"}', 'JSON')).toEqual({ mrn: '000123' });
   });
