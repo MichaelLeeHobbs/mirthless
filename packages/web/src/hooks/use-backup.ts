@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client.js';
+import { changeError } from '../lib/lost-answer.js';
 import type { ServerRestoreResult } from '@galvanigraph/core-models';
 
 interface RestoreInput {
@@ -26,7 +27,7 @@ export function useRestore(): ReturnType<typeof useMutation<ServerRestoreResult,
   return useMutation({
     mutationFn: async (input: RestoreInput) => {
       const result = await api.post<ServerRestoreResult>('/system/backup', input);
-      if (!result.success) throw new Error(result.error.message);
+      if (!result.success) throw changeError(result.error);
       return result.data;
     },
     // Also without an answer: the server may have restored all the same.
