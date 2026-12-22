@@ -19,6 +19,7 @@ describeIntegration('code template library links and scope (real Postgres)', () 
   const users: string[] = [];
   const groups: string[] = [];
   const libraries: string[] = [];
+  const roles: string[] = [];
   const LAB_CHANNEL = randomUUID();
   const RAD_CHANNEL = randomUUID();
   const extraChannels: string[] = [];
@@ -28,6 +29,20 @@ describeIntegration('code template library links and scope (real Postgres)', () 
   async function user(role: string, groupIds: readonly string[] | null): Promise<TestUser> {
     const made = await userWithRole(mods.pool, role, groupIds);
     users.push(made.id);
+    return made;
+  }
+
+  /** Reads code templates on the lab group, and changes them on `writes` (null: every channel), which no built-in role splits. */
+  async function readerWhoWrites(writes: string | null): Promise<TestUser> {
+    const made = await user('channel-viewer', [lab]);
+    const { rows } = await mods.pool.query<{ id: string }>('INSERT INTO roles (name) VALUES ($1) RETURNING id', [`itest-role-${randomUUID().slice(0, 8)}`]);
+    const roleId = rows[0]!.id;
+    roles.push(roleId);
+    await mods.pool.query("INSERT INTO role_permissions (role_id, permission) VALUES ($1, 'code_templates:write')", [roleId]);
+    const assigned = await mods.pool.query<{ id: string }>(
+      'INSERT INTO assignments (user_id, role_id, all_channels) VALUES ($1, $2, $3) RETURNING id', [made.id, roleId, writes === null],
+    );
+    if (writes !== null) await mods.pool.query('INSERT INTO assignment_groups (assignment_id, channel_group_id) VALUES ($1, $2)', [assigned.rows[0]!.id, writes]);
     return made;
   }
 
@@ -63,6 +78,7 @@ describeIntegration('code template library links and scope (real Postgres)', () 
     await closeServer(server);
     if (libraries.length > 0) await mods.pool.query('DELETE FROM code_template_libraries WHERE id = ANY($1::uuid[])', [libraries]);
     if (users.length > 0) await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
+    if (roles.length > 0) await mods.pool.query('DELETE FROM roles WHERE id = ANY($1::uuid[])', [roles]);
     const channelIds = [LAB_CHANNEL, RAD_CHANNEL, ...extraChannels];
     await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = ANY($1::uuid[])', [channelIds]);
     for (const id of channelIds) await deleteTestChannel(mods, id);
@@ -162,5 +178,25 @@ describeIntegration('code template library links and scope (real Postgres)', () 
     expect(listed.find((l) => l.id === everyone.id)).toMatchObject({ channelIds: null, outsideScopeCount: 0 });
     const full = (await call<Library[]>(admin, 'GET', '/code-templates/libraries')).json.data!;
     expect(full.find((l) => l.id === wide.id)).toMatchObject({ channelIds: [LAB_CHANNEL, RAD_CHANNEL], outsideScopeCount: 0 });
+  });
+
+  it('shows every link to someone who may change templates on every channel, so that saving the links drops none', async () => {
+    const writer = await readerWhoWrites(null);
+    const wide = (await library(admin, [LAB_CHANNEL, RAD_CHANNEL])).json.data!;
+    const listed = (await call<Library[]>(writer, 'GET', '/code-templates/libraries')).json.data!.find((l) => l.id === wide.id)!;
+    expect(listed).toMatchObject({ channelIds: [LAB_CHANNEL, RAD_CHANNEL], outsideScopeCount: 0 });
+
+    const saved = await call<Library>(writer, 'PUT', `/code-templates/libraries/${wide.id}`, { channelIds: listed.channelIds, revision: listed.revision });
+    expect([saved.status, saved.json.data?.channelIds]).toEqual([200, [LAB_CHANNEL, RAD_CHANNEL]]);
+  });
+
+  it('shows the links someone may read and those they may change, and counts the rest', async () => {
+    const elsewhere = randomUUID();
+    await insertTestChannel(mods, elsewhere);
+    extraChannels.push(elsewhere);
+    const writer = await readerWhoWrites(groups[1]!);
+    const wide = (await library(admin, [LAB_CHANNEL, RAD_CHANNEL, elsewhere])).json.data!;
+    const listed = (await call<Library[]>(writer, 'GET', '/code-templates/libraries')).json.data!;
+    expect(listed.find((l) => l.id === wide.id)).toMatchObject({ channelIds: [LAB_CHANNEL, RAD_CHANNEL], outsideScopeCount: 1 });
   });
 });
