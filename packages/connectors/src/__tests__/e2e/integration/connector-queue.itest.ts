@@ -77,6 +77,9 @@ interface Relay {
   readonly port: number;
   /** From now on neither side hears from the other, as of a partner whose machine hangs. */
   freeze(): void;
+  /** From now on what a client sends does not arrive, and it still hears from its partner. */
+  holdClients(): void;
+  heldBytes(): number;
   /** That have not closed, or ended their side. */
   openClients(): number;
   close(): void;
@@ -86,6 +89,8 @@ async function startRelay(target: { readonly host: string; readonly port: number
   const clients = new Set<net.Socket>();
   const partners = new Set<net.Socket>();
   let frozen = false;
+  let holding = false;
+  let held = 0;
   const server = net.createServer({ allowHalfOpen: true }, (client) => {
     const partner = net.connect(target.port, target.host);
     clients.add(client);
@@ -93,7 +98,10 @@ async function startRelay(target: { readonly host: string; readonly port: number
     client.on('close', () => { clients.delete(client); });
     client.on('error', () => undefined);
     partner.on('error', () => undefined);
-    client.on('data', (data) => { if (!frozen) partner.write(data); });
+    client.on('data', (data) => {
+      if (holding) held += data.length;
+      else if (!frozen) partner.write(data);
+    });
     partner.on('data', (data) => { if (!frozen) client.write(data); });
     client.on('end', () => {
       clients.delete(client);
@@ -105,6 +113,8 @@ async function startRelay(target: { readonly host: string; readonly port: number
   return {
     port: (server.address() as net.AddressInfo).port,
     freeze: () => { frozen = true; },
+    holdClients: () => { holding = true; },
+    heldBytes: () => held,
     openClients: () => clients.size,
     close: () => {
       for (const socket of [...clients, ...partners]) socket.destroy();
@@ -607,6 +617,44 @@ describeAmqp('AMQP connectors (real RabbitMQ)', () => {
     await vi.waitFor(() => { expect(sink.received.map((m) => m.content)).toEqual(['before', 'after']); }, WAIT);
     await vi.waitFor(async () => { expect(await consumer()).not.toBe(dropped); }, WAIT);
   }, 5 * WAIT.timeout);
+
+  it('fails a send that the broker has not confirmed with its reason for closing the connection (#512)', async () => {
+    const cfg = requireAmqp();
+    const api = `http://${cfg.host}:${String(cfg.managementPort)}/api`;
+    const ask = async (method: string, path: string, body?: unknown): Promise<void> => {
+      const answer = await fetch(`${api}${path}`, {
+        method,
+        headers: { Authorization: `Basic ${Buffer.from(`${cfg.username}:${cfg.password}`).toString('base64')}`, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      expect(answer.status).toBeLessThan(300);
+    };
+    // A user of its own: other connections on a shared broker have the same name.
+    const username = `e2e-dropped-${RUN}`;
+    const password = randomUUID();
+    await ask('PUT', `/users/${username}`, { password, tags: '' });
+    await ask('PUT', `/permissions/%2F/${username}`, { configure: '', write: '.*', read: '' });
+    const relay = await startRelay(cfg);
+    const dispatcher = new AmqpDispatcher({ ...connection(), host: '127.0.0.1', port: relay.port, username, password, exchange: '', routingKey: names.unread, headers: {}, contentType: 'text/plain' });
+    try {
+      expect((await dispatcher.onStart()).ok).toBe(true);
+      const send = (messageId: number): ReturnType<AmqpDispatcher['send']> => dispatcher.send(
+        { channelId: 'c', messageId, metaDataId: 1, content: 'order', dataType: 'RAW' }, new AbortController().signal,
+      );
+      expect((await send(1)).value?.status).toBe('SENT');
+      relay.holdClients();
+      const sent = send(2);
+      await vi.waitFor(() => { expect(relay.heldBytes()).toBeGreaterThan(0); }, WAIT);
+
+      await ask('DELETE', `/connections/username/${username}`);
+
+      expect((await sent).error?.message).toMatch(/^AMQP connection lost: Connection closed: 320 \(CONNECTION-FORCED\)/);
+    } finally {
+      await dispatcher.onHalt();
+      relay.close();
+      await ask('DELETE', `/users/${username}`);
+    }
+  }, 2 * WAIT.timeout);
 
   it('connection test finds the queue and the exchange, and reports a missing queue', async () => {
     await expect(testAmqpConnection(connection(), { queue: names.queue })).resolves.toContain(`queue ${names.queue}`);
