@@ -56,6 +56,25 @@ describe('a read while the browser is offline', () => {
   });
 });
 
+describe('a change made while the browser is offline', () => {
+  beforeEach(() => { queryClient.clear(); queryClient.mount(); useNotificationStore.setState({ notifications: [] }); });
+  afterEach(() => { onlineManager.setOnline(true); queryClient.unmount(); });
+
+  // It used to wait without an error, and a Stop was then sent whenever the browser was online again (#635).
+  it('fails at once with an error, and is not sent later', async () => {
+    onlineManager.setOnline(false);
+    const send = vi.fn(() => Promise.reject<string>(new Error('unreachable')));
+    const change = new MutationObserver(queryClient, { mutationFn: send }).mutate();
+    await expect(Promise.race([change, new Promise((resolve) => { setTimeout(resolve, 50, 'still waiting'); })])).rejects.toThrow('unreachable');
+    expect(useNotificationStore.getState().notifications.map((n) => n.message)).toEqual(['unreachable']);
+
+    send.mockImplementation(() => Promise.resolve('sent'));
+    onlineManager.setOnline(true);
+    await queryClient.resumePausedMutations();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('global MutationCache onError', () => {
   beforeEach(() => {
     useNotificationStore.setState({ notifications: [] });

@@ -68,6 +68,23 @@ test.describe('Channel Deployment', () => {
     await runAction(page, 'Start', 'STARTED');
   });
 
+  // The browser used to hold the stop back without an error, and send it once it was online (#635).
+  test('a stop pressed while offline fails, and is not sent later', async ({ page, context }) => {
+    await selectChannel(page);
+    await context.setOffline(true);
+    await page.getByText('1 selected').locator('..').getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(page.locator('.MuiSnackbar-root').getByRole('alert')).toContainText('Failed to fetch');
+
+    const sent: string[] = [];
+    page.on('request', (r) => { sent.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+    await context.setOffline(false);
+    await page.waitForFunction('navigator.onLine');
+    // One round trip, so that what the page sends once it is online has gone out.
+    await page.evaluate(async () => { await fetch('/api/v1/health'); });
+    expect(sent.filter((s) => s.startsWith('POST') && s.endsWith('/stop'))).toEqual([]);
+    expect(await channelState()).toBe('STARTED');
+  });
+
   test('stop running channel', async ({ page }) => {
     await runAction(page, 'Stop', 'STOPPED');
   });

@@ -92,7 +92,7 @@
 | 35 | Configurable columns | Click "Columns", toggle Source/Rev/Updated | Columns appear/disappear; choice persists across reloads (per-user) | |
 | 36 | Column values | Enable Source/Rev/Updated (server restarted) | Values populate from the channel metadata | |
 | 37 | Group right-click menu | Right-click a group header | Menu with Deploy/Start/Stop/Undeploy all, Edit, Delete. The first four are there only for someone who can deploy channels in the group, Edit and Delete only for someone who can change channels on every channel; a viewer has no group menu. Delete is disabled for a group that has channels, also when a filter hides them, and says how many | |
-| 38 | Group bulk lifecycle | Group menu → "Start all" | Only applicable (STOPPED) channels that the person can deploy start; toast summarizes count | |
+| 38 | Group bulk lifecycle | Group menu → "Start all" | Only applicable (STOPPED) channels that the person can deploy start; a toast says "Channel started", or what failed | |
 | 39 | Drag to regroup | Drag a channel's handle onto another group header | Row moves to that group and persists; drop target highlights while hovering. A channel in several groups opens Change Group instead, set to that group and naming all of its groups; it moves on Save | |
 | 40 | Drag to Ungrouped | Drag a channel onto the Ungrouped section header | Channel's group membership is removed. A channel in several groups opens Change Group set to None; it leaves them on Save | |
 | 41 | Failed drag | Block `PUT /api/v1/channels/*/groups` in devtools, drag a channel to another group | Error toast; the row goes back to its old group and is still there after a reload | |
