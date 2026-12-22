@@ -10,7 +10,8 @@ class FakeChannel extends EventEmitter {
   calls: [string, ...unknown[]][] = [];
   consumer: ((msg: unknown) => void) | null = null;
   checkQueueError: Error | null = null;
-  confirm: { error?: Error; returned?: boolean; closedBy?: Error } = {};
+  confirm: { error?: Error; returned?: boolean; closedBy?: Error; never?: boolean } = {};
+  readonly unconfirmed: ((err: unknown) => void)[] = [];
   async checkQueue(q: string): Promise<unknown> {
     this.calls.push(['checkQueue', q]);
     if (this.checkQueueError) {
@@ -30,6 +31,10 @@ class FakeChannel extends EventEmitter {
   nack(msg: unknown, all: boolean, requeue: boolean): void { this.calls.push(['nack', msg, all, requeue]); }
   publish(exchange: string, key: string, content: Buffer, options: { messageId: string }, cb: (err: unknown) => void): boolean {
     this.calls.push(['publish', exchange, key, content, options]);
+    if (this.confirm.never) {
+      this.unconfirmed.push(cb);
+      return true;
+    }
     if (this.confirm.returned) this.emit('return', { properties: { messageId: options.messageId } });
     // As amqplib closes a channel the broker closed: 'error' with the reason, then each unconfirmed publish fails.
     if (this.confirm.closedBy) {
@@ -51,6 +56,13 @@ class FakeModel extends EventEmitter {
   hangs = false;
   socketDestroyed = false;
   readonly connection = { stream: { destroy: (err: Error): void => { this.socketDestroyed = true; this.emit('error', err); } } };
+  /** As amqplib 2.4 ends a connection it did not close itself, all in one turn. A close by the broker with 320 or 200 gives no 'error'; every other loss gives one first. */
+  drop({ failed, closedByBroker }: { readonly failed?: Error; readonly closedByBroker?: Error }): void {
+    if (failed) this.emit('error', failed);
+    for (const cb of this.channel.unconfirmed.splice(0)) cb(new Error('channel closed'));
+    this.channel.emit('close');
+    this.emit('close', failed ?? closedByBroker);
+  }
   async createChannel(): Promise<FakeChannel> { return this.channel; }
   async createConfirmChannel(): Promise<FakeChannel> { return this.channel; }
   async close(): Promise<void> {
@@ -76,6 +88,8 @@ const { AmqpReceiver, toRawMessage } = await import('../amqp-receiver.js');
 
 const config = { host: 'rabbit', port: 5672, vhost: '/', username: 'u', password: 'p' };
 const lastModel = (): FakeModel => lib.models.at(-1) as FakeModel;
+const FORCED = new Error('Connection closed: 320 (CONNECTION-FORCED) with message "CONNECTION_FORCED - broker forced connection closure with reason \'shutdown\'"');
+const RESET = new Error('read ECONNRESET');
 
 beforeEach(() => {
   lib.models = [];
@@ -149,6 +163,18 @@ describe('consumeAmqp', () => {
     expect((await consumer.closed).message).toBe('ECONNRESET');
   });
 
+  it('settles closed with the broker\'s reason for closing the connection, not "channel closed" (#512)', async () => {
+    const consumer = await consumeAmqp({ ...config, queue: 'adt' }, () => undefined);
+    lastModel().drop({ closedByBroker: FORCED });
+    expect(await consumer.closed).toBe(FORCED);
+  });
+
+  it('settles closed when only the channel closes', async () => {
+    const consumer = await consumeAmqp({ ...config, queue: 'adt' }, () => undefined);
+    lastModel().channel.emit('close');
+    expect((await consumer.closed).message).toBe('AMQP channel closed');
+  });
+
   it('closes the connection and rethrows when the queue does not exist', async () => {
     const attempt = consumeAmqp({ ...config, queue: 'missing' }, () => undefined);
     // The channel is created inside; make its check fail before awaiting.
@@ -188,6 +214,22 @@ describe('createAmqpPublisher', () => {
     const channel = lastModel().channel;
     vi.spyOn(channel, 'publish').mockImplementation(() => { throw new Error('Channel closed'); });
     await expect(publisher.publish(outbound)).rejects.toThrow("NOT_FOUND - no exchange 'hl7' in vhost '/'");
+  });
+
+  it.each([
+    ['the broker closes the connection', { closedByBroker: FORCED }, FORCED],
+    ['the socket fails', { failed: RESET }, RESET],
+  ])('fails a publish with the reason when %s, not "channel closed" (#512)', async (_what, how, cause) => {
+    const publisher = await createAmqpPublisher(config);
+    lastModel().channel.confirm = { never: true };
+    const sent = publisher.publish(outbound);
+
+    lastModel().drop(how);
+
+    await expect(sent).rejects.toMatchObject({ message: `AMQP connection lost: ${cause.message}`, cause });
+    expect(publisher.isOpen).toBe(false);
+    vi.spyOn(lastModel().channel, 'publish').mockImplementation(() => { throw new Error('Channel closed'); });
+    await expect(publisher.publish(outbound)).rejects.toMatchObject({ cause });
   });
 
   it('fails a message the broker nacked', async () => {
