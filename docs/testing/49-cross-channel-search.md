@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | 49.U1 | Page loads | Open Traffic (`/messages`) | Heading "Traffic", engine-wide summary strip (Received/Sent/Errored/Queued), and two tabs | |
 | 49.U2 | Needs Attention default | View the default tab | "Needs Attention" shows errored messages across all channels; badge shows the error count | |
-| 49.U3 | Reprocess from feed | Click "Reprocess" on an errored row | Message is reprocessed; success toast; feed refreshes | |
+| 49.U3 | Reprocess from feed | Click "Reprocess" on an errored row | Message is reprocessed; success toast; feed refreshes. On a channel outside the groups you hold `messages:reprocess` on, the button is disabled and says so | |
 | 49.U4 | Open from feed | Click "Open" on a row | Navigates to that channel's message browser filtered to errors | |
 | 49.U5 | Empty triage | With no errors anywhere | "Nothing needs attention" empty state | |
 | 49.U6 | Search tab | Switch to "Search" | Status + date-range filters; results table with pagination | |

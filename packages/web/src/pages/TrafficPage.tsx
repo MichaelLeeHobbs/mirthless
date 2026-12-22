@@ -20,6 +20,7 @@ import { TrafficSummary } from '../components/traffic/TrafficSummary.js';
 import { MessageResultsTable } from '../components/traffic/MessageResultsTable.js';
 import { useNotification } from '../stores/notification.store.js';
 import { usePermissions } from '../hooks/use-permissions.js';
+import { UNKNOWN_MESSAGE_ACTIONS, useChannelPermissions } from '../hooks/use-channel-permissions.js';
 import { sentDateTimeLocal } from '../lib/datetime-local.js';
 import { PERMISSION } from '../lib/permissions.js';
 
@@ -64,6 +65,8 @@ export function TrafficPage(): ReactNode {
   const { has } = usePermissions();
   // Gate on messages:reprocess, the permission the server's reprocess route checks.
   const canReprocess = has(PERMISSION.MESSAGES_REPROCESS);
+  const { may, groupsError, retryGroups } = useChannelPermissions();
+  const mayReprocess = (channelId: string): boolean | undefined => may(PERMISSION.MESSAGES_REPROCESS, channelId);
   const handleReprocess = useCallback(async (channelId: string, messageId: number): Promise<void> => {
     const key = `${channelId}-${String(messageId)}`;
     setReprocessingKey(key);
@@ -100,6 +103,9 @@ export function TrafficPage(): ReactNode {
           {triage.error ? (
             <ErrorState title="Couldn't load the triage feed" error={triage.error} onRetry={() => void triage.refetch()} sx={{ mb: 2 }} />
           ) : null}
+          {groupsError && triage.data?.items.some((item) => mayReprocess(item.channelId) === undefined) ? (
+            <ErrorState title={UNKNOWN_MESSAGE_ACTIONS} error={groupsError} onRetry={retryGroups} sx={{ mb: 2 }} />
+          ) : null}
           {triage.error && !triage.data?.items.length ? null : <MessageResultsTable
             items={triage.data?.items ?? []}
             total={triage.data?.total ?? 0}
@@ -111,6 +117,7 @@ export function TrafficPage(): ReactNode {
             onPageChange={(page) => { setTriageOffset(page * triageLimit); }}
             onRowsPerPageChange={(rows) => { setTriageLimit(rows); setTriageOffset(0); }}
             onReprocess={canReprocess ? (channelId, messageId) => { void handleReprocess(channelId, messageId); } : undefined}
+            mayReprocess={mayReprocess}
             reprocessingKey={reprocessingKey}
           />}
         </>

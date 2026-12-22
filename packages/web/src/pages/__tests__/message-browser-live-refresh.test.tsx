@@ -24,7 +24,7 @@ vi.mock('../../hooks/use-messages.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/use-messages.js')>()),
   useMessageSearch: () => ({ data: { items: [], total: 0, limit: 25, offset: 0 }, isLoading: false, error: null, refetch: vi.fn() }),
 }));
-vi.mock('../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true }) }));
+vi.mock('../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true, hasOnGroups: () => true }) }));
 vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: { name: 'ADT', destinations: [], encryptData: false } }) }));
 vi.mock('../../hooks/use-message-actions.js', () => ({
   useReprocessMessage: () => ({ mutate: vi.fn() }),

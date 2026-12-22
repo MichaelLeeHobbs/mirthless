@@ -5,10 +5,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
-import { ALL_CHANNELS, type ChannelGroupId, type GrantEntry, type Permission } from '@galvanigraph/core-models';
+import { ALL_CHANNELS } from '@galvanigraph/core-models';
 import { darkTheme } from '../../styles/theme.js';
-import { useAuthStore } from '../../stores/auth.store.js';
 import { DashboardPage } from '../DashboardPage.js';
+import { signIn, signOut } from './support/sign-in.js';
 
 const AT = '2026-10-27T12:00:00Z';
 const MINE = 'lab-feed';
@@ -39,18 +39,6 @@ vi.mock('../../api/client.js', () => ({
 }));
 vi.mock('../../hooks/use-socket.js', () => ({ useSocketRoom: () => undefined, useSocketEvent: () => undefined, useThrottledSocketEvent: () => undefined }));
 
-type Scope = typeof ALL_CHANNELS | readonly string[];
-
-/** Reads every channel, and holds the others where they are named. */
-function signIn(held: Partial<Record<Permission, Scope>>): void {
-  const grants = Object.entries({ 'channels:read': ALL_CHANNELS, ...held })
-    .map(([permission, scope]) => ({ permission, scope }) as { permission: Permission; scope: typeof ALL_CHANNELS | readonly ChannelGroupId[] } satisfies GrantEntry);
-  useAuthStore.setState({
-    user: { id: 'u1', username: 'tester', email: 't@example.test', role: 'custom', permissions: grants.map((g) => g.permission), grants },
-    accessToken: 'token', isAuthenticated: true,
-  });
-}
-
 async function show(view: 'flat view' | 'grouped view'): Promise<void> {
   render(
     <ThemeProvider theme={darkTheme}>
@@ -78,7 +66,7 @@ async function menuOf(channel: string): Promise<readonly (string | null)[]> {
 const EVERY_ACTION = ['Edit', 'Messages', 'Disable', 'Redeploy (apply saved config)', 'Start', 'Undeploy', 'Change Group', 'Clone', 'Export', 'Delete'];
 
 beforeEach(() => { post.mockClear(); failing = null; });
-afterEach(() => { cleanup(); useAuthStore.setState({ user: null, accessToken: null, isAuthenticated: false }); });
+afterEach(() => { cleanup(); signOut(); });
 
 describe.each(['flat view', 'grouped view'] as const)('the channel menu in the %s', (view) => {
   it('has the actions of someone who holds them on one group on the channels of that group only', async () => {
