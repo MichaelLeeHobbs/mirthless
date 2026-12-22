@@ -18,6 +18,10 @@ describe('buildPoolConfig', () => {
     expect(buildPoolConfig().statement_timeout).toBe(120_000);
   });
 
+  it('turns JIT off (D-435)', () => {
+    expect(buildPoolConfig().options).toBe('-c jit=off');
+  });
+
   it('uses the configured limit', () => {
     cfg.DATABASE_STATEMENT_TIMEOUT_MS = 5_000;
     expect(buildPoolConfig().statement_timeout).toBe(5_000);
