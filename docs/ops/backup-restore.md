@@ -215,7 +215,7 @@ templates → global scripts → channels → alerts → dependencies → maps �
 assignments) and returns a per-section summary of created/updated/skipped/errors. A
 `SERVER_RESTORED` audit event is emitted.
 
-The data pruner's schedule is restored with the settings and is in force at once: a backup made with the pruner on turns it on here, and it deletes messages at its next time. A pruner setting that cannot be used is listed in the `errors` of the settings section and stays as it was; the other settings are restored (D-456).
+The data pruner's schedule is restored with the settings and is in force at once. With `OVERWRITE`, a backup made with the pruner on turns it on here, and it deletes messages at its next time. `SKIP` leaves the pruner's settings as they are on a server that has them, which every seeded one does. A pruner setting that cannot be carried out is listed in the `errors` of the settings section and stays as it was, and the other settings are restored: with only the time refused, the pruner is turned on at the time this server had, and while the job queue is not running it cannot be turned on (D-456).
 
 > After a config restore that changes channel definitions, redeploy affected channels
 > for the changes to take effect in the running engine.

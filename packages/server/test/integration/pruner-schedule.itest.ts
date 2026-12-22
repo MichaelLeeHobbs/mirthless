@@ -196,6 +196,13 @@ describeIntegration('the schedule of the data pruner (real Postgres and job queu
       expect(await saved()).toEqual(['false', YEARLY]);
     });
 
+    it('follows the default once a backup holds no time', async () => {
+      expect(await restore(setting('pruner.cron_expression', null))).toMatchObject({ updated: 1, errors: [] });
+
+      expect(await saved()).toEqual(['true', null]);
+      expect(await scheduled()).toEqual(['0 3 * * *']);
+    });
+
     it('keeps its time when the one of a backup is unusable, which the restore says, and the other settings are restored', async () => {
       try {
         const restored = await restore(BAD_TIME, setting('itest.pruner', 'x'), ON);
@@ -242,16 +249,19 @@ describeIntegration('the schedule of the data pruner (real Postgres and job queu
     ])('leaves two events that name who changed it through %s, and from where', async (_what, method, path, body) => {
       const who = await userWithRole(mods.pool, 'admin', null);
 
-      expect((await call(method, path, body, who)).status).toBe(200);
+      try {
+        expect((await call(method, path, body, who)).status).toBe(200);
 
-      const events = async (): Promise<unknown> => (await mods.pool.query(
-        'SELECT DISTINCT name, attributes FROM events WHERE user_id = $1 AND ip_address IS NOT NULL AND name = ANY($2)', [who.id, ['SETTINGS_CHANGED', 'DATA_PRUNER_SCHEDULE_UPDATED']],
-      )).rows;
-      await expect.poll(events, WAIT).toEqual(expect.arrayContaining([
-        expect.objectContaining({ name: 'DATA_PRUNER_SCHEDULE_UPDATED', attributes: { enabled: true, cronExpression: MONTHLY } }),
-        expect.objectContaining({ name: 'SETTINGS_CHANGED' }),
-      ]));
-      await mods.pool.query('DELETE FROM users WHERE id = $1', [who.id]);
+        const events = async (): Promise<unknown> => (await mods.pool.query(
+          'SELECT DISTINCT name, attributes FROM events WHERE user_id = $1 AND ip_address IS NOT NULL AND name = ANY($2)', [who.id, ['SETTINGS_CHANGED', 'DATA_PRUNER_SCHEDULE_UPDATED']],
+        )).rows;
+        await expect.poll(events, WAIT).toEqual(expect.arrayContaining([
+          expect.objectContaining({ name: 'DATA_PRUNER_SCHEDULE_UPDATED', attributes: { enabled: true, cronExpression: MONTHLY } }),
+          expect.objectContaining({ name: 'SETTINGS_CHANGED' }),
+        ]));
+      } finally {
+        await mods.pool.query('DELETE FROM users WHERE id = $1', [who.id]);
+      }
     });
   });
 });

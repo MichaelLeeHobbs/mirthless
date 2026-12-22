@@ -343,11 +343,11 @@ async function restoreSettings(
       if (existing) {
         if (mode === 'SKIP') { skipped++; continue; }
         if (isRedacted) { skipped++; continue; }
-        const res = await SettingsService.upsert({ key: item.key, value: item.value ?? '', type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' }, context);
+        const res = await SettingsService.upsert({ key: item.key, value: item.value, type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' }, context);
         if (!res.ok) throw res.error;
         updated++;
       } else {
-        const res = await SettingsService.upsert({ key: item.key, value: isRedacted ? '' : (item.value ?? ''), type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' }, context);
+        const res = await SettingsService.upsert({ key: item.key, value: isRedacted ? '' : item.value, type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' }, context);
         if (!res.ok) throw res.error;
         created++;
       }

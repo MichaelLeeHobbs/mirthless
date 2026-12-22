@@ -32,6 +32,8 @@ vi.mock('../../lib/logger.js', () => ({
 }));
 
 const { PrunerSchedulerService } = await import('../pruner-scheduler.service.js');
+const { PRUNER_JOB } = await import('../pruner-schedule.js');
+const { inTurn } = await import('../../lib/channel-turns.js');
 const { ServiceError } = await import('../../lib/service-error.js');
 
 function okResult<T>(value: T): { ok: true; value: T; error: null } {
@@ -90,6 +92,24 @@ describe('PrunerSchedulerService', () => {
       const result = await PrunerSchedulerService.start();
 
       expect(result).toMatchObject({ ok: false, error: { message: 'queue down' } });
+    });
+
+    it('lets no change of the schedule in between its read and what it does with it', async () => {
+      let read = (): void => undefined;
+      mockSettingsGetByKey.mockImplementation(async (key: string) => {
+        if (key === 'pruner.enabled') await new Promise<void>((resolve) => { read = resolve; });
+        return okResult({ value: key === 'pruner.enabled' ? 'false' : '0 3 * * *' });
+      });
+      const change = vi.fn(async (): Promise<void> => undefined);
+      const started = PrunerSchedulerService.start();
+      await vi.waitFor(() => { expect(mockSettingsGetByKey).toHaveBeenCalled(); });
+
+      const changed = inTurn(PRUNER_JOB, change);
+      await new Promise((resolve) => { setImmediate(resolve); });
+      read();
+      await Promise.all([started, changed]);
+
+      expect(mockUnschedule.mock.invocationCallOrder[0]).toBeLessThan(change.mock.invocationCallOrder[0]!);
     });
 
     it('uses default cron when setting is missing', async () => {
