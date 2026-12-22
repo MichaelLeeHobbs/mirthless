@@ -6,7 +6,7 @@ import {
 
 // DICOM_SOURCE_DEFAULTS / DICOM_DEST_DEFAULTS as the editor saves them now.
 const SOURCE_SAVED = {
-  port: 4242, storageDir: '/dicom/in', aeTitle: 'MIRTHLESS', connectionTimeoutMs: 10000,
+  port: 4242, storageDir: '/dicom/in', aeTitle: 'MIRTHLESS', connectionTimeoutMs: 10000, maxInstanceBytes: 2_147_483_648,
   dispatchMode: 'PER_FILE', postAction: 'DELETE', moveToDirectory: '',
 };
 const DEST_SAVED = {
