@@ -4,7 +4,7 @@
 import { isPlainObject, trimEndOf } from '@galvanigraph/core-util';
 import { answerWait, type AnswerWait } from './mirth-answer-wait.js';
 import { httpListenerAuth } from './mirth-not-carried.js';
-import { getBoolean, getNestedRecord, getString, stringList, toRecordList } from './mirth-xml.js';
+import { getBoolean, getString, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const SERVER_DEFAULT = 'DEFAULT_ENCODING';
@@ -162,7 +162,7 @@ export function httpListenerProperties(propsNode: Record<string, unknown>): Reco
 }
 
 function answersNothing(propsNode: Record<string, unknown>): boolean {
-  const source = getNestedRecord(propsNode, 'sourceConnectorProperties') ?? {};
+  const source = sourceGroup(propsNode) ?? {};
   return ['', 'None'].includes(getString(source, 'responseVariable') ?? '');
 }
 
