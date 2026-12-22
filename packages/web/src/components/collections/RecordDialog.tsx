@@ -67,9 +67,9 @@ export function RecordDialog({ collection, record, readOnly, isPending, error, o
   const shownError = formError ?? error;
 
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+    <Dialog open onClose={() => { if (!isPending) onClose(); }} maxWidth="md" fullWidth>
       <DialogTitle>{dialogTitle(record, readOnly)}</DialogTitle>
-      <DialogContent>
+      <DialogContent inert={isPending}>
         {shownError ? <Alert severity="error" sx={{ mb: 2 }}>{shownError}</Alert> : null}
         <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: 2, flexWrap: 'wrap', mt: 1 }}>
           {collection.indexedFields.map((field, i) => (
@@ -113,7 +113,7 @@ export function RecordDialog({ collection, record, readOnly, isPending, error, o
         ) : null}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>{readOnly ? 'Close' : 'Cancel'}</Button>
+        <Button onClick={onClose} disabled={isPending}>{readOnly ? 'Close' : 'Cancel'}</Button>
         {readOnly ? null : (
           <Button variant="contained" onClick={handleSave} disabled={isPending}>
             {record === null ? 'Add' : 'Save'}

@@ -14,6 +14,7 @@ import { AlertEditorPage } from '../AlertEditorPage.js';
 import { ChannelEditorPage } from '../ChannelEditorPage.js';
 import { CollectionRecordsPage } from '../CollectionRecordsPage.js';
 import { MessageBrowserPage } from '../MessageBrowserPage.js';
+import { storedChannel } from './support/stored-channel.js';
 
 vi.mock('../../lib/socket.js', () => ({ getSocket: () => ({ emit: vi.fn(), on: vi.fn(), off: vi.fn() }) }));
 
@@ -27,32 +28,19 @@ const ALERT = {
   trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null },
   subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
 };
-const channel = (id: string, name: string): Record<string, unknown> => ({
-  id, name, description: '', enabled: true, revision: 3, inboundDataType: 'RAW', outboundDataType: 'RAW',
-  sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'return [];' }, createdAt: AT, updatedAt: AT,
-  responseMode: 'AUTO_AFTER_DESTINATIONS', responseConnectorName: null, initialState: 'STOPPED', messageStorageMode: 'DEVELOPMENT',
-  encryptData: false, removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, pruningEnabled: false,
-  pruningMaxAgeDays: null, pruningArchiveEnabled: false, scriptTimeoutSeconds: 30,
-  scripts: [], metadataColumns: [], tags: [], filters: [], transformers: [],
-  destinations: [{
-    id: 'd1', metaDataId: 1, name: 'To the lab', enabled: true, connectorType: 'JAVASCRIPT', properties: { script: '' }, queueMode: 'NEVER',
-    retryCount: 0, retryIntervalMs: 1000, rotateQueue: false, queueThreadCount: 1, waitForPrevious: false,
-    responseTransformer: null, responseTransformerLanguage: 'JAVASCRIPT',
-  }],
-});
 const collection = (id: string, name: string): Record<string, unknown> => (
   { id, name, description: '', indexedFields: ['accession'], defaultTtlSeconds: null, createdAt: AT, updatedAt: AT }
 );
 
 const ANSWERS: Readonly<Record<string, unknown>> = {
   [`/alerts/${A}`]: ALERT,
-  '/channels': { data: [channel(A, 'ADT in'), channel(B, 'Orders out')], pagination: { page: 1, pageSize: 100, total: 2, totalPages: 1 } },
+  '/channels': { data: [storedChannel(A, 'ADT in'), storedChannel(B, 'Orders out')], pagination: { page: 1, pageSize: 100, total: 2, totalPages: 1 } },
   '/channels/statistics': [],
   '/channels/status': [],
   '/channel-groups': [],
   '/channel-groups/memberships': [],
-  [`/channels/${A}`]: channel(A, 'ADT in'),
-  [`/channels/${B}`]: channel(B, 'Orders out'),
+  [`/channels/${A}`]: storedChannel(A, 'ADT in'),
+  [`/channels/${B}`]: storedChannel(B, 'Orders out'),
   [`/channels/${A}/messages`]: { items: [], total: 0, limit: 25, offset: 0 },
   [`/channels/${B}/messages`]: { items: [], total: 0, limit: 25, offset: 0 },
   [`/collections/${A}`]: collection(A, 'orders'),

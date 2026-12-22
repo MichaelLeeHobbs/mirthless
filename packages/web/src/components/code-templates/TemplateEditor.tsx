@@ -133,74 +133,77 @@ export function TemplateEditor({ template, onSave, onDelete, onClose, saving, re
         </IconButton>
       </Stack>
 
-      <Stack direction="row" spacing={2}>
+      {/* What was typed during a save would be lost with it: the editor then takes the template the server answers. */}
+      <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, gap: 2 }} inert={saving}>
+        <Stack direction="row" spacing={2}>
+          <TextField
+            label="Name"
+            value={name}
+            onChange={(e) => { setName(e.target.value); }}
+            disabled={readOnly}
+            size="small"
+            sx={{ flex: 1 }}
+          />
+          <FormControl size="small" sx={{ minWidth: 150 }}>
+            <InputLabel id="template-type-label">Type</InputLabel>
+            <Select labelId="template-type-label"
+              value={type}
+              label="Type"
+              disabled={readOnly}
+              onChange={(e) => { setType(e.target.value); }}
+            >
+              <MenuItem value="FUNCTION">Function</MenuItem>
+              <MenuItem value="CODE_BLOCK">Code Block</MenuItem>
+            </Select>
+          </FormControl>
+        </Stack>
+
         <TextField
-          label="Name"
-          value={name}
-          onChange={(e) => { setName(e.target.value); }}
+          label="Description"
+          value={description}
+          onChange={(e) => { setDescription(e.target.value); }}
           disabled={readOnly}
           size="small"
-          sx={{ flex: 1 }}
+          multiline
+          minRows={2}
         />
-        <FormControl size="small" sx={{ minWidth: 150 }}>
-          <InputLabel id="template-type-label">Type</InputLabel>
-          <Select labelId="template-type-label"
-            value={type}
-            label="Type"
-            disabled={readOnly}
-            onChange={(e) => { setType(e.target.value); }}
-          >
-            <MenuItem value="FUNCTION">Function</MenuItem>
-            <MenuItem value="CODE_BLOCK">Code Block</MenuItem>
-          </Select>
-        </FormControl>
-      </Stack>
 
-      <TextField
-        label="Description"
-        value={description}
-        onChange={(e) => { setDescription(e.target.value); }}
-        disabled={readOnly}
-        size="small"
-        multiline
-        minRows={2}
-      />
+        <Box>
+          <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Contexts</Typography>
+          <FormGroup row>
+            {CODE_TEMPLATE_CONTEXTS.map((ctx) => (
+              <FormControlLabel
+                key={ctx}
+                control={
+                  <Checkbox
+                    checked={contexts.has(ctx)}
+                    onChange={() => { toggleContext(ctx); }}
+                    disabled={readOnly}
+                    size="small"
+                  />
+                }
+                label={CONTEXT_LABELS[ctx] ?? ctx}
+                sx={{ mr: 2, '& .MuiFormControlLabel-label': { fontSize: '0.8rem' } }}
+              />
+            ))}
+          </FormGroup>
+        </Box>
 
-      <Box>
-        <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Contexts</Typography>
-        <FormGroup row>
-          {CODE_TEMPLATE_CONTEXTS.map((ctx) => (
-            <FormControlLabel
-              key={ctx}
-              control={
-                <Checkbox
-                  checked={contexts.has(ctx)}
-                  onChange={() => { toggleContext(ctx); }}
-                  disabled={readOnly}
-                  size="small"
-                />
-              }
-              label={CONTEXT_LABELS[ctx] ?? ctx}
-              sx={{ mr: 2, '& .MuiFormControlLabel-label': { fontSize: '0.8rem' } }}
-            />
-          ))}
-        </FormGroup>
-      </Box>
-
-      {/* Small enough that the editor's status line fits in the pane at 1440x900. */}
-      <Box sx={{ flexGrow: 1, minHeight: 240 }}>
-        {/* One editor per template, so undo stays with the template it was typed in (#228). */}
-        <ScriptEditor
-          key={template.id}
-          height="100%"
-          label="Template code"
-          value={code}
-          onChange={(value) => { setCode(value ?? ''); }}
-          showLanguageToggle
-          language={language}
-          onLanguageChange={setLanguage}
-          readOnly={readOnly}
-        />
+        {/* Small enough that the editor's status line fits in the pane at 1440x900. */}
+        <Box sx={{ flexGrow: 1, minHeight: 240 }}>
+          {/* One editor per template, so undo stays with the template it was typed in (#228). */}
+          <ScriptEditor
+            key={template.id}
+            height="100%"
+            label="Template code"
+            value={code}
+            onChange={(value) => { setCode(value ?? ''); }}
+            showLanguageToggle
+            language={language}
+            onLanguageChange={setLanguage}
+            readOnly={readOnly}
+          />
+        </Box>
       </Box>
 
       {readOnly && !canDelete ? null : (
