@@ -965,6 +965,17 @@ To see before the upgrade what a partner answers, compare `openssl s_client -con
 
 The server now sends `options=-c jit=off` when it connects to Postgres. A connection pooler between the two can refuse that, as it can the `statement_timeout` the server already sends: PgBouncer takes it once `options` is in its `ignore_startup_parameters`, and then leaves it out, so turn JIT off on the database instead (`ALTER DATABASE <name> SET jit = off`). If `DATABASE_URL` has an `options` parameter of its own, that one counts, so add `-c jit=off` to it. The `PGOPTIONS` environment variable no longer counts: put what it sets in that parameter too.
 
+## Kafka and AMQP brokers are no longer given a name that Java refuses (#601)
+
+This concerns KAFKA and AMQP connectors with `useTls` whose broker is given by a name that ends in a dot, or that has an underscore or another character that host names cannot have. A broker that runs on Java, as Kafka does, refused such a name in the TLS handshake, so the connector could not connect. It now can.
+
+Another broker, or a proxy in front of one, may have accepted the name, and can now answer differently if it picks its certificate or its target by name:
+
+- AMQP: a dot at the end is left out of the name. A `host` that is no valid host name is not sent.
+- Kafka: when one name in `brokers` is of that kind, no broker is given a name, those with a valid name included.
+
+It then answers with its default certificate. If that is not for the host, or not from the issuer in `tls.caCertId`, the connection fails: use a valid host name for the broker.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

@@ -119,7 +119,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
   - [ ] An empty AMQP username connects as guest/guest (amqplib's default) instead of failing validation
   - [ ] The broker list pattern rejects bracketed IPv6 (`[::1]:9092`)
   - [x] The real-broker suite (`connector-queue.itest.ts`) is skipped in CI, and TLS has not been run against a real broker — CI job `connector-integration` runs every connector `*.itest.ts` and fails on a missing service; AMQPS runs against RabbitMQ (D-274, gh-88)
-  - [ ] Kafka over TLS has not been run against a real broker (only AMQPS has): #151
+  - [ ] Kafka over TLS has no automated test against a real broker (only AMQPS has); writing records was tried by hand: #151
 - [ ] **[DECIDE]** npm packages in the sandbox? (doc 18, open decisions)
 
 ### Remaining for v1.0

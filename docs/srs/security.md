@@ -54,7 +54,7 @@ How the product keeps secrets, encrypts traffic, limits what it can reach and wh
 - SEC-TLS-04: source: docs/ops/tls-and-phi.md "Edge TLS"; docs/ops/hipaa-security-checklist.md "Known gaps" 1 ("a code fix would ship nginx with TLS on"). Today the shipped port answers only on the host itself, and TLS needs an edited file.
 - SEC-TLS-05: source: docs/ops/hipaa-security-checklist.md "Known gaps" 1 ("refuse to start in production") and operator checklist (database TLS).
 - SEC-TLS-06: source: D-332 for alert email; docs/ops/hipaa-security-checklist.md operator checklist for mail destinations. Conflict: the checklist documents that a mail destination may send its password in plaintext; the rule of D-332 is kept for both.
-- SEC-TLS-07: source: docs/ops/tls-and-phi.md "Connector-level TLS"; docs/user/capabilities.md "Consume and publish Kafka records" (TLS not run against a real broker); #151; ROADMAP V15. TCP/MLLP and DICOM are CONN-TCP-12 and CONN-DCM-06. Added by the fresh-context review.
+- SEC-TLS-07: source: docs/ops/tls-and-phi.md "Connector-level TLS"; docs/user/capabilities.md "Consume and publish Kafka records" (no automated test over TLS against a real broker); #151; ROADMAP V15. TCP/MLLP and DICOM are CONN-TCP-12 and CONN-DCM-06. Added by the fresh-context review.
 
 ## Network exposure (NET)
 

@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { isPlainObject } from '@galvanigraph/core-util';
 
 export interface TlsServerOptions {
@@ -13,6 +14,15 @@ export interface TlsClientOptions {
   readonly ca?: string | undefined;
   /** Undefined means true; set false only for explicit, audited exceptions. */
   readonly rejectUnauthorized?: boolean | undefined;
+}
+
+/**
+ * The name to give a server in the handshake (SNI). Without one Node checks the certificate against the host.
+ * Node refuses an address as a name, and Java refuses one that ends in a dot or has an underscore.
+ */
+export function serverName(host: string): { servername?: string } {
+  const name = host.replace(/\.$/, '');
+  return isIP(name) === 0 && /^[a-z\d-]+(?:\.[a-z\d-]+)*$/i.test(name) ? { servername: name } : {};
 }
 
 /** Throws on a non-object `tls`, so a malformed setting fails the deploy instead of meaning plaintext. */
