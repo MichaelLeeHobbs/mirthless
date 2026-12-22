@@ -11,7 +11,8 @@ import InputLabel from '@mui/material/InputLabel';
 import Select from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
 import { MESSAGE_STATUS } from '@galvanigraph/core-models';
-import { useCrossChannelSearch, type CrossChannelFilters } from '../hooks/use-cross-channel-search.js';
+import { useCrossChannelSearch, SEARCH_KEYS, type CrossChannelFilters } from '../hooks/use-cross-channel-search.js';
+import { useExistingPage } from '../hooks/use-existing-page.js';
 import { useReprocessMessage } from '../hooks/use-message-actions.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { ErrorState } from '../components/common/states/ErrorState.js';
@@ -31,7 +32,12 @@ export function TrafficPage(): ReactNode {
 
   const [triageLimit, setTriageLimit] = useState(25);
   const [triageOffset, setTriageOffset] = useState(0);
-  const triage = useCrossChannelSearch({ status: 'ERROR', limit: triageLimit, offset: triageOffset });
+  const triageFilters: CrossChannelFilters = { status: 'ERROR', limit: triageLimit, offset: triageOffset };
+  const triage = useCrossChannelSearch(triageFilters);
+  useExistingPage(
+    { page: triageOffset / triageLimit, pageSize: triageLimit, total: triage.data?.total, queryKey: SEARCH_KEYS.search(triageFilters) },
+    (page) => { setTriageOffset(page * triageLimit); },
+  );
 
   const [status, setStatus] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -48,6 +54,10 @@ export function TrafficPage(): ReactNode {
     ...(toIso ? { dateTo: toIso } : {}),
   };
   const search = useCrossChannelSearch(searchFilters);
+  useExistingPage(
+    { page: searchOffset / searchLimit, pageSize: searchLimit, total: search.data?.total, queryKey: SEARCH_KEYS.search(searchFilters) },
+    (page) => { setSearchOffset(page * searchLimit); },
+  );
 
   const reprocess = useReprocessMessage();
   const [reprocessingKey, setReprocessingKey] = useState<string | null>(null);
@@ -60,7 +70,7 @@ export function TrafficPage(): ReactNode {
     try {
       await reprocess.mutateAsync({ channelId, messageId });
       notify(`Message ${String(messageId)} reprocessed`, 'success');
-      await queryClient.invalidateQueries({ queryKey: ['cross-channel-search'] });
+      await queryClient.invalidateQueries({ queryKey: SEARCH_KEYS.all });
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Reprocess failed', 'error');
     } finally {

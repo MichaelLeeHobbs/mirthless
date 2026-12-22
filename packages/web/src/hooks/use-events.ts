@@ -2,9 +2,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type EventListResult, type EventDetail } from '../api/client.js';
 import { definedSearchParams } from '../lib/search-params.js';
 
-const EVENT_KEYS = {
+export const EVENT_KEYS = {
   all: ['events'] as const,
-  list: (params: Record<string, unknown>) => [...EVENT_KEYS.all, 'list', params] as const,
+  list: (params: EventListParams) => [...EVENT_KEYS.all, 'list', params] as const,
   detail: (id: number) => [...EVENT_KEYS.all, 'detail', id] as const,
 } as const;
 
@@ -39,7 +39,7 @@ export function useEvents(
   params: EventListParams = {},
 ): ReturnType<typeof useQuery<EventListResult>> {
   return useQuery({
-    queryKey: EVENT_KEYS.list(params as Record<string, unknown>),
+    queryKey: EVENT_KEYS.list(params),
     queryFn: async () => {
       const qs = buildEventQueryString(params);
       const result = await api.get<EventListResult>(`/events${qs}`);

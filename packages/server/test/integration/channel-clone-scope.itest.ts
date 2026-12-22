@@ -3,7 +3,7 @@
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 
 describeIntegration('Channel clone keeps code template library scope (real Postgres)', () => {
   let mods: ServerModules;
@@ -21,7 +21,7 @@ describeIntegration('Channel clone keeps code template library scope (real Postg
 
   afterAll(async () => {
     for (const id of libraryIds) await templates.deleteLibrary(id, actor);
-    for (const id of channelIds) await mods.ChannelService.delete(id);
+    for (const id of channelIds) await deleteTestChannel(mods, id);
     await mods?.pool.end();
   });
 

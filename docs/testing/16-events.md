@@ -39,7 +39,7 @@
 |---|---|---|---|---|
 | 14 | Open purge dialog | Click Purge button | Dialog opens with days input field | |
 | 15 | Cancel purge | Click Cancel in purge dialog | Dialog closes, no events deleted | |
-| 16 | Confirm purge | Enter days value → click Purge | Events older than N days removed, dialog closes | |
+| 16 | Confirm purge | Enter days value → click Purge | Events older than N days removed, dialog closes. When that empties the page on screen, the last page that is left shows | |
 
 ## Empty/Error States
 

@@ -2,7 +2,7 @@ import { beforeAll, afterAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { channelExportSchema, createChannelSchema, updateChannelSchema, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { getTableColumns } from 'drizzle-orm';
-import { adminActor, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 import { EXPORTED_TABLES, type ExportedTable, type ExportedTableName } from '../exported-tables.js';
 
 describeIntegration('Channel export and import (real Postgres)', () => {
@@ -20,7 +20,7 @@ describeIntegration('Channel export and import (real Postgres)', () => {
   });
 
   afterAll(async () => {
-    for (const id of created) await mods.ChannelService.delete(id);
+    for (const id of created) await deleteTestChannel(mods, id);
     await mods?.pool.end();
   });
 

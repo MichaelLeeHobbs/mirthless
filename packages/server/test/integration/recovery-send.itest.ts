@@ -4,7 +4,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createChannelSchema, updateChannelSchema, type CreateChannelInput, type MessageStatus } from '@galvanigraph/core-models';
-import { adminActor, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
 
 describeIntegration('What crash recovery sends (real Postgres, real database destination)', () => {
@@ -31,6 +31,7 @@ describeIntegration('What crash recovery sends (real Postgres, real database des
     if (channelId !== null) {
       await deployment.DeploymentService.stop(channelId, actor);
       await deployment.DeploymentService.undeploy(channelId, actor);
+      await deleteTestChannel(mods, channelId);
       channelId = null;
     }
     await mods.pool.query(`DROP TABLE IF EXISTS ${TABLE}`);

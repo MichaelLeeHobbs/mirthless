@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONTENT_TYPE, createChannelSchema, type CreateChannelInput } from '@galvanigraph/core-models';
 import { runStuckScript } from '../../src/lib/__tests__/support/run-stuck-script.js';
-import { adminActor, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 
 describeIntegration('A restart deploys the recorded deployment, not the saved head (#225)', () => {
   let mods: ServerModules;
@@ -36,10 +36,10 @@ describeIntegration('A restart deploys the recorded deployment, not the saved he
     globals = await import('../../src/services/global-script.service.js');
   });
 
-  // Each test starts with nothing deployed and its channels from earlier tests disabled.
+  // Each test starts with nothing deployed and no channel from an earlier test.
   afterEach(async () => {
     await shutdown.undeployAll(engineMod.getEngine(), silent);
-    for (const ch of created) await mods.ChannelService.setEnabled(ch.id, false);
+    for (const ch of created.splice(0)) await deleteTestChannel(mods, ch.id);
   });
 
   afterAll(async () => {

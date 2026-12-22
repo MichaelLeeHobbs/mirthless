@@ -9,17 +9,7 @@ import type { IssuedApiKey } from '@galvanigraph/core-models';
 import type { PoolClient } from 'pg';
 import { describe, expect } from 'vitest';
 import { INTEGRATION_WAIT_MS } from '../time-budgets.js';
-
-function isTestDatabaseConfigured(): boolean {
-  const url = process.env.DATABASE_URL;
-  if (!url) return false;
-  try {
-    const name = new URL(url).pathname.replace(/^\//, '');
-    return /_test$/i.test(name);
-  } catch {
-    return false;
-  }
-}
+import { isTestDatabaseConfigured } from './_test-database.js';
 
 export const shouldRunIntegration = isTestDatabaseConfigured();
 

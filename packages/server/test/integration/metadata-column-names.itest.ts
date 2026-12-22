@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import {
-  apiCall, closeServer, describeIntegration, listen, loadServerModules, userWithRole,
+  apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, userWithRole,
   type ApiAnswer, type ServerModules, type TestUser,
 } from './_setup.js';
 
@@ -44,10 +44,7 @@ describeIntegration('two metadata columns of one name (real Postgres)', () => {
 
   afterAll(async () => {
     await closeServer(server);
-    if (channelIds.length > 0) {
-      await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = ANY($1::uuid[])', [channelIds]);
-      await mods.pool.query('UPDATE channels SET deleted_at = now() WHERE id = ANY($1::uuid[])', [channelIds]);
-    }
+    for (const id of channelIds) await deleteTestChannel(mods, id);
     await mods.pool.query('DELETE FROM users WHERE id = $1', [admin.id]);
     await mods.pool.end();
   });

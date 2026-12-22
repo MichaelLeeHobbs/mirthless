@@ -60,7 +60,7 @@ export interface MessageSearchParams extends MessageFilters {
 export const MESSAGE_KEYS = {
   all: ['messages'] as const,
   channelSearches: (channelId: string) => [...MESSAGE_KEYS.all, 'search', channelId] as const,
-  search: (channelId: string, params: Record<string, unknown>) =>
+  search: (channelId: string, params: Partial<MessageSearchParams>) =>
     [...MESSAGE_KEYS.channelSearches(channelId), params] as const,
   detail: (channelId: string, messageId: number) =>
     [...MESSAGE_KEYS.all, 'detail', channelId, messageId] as const,
@@ -77,7 +77,7 @@ export function buildSearchQuery(params: MessageSearchParams): string {
 
 export function useMessageSearch(params: MessageSearchParams): ReturnType<typeof useQuery<MessageSearchResult>> {
   return useQuery({
-    queryKey: MESSAGE_KEYS.search(params.channelId, params as unknown as Record<string, unknown>),
+    queryKey: MESSAGE_KEYS.search(params.channelId, params),
     queryFn: async () => {
       const query = buildSearchQuery(params);
       const result = await api.get<MessageSearchResult>(
