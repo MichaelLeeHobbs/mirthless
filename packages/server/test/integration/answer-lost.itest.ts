@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { connect, createServer, type AddressInfo, type Server as TcpServer, type Socket } from 'node:net';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createChannelSchema } from '@galvanigraph/core-models';
 import { databaseDestination } from './_database-destination.js';
 import { adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, lookedTwice, unwrap, userWithRole, WAIT, type ApiAnswer, type ServerModules, type TestActor, type TestUser } from './_setup.js';
