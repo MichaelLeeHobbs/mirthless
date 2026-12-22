@@ -17,7 +17,7 @@ function fakeEditor(): { focus: ReturnType<typeof vi.fn>; insert: ReturnType<typ
 describe('ScriptReferenceButton', () => {
   it('lists what the script can use, grouped, and inserts the chosen function as a snippet', () => {
     const editor = fakeEditor();
-    render(<ThemeProvider theme={lightTheme}><ScriptReferenceButton editor={editor as never} surface={SOURCE} templates={[]} templatesError={null} onRetryTemplates={vi.fn()} /></ThemeProvider>);
+    render(<ThemeProvider theme={lightTheme}><ScriptReferenceButton editor={editor as never} surface={SOURCE} templates={[]} templatesError={null} templatesLoading={false} onRetryTemplates={vi.fn()} /></ThemeProvider>);
 
     fireEvent.click(screen.getByRole('button', { name: 'Reference' }));
     const panel = screen.getByRole('presentation');
@@ -29,7 +29,7 @@ describe('ScriptReferenceButton', () => {
   });
 
   it('filters by name or description', () => {
-    render(<ThemeProvider theme={lightTheme}><ScriptReferenceButton editor={null} surface={SOURCE} templates={[]} templatesError={null} onRetryTemplates={vi.fn()} /></ThemeProvider>);
+    render(<ThemeProvider theme={lightTheme}><ScriptReferenceButton editor={null} surface={SOURCE} templates={[]} templatesError={null} templatesLoading={false} onRetryTemplates={vi.fn()} /></ThemeProvider>);
     fireEvent.click(screen.getByRole('button', { name: 'Reference' }));
     fireEvent.change(screen.getByPlaceholderText('Search functions, variables and code templates'), { target: { value: 'ack' } });
     expect(screen.getByText(/^createACK\(/)).toBeTruthy();

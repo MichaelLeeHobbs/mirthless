@@ -81,7 +81,7 @@ export function ScriptEditor({
 }: ScriptEditorProps): ReactNode {
   const theme = useEditorTheme();
   const channelDataType = useScriptDataType();
-  const { data: templates, error: templatesError, refetch: refetchTemplates } = useCodeTemplates();
+  const { data: templates, error: templatesError, isLoading: templatesLoading, refetch: refetchTemplates } = useCodeTemplates();
   const surface = useMemo((): ScriptSurface => ({
     dataType: surfaceProp?.message === false ? undefined : channelDataType,
     message: surfaceProp?.message,
@@ -180,6 +180,7 @@ export function ScriptEditor({
     </ToggleButtonGroup>
   ) : null;
 
+  const showsTemplates = surface.templateContext !== undefined && has('code_templates:read');
   const end = (
     <>
       {readOnly ? <Chip size="small" variant="outlined" label="Read only" /> : null}
@@ -197,7 +198,8 @@ export function ScriptEditor({
           editor={editor}
           surface={surface}
           templates={templates ?? []}
-          templatesError={surface.templateContext !== undefined && has('code_templates:read') ? templatesError : null}
+          templatesError={showsTemplates ? templatesError : null}
+          templatesLoading={showsTemplates && templatesLoading}
           onRetryTemplates={() => { void refetchTemplates(); }}
         />
       ) : null}

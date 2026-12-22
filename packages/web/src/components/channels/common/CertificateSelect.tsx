@@ -5,8 +5,15 @@ import Chip from '@mui/material/Chip';
 import Box from '@mui/material/Box';
 import type { CertificateListQuery } from '@galvanigraph/core-models';
 import { useCertificates, type CertificateSummary } from '../../../hooks/use-certificates.js';
+import { usePermissions } from '../../../hooks/use-permissions.js';
 import { expiryColor, expiryDays, expiryLabel } from '../../../lib/certificate-expiry.js';
 import { errorMessage } from '../../../lib/error-message.js';
+import { PERMISSION } from '../../../lib/permissions.js';
+
+function noOptionsText(mayRead: boolean, failed: boolean): string {
+  if (!mayRead) return 'Seeing the certificates requires settings:read permission';
+  return failed ? "The certificates couldn't be loaded" : 'No options';
+}
 
 interface CertificateSelectProps {
   readonly label: string;
@@ -31,7 +38,9 @@ export function CertificateSelect({
   helperText,
 }: CertificateSelectProps): ReactNode {
   const query: CertificateListQuery | undefined = type ? ({ type } as CertificateListQuery) : undefined;
-  const { data: certificates, isLoading, error: loadError, refetch } = useCertificates(query);
+  // Most people who edit channels do not hold it.
+  const mayRead = usePermissions().has(PERMISSION.SETTINGS_READ);
+  const { data: certificates, isLoading, error: loadError, refetch } = useCertificates(query, mayRead);
   const loadErrorText = loadError ? `Couldn't load the certificates: ${errorMessage(loadError, 'an unexpected error occurred')}` : null;
 
   const options: readonly CertificateSummary[] = (certificates ?? []).filter(
@@ -49,7 +58,7 @@ export function CertificateSelect({
       value={selected}
       options={[...options]}
       loading={isLoading}
-      noOptionsText={loadError ? "The certificates couldn't be loaded" : 'No options'}
+      noOptionsText={noOptionsText(mayRead, loadError !== null)}
       onOpen={() => { if (loadError) void refetch(); }}
       getOptionLabel={(option) => option.name}
       isOptionEqualToValue={(option, val) => option.id === val.id}

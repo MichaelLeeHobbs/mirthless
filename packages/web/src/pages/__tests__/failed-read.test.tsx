@@ -1,4 +1,4 @@
-// A form, a field or a comparison whose read failed must not answer from what it starts with (#631, #636). Lists are in failed-list.test.tsx.
+// A form, a field, a comparison or a search whose read failed must not answer from what it starts with (#631, #636). Lists are in failed-list.test.tsx.
 
 import type { ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -29,14 +29,19 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
 
 let failing: readonly string[] = [];
 let denied: string | null = null;
+let asked: string[] = [];
+/** Set, an answer waits for it. */
+let held: Promise<void> | null = null;
 
 vi.mock('../../api/client.js', () => ({
   api: {
-    get: (path: string) => {
+    get: async (path: string) => {
       const { pathname } = new URL(path, 'http://server.test');
-      return Promise.resolve(failing.includes(pathname)
+      asked.push(pathname);
+      await held;
+      return failing.includes(pathname)
         ? { success: false, error: { code: 'INTERNAL', message: 'The server failed.' } }
-        : { success: true, data: ANSWERS[pathname] ?? [] });
+        : { success: true, data: ANSWERS[pathname] ?? [] };
     },
   },
 }));
@@ -51,6 +56,8 @@ let client: QueryClient;
 beforeEach(() => {
   failing = [];
   denied = null;
+  asked = [];
+  held = null;
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 afterEach(cleanup);
@@ -63,6 +70,14 @@ const refetch = (): Promise<void> => act(async () => { await client.refetchQueri
 async function retry(): Promise<void> {
   failing = [];
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
+}
+
+/** Retry, with an answer that comes only when the returned function is called. */
+async function retryHeld(): Promise<() => Promise<void>> {
+  let release = (): void => undefined;
+  held = new Promise((resolve) => { release = resolve; });
+  await retry();
+  return () => act(async () => { release(); });
 }
 
 describe('the data pruner', () => {
@@ -112,6 +127,19 @@ it('the certificate field does not say that there is no certificate, and reads t
   expect(screen.getByText('Trusts this CA')).toBeTruthy();
 });
 
+it('the certificate field asks for nothing without settings:read, says so, and shows no failure', async () => {
+  denied = 'settings:read';
+  failing = ['/certificates'];
+  show(<CertificateSelect label="CA" value="k9" onChange={vi.fn()} helperText="Trusts this CA" />);
+  const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'CA' });
+  fireEvent.mouseDown(field);
+  expect(await screen.findByText('Seeing the certificates requires settings:read permission')).toBeTruthy();
+  expect(asked).toEqual([]);
+  expect(field.getAttribute('aria-invalid')).toBe('false');
+  expect(field.value).toBe('k9');
+  expect(screen.getByText('Trusts this CA')).toBeTruthy();
+});
+
 describe('comparing two revisions', () => {
   const view = <RevisionDiffView channelId="c1" leftRev={1} rightRev={2} open onBack={vi.fn()} onClose={vi.fn()} />;
 
@@ -149,6 +177,19 @@ describe('the command palette', () => {
     expect(screen.getByText('Nothing matches.')).toBeTruthy();
   });
 
+  it('does not say that nothing matches while it reads again, and leaves the cursor in the search', async () => {
+    failing = ['/channels'];
+    show(palette);
+    await failed();
+    search('ADT in');
+    const answer = await retryHeld();
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(screen.queryByText('Nothing matches.')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Jump to' }));
+    await answer();
+    expect((await screen.findAllByRole('option', { name: /ADT in/ })).length).toBeGreaterThan(0);
+  });
+
   it('reports no failure to someone who may not read the channels', async () => {
     denied = 'channels:read';
     failing = ['/channels'];
@@ -171,6 +212,28 @@ describe('the script reference', () => {
     expect(screen.queryByText(/Nothing matches/)).toBeNull();
     await retry();
     expect(await screen.findByText(/^padMrn\(/)).toBeTruthy();
+  });
+
+  it('does not say that nothing matches while it reads again, and leaves the cursor in the search', async () => {
+    failing = ['/code-templates'];
+    show(<ScriptEditor value="" onChange={vi.fn()} surface={{ templateContext: CONTEXT }} />);
+    openReference();
+    await failed();
+    search('padMrn');
+    const answer = await retryHeld();
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(screen.queryByText(/Nothing matches/)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByPlaceholderText('Search functions, variables and code templates'));
+    await answer();
+    expect(await screen.findByText(/^padMrn\(/)).toBeTruthy();
+  });
+
+  it('reports no failure for a script that gets no templates', async () => {
+    failing = ['/code-templates'];
+    show(<ScriptEditor value="" onChange={vi.fn()} />);
+    openReference();
+    await refetch();
+    expect(screen.queryByText('The server failed.')).toBeNull();
   });
 
   it('reports no failure to someone who may not read them', async () => {

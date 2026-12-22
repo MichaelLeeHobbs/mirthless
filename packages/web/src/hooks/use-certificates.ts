@@ -38,7 +38,7 @@ function buildQueryString(query?: CertificateListQuery): string {
   return str.length > 0 ? `?${str}` : '';
 }
 
-export function useCertificates(query?: CertificateListQuery): ReturnType<typeof useQuery<readonly CertificateSummary[]>> {
+export function useCertificates(query?: CertificateListQuery, enabled = true): ReturnType<typeof useQuery<readonly CertificateSummary[]>> {
   return useQuery({
     queryKey: CERT_KEYS.list(query),
     queryFn: async () => {
@@ -47,6 +47,7 @@ export function useCertificates(query?: CertificateListQuery): ReturnType<typeof
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
+    enabled,
   });
 }
 
