@@ -75,7 +75,7 @@
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
 | 25 | No channels | Delete all channels, view Dashboard | Empty table or "No channels" message | |
-| 26 | API error | Stop server, view Dashboard | Error alert displayed | |
+| 26 | API error | Stop server, view Dashboard | Error alert displayed. No counts and no "No channels" under it, unless the page had read some channels before: then they stay | |
 
 ## Dashboard Overhaul — Channel Management (list retired, everything from here)
 

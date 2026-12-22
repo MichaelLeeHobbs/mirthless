@@ -218,7 +218,7 @@ export function EventsPage(): ReactNode {
                   </TableRow>
                 </Fragment>
                 ))
-            ) : (
+            ) : error ? null : (
               <TableRow>
                 <TableCell colSpan={7}>
                   <EmptyState

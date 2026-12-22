@@ -136,7 +136,7 @@ export function GlobalMapPage(): ReactNode {
             <TableBody>
               {isLoading ? (
                 <TableSkeleton rows={5} columns={4} />
-              ) : !entries || entries.length === 0 ? (
+              ) : !entries || entries.length === 0 ? (error ? null : (
                 <TableRow>
                   <TableCell colSpan={4} sx={{ border: 0 }}>
                     <EmptyState
@@ -147,7 +147,7 @@ export function GlobalMapPage(): ReactNode {
                     />
                   </TableCell>
                 </TableRow>
-              ) : (
+              )) : (
                 entries.map((entry) => (
                   <TableRow key={entry.key} hover>
                     <TableCell sx={{ fontFamily: FONT_FAMILY_MONO, fontWeight: 500 }}>{entry.key}</TableCell>

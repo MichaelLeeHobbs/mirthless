@@ -159,7 +159,7 @@ export function AlertsPage(): ReactNode {
                     </TableCell>
                   </TableRow>
                 ))
-            ) : (
+            ) : error ? null : (
               <TableRow>
                 <TableCell colSpan={6}>
                   <EmptyState

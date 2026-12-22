@@ -14,7 +14,7 @@ export default defineConfig({
     coverage: {
       include: ['src/**/*.{ts,tsx}'],
       // About 1 point under measured coverage; only ever raised, toward the 95% target (D-193).
-      thresholds: { statements: 56, branches: 55, functions: 50, lines: 57 },
+      thresholds: { statements: 66, branches: 66, functions: 58, lines: 68 },
     },
   },
 });

@@ -6,7 +6,8 @@ import { useAllChannelStatistics } from '../../hooks/use-statistics.js';
 
 interface Tile {
   readonly label: string;
-  readonly value: number;
+  /** Undefined until the statistics are read. */
+  readonly value: number | undefined;
   readonly color?: 'error.main' | 'warning.main';
 }
 
@@ -14,15 +15,12 @@ export function TrafficSummary(): ReactNode {
   const { data } = useAllChannelStatistics();
 
   const tiles = useMemo((): readonly Tile[] => {
-    let received = 0, sent = 0, errored = 0, queued = 0;
-    for (const s of data ?? []) {
-      received += s.received; sent += s.sent; errored += s.errored; queued += s.queued;
-    }
+    const total = (count: 'received' | 'sent' | 'errored' | 'queued'): number | undefined => data?.reduce((sum, s) => sum + s[count], 0);
     return [
-      { label: 'Received', value: received },
-      { label: 'Sent', value: sent },
-      { label: 'Errored', value: errored, color: 'error.main' },
-      { label: 'Queued', value: queued, color: 'warning.main' },
+      { label: 'Received', value: total('received') },
+      { label: 'Sent', value: total('sent') },
+      { label: 'Errored', value: total('errored'), color: 'error.main' },
+      { label: 'Queued', value: total('queued'), color: 'warning.main' },
     ];
   }, [data]);
 
@@ -39,8 +37,8 @@ export function TrafficSummary(): ReactNode {
             }}>
             {t.label}
           </Typography>
-          <Typography variant="h5" sx={{ fontWeight: 700, color: t.value > 0 && t.color ? t.color : undefined }}>
-            {t.value.toLocaleString()}
+          <Typography variant="h5" sx={{ fontWeight: 700, color: t.value ? t.color : undefined }}>
+            {t.value?.toLocaleString() ?? '—'}
           </Typography>
         </Paper>
       ))}

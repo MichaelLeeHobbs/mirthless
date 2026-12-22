@@ -259,7 +259,7 @@ export function UsersPage(): ReactNode {
                     </TableCell>
                   </TableRow>
                 ))
-            ) : (
+            ) : error ? null : (
               <TableRow>
                 <TableCell colSpan={7}>
                   <EmptyState

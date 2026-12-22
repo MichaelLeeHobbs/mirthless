@@ -15,6 +15,7 @@ import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import Radio from '@mui/material/Radio';
 import { useChannelRevisions } from '../../hooks/use-channel-revisions.js';
+import { ErrorState } from '../common/states/ErrorState.js';
 import { RevisionDiffView } from './RevisionDiffView.js';
 
 interface Props {
@@ -24,7 +25,7 @@ interface Props {
 }
 
 export function RevisionHistoryDialog({ channelId, open, onClose }: Props): ReactNode {
-  const { data: revisions, isLoading } = useChannelRevisions(channelId);
+  const { data: revisions, isLoading, error, refetch } = useChannelRevisions(channelId);
   const [leftRev, setLeftRev] = useState<number>(0);
   const [rightRev, setRightRev] = useState<number>(0);
   const [comparing, setComparing] = useState(false);
@@ -61,11 +62,12 @@ export function RevisionHistoryDialog({ channelId, open, onClose }: Props): Reac
     <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
       <DialogTitle>Revision History</DialogTitle>
       <DialogContent>
+        {error ? <ErrorState title="Couldn't load the revisions" error={error} onRetry={() => void refetch()} sx={{ mb: 2 }} /> : null}
         {isLoading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
             <CircularProgress />
           </Box>
-        ) : !revisions || revisions.length === 0 ? (
+        ) : !revisions || revisions.length === 0 ? (error ? null : (
           <Typography
             sx={{
               color: 'text.secondary',
@@ -73,7 +75,7 @@ export function RevisionHistoryDialog({ channelId, open, onClose }: Props): Reac
             }}>
             No revisions found. Revisions are saved when a channel is updated.
           </Typography>
-        ) : (
+        )) : (
           <TableContainer>
             <Table size="small">
               <TableHead>
