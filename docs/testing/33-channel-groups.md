@@ -48,7 +48,8 @@
 - [ ] Create a group with a name that is taken: the dialog stays open and shows the error
 - [ ] Click the grouped view button: every group has a row with its name and how many of its channels are listed, the new one with `(0)`
 - [ ] Right-click a group's row, or click the button with three dots that shows when the pointer is on it: the group's menu opens
-- [ ] Choose Rename, change the name, click Rename: the row shows the new name
+- [ ] In the new group's menu choose Rename, change the name, click Rename: the row shows the new name
+- [ ] Rename the Default group: the dialog stays open and says that the group keeps its name
 - [ ] Open the menu of an empty group and choose Delete: the question names the group and says that it has no channels. Confirm: the row goes away
 - [ ] Open the menu of a group with channels: Delete is disabled and says how many channels the group has
 - [ ] Open the menu of the Default group: Delete is disabled and says "This group always stays"
