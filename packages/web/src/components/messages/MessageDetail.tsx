@@ -21,7 +21,6 @@ import { useResendDestination } from '../../hooks/use-message-actions.js';
 import { ContentViewer } from './ContentViewer.js';
 import { ScriptLogView } from './ScriptLogView.js';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
-import { useNotification } from '../../stores/notification.store.js';
 import { missingOnChannel, useChannelPermissions } from '../../hooks/use-channel-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
 
@@ -105,7 +104,6 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted }: Mes
   const { data: detail, isLoading, error } = useMessageDetail(channelId, messageId);
   const deleteMutation = useDeleteMessage();
   const resendMutation = useResendDestination();
-  const { notify } = useNotification();
   const [connectorTab, setConnectorTab] = useState(0);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [resendTarget, setResendTarget] = useState<number | null>(null);
@@ -141,17 +139,8 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted }: Mes
 
   const handleConfirmResend = (): void => {
     if (resendTarget === null) return;
-    const metaDataId = resendTarget;
     setResendTarget(null);
-    resendMutation.mutate(
-      { channelId, messageId, metaDataId },
-      {
-        // The server may reprocess the whole message or return 501; surface whatever
-        // it sends without assuming a success shape.
-        onSuccess: (data) => { notify(data.message ?? 'Destination resend submitted', 'success'); },
-        onError: (err) => { notify(err.message, 'error'); },
-      },
-    );
+    resendMutation.mutate({ channelId, messageId, metaDataId: resendTarget });
   };
 
   return (

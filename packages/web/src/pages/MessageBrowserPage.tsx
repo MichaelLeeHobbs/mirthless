@@ -31,7 +31,7 @@ import { useNotification } from '../stores/notification.store.js';
 import { missingOnChannel, UNKNOWN_MESSAGE_ACTIONS, useChannelPermissions } from '../hooks/use-channel-permissions.js';
 import { sentDateTimeLocal } from '../lib/datetime-local.js';
 import { PERMISSION } from '../lib/permissions.js';
-import { DELETE_WARNING, deleteNotice } from '../lib/message-delete.js';
+import { DELETE_WARNING } from '../lib/message-delete.js';
 
 export function MessageBrowserPage(): ReactNode {
   const channelId = useAddressId() ?? '';
@@ -78,16 +78,8 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
   const handleDeleteConfirm = useCallback((): void => {
     if (selectedMessageId === null) return;
     setConfirmDeleteOpen(false);
-    bulkDeleteMutation.mutate(
-      { channelId, messageIds: [selectedMessageId] },
-      {
-        onSuccess: (data) => {
-          notify(...deleteNotice(data));
-          setSelectedMessageId(null);
-        },
-      },
-    );
-  }, [channelId, selectedMessageId, bulkDeleteMutation, notify]);
+    bulkDeleteMutation.mutate({ channelId, messageIds: [selectedMessageId] }, { onSuccess: () => { setSelectedMessageId(null); } });
+  }, [channelId, selectedMessageId, bulkDeleteMutation]);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {

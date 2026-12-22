@@ -23,6 +23,8 @@
 - [ ] Selection clears after successful delete
 - [ ] Buttons disabled during pending operation
 - [ ] Error snackbar shown on failure
-- [ ] When the server fails or does not answer, Reprocess says that it is not known whether the message was reprocessed, for a selection which of the messages were, and to look in the channel first. When it was refused, it says that it was not reprocessed, for a selection "Bulk reprocess failed", with the reason *(automated: reprocess-outcome.test.tsx)*
-- [ ] When the server fails for some messages of a selection, the notice names them (five at most, then how many more), apart from the number that failed, also when you have left the page by then *(automated: reprocess-outcome.test.tsx, answer-lost.itest.ts)*
+- [ ] When the server fails or does not answer, Reprocess says that it is not known whether the message was reprocessed, for a selection which of the messages were, and to look in the channel first. When it was refused, it says that it was not reprocessed, for a selection "Bulk reprocess failed", with the reason *(automated: message-action-outcomes.test.tsx)*
+- [ ] Resend says that the message was queued again for the destination. When the server fails or does not answer, it says that this is not known, and to ask the receiver if neither the message's status nor Events shows it. When it was refused, it says that the message was not queued again, with the reason *(automated: message-action-outcomes.test.tsx)*
+- [ ] Leave the message browser right after Resend, or after Delete above the list or for a selection: the result is still said, for a delete with the messages that were refused because something works on them *(automated: message-action-outcomes.test.tsx)*
+- [ ] When the server fails for some messages of a selection, the notice names them (five at most, then how many more), apart from the number that failed, also when you have left the page by then *(automated: message-action-outcomes.test.tsx, answer-lost.itest.ts)*
 - [ ] Snackbar auto-hides after 4 seconds

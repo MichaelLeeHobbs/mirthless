@@ -1,4 +1,4 @@
-// #685: a new message can have been made although no answer says so, and it goes to the destinations again. Each place that reprocesses says so, once.
+// #685, #687: a message can have been sent again although no answer says so. #689: what became of a change is said after the page was left too. Each is said once.
 
 import type { ReactElement } from 'react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,16 +33,16 @@ const FAILED = refusal('INTERNAL', 'The server failed.', 500);
 const REFUSED = refusal('CONFLICT', 'Channel is STOPPED.', 409);
 const LOST = (): Promise<Response> => Promise.reject(new TypeError('Failed to fetch'));
 
-let reprocess: () => Promise<Response>;
+let change: () => Promise<Response>;
 let reads: string[];
 
 beforeEach(() => {
   // The store takes the same text within 1.5 s for a repeat of it.
   vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2000 });
   reads = [];
-  signIn({ 'messages:read': ALL_CHANNELS, 'messages:reprocess': ALL_CHANNELS });
+  signIn({ 'messages:read': ALL_CHANNELS, 'messages:reprocess': ALL_CHANNELS, 'messages:delete': ALL_CHANNELS });
   vi.stubGlobal('fetch', (input: string, init?: RequestInit): Promise<Response> => {
-    if (init?.method === 'POST') return reprocess();
+    if (init?.method === 'POST' || init?.method === 'DELETE') return change();
     const path = input.replace('/api/v1', '').split('?')[0] ?? '';
     reads.push(path);
     return Promise.resolve(Response.json({ success: true, data: READS[path] ?? [] }));
@@ -65,8 +65,8 @@ function open(path: string, address: string, element: ReactElement): void {
   );
 }
 
-async function confirm(): Promise<void> {
-  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reprocess' }));
+async function confirm(name: string): Promise<void> {
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
 }
 
 async function openBrowser(): Promise<void> {
@@ -74,12 +74,16 @@ async function openBrowser(): Promise<void> {
   await screen.findByRole('checkbox', { name: 'Select message 7' });
 }
 
-async function fromTheBrowser(): Promise<void> {
+async function pressForMessage7(name: string): Promise<void> {
   await openBrowser();
   fireEvent.click(screen.getByRole('cell', { name: '7' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Reprocess' }));
-  await confirm();
+  fireEvent.click((await screen.findAllByRole('button', { name }))[0]!);
+  await confirm(name);
 }
+
+const fromTheBrowser = (): Promise<void> => pressForMessage7('Reprocess');
+const deleteMessage7 = (): Promise<void> => pressForMessage7('Delete');
+const resend = (): Promise<void> => pressForMessage7('Resend');
 
 async function pressInTraffic(messageId: number): Promise<void> {
   fireEvent.click(within((await screen.findByRole('cell', { name: String(messageId) })).closest('tr')!).getByRole('button', { name: 'Reprocess' }));
@@ -90,12 +94,15 @@ async function fromTraffic(): Promise<void> {
   await pressInTraffic(7);
 }
 
-async function fromTheSelection(): Promise<void> {
+async function pressForTheSelection(name: string): Promise<void> {
   await openBrowser();
   for (const id of [7, 8, 9]) fireEvent.click(screen.getByRole('checkbox', { name: `Select message ${String(id)}` }));
-  fireEvent.click(within(screen.getByRole('toolbar', { name: 'Bulk message actions' })).getByRole('button', { name: 'Reprocess' }));
-  await confirm();
+  fireEvent.click(within(screen.getByRole('toolbar', { name: 'Bulk message actions' })).getByRole('button', { name }));
+  await confirm(name);
 }
+
+const fromTheSelection = (): Promise<void> => pressForTheSelection('Reprocess');
+const deleteTheSelection = (): Promise<void> => pressForTheSelection('Delete');
 
 const said = (): readonly string[] => useNotificationStore.getState().notifications.map((n) => `${n.severity}: ${n.message}`);
 /** What is said, once whatever else would be said has had its time. */
@@ -114,7 +121,7 @@ describe.each([
   ['a selection', fromTheSelection, `/channels/${CHANNEL}/messages`, NONE_KNOWN, 'error: Bulk reprocess failed: Channel is STOPPED.'],
 ])('reprocessing from %s', (_from, start, list, notKnown, refused) => {
   it.each([['the server failed', FAILED], ['nobody answered', LOST]])('says that it is not known, and reads the list again, when %s', async (_when, answer) => {
-    reprocess = (): Promise<Response> => { reads = []; return answer(); };
+    change = (): Promise<Response> => { reads = []; return answer(); };
     await start();
 
     expect(await saidInAll()).toEqual([notKnown]);
@@ -122,7 +129,7 @@ describe.each([
   });
 
   it('says that it was not done when it was refused', async () => {
-    reprocess = REFUSED;
+    change = REFUSED;
     await start();
 
     expect(await saidInAll()).toEqual([refused]);
@@ -132,7 +139,7 @@ describe.each([
 /** Answers each request when told to. */
 function heldAnswers(data: unknown): () => void {
   const release: Array<() => void> = [];
-  reprocess = (): Promise<Response> => new Promise((resolve) => { release.push(() => { resolve(Response.json({ success: true, data })); }); });
+  change = (): Promise<Response> => new Promise((resolve) => { release.push(() => { resolve(Response.json({ success: true, data })); }); });
   return () => { for (const answer of release) answer(); };
 }
 
@@ -153,6 +160,54 @@ it('says of each of two messages reprocessed at once in Traffic that it was', as
   await act(async () => { answer(); await Promise.resolve(); });
 
   await waitFor(() => { expect(said()).toEqual(['success: Message 7 reprocessed', 'success: Message 8 reprocessed']); });
+});
+
+describe.each([
+  ['resending a message', resend, { messageId: 7, metaDataId: 1, status: 'QUEUED' }, 'success: Message 7 was queued again for destination 1'],
+  ['deleting a message', deleteMessage7, { deletedCount: 1, refusedIds: [] }, 'success: Deleted 1 message(s)'],
+  ['deleting a selection', deleteTheSelection, { deletedCount: 2, refusedIds: [8] }, 'warning: Deleted 2 message(s). Still being processed or sent, so not deleted: #8'],
+])('%s', (_what, start, data, outcome) => {
+  it.each([['is still open', false], ['was left before the answer', true]])('says what became of it, once, when the page %s', async (_when, left) => {
+    const answer = heldAnswers(data);
+    await start();
+    if (left) cleanup();
+    await act(async () => { answer(); await Promise.resolve(); });
+
+    expect(await saidInAll()).toEqual([outcome]);
+  });
+});
+
+describe('resending a message to a destination', () => {
+  it.each([['the server failed', FAILED], ['nobody answered', LOST]])('says that it is not known, and reads the message again, when %s', async (_when, answer) => {
+    change = (): Promise<Response> => { reads = []; return answer(); };
+    await resend();
+
+    expect(await saidInAll()).toEqual(['error: It is not known whether message 7 was queued again for destination 1. If neither its status nor Events shows it, ask the receiver before you resend it.']);
+    await waitFor(() => { expect(reads).toContain(`/channels/${CHANNEL}/messages/7`); });
+  });
+
+  it('says that it was not done when it was refused', async () => {
+    change = REFUSED;
+    await resend();
+
+    expect(await saidInAll()).toEqual(['error: Message 7 was not queued again for destination 1: Channel is STOPPED.']);
+  });
+});
+
+it('closes the details of a message that was deleted', async () => {
+  change = (): Promise<Response> => Promise.resolve(Response.json({ success: true, data: { deletedCount: 1, refusedIds: [] } }));
+  await deleteMessage7();
+
+  expect(screen.getByText('Message #7')).toBeTruthy();
+  await waitFor(() => { expect(screen.queryByText('Message #7')).toBeNull(); }, { timeout: 5000 });
+});
+
+it.each([['a message', deleteMessage7], ['a selection', deleteTheSelection]])('says why %s was not deleted, and reads the list again', async (_what, start) => {
+  change = (): Promise<Response> => { reads = []; return REFUSED(); };
+  await start();
+
+  expect(await saidInAll()).toEqual(['error: Delete failed: Channel is STOPPED.']);
+  await waitFor(() => { expect(reads).toContain(`/channels/${CHANNEL}/messages`); });
 });
 
 it('says that a message was reprocessed after the message browser was left', async () => {

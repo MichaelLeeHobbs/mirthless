@@ -53,7 +53,7 @@ What every screen of the web console must do, whatever it shows. Area code `UI`.
 | UI-ACT-07 | While an editor holds changes that are not saved, the console shall not replace them with a version it reads or saves, and shall save them only over the version they were made on. | P1 | Test | Proposed |
 | UI-ACT-08 | When a message that a user sends from the console cannot be sent, the console shall give its text back to that user for the same channel, and shall keep the text only in memory and only until the user signs out. | P2 | Test | Proposed |
 | UI-ACT-09 | When a person edits a stored text that scripts read or a partner receives as it is, the console shall save it with the line ends it had, or say beforehand that it cannot. | P1 | Test | Proposed |
-| UI-ACT-10 | When a message sent or reprocessed or a backup restored from the console gets no answer that says how it ended, the console shall say that it may have been done, and shall say that it was not done only when it was refused. | P1 | Test | Proposed |
+| UI-ACT-10 | When a message sent, reprocessed or resent or a backup restored from the console gets no answer that says how it ended, the console shall say that it may have been done, and shall say that it was not done only when it was refused. | P1 | Test | Proposed |
 
 - UI-ACT-01: source: doc 15 "Interaction" (asks before navigating away with unsaved changes). Six editor pages do so today.
 - UI-ACT-02: source: doc 15 "Interaction" (confirm, and name the target); docs/testing/61-confirm-dialogs.md; #339 (reprocess guardrails). "How many" is the drafter's addition.
@@ -63,7 +63,7 @@ What every screen of the web console must do, whatever it shows. Area code `UI`.
 - UI-ACT-06: source: srs-debate 2026-11-24, finding A10 (Customer 6 at P2; Scope moved it here and would make it P3).
 - UI-ACT-07: source: #619, #633, D-441, D-442, D-444 (roles). Resources and settings have no version to compare, so of two changes to the same field the last one wins (#655). The Data Pruner's schedule has none either, and follows the server for a field nobody changed (D-440).
 - UI-ACT-08: source: #650, D-439.
-- UI-ACT-10: source: #650, #682, #685, D-439, D-458, D-460.
+- UI-ACT-10: source: #650, #682, #685, #687, D-439, D-458, D-460, D-461.
 - UI-ACT-09: source: #646, D-445 (resources, collection records, global map and configuration map values, the content of an SMTP attachment).
 
 ## Permissions on screen (PRM)
