@@ -86,6 +86,22 @@ test.describe('Authentication', () => {
     await expect(other).toHaveURL('/login');
   });
 
+  test('signing out ends a request that is still under way', async ({ page }) => {
+    await login(page);
+    const held = (url: URL): boolean => url.pathname.endsWith('/api/v1/system');
+    await page.route(held, () => undefined);
+    const asked = page.waitForRequest((r) => held(new URL(r.url())));
+    await page.getByRole('link', { name: 'System Info' }).click();
+    const request = await asked;
+    const ended = page.waitForEvent('requestfailed', (r) => r === request);
+
+    await signOut(page);
+
+    expect((await ended).failure()?.errorText).toBe('net::ERR_ABORTED');
+    await expect(page).toHaveURL('/login');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+
   test('a sign-out the server could not do says so and keeps the user signed in', async ({ page }) => {
     await login(page);
     await page.route('**/api/v1/auth/logout', (route) => route.fulfill({

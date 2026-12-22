@@ -31,6 +31,7 @@ async function endSession(): Promise<string | null> {
     if (!useAuthStore.getState().isAuthenticated || result.error.code === 'ACCOUNT_DEACTIVATED') return null;
     return result.error.message;
   } catch {
-    return 'The server did not answer.';
+    // Another tab's sign-out ends this request with the sign-in.
+    return useAuthStore.getState().isAuthenticated ? 'The server did not answer.' : null;
   }
 }

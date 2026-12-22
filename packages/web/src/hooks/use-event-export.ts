@@ -3,6 +3,7 @@ import { useAuthStore } from '../stores/auth.store.js';
 import { definedSearchParams } from '../lib/search-params.js';
 import { downloadFailure } from '../lib/audit-unavailable.js';
 import { saveBlob } from '../lib/download.js';
+import { signInSignal } from '../lib/sign-in-signal.js';
 
 const BASE_URL = '/api/v1';
 
@@ -55,7 +56,7 @@ export function useEventExport(): EventExportState {
         headers['Authorization'] = `Bearer ${token}`;
       }
 
-      const response = await fetch(url, { headers });
+      const response = await fetch(url, { headers, signal: signInSignal() });
 
       if (!response.ok) {
         setError(await downloadFailure(response));
