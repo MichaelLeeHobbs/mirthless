@@ -195,6 +195,17 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
     expect(await stored()).toBe(0);
   });
 
+  it('a connection that breaks as a transaction begins leaves its place in the pool to another (#699)', async () => {
+    const places = mods.pool.options.max;
+
+    for (let lost = 0; lost < places; lost += 1) {
+      proxy.breakNext('before it arrives', 'begin');
+      await expect(mods.db.transaction(() => Promise.resolve())).rejects.toThrow('Connection terminated unexpectedly');
+    }
+
+    expect(await mods.db.transaction(() => Promise.resolve('served'))).toBe('served');
+  });
+
   describe('resent or deleted', () => {
     const NO_ANSWER = { status: 500, json: { error: { code: 'INTERNAL' } } };
     let messageId: number;
@@ -271,16 +282,18 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
       expect(answer).toMatchObject(NO_ANSWER);
       expect(await stored()).toBe(1);
       expect(await deletions()).toEqual([]);
-      expect((await remove(messageId)).status).toBeLessThan(300);
+      // Refused until Postgres has seen that the connection is gone and let the row go.
+      await expect.poll(async () => (await remove(messageId)).status, WAIT).toBeLessThan(300);
       expect(await deletions()).toEqual([event(messageId)]);
     });
 
     it('nor is it deleted or resent when the database refuses the event', async () => {
       const nobody = { userId: randomUUID() };
+      const noSuchUser = { ok: false, error: { message: expect.stringContaining('(23503, events_user_id') as string } };
 
-      expect((await service.deleteMessage(channelId, messageId, nobody)).ok).toBe(false);
-      expect((await service.bulkDelete(channelId, [messageId], nobody)).ok).toBe(false);
-      expect((await service.resendDestination(channelId, messageId, 1, nobody)).ok).toBe(false);
+      expect(await service.deleteMessage(channelId, messageId, nobody)).toMatchObject(noSuchUser);
+      expect(await service.bulkDelete(channelId, [messageId], nobody)).toMatchObject(noSuchUser);
+      expect(await service.resendDestination(channelId, messageId, 1, nobody)).toMatchObject(noSuchUser);
 
       await lookedTwice();
       expect(await stored()).toBe(1);

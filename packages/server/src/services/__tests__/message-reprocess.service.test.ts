@@ -3,7 +3,7 @@ import { QueryError } from '../../lib/query-error.js';
 
 vi.mock('../../lib/db.js', () => {
   const db: Record<string, unknown> = { select: vi.fn(), execute: vi.fn(), update: vi.fn(), delete: vi.fn() };
-  db['transaction'] = vi.fn(async (run: (tx: unknown) => Promise<unknown>) => run(db));
+  db['transaction'] = vi.fn(async (run: (tx: unknown) => Promise<unknown>) => run({ ...db, its: 'transaction' }));
   return { db };
 });
 
@@ -329,7 +329,7 @@ describe('MessageReprocessService.resendDestination', () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(mockCreateInTx).toHaveBeenCalledExactlyOnceWith(db, expect.objectContaining({ name: 'MESSAGE_RESEND_QUEUED', channelId: 'ch-001', userId: 'user-1', attributes: { messageId: 5, metaDataId: 1 } }));
+    expect(mockCreateInTx).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ its: 'transaction' }), expect.objectContaining({ name: 'MESSAGE_RESEND_QUEUED', channelId: 'ch-001', userId: 'user-1', attributes: { messageId: 5, metaDataId: 1 } }));
     expect(result.value).toEqual({ messageId: 5, metaDataId: 1, status: 'QUEUED' });
     // Re-enqueued with a fresh retry budget.
     expect(set).toHaveBeenCalledWith({ status: 'QUEUED', sendAttempts: 0 });

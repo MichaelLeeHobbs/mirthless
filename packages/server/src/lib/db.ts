@@ -1,5 +1,5 @@
 import { surviveConnectionLoss } from '@galvanigraph/core-util';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { config } from '../config/index.js';
 import * as schema from '../db/schema/index.js';
@@ -39,7 +39,27 @@ surviveConnectionLoss(pool, logger);
 
 export { pool };
 
-export const db = drizzle(pool, { schema });
+const pooled = drizzle(pool, { schema });
+
+/** Kept with the connection: to make one reads the whole schema, 0.1 ms that each stored message would pay several times. */
+const onConnection = new WeakMap<pg.PoolClient, NodePgDatabase<typeof schema>>();
+
+/**
+ * Drizzle's own does not give the connection back when `begin` fails. One that broke by then would hold its
+ * place in the pool for good, and after `max` of them every statement waits for a connection in vain (#699).
+ */
+const transaction: typeof pooled.transaction = async (run, config) => {
+  const client = await pool.connect();
+  try {
+    const own = onConnection.get(client) ?? drizzle(client, { schema });
+    onConnection.set(client, own);
+    return await own.transaction(run, config);
+  } finally {
+    client.release();
+  }
+};
+
+export const db = Object.assign(pooled, { transaction });
 
 /** A database transaction, as `db.transaction` passes it to its callback. */
 export type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
