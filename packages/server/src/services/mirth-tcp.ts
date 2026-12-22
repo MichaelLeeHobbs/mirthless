@@ -20,8 +20,24 @@ function framing(propsNode: Record<string, unknown>): Record<string, unknown> {
   return start === '0B' && end === '1C0D' ? {} : { frameStart: start, frameEnd: end };
 }
 
-export function tcpListenerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
+interface Partner {
+  readonly host: string;
+  readonly port: string;
+  /** Mirth before 3.0.2 kept it where it keeps the address to listen on. */
+  readonly inListener: boolean;
+}
+
+/** The address a Listener connects to, or null when it waits for the partner. */
+function partnerOf(propsNode: Record<string, unknown>): Partner | null {
+  if (getBoolean(propsNode, 'serverMode', true)) return null;
+  const inListener = getString(propsNode, 'remoteAddress') === null;
   const listener = getNestedRecord(propsNode, 'listenerConnectorProperties') ?? {};
+  return inListener ? { host: text(listener, 'host'), port: text(listener, 'port'), inListener }
+    : { host: text(propsNode, 'remoteAddress'), port: text(propsNode, 'remotePort'), inListener };
+}
+
+export function tcpListenerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
+  const listener = partnerOf(propsNode)?.inListener === true ? {} : getNestedRecord(propsNode, 'listenerConnectorProperties') ?? {};
   const host = getString(listener, 'host');
   const port = getString(listener, 'port');
   const connections = numberOrReference(text(propsNode, 'maxConnections'));
@@ -33,12 +49,17 @@ export function tcpListenerProperties(propsNode: Record<string, unknown>): Recor
   };
 }
 
+function answers(propsNode: Record<string, unknown>): boolean {
+  return text(getNestedRecord(propsNode, 'sourceConnectorProperties') ?? {}, 'responseVariable') !== 'None';
+}
+
 function listenerChanges(propsNode: Record<string, unknown>): readonly string[] {
   const changes: string[] = [];
-  if (!getBoolean(propsNode, 'serverMode', true)) {
-    changes.push(`connects to the partner in Mirth (${text(propsNode, 'remoteAddress')}:${text(propsNode, 'remotePort')}), and GalvaniGraph would wait for the partner to connect`);
+  const partner = partnerOf(propsNode);
+  if (partner !== null) {
+    changes.push(`connects to the partner in Mirth (${partner.host}:${partner.port}), and GalvaniGraph would wait for the partner to connect`);
   }
-  if (text(propsNode, 'respondOnNewConnection') === NEW_CONNECTION) {
+  if (answers(propsNode) && text(propsNode, 'respondOnNewConnection') === NEW_CONNECTION) {
     changes.push(`sends its answers to ${text(propsNode, 'responseAddress')}:${text(propsNode, 'responsePort')} in Mirth, and GalvaniGraph would send them on the connection the message came on`);
   }
   return changes;
@@ -52,10 +73,8 @@ export function tcpListenerHold(propsNode: Record<string, unknown>): string | nu
 export function tcpListenerWarnings(propsNode: Record<string, unknown>, channelName: string): string[] {
   const prefix = `Channel "${channelName}": the TCP Listener`;
   const runs: string[] = [];
-  const silence = text(propsNode, 'receiveTimeout');
-  if (silence !== '' && silence !== '0') runs.push(`closes a connection after ${silence} ms without data (here: 5 minutes)`);
-  if (!getBoolean(propsNode, 'keepConnectionOpen', true)) runs.push('closes the connection after each answer (here: it stays open)');
-  if (text(propsNode, 'respondOnNewConnection') === NEW_CONNECTION_AFTER_RESTART) {
+  if (!getBoolean(propsNode, 'keepConnectionOpen', true)) runs.push('closes the connection after each answer (here: it stays open until it is quiet for 5 minutes)');
+  if (answers(propsNode) && text(propsNode, 'respondOnNewConnection') === NEW_CONNECTION_AFTER_RESTART) {
     runs.push('sends an answer it could not give before a restart on a new connection (here: it is not sent)');
   }
   return [
@@ -97,12 +116,8 @@ function validates({ dest, propsNode }: TcpSender): boolean {
 
 /** An answer that Mirth's validation takes and GalvaniGraph does not. */
 function takesMore(sender: TcpSender): string | null {
-  if (!validates(sender)) return null;
-  const { dest } = sender;
-  const refused = failureCodes(dest);
-  const taken = REFUSALS.filter((code) => !counts(refused, code));
-  if (taken.length > 0) return `takes the answers ${taken.join(', ')} as delivered`;
-  return getBoolean(validation(dest), 'validateMessageControlId', true) ? null : 'takes an answer that names another message as delivered';
+  const taken = REFUSALS.filter((code) => validates(sender) && delivers(sender.dest, code));
+  return taken.length === 0 ? null : `takes the answers ${taken.join(', ')} as delivered`;
 }
 
 function validation(dest: Record<string, unknown>): Record<string, unknown> {
@@ -110,14 +125,16 @@ function validation(dest: Record<string, unknown>): Record<string, unknown> {
   return getNestedRecord(inbound, 'responseValidationProperties') ?? {};
 }
 
-function failureCodes(dest: Record<string, unknown>): readonly string[] {
+/** Mirth looks for a failure first, and takes a code of no list as an invalid answer. */
+function delivers(dest: Record<string, unknown>, answer: string): boolean {
   const of = (key: string, usual: string): string[] => (getString(validation(dest), key) ?? usual).split(',').filter((code) => code !== '');
-  return [...of('errorACKCode', 'AE,CE'), ...of('rejectedACKCode', 'AR,CR')];
+  const failures = [...of('errorACKCode', 'AE,CE'), ...of('rejectedACKCode', 'AR,CR')];
+  return !counts(failures, answer) && counts(of('successfulACKCode', 'AA,CA'), answer);
 }
 
 /** An acceptance that Mirth counts as a failure. */
 function takesFewer(sender: TcpSender): readonly string[] {
-  return validates(sender) ? ACCEPTANCES.filter((code) => counts(failureCodes(sender.dest), code)) : [];
+  return validates(sender) ? ACCEPTANCES.filter((code) => !delivers(sender.dest, code)) : [];
 }
 
 interface TcpSender {
@@ -129,14 +146,14 @@ interface TcpSender {
 function senderChanges(sender: TcpSender): readonly string[] {
   const { propsNode, queued } = sender;
   const changes: string[] = [];
+  const ignores = ignoresAnswer(sender);
   if (getBoolean(propsNode, 'serverMode', false)) changes.push('waits for the partner to connect in Mirth, and GalvaniGraph would connect to the partner');
-  const ignores = getBoolean(propsNode, 'ignoreResponse', false);
   if (ignores && queued) changes.push('ignores the answer in Mirth, and its queue would send a message again until it gets one here');
   if (ignores) return changes;
   const more = takesMore(sender);
   if (more !== null && queued) changes.push(`${more} in Mirth, and its queue would send the message again here`);
   const fewer = takesFewer(sender);
-  if (fewer.length > 0) changes.push(`counts the answer ${fewer.join(', ')} as a failure in Mirth, and GalvaniGraph would take it as delivered`);
+  if (fewer.length > 0) changes.push(`does not take the answer ${fewer.join(', ')} as delivered in Mirth, and GalvaniGraph would`);
   return changes;
 }
 
@@ -145,29 +162,37 @@ export function tcpSenderHold(sender: TcpSender, destination: string): string | 
   return changes.length === 0 ? null : `the TCP Sender "${destination}" ${changes.join('; it ')}`;
 }
 
-/** Unvalidated is a warning even with a queue: it says what Mirth skips, not that the partner refuses anything. */
-function unvalidatedAnswer(sender: TcpSender): string | null {
-  if (validates(sender) || getBoolean(sender.propsNode, 'ignoreResponse', false)) return null;
-  return sender.queued
-    ? 'takes any answer as delivered in Mirth; GalvaniGraph\'s queue sends a message again until the partner answers AA or CA'
-    : 'takes any answer as delivered in Mirth; a message the partner answers with anything but AA or CA is an ERROR here, though the partner got it';
+/**
+ * A warning even with a queue: it says what Mirth skips, not what the partner answers. Mirth 3.2 wrote
+ * the control ID setting as off into every channel it upgraded, so off is not a choice someone made.
+ */
+function uncheckedAnswer(sender: TcpSender): string | null {
+  if (ignoresAnswer(sender)) return null;
+  const again = sender.queued ? 'GalvaniGraph\'s queue sends a message again until' : 'here a message is an ERROR, though the partner got it, unless';
+  if (!validates(sender)) return `takes any answer as delivered in Mirth; ${again} the partner answers AA or CA`;
+  const settings = validation(sender.dest);
+  const checksId = getBoolean(settings, 'validateMessageControlId', Object.keys(settings).length === 0);
+  return checksId ? null : `takes an answer that names another message as delivered in Mirth; ${again} the answer names the message sent`;
+}
+
+function ignoresAnswer({ propsNode }: TcpSender): boolean {
+  return getBoolean(propsNode, 'ignoreResponse', false);
 }
 
 function unqueuedAnswer(sender: TcpSender): string | null {
   if (sender.queued) return null;
-  if (getBoolean(sender.propsNode, 'ignoreResponse', false)) return 'ignores the answer in Mirth; GalvaniGraph waits for an acknowledgement, and a message that gets none is an ERROR';
+  if (ignoresAnswer(sender)) return 'ignores the answer in Mirth; GalvaniGraph waits for an acknowledgement, and a message that gets none is an ERROR';
   const more = takesMore(sender);
   return more === null ? null : `${more} in Mirth; the message is an ERROR here, though the partner got it`;
 }
 
 export function tcpSenderWarnings(sender: TcpSender, destination: string, channelName: string): string[] {
   const { propsNode, queued } = sender;
-  const other = [unvalidatedAnswer(sender), unqueuedAnswer(sender), senderWait(propsNode).warning];
-  const ignores = getBoolean(propsNode, 'ignoreResponse', false);
-  if (queued && !ignores && !getBoolean(propsNode, 'queueOnResponseTimeout', true)) {
+  const other = [uncheckedAnswer(sender), unqueuedAnswer(sender), ignoresAnswer(sender) ? null : senderWait(propsNode).warning];
+  if (queued && !ignoresAnswer(sender) && !getBoolean(propsNode, 'queueOnResponseTimeout', true)) {
     other.push('does not queue a message again in Mirth when it gets no answer in time; GalvaniGraph\'s queue sends it again');
   }
-  if (getBoolean(propsNode, 'overrideLocalBinding', false)) {
+  if (getBoolean(propsNode, 'overrideLocalBinding', false) && !getBoolean(propsNode, 'serverMode', false)) {
     other.push(`connects from the address ${text(propsNode, 'localAddress')}:${text(propsNode, 'localPort')} in Mirth; GalvaniGraph leaves that to the system, so check what the partner's firewall lets in`);
   }
   return [...senderChanges(sender), ...other.filter((text) => text !== null)].map((what) => `Channel "${channelName}": the TCP Sender "${destination}" ${what}`);
