@@ -931,6 +931,10 @@ Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls`
 
 An HTTP or FHIR destination made a message an ERROR ("terminated") when the partner took it and answered with a body that is not valid in its `Content-Encoding`, such as plain text under `gzip`, and a queue sent the message again. The message is now SENT. What could be decompressed of the answer is stored, often nothing, and a warning in the log names the message. A response transformer on such a destination now runs, with that text. A message of this kind that waits in a queue is sent once more after the upgrade, and then leaves it.
 
+## `routeMessage` throws for an error that the target's response mode hides (D-432, #512)
+
+A script's `routeMessage` returned `success` when the target channel answers before its destinations ("On receipt" or "After source transformer") and something failed there after that. It now throws, as it does for a target that reports the error and as a Channel Writer does (D-393). A script that does not catch it ends its own message in ERROR, and under the response mode "After destinations" that channel's sender gets an error, for example an MLLP NAK, and may send the message again, which routes it again. Look at scripts that route to a channel that answers before its destinations: catch the error where the calling channel should go on, and reprocess the failed message in the target channel.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
