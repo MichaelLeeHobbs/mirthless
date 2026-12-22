@@ -154,11 +154,12 @@ export function SettingsPage(): ReactNode {
         });
       }
       if (plain.length < changed.length) {
-        const enabled = all.find((s) => s.key === PRUNER_KEYS.enabled);
-        const cron = all.find((s) => s.key === PRUNER_KEYS.cron);
+        // The one nobody changed here is left out: what this page read can be old, and would turn the pruner on again (#668).
+        const enabled = changed.find((s) => s.key === PRUNER_KEYS.enabled);
+        const cron = changed.find((s) => s.key === PRUNER_KEYS.cron);
         await updateSchedule.mutateAsync({
-          enabled: enabled ? valueOf(enabled) === 'true' : false,
-          cronExpression: cron ? valueOf(cron) : '0 3 * * *',
+          ...(enabled ? { enabled: valueOf(enabled) === 'true' } : {}),
+          ...(cron ? { cronExpression: valueOf(cron) } : {}),
         });
         await refetch();
       }

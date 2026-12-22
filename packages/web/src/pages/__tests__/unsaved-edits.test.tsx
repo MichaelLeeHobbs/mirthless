@@ -639,20 +639,46 @@ describe('the role editor', () => {
 describe('the settings', () => {
   const NAME = 'Server name';
   const setting = (key: string, value: string, type = 'string'): Json => ({ id: key, key, value, type, description: null, category: 'general', createdAt: AT, updatedAt: AT });
-  const store = (name: string): void => {
-    answers['GET /settings'] = () => ok([setting('general.server_name', name), setting('pruner.enabled', 'false', 'boolean'), setting('pruner.cron_expression', '0 3 * * *')]);
+  const store = (name: string, prunerOn = 'false', cron = '0 3 * * *'): void => {
+    answers['GET /settings'] = () => ok([setting('general.server_name', name), setting('pruner.enabled', prunerOn, 'boolean'), setting('pruner.cron_expression', cron)]);
   };
 
-  async function openSettings(): Promise<void> {
-    store('Lab');
+  async function openSettings(prunerOn?: string): Promise<void> {
+    store('Lab', prunerOn);
     open('/settings', '/settings', <SettingsPage />);
     await screen.findByLabelText(NAME);
   }
 
+  it.each([
+    ['the time leaves the pruner off', { enabled: 'true' }, { enabled: false, cronExpression: '0 3 * * *' },
+      (): void => { type('Schedule', '30 1 * * *'); }, { enabled: false, cronExpression: '30 1 * * *' }],
+    ['whether it is on leaves the time', { enabled: 'false' }, { enabled: false, cronExpression: '0 5 * * *' },
+      (): void => { fireEvent.click(screen.getByRole('switch', { name: 'Prune on a schedule' })); }, { enabled: true, cronExpression: '0 5 * * *' }],
+  ])('of the pruner: a save of %s that a colleague set since the page was opened (#668)', async (_what, opened, theirs, change, saved) => {
+    await openSettings(opened.enabled);
+    answers['GET /admin/prune/schedule'] = () => ok({ ...theirs, lastRunAt: null, lastRunResult: null });
+    answers['PUT /admin/prune/schedule'] = (body) => {
+      store('Lab', String(body['enabled']), String(body['cronExpression']));
+      return ok({ ...body, lastRunAt: null, lastRunResult: null });
+    };
+    change();
+    press('Save changes');
+
+    expect(await sends(1)).toEqual(saved);
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull(); });
+    expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Prune on a schedule' }).checked).toBe(saved.enabled);
+    expect(field('Schedule').value).toBe(saved.cronExpression);
+  });
+
   it('show what was saved when it cannot be read again, and save on it', async () => {
     await openSettings();
     answers['PUT /settings/bulk'] = () => ok([setting('general.server_name', 'Lab 2')]);
-    answers['PUT /admin/prune/schedule'] = (body) => ok({ ...body, lastRunAt: null, lastRunResult: null });
+    answers['GET /admin/prune/schedule'] = () => ok({ enabled: false, cronExpression: '0 3 * * *', lastRunAt: null, lastRunResult: null });
+    answers['PUT /admin/prune/schedule'] = (body) => {
+      const saved = { ...body, lastRunAt: null, lastRunResult: null };
+      answers['GET /admin/prune/schedule'] = () => ok(saved);
+      return ok(saved);
+    };
     answers['GET /settings'] = () => refused(503, 'Server is starting');
     type(NAME, 'Lab 2');
     type('Schedule', '30 1 * * *');
