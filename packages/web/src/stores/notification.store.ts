@@ -9,6 +9,7 @@ interface Notification {
 }
 
 interface NotificationState {
+  /** The first is on screen; the others wait for it to go. */
   readonly notifications: readonly Notification[];
 }
 
@@ -26,6 +27,23 @@ let nextId = 1;
 const DEDUPE_WINDOW_MS = 1500;
 const recent = new Map<string, number>();
 
+const SHOWN_MS = 4000;
+
+/** An error goes before what waits, but for the errors before it. */
+function inLine(waiting: readonly Notification[], next: Notification): readonly Notification[] {
+  const at = next.severity === 'error' ? waiting.findIndex((n) => n.severity !== 'error') : -1;
+  return at === -1 ? [...waiting, next] : [...waiting.slice(0, at), next, ...waiting.slice(at)];
+}
+
+/**
+ * Whether `next` takes the place of an error raised before: it is the same one again, or that was the bare reason, which
+ * the global handler raises just before the page raises it in its own words.
+ */
+function replaces(next: Notification, raised: Notification): boolean {
+  if (raised.severity !== 'error' || next.severity !== 'error') return false;
+  return next.message === raised.message || (recent.has(`error:${raised.message}`) && next.message.includes(raised.message));
+}
+
 export const useNotificationStore = create<NotificationStore>((set) => ({
   notifications: [],
 
@@ -42,16 +60,13 @@ export const useNotificationStore = create<NotificationStore>((set) => ({
     }
     recent.set(dedupeKey, now);
 
-    const id = nextId++;
-    set((state) => ({
-      notifications: [...state.notifications, { id, message, severity }],
-    }));
-
-    setTimeout(() => {
-      set((state) => ({
-        notifications: state.notifications.filter((n) => n.id !== id),
-      }));
-    }, 4000);
+    const next: Notification = { id: nextId++, message, severity };
+    set(({ notifications }) => {
+      const earlier = notifications.find((n) => replaces(next, n));
+      if (earlier) return { notifications: notifications.map((n) => (n === earlier ? next : n)) };
+      const [shown, ...waiting] = notifications;
+      return { notifications: shown ? [shown, ...inLine(waiting, next)] : [next] };
+    });
   },
 
   dismiss: (id: number): void => {
@@ -60,6 +75,17 @@ export const useNotificationStore = create<NotificationStore>((set) => ({
     }));
   },
 }));
+
+let shownId: number | undefined;
+let shownTimer: ReturnType<typeof setTimeout> | undefined;
+
+// A message's time starts when it comes on screen, so none goes unseen while it waits (#648).
+useNotificationStore.subscribe(({ notifications: [shown], dismiss }) => {
+  if (shown?.id === shownId) return;
+  clearTimeout(shownTimer);
+  shownId = shown?.id;
+  if (shown) shownTimer = setTimeout(() => { dismiss(shown.id); }, SHOWN_MS);
+});
 
 export function useNotification(): { readonly notify: NotificationStore['notify'] } {
   const notify = useNotificationStore((state) => state.notify);
