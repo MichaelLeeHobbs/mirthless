@@ -1,6 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fillPlaceholders, placeholderNames, placeholderText, recordLookup } from '../placeholders.js';
 
+// A pass over this text takes milliseconds when its time follows its length, and seconds when it follows the square.
+const UNCLOSED = '${'.repeat(40_000);
+const LIMIT_MS = 500;
+
+function timed<T>(run: () => T): { readonly result: T; readonly ms: number } {
+  const start = performance.now();
+  const result = run();
+  return { result, ms: performance.now() - start };
+}
+
 const variables: Readonly<Record<string, unknown>> = {
   x: 'v',
   none: null,
@@ -47,13 +57,25 @@ describe('fillPlaceholders', () => {
     ['an empty or blank name as written', '<${}|${ }>', '<${}|${ }>'],
     ['a value containing ${x} without expanding it', '<${ref}>', '<${x}>'],
     ['each of several placeholders', '${x}-${x}-${y}', 'v-v-${y}'],
+    ['a name that is never closed as written, after one that is', '${x} ${x', 'v ${x'],
+    ['a name with an opening brace in it', '<${a{b}>', '<brace>'],
+    ['an opener inside a name as part of the name', '<${${x}}>', '<${${x}}>'],
     ['replacement patterns in a value literally', '${dollar}', '$& $1 $$'],
     // A function or symbol has no text worth sending: left as written, like a missing name.
     ['a function or symbol value as written', '<${fn}|${sym}>', '<${fn}|${sym}>'],
   ])('fills %s', (_label, text, expected) => {
-    const extra: Readonly<Record<string, unknown>> = { dollar: '$& $1 $$', fn: (): number => 1, sym: Symbol('s') };
+    const extra: Readonly<Record<string, unknown>> = { dollar: '$& $1 $$', 'a{b': 'brace', fn: (): number => 1, sym: Symbol('s') };
     const withDollar = (name: string): unknown => (Object.hasOwn(extra, name) ? extra[name] : lookup(name));
     expect(fillPlaceholders(text, withDollar)).toBe(expected);
+  });
+
+  it.each([
+    ['nothing after them', UNCLOSED, UNCLOSED],
+    ['a placeholder before them', '${x}' + UNCLOSED, 'v' + UNCLOSED],
+  ])('leaves many unclosed openers as written in time that follows the length, with %s', (_label, text, expected) => {
+    const { result, ms } = timed(() => fillPlaceholders(text, lookup));
+    expect(result).toBe(expected);
+    expect(ms).toBeLessThan(LIMIT_MS);
   });
 
   it('returns text with no placeholder without calling the look-up', () => {
@@ -89,8 +111,15 @@ describe('placeholderNames', () => {
     ['names in order, each once', '${b} ${a} ${b}', ['b', 'a']],
     ['trimmed names, merging padded copies', '${ a } ${a}', ['a']],
     ['names with dots, spaces and dashes', '${a.b} ${c d} ${e-f}', ['a.b', 'c d', 'e-f']],
+    ['only names that are closed', '${a} ${b', ['a']],
     ['an empty or blank placeholder as an empty name', '${} ${  }', ['']],
   ])('lists %s', (_label, text, expected) => {
     expect(placeholderNames(text)).toEqual(expected);
+  });
+
+  it('passes many unclosed openers in time that follows the length', () => {
+    const { result, ms } = timed(() => placeholderNames('${a}' + UNCLOSED));
+    expect(result).toEqual(['a']);
+    expect(ms).toBeLessThan(LIMIT_MS);
   });
 });
