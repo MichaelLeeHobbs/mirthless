@@ -614,6 +614,24 @@ describe('FileReceiver', () => {
 
       receiver = null;
     });
+
+    it('only warns about the file a halt cut off', async () => {
+      const log = makeMockLogger();
+      mockReaddir.mockResolvedValue([makeDirent('a.hl7')] as never);
+      mockStat.mockResolvedValue(makeStatResult(Date.now() - 5_000, 100) as never);
+      mockReadFile.mockResolvedValue('content');
+      const halted = new FileReceiver(makeConfig(), log.logger);
+      halted.setDispatcher(async () => {
+        await halted.onHalt();
+        return ({ ok: false as const, value: null, error: stderr('halted at message 2') });
+      });
+      await halted.onStart();
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(log.errors).toEqual([]);
+      expect(log.warnings.map((w) => w.msg)).toEqual([expect.stringContaining('did not take this file while the source was stopping')]);
+    });
   });
 
   describe('error handling', () => {

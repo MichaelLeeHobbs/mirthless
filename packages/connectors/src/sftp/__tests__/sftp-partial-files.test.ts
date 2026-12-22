@@ -1,6 +1,7 @@
 // The SFTP connectors against a server in this process, over a real connection with host key checking on (#412).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { tryCatch } from '@galvanigraph/core-util';
 import type { ConnectorMessage, DispatchResult, RawMessage } from '../../base.js';
 import { SftpReceiver, SFTP_POST_ACTION, type SftpReceiverConfig } from '../sftp-receiver.js';
 import { SftpDispatcher, type SftpDispatcherConfig } from '../sftp-dispatcher.js';
@@ -53,7 +54,7 @@ async function start(
   const r = new SftpReceiver(sourceConfig(overrides), undefined, log.logger);
   r.setDispatcher(async (raw) => {
     seen.push(raw.content);
-    return { ok: true as const, value: (await onMessage(raw)) ?? { messageId: seen.length }, error: null };
+    return tryCatch(async () => (await onMessage(raw)) ?? { messageId: seen.length });
   });
   receivers.push(r);
   expect((await r.onDeploy()).ok).toBe(true);
@@ -196,6 +197,17 @@ describe('an SFTP source stopped while a message is processed', () => {
     expect(server.text('/in/a.hl7')).toBe(left);
     expect(server.text(LEDGER) === undefined).toBe(left === undefined);
     await soon(() => { expect(server.connections()).toBe(0); });
+  });
+
+  it('only warns about the file a halt cut off', async () => {
+    server.put('/in/a.hl7', 'A');
+    const { log, receiver } = await start({}, async () => {
+      await receiver.onHalt();
+      throw new Error('halted at message 2');
+    });
+    await soon(() => { expect(log.warnings.map((w) => w.msg)).toEqual([expect.stringContaining('did not take this file while the source was stopping')]); });
+    expect(log.errors).toEqual([]);
+    expect(server.text('/in/a.hl7')).toBe('A');
   });
 
   it('a stop after a pause waits for the file too', async () => {
