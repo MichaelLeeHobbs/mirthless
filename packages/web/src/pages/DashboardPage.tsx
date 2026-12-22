@@ -21,7 +21,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAllChannelStatistics, STATS_KEYS, type ChannelStatisticsSummary } from '../hooks/use-statistics.js';
 import { useAllDeploymentStatuses, DEPLOYMENT_KEYS, type ChannelStatus } from '../hooks/use-deployment.js';
 import { useTags, useTagAssignments, type TagSummary, type TagAssignment } from '../hooks/use-tags.js';
-import { useChannelGroups, useGroupMemberships, type ChannelGroupSummary, type GroupMembership } from '../hooks/use-channel-groups.js';
+import { useKnownGroups } from '../hooks/use-known-groups.js';
 import { SOCKET_EVENT } from '@galvanigraph/core-models';
 import { useSocketEvent, useSocketRoom, useThrottledSocketEvent } from '../hooks/use-socket.js';
 import { SummaryCards } from '../components/dashboard/SummaryCards.js';
@@ -43,8 +43,6 @@ const EMPTY_STATS: readonly ChannelStatisticsSummary[] = [];
 const EMPTY_STATUSES: readonly ChannelStatus[] = [];
 const EMPTY_TAGS: readonly TagSummary[] = [];
 const EMPTY_ASSIGNMENTS: readonly TagAssignment[] = [];
-const EMPTY_GROUPS: readonly ChannelGroupSummary[] = [];
-const EMPTY_MEMBERSHIPS: readonly GroupMembership[] = [];
 
 type ViewMode = 'flat' | 'grouped';
 
@@ -54,8 +52,7 @@ export function DashboardPage(): ReactNode {
   const deployQuery = useAllDeploymentStatuses();
   const tagsQuery = useTags();
   const assignmentsQuery = useTagAssignments();
-  const groupsQuery = useChannelGroups();
-  const membershipsQuery = useGroupMemberships();
+  const knownGroups = useKnownGroups();
 
   const [selectedTagIds, setSelectedTagIds] = useState<readonly string[]>([]);
   const [viewMode, setViewMode] = useState<ViewMode>('grouped');
@@ -73,8 +70,6 @@ export function DashboardPage(): ReactNode {
   const deploymentStatuses = deployQuery.data ?? EMPTY_STATUSES;
   const tags = tagsQuery.data ?? EMPTY_TAGS;
   const assignments = assignmentsQuery.data ?? EMPTY_ASSIGNMENTS;
-  const groups = groupsQuery.data ?? EMPTY_GROUPS;
-  const memberships = membershipsQuery.data ?? EMPTY_MEMBERSHIPS;
 
   useSocketRoom('join:dashboard', 'leave:dashboard');
 
@@ -234,12 +229,14 @@ export function DashboardPage(): ReactNode {
               </ToggleButton>
             </ToggleButtonGroup>
           </Box>
+          {viewMode === 'grouped' && knownGroups.error ? (
+            <ErrorState title="Couldn't load the channel groups" error={knownGroups.error} onRetry={knownGroups.retry} sx={{ mb: 2 }} />
+          ) : null}
           {viewMode === 'grouped' ? (
             <GroupedChannelTable
               statistics={filteredStatistics}
               deploymentStatuses={deploymentStatuses}
-              groups={groups}
-              memberships={memberships}
+              known={knownGroups.known}
               onSendMessage={handleSendMessage}
               tagsByChannel={tagsByChannel}
               visibleColumns={columns.visible}

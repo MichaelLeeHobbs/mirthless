@@ -21,7 +21,9 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { ChannelFormData } from '../../pages/ChannelEditorPage.js';
 import type { AdvancedFormValues } from './AdvancedTab.js';
-import { useChannelGroups, useGroupMemberships, useSetChannelGroups } from '../../hooks/use-channel-groups.js';
+import { useSetChannelGroups } from '../../hooks/use-channel-groups.js';
+import { channelGroupIds, useKnownGroups } from '../../hooks/use-known-groups.js';
+import { ErrorState } from '../common/states/ErrorState.js';
 import { SOURCE_CONNECTOR_TYPES } from '@galvanigraph/core-models';
 import { useNotification } from '../../stores/notification.store.js';
 import { groupNamer } from '../../lib/channel-access.js';
@@ -59,18 +61,15 @@ function copyToClipboard(text: string): void {
 const NONE_GROUP = '__none__';
 
 export function SummaryTab({ control, errors, isEditMode, channelId, revision, advancedValues, onAdvancedChange }: SummaryTabProps): ReactNode {
-  const groupsQuery = useChannelGroups();
-  const membershipsQuery = useGroupMemberships();
+  const { known, error: groupsError, retry: retryGroups } = useKnownGroups();
   const setChannelGroups = useSetChannelGroups();
   const { notify } = useNotification();
 
-  const currentGroupIds = useMemo((): readonly string[] => {
-    return (membershipsQuery.data ?? []).filter((m) => m.channelId === channelId).map((m) => m.channelGroupId);
-  }, [membershipsQuery.data, channelId]);
+  const currentGroupIds = useMemo(() => channelGroupIds(known, channelId), [known, channelId]);
 
-  const currentGroupId = currentGroupIds[0] ?? NONE_GROUP;
+  const currentGroupId = known ? currentGroupIds[0] ?? NONE_GROUP : '';
   const canChangeGroup = usePermissions().has(PERMISSION.CHANNELS_WRITE);
-  const groupNote = multiGroupNote(currentGroupIds.map(groupNamer(groupsQuery.data)));
+  const groupNote = multiGroupNote(currentGroupIds.map(groupNamer(known?.groups)));
 
   const handleGroupChange = useCallback(async (newGroupId: string): Promise<void> => {
     if (!channelId) return;
@@ -172,17 +171,20 @@ export function SummaryTab({ control, errors, isEditMode, channelId, revision, a
                 label="Channel Group"
                 select
                 fullWidth
-                sx={{ mb: 2 }}
+                sx={{ mb: groupsError ? 1 : 2 }}
                 value={currentGroupId}
                 onChange={(e) => { handleGroupChange(e.target.value); }}
-                disabled={!canChangeGroup || groupsQuery.isLoading || membershipsQuery.isLoading}
+                disabled={!canChangeGroup || !known}
                 helperText={groupNote}
               >
                 <MenuItem value={NONE_GROUP}><em>None</em></MenuItem>
-                {(groupsQuery.data ?? []).map((g) => (
+                {(known?.groups ?? []).map((g) => (
                   <MenuItem key={g.id} value={g.id}>{g.name}</MenuItem>
                 ))}
               </TextField>
+              {groupsError ? (
+                <ErrorState title="Couldn't load this channel's group, so it can't be changed" error={groupsError} onRetry={retryGroups} sx={{ mb: 2 }} />
+              ) : null}
             </>
           ) : null}
         </Grid>

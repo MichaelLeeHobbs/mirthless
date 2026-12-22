@@ -10,7 +10,9 @@ import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
 import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
-import { useChannelGroups, useGroupMemberships, useSetChannelGroups } from '../../hooks/use-channel-groups.js';
+import { ErrorState } from './states/ErrorState.js';
+import { useSetChannelGroups } from '../../hooks/use-channel-groups.js';
+import { channelGroupIds, useKnownGroups } from '../../hooks/use-known-groups.js';
 import { useNotification } from '../../stores/notification.store.js';
 import { groupNamer } from '../../lib/channel-access.js';
 import { errorMessage } from '../../lib/error-message.js';
@@ -20,25 +22,24 @@ interface AssignGroupDialogProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly channelId: string;
+  /** The group chosen when it opens, null for none; the channel's own when left out. */
+  readonly movingTo?: string | null | undefined;
 }
 
 const NONE_VALUE = '__none__';
 
-export function AssignGroupDialog({ open, onClose, channelId }: AssignGroupDialogProps): ReactNode {
-  const groupsQuery = useChannelGroups();
-  const membershipsQuery = useGroupMemberships();
+export function AssignGroupDialog({ open, onClose, channelId, movingTo }: AssignGroupDialogProps): ReactNode {
+  const { known, error, retry } = useKnownGroups();
   const setGroups = useSetChannelGroups();
   const { notify } = useNotification();
   const [selectedGroupId, setSelectedGroupId] = useState<string>(NONE_VALUE);
   const [saving, setSaving] = useState(false);
 
-  const groups = groupsQuery.data ?? [];
+  const groups = known?.groups ?? [];
 
-  const currentGroupIds = useMemo((): readonly string[] => {
-    return (membershipsQuery.data ?? []).filter((m) => m.channelId === channelId).map((m) => m.channelGroupId);
-  }, [membershipsQuery.data, channelId]);
+  const currentGroupIds = useMemo(() => channelGroupIds(known, channelId), [known, channelId]);
 
-  const initialGroupId = currentGroupIds[0] ?? NONE_VALUE;
+  const initialGroupId = (movingTo === undefined ? currentGroupIds[0] : movingTo) ?? NONE_VALUE;
 
   useEffect(() => {
     setSelectedGroupId(initialGroupId);
@@ -60,7 +61,6 @@ export function AssignGroupDialog({ open, onClose, channelId }: AssignGroupDialo
     }
   }, [nextGroupIds, channelId, setGroups, notify, onClose]);
 
-  const isLoading = groupsQuery.isLoading || membershipsQuery.isLoading;
   const currentNames = currentGroupIds.map(groupNamer(groups));
   const helperText = multiGroupNote(currentNames);
 
@@ -68,7 +68,9 @@ export function AssignGroupDialog({ open, onClose, channelId }: AssignGroupDialo
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>Change Group</DialogTitle>
       <DialogContent>
-        {isLoading ? (
+        {error ? (
+          <ErrorState title="Couldn't load this channel's group, so it can't be changed" error={error} onRetry={retry} />
+        ) : !known ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
             <CircularProgress size={24} />
           </Box>
@@ -94,7 +96,7 @@ export function AssignGroupDialog({ open, onClose, channelId }: AssignGroupDialo
         <Button
           variant="contained"
           onClick={handleSave}
-          disabled={saving || isLoading || unchanged}
+          disabled={saving || !known || unchanged}
         >
           Save
         </Button>

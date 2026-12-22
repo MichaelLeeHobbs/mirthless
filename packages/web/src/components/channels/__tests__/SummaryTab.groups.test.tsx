@@ -12,11 +12,13 @@ import type { AdvancedFormValues } from '../AdvancedTab.js';
 const setGroups = vi.fn();
 const notify = vi.fn();
 let granted = new Set<string>();
-let memberships: Array<{ channelGroupId: string; channelId: string }> = [];
+let memberships: Array<{ channelGroupId: string; channelId: string }> | undefined = [];
+let membershipsError: Error | null = null;
+const refetchMemberships = vi.fn();
 
 vi.mock('../../../hooks/use-channel-groups.js', () => ({
-  useChannelGroups: () => ({ data: [{ id: 'g1', name: 'Lab' }, { id: 'g2', name: 'Radiology' }], isLoading: false }),
-  useGroupMemberships: () => ({ data: memberships, isLoading: false }),
+  useChannelGroups: () => ({ data: [{ id: 'g1', name: 'Lab' }, { id: 'g2', name: 'Radiology' }], error: null, refetch: vi.fn() }),
+  useGroupMemberships: () => ({ data: memberships, error: membershipsError, refetch: refetchMemberships }),
   useSetChannelGroups: () => ({ mutateAsync: setGroups }),
 }));
 vi.mock('../../../hooks/use-permissions.js', () => ({
@@ -67,6 +69,8 @@ beforeEach(() => {
   notify.mockClear();
   granted = new Set(['channels:read', 'channels:write']);
   memberships = [{ channelGroupId: 'g1', channelId: 'ch-1' }];
+  membershipsError = null;
+  refetchMemberships.mockClear();
 });
 afterEach(() => { cleanup(); });
 
@@ -96,6 +100,32 @@ describe('SummaryTab channel group', () => {
     granted = new Set(['channels:read']);
     renderTab();
     expect(groupField().getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('stays disabled and says why when the memberships could not be loaded (#459)', () => {
+    memberships = undefined;
+    membershipsError = new Error('Server unavailable');
+    renderTab();
+    expect(groupField().getAttribute('aria-disabled')).toBe('true');
+    expect(groupField().textContent).not.toContain('None');
+    expect(screen.getByText("Couldn't load this channel's group, so it can't be changed")).toBeTruthy();
+    expect(screen.getByText('Server unavailable')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetchMemberships).toHaveBeenCalledTimes(1);
+  });
+
+  it('is disabled without an error while the memberships load', () => {
+    memberships = undefined;
+    renderTab();
+    expect(groupField().getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('stays usable when a later refresh fails and the earlier memberships still stand', () => {
+    membershipsError = new Error('Server unavailable');
+    renderTab();
+    expect(groupField().getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.queryByText('Server unavailable')).toBeNull();
   });
 
   it('names every group a channel in several belongs to', () => {
