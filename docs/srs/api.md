@@ -11,12 +11,14 @@ The contract that scripts, other systems and the console itself call: response f
 | API-RSP-03 | In production the system shall put no stack trace, database text, file path or part of the request body in the answer to a request that failed for an internal reason or whose body could not be read. | P1 | Test | Proposed |
 | API-RSP-04 | The system shall return every list that grows with use (messages, events, audit records, channels, alerts, collection records) in pages with the total number of matches, using the same paging inputs and fields on every such list, 25 items by default and at most 500, and shall refuse a larger page. | P2 | Test | Proposed |
 | API-RSP-05 | The system shall give every list it returns in pages, or cuts off at a limit, an order in which no two entries are equal, so that reading page after page while nothing changes shows each entry exactly once. | P2 | Test | Proposed |
+| API-RSP-06 | The system shall give the id of a message as a number in every answer, script value and log record, so that the id of one message is the same value everywhere and any request that takes the id of a message accepts it. | P2 | Test | Proposed |
 
 - API-RSP-01: source: docs/ops/api-automation.md (opening section); docs/design/05-server-api.md "Response Format"; AGENTS.md "API Response Format".
 - API-RSP-02: source: D-263; docs/design/05-server-api.md "Response Format"; the codes exist in code, no page lists them.
 - API-RSP-03: source: D-299 (a body the parser refuses is answered with a fixed message); D-462 (the text of a failed statement gives its error code and constraint, never the SQL; #688); error handling in packages/server/src/middleware for the production message. The internal-error half is from code only.
 - API-RSP-04: source: D-027; docs/design/05-server-api.md "Response Format"; page limits in packages/core-models/src/schemas (100 on most lists, 200 for search across channels, 500 for collection records). Conflict: the design gives an offset and limit, while lists today use either that or page and page size; one scheme (either) is kept as the rule.
 - API-RSP-05: source: D-437, #613.
+- API-RSP-06: source: D-463, #686.
 
 ## Changing things (CHG)
 

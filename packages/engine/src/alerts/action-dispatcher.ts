@@ -1,5 +1,5 @@
 import type { AlertTemplateVariable } from '@galvanigraph/core-models';
-import { fillPlaceholders, recordLookup } from '@galvanigraph/core-util';
+import { errorInfo, fillPlaceholders, recordLookup } from '@galvanigraph/core-util';
 import type { LoadedAlert, AlertAction, ChannelErrorEvent } from './alert-evaluator.js';
 
 export interface AlertLogger {
@@ -80,9 +80,9 @@ async function dispatchSingleAction(
       if (typeof targetChannelId === 'string' && deps.channelSender) {
         try {
           await deps.channelSender(targetChannelId, content);
-        } catch {
+        } catch (error: unknown) {
           deps.logger.warn(
-            { alertId: alert.id, targetChannelId },
+            { ...errorInfo(error), alertId: alert.id, targetChannelId },
             `Failed to dispatch alert to channel ${targetChannelId}`,
           );
         }

@@ -228,8 +228,8 @@ describe('dispatchActions', () => {
     expect(deps.logger.warn).toHaveBeenCalledTimes(1);
   });
 
-  it('logs warning when CHANNEL send fails', async () => {
-    const channelSender = vi.fn().mockRejectedValue(new Error('send failed'));
+  it('logs why a CHANNEL send failed, with the failed statement and without the alert\'s text (#693)', async () => {
+    const channelSender = vi.fn().mockRejectedValue(new Error('Failed to initialize message: Failed query (57P01)', { cause: Object.assign(new Error('Failed query (57P01)'), { statement: 'insert into "messages"' }) }));
     const deps = makeDeps({ channelSender });
     const alert = makeAlert({
       actions: [{
@@ -240,11 +240,12 @@ describe('dispatchActions', () => {
       }],
     });
 
-    await dispatchActions(alert, makeEvent(), deps);
+    await dispatchActions(alert, makeEvent({ errorMessage: 'MRN-8675309 was refused' }), deps);
 
-    expect(deps.logger.warn).toHaveBeenCalledTimes(1);
-    const [obj] = (deps.logger.warn as ReturnType<typeof vi.fn>).mock.calls[0] as [Record<string, unknown>];
-    expect(obj['targetChannelId']).toBe('target-ch');
+    expect(deps.logger.warn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      errMsg: 'Failed to initialize message: Failed query (57P01)', statement: 'insert into "messages"', targetChannelId: 'target-ch',
+    }), 'Failed to dispatch alert to channel target-ch');
+    expect(JSON.stringify((deps.logger.warn as ReturnType<typeof vi.fn>).mock.calls)).not.toContain('MRN-8675309');
   });
 
   it('dispatches multiple actions', async () => {

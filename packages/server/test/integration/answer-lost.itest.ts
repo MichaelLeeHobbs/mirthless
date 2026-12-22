@@ -172,9 +172,8 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
   });
 
   it('reprocessed with others, it is the one listed as not known, and the others are reprocessed', async () => {
-    // A send answers the id as text, and the bulk route takes numbers (#686).
-    const first = Number((await send()).json.data!.messageId);
-    const second = Number((await send()).json.data!.messageId);
+    const first = (await send()).json.data!.messageId;
+    const second = (await send()).json.data!.messageId;
     proxy.breakNext('after its commit');
 
     const answer = await apiCall(base, sender.token, 'POST', `/channels/${channelId}/messages/bulk-reprocess`, { messageIds: [first, second] });
@@ -182,7 +181,7 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
     expect(await stored()).toBe(4);
     expect(answer.json.data).toEqual({
       requested: 2, reprocessed: 1,
-      results: [{ messageId: first, error: LOOK_FIRST.message, code: LOOK_FIRST.code }, { messageId: second, newMessageId: expect.anything() as unknown }],
+      results: [{ messageId: first, error: LOOK_FIRST.message, code: LOOK_FIRST.code }, { messageId: second, newMessageId: expect.any(Number) as number }],
     });
   });
 
@@ -211,7 +210,7 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
     let messageId: number;
 
     beforeEach(async () => {
-      messageId = Number((await send()).json.data!.messageId);
+      ({ messageId } = (await send()).json.data!);
       expect(await delivered()).toBe(1);
     });
 

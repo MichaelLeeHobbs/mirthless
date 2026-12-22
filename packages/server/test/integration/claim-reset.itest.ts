@@ -54,7 +54,7 @@ describeIntegration('A start during the claim reset of an earlier start (real Po
     unwrap(await MessageService.createConnectorMessage(channelId, messageId, metaDataId, name, status));
     unwrap(await MessageService.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.SENT, 'PHI', 'RAW'));
     unwrap(await MessageService.markProcessed(channelId, messageId));
-    return Number(messageId);
+    return messageId;
   }
 
   const status = async (messageId: number, metaDataId: number): Promise<string | undefined> =>
