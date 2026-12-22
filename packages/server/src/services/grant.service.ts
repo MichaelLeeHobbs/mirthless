@@ -103,6 +103,7 @@ export interface RoleSummary {
   readonly permissions: readonly Permission[];
   /** Users holding the role through a live assignment. */
   readonly holders: number;
+  readonly revision: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -134,8 +135,8 @@ async function permissionsOfRole(tx: Reader, role: { readonly id: string; readon
  * away. An API key's private role is not found here: it is never edited, deleted or given to
  * anyone through these paths (D-313).
  */
-async function lockRole(tx: AuditTransaction, id: string, mode: 'no key update' | 'share' = 'no key update'): Promise<{ readonly id: string; readonly name: string; readonly admin: boolean }> {
-  const [row] = await tx.select({ id: roles.id, name: roles.name, admin: roles.admin }).from(roles)
+async function lockRole(tx: AuditTransaction, id: string, mode: 'no key update' | 'share' = 'no key update'): Promise<{ readonly id: string; readonly name: string; readonly admin: boolean; readonly revision: number }> {
+  const [row] = await tx.select({ id: roles.id, name: roles.name, admin: roles.admin, revision: roles.revision }).from(roles)
     .where(and(eq(roles.id, id), eq(roles.keyRole, false))).for(mode);
   if (!row) throw new ServiceError('NOT_FOUND', `Role not found: ${id}`);
   return row;
@@ -829,7 +830,7 @@ export class GrantService {
       id: r.id, name: r.name, description: r.description, builtIn: r.builtIn, admin: r.admin,
       permissions: r.admin ? ALL_PERMISSIONS : perms.filter((p) => p.roleId === r.id && known.has(p.permission)).map((p) => p.permission as Permission).sort(),
       holders: counts.find((c) => c.roleId === r.id)?.n ?? 0,
-      createdAt: r.createdAt, updatedAt: r.updatedAt,
+      revision: r.revision, createdAt: r.createdAt, updatedAt: r.updatedAt,
     }));
   }
 
@@ -864,6 +865,8 @@ export class GrantService {
     const role = await lockRole(tx, id);
     if (role.admin) throw new ServiceError('SYSTEM_PROTECTED', 'The admin role cannot be changed');
     await assertCanManageHolders(tx, id, actor.userId);
+    // Under the row's lock, so no edit can come between this and the write.
+    if (input.revision !== undefined && input.revision !== role.revision) throw new ServiceError('CONFLICT', 'Role has been modified by another user');
     const before = await permissionsOfRole(tx, role);
     const after = input.permissions ? [...input.permissions].sort() : before;
     await assertRoleEditWithin(tx, id, after.filter((p) => !before.includes(p)), actor.userId);
@@ -871,6 +874,7 @@ export class GrantService {
     await tx.update(roles).set({
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
+      revision: role.revision + 1,
       updatedAt: new Date(),
     }).where(eq(roles.id, id)).catch((err: unknown) => { throw asConflict(err); });
     if (input.permissions) {

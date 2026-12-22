@@ -3,7 +3,7 @@ import { accessChange } from '../RoleAccessSection.js';
 import type { RoleSummary } from '../../../api/client.js';
 
 function role(permissions: readonly string[]): RoleSummary {
-  return { id: 'r', name: 'r', description: '', builtIn: false, admin: false, permissions, holders: 0, createdAt: '', updatedAt: '' };
+  return { id: 'r', name: 'r', description: '', builtIn: false, admin: false, permissions, holders: 0, revision: 1, createdAt: '', updatedAt: '' };
 }
 
 describe('accessChange', () => {

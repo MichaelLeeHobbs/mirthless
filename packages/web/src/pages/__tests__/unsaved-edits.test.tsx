@@ -557,7 +557,7 @@ describe('the alert editor', () => {
 
 describe('the role editor', () => {
   const NAME = /^Name/;
-  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0 };
+  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0, revision: 4 };
   const SAVE = `PUT /roles/${A}`;
   const store = (...roles: Json[]): void => { answers['GET /roles'] = () => ok(roles); };
 
@@ -577,7 +577,23 @@ describe('the role editor', () => {
     expect(field(NAME).value).toBe('Night team');
     answers[SAVE] = () => ok(ROLE);
     press('Save changes');
-    expect(await sends(1)).toEqual({ name: 'Night team' });
+    expect(await sends(1)).toEqual({ name: 'Night team', revision: 4 });
+  });
+
+  it('says that the role was changed elsewhere when the save is refused, and shows that version once the edits are discarded', async () => {
+    await openRole();
+    type(NAME, 'Night team');
+    answers[SAVE] = () => { store({ ...ROLE, name: 'Theirs', revision: 5 }); return refused(409, 'Role has been modified by another user'); };
+    press('Save changes');
+
+    expect(await screen.findByText('Role has been modified by another user')).toBeTruthy();
+    expect(field(NAME).value).toBe('Night team');
+    press('Discard');
+    await waitFor(() => { expect(field(NAME).value).toBe('Theirs'); });
+    answers[SAVE] = () => ok(ROLE);
+    type(NAME, 'Night team');
+    press('Save changes');
+    expect(await sends(2)).toEqual({ name: 'Night team', revision: 5 });
   });
 
   it.each([
@@ -793,7 +809,7 @@ describe('leaving an editor while its save runs (#654)', () => {
     id: A, name: 'Lab errors', description: '', enabled: true, revision: 3, channelIds: [], actions: [], subjectTemplate: null, bodyTemplate: null,
     reAlertIntervalMs: null, maxAlerts: null, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null }, createdAt: AT, updatedAt: AT,
   };
-  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0 };
+  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0, revision: 4 };
   const leave = async (): Promise<void> => { await act(async () => { await router.navigate('/elsewhere'); }); };
 
   async function saving(what: keyof typeof EDITORS, answer: Answer): Promise<() => Promise<void>> {

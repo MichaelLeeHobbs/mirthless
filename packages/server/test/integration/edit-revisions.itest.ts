@@ -20,6 +20,7 @@ describeIntegration('Edits of something that was changed since it was read (real
   let base: string;
   let admin: TestUser;
   const collections: string[] = [];
+  const roles: string[] = [];
 
   beforeAll(async () => {
     process.env['API_RATE_LIMIT_MAX'] = '1000000';
@@ -31,6 +32,7 @@ describeIntegration('Edits of something that was changed since it was read (real
 
   afterEach(async () => {
     await mods.pool.query('DELETE FROM collections WHERE id = ANY($1::uuid[])', [collections.splice(0)]);
+    await mods.pool.query('DELETE FROM roles WHERE id = ANY($1::uuid[])', [roles.splice(0)]);
   });
 
   afterAll(async () => {
@@ -131,6 +133,36 @@ describeIntegration('Edits of something that was changed since it was read (real
     expect(won.revision).toBe(2);
     expect(unwrap(await mods.CollectionService.getById(id))).toMatchObject({ description: won.description, revision: 2 });
     expect(answers.find((a) => a.status === 409)!.json.error).toEqual({ code: 'CONFLICT', message: 'Collection has been modified by another user' });
+  });
+
+  describe('a role', () => {
+    interface Role { readonly id: string; readonly description: string; readonly permissions: readonly string[]; readonly revision: number }
+
+    async function role(): Promise<string> {
+      const created = await call<Role>('POST', '/roles', { name: `itest-revision-${randomUUID()}`, permissions: ['channels:read'] });
+      expect(created.json.data?.revision).toBe(1);
+      roles.push(created.json.data!.id);
+      return `/roles/${created.json.data!.id}`;
+    }
+
+    it('takes one of two edits of its permissions on the same version, and keeps those of the one it took', async () => {
+      const path = await role();
+
+      const answers = await Promise.all(['messages:read', 'channels:write'].map((p) => call<Role>('PUT', path, { permissions: ['channels:read', p], revision: 1 })));
+
+      expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+      const won = answers.find((a) => a.status === 200)!.json.data!;
+      expect(won.revision).toBe(2);
+      expect((await call<Role>('GET', path)).json.data).toMatchObject({ permissions: won.permissions, revision: 2 });
+      expect(answers.find((a) => a.status === 409)!.json.error).toEqual({ code: 'CONFLICT', message: 'Role has been modified by another user' });
+    });
+
+    it('is written over whatever is stored by an edit without a revision, which raises it', async () => {
+      const path = await role();
+      expect((await call('PUT', path, { description: 'theirs', revision: 1 })).status).toBe(200);
+
+      expect((await call<Role>('PUT', path, { description: 'mine' })).json.data).toMatchObject({ description: 'mine', revision: 3 });
+    });
   });
 
   describe('a collection record', () => {

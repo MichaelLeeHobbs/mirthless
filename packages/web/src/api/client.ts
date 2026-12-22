@@ -317,6 +317,7 @@ export interface RoleSummary {
   readonly permissions: readonly string[];
   /** Users holding the role through a live assignment. */
   readonly holders: number;
+  readonly revision: number;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

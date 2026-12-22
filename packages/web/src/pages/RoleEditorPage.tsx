@@ -39,7 +39,6 @@ function draftOf(role: RoleSummary | undefined, clone: boolean): Draft {
   return { name: clone ? `Copy of ${role.name}` : role.name, description: role.description, permissions: new Set(permissions) };
 }
 
-/** A role has no revision, so what nobody touched here is left out: it may have been changed elsewhere since (D-441). */
 function changedFields(before: Draft, after: Draft): UpdateRoleInput {
   const samePermissions = before.permissions.size === after.permissions.size && [...before.permissions].every((p) => after.permissions.has(p));
   return {
@@ -63,7 +62,7 @@ export function RoleEditorPage(): ReactNode {
   const editing = roles?.find((r) => r.id === id);
   const source = roles?.find((r) => r.id === fromId);
   const key = `${id ?? ''}|${fromId ?? ''}`;
-  const [seed, setSeed] = useState<{ readonly key: string; readonly draft: Draft } | null>(null);
+  const [seed, setSeed] = useState<{ readonly key: string; readonly draft: Draft; readonly revision: number | undefined } | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [saveError, setSaveError] = useState<string | null>(null);
   const initial = seed?.draft ?? EMPTY;
@@ -74,7 +73,7 @@ export function RoleEditorPage(): ReactNode {
   useEffect(() => {
     if (!roles || dirty) return;
     const taken = id ? draftOf(editing, false) : draftOf(source, true);
-    setSeed({ key, draft: taken });
+    setSeed({ key, draft: taken, revision: id ? editing?.revision : undefined });
     setDraft(taken);
   }, [roles, key, dirty, id, editing, source]);
 
@@ -95,7 +94,7 @@ export function RoleEditorPage(): ReactNode {
     const onError = (err: Error): void => { setSaveError(err.message); };
     const done = (): void => { leaveUnasked(); void navigate('/roles'); };
     if (id) {
-      updateRole.mutate({ id, input: changedFields(initial, draft) }, { onSuccess: done, onError });
+      updateRole.mutate({ id, input: { ...changedFields(initial, draft), revision: seed?.revision } }, { onSuccess: done, onError });
     } else {
       createRole.mutate({ name: draft.name, description: draft.description, permissions: [...draft.permissions] as Permission[], ...(source ? { clonedFrom: source.id } : {}) }, { onSuccess: done, onError });
     }
