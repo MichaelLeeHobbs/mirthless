@@ -12,11 +12,13 @@ const GROUPS = [
   { id: 'g2', name: 'Radiology' },
   { id: 'g3', name: 'Pharmacy' },
 ];
-let memberships: Array<{ channelGroupId: string; channelId: string }> = [];
+let memberships: Array<{ channelGroupId: string; channelId: string }> | undefined = [];
+let membershipsError: Error | null = null;
+const refetchMemberships = vi.fn();
 
 vi.mock('../../../hooks/use-channel-groups.js', () => ({
-  useChannelGroups: () => ({ data: GROUPS, isLoading: false }),
-  useGroupMemberships: () => ({ data: memberships, isLoading: false }),
+  useChannelGroups: () => ({ data: GROUPS, error: null, refetch: vi.fn() }),
+  useGroupMemberships: () => ({ data: memberships, error: membershipsError, refetch: refetchMemberships }),
   useSetChannelGroups: () => ({ mutateAsync: setGroups, isPending: false }),
 }));
 vi.mock('../../../stores/notification.store.js', () => ({
@@ -50,6 +52,8 @@ beforeEach(() => {
   notify.mockClear();
   onClose.mockClear();
   memberships = [{ channelGroupId: 'g1', channelId: 'ch-1' }, { channelGroupId: 'g3', channelId: 'other' }];
+  membershipsError = null;
+  refetchMemberships.mockClear();
 });
 afterEach(() => { cleanup(); });
 
@@ -93,6 +97,24 @@ describe('AssignGroupDialog', () => {
 
   it('disables Save while the choice matches the channel\'s only group', () => {
     renderDialog();
+    expect(save()).toHaveProperty('disabled', true);
+  });
+
+  it('offers no choice and says why when the memberships could not be loaded (#459)', () => {
+    memberships = undefined;
+    membershipsError = new Error('Server unavailable');
+    renderDialog();
+    expect(screen.queryByRole('combobox', { name: 'Group' })).toBeNull();
+    expect(save()).toHaveProperty('disabled', true);
+    expect(screen.getByText("Couldn't load this channel's group, so it can't be changed")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetchMemberships).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no choice while the memberships load', () => {
+    memberships = undefined;
+    renderDialog();
+    expect(screen.getByRole('progressbar')).toBeTruthy();
     expect(save()).toHaveProperty('disabled', true);
   });
 

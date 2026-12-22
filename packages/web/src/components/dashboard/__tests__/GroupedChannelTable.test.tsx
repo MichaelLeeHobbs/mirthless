@@ -9,6 +9,7 @@ import { darkTheme } from '../../../styles/theme.js';
 
 const setGroups = vi.fn();
 const notify = vi.fn();
+const IN_BOTH = [{ channelGroupId: 'g1', channelId: 'c1' }, { channelGroupId: 'g2', channelId: 'c1' }];
 let granted = new Set<string>(['channels:read', 'channels:write']);
 let onDragEnd: ((e: DragEndEvent) => void) | undefined;
 
@@ -27,6 +28,8 @@ vi.mock('../../../hooks/use-channel-groups.js', () => ({
   useUpdateChannelGroup: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteChannelGroup: () => ({ mutate: vi.fn(), isPending: false }),
   useSetChannelGroups: () => ({ mutateAsync: setGroups, isPending: false }),
+  useChannelGroups: () => ({ data: [{ id: 'g1', name: 'Lab' }, { id: 'g2', name: 'Radiology' }], error: null, refetch: vi.fn() }),
+  useGroupMemberships: () => ({ data: IN_BOTH, error: null, refetch: vi.fn() }),
 }));
 vi.mock('../../../hooks/use-deployment.js', () => ({
   useDeploymentAction: () => ({ mutate: vi.fn() }),
@@ -50,7 +53,9 @@ function stats(channelId: string, channelName: string): ComponentProps<typeof Gr
   };
 }
 
-function group(id: string, name: string): ComponentProps<typeof GroupedChannelTable>['groups'][number] {
+type Known = NonNullable<ComponentProps<typeof GroupedChannelTable>['known']>;
+
+function group(id: string, name: string): Known['groups'][number] {
   return { id, name, description: null, revision: 1, memberCount: 1, createdAt: '', updatedAt: '' };
 }
 
@@ -59,20 +64,19 @@ function renderTable(): void {
   rerenderWith = (memberships) => { rerender(table(memberships)); };
 }
 
-type Memberships = ComponentProps<typeof GroupedChannelTable>['memberships'];
+type Memberships = Known['memberships'];
 
 const INITIAL_MEMBERSHIPS: Memberships = [{ channelGroupId: 'g1', channelId: 'c1' }, { channelGroupId: 'g2', channelId: 'c2' }];
 
-let rerenderWith: (memberships: Memberships) => void = () => undefined;
+let rerenderWith: (memberships: Memberships | undefined) => void = () => undefined;
 
-function table(memberships: Memberships): ReactNode {
+function table(memberships: Memberships | undefined): ReactNode {
   return (
     <ThemeProvider theme={darkTheme}>
       <GroupedChannelTable
         statistics={[stats('c1', 'ADT In'), stats('c2', 'Orders Out')]}
         deploymentStatuses={[]}
-        groups={[group('g1', 'Lab'), group('g2', 'Radiology')]}
-        memberships={memberships}
+        known={memberships && { groups: [group('g1', 'Lab'), group('g2', 'Radiology')], memberships }}
       />
     </ThemeProvider>
   );
@@ -127,7 +131,26 @@ describe('GroupedChannelTable drag handle', () => {
   });
 });
 
+describe('GroupedChannelTable without the memberships (#459)', () => {
+  it('lists every channel in one section that is not called Ungrouped, with nothing to drag', () => {
+    renderTable();
+    rerenderWith(undefined);
+    expect(sectionOf('ADT In')).toBe('All channels');
+    expect(sectionOf('Orders Out')).toBe('All channels');
+    expect(screen.queryByRole('button', { name: 'Drag to change group' })).toBeNull();
+  });
+});
+
 describe('GroupedChannelTable drop', () => {
+  it('asks in the Change Group dialog, naming every group, before moving a channel in several (#459)', async () => {
+    renderTable();
+    rerenderWith(IN_BOTH);
+    await drop('c1', 'g2', 'g1');
+
+    expect(setGroups).not.toHaveBeenCalled();
+    expect(screen.getByText('In 2 groups: Lab, Radiology. Saving keeps only the group you choose.')).toBeTruthy();
+  });
+
   it('moves the channel with one call naming only the target group, showing it there while the call runs', async () => {
     setGroups.mockImplementation(() => new Promise<void>(() => undefined));
     renderTable();

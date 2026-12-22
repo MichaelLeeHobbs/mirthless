@@ -43,8 +43,7 @@ import type { ChannelStatisticsSummary } from '../../hooks/use-statistics.js';
 import type { ChannelStatus } from '../../hooks/use-deployment.js';
 import type { TagSummary } from '../../hooks/use-tags.js';
 import { TagChips } from '../common/TagChips.js';
-import type { ChannelGroupSummary } from '../../hooks/use-channel-groups.js';
-import type { GroupMembership } from '../../hooks/use-channel-groups.js';
+import { channelGroupIds, type KnownGroups } from '../../hooks/use-known-groups.js';
 import { useUpdateChannelGroup, useDeleteChannelGroup, useSetChannelGroups } from '../../hooks/use-channel-groups.js';
 import { useDeploymentAction } from '../../hooks/use-deployment.js';
 import { usePermissions } from '../../hooks/use-permissions.js';
@@ -64,8 +63,8 @@ import { ChannelBodyCells, GroupTotalCells } from './ChannelColumnCells.js';
 interface GroupedChannelTableProps {
   readonly statistics: readonly ChannelStatisticsSummary[];
   readonly deploymentStatuses: readonly ChannelStatus[];
-  readonly groups: readonly ChannelGroupSummary[];
-  readonly memberships: readonly GroupMembership[];
+  /** Undefined while the groups are not known: every channel is then in one section, and none can be dragged. */
+  readonly known: KnownGroups | undefined;
   readonly onSendMessage?: ((channelId: string, channelName: string) => void) | undefined;
   readonly onClone?: ((channelId: string, channelName: string) => void) | undefined;
   readonly onDelete?: ((channelId: string, channelName: string) => void) | undefined;
@@ -161,7 +160,7 @@ function DroppableGroupRow({ groupId, onClick, onContextMenu, children }: {
   );
 }
 
-export function GroupedChannelTable({ statistics, deploymentStatuses, groups, memberships, onSendMessage, onClone, onDelete, onExport, tagsByChannel, visibleColumns }: GroupedChannelTableProps): ReactNode {
+export function GroupedChannelTable({ statistics, deploymentStatuses, known, onSendMessage, onClone, onDelete, onExport, tagsByChannel, visibleColumns }: GroupedChannelTableProps): ReactNode {
   const visible = visibleColumns ?? DEFAULT_VISIBLE;
   const shownColumns = DASHBOARD_COLUMNS.filter((c) => visible.has(c.id));
   const navigate = useNavigate();
@@ -173,7 +172,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
   const [groupMenuTarget, setGroupMenuTarget] = useState<GroupSection | null>(null);
   const deployAction = useDeploymentAction();
 
-  const canChangeGroups = usePermissions().has(PERMISSION.CHANNELS_WRITE);
+  const mayChangeGroups = usePermissions().has(PERMISSION.CHANNELS_WRITE);
   const setChannelGroups = useSetChannelGroups();
   const [dragOverride, setDragOverride] = useState<ReadonlyMap<string, string | null>>(new Map());
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
@@ -238,7 +237,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
   const handleRenameConfirm = useCallback((): void => {
     if (!renameTarget || !renameName.trim()) return;
     setRenameError(null);
-    const group = groups.find((g) => g.id === renameTarget.groupId);
+    const group = known?.groups.find((g) => g.id === renameTarget.groupId);
     if (!group) return;
     updateGroup.mutate(
       { id: renameTarget.groupId, input: { name: renameName.trim(), revision: group.revision } },
@@ -252,7 +251,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
         },
       },
     );
-  }, [renameTarget, renameName, groups, updateGroup, notify]);
+  }, [renameTarget, renameName, known, updateGroup, notify]);
 
   const handleDeleteOpen = useCallback((): void => {
     if (!groupMenuTarget) return;
@@ -290,6 +289,11 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
     const fromGroupId = (e.active.data.current?.['fromGroupId'] as string | undefined) ?? '__ungrouped__';
     if (overId === fromGroupId) return;
     const targetGroupId = overId === '__ungrouped__' ? null : overId;
+    // The table shows such a channel in one group only; the dialog names them all before the move drops the rest.
+    if (channelGroupIds(known, channelId).length > 1) {
+      setAssignGroupTarget(channelId);
+      return;
+    }
 
     setDragOverride((prev) => new Map(prev).set(channelId, targetGroupId));
 
@@ -312,7 +316,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
         });
       }
     })();
-  }, [setChannelGroups, notify]);
+  }, [known, setChannelGroups, notify]);
 
   const toggleGroup = (groupId: string): void => {
     setCollapsed((prev) => {
@@ -353,7 +357,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
   // A null drag override means moved to Ungrouped.
   const channelGroupMap = useMemo(() => {
     const map = new Map<string, string>();
-    for (const m of memberships) {
+    for (const m of known?.memberships ?? []) {
       map.set(m.channelId, m.channelGroupId);
     }
     for (const [channelId, groupId] of dragOverride) {
@@ -361,7 +365,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
       else map.set(channelId, groupId);
     }
     return map;
-  }, [memberships, dragOverride]);
+  }, [known, dragOverride]);
 
   const sections = useMemo((): readonly GroupSection[] => {
     const groupMap = new Map<string, ChannelRow[]>();
@@ -379,7 +383,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
     }
 
     const result: GroupSection[] = [];
-    for (const group of groups) {
+    for (const group of known?.groups ?? []) {
       const channels = groupMap.get(group.id) ?? [];
       result.push({
         groupId: group.id,
@@ -393,7 +397,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
     if (ungrouped.length > 0) {
       result.push({
         groupId: '__ungrouped__',
-        groupName: 'Ungrouped',
+        groupName: known ? 'Ungrouped' : 'All channels',
         givesAccess: false,
         channels: ungrouped,
         totals: sumTotals(ungrouped),
@@ -401,7 +405,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
     }
 
     return result;
-  }, [allRows, channelGroupMap, groups]);
+  }, [allRows, channelGroupMap, known]);
 
   return (
     <Paper>
@@ -473,7 +477,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, groups, me
                         key={row.channelId}
                         channelId={row.channelId}
                         fromGroupId={section.groupId}
-                        canDrag={canChangeGroups}
+                        canDrag={mayChangeGroups && known !== undefined}
                         onContextMenu={(e) => handleContextMenu(e, row)}
                       >
                         <TableCell width={40}>
