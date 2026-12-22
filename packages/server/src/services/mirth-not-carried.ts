@@ -72,12 +72,15 @@ interface BasicLogin {
   readonly password: string;
 }
 
+/** Mirth fills a reference in a login at each request, and reads the header as ISO-8859-1, where GalvaniGraph's listener takes the text as written and reads UTF-8. */
+const PLAIN_LOGIN_TEXT = /^(?!.*\$[!{A-Za-z_])[\x20-\x7e]+$/;
+
 /** GalvaniGraph's listener has one login, which it refuses to deploy with a part missing. */
 function basicLogin({ name, settings }: ConnectorPlugin): BasicLogin | null {
   if (name !== BASIC_SIGN_IN || getBoolean(settings, 'isUseCredentialsVariable', false)) return null;
   const logins = stringEntries(settings['credentials']);
   const [username, password] = logins[0] ?? ['', ''];
-  return logins.length === 1 && username !== '' && password !== '' ? { username, password } : null;
+  return logins.length === 1 && PLAIN_LOGIN_TEXT.test(username) && PLAIN_LOGIN_TEXT.test(password) ? { username, password } : null;
 }
 
 export function httpListenerAuth(propsNode: Record<string, unknown>): Record<string, unknown> {
@@ -86,8 +89,10 @@ export function httpListenerAuth(propsNode: Record<string, unknown>): Record<str
 }
 
 /** Never says who may sign in or how: the settings hold credentials. */
-function pluginLoss(plugin: ConnectorPlugin): string {
-  if (plugin.name === BASIC_SIGN_IN) return 'the Basic sign-in it asks callers for (GalvaniGraph carries it only with exactly one login, written in the connector)';
+function pluginLoss(plugin: ConnectorPlugin, isHttpListener: boolean): string {
+  if (isHttpListener && plugin.name === BASIC_SIGN_IN) {
+    return 'the Basic sign-in it asks callers for (GalvaniGraph carries only one login, in ASCII characters and without a reference)';
+  }
   const signIn = SIGN_IN_PLUGIN.exec(plugin.name)?.[1];
   return signIn === undefined
     ? `the settings of the Mirth plugin ${plugin.name}, which can hold its TLS`
@@ -95,7 +100,7 @@ function pluginLoss(plugin: ConnectorPlugin): string {
 }
 
 function pluginLosses(propsNode: Record<string, unknown>, isHttpListener: boolean): readonly string[] {
-  return activePlugins(propsNode).filter((plugin) => !isHttpListener || basicLogin(plugin) === null).map(pluginLoss);
+  return activePlugins(propsNode).filter((plugin) => !isHttpListener || basicLogin(plugin) === null).map((plugin) => pluginLoss(plugin, isHttpListener));
 }
 
 export function pluginHold(propsNode: Record<string, unknown>, connector: string, isHttpListener = false): string | null {

@@ -47,7 +47,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
 | MIG-CON-01 | A TCP Listener or TCP Sender shall be imported as an MLLP connector with its address, port, frame bytes, character set and, for a Sender, message template. | P1 | Test | Proposed |
-| MIG-CON-02 | An HTTP Listener shall be imported as an HTTP source serving every path under its context path with its response content type and status, with a warning naming the difference in how bodies with no declared character set and binary bodies are read. | P1 | Test | Proposed |
+| MIG-CON-02 | An HTTP Listener shall be imported as an HTTP source serving every path under its context path with its response content type and status, and its Basic sign-in when that is one login the system can check, with a warning naming the difference in how bodies with no declared character set and binary bodies are read. | P1 | Test | Proposed |
 | MIG-CON-03 | An HTTP Sender shall be imported as an HTTP destination with its method, URL, headers, query parameters, body template, content type and Basic credentials. | P1 | Test | Proposed |
 | MIG-CON-04 | A File Reader or File Writer on the local or SFTP scheme shall be imported as a connector that reads or writes the same folder, with its file filter, after-processing action, sort order, file age, dotfile rule, file name, append and temporary-file settings and character set. | P1 | Test | Proposed |
 | MIG-CON-05 | An imported File connector shall never delete, move, overwrite or append to a file that Mirth would have left alone, and an imported DICOM Listener shall have no after-processing action that deletes or moves a file it stored; MSG-RET-10 still applies. | P1 | Test | Proposed |
@@ -58,7 +58,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 | MIG-CON-10 | A source that polls at an interval shall keep that interval; one that polls at a time of day, by cron or only on some days or hours, where the system cannot keep that schedule, shall be imported disabled with a warning that names it. | P1 | Test | Proposed |
 
 - MIG-CON-01: source: docs/user/capabilities.md "TCP Listener" and "TCP Sender"; D-253; scenarios S01, S06, S18. The character set is added under MIG-SAFE-01: the capabilities rows do not list it.
-- MIG-CON-02: source: docs/user/capabilities.md "HTTP Listener"; D-243; D-334; scenario S07.
+- MIG-CON-02: source: docs/user/capabilities.md "HTTP Listener"; D-243; D-334; D-407 (sign-in); scenario S07. Any other sign-in is under MIG-SAFE-03.
 - MIG-CON-03: source: docs/user/capabilities.md "HTTP Sender"; D-252; scenario S17. Digest is under MIG-SAFE-03.
 - MIG-CON-04: source: docs/user/capabilities.md "File Reader and Writer, file scheme" and "sftp scheme"; D-304; scenarios S16, S28.
 - MIG-CON-05: source: #178; D-301; D-304 ("reading a file meant for someone else is data loss").

@@ -893,6 +893,11 @@ describe('MIG-SAFE-03: a connector\'s sign-in and plugin settings', () => {
     ['a login without a password', basic(login('lab', ''))],
     ['a login without a user name', basic(login('', 's3cret'))],
     ['the logins of a map variable', basic(login('lab', 's3cret'), true)],
+    ['a password from the configuration map', basic(login('lab', '${labPassword}'))],
+    ['a password that is a quiet reference', basic(login('lab', '$!{labPassword}'))],
+    ['a password that is a bare reference', basic(login('lab', '$labPassword'))],
+    ['a user name that is a reference', basic(login('${labUser}', 's3cret'))],
+    ['a password that is not ASCII', basic(login('lab', 's3cr\u00e9t'))],
   ])('holds the channel of a Basic listener with %s', (_label, plugin) => {
     const result = convert({ source: listener(plugin) });
     expect(only(result).sourceConnectorProperties).not.toHaveProperty('auth');
@@ -916,6 +921,12 @@ describe('MIG-SAFE-03: a connector\'s sign-in and plugin settings', () => {
       expectHeld(result, 'would run without the settings of the Mirth plugin TlsPluginProperties');
       expect(result.warnings.join(' ')).not.toContain('s3cret');
     }
+  });
+
+  it('carries a password with a dollar sign that starts no reference', () => {
+    const result = convert({ source: listener(basic(login('lab', 'a$1#b$'))) });
+    expect(only(result).sourceConnectorProperties['auth']).toMatchObject({ password: 'a$1#b$' });
+    expectNotHeld(result);
   });
 
   it('carries a Basic login next to a plugin that holds the channel', () => {

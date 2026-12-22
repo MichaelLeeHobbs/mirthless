@@ -771,14 +771,14 @@ Two labels of real routes change too. A list or create route loses the slash at 
 
 ## Channels imported from Mirth: check their sign-in and TLS (D-407)
 
-The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic sign-in with one login is carried over. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A disabled destination with such settings gets the warning only.
+The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic sign-in is carried over when it is one login, in ASCII characters and without a `${...}` or `$name` reference. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A destination that is disabled gets the warning only.
 
-An import before this release left all of these settings out and said nothing, so check the channels you imported from Mirth earlier, those that run first:
+An import before this release left all of these settings out and said nothing. **A channel imported earlier whose listener had a sign-in in Mirth takes requests without one here until you set it.** Check the channels you imported from Mirth, those that run first:
 
-- A channel whose HTTP Listener had a sign-in in Mirth: set `auth` on its source through the API (see the connector reference; the editor has no field for it), or limit who can reach its port, and redeploy it.
-- A channel whose listener or sender used TLS in Mirth: set TLS on its connector here and redeploy it.
+- HTTP Listener with a sign-in in Mirth: set `auth` on its source through the API (see the connector reference; the editor has no field for it), or limit who can reach its port. Then deploy the channel again: a restart alone brings back what was deployed.
+- Listener or sender with TLS in Mirth: set TLS on its connector here and deploy it again. For TCP/MLLP that is `tls` through the API; the editor has no field for it.
 
-Importing the same export again with OVERWRITE sets a one-login Basic sign-in for you. For anything else the import refuses to overwrite a channel that is enabled, and says why.
+Do not import the export again over a channel you have edited since: OVERWRITE replaces the whole channel, scripts and destinations included, with what the export holds.
 
 ## Standard upgrade (Docker)
 
