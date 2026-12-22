@@ -207,7 +207,7 @@ describe('EngineManager alerts', () => {
     await engine.dispose();
   });
 
-  it('warns instead of sending when the target channel is not running', async () => {
+  it('warns, and says why, instead of sending when the target channel is not running', async () => {
     const logger = (await import('../../lib/logger.js')).default;
     alertWith({ actionType: 'CHANNEL', properties: { channelId: TARGET_ID } });
     const engine = new EngineManager('test-server');
@@ -216,7 +216,7 @@ describe('EngineManager alerts', () => {
     await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
 
     await vi.waitFor(() => {
-      expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ targetChannelId: TARGET_ID }), expect.stringContaining('Failed to dispatch alert'));
+      expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ errMsg: `Alert target channel ${TARGET_ID} is not deployed and started`, targetChannelId: TARGET_ID }), expect.stringContaining('Failed to dispatch alert'));
     }, WAIT);
     await engine.dispose();
   });
