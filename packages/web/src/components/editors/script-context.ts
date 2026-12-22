@@ -23,6 +23,9 @@ export interface ScriptTestSample {
   readonly setSample: (sample: string) => void;
   /** The source transformer's inbound properties as edited, so a test run reads the sample as the channel would deploy (#474). */
   readonly dataTypeProperties: Readonly<Record<string, unknown>>;
+  readonly mayRun: boolean;
+  /** Why not, for the tooltip; empty while that is not known. */
+  readonly refusal: string;
 }
 
 export const ScriptTestSampleContext = createContext<ScriptTestSample | undefined>(undefined);

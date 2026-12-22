@@ -27,7 +27,7 @@ import { useNewChannelGroups } from '../hooks/use-new-channel-groups.js';
 import { NewChannelGroupField } from '../components/channels/NewChannelGroupField.js';
 import { AccessTab } from '../components/channels/AccessTab.js';
 import type { ScriptsFormValues } from '../components/channels/ScriptsTab.js';
-import { missingOnChannel, useChannelPermissions } from '../hooks/use-channel-permissions.js';
+import { refusedOnChannel, useChannelPermissions } from '../hooks/use-channel-permissions.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { SummaryTab } from '../components/channels/SummaryTab.js';
@@ -136,10 +136,9 @@ function openingTab(state: unknown): number {
   return isPlainObject(state) && typeof state['tab'] === 'number' ? state['tab'] : 0;
 }
 
-function saveTitle(mayWrite: boolean | undefined, isEditMode: boolean, groupsFailed: boolean): string {
+function writeRefusal(mayWrite: boolean | undefined, isEditMode: boolean, groupsFailed: boolean, action: string): string {
   if (!isEditMode) return mayWrite === true ? '' : 'Requires channels:write permission';
-  if (mayWrite === undefined && groupsFailed) return "Couldn't load the channel groups, so it is not known whether you may save this channel";
-  return missingOnChannel(PERMISSION.CHANNELS_WRITE, mayWrite);
+  return refusedOnChannel(PERMISSION.CHANNELS_WRITE, mayWrite, groupsFailed, action);
 }
 
 export function ChannelEditorPage(): ReactNode {
@@ -197,9 +196,14 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const inboundDataType = watch('inboundDataType');
   // One sample message for every script's test run on this page; memory only (PHI).
   const [sampleMessage, setSampleMessage] = useState('');
+  const mayRun = mayWrite === true;
+  const runRefusal = writeRefusal(mayWrite, isEditMode, groupsError !== null, 'run a script of this channel');
   const testSample = useMemo(
-    () => ({ channelId: id, sample: sampleMessage, setSample: setSampleMessage, dataTypeProperties: sourceTransformer.inboundProperties }),
-    [id, sampleMessage, sourceTransformer.inboundProperties],
+    () => ({
+      channelId: id, sample: sampleMessage, setSample: setSampleMessage, dataTypeProperties: sourceTransformer.inboundProperties,
+      mayRun, refusal: runRefusal,
+    }),
+    [id, sampleMessage, sourceTransformer.inboundProperties, mayRun, runRefusal],
   );
   const sourceConnectorProperties = watch('sourceConnectorProperties');
 
@@ -636,7 +640,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
                 History
               </Button>
             ) : null}
-            <Tooltip title={saveTitle(mayWrite, isEditMode, groupsError !== null)}>
+            <Tooltip title={writeRefusal(mayWrite, isEditMode, groupsError !== null, 'save this channel')}>
               <span>
                 <Button
                   variant="contained"

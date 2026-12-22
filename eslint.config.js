@@ -139,6 +139,10 @@ export default tseslint.config(
           selector: 'ImportSpecifier[imported.name="useParams"]',
           message: 'Read an id in the address with useAddressId (hooks/use-address-id.ts), which lowercases it (D-368).',
         },
+        {
+          selector: 'ImportSpecifier[imported.name="useBlocker"]',
+          message: 'Ask before unsaved changes are left with useLeaveQuestion (hooks/use-leave-question.ts), which also answers the question once a running save has worked (#665).',
+        },
         ...sharedHelperSelectors,
       ],
       'no-restricted-globals': [

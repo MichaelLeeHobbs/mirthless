@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+// eslint-disable-next-line no-restricted-syntax -- The hook the rule points to.
 import { useBlocker, useNavigate, type Blocker, type NavigateOptions } from 'react-router';
 import { useBeforeUnload } from './use-beforeunload.js';
 

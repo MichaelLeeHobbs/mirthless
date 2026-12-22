@@ -1,6 +1,4 @@
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { useAuthStore } from '../../../stores/auth.store.js';
-import { PERMISSION } from '../../../lib/permissions.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, getDefaultNormalizer, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -72,20 +70,16 @@ describe('ScriptTestPanel', () => {
 });
 
 describe('ScriptEditor test run button', () => {
-  const sample = { channelId: undefined, sample: '', setSample: vi.fn(), dataTypeProperties: {} };
-  const signIn = (permissions: readonly string[]): void => {
-    useAuthStore.setState({ user: { id: 'u1', username: 't', email: 't@x.com', role: 'deployer', permissions }, accessToken: 'tok', isAuthenticated: true });
-  };
-  beforeEach(() => { signIn([PERMISSION.CHANNELS_WRITE]); });
+  const sample = { channelId: undefined, sample: '', setSample: vi.fn(), dataTypeProperties: {}, mayRun: true, refusal: '' };
 
-  it('is absent for a user who cannot write channel scripts, as the server would refuse the run', () => {
-    signIn([PERMISSION.CHANNELS_READ]);
+  it('is off, with the reason, where the server would refuse the run', () => {
     wrap(
-      <ScriptTestSampleContext.Provider value={sample}>
+      <ScriptTestSampleContext.Provider value={{ ...sample, mayRun: false, refusal: 'Requires more' }}>
         <ScriptEditor value="return true;" onChange={vi.fn()} testKind="filter" />
       </ScriptTestSampleContext.Provider>,
     );
-    expect(screen.queryByRole('button', { name: 'Test run' })).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Test run' }).disabled).toBe(true);
+    expect(screen.getByLabelText('Requires more')).toBeTruthy();
   });
 
   it('appears inside a channel for a script with a test kind, and opens the panel', () => {

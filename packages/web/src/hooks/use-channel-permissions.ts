@@ -38,5 +38,11 @@ export function missingOnChannel(permission: PermissionString, held: boolean | u
   return held === false ? `Requires ${permission} permission on this channel` : '';
 }
 
+/** The same for an action on a page that shows no other notice of groups that could not be read. */
+export function refusedOnChannel(permission: PermissionString, held: boolean | undefined, groupsFailed: boolean, action: string): string {
+  if (held === undefined && groupsFailed) return `Couldn't load the channel groups, so it is not known whether you may ${action}`;
+  return missingOnChannel(permission, held);
+}
+
 /** For someone whose rights on a channel hang on its groups, when these could not be read. */
 export const UNKNOWN_MESSAGE_ACTIONS = "Couldn't load the channel groups, so what you may do with these messages is not known";

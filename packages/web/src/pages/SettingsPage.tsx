@@ -1,6 +1,5 @@
-import { useBeforeUnload } from '../hooks/use-beforeunload.js';
+import { useLeaveQuestion } from '../hooks/use-leave-question.js';
 import { useState, useEffect, type ReactNode } from 'react';
-import { useBlocker } from 'react-router';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
@@ -128,8 +127,7 @@ export function SettingsPage(): ReactNode {
   const invalid = changed.filter((s) => errorOf(s) !== null);
   const dirty = changed.length > 0;
 
-  useBeforeUnload(dirty);
-  const blocker = useBlocker(dirty);
+  const question = useLeaveQuestion(dirty);
 
   const handleChange = (key: string, value: string): void => {
     const stored = all.find((s) => s.key === key);
@@ -156,11 +154,12 @@ export function SettingsPage(): ReactNode {
         });
       }
       if (plain.length < changed.length) {
-        const enabled = all.find((s) => s.key === PRUNER_KEYS.enabled);
-        const cron = all.find((s) => s.key === PRUNER_KEYS.cron);
+        // The one nobody changed here is left out: what this page read can be old, and would turn the pruner on again (#668).
+        const enabled = changed.find((s) => s.key === PRUNER_KEYS.enabled);
+        const cron = changed.find((s) => s.key === PRUNER_KEYS.cron);
         await updateSchedule.mutateAsync({
-          enabled: enabled ? valueOf(enabled) === 'true' : false,
-          cronExpression: cron ? valueOf(cron) : '0 3 * * *',
+          ...(enabled ? { enabled: valueOf(enabled) === 'true' } : {}),
+          ...(cron ? { cronExpression: valueOf(cron) } : {}),
         });
         await refetch();
       }
@@ -236,14 +235,14 @@ export function SettingsPage(): ReactNode {
       ) : null}
 
       <ConfirmDialog
-        open={blocker.state === 'blocked'}
+        open={question.asked}
         title="Unsaved Changes"
         message="You have unsaved settings. Leave anyway?"
         confirmLabel="Leave"
         cancelLabel="Stay"
         severity="warning"
-        onConfirm={() => { blocker.proceed?.(); }}
-        onCancel={() => { blocker.reset?.(); }}
+        onConfirm={question.leave}
+        onCancel={question.stay}
       />
     </Box>
   );

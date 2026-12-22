@@ -50,6 +50,8 @@ export function BackupRestoreSection(): ReactNode {
   const [fileName, setFileName] = useState('');
   const [restoreResult, setRestoreResult] = useState<ServerRestoreResult | null>(null);
   const [backupDialogOpen, setBackupDialogOpen] = useState(false);
+  // Closed during a restore, the dialog would look as if that was cancelled, and it runs on.
+  const closeRestoreDialog = (): void => { if (!restoreMutation.isPending) setRestoreDialogOpen(false); };
   const notices = restoreResult?.sections.flatMap((s) => s.notices ?? []) ?? [];
 
   const handleDownload = (reason: string): void => {
@@ -191,9 +193,9 @@ export function BackupRestoreSection(): ReactNode {
         </Box>
       )}
 
-      <Dialog open={restoreDialogOpen} onClose={() => setRestoreDialogOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={restoreDialogOpen} onClose={closeRestoreDialog} maxWidth="sm" fullWidth>
         <DialogTitle>Restore from Backup</DialogTitle>
-        <DialogContent>
+        <DialogContent inert={restoreMutation.isPending}>
           <Typography variant="body2" sx={{ mb: 2 }}>
             File: {fileName}
           </Typography>
@@ -210,14 +212,14 @@ export function BackupRestoreSection(): ReactNode {
           </FormControl>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setRestoreDialogOpen(false)}>Cancel</Button>
+          <Button onClick={closeRestoreDialog} disabled={restoreMutation.isPending}>Cancel</Button>
           <Button
             variant="contained"
             color="warning"
             onClick={handleRestore}
             disabled={restoreMutation.isPending}
           >
-            Restore
+            {restoreMutation.isPending ? 'Restoring...' : 'Restore'}
           </Button>
         </DialogActions>
       </Dialog>

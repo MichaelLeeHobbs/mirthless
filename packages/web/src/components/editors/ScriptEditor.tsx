@@ -114,8 +114,8 @@ export function ScriptEditor({
   const testSample = useScriptTestSample();
   const testRun = useScriptTestRun();
   const [testOpen, setTestOpen] = useState(false);
-  // A test run needs the permission to write channel scripts, as the server checks (D-286).
-  const canTest = testKind !== undefined && testSample !== undefined && !readOnly && has('channels:write');
+  const testable = testKind !== undefined && testSample !== undefined && !readOnly;
+  const canTest = testable && testSample.mayRun;
   const runTest = (): void => {
     if (!canTest) return;
     setTestOpen(true);
@@ -189,12 +189,13 @@ export function ScriptEditor({
   const end = (
     <>
       {readOnly ? <Chip size="small" variant="outlined" label="Read only" /> : null}
-      {canTest ? (
+      {testable ? (
         <EditorToolbarButton
           icon={<PlayArrowIcon fontSize="small" />}
           label={testOpen ? 'Run' : 'Test'}
           ariaLabel={testOpen ? 'Run again' : 'Test run'}
-          tooltip="Run against a sample message (Ctrl+Enter)"
+          tooltip={testSample.refusal === '' ? 'Run against a sample message (Ctrl+Enter)' : testSample.refusal}
+          disabled={!canTest}
           onClick={() => { if (testOpen) runTest(); else setTestOpen(true); }}
         />
       ) : null}

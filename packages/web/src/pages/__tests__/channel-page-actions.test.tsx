@@ -1,4 +1,4 @@
-// #639: the message browser, Traffic and the channel editor offer what the server lets the reader do with that channel, not with some channel.
+// #639, #660: the message browser, Traffic and the channel editor offer what the server lets the reader do with that channel, not with some channel.
 
 import type { ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -14,6 +14,8 @@ import { TrafficPage } from '../TrafficPage.js';
 import { signIn, signOut } from './support/sign-in.js';
 import { storedChannel } from './support/stored-channel.js';
 
+vi.mock('../../components/editors/monaco.js', async () => (await import('../../components/editors/__tests__/fake-monaco.js')).fakeMonacoModule());
+vi.mock('@monaco-editor/react', async () => (await import('../../components/editors/__tests__/fake-monaco.js')).fakeMonacoReact);
 vi.mock('../../lib/socket.js', () => ({ getSocket: () => ({ emit: vi.fn(), on: vi.fn(), off: vi.fn() }) }));
 
 const MINE = 'aaaaaaaa-0000-4000-8000-00000000000a';
@@ -33,7 +35,7 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
   [MEMBERSHIPS]: [{ channelGroupId: 'g1', channelId: MINE }, { channelGroupId: 'g2', channelId: OTHER }],
   '/messages': page([message(MINE, 'lab-feed', 7), message(OTHER, 'billing-feed', 8)]),
   ...Object.fromEntries([[MINE, 'lab-feed'], [OTHER, 'billing-feed']].flatMap(([id = '', name = '']) => [
-    [`/channels/${id}`, storedChannel(id, name)],
+    [`/channels/${id}`, { ...storedChannel(id, name), sourceConnectorType: 'HTTP', sourceConnectorProperties: {} }],
     [`/channels/${id}/messages`, page([message(id, name, 7)])],
     [`/channels/${id}/messages/7`, detail],
   ])),
@@ -163,6 +165,62 @@ describe('the channel editor', () => {
     expect(await screen.findByLabelText('Requires channels:write permission on this channel')).toBeTruthy();
     expect([enabled('Save'), groupChanges()]).toEqual([false, false]);
     expect(screen.getByRole('combobox', GROUP).textContent).toBe('Billing');
+  });
+
+  /** Opens the channel, or a new one, and gives what is offered on its Source and Scripts tabs. */
+  async function tests(channelId?: string): Promise<{ readonly connection: () => boolean; readonly run: () => Promise<boolean> }> {
+    if (channelId === undefined) open('/channels/new', '/channels/new', <ChannelEditorPage />);
+    else await edit(channelId);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Source' }));
+    await screen.findByRole('button', { name: 'Test Connection' });
+    return {
+      connection: () => enabled('Test Connection'),
+      run: async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Scripts' }));
+        fireEvent.click(await screen.findByRole('button', { name: /^Preprocessor/ }));
+        await screen.findByRole('button', { name: 'Test run' });
+        return enabled('Test run');
+      },
+    };
+  }
+
+  it('tests the connection and runs the scripts of a channel of the group where the reader may', async () => {
+    signIn({ 'channels:write': ['g1'], 'channels:deploy': ['g1'] });
+    const offered = await tests(MINE);
+    await waitFor(() => { expect(offered.connection()).toBe(true); });
+    expect(await offered.run()).toBe(true);
+  });
+
+  it('does neither for a channel of another group, and names the permission that each takes', async () => {
+    signIn({ 'channels:write': ['g1'], 'channels:deploy': ['g1'] });
+    const offered = await tests(OTHER);
+    expect(await screen.findByLabelText('Requires channels:deploy permission on this channel')).toBeTruthy();
+    expect(offered.connection()).toBe(false);
+    expect(await offered.run()).toBe(false);
+    // Save, and the test run of each of the four scripts.
+    expect(screen.getAllByLabelText('Requires channels:write permission on this channel')).toHaveLength(5);
+  });
+
+  it('says why it can do neither when the groups could not be read', async () => {
+    signIn({ 'channels:write': ['g1'], 'channels:deploy': ['g1'] });
+    failing = [MEMBERSHIPS];
+    const offered = await tests(MINE);
+    expect(await screen.findByLabelText("Couldn't load the channel groups, so it is not known whether you may test a connection of this channel")).toBeTruthy();
+    expect(offered.connection()).toBe(false);
+    expect(await offered.run()).toBe(false);
+    expect(screen.getAllByLabelText("Couldn't load the channel groups, so it is not known whether you may run a script of this channel")).toHaveLength(4);
+  });
+
+  it.each([
+    ['everywhere', { 'channels:deploy': ALL_CHANNELS } as const, true, null],
+    ['on some channels', { 'channels:deploy': ['g1'] } as const, false, 'Save the channel first: you hold channels:deploy on some channels only'],
+    ['nowhere', {}, false, 'Requires channels:deploy permission'],
+  ])('decides whether someone who may deploy %s tests a connection of a new channel, and names what is missing', async (_where, held, allowed, reason) => {
+    signIn({ 'channels:write': ['g1'], ...held });
+    const offered = await tests();
+    expect(offered.connection()).toBe(allowed);
+    if (reason !== null) expect(screen.getByLabelText(reason)).toBeTruthy();
+    expect(await offered.run()).toBe(true);
   });
 
   it('says why it cannot save when the groups could not be read', async () => {
