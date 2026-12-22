@@ -73,6 +73,7 @@ import { AlertService, type AlertDetail } from './services/alert.service.js';
 import { EmailService } from './services/email.service.js';
 import { DESTINATION_TLS_RESOLVERS, SOURCE_TLS_RESOLVERS } from './services/connector-tls-resolver.js';
 import { ServiceError } from './lib/service-error.js';
+import { SEND_BACKSTOP_MS } from './lib/send-backstop.js';
 import { dataTypeOptionsFrom } from './lib/data-type-options.js';
 import { batchRefusal } from './lib/batch-source.js';
 import { whyNotTaking } from './lib/taking-messages.js';
@@ -678,8 +679,6 @@ function whyQueueHeld(dest: ChannelDetail['destinations'][number] | undefined): 
 const SILENCE_CHECK_INTERVAL_MS = 30_000;
 /** A read on a dead connection would keep every later change from the running channels. */
 const ALERTS_READ_MS = 30_000;
-/** Longest a destination send may take when the connector sets no shorter timeout of its own. */
-const SEND_BACKSTOP_MS = 300_000;
 /** How often a start that waits for the claim reset says so. */
 const CLAIM_RESET_REPORT_MS = 60_000;
 const RAW_NOT_STORED = 'Not finished after a server stop: its raw content is not stored, so it cannot be run again. '
