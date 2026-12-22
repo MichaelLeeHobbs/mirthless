@@ -13,7 +13,9 @@
 - [ ] Disabling schedule removes pg-boss cron job *(automated: pruner-schedule.itest.ts)*
 - [ ] When the queue refuses the change, the request fails and the settings stay as they were *(automated: pruner-schedule.itest.ts)*
 - [ ] While the job queue is not running, turning the pruner on is refused with 503 and turning it off works *(automated: pruner-scheduler.service.test.ts)*
-- [ ] Invalid cron expression returns 400
+- [ ] A time that the job queue cannot use returns 400 naming the field, and changes nothing *(automated: pruner-schedule.itest.ts)*
+- [ ] The same settings saved over the settings API, or deleted there, change the job queue's schedule too *(automated: pruner-schedule.itest.ts)*
+- [ ] The two events of a change name the user and the client address *(automated: pruner-schedule.itest.ts)*
 - [ ] Requires settings:write permission
 
 ## Auto Pruning

@@ -27,6 +27,7 @@
 - [ ] Returns section-by-section result report
 - [ ] Channels are restored via import service
 - [ ] Settings are restored via upsert
+- [ ] Restored pruner settings change the job queue's schedule; one that cannot be used is listed under `errors` and the others are restored *(automated: pruner-schedule.itest.ts)*
 - [ ] Tags are created/updated by ID
 - [ ] Channel groups are created/updated by ID
 - [ ] Resources are created/updated by ID
