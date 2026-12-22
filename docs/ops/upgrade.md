@@ -781,9 +781,9 @@ Two labels of real routes change too. A list or create route loses the slash at 
 
 ## An EMAIL source reads one email at a time
 
-An EMAIL source now lists the unread emails and then reads each by itself, so that one the mail server cannot hand over costs only itself: it stays unread, the log has `Emails could not be read` with its UID, the source shows as failing until it is read or gone, and every poll tries it again after all others ([EMAIL](../user/connector-reference.md#email-what-it-does)). A folder with more emails than can be downloaded in 30 seconds no longer fails the poll.
+An EMAIL source now lists the unread emails and then reads each by itself, so that one the mail server cannot hand over costs only itself: it stays unread, the log has `Emails could not be read` with its UID, the source shows as failing until it is read or gone, and later polls try it again after all others ([EMAIL](../user/connector-reference.md#email-what-it-does)). A folder with more emails than can be downloaded in 30 seconds no longer fails the poll.
 
-`subject`, `from`, `to` and `date` in the source map are read from the email's header and no longer from what the mail server makes of it. They are the same for an ordinary email. They can differ for one that has a field twice, where servers differ among themselves; then the first counts.
+`subject`, `from`, `to` and `date` in the source map are read from the email's header and no longer from what the mail server makes of it. They are the same for an ordinary email. They can differ for one that has a field twice, where servers differ among themselves and the first now counts, for an address without a domain (`From: root`), which is now empty where it had a domain made up by the server, and for a subject in 8-bit text that is not UTF-8, which is now readable. If a `subjectFilter` or a script relies on one of these, check it.
 
 ## Standard upgrade (Docker)
 

@@ -93,8 +93,8 @@ export class EmailReceiver implements SourceConnectorRuntime {
   /** Emails already reported as left in the folder: not deleted, or not dispatched. */
   private readonly reported = new Set<string>();
   private readonly reportedUnreadable = new Set<string>();
-  /** Emails whose reading failed, longest ago first: a poll tries them after all others, because one may end the connection. */
-  private readonly failedReads = new Set<string>();
+  /** Emails that could not be read, or that ended a poll, longest ago first: a poll tries them after all others. */
+  private readonly failed = new Set<string>();
   /** By the subject filter. An email does not change, so it is not downloaded again. */
   private readonly filteredOut = new Set<string>();
   private warnedNoKeywords = false;
@@ -210,7 +210,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
     const { client, unread } = await this.list(session);
     if (!session.live) return;
     this.forgetGone(unread);
-    if (this.failedReads.size === 0) this.health(null);
+    if (this.failed.size === 0) this.health(null);
     const left: LeftEmails = { unreadable: [], notDeleted: [], held: [], failure: null };
     try {
       for (const [key, listed] of this.inOrder(unread)) {
@@ -234,19 +234,22 @@ export class EmailReceiver implements SourceConnectorRuntime {
     this.emailInHand = processing.then(() => undefined, () => undefined);
     try {
       await processing;
+    } catch (err) {
+      this.failed.add(key);
+      throw err;
     } finally {
       this.emailInHand = null;
       session.inHand = false;
     }
   }
 
-  /** New ones first: one whose mark or post-action always fails ends the poll, and so may one that could not be read. */
+  /** New ones first. The failed ones take turns, because one that ends every poll would keep those after it waiting for good. */
   private inOrder({ uidValidity, emails }: UnreadEmails): readonly (readonly [key: string, email: UnreadEmail])[] {
     const byKey = new Map(emails.map((email) => [keyOf(uidValidity, email.uid), email]));
     const known = ([key, email]: readonly [string, UnreadEmail]): boolean =>
       email.held || email.dispatched || this.recorded.has(key) || this.heldAfterError.has(key);
-    const readable = [...byKey].filter(([key]) => !this.failedReads.has(key));
-    const failed = [...this.failedReads].flatMap((key) => {
+    const readable = [...byKey].filter(([key]) => !this.failed.has(key));
+    const failed = [...this.failed].flatMap((key) => {
       const email = byKey.get(key);
       return email === undefined ? [] : [[key, email] as const];
     });
@@ -255,15 +258,18 @@ export class EmailReceiver implements SourceConnectorRuntime {
 
   /** Null for one that costs only itself. Rejects when the connection is lost or in doubt. */
   private async read(session: Session, client: ImapClient, key: string, uid: number, left: LeftEmails): Promise<EmailMessage | null> {
-    // First, so that it goes to the end: one that always ends the connection must not keep the others from their next try.
-    const failedBefore = this.failedReads.delete(key);
+    // Before anything can fail, so that a failure puts it at the end.
+    const failedBefore = this.failed.delete(key);
     try {
       const email = await withTimeout(client.read(uid), IMAP_OP_TIMEOUT_MS, `IMAP read of UID ${String(uid)}`);
       if (email !== null) return email;
       // Once can be an email that was removed since the listing.
       if (failedBefore) left.failure ??= new Error(`The IMAP server lists UID ${String(uid)} and does not send it`);
     } catch (err) {
-      if (!session.live) throw err;
+      if (!session.live) {
+        if (failedBefore) this.failed.add(key);
+        throw err;
+      }
       if (!(err instanceof ImapRefusal)) {
         this.leaveUnread(key, left);
         throw err;
@@ -275,7 +281,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
   }
 
   private leaveUnread(key: string, left: LeftEmails): void {
-    this.failedReads.add(key);
+    this.failed.add(key);
     left.unreadable.push(key);
   }
 
@@ -311,7 +317,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
         if (otherFolder(key)) keys.delete(key);
       }
     }
-    for (const keys of [this.failedReads, this.filteredOut]) {
+    for (const keys of [this.failed, this.filteredOut]) {
       for (const key of keys) {
         if (!listed.has(key)) keys.delete(key);
       }
@@ -319,8 +325,8 @@ export class EmailReceiver implements SourceConnectorRuntime {
   }
 
   private async connect(session: Session): Promise<ImapClient> {
-    // Without UIDVALIDITY a UID means nothing on another connection.
-    for (const keys of [this.recorded, this.heldAfterError]) {
+    // Without UIDVALIDITY a UID means nothing on another connection. `failed` stays: it only says what to read last.
+    for (const keys of [this.recorded, this.heldAfterError, this.filteredOut]) {
       for (const key of keys.keys()) {
         if (key.startsWith(keyOf('', ''))) keys.delete(key);
       }

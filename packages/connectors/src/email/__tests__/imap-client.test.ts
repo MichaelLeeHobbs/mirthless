@@ -145,12 +145,17 @@ describe('the IMAP client\'s fetch', () => {
     expect(await wrapImapFlow(flow).read(4)).toMatchObject({ subject: 'ORU' });
   });
 
-  const failingWith = (err: Error): ImapFlowInstance => ({ ...fakeFlow().flow, async *fetch(): AsyncGenerator<ImapFlowFetchMessage> { throw err; } });
+  const failingWith = (err: Error): ImapFlowInstance => ({ ...fakeFlow().flow, async *fetch(): AsyncGenerator<ImapFlowFetchMessage> { yield* []; throw err; } });
 
   it.each(['NO', 'BAD'])('says that the server refused an email it answers %s for', async (responseStatus) => {
     const reading = wrapImapFlow(failingWith(Object.assign(new Error('Command failed'), { responseStatus }))).read(4);
     await expect(reading).rejects.toThrow(ImapRefusal);
     await expect(reading).rejects.toThrow('did not send UID 4: Command failed');
+  });
+
+  it('gives the server\'s own reason for a refusal', async () => {
+    const refusal = Object.assign(new Error('Command failed'), { responseStatus: 'NO', responseText: 'Message is corrupt' });
+    await expect(wrapImapFlow(failingWith(refusal)).read(4)).rejects.toThrow('did not send UID 4: Message is corrupt');
   });
 
   it('does not take a limit on all commands for a refusal of the email', async () => {

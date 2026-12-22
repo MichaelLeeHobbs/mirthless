@@ -20,6 +20,7 @@ describe('the envelope of an email', () => {
   it.each([
     ['encoded words', 'Subject: =?utf-8?Q?J=C3=B6rg?= =?iso-8859-1?B?9g==?=', 'Jörgö'],
     ['a folded line', 'Subject: Lab\r\n Results', 'Lab Results'],
+    ['a line folded with a tab', 'Subject: Lab\r\n\tResults', 'Lab Results'],
     ['UTF-8 as it is', 'Subject: Jörg', 'Jörg'],
     ['any case', 'SUBJECT: Results', 'Results'],
     ['no space', 'Subject:Results', 'Results'],
@@ -45,6 +46,15 @@ describe('the envelope of an email', () => {
 
   it('is read from lines that end without a carriage return', () => {
     expect(envelopeOf(Buffer.from('Subject: Results\nTo: in@clinic.org\n\nbody'))).toMatchObject({ subject: 'Results', to: 'in@clinic.org' });
+  });
+
+  it('has the start of a field that is too long', () => {
+    expect(envelopeOf(email(`Subject: ${'a'.repeat(70_000)}`)).subject).toBe('a'.repeat(65_535));
+  });
+
+  it('is looked for in the first MiB', () => {
+    const long = `X-Long: ${'a'.repeat(1_048_576)}`;
+    expect(envelopeOf(email('To: in@clinic.org', long, 'Subject: too far'))).toMatchObject({ to: 'in@clinic.org', subject: '' });
   });
 
   it('has the first address of a very long list', () => {

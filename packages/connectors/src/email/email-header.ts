@@ -3,12 +3,13 @@ import libmime from 'libmime';
 import addressparser from 'nodemailer/lib/addressparser';
 
 const LINE_FEED = 0x0a;
-/** Of an address list, only the first address is wanted. */
-const MAX_ADDRESS_TEXT = 65_536;
+/** An email may be as large as a string can be, and this runs while the engine waits. */
+const MAX_HEADER_BYTES = 1_048_576;
+const MAX_FIELD_TEXT = 65_536;
 const ENVELOPE_FIELDS: ReadonlySet<string> = new Set(['subject', 'from', 'to', 'date']);
 
 export interface HeaderFields {
-  /** By name in lower case, the first of each. Unfolded, each character a byte. */
+  /** By name in lower case, the first of each. Each character a byte, a fold and its white space one space. */
   readonly fields: ReadonlyMap<string, string>;
   readonly bodyAt: number;
 }
@@ -38,7 +39,7 @@ export function readFields(source: Buffer, start: number, names: ReadonlySet<str
     if (line === '') { bodyAt = end + 1; break; }
     if (limits?.endsBefore(line) === true) { bodyAt = at; break; }
     if (line.startsWith(' ') || line.startsWith('\t')) {
-      current?.push(line);
+      current?.push(` ${line.trimStart()}`);
     } else {
       const colon = line.indexOf(':');
       const name = line.slice(0, Math.max(colon, 0)).trim().toLowerCase();
@@ -63,7 +64,7 @@ export interface Envelope {
 }
 
 function firstAddress(text: string): string {
-  return addressparser(text.slice(0, MAX_ADDRESS_TEXT))[0]?.address ?? '';
+  return addressparser(text)[0]?.address ?? '';
 }
 
 function dateText(text: string): string {
@@ -73,9 +74,9 @@ function dateText(text: string): string {
 
 /** Read here and not asked of the mail server, whose answer grows with what the header holds and may be more than imapflow takes. */
 export function envelopeOf(source: Buffer): Envelope {
-  const fields = readFields(source, 0, ENVELOPE_FIELDS)?.fields;
+  const fields = readFields(source.subarray(0, MAX_HEADER_BYTES), 0, ENVELOPE_FIELDS)?.fields;
   const text = (name: string): string => {
-    const bytes = Buffer.from(fields?.get(name) ?? '', 'latin1');
+    const bytes = Buffer.from((fields?.get(name) ?? '').slice(0, MAX_FIELD_TEXT), 'latin1');
     return bytes.toString(isUtf8(bytes) ? 'utf-8' : 'latin1').trim();
   };
   return { subject: libmime.decodeWords(text('subject')), from: firstAddress(text('from')), to: firstAddress(text('to')), date: dateText(text('date')) };

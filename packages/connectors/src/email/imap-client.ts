@@ -190,7 +190,7 @@ async function listUnread(client: ImapFlowInstance, folder: string): Promise<Unr
 }
 
 /** Any other failure, such as an answer imapflow cannot take, ends the connection, which still reads as usable then. */
-function isAnsweredNo(err: unknown): boolean {
+function isAnsweredNo(err: unknown): err is Error {
   if (!(err instanceof Error) || !('responseStatus' in err)) return false;
   const throttled = 'code' in err && err.code === 'ETHROTTLE';
   return (err.responseStatus === 'NO' || err.responseStatus === 'BAD') && !throttled;
@@ -204,7 +204,8 @@ async function readEmail(client: ImapFlowInstance, uid: number): Promise<EmailMe
     }
   } catch (err) {
     if (!isAnsweredNo(err)) throw err;
-    throw new ImapRefusal(`The IMAP server did not send UID ${String(uid)}: ${errorInfo(err).errMsg}`, { cause: err });
+    const why = 'responseText' in err && typeof err.responseText === 'string' && err.responseText !== '' ? err.responseText : err.message;
+    throw new ImapRefusal(`The IMAP server did not send UID ${String(uid)}: ${why}`, { cause: err });
   }
   return email;
 }
