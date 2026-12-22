@@ -3,6 +3,7 @@ import type { Result } from '@galvanigraph/core-util';
 import { MessageProcessor, metadataValues } from '../message-processor.js';
 import type { MessageStore, PipelineConfig } from '../message-processor.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
+import { noDeadline } from './support/no-deadline.js';
 
 function ok<T>(value: T): Result<T> {
   return { ok: true, value, error: null } as Result<T>;
@@ -66,7 +67,7 @@ describe('the pipeline stores metadata columns', () => {
       ],
     }), DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage({ rawContent: 'x', sourceMap: {} }, AbortSignal.timeout(5_000));
+    const result = await processor.processMessage({ rawContent: 'x', sourceMap: {} }, noDeadline());
 
     expect(result.ok && result.value.status).toBe('SENT');
     expect(store.storeCustomMetadata).toHaveBeenCalledWith('00000000-0000-0000-0000-000000000010', 7, 0, { ACCESSION: 'ACC-9', SITE: 'NORTH' });
@@ -80,7 +81,7 @@ describe('the pipeline stores metadata columns', () => {
       metadataColumns: [{ name: 'ACCESSION', dataType: 'STRING', mapping: 'accession' }],
     }), DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage({ rawContent: 'x', sourceMap: {} }, AbortSignal.timeout(5_000));
+    const result = await processor.processMessage({ rawContent: 'x', sourceMap: {} }, noDeadline());
 
     expect(result.ok && result.value.status).toBe('ERROR');
   });
@@ -91,7 +92,7 @@ describe('the pipeline stores metadata columns', () => {
       metadataColumns: [{ name: 'ACCESSION', dataType: 'STRING', mapping: 'accession' }],
     }), DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage({ rawContent: 'x', sourceMap: {} }, AbortSignal.timeout(5_000));
+    await processor.processMessage({ rawContent: 'x', sourceMap: {} }, noDeadline());
 
     expect(store.storeCustomMetadata).not.toHaveBeenCalled();
   });

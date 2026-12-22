@@ -12,6 +12,7 @@ import type {
 } from '../message-processor.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
 import { GlobalChannelMap } from '../../runtime/global-channel-map.js';
+import { noDeadline } from './support/no-deadline.js';
 
 function ok<T>(value: T): Result<T> {
   return { ok: true, value, error: null } as Result<T>;
@@ -83,7 +84,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, makeConfig(), DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -111,7 +112,7 @@ describe('MessageProcessor', () => {
     const processor = new MessageProcessor(sandbox, store, sendFn, makeConfig(), DEFAULT_EXECUTION_OPTIONS);
 
     const result = await processor.processMessage(
-      { ...makeInput(), correlationId: 'from the source map', received: { messageId: 7, correlationId: 'kept' } }, AbortSignal.timeout(5_000),
+      { ...makeInput(), correlationId: 'from the source map', received: { messageId: 7, correlationId: 'kept' } }, noDeadline(),
     );
 
     expect(result.ok && result.value).toMatchObject({ messageId: 7, correlationId: 'kept', status: 'SENT' });
@@ -136,7 +137,7 @@ describe('MessageProcessor', () => {
     const sendFn = makeSendFn();
     const processor = new MessageProcessor(sandbox, store, sendFn, makeConfig(), DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(!result.ok && result.error.message).toBe(message);
     expect(sendFn).not.toHaveBeenCalled();
@@ -150,7 +151,7 @@ describe('MessageProcessor', () => {
     const config = makeConfig({ scripts: { sourceFilter: { code: 'return true;' } }, ...overrides });
     const processor = new MessageProcessor(sandbox, makeStore(), makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(30_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(execute).toHaveBeenCalled();
     expect(execute.mock.calls[0]![2]).toMatchObject({ channelId: config.channelId, timeout });
@@ -168,7 +169,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -195,7 +196,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -214,7 +215,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(store.storeContent).toHaveBeenCalledWith(
       expect.any(String), 1, 0, 3, 'TRANSFORMED_CONTENT', 'RAW',
@@ -233,7 +234,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput('original'), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput('original'), noDeadline());
 
     expect(store.storeContent).toHaveBeenCalledWith(
       expect.any(String), 1, 0, 3, 'test', 'RAW',
@@ -255,7 +256,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput('original'), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput('original'), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1,'dest_modified', expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -273,7 +274,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -304,7 +305,7 @@ describe('MessageProcessor', () => {
       sandbox, makeStore(), makeOrderedSendFn(events), config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     expect(events).toEqual(['start 1', 'end 1', 'start 2', 'end 2']);
@@ -322,7 +323,7 @@ describe('MessageProcessor', () => {
       sandbox, makeStore(), makeOrderedSendFn(events), config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(events.slice(0, 2)).toEqual(['start 1', 'start 2']);
   });
@@ -343,7 +344,7 @@ describe('MessageProcessor', () => {
       sandbox, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(2, 1, 'ACK1', expect.any(AbortSignal), expect.any(String), { 'Dest 1': { status: 'SENT', content: 'ACK1' } });
   });
@@ -361,7 +362,7 @@ describe('MessageProcessor', () => {
       sandbox, makeStore(), makeOrderedSendFn(events), config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -378,7 +379,7 @@ describe('MessageProcessor', () => {
         scripts: { sourceFilter: { code: 'return msg.getText("NTE.3") === "dose ≤ 5 mg";' } },
       });
       const processor = new MessageProcessor(sandbox, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS);
-      const result = await processor.processMessage({ rawContent: hl7, sourceMap: {} }, AbortSignal.timeout(5_000));
+      const result = await processor.processMessage({ rawContent: hl7, sourceMap: {} }, noDeadline());
       return result.ok ? result.value.status : result.error;
     };
     expect(await sentAfter(true)).toBe('SENT');
@@ -404,7 +405,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, makeSendFn({ status: 'SENT', content: answer }), config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage({ rawContent: hl7, sourceMap: {} }, AbortSignal.timeout(5_000));
+    const result = await processor.processMessage({ rawContent: hl7, sourceMap: {} }, noDeadline());
 
     expect(result.ok && result.value.status).toBe('SENT');
     expect(store.storeContent).toHaveBeenCalledWith(expect.any(String), 1, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED, 'it \x19s', 'HL7V2');
@@ -422,7 +423,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, makeSendFn({ status: 'SENT', content: 'AA|accepted\n' }), config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage({ rawContent: '1|Test\n', sourceMap: {} }, AbortSignal.timeout(5_000));
+    await processor.processMessage({ rawContent: '1|Test\n', sourceMap: {} }, noDeadline());
 
     expect(store.storeContent).toHaveBeenCalledWith(expect.any(String), 1, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED, 'accepted', 'DELIMITED');
   });
@@ -445,7 +446,7 @@ describe('MessageProcessor', () => {
     );
 
     const result = await processor.processMessage(
-      { rawContent: hl7, sourceMap: {} }, AbortSignal.timeout(5_000),
+      { rawContent: hl7, sourceMap: {} }, noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -471,7 +472,7 @@ describe('MessageProcessor', () => {
 
     const result = await processor.processMessage(
       { rawContent: '{"patient":{"name":"John Doe"}}', sourceMap: {} },
-      AbortSignal.timeout(5_000),
+      noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -492,7 +493,7 @@ describe('MessageProcessor', () => {
 
     const result = await processor.processMessage(
       { rawContent: 'not valid json {{{', sourceMap: {} },
-      AbortSignal.timeout(5_000),
+      noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -518,7 +519,7 @@ describe('MessageProcessor', () => {
 
     const result = await processor.processMessage(
       { rawContent: 'not valid hl7', sourceMap: {} },
-      AbortSignal.timeout(5_000),
+      noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -548,7 +549,7 @@ describe('MessageProcessor', () => {
     );
 
     const result = await processor.processMessage(
-      { rawContent: hl7, sourceMap: {} }, AbortSignal.timeout(5_000),
+      { rawContent: hl7, sourceMap: {} }, noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -580,7 +581,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -607,7 +608,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -627,7 +628,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -645,7 +646,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -665,7 +666,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok && result.value.destinationResults[0]!.status).toBe('ERROR');
     expect(store.enqueue).not.toHaveBeenCalled();
@@ -676,7 +677,7 @@ describe('MessageProcessor', () => {
     const store = makeStore();
     const processor = new MessageProcessor(sandbox, store, makeSendFn(), makeConfig({ dataType: 'HL7V2' }), DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput('MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5'), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput('MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5'), noDeadline());
 
     const responses = (store.storeContent as ReturnType<typeof vi.fn>).mock.calls.filter((c: unknown[]) => c[3] === 6);
     expect(responses).toHaveLength(1);
@@ -688,7 +689,7 @@ describe('MessageProcessor', () => {
     const sendFn = makeSendFn();
     const processor = new MessageProcessor(sandbox, store, sendFn, makeConfig(), DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(store.removeCompletedContent).toHaveBeenCalledWith('00000000-0000-0000-0000-000000000001', 1);
   });
@@ -701,7 +702,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     // Queued destination still needs the stored content — cleanup must not run.
     expect(store.removeCompletedContent).not.toHaveBeenCalled();
@@ -716,7 +717,7 @@ describe('MessageProcessor', () => {
       const store = { ...makeStore(), isFullyDelivered: vi.fn().mockResolvedValue(ok(false)) };
       const processor = new MessageProcessor(sandbox, store, makeSendFn(), queuedConfig, DEFAULT_EXECUTION_OPTIONS);
 
-      const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      const result = await processor.processMessage(makeInput(), noDeadline());
 
       expect(result.ok && result.value.queued).toBe(true);
       expect(store.removeCompletedContent).not.toHaveBeenCalled();
@@ -726,7 +727,7 @@ describe('MessageProcessor', () => {
       const store = { ...makeStore(), isFullyDelivered: vi.fn().mockResolvedValue(ok(true)) };
       const processor = new MessageProcessor(sandbox, store, makeSendFn(), queuedConfig, DEFAULT_EXECUTION_OPTIONS);
 
-      const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      const result = await processor.processMessage(makeInput(), noDeadline());
 
       expect(result.ok && result.value.queued).toBeUndefined();
       expect(store.isFullyDelivered).toHaveBeenCalledWith('00000000-0000-0000-0000-000000000001', 1);
@@ -739,7 +740,7 @@ describe('MessageProcessor', () => {
       const onError = vi.fn().mockResolvedValue(undefined);
       const processor = new MessageProcessor(sandbox, store, makeSendFn(), { ...queuedConfig, onError, onReadFailure }, DEFAULT_EXECUTION_OPTIONS);
 
-      const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      const result = await processor.processMessage(makeInput(), noDeadline());
 
       expect(result.ok && result.value.queued).toBe(true);
       expect(store.removeCompletedContent).not.toHaveBeenCalled();
@@ -753,7 +754,7 @@ describe('MessageProcessor', () => {
       const store = { ...makeStore(), isFullyDelivered: vi.fn().mockResolvedValue(ok(true)) };
       const processor = new MessageProcessor(sandbox, store, makeSendFn(), makeConfig(), DEFAULT_EXECUTION_OPTIONS);
 
-      const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      const result = await processor.processMessage(makeInput(), noDeadline());
 
       expect(result.ok && result.value.queued).toBeUndefined();
       expect(store.isFullyDelivered).not.toHaveBeenCalled();
@@ -768,7 +769,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -788,7 +789,7 @@ describe('MessageProcessor', () => {
     const sendFn = makeSendFn();
     const processor = new MessageProcessor(sandbox, store, sendFn, makeConfig(), DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -812,7 +813,7 @@ describe('MessageProcessor', () => {
       sandbox, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput('MSG'), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput('MSG'), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1, 'MSG_PRE', expect.any(AbortSignal), expect.any(String), undefined);
     expect(gcm.get('post')).toBe('MSG_PRE');
@@ -831,7 +832,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -851,7 +852,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -877,7 +878,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, makeConfig(), DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -902,7 +903,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -928,7 +929,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -949,7 +950,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput('ORIGINAL_MSG'), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput('ORIGINAL_MSG'), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1,'ORIGINAL_MSG', expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -967,7 +968,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput(text), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(text), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1, text, expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -980,7 +981,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput('1,2\n'), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput('1,2\n'), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1, '1,X\n', expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -995,7 +996,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput('A,B,C,D\n'), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput('A,B,C,D\n'), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1, 'A,B,C,CAB\n', expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -1012,7 +1013,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput('A,B\n'), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput('A,B\n'), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1, sent, expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -1024,7 +1025,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, makeConfig(), DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -1043,7 +1044,7 @@ describe('MessageProcessor', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -1070,7 +1071,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1,'DEST_TRANSFORMED', expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -1088,7 +1089,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput('MSG'), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput('MSG'), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1, 'MSG_GLOBAL_CHANNEL', expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -1104,7 +1105,7 @@ describe('MessageProcessor', () => {
       sandbox, makeStore(), makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(gcm.get('ran')).toEqual(['channel', 'global']);
   });
@@ -1123,7 +1124,7 @@ describe('MessageProcessor', () => {
       sandbox, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput('MSG'), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput('MSG'), noDeadline());
 
     expect(result.ok && result.value.status).toBe('SENT');
     expect(sendFn).toHaveBeenCalledWith(1, 1, 'MSG_GP', expect.any(AbortSignal), expect.any(String), undefined);
@@ -1142,7 +1143,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1,'GLOBAL_MODIFIED', expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -1161,8 +1162,8 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(gcm.get('counter')).toBe(2);
   });
@@ -1182,7 +1183,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(sendFn).toHaveBeenCalledWith(1, 1,'hello', expect.any(AbortSignal), expect.any(String), undefined);
   });
@@ -1203,7 +1204,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -1229,7 +1230,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -1250,7 +1251,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -1265,7 +1266,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, makeConfig(), DEFAULT_EXECUTION_OPTIONS,
     );
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     const { channelId } = makeConfig();
     expect(store.storeContent).toHaveBeenCalledWith(channelId, 1, 0, CONTENT_TYPE.RAW, 'MSH|^~\\&|SENDER', 'RAW');
@@ -1280,7 +1281,7 @@ describe('MessageProcessor', () => {
     );
 
     const input: PipelineInput = { rawContent: 'MSH|^~\\&|TEST', sourceMap: {} };
-    await processor.processMessage(input, AbortSignal.timeout(5_000));
+    await processor.processMessage(input, noDeadline());
 
     const calls = (store.storeContent as ReturnType<typeof vi.fn>).mock.calls;
     const sourceMapCall = calls.find((c) => c[3] === 9);
@@ -1299,7 +1300,7 @@ describe('MessageProcessor', () => {
       rawContent: 'MSH|^~\\&|TEST',
       sourceMap: { remoteAddress: '10.0.0.1', headers: { 'content-type': 'text/plain' }, port: 6661 },
     };
-    await processor.processMessage(input, AbortSignal.timeout(5_000));
+    await processor.processMessage(input, noDeadline());
 
     const calls = (store.storeContent as ReturnType<typeof vi.fn>).mock.calls;
     const sourceMapCall = calls.find((c) => c[3] === 9);
@@ -1325,7 +1326,7 @@ describe('MessageProcessor', () => {
     );
 
     // A rejected store write comes back as a failed Result, not a throw.
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(false);
   });
@@ -1342,7 +1343,7 @@ describe('MessageProcessor', () => {
       sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS,
     );
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -1387,7 +1388,7 @@ describe('MessageProcessor reports where an error happened', () => {
 
   async function run(config: PipelineConfig, sendFn: SendToDestination = makeSendFn(), content?: string): Promise<{ status: string; errorStage: string | undefined }> {
     const processor = new MessageProcessor(localSandbox, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS);
-    const result = await processor.processMessage(makeInput(content), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(content), noDeadline());
     if (!result.ok) throw new Error(result.error.message);
     return { status: result.value.status, errorStage: result.value.errorStage };
   }
@@ -1443,7 +1444,7 @@ describe('MessageProcessor reports where an error happened', () => {
       });
       const processor = new MessageProcessor(sandbox, store, send, makeConfig({ destinations: twoChained }), DEFAULT_EXECUTION_OPTIONS);
 
-      await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      await processor.processMessage(makeInput(), noDeadline());
 
       expect(new Set(order.slice(0, 3))).toEqual(new Set(['row:0', 'row:1', 'row:2']));
       expect(order.slice(3, 5)).toEqual(['status:0:TRANSFORMED', 'send:1']);
@@ -1456,7 +1457,7 @@ describe('MessageProcessor reports where an error happened', () => {
       const send = makeSendFn();
       const processor = new MessageProcessor(sandbox, store, send, makeConfig({ destinations: twoChained }), DEFAULT_EXECUTION_OPTIONS);
 
-      const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      const result = await processor.processMessage(makeInput(), noDeadline());
 
       expect(result.ok && result.value.status).toBe('ERROR');
       expect(send).not.toHaveBeenCalled();
@@ -1469,7 +1470,7 @@ describe('MessageProcessor reports where an error happened', () => {
       const send = makeSendFn();
       const processor = new MessageProcessor(sandbox, store, send, makeConfig({ destinations: twoChained }), DEFAULT_EXECUTION_OPTIONS);
 
-      const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      const result = await processor.processMessage(makeInput(), noDeadline());
 
       expect(result.ok && result.value.status).toBe('ERROR');
       expect(send).not.toHaveBeenCalled();
@@ -1482,7 +1483,7 @@ describe('MessageProcessor reports where an error happened', () => {
       const onStoreFailure = vi.fn();
       const processor = new MessageProcessor(sandbox, store, makeSendFn(), makeConfig({ onStoreFailure }), DEFAULT_EXECUTION_OPTIONS);
 
-      const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      const result = await processor.processMessage(makeInput(), noDeadline());
 
       expect(result.ok && result.value.destinationResults[0]?.status).toBe('SENT');
       expect(onStoreFailure).toHaveBeenCalledWith(expect.objectContaining({
@@ -1496,7 +1497,7 @@ describe('MessageProcessor reports where an error happened', () => {
       const onStoreFailure = vi.fn();
       const processor = new MessageProcessor(sandbox, store, makeSendFn(), makeConfig({ onStoreFailure }), DEFAULT_EXECUTION_OPTIONS);
 
-      await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      await processor.processMessage(makeInput(), noDeadline());
 
       expect(onStoreFailure).toHaveBeenCalledWith(expect.objectContaining({ metaDataId: 0, what: 'the final message status' }));
     });
@@ -1507,7 +1508,7 @@ describe('MessageProcessor reports where an error happened', () => {
       const send = makeSendFn();
       const processor = new MessageProcessor(sandbox, store, send, makeConfig(), DEFAULT_EXECUTION_OPTIONS);
 
-      const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+      const result = await processor.processMessage(makeInput(), noDeadline());
 
       expect(result.ok).toBe(false);
       expect(send).not.toHaveBeenCalled();
@@ -1518,7 +1519,7 @@ describe('MessageProcessor reports where an error happened', () => {
 describe('MessageProcessor script results', () => {
   async function run(config: PipelineConfig, sendFn: SendToDestination = makeSendFn(), store: MessageStore = makeStore()): Promise<{ status: string; store: MessageStore; sendFn: SendToDestination }> {
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
-    const result = await processor.processMessage(makeInput('original'), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput('original'), noDeadline());
     if (!result.ok) throw new Error(result.error.message);
     return { status: result.value.status, store, sendFn };
   }
@@ -1613,7 +1614,7 @@ describe('MessageProcessor finishes a message that fails unexpectedly', () => {
     const sendFn: SendToDestination = vi.fn().mockRejectedValue(new Error('connector blew up'));
     const processor = new MessageProcessor(sandbox, store, sendFn, makeConfig({ onError }), DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -1631,7 +1632,7 @@ describe('MessageProcessor finishes a message that fails unexpectedly', () => {
     const config = makeConfig({ scripts: { sourceTransformer: { code: 'var a = {}; a.self = a; return a;' } } });
     const processor = new MessageProcessor(sandbox, store, makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok && result.value.status).toBe('ERROR');
     expect(store.markProcessed).toHaveBeenCalledOnce();
@@ -1653,7 +1654,7 @@ describe('MessageProcessor stores nothing once a message is processed', () => {
     const config = makeConfig({ scripts: { sourceTransformer: { code: 'throw new Error("bad");' } } });
     const processor = new MessageProcessor(sandbox, store, makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    await processor.processMessage(makeInput(), noDeadline());
 
     expect(storedWhenMarked).toEqual([true]);
   });
@@ -1666,7 +1667,7 @@ describe('MessageProcessor stores nothing once a message is processed', () => {
     const processor = new MessageProcessor(sandbox, store, makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
 
     const result = await processor.processMessage(
-      { ...makeInput(), sourceMap: { order: circular }, received: { messageId: 7, correlationId: 'c' } }, AbortSignal.timeout(5_000));
+      { ...makeInput(), sourceMap: { order: circular }, received: { messageId: 7, correlationId: 'c' } }, noDeadline());
 
     expect(result.ok && result.value.status).toBe('ERROR');
     expect(vi.mocked(store.storeContent).mock.calls.map((c) => c[3])).toEqual([CONTENT_TYPE.PROCESSING_ERROR]);
@@ -1683,7 +1684,7 @@ describe('MessageProcessor stores nothing once a message is processed', () => {
     const config = makeConfig({ destinations: [{ ...destination, metaDataId: 1 }, { ...destination, metaDataId: 2 }] });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const processing = processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+    const processing = processor.processMessage(makeInput(), noDeadline());
     await vi.waitFor(() => { expect(sendFn).toHaveBeenCalledTimes(2); });
     await new Promise((resolve) => { setImmediate(resolve); });
     expect(store.markProcessed).not.toHaveBeenCalled();

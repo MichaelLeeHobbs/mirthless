@@ -3,9 +3,10 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Server } from 'node:http';
-import { connect, type AddressInfo } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { walkApiRoutes, isPublic, PUBLIC_ROUTES, type ApiRoute } from './api-routes.js';
 import { ROUTE_TREE_LOAD_MS } from '../../../test/time-budgets.js';
+import { postUnfinishedBody } from '../../../test/unfinished-body.js';
 
 const ID = '3f1c2a4e-8b7d-4c1e-9a2b-5d6e7f8a9b0c';
 
@@ -64,47 +65,6 @@ async function call(route: ApiRoute, headers: Readonly<Record<string, string>> =
 }
 
 const takesBody = (r: ApiRoute): boolean => r.method !== 'GET' && r.method !== 'HEAD';
-
-const ANSWER_WAIT_MS = 15_000;
-
-/**
- * POST a chunked body that never ends and read the answer's status line. A body
- * parser in front of the guard would wait for the end forever.
- *
- * Only 8 KB, which the server reads off the socket unasked: streaming more left
- * unread bytes, and the reset on close could beat the 401 to the client (#254).
- * A reset after the status line is still taken as the answer.
- */
-function postUnfinishedBody(path: string): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const { hostname, port } = new URL(base);
-    const socket = connect(Number(port), hostname);
-    let received = '';
-    let settled = false;
-    const finish = (outcome: number | Error): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      if (typeof outcome === 'number') resolve(outcome); else reject(outcome);
-    };
-    const timer = setTimeout(() => { finish(new Error(`no answer within ${String(ANSWER_WAIT_MS)} ms: something waited for the body's end`)); }, ANSWER_WAIT_MS);
-    const statusLine = (): RegExpExecArray | null => /^HTTP\/1\.1 (\d{3}) /.exec(received);
-    socket.setEncoding('latin1');
-    socket.on('data', (data: string) => {
-      received += data;
-      const match = statusLine();
-      if (match) finish(Number(match[1]));
-    });
-    socket.on('error', (err) => { finish(err); });
-    socket.on('close', () => { finish(new Error(`connection closed before a status line; got ${JSON.stringify(received)}`)); });
-    const prefix = ' '.repeat(8 * 1024);
-    socket.write(
-      `POST ${path} HTTP/1.1\r\nhost: ${hostname}\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n`
-      + `${prefix.length.toString(16)}\r\n${prefix}\r\n`,
-    );
-  });
-}
 
 describe('the route walk', () => {
   it('finds the routers index.ts mounts', () => {
@@ -174,8 +134,8 @@ describe('request bodies are read only after the guard (#157)', () => {
   });
 
   it('answers a caller without a session before reading the body', async () => {
-    expect(await postUnfinishedBody(channels.path)).toBe(401);
-  }, ANSWER_WAIT_MS + 5_000);
+    expect(await postUnfinishedBody(base, channels.path)).toBe(401);
+  });
 
   it('refuses a login body over its small limit with 413', async () => {
     expect((await call(login, {}, JSON.stringify({ pad: 'x'.repeat(8 * 1024) }))).status).toBe(413);

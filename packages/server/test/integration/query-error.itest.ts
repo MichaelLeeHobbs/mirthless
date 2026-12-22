@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { Writable } from 'node:stream';
+import type { PoolConfig } from 'pg';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
 import {
@@ -32,7 +33,6 @@ describeIntegration('the log of a failed statement (real Postgres)', () => {
 
   beforeAll(async () => {
     process.env['API_RATE_LIMIT_MAX'] = '1000000';
-    process.env['DATABASE_STATEMENT_TIMEOUT_MS'] = '3000';
     process.env['LOG_LEVEL'] = 'warn';
     const { setLogCaptureStream } = await import('../../src/lib/logger.js');
     setLogCaptureStream(new Writable({ write(chunk: Buffer, _enc, done): void { logged += chunk.toString(); done(); } }));
@@ -69,7 +69,23 @@ describeIntegration('the log of a failed statement (real Postgres)', () => {
     expect(logged).not.toContain('S-refused');
   });
 
-  it('holds no connector password when saving a channel hits the statement timeout', async () => {
+  /**
+   * Runs `work` while the server's connections have this statement timeout. No other test has it: on a busy
+   * host what they run can take seconds (#449). The pool gives its options to each connection it opens.
+   */
+  async function withStatementTimeout(ms: number, work: () => Promise<void>): Promise<void> {
+    const { options } = mods.pool as unknown as { readonly options: PoolConfig };
+    const before = options.statement_timeout;
+    const reopen = async (limit: PoolConfig['statement_timeout']): Promise<void> => {
+      options.statement_timeout = limit;
+      const idle = await Promise.all(Array.from({ length: mods.pool.idleCount }, () => mods.pool.connect()));
+      for (const client of idle) client.release(true);
+    };
+    await reopen(ms);
+    try { await work(); } finally { await reopen(before); }
+  }
+
+  it('holds no connector password when saving a channel hits the statement timeout', () => withStatementTimeout(3_000, async () => {
     const holder = await mods.pool.connect();
     try {
       await holder.query('BEGIN');
@@ -81,7 +97,7 @@ describeIntegration('the log of a failed statement (real Postgres)', () => {
     }
     expect(logged).toContain('Failed query (57014): insert into');
     expect(logged).not.toContain('S-timeout');
-  });
+  }));
 
   interface Settings {
     readonly queueMode: string;

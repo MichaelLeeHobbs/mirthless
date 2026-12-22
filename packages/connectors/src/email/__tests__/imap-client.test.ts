@@ -7,6 +7,7 @@ interface FakeFlow {
   readonly queries: readonly Record<string, unknown>[];
   readonly messageDelete: Mock;
   readonly messageMove: Mock;
+  readonly messageCopy: Mock;
   readonly messageFlagsAdd: Mock;
 }
 
@@ -19,6 +20,7 @@ function fakeFlow(
   const queries: Record<string, unknown>[] = [];
   const messageDelete = vi.fn().mockResolvedValue(true);
   const messageMove = vi.fn().mockResolvedValue({ path: 'INBOX' });
+  const messageCopy = vi.fn().mockResolvedValue({ path: 'INBOX' });
   const messageFlagsAdd = vi.fn().mockResolvedValue(true);
   const flow: ImapFlowInstance = {
     connect: async () => undefined,
@@ -28,6 +30,7 @@ function fakeFlow(
     async *fetch(range, query) { ranges.push(range); queries.push(query); yield* rows; },
     messageFlagsAdd,
     messageMove,
+    messageCopy,
     messageDelete,
     capabilities: new Map(capabilities.map((name) => [name, true])),
     mailbox: { uidValidity: 17n },
@@ -35,10 +38,10 @@ function fakeFlow(
     logout: async () => undefined,
     close: () => undefined,
   };
-  return { flow, ranges, queries, messageDelete, messageMove, messageFlagsAdd };
+  return { flow, ranges, queries, messageDelete, messageMove, messageCopy, messageFlagsAdd };
 }
 
-const ROW = { uid: 4, source: Buffer.from('Subject: ORU\r\n\r\nraw'), flags: new Set<string>() };
+const ROW = { uid: 4, source: Buffer.from('Subject: ORU\r\n\r\nraw'), headers: Buffer.from('Subject: ORU\r\n\r\n'), flags: new Set<string>() };
 
 describe('the IMAP client\'s deletion', () => {
   it('removes the one email, by its UID', async () => {
@@ -81,25 +84,61 @@ describe('the IMAP client\'s deletion', () => {
     expect(failure).not.toBeInstanceOf(ImapRefusal);
   });
 
-  it.each(['deleteMessage', 'moveMessage'] as const)('%s is refused when the server does not say that UIDs last', async (action) => {
-    const { flow, messageDelete, messageMove } = fakeFlow();
-    await expect(wrapImapFlow({ ...flow, mailbox: {} })[action](4, 'Done')).rejects.toThrow(ImapRefusal);
+  it.each([
+    ['deleteMessage', ['UIDPLUS']], ['moveMessage', ['MOVE']], ['moveMessage', ['UIDPLUS']],
+  ] as const)('%s is refused when the server does not say that UIDs last (%s)', async (action, capabilities) => {
+    const { flow, messageDelete, messageMove, messageCopy } = fakeFlow(capabilities);
+    await expect(wrapImapFlow({ ...flow, mailbox: {} })[action](4, 'Done', () => undefined)).rejects.toThrow(ImapRefusal);
     expect(messageDelete).not.toHaveBeenCalled();
     expect(messageMove).not.toHaveBeenCalled();
+    expect(messageCopy).not.toHaveBeenCalled();
   });
 });
 
 describe('the IMAP client\'s move', () => {
-  it.each([[['MOVE']], [['UIDPLUS']]])('moves the one email, by its UID, with %s', async (capabilities) => {
-    const { flow, messageMove } = fakeFlow(capabilities);
-    await wrapImapFlow(flow).moveMessage(4, 'Done');
+  it('moves the one email, by its UID, and says nothing of a copy', async () => {
+    const { flow, messageMove, messageCopy } = fakeFlow(['MOVE']);
+    const onCopied = vi.fn();
+    await wrapImapFlow(flow).moveMessage(4, 'Done', onCopied);
     expect(messageMove).toHaveBeenCalledExactlyOnceWith('4', 'Done', { uid: true });
+    expect(messageCopy).not.toHaveBeenCalled();
+    expect(onCopied).not.toHaveBeenCalled();
   });
 
-  it('refuses when imapflow would copy the email and then remove all flagged ones', async () => {
-    const { flow, messageMove } = fakeFlow([]);
-    await expect(wrapImapFlow(flow).moveMessage(4, 'Done')).rejects.toThrow(ImapRefusal);
+  it('copies the email and removes that one, by its UID, on a server without MOVE', async () => {
+    const { flow, messageMove, messageCopy, messageDelete } = fakeFlow(['UIDPLUS']);
+    const onCopied = vi.fn();
+    messageDelete.mockImplementation(async () => { expect(onCopied).toHaveBeenCalledOnce(); return true; });
+    await wrapImapFlow(flow).moveMessage(4, 'Done', onCopied);
     expect(messageMove).not.toHaveBeenCalled();
+    expect(messageCopy).toHaveBeenCalledExactlyOnceWith('4', 'Done', { uid: true });
+    expect(messageDelete).toHaveBeenCalledExactlyOnceWith('4', { uid: true });
+  });
+
+  it('says that it copied an email that the server then does not remove', async () => {
+    const { flow, messageDelete } = fakeFlow(['UIDPLUS']);
+    messageDelete.mockResolvedValue(false);
+    const onCopied = vi.fn();
+    const moving = wrapImapFlow(flow).moveMessage(4, 'Done', onCopied);
+    await expect(moving).rejects.toThrow(ImapRefusal);
+    await expect(moving).rejects.toThrow('refused to remove it after a copy to "Done" for UID 4');
+    expect(onCopied).toHaveBeenCalledOnce();
+  });
+
+  it('removes nothing that the server did not copy', async () => {
+    const { flow, messageCopy, messageDelete } = fakeFlow(['UIDPLUS']);
+    messageCopy.mockResolvedValue(false);
+    const onCopied = vi.fn();
+    await expect(wrapImapFlow(flow).moveMessage(4, 'Done', onCopied)).rejects.toThrow(ImapRefusal);
+    expect(onCopied).not.toHaveBeenCalled();
+    expect(messageDelete).not.toHaveBeenCalled();
+  });
+
+  it('refuses before it copies when the server can only remove all flagged emails', async () => {
+    const { flow, messageMove, messageCopy } = fakeFlow([]);
+    await expect(wrapImapFlow(flow).moveMessage(4, 'Done', () => undefined)).rejects.toThrow(ImapRefusal);
+    expect(messageMove).not.toHaveBeenCalled();
+    expect(messageCopy).not.toHaveBeenCalled();
   });
 });
 
@@ -129,9 +168,26 @@ describe('the IMAP client\'s fetch', () => {
     ['no flags', { ...ROW, flags: undefined }],
     ['no source', { ...ROW, source: undefined }],
     ['an empty source', { ...ROW, source: Buffer.alloc(0) }],
+    ['NIL for its source', { ...ROW, source: false }],
   ] as ReadonlyArray<readonly [string, ImapFlowFetchMessage]>)('takes a row with %s for no email', async (_what, row) => {
     const { flow } = fakeFlow([], [row]);
     expect(await wrapImapFlow(flow).read(4)).toBeNull();
+  });
+
+  it('reads the subject and the marks of one email without its content', async () => {
+    const { flow, ranges, queries } = fakeFlow([], [{ ...ROW, headers: Buffer.from('To: a@b\r\nSubject: =?utf-8?Q?M=C3=BCller?=\r\n\r\n'), flags: new Set([DISPATCHED_KEYWORD]) }]);
+    expect(await wrapImapFlow(flow).readHead(4)).toEqual({ uid: 4, subject: 'M\u00fcller', dispatched: true, held: false });
+    expect(ranges).toEqual(['4']);
+    expect(queries).toEqual([{ headers: true, uid: true, flags: true }]);
+  });
+
+  it.each([
+    ['no header', { uid: 4, flags: new Set(['\\Seen']) }],
+    ['an empty header', { ...ROW, headers: Buffer.alloc(0) }],
+    ['NIL for its header', { ...ROW, headers: false }],
+    ['no flags', { ...ROW, flags: undefined }],
+  ] as ReadonlyArray<readonly [string, ImapFlowFetchMessage]>)('takes a row with %s for no answer about the subject', async (_what, row) => {
+    expect(await wrapImapFlow(fakeFlow([], [row]).flow).readHead(4)).toBeNull();
   });
 
   it('takes no other email for the one it reads', async () => {

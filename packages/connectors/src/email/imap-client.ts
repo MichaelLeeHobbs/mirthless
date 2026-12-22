@@ -43,6 +43,10 @@ export interface UnreadEmail {
   readonly held: boolean;
 }
 
+export interface EmailHead extends UnreadEmail {
+  readonly subject: string;
+}
+
 export interface EmailMessage extends UnreadEmail, Envelope {
   readonly source: Buffer;
 }
@@ -59,6 +63,8 @@ export class ImapRefusal extends Error {}
 export interface ImapClient {
   connect(): Promise<void>;
   listUnread(folder: string): Promise<UnreadEmails>;
+  /** The marks an email has now and its subject, without its content. Answers as {@link read} does. */
+  readHead(uid: number): Promise<EmailHead | null>;
   /**
    * One email of the folder listed last, so that one that cannot be read keeps no other from being read.
    * Null when the server answers without it.
@@ -67,7 +73,11 @@ export interface ImapClient {
   markRead(uid: number): Promise<void>;
   /** Resolves false when the mailbox does not accept custom keywords. */
   mark(uid: number, keyword: string): Promise<boolean>;
-  moveMessage(uid: number, folder: string): Promise<void>;
+  /**
+   * On a server without MOVE this is a copy and then a removal. `onCopied` is called between the two:
+   * a caller that tries again after it calls {@link deleteMessage}, or the email is copied again.
+   */
+  moveMessage(uid: number, folder: string, onCopied: () => void): Promise<void>;
   /** This email only, whatever else in the folder is flagged deleted. */
   deleteMessage(uid: number): Promise<void>;
   disconnect(): Promise<void>;
@@ -85,7 +95,10 @@ export interface ImapConnectionOptions {
 
 export interface ImapFlowFetchMessage {
   readonly uid?: number;
-  readonly source?: Buffer;
+  /** False for NIL. */
+  readonly source?: Buffer | false;
+  /** False for NIL. */
+  readonly headers?: Buffer | false;
   readonly flags?: ReadonlySet<string>;
 }
 
@@ -106,6 +119,7 @@ export interface ImapFlowInstance {
   search(query: Record<string, unknown>, options: ByUid): Promise<unknown>;
   fetch(range: string, query: Record<string, unknown>, options: ByUid): AsyncIterable<ImapFlowFetchMessage>;
   messageFlagsAdd(range: string, flags: readonly string[], options: ByUid): Promise<boolean>;
+  messageCopy(range: string, destination: string, options: ByUid): Promise<unknown>;
   messageMove(range: string, destination: string, options: ByUid): Promise<unknown>;
   messageDelete(range: string, options: ByUid): Promise<boolean | undefined>;
   readonly capabilities: ReadonlyMap<string, unknown>;
@@ -152,8 +166,13 @@ function keepsKeyword({ mailbox }: ImapFlowInstance, keyword: string): boolean {
 
 /** Null for a row without all of the email: the server may add one at any time that says only that its flags changed. */
 function toEmail({ uid, source, flags }: ImapFlowFetchMessage): EmailMessage | null {
-  if (uid === undefined || source === undefined || source.length === 0 || flags === undefined) return null;
+  if (uid === undefined || !source || source.length === 0 || flags === undefined) return null;
   return { ...toUnread(uid, flags), ...envelopeOf(source), source };
+}
+
+function toHead({ uid, headers, flags }: ImapFlowFetchMessage): EmailHead | null {
+  if (uid === undefined || !headers || headers.length === 0 || flags === undefined) return null;
+  return { ...toUnread(uid, flags), subject: envelopeOf(headers).subject };
 }
 
 function toUnread(uid: number, flags: ReadonlySet<string> | undefined): UnreadEmail {
@@ -196,11 +215,16 @@ function isAnsweredNo(err: unknown): err is Error {
   return (err.responseStatus === 'NO' || err.responseStatus === 'BAD') && !throttled;
 }
 
-async function readEmail(client: ImapFlowInstance, uid: number): Promise<EmailMessage | null> {
-  let email: EmailMessage | null = null;
+async function readOne<T extends UnreadEmail>(
+  client: ImapFlowInstance,
+  uid: number,
+  part: 'source' | 'headers',
+  read: (row: ImapFlowFetchMessage) => T | null,
+): Promise<T | null> {
+  let email: T | null = null;
   try {
-    for await (const row of client.fetch(String(uid), { source: true, uid: true, flags: true }, BY_UID)) {
-      if (row.uid === uid) email = toEmail(row) ?? email;
+    for await (const row of client.fetch(String(uid), { [part]: true, uid: true, flags: true }, BY_UID)) {
+      if (row.uid === uid) email = read(row) ?? email;
     }
   } catch (err) {
     if (!isAnsweredNo(err)) throw err;
@@ -210,13 +234,27 @@ async function readEmail(client: ImapFlowInstance, uid: number): Promise<EmailMe
   return email;
 }
 
+async function moveEmail(client: ImapFlowInstance, uid: number, folder: string, onCopied: () => void): Promise<void> {
+  requireLastingUids(client);
+  if (client.capabilities.has('MOVE')) {
+    requireDone(client, await client.messageMove(String(uid), folder, BY_UID), `move to "${folder}"`, uid);
+    return;
+  }
+  // imapflow's messageMove would do the same two, and answers false whichever failed.
+  requireUidExpunge(client, 'MARK_READ');
+  requireDone(client, await client.messageCopy(String(uid), folder, BY_UID), `copy to "${folder}"`, uid);
+  onCopied();
+  requireDone(client, await client.messageDelete(String(uid), BY_UID), `remove it after a copy to "${folder}"`, uid);
+}
+
 export function wrapImapFlow(client: ImapFlowInstance): ImapClient {
   return {
     async connect(): Promise<void> {
       await client.connect();
     },
     listUnread: (folder) => listUnread(client, folder),
-    read: (uid) => readEmail(client, uid),
+    readHead: (uid) => readOne(client, uid, 'headers', toHead),
+    read: (uid) => readOne(client, uid, 'source', toEmail),
     async markRead(uid: number): Promise<void> {
       requireDone(client, await client.messageFlagsAdd(String(uid), ['\\Seen'], BY_UID), 'mark read', uid);
     },
@@ -226,12 +264,7 @@ export function wrapImapFlow(client: ImapFlowInstance): ImapClient {
       requireDone(client, await client.messageFlagsAdd(String(uid), [keyword], BY_UID), `set ${keyword}`, uid);
       return true;
     },
-    async moveMessage(uid: number, targetFolder: string): Promise<void> {
-      requireLastingUids(client);
-      // Without MOVE imapflow copies the email and then removes it.
-      if (!client.capabilities.has('MOVE')) requireUidExpunge(client, 'MARK_READ');
-      requireDone(client, await client.messageMove(String(uid), targetFolder, BY_UID), `move to "${targetFolder}"`, uid);
-    },
+    moveMessage: (uid, folder, onCopied) => moveEmail(client, uid, folder, onCopied),
     async deleteMessage(uid: number): Promise<void> {
       requireLastingUids(client);
       requireUidExpunge(client, 'MARK_READ or MOVE');
