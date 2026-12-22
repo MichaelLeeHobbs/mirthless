@@ -124,16 +124,33 @@ describe('VmSandboxExecutor', () => {
     });
 
     it.each([
-      ['throws', 'throw new Error("broke");'],
-      ['runs out of time', 'while (true) { /* never ends */ }'],
-      ['has a result that cannot be read', 'return { get x() { logger.warn("in a getter"); throw new Error("unreadable"); } };'],
-    ])('keeps what a script wrote before it %s', async (_case, rest) => {
+      ['throws', 'throw new Error("broke");', 'broke'],
+      ['has a result that cannot be read', 'return { get x() { logger.warn("in a getter"); throw new Error("unreadable"); } };', 'Script result cannot be converted to JSON: unreadable'],
+    ])('keeps what a script wrote before it %s', async (_case, rest, error) => {
       const log = new ScriptRunLog('Source filter');
 
-      const result = await executor.execute(makeScript(`logger.info("before"); ${rest}`), makeContext(), { ...makeOptions(), timeout: 500, log });
+      const result = await executor.execute(makeScript(`logger.info("before"); ${rest}`), makeContext(), { ...makeOptions(), log });
 
-      expect(result.ok).toBe(false);
+      expect(result.error?.message).toBe(error);
       expect(log.run()?.lines[0]).toMatchObject({ level: 'INFO', text: 'before' });
+    });
+
+    it('keeps what a script wrote before it runs out of time', async () => {
+      // The first line moves the host clock to 100 ms before the limit, so the line is always
+      // written in time and the loop never has long, however slow the machine (#504).
+      const realNow = Date.now.bind(Date);
+      let skew = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+      const log = new ScriptRunLog('Source filter', { line: () => { skew = DEFAULT_EXECUTION_OPTIONS.timeout - 100; }, leftOut: () => undefined });
+      const reading = new VmSandboxExecutor({ getResource: async () => 'x' });
+      try {
+        const result = await reading.execute(makeScript('logger.info("before"); await getResource("a"); while (true) { /* never ends */ }'), makeContext(), { ...makeOptions(), log });
+
+        expect(result.error?.message).toBe(`Script execution timed out after ${String(DEFAULT_EXECUTION_OPTIONS.timeout)}ms`);
+        expect(log.run()?.lines[0]).toMatchObject({ level: 'INFO', text: 'before' });
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     it.each([
@@ -205,6 +222,16 @@ describe('VmSandboxExecutor', () => {
       await executor.execute(makeScript(`for (let i = 1; i <= ${String(MAX_SCRIPT_LOG_LINES + 2)}; i++) logger.info(i);`), makeContext(), { ...makeOptions(), log });
 
       expect(seen).toEqual([...Array.from({ length: MAX_SCRIPT_LOG_LINES }, (_, i) => String(i + 1)), 2]);
+    });
+
+    it('passes a line on before the script goes on, so a script that hangs next has not lost it', async () => {
+      const seen: string[] = [];
+      const log = new ScriptRunLog('Source filter', { line: (l) => { seen.push(l.text); }, leftOut: () => undefined });
+      const context = makeContext({ extras: { destinationSet: { removeAll: () => { seen.push('removeAll'); } } } });
+
+      await executor.execute(makeScript('logger.info("before"); destinationSet.removeAll();'), context, { ...makeOptions(), log });
+
+      expect(seen).toEqual(['before', 'removeAll']);
     });
 
     it('enforces timeout on long-running script', async () => {

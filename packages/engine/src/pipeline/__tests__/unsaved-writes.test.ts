@@ -4,6 +4,7 @@ import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { MessageProcessor } from '../message-processor.js';
 import type { DestinationConfig, MessageStore, PipelineConfig, ProcessedMessage } from '../message-processor.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
+import { noDeadline } from './support/no-deadline.js';
 
 const CHANNEL = '00000000-0000-0000-0000-000000000012';
 const MESSAGE = 3;
@@ -59,7 +60,7 @@ async function run(scripts: DestinationConfig['scripts'] = {}, overrides: Partia
     onError, onStoreFailure, ...overrides,
   };
   const result = await new MessageProcessor(sandbox, store, send, config, DEFAULT_EXECUTION_OPTIONS)
-    .processMessage({ rawContent: 'x', sourceMap: {} }, AbortSignal.timeout(5_000));
+    .processMessage({ rawContent: 'x', sourceMap: {} }, noDeadline());
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }

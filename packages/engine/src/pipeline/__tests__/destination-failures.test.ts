@@ -4,6 +4,7 @@ import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { MessageProcessor } from '../message-processor.js';
 import type { MessageStore, PipelineConfig, SendToDestination } from '../message-processor.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
+import { noDeadline } from './support/no-deadline.js';
 
 const CHANNEL = '00000000-0000-0000-0000-000000000012';
 
@@ -41,7 +42,7 @@ async function run(
     variablesUsed,
   };
   await new MessageProcessor(new VmSandboxExecutor(), store, send, config, DEFAULT_EXECUTION_OPTIONS)
-    .processMessage({ rawContent: 'x', sourceMap: { remoteAddress: '10.0.0.1' } }, AbortSignal.timeout(5_000));
+    .processMessage({ rawContent: 'x', sourceMap: { remoteAddress: '10.0.0.1' } }, noDeadline());
   return store;
 }
 

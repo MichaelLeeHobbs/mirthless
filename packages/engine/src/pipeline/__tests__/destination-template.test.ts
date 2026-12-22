@@ -4,6 +4,7 @@ import { renderDestinationTemplate } from '../destination-template.js';
 import { MessageProcessor } from '../message-processor.js';
 import type { MessageStore, PipelineConfig } from '../message-processor.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
+import { noDeadline } from './support/no-deadline.js';
 
 const message = { encoded: 'ENCODED', raw: 'RAW', messageId: 42 };
 
@@ -46,7 +47,7 @@ describe('a destination with a template', () => {
     };
     const processor = new MessageProcessor(new VmSandboxExecutor(), s, send, config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage({ rawContent: 'ACC1', sourceMap: {} }, AbortSignal.timeout(5_000));
+    await processor.processMessage({ rawContent: 'ACC1', sourceMap: {} }, noDeadline());
 
     expect(send).toHaveBeenCalledWith(1, 9, 'MSH|ORU for ACC1 at NORTH', expect.any(AbortSignal), expect.any(String), { oru: 'MSH|ORU for ACC1' });
     expect(s.storeContent).toHaveBeenCalledWith(config.channelId, 9, 1, 5, 'MSH|ORU for ACC1 at NORTH', 'RAW');

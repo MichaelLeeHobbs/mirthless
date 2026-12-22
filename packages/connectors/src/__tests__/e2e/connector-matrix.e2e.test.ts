@@ -25,7 +25,7 @@ import { deployChannel, teardownAll, type DeployedChannel } from './support/e2e-
 import { mllpSource, sendMllp } from './support/tcp-helpers.js';
 import { freePort } from '../../__fixtures__/free-port.js';
 
-/** Inside each test's 15 s budget, so a miss names the wait. */
+/** Two of these fit in a test's 30 s, so a miss names the wait. */
 const DELIVERY_WAIT = { timeout: 10_000, interval: 10 } as const;
 
 let deployed: DeployedChannel[] = [];
@@ -82,15 +82,11 @@ describe('File connector (drop a file in → transform → write a file out)', (
     await fs.writeFile(path.join(srcDir, 'input.hl7'), 'MSH|^~\\&|FILE|IN');
 
     const outPath = path.join(destDir, '1.out');
-    await vi.waitFor(async () => { await fs.access(outPath); }, DELIVERY_WAIT);
-
-    const written = await fs.readFile(outPath, 'utf-8');
-    expect(written).toBe('MSH|^~\\&|FILE|IN::processed');
+    await vi.waitFor(async () => { expect(await fs.readFile(outPath, 'utf-8')).toBe('MSH|^~\\&|FILE|IN::processed'); }, DELIVERY_WAIT);
+    // The source deletes the file only once its dispatch has returned (#451).
+    await vi.waitFor(async () => { expect(await fs.readdir(srcDir)).toEqual([]); }, DELIVERY_WAIT);
     expect(channel.store.messageCount()).toBe(1);
-
-    const remaining = await fs.readdir(srcDir);
-    expect(remaining).not.toContain('input.hl7');
-  }, 15_000);
+  });
 });
 
 describe('HTTP connector (POST in → transform → POST out to a downstream server)', () => {
@@ -149,7 +145,7 @@ describe('HTTP connector (POST in → transform → POST out to a downstream ser
     const binary = await httpPost(HTTP_SRC_PORT, '/in', Buffer.from([0x25, 0x50, 0x44, 0x46, 0xe2, 0xe3]));
     expect(binary.status).toBe(415);
     expect(channel.store.messageCount()).toBe(2);
-  }, 15_000);
+  });
 });
 
 describe('FHIR connector (POST a resource in → transform to FHIR → POST to a FHIR server)', () => {
@@ -253,7 +249,7 @@ describe('FHIR connector: what it posts, and where (#414)', () => {
     expect(statuses).toEqual(['SENT', 'ERROR', 'ERROR']);
     expect(channel.store.contentOf(2, 1, CONTENT_TYPE.ERROR)).toContain('a FHIR resource of another type than Patient, which this destination sends');
     expect(channel.store.contentOf(3, 1, CONTENT_TYPE.ERROR)).toContain('not a FHIR resource in JSON');
-  }, 15_000);
+  });
 });
 
 const HTTP_SRC_PORT = await freePort();

@@ -7,6 +7,7 @@ import { MessageProcessor, type ChannelScripts, type DestinationConfig, type Des
 import { GlobalChannelMap } from '../../runtime/global-channel-map.js';
 import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor } from '../../sandbox/sandbox-executor.js';
 import type { ScriptRunAt } from '../../sandbox/script-run-log.js';
+import { noDeadline } from './support/no-deadline.js';
 
 function ok<T>(value: T): Result<T> {
   return { ok: true, value, error: null } as Result<T>;
@@ -52,7 +53,7 @@ async function run(
     { channelId: 'ch', serverId: 's', dataType: 'RAW', scripts, destinations: options.destinations ?? [], ...options.config },
     DEFAULT_EXECUTION_OPTIONS,
   );
-  const result = await processor.processMessage({ rawContent: 'hello', sourceMap: {} }, AbortSignal.timeout(10_000));
+  const result = await processor.processMessage({ rawContent: 'hello', sourceMap: {} }, noDeadline());
   if (!result.ok) throw result.error;
   return { calls, status: result.value.status };
 }
@@ -152,7 +153,7 @@ describe('the message', () => {
 
     const running: Promise<unknown>[] = [];
     for (let i = 0; i < 5; i += 1) {
-      running.push(processor.processMessage({ rawContent: 'm', sourceMap: {} }, AbortSignal.timeout(10_000)));
+      running.push(processor.processMessage({ rawContent: 'm', sourceMap: {} }, noDeadline()));
       // Each starts while the log of the one before is stored.
       await new Promise((resolve) => { setTimeout(resolve, 2); });
     }
