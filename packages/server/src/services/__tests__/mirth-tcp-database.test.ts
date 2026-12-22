@@ -12,7 +12,8 @@ import {
   CHANNEL_READER, NO_QUEUE, QUEUE, STEP, convertChannel, destinationSettings, expectHeld, expectWarned, sourceSettings, transformer, xml,
 } from '../../../test/mirth-channel.js';
 
-type Changes = Readonly<Record<string, string>>;
+/** Null leaves a setting out, as an older export does. */
+type Changes = Readonly<Record<string, string | null>>;
 
 const LISTENER: Changes = {
   serverMode: 'true', remoteAddress: '', remotePort: '', overrideLocalBinding: 'false', reconnectInterval: '5000', receiveTimeout: '0', bufferSize: '65536',
@@ -32,11 +33,11 @@ const VALIDATION: Changes = { successfulACKCode: 'AA,CA', errorACKCode: 'AE,CE',
 
 const HL7_SOURCE = transformer('HL7V2');
 
-function listener(changed: Changes = {}, options: { readonly source?: string; readonly transformer?: string; readonly port?: string } = {}): MirthConvertResult {
+function listener(changed: Changes = {}, options: { readonly source?: string; readonly transformer?: string; readonly port?: string; readonly answer?: string } = {}): MirthConvertResult {
   return convertChannel({
     transport: 'TCP Listener', className: 'tcp.TcpReceiverProperties', transformer: options.transformer ?? HL7_SOURCE,
     properties: `<listenerConnectorProperties version="4.5.0"><host>0.0.0.0</host><port>${options.port ?? '6661'}</port></listenerConnectorProperties>`
-      + `<sourceConnectorProperties version="4.5.0"><responseVariable>None</responseVariable>${options.source ?? ''}</sourceConnectorProperties>${xml({ ...LISTENER, ...changed })}`,
+      + `<sourceConnectorProperties version="4.5.0"><responseVariable>${options.answer ?? 'Auto-generate (After source transformer)'}</responseVariable>${options.source ?? ''}</sourceConnectorProperties>${xml({ ...LISTENER, ...changed })}`,
   });
 }
 
@@ -78,6 +79,25 @@ describe('a TCP Listener', () => {
     expect(sourceSettings(listener({ serverMode: 'false', remoteAddress: 'partner.example', remotePort: '7000' }))).toMatchObject({ host: '0.0.0.0', port: 6661 });
   });
 
+  it('of Mirth before 3.0.2, whose partner is where the listening address was, names the partner and listens on neither', () => {
+    const result = convertChannel({
+      transport: 'TCP Listener', className: 'tcp.TcpReceiverProperties', transformer: HL7_SOURCE,
+      properties: '<listenerConnectorProperties version="3.0.1"><host>partner.example</host><port>7000</port></listenerConnectorProperties><serverMode>false</serverMode>',
+    });
+    expectHeld(result, 'connects to the partner in Mirth (partner.example:7000)');
+    expect(sourceSettings(result)).not.toHaveProperty('host');
+    expect(sourceSettings(result)).not.toHaveProperty('port');
+  });
+
+  it('that gives no answer is not told where its answers go', () => {
+    expect(listener({ respondOnNewConnection: '1', responseAddress: 'partner.example', responsePort: '7001' }, { answer: 'None' })).toMatchObject({ warnings: [], holds: {} });
+    expect(listener({ respondOnNewConnection: '2' }, { answer: 'None' }).warnings).toEqual([]);
+  });
+
+  it('with a receive timeout keeps a quiet connection in Mirth too, so nothing is said', () => {
+    expect(listener({ receiveTimeout: '60000' }).warnings).toEqual([]);
+  });
+
   it('keeps its connection limit', () => {
     const settings = sourceSettings(listener({ maxConnections: '50' }));
     expect(settings).toMatchObject({ maxConnections: 50 });
@@ -90,20 +110,27 @@ describe('a TCP Listener', () => {
   });
 
   it('names what else runs differently in one warning', () => {
-    const result = listener({ receiveTimeout: '60000', keepConnectionOpen: 'false', respondOnNewConnection: '2' });
-    expectWarned(result, 'after 60000 ms without data');
+    const result = listener({ keepConnectionOpen: 'false', respondOnNewConnection: '2' });
     expectWarned(result, 'after each answer');
     expectWarned(result, 'an answer it could not give before a restart');
     expect(result.warnings).toHaveLength(1);
   });
 
+  it('of Mirth 3.0, which had the batch setting among its own, keeps it', () => {
+    expect(sourceSettings(listener({ processBatch: 'true' }))).toMatchObject({ processBatch: true });
+    expect(sourceSettings(listener({ processBatch: 'true' }, { source: '<processBatch>false</processBatch>' }))).not.toHaveProperty('processBatch');
+  });
+
   it('that splits its batch with a script holds the channel, and one that splits on MSH does not', () => {
-    const split = (splitType: string): MirthConvertResult => listener({}, {
+    const split = (splitType: string, dataType = 'HL7V2'): MirthConvertResult => listener({}, {
       source: '<processBatch>true</processBatch><firstResponse>false</firstResponse>',
-      transformer: transformer('HL7V2', `<batchProperties><splitType>${splitType}</splitType><batchScript>return '';</batchScript></batchProperties>`),
+      transformer: transformer(dataType, `<batchProperties><splitType>${splitType}</splitType><batchScript>return '';</batchScript></batchProperties>`),
     });
     expectHeld(split('JavaScript'), 'splits a batch with a script');
     expect(split('MSH_Segment').holds).toEqual({});
+    const raw = Object.values(split('JavaScript', 'RAW').holds).flat().join(' ');
+    expect(raw).toContain('only supported for HL7V2');
+    expect(raw).not.toContain('at each MSH segment');
   });
 });
 
@@ -135,14 +162,25 @@ describe('a TCP Sender', () => {
     ['gets answers that are not HL7', {}, { answerType: 'RAW' }],
   ];
   const LENIENT: ReadonlyArray<readonly [string, SenderOptions, string]> = [
-    ['counts a refusal as delivered', { validation: { rejectedACKCode: '' } }, 'takes the answers AR, CR as delivered'],
-    ['takes an answer to another message', { validation: { validateMessageControlId: 'false' } }, 'takes an answer that names another message as delivered'],
+    ['counts a refusal as delivered', { validation: { rejectedACKCode: '', successfulACKCode: 'AA,CA,AR,CR' } }, 'takes the answers AR, CR as delivered'],
   ];
   const withQueue = (queue: string, options: SenderOptions): string => queue.replace('</destinationConnectorProperties>', `${options.queue ?? ''}</destinationConnectorProperties>`);
 
   it.each(UNVALIDATED)('that %s is warned about, with a queue or without', (_what, properties, options) => {
     expectWarned(sender(properties, { ...options, queue: withQueue(QUEUE, options) }), 'sends a message again until the partner answers AA or CA');
-    expectWarned(sender(properties, { ...options, queue: withQueue(NO_QUEUE, options) }), 'takes any answer as delivered in Mirth; a message');
+    expectWarned(sender(properties, { ...options, queue: withQueue(NO_QUEUE, options) }), 'takes any answer as delivered in Mirth; here a message is an ERROR');
+  });
+
+  it.each([['off', { validateMessageControlId: 'false' }], ['not written, before Mirth 3.2', { validateMessageControlId: null }]])(
+    'that compares no control ID (%s) is warned about, with a queue or without', (_what, changed) => {
+      const text = 'takes an answer that names another message as delivered in Mirth';
+      expectWarned(sender({}, { validation: changed, queue: QUEUE }), text);
+      expectWarned(sender({}, { validation: changed }), text);
+    });
+
+  it('that lists a refusal nowhere sends it again in Mirth too, so nothing is held', () => {
+    expect(sender({}, { validation: { rejectedACKCode: '' }, queue: QUEUE }).holds).toEqual({});
+    expect(sender({}, { validation: { errorACKCode: 'AE, CE' } })).toMatchObject({ warnings: [], holds: {} });
   });
 
   it.each(LENIENT)('that %s holds the channel when it queues: the message would go out again', (_what, options, text) => {
@@ -156,21 +194,24 @@ describe('a TCP Sender', () => {
   });
 
   it('that counts a commit acknowledgement as a failure holds the channel: here it is delivered', () => {
-    expectHeld(sender({}, { validation: { errorACKCode: 'AE,CE,CA' } }), 'counts the answer CA as a failure');
+    expectHeld(sender({}, { validation: { errorACKCode: 'AE,CE,CA' } }), 'does not take the answer CA as delivered');
+    expectHeld(sender({}, { validation: { successfulACKCode: 'CA' } }), 'does not take the answer AA as delivered');
   });
 
   it('that ignores the answer says so once', () => {
-    const result = sender({ ignoreResponse: 'true' }, { answerType: 'RAW' });
+    const result = sender({ ignoreResponse: 'true', responseTimeout: '0' }, { answerType: 'RAW' });
     expect(result.warnings).toHaveLength(1);
   });
 
   it('that is disabled holds nothing, and its settings are still named', () => {
-    expectWarned(sender({ serverMode: 'true' }, { enabled: false }), 'waits for the partner to connect in Mirth');
+    const result = sender({ serverMode: 'true', overrideLocalBinding: 'true' }, { enabled: false });
+    expectWarned(result, 'waits for the partner to connect in Mirth');
+    expect(result.warnings).toHaveLength(1);
   });
 });
 
 describe('a Database Reader', () => {
-  it('with Mirth\'s defaults says only that its rows arrive one by one as JSON or nothing at all', () => {
+  it('with Mirth\'s defaults imports without a warning', () => {
     expect(databaseReader()).toMatchObject({ warnings: [], holds: {} });
   });
 
@@ -184,8 +225,14 @@ describe('a Database Reader', () => {
     expect(result.holds).toEqual({});
   });
 
+  it('that caches its results, as by default, does not use its fetch size', () => {
+    expect(databaseReader({ fetchSize: '50' }).warnings).toEqual([]);
+  });
+
   it('that polls when it starts is warned about: here the first poll is one interval later', () => {
     expectWarned(databaseReader({}, { pollOnStart: 'true' }), 'polls as soon as it starts');
+    expectWarned(databaseReader({}, { pollingType: 'interval', pollOnStart: null }), 'polls as soon as it starts');
+    expect(databaseReader({}, { pollOnStart: null }).warnings).toEqual([]);
   });
 });
 
@@ -194,20 +241,28 @@ describe('a data type setting', () => {
   const source = (steps: string): MirthConvertResult => convertChannel({ ...CHANNEL_READER, transformer: steps });
   const withStep = (steps: string): string => steps.replace('<elements/>', STEP);
 
-  it('that strips XML namespaces holds the channel when a transformer runs', () => {
+  it('that strips XML namespaces holds the channel, whether a transformer runs or not', () => {
     expectHeld(source(withStep(transformer('XML', strip))), 'takes the namespace definitions out of the XML');
-    expect(source(transformer('XML', strip))).toMatchObject({ warnings: [], holds: {} });
+    expectHeld(source(transformer('XML', strip)), 'takes the namespace definitions out of the XML');
+    expect(source(transformer('XML'))).toMatchObject({ warnings: [], holds: {} });
   });
 
-  it('that writes another segment separator holds the channel when a transformer runs', () => {
+  it('that writes another segment separator holds the channel, whether a transformer runs or not', () => {
     const separator = '<deserializationProperties><segmentDelimiter>\\n</segmentDelimiter></deserializationProperties>';
     expectHeld(source(withStep(transformer('HL7V2', '', separator))), 'ends its HL7 segments with \\n');
-    expect(source(transformer('HL7V2', '', separator))).toMatchObject({ warnings: [], holds: {} });
+    expectHeld(source(transformer('HL7V2', '', separator)), 'ends its HL7 segments with \\n');
   });
 
   it('that reads HL7 another way is named', () => {
-    const settings = '<serializationProperties><handleRepetitions>false</handleRepetitions><handleSubcomponents>false</handleSubcomponents><useStrictParser>true</useStrictParser></serializationProperties>';
-    expectWarned(source(withStep(transformer('HL7V2', settings))), 'handleRepetitions false, handleSubcomponents false, useStrictParser true');
+    const settings = '<serializationProperties><handleRepetitions>false</handleRepetitions><handleSubcomponents>false</handleSubcomponents><useStrictValidation>true</useStrictValidation></serializationProperties>';
+    expectWarned(source(withStep(transformer('HL7V2', settings))), '(handleRepetitions false, handleSubcomponents false)');
+    expect(source(transformer('HL7V2', settings)).warnings).toEqual([]);
+  });
+
+  it('that has Mirth\'s strict parser refuse a message is named, with no transformer too', () => {
+    const strict = (group: string): string => `<${group}><handleRepetitions>false</handleRepetitions><useStrictParser>true</useStrictParser><useStrictValidation>true</useStrictValidation></${group}>`;
+    expectWarned(source(transformer('HL7V2', strict('serializationProperties'))), '(useStrictParser true, useStrictValidation true)');
+    expectWarned(source(transformer('HL7V2', '', strict('deserializationProperties'))), 'useStrictParser true for the message it makes');
   });
 
   it('of a destination is held for that destination', () => {

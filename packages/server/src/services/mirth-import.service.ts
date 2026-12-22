@@ -504,7 +504,7 @@ function convertSourceConnector(
   const properties: Record<string, unknown> = {
     ...(remote?.properties ?? extractConnectorProperties(propsNode, finalType, 'source')),
     ...pollingInterval(propsNode),
-    ...(getBoolean(getNestedRecord(propsNode, 'sourceConnectorProperties') ?? {}, 'processBatch', false) ? { processBatch: true } : {}),
+    ...(splitsBatches(propsNode) ? { processBatch: true } : {}),
     ...(finalType === 'FILE' ? fileReaderIgnoreDot(propsNode) : {}),
   };
   if (finalType === 'DATABASE') {
@@ -787,11 +787,17 @@ function disablingSettings(mirthChannel: Record<string, unknown>): string[] {
 
 const SOURCE_TRANSFORMER = 'its source transformer';
 
+/** A Mirth 3.0 TCP Listener has the setting among its own. */
+function splitsBatches(propsNode: Record<string, unknown>): boolean {
+  return getBoolean(getNestedRecord(propsNode, 'sourceConnectorProperties') ?? {}, 'processBatch', getBoolean(propsNode, 'processBatch', false));
+}
+
+/** For HL7 only: a batch of any other type is refused as such, whatever splits it. */
 function batchScriptHold(source: Record<string, unknown>): string | null {
-  const connector = getNestedRecord(getNestedRecord(source, 'properties') ?? {}, 'sourceConnectorProperties') ?? {};
+  if ((extractDataType(source, 'inbound') ?? 'HL7V2') !== 'HL7V2') return null;
   const inbound = getNestedRecord(getNestedRecord(source, 'transformer') ?? {}, 'inboundProperties') ?? {};
   const split = getString(getNestedRecord(inbound, 'batchProperties') ?? {}, 'splitType') ?? '';
-  return getBoolean(connector, 'processBatch', false) && split === 'JavaScript'
+  return splitsBatches(getNestedRecord(source, 'properties') ?? {}) && split === 'JavaScript'
     ? 'its source splits a batch with a script in Mirth, and GalvaniGraph would split it at each MSH segment' : null;
 }
 
@@ -893,13 +899,16 @@ function pollingInterval(propsNode: Record<string, unknown>): Record<string, unk
   return ms > 0 ? { pollingIntervalMs: ms } : {};
 }
 
+/** Written so by Mirth before 3.3, whose interval polling always began with a poll. */
+const INTERVAL_BEFORE_3_3 = 'interval';
+
 function pollingWarnings(propsNode: Record<string, unknown>, channelName: string): string[] {
   const poll = getNestedRecord(propsNode, 'pollConnectorProperties');
   if (!poll) return [];
   const schedule = scheduleWarning(poll, channelName);
   return [
     ...(schedule === null ? [] : [schedule]),
-    ...(getBoolean(poll, 'pollOnStart', false)
+    ...(getBoolean(poll, 'pollOnStart', getString(poll, 'pollingType') === INTERVAL_BEFORE_3_3)
       ? [`Channel "${channelName}": the source polls as soon as it starts in Mirth, and here for the first time one polling interval later`] : []),
   ];
 }

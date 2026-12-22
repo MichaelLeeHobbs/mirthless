@@ -5,7 +5,8 @@ import { expect } from 'vitest';
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
 import { MirthImportService, type MirthConvertResult } from '../src/services/mirth-import.service.js';
 
-type Settings = Readonly<Record<string, string>>;
+/** Null leaves the setting out. */
+type Settings = Readonly<Record<string, string | null>>;
 
 interface MirthConnector {
   readonly transport: string;
@@ -18,7 +19,7 @@ interface MirthConnector {
   readonly enabled?: boolean;
 }
 
-export const xml = (settings: Settings): string => Object.entries(settings).map(([key, value]) => `<${key}>${value}</${key}>`).join('');
+export const xml = (settings: Settings): string => Object.entries(settings).map(([key, value]) => (value === null ? '' : `<${key}>${value}</${key}>`)).join('');
 
 /** One without steps. */
 export function transformer(dataType: string, inboundProperties = '', outboundProperties = ''): string {

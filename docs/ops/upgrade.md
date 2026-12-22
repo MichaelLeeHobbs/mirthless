@@ -876,8 +876,8 @@ Look first for:
 - an HTTP Sender with its headers or parameters from a map variable, a multipart form, base64 or gzip content, or a charset other than UTF-8;
 - an HTTP Listener that gave its channel XML of the request, decoded its answer from base64, or has a script set its answer status: here it answers 200 to every message it takes;
 - a TCP Listener that connects to the partner, or answers on a connection of its own, and a TCP Sender that waits for the partner to connect: here they do the opposite, and exchange nothing;
-- a TCP Sender with a queue that takes any answer as delivered (**Validate Response** off, or a response data type other than HL7 v2.x): it is imported enabled with a warning, and here its queue sends a message again until it gets AA or CA, so check what the partner answers;
-- a Database Reader that hands over all rows of a poll as one message (**Aggregate Results**), a batch that a script splits, and a transformer that strips XML namespaces.
+- a TCP Sender with a queue that takes any answer as delivered (**Validate Response** off, or a response data type other than HL7 v2.x): it is imported enabled with a warning, and here its queue sends a message again until it gets AA or CA, so check what the partner answers. The same goes for one that does not compare the control ID (**Validate Message Control Id** off, as in every channel older than Mirth 3.2);
+- a Database Reader that hands over all rows of a poll as one message (**Aggregate Results**), an HL7 batch that a script splits, and a data type that strips XML namespaces or ends HL7 segments with something else than `\r`, with a transformer or without.
 
 A new import also adds `charset=UTF-8` to the Content-Type of an HTTP Sender and of an HTTP Listener's answer, as Mirth does, and a TCP Sender or HTTP Sender waits for an answer as long as it did in Mirth (a TCP Sender's default is 5 seconds there, and 30 here).
 
@@ -892,6 +892,10 @@ A File or SFTP source left a file whose message could not be stored in place and
 A File destination with `binary` on wrote what it could decode when the message was not base64: HL7 text gave a file of a few wrong bytes, and the message read SENT. It is now an ERROR that says so, and nothing is written. If a channel starts to fail this way, its content is plain text: turn `binary` off, or have a transformer make the base64. On a destination whose queue has retry count 0, such a message holds those behind it until you do one of these or remove it from the queue.
 
 A message in which a script left half of a character, by cutting text in the middle of an emoji, was sent by most destinations with U+FFFD (a question mark in a diamond) in its place, and read SENT. It is now an ERROR on every destination, nothing is sent, and no queue retries it. See "Every destination" in the [connector reference](../user/connector-reference.md) for how to cut text instead.
+
+## An object that a JavaScript destination returns is stored as JSON (#441)
+
+An object or an array that the script of a JAVASCRIPT destination returned was stored as the response `[object Object]`, or as its items with commas between them. It is now JSON. A response transformer, a later destination or a postprocessor that reads such a response gets the JSON, and so does the sender when the source answers with this destination's response.
 
 ## Standard upgrade (Docker)
 
