@@ -486,6 +486,39 @@ describe('TcpMllpReceiver ACK of a message whose delimiters are not characters',
   });
 });
 
+describe('TcpMllpReceiver message the pipeline did not take', () => {
+  it('answers AE and says why in the log', async () => {
+    const log = makeMockLogger();
+    receiver = new TcpMllpReceiver(makeConfig(), log.logger);
+    receiver.setDispatcher(failingDispatcher());
+    await receiver.onStart();
+
+    expect(await connectAndSend(TEST_PORT, VALID_HL7)).toContain('MSA|AE|MSGID123');
+
+    expect(log.errors).toEqual([{
+      obj: expect.objectContaining({ errMsg: 'pipeline boom', remoteAddress: '127.0.0.1' }),
+      msg: 'Pipeline did not take the MLLP message; its sender gets an error',
+    }]);
+  });
+
+  it('only warns when the source was stopping', async () => {
+    const log = makeMockLogger();
+    const halted = new TcpMllpReceiver(makeConfig(), log.logger);
+    receiver = halted;
+    halted.setDispatcher(async () => {
+      await halted.onHalt();
+      return ({ ok: false as const, value: null, error: stderr('halted at message 2') });
+    });
+    await halted.onStart();
+    const { client, closed } = await openPersistent(TEST_PORT);
+    client.write(wrapMllp(VALID_HL7));
+    await closed;
+
+    await vi.waitFor(() => { expect(log.warnings.map((w) => w.msg)).toEqual(['Pipeline did not take the MLLP message while the source was stopping']); });
+    expect(log.errors).toEqual([]);
+  });
+});
+
 describe('TcpMllpReceiver stop', () => {
   it('stops promptly while a sender keeps its connection open', async () => {
     receiver = new TcpMllpReceiver(makeConfig());
