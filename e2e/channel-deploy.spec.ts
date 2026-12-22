@@ -78,7 +78,7 @@ test.describe('Channel Deployment', () => {
     const sent: string[] = [];
     page.on('request', (r) => { sent.push(`${r.method()} ${new URL(r.url()).pathname}`); });
     await context.setOffline(false);
-    await page.waitForFunction(() => navigator.onLine);
+    await page.waitForFunction('navigator.onLine');
     // One round trip, so that what the page sends once it is online has gone out.
     await page.evaluate(async () => { await fetch('/api/v1/health'); });
     expect(sent.filter((s) => s.startsWith('POST') && s.endsWith('/stop'))).toEqual([]);

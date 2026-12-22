@@ -237,7 +237,6 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
     for (const c of targets) {
       deployAction.mutate({ channelId: c.channelId, action });
     }
-    notify(`${action.charAt(0).toUpperCase() + action.slice(1)} sent to ${String(targets.length)} channel(s)`, 'success');
   }, [openMenuTarget, mayDeployChannel, deployAction, notify]);
 
   const handleGroupMenuClose = useCallback((): void => {
