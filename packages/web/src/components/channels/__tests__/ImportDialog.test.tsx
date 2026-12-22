@@ -26,7 +26,7 @@ const alerts = (): Array<{ text: string | null; severity: string | undefined }> 
 
 describe('ImportDialog result', () => {
   it('says that a deleted channel is back, and how many sends wait on its queues', async () => {
-    const notice = 'Channel "ADT" was deleted here and is back under its ID. Sends that still wait on its queues: 2';
+    const notice = 'Channel "ADT" was deleted here and is back under its ID. Messages not delivered yet: 2';
     await importAnswering({ created: 1, updated: 0, skipped: 0, errors: [], notices: [notice] });
     expect(alerts()).toEqual([{ text: 'Import complete: 1 created, 0 updated, 0 skipped', severity: 'Success' }, { text: notice, severity: 'Info' }]);
   });

@@ -24,7 +24,7 @@ const PAGES = {
     posts: {
       created: 2, updated: 0, skipped: 0,
       errors: ['Channel "ORU to Archive": not imported; it would replace a channel you cannot change'],
-      notices: ['Channel "ADT to EHR" was deleted here on 2026-12-20 09:14 UTC and is back under its ID, with the messages and the channel groups it still had. Sends that still wait on its queues: 14. Those to a destination it still has go out once it is deployed and started'],
+      notices: ['Channel "ADT to EHR" was deleted here on 2026-12-20 09:14 UTC and is back under its ID, with the messages that were kept, in the channel groups it was in. Messages not delivered yet: 14. Once it is deployed and started, it goes on with those its destinations can still take, however old they are'],
     },
   },
   'channel-editor': '/channels/c1',

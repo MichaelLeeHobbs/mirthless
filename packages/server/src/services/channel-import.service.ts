@@ -18,6 +18,7 @@ import {
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { db } from '../lib/db.js';
 import logger from '../lib/logger.js';
+import { holdsMessageRows, messageCounts, type MessageCountRow } from '../lib/message-counts.js';
 import { PartitionManagerService } from './partition-manager.service.js';
 import { GrantService } from './grant.service.js';
 import { assertCertificatesInScope } from './connector-tls-resolver.js';
@@ -287,6 +288,7 @@ function importPlan(entry: ChannelExportEntry, target: ImportTarget): ImportPlan
 }
 
 interface Overwritten {
+  readonly name: string;
   readonly source: { readonly connectorType: string; readonly properties: Record<string, unknown> };
   readonly destinations: readonly StoredDestination[];
   readonly next: number;
@@ -295,7 +297,7 @@ interface Overwritten {
 /** Needs the lock replaceRefusal takes, or a save under way would be undone. */
 async function readOverwritten(tx: ImportTx, channelId: string): Promise<Overwritten> {
   const [channel] = await tx
-    .select({ connectorType: channels.sourceConnectorType, properties: channels.sourceConnectorProperties, next: channels.nextMetaDataId })
+    .select({ name: channels.name, connectorType: channels.sourceConnectorType, properties: channels.sourceConnectorProperties, next: channels.nextMetaDataId })
     .from(channels).where(eq(channels.id, channelId));
   if (!channel) throw new Error('the channel to overwrite could not be read');
   const destinations = await tx
@@ -304,8 +306,8 @@ async function readOverwritten(tx: ImportTx, channelId: string): Promise<Overwri
       connectorType: channelConnectors.connectorType, properties: channelConnectors.properties,
     })
     .from(channelConnectors).where(eq(channelConnectors.channelId, channelId));
-  const { next, ...source } = channel;
-  return { source, destinations, next };
+  const { name, next, ...source } = channel;
+  return { name, source, destinations, next };
 }
 
 /** The entry with the stored credentials it may keep (D-335). */
@@ -318,61 +320,64 @@ function withStoredCredentials(entry: ChannelExportEntry, { source }: Overwritte
   };
 }
 
-interface Waiting {
-  /** The numbers of the destinations that messages wait for. */
-  readonly numbers: ReadonlySet<number>;
-  readonly messages: number;
-}
-
-async function readWaiting(tx: ImportTx, channelId: string): Promise<Waiting> {
+async function numbersWaitedFor(tx: ImportTx, channelId: string): Promise<ReadonlySet<number>> {
   const waiting = await MessageService.waitingByDestination(channelId, tx);
   if (!waiting.ok) {
     logger.error({ channelId, errMsg: waiting.error.message }, 'An import could not read whether messages wait for the channel\'s destinations');
     throw new Error('whether messages wait for its destinations could not be read');
   }
-  return {
-    numbers: new Set(waiting.value.filter((w) => w.waiting > w.notKnown).map((w) => w.metaDataId)),
-    messages: waiting.value.reduce((sum, w) => sum + w.waiting, 0),
-  };
+  return new Set(waiting.value.filter((w) => w.waiting > w.notKnown).map((w) => w.metaDataId));
+}
+
+interface BroughtBack {
+  readonly deletedAt: Date;
+  readonly oldName: string;
+  readonly undelivered: number;
+  readonly inGroup: boolean;
 }
 
 /**
  * A restart deploys what the record says is deployed (D-328), and a channel that failed to deploy at a
  * start can be deleted while its record still says so.
+ *
+ * A channel in no group stays in none: a group's people would get its kept messages, which only
+ * someone who holds what they do may give them, and placing a new channel does not check that.
  */
-async function finishBringingBack(tx: ImportTx, channelId: string, run: ImportRun): Promise<void> {
+async function finishBringingBack(tx: ImportTx, channelId: string): Promise<Pick<BroughtBack, 'undelivered' | 'inGroup'>> {
   await tx.update(channelDeployments).set({ undeployedAt: new Date() })
     .where(and(eq(channelDeployments.channelId, channelId), isNull(channelDeployments.undeployedAt)));
-  if (run.placement !== 'restore' && (await groupsOf(tx, channelId)).length === 0) {
-    await GrantService.placeNewChannel(tx, channelId, run.placement.groupId, { userId: run.context?.userId ?? null, ipAddress: run.context?.ipAddress ?? null });
-  }
-  await createPartitions(tx, channelId);
+  const id = sql`${channelId}::uuid`;
+  const { rows } = await tx.execute<Pick<MessageCountRow, 'undelivered'> & { readonly holds: boolean }>(
+    sql`SELECT (${holdsMessageRows(id)}) AS holds, n.undelivered FROM (${messageCounts(id)}) n`);
+  // Postgres refuses a partition for rows that are in the default one, where a channel without partitions has them.
+  if (rows[0]?.holds !== true) await createPartitions(tx, channelId);
+  return { undelivered: Number(rows[0]?.undelivered ?? 0), inGroup: (await groupsOf(tx, channelId)).length > 0 };
 }
 
-function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, deletedAt: Date, waiting: number): void {
-  run.notices.push(`Channel "${entry.name}" was deleted here on ${deletedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC and is back under its ID, with the messages and the channel groups it still had`
-    + (waiting === 0 ? '' : `. Sends that still wait on its queues: ${String(waiting)}. Those to a destination it still has go out once it is deployed and started`));
+function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt, oldName, undelivered, inGroup }: BroughtBack): void {
+  const named = oldName === entry.name ? '' : `, then named "${oldName}",`;
+  const groups = inGroup ? 'in the channel groups it was in' : 'in no channel group, as before';
+  run.notices.push(`Channel "${entry.name}"${named} was deleted here on ${deletedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC and is back under its ID, with the messages that were kept, ${groups}`
+    + (undelivered === 0 ? '' : `. Messages not delivered yet: ${String(undelivered)}. Once it is deployed and started, it goes on with those its destinations can still take, however old they are`));
   emitEvent({
     level: 'INFO', name: EVENT_NAME.CHANNEL_UNDELETED, outcome: 'SUCCESS',
     userId: run.context?.userId ?? null, channelId: entry.id,
     serverId: null, ipAddress: run.context?.ipAddress ?? null,
-    attributes: { channelName: entry.name, deletedAt: deletedAt.toISOString(), waiting },
+    attributes: { channelName: entry.name, deletedAt: deletedAt.toISOString(), undelivered },
   });
 }
 
 /** `deletedAt`: when the channel was deleted, for one that this brings back, or null. */
 async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedAt: Date | null): Promise<ImportOutcome> {
   const now = new Date();
-  let waiting = 0;
 
-  const refused = await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx): Promise<string | BroughtBack | null> => {
     const refusal = await replaceRefusal(tx, file.id, run, deletedAt !== null);
     if (refusal !== null) return `Channel "${file.name}": not imported; ${refusal}`;
     const overwritten = await readOverwritten(tx, file.id);
-    const waits = await readWaiting(tx, file.id);
-    waiting = waits.messages;
     const plan = importPlan(file, {
-      stored: overwritten.destinations, next: overwritten.next, waiting: waits.numbers, takenIds: await idsOfOtherChannels(tx, file),
+      stored: overwritten.destinations, next: overwritten.next,
+      waiting: await numbersWaitedFor(tx, file.id), takenIds: await idsOfOtherChannels(tx, file),
     });
     const entry = withStoredCredentials(file, overwritten, plan.rows);
     // An import keeps the stored enabled flag, which is deploy control (#225). A restore sets it, and a
@@ -394,13 +399,12 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
     await insertRelations(tx, entry, plan.rows);
-    if (deletedAt !== null) await finishBringingBack(tx, entry.id, run);
-    return null;
+    return deletedAt === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id) };
   });
 
-  if (refused !== null) return refused;
-  if (deletedAt === null) return 'updated';
-  tellBroughtBack(file, run, deletedAt, waiting);
+  if (typeof result === 'string') return result;
+  if (result === null) return 'updated';
+  tellBroughtBack(file, run, result);
   return 'created';
 }
 

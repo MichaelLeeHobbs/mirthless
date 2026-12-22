@@ -59,10 +59,10 @@ jq '. + {collisionMode: "OVERWRITE"}' channels/my-channel.json | \
 
 A deleted channel stays in the database with its messages, its groups and its stored credentials. When the file has a channel whose ID a deleted one has:
 
-- `SKIP` and `OVERWRITE`, and a backup restore with either, bring the deleted channel back under its ID and give it the file's settings, with `enabled` as the file says. The messages that were kept belong to it again, and from then on they are pruned by the settings in the file. Destinations and credentials are matched as in an `OVERWRITE`. It is not deployed. The answer counts it in `created` and names it in `notices`, with the number of sends that still wait on its queues: those go out when it is deployed and started, so look at them first if the messages may be too old to send. The audit log records `CHANNEL_UNDELETED`.
+- `SKIP` and `OVERWRITE`, and a backup restore with either, bring the deleted channel back under its ID and give it the file's settings, with `enabled` as the file says. The messages that were kept belong to it again, and from then on they are pruned by the settings in the file. Destinations and credentials are matched as in an `OVERWRITE`. It is not deployed. The answer counts it in `created` and names it in `notices`, with the number of messages not delivered yet, which are those not processed or waiting on a destination's queue. Once it is deployed and started, it goes on with those its destinations can still take, so look at them first if they may be too old to send. The Events page shows `CHANNEL_UNDELETED`.
 - `CREATE_NEW` makes a new channel with an ID of its own and leaves the deleted one deleted.
 
-Bringing a channel back needs `channels:write` on it, by the groups it was in, as replacing it does. Without that it is listed in `errors`, and `CREATE_NEW` is the way to import it.
+Bringing a channel back needs `channels:write` on it, by the groups it was in, as replacing it does. Without that it is listed in `errors`, and `CREATE_NEW` is the way to import it. It stays in the groups it was in, and `groupId` is not for it: one that was in no group comes back in no group, which only someone with `channels:write` on every channel can do.
 
 ## Credentials
 

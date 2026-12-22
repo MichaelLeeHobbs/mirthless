@@ -446,7 +446,7 @@ An email that is not valid UTF-8, such as one in ISO-8859-1 with 8-bit parts, ha
 
 ## Messages of deleted channels (#202)
 
-Deleting a channel has always kept its messages, and the data pruner left them alone. It no longer does: a channel deleted from now on goes on being pruned by the settings it had (30 days when it had pruning on and no age), at the next scheduled run or **Run Now**. Turn its pruning off before you delete a channel whose messages are to stay; nobody can change its settings afterwards. Messages that are not processed or wait on a queue are not pruned.
+Deleting a channel has always kept its messages, and the data pruner left them alone. It no longer does: a channel deleted from now on goes on being pruned by the settings it had (30 days when it had pruning on and no age), at the next scheduled run or **Run Now**. Turn its pruning off before you delete a channel whose messages are to stay; afterwards only an import that brings the channel back changes its settings. Messages that are not processed or wait on a queue are not pruned.
 
 Channels deleted before the upgrade keep their messages: migration 0029 turns their pruning off. The Data pruner page lists every deleted channel that still has messages, and an administrator can remove them there, for a reason and with a record in the audit log (D-389). To have one of them pruned after all, run `UPDATE channels SET pruning_enabled = true, pruning_max_age_days = <days> WHERE id = '<id>';` as the owner.
 
@@ -857,9 +857,9 @@ Errors stored before the upgrade keep their text until the message is pruned.
 
 ## Importing a channel that was deleted brings it back (#489)
 
-Importing a channel, or restoring a backup, whose ID a deleted channel had failed with a database error for that channel. Now Skip, Overwrite and a restore bring the deleted channel back under its ID, with its kept messages and the file's settings, and Create new makes a new channel ([details](api-automation.md#a-channel-that-was-deleted)). It comes back undeployed. Sends that waited on its queues when it was deleted go out once you deploy and start it, and the result of the import says how many there are.
+Importing a channel, or restoring a backup, whose ID a deleted channel had failed with a database error for that channel. Now Skip, Overwrite and a restore bring the deleted channel back under its ID, with its kept messages and the file's settings, and Create new makes a new channel ([details](api-automation.md#a-channel-that-was-deleted)). It comes back undeployed. The result of the import says how many of its messages are not delivered yet. Once you deploy and start it, it goes on with those its destinations can still take, however old they are.
 
-The answer of `POST /channels/import` has a new field `notices`, and the event `CHANNEL_UNDELETED` is new in the audit log.
+The answer of `POST /channels/import` has a new field `notices`, and the event `CHANNEL_UNDELETED` is new on the Events page.
 
 ## Standard upgrade (Docker)
 

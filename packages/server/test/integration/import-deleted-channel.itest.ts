@@ -61,8 +61,8 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
     return channelExportSchema.parse(JSON.parse(JSON.stringify(file))).channels[0]!;
   }
 
-  async function message(id: string, destination: 'SENT' | 'QUEUED'): Promise<number> {
-    const { rows } = await mods.pool.query<{ id: string }>(`INSERT INTO messages (channel_id, server_id, received_at, processed) VALUES ($1, 'itest', now(), true) RETURNING id`, [id]);
+  async function message(id: string, destination: 'SENT' | 'QUEUED', processed = true): Promise<number> {
+    const { rows } = await mods.pool.query<{ id: string }>(`INSERT INTO messages (channel_id, server_id, received_at, processed) VALUES ($1, 'itest', now(), $2) RETURNING id`, [id, processed]);
     const messageId = Number(rows[0]!.id);
     unwrap(await mods.MessageService.createConnectorMessage(id, messageId, 0, 'source', 'SENT'));
     unwrap(await mods.MessageService.createConnectorMessage(id, messageId, 1, 'Lab', destination));
@@ -128,7 +128,7 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
       const result = await run([swapped], mode);
 
       expect(result).toMatchObject({ created: 1, updated: 0, skipped: 0, errors: [] });
-      expect(result.notices).toEqual([expect.stringMatching(new RegExp(`^Channel "${file.name}" was deleted here on \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC and is back under its ID, with the messages and the channel groups it still had$`))]);
+      expect(result.notices).toEqual([expect.stringMatching(new RegExp(`^Channel "${file.name}" was deleted here on \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC and is back under its ID, with the messages that were kept, in the channel groups it was in$`))]);
       expect(await row(file.id)).toEqual({ deleted: false, enabled: true, description: 'from the file', revision: before!.revision + 1 });
       expect(numbered(unwrap(await mods.ChannelService.getById(file.id)))).toEqual([[2, 'Clinic'], [1, 'Lab']]);
       expect((await mods.pool.query<{ id: string }>('SELECT id FROM messages WHERE channel_id = $1', [file.id])).rows.map((r) => Number(r.id))).toEqual([kept]);
@@ -141,15 +141,17 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
     expect((await row(file.id))?.description).not.toBe('changed');
   });
 
-  it('says how many sends wait on its queues, which go out when it is started', async () => {
+  it('says how many messages are not delivered: those on a queue and those a crash left unprocessed', async () => {
     const file = await exported();
     await message(file.id, 'QUEUED');
-    await message(file.id, 'QUEUED');
+    await message(file.id, 'QUEUED', false);
+    await message(file.id, 'SENT', false);
+    await message(file.id, 'SENT');
     await del(file.id);
 
     const { notices } = await run([file], 'OVERWRITE');
 
-    expect(notices).toEqual([expect.stringContaining('Sends that still wait on its queues: 2. Those to a destination it still has go out once it is deployed and started')]);
+    expect(notices).toEqual([expect.stringContaining('Messages not delivered yet: 3. Once it is deployed and started,')]);
   });
 
   it('gives no new destination the number of one that is gone, which messages are kept under', async () => {
@@ -163,7 +165,7 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
 
     const [archive] = unwrap(await mods.ChannelService.getById(file.id)).destinations;
     expect(archive?.name).toBe('Archive');
-    expect(archive?.metaDataId).not.toBe(1);
+    expect(archive?.metaDataId).toBe(3);
   });
 
   it('gives a channel whose partitions are gone new ones', async () => {
@@ -175,6 +177,23 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
 
     const { rows } = await mods.pool.query<{ part: string | null }>('SELECT to_regclass($1)::text AS part', [`messages_p_${file.id.replaceAll('-', '_')}`]);
     expect(rows[0]?.part).not.toBeNull();
+  });
+
+  it('says the name the deleted channel had when the file has another', async () => {
+    const file = await exported();
+    await del(file.id);
+    const { notices } = await run([{ ...file, name: `${file.name}-renamed` }], 'OVERWRITE');
+    expect(notices).toEqual([expect.stringContaining(`Channel "${file.name}-renamed", then named "${file.name}", was deleted here`)]);
+  });
+
+  it('brings back one whose messages are in the default partition', async () => {
+    const file = await exported();
+    await del(file.id);
+    unwrap(await mods.PartitionManagerService.dropPartitions(file.id));
+    const kept = await message(file.id, 'SENT');
+
+    expect(await run([file], 'OVERWRITE')).toMatchObject({ created: 1, errors: [] });
+    expect((await mods.pool.query<{ id: string }>('SELECT id FROM messages WHERE channel_id = $1', [file.id])).rows.map((r) => Number(r.id))).toEqual([kept]);
   });
 
   it('has a restart deploy it only once someone has deployed it again', async () => {
@@ -241,13 +260,24 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
       expect(await groupsOf(file.id)).toEqual([inside]);
     });
 
-    it('puts one that is in no group into the group for new channels', async () => {
+    it('leaves one that was in no group in none, whatever group new channels go to, and says so', async () => {
       const file = await exported();
       const chosen = await group();
       await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = $1', [file.id]);
       await del(file.id);
-      await run([file], 'OVERWRITE', actor, chosen);
-      expect(await groupsOf(file.id)).toEqual([chosen]);
+      const { notices } = await run([file], 'OVERWRITE', actor, chosen);
+      expect(notices).toEqual([expect.stringContaining('in no channel group, as before')]);
+      expect(await groupsOf(file.id)).toEqual([]);
+    });
+
+    it('is not a writer of the group the request names, for one that was in no group', async () => {
+      const file = await exported();
+      const chosen = await group();
+      await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = $1', [file.id]);
+      await del(file.id);
+      expect(await run([file], 'OVERWRITE', await writerOf(chosen), chosen)).toMatchObject({ created: 0, errors: [expect.stringContaining('you cannot change that channel')] });
+      expect(await row(file.id)).toMatchObject({ deleted: true });
+      expect(await groupsOf(file.id)).toEqual([]);
     });
   });
 
