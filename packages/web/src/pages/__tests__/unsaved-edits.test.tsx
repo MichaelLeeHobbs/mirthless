@@ -16,6 +16,7 @@ import { CodeTemplatePage } from '../CodeTemplatePage.js';
 import { CollectionRecordsPage } from '../CollectionRecordsPage.js';
 import { CollectionsPage } from '../CollectionsPage.js';
 import { GlobalScriptsPage } from '../GlobalScriptsPage.js';
+import { useChannelCrud } from '../../hooks/use-channel-crud.js';
 import { ConfigMapPage } from '../ConfigMapPage.js';
 import { DataSourcesPage } from '../DataSourcesPage.js';
 import { GlobalMapPage } from '../GlobalMapPage.js';
@@ -645,6 +646,11 @@ function Shown({ dialog }: { readonly dialog: (close: () => void) => ReactNode }
   return open ? dialog(() => { setOpen(false); }) : null;
 }
 
+function CloneButton(): ReactNode {
+  const { onClone, dialogs } = useChannelCrud();
+  return <><button onClick={() => { onClone(A, 'Lab feed'); }}>Clone the lab feed</button>{dialogs}</>;
+}
+
 describe('the dialogs', () => {
   const GROUP = { id: A, name: 'Lab', description: '', revision: 1, memberCount: 0, createdAt: AT, updatedAt: AT };
   const SOURCE = {
@@ -666,6 +672,7 @@ describe('the dialogs', () => {
     ['a new group', '/', <Shown key="ng" dialog={(close) => <CreateGroupDialog open onClose={close} />} />, 'POST /channel-groups', null, /^Name/, 'Create'],
     ['a group', '/', <Shown key="eg" dialog={(close) => <EditGroupDialog group={GROUP} onClose={close} />} />, `PUT /channel-groups/${A}`, null, 'Description', 'Save'],
     ['a new channel', '/', <Shown key="nc" dialog={(close) => <NewChannelDialog open onClose={close} />} />, 'POST /channels', null, /^Channel Name/, 'Create'],
+    ['a cloned channel', '/', <CloneButton key="cl" />, `POST /channels/${A}/clone`, 'Clone the lab feed', 'New Channel Name', 'Clone'],
     ['a record', `/collections/${A}/records`, <CollectionRecordsPage key="r" />, `PUT /collections/${A}/records/r1`, 'Edit record', 'Payload', 'Save'],
   ])('keeps the dialog of %s open and closed to input while its save runs', async (_what, address, element, route, edit, label, save) => {
     answers['GET /tags'] = () => ok([{ id: A, name: 'lab', color: '#336699', createdAt: AT }]);
