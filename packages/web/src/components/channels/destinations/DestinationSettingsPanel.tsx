@@ -1,4 +1,4 @@
-import { useRef, useEffect, type ReactNode, type ChangeEvent } from 'react';
+import type { ReactNode, ChangeEvent } from 'react';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
@@ -36,15 +36,6 @@ interface DestinationSettingsPanelProps {
 }
 
 export function DestinationSettingsPanel({ destination, onChange }: DestinationSettingsPanelProps): ReactNode {
-  const prevConnectorTypeRef = useRef(destination.connectorType);
-
-  useEffect(() => {
-    if (destination.connectorType !== prevConnectorTypeRef.current) {
-      prevConnectorTypeRef.current = destination.connectorType;
-      onChange({ properties: getDestDefaultProperties(destination.connectorType) });
-    }
-  }, [destination.connectorType, onChange]);
-
   return (
     <Box>
       <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>
@@ -62,7 +53,7 @@ export function DestinationSettingsPanel({ destination, onChange }: DestinationS
         <TextField
           label="Connector Type"
           value={destination.connectorType}
-          onChange={(e: ChangeEvent<HTMLInputElement>) => { onChange({ connectorType: e.target.value }); }}
+          onChange={(e: ChangeEvent<HTMLInputElement>) => { onChange({ connectorType: e.target.value, properties: getDestDefaultProperties(e.target.value) }); }}
           select
           sx={{ minWidth: 200 }}
         >

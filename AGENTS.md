@@ -178,7 +178,7 @@ Tests are mandatory, not optional. This is healthcare software.
 | connectors | 95 | 92 | 94 | 97 |
 | server | 57 | 58 | 71 | 57 |
 | core-models | 79 | 87 | 90 | 79 |
-| web | 67 | 67 | 59 | 69 |
+| web | 69 | 68 | 62 | 71 |
 
 The server number is low because the controllers, `engine.ts` and several services have few unit tests (the Postgres integration and Playwright suites exercise some of that code but are not counted here). The web number is low because most pages have no component tests of their actions and dialogs. Raising both is on `docs/progress/ROADMAP.md`.
 

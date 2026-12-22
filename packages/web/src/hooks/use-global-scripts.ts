@@ -26,7 +26,9 @@ export function useUpdateGlobalScripts(): ReturnType<typeof useMutation<GlobalSc
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
+      // The page shows this until the scripts are read again, which can fail.
+      queryClient.setQueryData(GS_KEYS.all, saved);
       await queryClient.invalidateQueries({ queryKey: GS_KEYS.all });
     },
   });

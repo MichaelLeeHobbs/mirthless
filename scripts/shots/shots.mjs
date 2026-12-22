@@ -118,6 +118,7 @@ const PAGES = {
   'alert-channels': { url: '/alerts/a1', scrollTo: 'Trigger' },
   'alert-templates': { url: '/alerts/a1', keys: 'End' },
   'code-templates': '/code-templates',
+  'code-template': { url: '/code-templates', click: 'getPatientName' },
   'library-links': { url: '/code-templates', click: 'Edit library' },
   'global-scripts': '/global-scripts',
   // Two editors with different declarations: the one not focused says types are checked when you click in.

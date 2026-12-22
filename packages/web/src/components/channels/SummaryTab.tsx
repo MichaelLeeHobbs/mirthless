@@ -52,6 +52,8 @@ interface SummaryTabProps {
   readonly revision: number | undefined;
   readonly advancedValues: AdvancedFormValues;
   readonly onAdvancedChange: (updates: Partial<AdvancedFormValues>) => void;
+  /** Someone chose another source type, whose settings are not those of the one before. */
+  readonly onSourceTypeChange: () => void;
 }
 
 function copyToClipboard(text: string): void {
@@ -60,7 +62,7 @@ function copyToClipboard(text: string): void {
 
 const NONE_GROUP = '__none__';
 
-export function SummaryTab({ control, errors, isEditMode, channelId, revision, advancedValues, onAdvancedChange }: SummaryTabProps): ReactNode {
+export function SummaryTab({ control, errors, isEditMode, channelId, revision, advancedValues, onAdvancedChange, onSourceTypeChange }: SummaryTabProps): ReactNode {
   const { known, error: groupsError, retry: retryGroups } = useKnownGroups();
   const setChannelGroups = useSetChannelGroups();
   const { notify } = useNotification();
@@ -231,7 +233,10 @@ export function SummaryTab({ control, errors, isEditMode, channelId, revision, a
             name="sourceConnectorType"
             control={control}
             render={({ field }) => (
-              <TextField {...field} label="Source Connector Type" select fullWidth sx={{ mb: 2 }}>
+              <TextField
+                {...field} onChange={(e) => { field.onChange(e); onSourceTypeChange(); }}
+                label="Source Connector Type" select fullWidth sx={{ mb: 2 }}
+              >
                 {SOURCE_CONNECTOR_TYPES.map((t) => (
                   <MenuItem key={t} value={t}>{t}</MenuItem>
                 ))}
