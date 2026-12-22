@@ -130,6 +130,7 @@ describeIntegration('the schedule of the data pruner (real Postgres and job queu
     const ON = setting('pruner.enabled', 'true');
     const OFF = setting('pruner.enabled', 'false');
     const TIME = setting('pruner.cron_expression', MONTHLY);
+    const BAD_TIME = setting('pruner.cron_expression', 'at night');
 
     const saveOne = (item: Record<string, unknown>): ReturnType<typeof apiCall> => call('PUT', `/settings/${String(item['key'])}`, item);
     const saveBulk = (...settings: readonly Record<string, unknown>[]): ReturnType<typeof apiCall> => call('PUT', '/settings/bulk', { settings });
@@ -193,6 +194,45 @@ describeIntegration('the schedule of the data pruner (real Postgres and job queu
       expect(await restore(setting('pruner.cron_expression', YEARLY), OFF)).toMatchObject({ updated: 2, errors: [] });
       expect(await scheduled()).toEqual([]);
       expect(await saved()).toEqual(['false', YEARLY]);
+    });
+
+    it('keeps its time when the one of a backup is unusable, which the restore says, and the other settings are restored', async () => {
+      try {
+        const restored = await restore(BAD_TIME, setting('itest.pruner', 'x'), ON);
+
+        expect(restored).toMatchObject({ created: 1, updated: 1, errors: [expect.stringMatching(/^Settings "pruner\.cron_expression": .*at night/)] });
+        expect(await saved()).toEqual(['true', YEARLY]);
+        expect(await scheduled()).toEqual([YEARLY]);
+      } finally {
+        await mods.pool.query("DELETE FROM system_settings WHERE key = 'itest.pruner'");
+      }
+    });
+
+    it.each([
+      ['the schedule route', () => call('PUT', '/admin/prune/schedule', { enabled: true, cronExpression: 'at night' })],
+      ['the schedule route while it turns the pruner off', () => call('PUT', '/admin/prune/schedule', { enabled: false, cronExpression: 'at night' })],
+      ['one setting', () => saveOne(BAD_TIME)],
+      ['several at once', () => saveBulk(OFF, BAD_TIME)],
+    ])('is not changed by a time that is no cron expression through %s, answered 400 with the name of the field', async (_what, save) => {
+      const answer = await save();
+
+      expect(answer.status).toBe(400);
+      expect(answer.json.error).toMatchObject({ code: 'INVALID_INPUT', message: expect.stringMatching(/cronExpression.*pruner\.cron_expression/) as unknown });
+      expect(await saved()).toEqual(['true', YEARLY]);
+      expect(await scheduled()).toEqual([YEARLY]);
+    });
+
+    it.each([
+      ['the schedule route', () => call('PUT', '/admin/prune/schedule', { enabled: false, cronExpression: 'at night' })],
+      ['the setting', () => saveOne(OFF)],
+    ])('is removed through %s also when the time stored earlier is unusable, and cannot be turned on with it', async (_what, turnOff) => {
+      await mods.pool.query("UPDATE system_settings SET value = 'at night' WHERE key = 'pruner.cron_expression'");
+
+      expect((await turnOff()).status).toBe(200);
+      expect(await scheduled()).toEqual([]);
+
+      expect((await saveOne(ON)).status).toBe(400);
+      expect(await saved()).toEqual(['false', 'at night']);
     });
   });
 });

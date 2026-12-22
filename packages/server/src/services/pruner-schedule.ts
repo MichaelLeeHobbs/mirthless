@@ -1,7 +1,7 @@
 import { inArray, sql } from 'drizzle-orm';
 import { fromDrizzle } from 'pg-boss';
 import { db, type DbTransaction } from '../lib/db.js';
-import { getBoss } from '../lib/queue.js';
+import { getBoss, scheduleProblem } from '../lib/queue.js';
 import { inTurn } from '../lib/channel-turns.js';
 import { ServiceError } from '../lib/service-error.js';
 import { systemSettings } from '../db/schema/index.js';
@@ -26,6 +26,13 @@ async function storedSchedule(tx: DbTransaction): Promise<PrunerSchedule> {
   return scheduleOf(valueOf(PRUNER_ENABLED), valueOf(PRUNER_CRON));
 }
 
+/** One stored before this was checked does not stand in the way of turning the pruner off. */
+function refuseUnusableTime(before: PrunerSchedule, { enabled, cronExpression }: PrunerSchedule): void {
+  if (!enabled && cronExpression === before.cronExpression) return;
+  const problem = scheduleProblem(cronExpression);
+  if (problem !== null) throw new ServiceError('INVALID_INPUT', `cronExpression (the setting ${PRUNER_CRON}) is "${cronExpression}", which is no time the job queue can use: ${problem}`);
+}
+
 async function putInForce(tx: DbTransaction, { enabled, cronExpression }: PrunerSchedule): Promise<void> {
   const boss = getBoss();
   // Turning it off needs no queue: each job asks the setting.
@@ -42,8 +49,10 @@ async function putInForce(tx: DbTransaction, { enabled, cronExpression }: Pruner
 export async function changeSettings<T>(keys: readonly string[], change: (tx: DbTransaction) => Promise<T>): Promise<{ readonly value: T; readonly schedule: PrunerSchedule | null }> {
   if (!keys.some((key) => PRUNER_SETTINGS.includes(key))) return { value: await db.transaction(change), schedule: null };
   return inTurn(PRUNER_JOB, () => db.transaction(async (tx) => {
+    const before = await storedSchedule(tx);
     const value = await change(tx);
     const schedule = await storedSchedule(tx);
+    refuseUnusableTime(before, schedule);
     await putInForce(tx, schedule);
     return { value, schedule };
   }));

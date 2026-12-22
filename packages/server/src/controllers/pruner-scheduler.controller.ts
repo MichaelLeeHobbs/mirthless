@@ -24,7 +24,7 @@ export class PrunerSchedulerController {
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to update pruner schedule');
+      if (status === 500) logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to update pruner schedule');
       res.status(status).json({ success: false, error: errorResponse(result.error) });
       return;
     }

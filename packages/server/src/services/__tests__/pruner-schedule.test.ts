@@ -69,6 +69,36 @@ describe('changeSettings', () => {
   });
 
   it.each([
+    ['is no cron expression', 'at night'],
+    ['is empty', ''],
+    ['has a minute 99', '99 3 * * *'],
+    ['is a rule that has ended', 'FREQ=DAILY;UNTIL=20200101T000000Z'],
+  ])('refuses a time that %s, also while the pruner is off or no queue runs, and saves nothing', async (_what, time) => {
+    for (const [enabled, boss] of [['true', queue], ['false', queue], ['false', null]] as const) {
+      stored = { 'pruner.enabled': enabled, 'pruner.cron_expression': TIME };
+      getBoss.mockReturnValue(boss);
+
+      await expect(save({ 'pruner.cron_expression': time })).rejects.toMatchObject({
+        code: 'INVALID_INPUT', message: expect.stringMatching(/^cronExpression \(the setting pruner\.cron_expression\) is /) as unknown,
+      });
+
+      expect(stored).toEqual({ 'pruner.enabled': enabled, 'pruner.cron_expression': TIME });
+    }
+    expect(queue.schedule).not.toHaveBeenCalled();
+    expect(queue.unschedule).not.toHaveBeenCalled();
+  });
+
+  it('turns the pruner off with an unusable time that was stored earlier, and not on again', async () => {
+    stored = { 'pruner.enabled': 'true', 'pruner.cron_expression': 'at night' };
+
+    await save({ 'pruner.enabled': 'false', 'pruner.cron_expression': 'at night' });
+    expect(queue.unschedule).toHaveBeenCalledTimes(1);
+
+    await expect(save({ 'pruner.enabled': 'true' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(stored).toMatchObject({ 'pruner.enabled': 'false' });
+  });
+
+  it.each([
     ['another time', { 'pruner.cron_expression': '0 6 * * *' }, 'schedule'],
     ['turning it off', { 'pruner.enabled': 'false' }, 'unschedule'],
   ] as const)('saves nothing when the queue refuses %s', async (_what, change, refused) => {
