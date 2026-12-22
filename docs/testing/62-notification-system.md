@@ -10,6 +10,7 @@
 - [ ] Close button dismisses notification immediately
 - [ ] Multiple rapid notifications show one after the other, each for its whole time, errors before the others that wait
 - [ ] A failure shows once, in the page's own words where it has them
+- [ ] An error that keeps coming does not hold up the ones that wait
 
 ## Migration — No Per-Page Snackbars
 

@@ -60,8 +60,8 @@ export function scriptBodyMarkers(
   });
 }
 
-/** "Cannot find name", the same with a suggestion, and "No value exists in scope" for a shorthand property. */
-const UNKNOWN_NAME_CODES: ReadonlySet<number> = new Set([2304, 2552, 18004]);
+/** "Cannot find name", the same with a suggestion or with advice for a well-known name (`test`, `process`), and "No value exists in scope" for a shorthand property. */
+const UNKNOWN_NAME_CODES: ReadonlySet<number> = new Set([2304, 2552, 2580, 2581, 2582, 2583, 2584, 2591, 2592, 2593, 18004]);
 
 let hiddenModels = 0;
 

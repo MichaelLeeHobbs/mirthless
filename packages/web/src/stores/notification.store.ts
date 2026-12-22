@@ -62,10 +62,12 @@ export const useNotificationStore = create<NotificationStore>((set) => ({
 
     const next: Notification = { id: nextId++, message, severity };
     set(({ notifications }) => {
-      const earlier = notifications.find((n) => replaces(next, n));
-      if (earlier) return { notifications: notifications.map((n) => (n === earlier ? next : n)) };
-      const [shown, ...waiting] = notifications;
-      return { notifications: shown ? [shown, ...inLine(waiting, next)] : [next] };
+      const [shown] = notifications;
+      const waiting = notifications.slice(1).filter((n) => !replaces(next, n));
+      if (!shown) return { notifications: [next] };
+      if (!replaces(next, shown)) return { notifications: [shown, ...inLine(waiting, next)] };
+      // Under its old id its time runs on, so an error that keeps coming does not hold up what waits.
+      return { notifications: [waiting.length === 0 ? next : { ...next, id: shown.id }, ...waiting] };
     });
   },
 

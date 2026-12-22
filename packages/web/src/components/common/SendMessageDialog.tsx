@@ -9,7 +9,7 @@ import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 import { TextEditor } from '../editors/TextEditor.js';
 import { useSendMessage } from '../../hooks/use-deployment.js';
-import { setUnsentMessage, unsentMessage } from '../../lib/unsent-messages.js';
+import { changeUnsentMessage, unsentMessage } from '../../lib/unsent-messages.js';
 
 interface SendMessageDialogProps {
   readonly onClose: () => void;
@@ -20,19 +20,19 @@ interface SendMessageDialogProps {
 /** Mount it to open it: what it holds is the channel's it was mounted for. */
 export function SendMessageDialog({ onClose, channelId, channelName }: SendMessageDialogProps): ReactNode {
   const [unsent] = useState(() => unsentMessage(channelId));
-  const [content, setContent] = useState(unsent ?? '');
+  const [content, setContent] = useState(unsent?.content ?? '');
   const sendMessage = useSendMessage();
 
   const handleSend = (): void => {
     if (!content.trim()) return;
-    if (unsent !== undefined) setUnsentMessage(channelId, '');
+    if (unsent !== undefined) changeUnsentMessage(channelId, unsent, '');
     // The dialog closes now and the outcome arrives as a notification (D-116).
     sendMessage.mutate({ channelId, channelName, content });
     onClose();
   };
 
   const handleClose = (): void => {
-    if (unsent !== undefined) setUnsentMessage(channelId, content);
+    if (unsent !== undefined) changeUnsentMessage(channelId, unsent, content);
     onClose();
   };
 
@@ -49,7 +49,9 @@ export function SendMessageDialog({ onClose, channelId, channelName }: SendMessa
       <DialogContent>
         {unsent !== undefined ? (
           <Alert severity="warning">
-            This message could not be sent. If the connection was lost, the server may have it all the same: look at the channel's messages before you send it again.
+            {unsent.mayHaveArrived
+              ? "It is not known whether this message arrived. Look at the channel's messages before you send it again."
+              : 'This message was not sent.'}
           </Alert>
         ) : null}
         <Box sx={{ mt: 1 }}>

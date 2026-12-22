@@ -85,6 +85,15 @@ it('shows a change made elsewhere to the field nobody touched here, and does not
   expect(saved).toEqual([{ enabled: false, cronExpression: '0 1 * * *' }]);
 });
 
+it('does not undo a change made elsewhere that this page has not read', async () => {
+  await open();
+  type('0 1 * * *');
+  stored = { ...stored, enabled: false };
+  save();
+  await screen.findByText('Schedule updated successfully');
+  expect(saved).toEqual([{ enabled: false, cronExpression: '0 1 * * *' }]);
+});
+
 it('takes no input while it saves, and follows the server again after it', async () => {
   await open();
   let release = (): void => undefined;

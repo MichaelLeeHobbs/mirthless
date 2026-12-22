@@ -45,7 +45,7 @@ export function PrunerSection(): ReactNode {
   const updateMutation = useUpdatePrunerSchedule();
   const runNowMutation = useRunPrunerNow();
 
-  // Null follows the server, so a save does not undo someone else's change to the field that was left alone.
+  // Null follows the server, also in the save, so that does not undo someone else's change to the field left alone.
   const [editedEnabled, setEditedEnabled] = useState<boolean | null>(null);
   const [editedCron, setEditedCron] = useState<string | null>(null);
 
@@ -74,7 +74,10 @@ export function PrunerSection(): ReactNode {
   const enabled = editedEnabled ?? status.enabled;
   const cronExpression = editedCron ?? status.cronExpression;
   const handleSave = (): void => {
-    updateMutation.mutate({ enabled, cronExpression }, {
+    updateMutation.mutate({
+      ...(editedEnabled === null ? {} : { enabled: editedEnabled }),
+      ...(editedCron === null ? {} : { cronExpression: editedCron }),
+    }, {
       onSuccess: () => { setEditedEnabled(null); setEditedCron(null); },
     });
   };

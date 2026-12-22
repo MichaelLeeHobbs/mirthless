@@ -68,7 +68,7 @@ describe('notification store', () => {
 
     it("shows a failure once: the page's words in place of the bare reason raised just before them", () => {
       raise(['on screen', 'success'], ['The channel is stopped.', 'error'], ['another', 'error'], ['Bulk reprocess failed: The channel is stopped.', 'error']);
-      expect(useNotificationStore.getState().notifications.map((n) => n.message)).toEqual(['on screen', 'Bulk reprocess failed: The channel is stopped.', 'another']);
+      expect(useNotificationStore.getState().notifications.map((n) => n.message)).toEqual(['on screen', 'another', 'Bulk reprocess failed: The channel is stopped.']);
     });
 
     it('shows an error that comes again for its whole time, once', () => {
@@ -80,6 +80,25 @@ describe('notification store', () => {
       expect(shown()).toBe('The server is away.');
       vi.advanceTimersByTime(1);
       expect(shown()).toBeUndefined();
+    });
+
+    it('lets what waits have its turn while the error on screen keeps coming, and shows that once', () => {
+      raise(['The audit log is away.', 'error'], ['another failure', 'error']);
+      for (let i = 0; i < 2; i += 1) {
+        vi.advanceTimersByTime(1900);
+        raise(['The audit log is away.', 'error']);
+        expect(useNotificationStore.getState().notifications).toHaveLength(2);
+      }
+      vi.advanceTimersByTime(200);
+      expect(shown()).toBe('another failure');
+    });
+
+    it('shows a failure once when it comes again while its toast is up and its bare reason is raised first', () => {
+      const failure = [['No such alert.', 'error'], ['Delete failed: No such alert.', 'error']] as const;
+      raise(...failure);
+      vi.advanceTimersByTime(2000);
+      raise(...failure);
+      expect(useNotificationStore.getState().notifications.map((n) => n.message)).toEqual(['Delete failed: No such alert.']);
     });
 
     it('shows a later failure with the same reason too', () => {

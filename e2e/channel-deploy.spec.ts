@@ -102,11 +102,11 @@ test.describe('Channel Deployment', () => {
     await dialog.locator('.monaco-editor').first().click();
     await page.keyboard.insertText(text);
     await dialog.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(said).toContainText(`The message to ${DEPLOY_CHANNEL.name} was not sent.`);
+    await expect(said).toContainText(`It is not known whether the message to ${DEPLOY_CHANNEL.name} arrived.`);
 
     await page.unroute(path);
     await open();
-    await expect(dialog.getByRole('alert')).toContainText('This message could not be sent');
+    await expect(dialog.getByRole('alert')).toContainText('It is not known whether this message arrived');
     await expect(dialog.locator('.view-lines')).toContainText('E2E650');
     const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/send-message'));
     await dialog.getByRole('button', { name: 'Send', exact: true }).click();

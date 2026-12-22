@@ -117,7 +117,8 @@ describe('useScriptBodyTypeMarkers', () => {
     const { rerender } = renderHook(({ missing }) => { useScriptBodyTypeMarkers(v.editor, true, missing); }, { initialProps: { missing: true } });
     const found = [
       diagnostic("Cannot find name 'padMrn'."), diagnostic("Cannot find name 'padMrm'. Did you mean 'padMrn'?", 2552),
-      diagnostic("No value exists in scope for the shorthand property 'padMrn'.", 18004), diagnostic('Expected 1 arguments, but got 0.', 2554),
+      diagnostic("No value exists in scope for the shorthand property 'padMrn'.", 18004),
+      diagnostic("Cannot find name 'test'. Do you need to install type definitions for a test runner?", 2582), diagnostic('Expected 1 arguments, but got 0.', 2554),
     ];
     const first = await runCheck();
     first.resolve(found);
@@ -128,7 +129,7 @@ describe('useScriptBodyTypeMarkers', () => {
     const second = await runCheck();
     second.resolve(found);
     await settle();
-    expect(markerMessages().at(-1)).toHaveLength(4);
+    expect(markerMessages().at(-1)).toHaveLength(5);
   });
 
   it('keeps the newer check\'s answer when an older one finishes after it', async () => {

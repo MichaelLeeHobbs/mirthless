@@ -17,7 +17,8 @@ const { SendMessageDialog } = await import('../SendMessageDialog.js');
 
 const ADT = 'MSH|^~\\&|TEST|LAB|||20261222||ADT^A01|1|T|2.5';
 const REFUSED = { success: false, error: { code: 'INVALID_STATE', message: 'The channel is stopped.' } };
-const SENT = { success: true, data: { messageId: 7 } };
+const LOST = new TypeError('Failed to fetch');
+const SENT = { success: true, data: { messageId: 7, status: 'PROCESSED' } };
 const THEME = createTheme(lightTheme, { transitions: { duration: { enteringScreen: 0, leavingScreen: 0 } } });
 
 let sent: string[];
@@ -40,7 +41,8 @@ beforeEach(() => {
     const answer = answers.shift();
     await held;
     if (answer instanceof Error) throw answer;
-    return Response.json(answer, { status: answer === SENT ? 200 : 409 });
+    if (answer instanceof Response) return answer;
+    return Response.json(answer, { status: (answer as { success: boolean }).success ? 200 : 409 });
   });
 });
 afterEach(() => {
@@ -90,13 +92,14 @@ it('says that the message was sent, and starts empty the next time', async () =>
 });
 
 it.each([
-  ['the server refuses it', REFUSED, 'The channel is stopped.'],
-  ['the server cannot be reached', new TypeError('Failed to fetch'), 'Failed to fetch'],
-])('says so when %s, and offers the text again for that channel only', async (_when, answer, reason) => {
+  ['the message is not sent', REFUSED, 'The message to c1 was not sent.', 'This message was not sent.'],
+  ['nobody answers', LOST, 'It is not known whether the message to c1 arrived.', 'It is not known whether this message arrived.'],
+  ['a proxy gives up waiting', new Response('<html>504 Gateway Time-out</html>', { status: 504 }), 'It is not known whether the message to c1 arrived.', 'It is not known whether this message arrived.'],
+])('says so when %s, and offers the text again for that channel only', async (_when, answer, outcome, warning) => {
   answers = [answer, SENT];
   show();
   send('c1', ADT);
-  await waitFor(() => { expect(said()).toEqual([`error: The message to c1 was not sent. Send Message still has its text. ${reason}`]); });
+  await waitFor(() => { expect(said()).toEqual([expect.stringContaining(`error: ${outcome} Send Message still has its text. `)]); });
 
   press('Send to c2');
   expect(text()).toBe('');
@@ -104,13 +107,51 @@ it.each([
 
   press('Send to c1');
   expect(text()).toBe(ADT);
-  expect(screen.getByRole('alert').textContent).toContain('This message could not be sent');
+  expect(screen.getByRole('alert').textContent).toContain(warning);
   press('Send');
   await waitFor(() => { expect(said().at(-1)).toBe('success: Message sent successfully'); });
   expect(sent).toEqual([ADT, ADT]);
 
   press('Send to c1');
   expect(text()).toBe('');
+});
+
+it.each([
+  ['the channel', { status: 'ERROR' }],
+  ['a destination', { status: 'PROCESSED', destinationFailed: true }],
+])('says that the message failed in %s, and does not offer it: the channel has it', async (_where, outcome) => {
+  answers = [{ success: true, data: { messageId: 7, ...outcome } }];
+  show();
+  send('c1', ADT);
+
+  await waitFor(() => { expect(said()).toEqual(['error: c1 took the message, but it failed there. See message 7 of the channel.']); });
+  press('Send to c1');
+  expect(text()).toBe('');
+});
+
+it('keeps every message that was not sent: sending one again leaves the one that failed meanwhile', async () => {
+  let failFirst = (): void => undefined;
+  let failSecond = (): void => undefined;
+  answers = [REFUSED, LOST, SENT];
+  show();
+  held = new Promise((resolve) => { failFirst = resolve; });
+  send('c1', 'first');
+  await waitFor(() => { expect(sent).toHaveLength(1); });
+  held = new Promise((resolve) => { failSecond = resolve; });
+  send('c1', 'second');
+  await waitFor(() => { expect(sent).toHaveLength(2); });
+  held = null;
+  await act(async () => { failFirst(); });
+  await wasNotSent();
+
+  press('Send to c1');
+  expect(text()).toBe('first');
+  await act(async () => { failSecond(); });
+  await waitFor(() => { expect(said().join()).toContain('It is not known'); });
+  press('Send');
+  await waitFor(() => { expect(said().join()).toContain('Message sent successfully'); });
+  press('Send to c1');
+  expect(text()).toBe('second');
 });
 
 it('does not offer the text while its send is still under way', async () => {
@@ -176,7 +217,7 @@ it('is gone after the sign-out, also when the send fails only then', async () =>
   act(() => { signOut(); });
   act(() => { signIn({}); });
   await act(async () => { release(); });
-  await waitFor(() => { expect(said().at(-1)).toBe('error: The message to c2 was not sent. The channel is stopped.'); });
+  await waitFor(() => { expect(said().at(-1)).toBe('error: A message sent before the sign-in was not sent.'); });
   for (const channel of ['c1', 'c2']) {
     press(`Send to ${channel}`);
     expect(text()).toBe('');
