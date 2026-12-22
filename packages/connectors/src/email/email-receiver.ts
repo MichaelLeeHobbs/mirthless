@@ -53,6 +53,8 @@ export type ImapClientFactory = (options: ImapConnectionOptions) => ImapClient;
 /** One start of the source and its connection. A cycle that outlives a halt keeps its own, not a later start's. */
 interface Session {
   client: ImapClient | null;
+  /** Of a connect in the poll cycle that has not ended. */
+  connecting: ImapClient | null;
   /** False once stop or halt is asked for: the cycle in flight takes no more emails. */
   live: boolean;
   /** An email is being dispatched, marked or post-processed. */
@@ -141,7 +143,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
         throw new Error('Dispatcher not set — call setDispatcher before start');
       }
 
-      const session: Session = { client: null, live: true, inHand: false, closed: Promise.resolve() };
+      const session: Session = { client: null, connecting: null, live: true, inHand: false, closed: Promise.resolve() };
       await this.connect(session);
       this.session = session;
       this.halted = new AbortController();
@@ -177,7 +179,10 @@ export class EmailReceiver implements SourceConnectorRuntime {
     const { session } = this;
     if (this.pollTimer !== null) clearInterval(this.pollTimer);
     this.pollTimer = null;
-    if (session !== null) session.live = false;
+    if (session !== null) {
+      session.live = false;
+      session.connecting?.destroy();
+    }
     this.session = null;
     return session;
   }
@@ -332,7 +337,12 @@ export class EmailReceiver implements SourceConnectorRuntime {
       }
     }
     const client = this.createClient(this.config);
-    session.client = await connectFresh(client, IMAP_OP_TIMEOUT_MS, 'IMAP connect', () => client.disconnect());
+    session.connecting = client;
+    try {
+      session.client = await connectFresh(client, IMAP_OP_TIMEOUT_MS, 'IMAP connect', () => client.disconnect());
+    } finally {
+      session.connecting = null;
+    }
     return session.client;
   }
 

@@ -18,6 +18,7 @@ function answer(socket: Socket, line: string, onHang: () => void): void {
 }
 
 beforeEach(async () => {
+  hangsAt = '';
   let onHang = (): void => undefined;
   hung = new Promise((resolve) => { onHang = resolve; });
   server = createServer((socket) => {
@@ -76,5 +77,19 @@ describe('an IMAP server that stops answering during the connect', () => {
 
     expect(started.ok).toBe(false);
     await vi.waitFor(() => { expect(open.size).toBe(0); }, { timeout: 5_000 });
+  });
+
+  it.each([
+    ['onStop', 'GREETING'], ['onStop', 'LOGIN'], ['onHalt', 'GREETING'], ['onHalt', 'LOGIN'],
+  ] as const)('has no connection left at once when %s comes during a reconnect (%s, #484)', async (end, step) => {
+    const receiver = makeReceiver();
+    expect((await receiver.onStart()).ok).toBe(true);
+    hangsAt = step;
+    for (const socket of open) socket.destroy();
+    await hung;
+
+    expect((await receiver[end]()).ok).toBe(true);
+
+    await vi.waitFor(() => { expect(open.size).toBe(0); }, { timeout: 2_000 });
   });
 });

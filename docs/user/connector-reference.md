@@ -568,7 +568,7 @@ Emails are read one at a time, new ones first. One that cannot be read, because 
 
 The subject, from, to and date come from the email's own header: the first field of each name, and of the addresses the first. Only the first 1 MiB of the email is searched for them, and only the first 64 KiB of a field is read.
 
-A stop or a pause waits for the email in hand, marks, deletes or moves it, and takes no more. A halt does not wait; the email in hand is dealt with when its message ends. A channel redeployed before that may dispatch that email again, and one that is started again polls only then.
+A stop or a pause waits for the email in hand, marks, deletes or moves it, and takes no more. A halt does not wait; the email in hand is dealt with when its message ends. A channel redeployed before that may dispatch that email again, and one that is started again polls only then. A stop, a pause and a halt each end a connection attempt to the mail server at once.
 
 ### EMAIL security
 
