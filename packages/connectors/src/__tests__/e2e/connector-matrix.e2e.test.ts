@@ -251,7 +251,7 @@ describe('FHIR connector: what it posts, and where (#414)', () => {
     expect(received).toEqual([{ path: '/east/Patient', site: 'E1', body: '{"resourceType":"Patient","name":[{"family":"DOE"}]}' }]);
     const statuses = channel.store.connectorMessages.filter((m) => m.metaDataId === 1).map((m) => m.status);
     expect(statuses).toEqual(['SENT', 'ERROR', 'ERROR']);
-    expect(channel.store.contentOf(2, 1, CONTENT_TYPE.ERROR)).toContain('a resource of type Observation, and this destination sends Patient');
+    expect(channel.store.contentOf(2, 1, CONTENT_TYPE.ERROR)).toContain('a FHIR resource of another type than Patient, which this destination sends');
     expect(channel.store.contentOf(3, 1, CONTENT_TYPE.ERROR)).toContain('not a FHIR resource in JSON');
   }, 15_000);
 });

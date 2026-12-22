@@ -1,3 +1,4 @@
+import { STATUS_CODES } from 'node:http';
 import { isPlainObject, tryCatch, type Result } from '@galvanigraph/core-util';
 import { fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { answerText } from '../answer.js';
@@ -99,7 +100,7 @@ export class FhirDispatcher implements DestinationConnectorRuntime {
         return {
           status: 'ERROR' as const,
           content: responseBody,
-          errorMessage: redirectMessage(response.status, response.headers.get('location')),
+          errorMessage: redirectMessage(response.status, withoutId(response.headers.get('location'), extractResourceId(message.content, this.config.format))),
         };
       }
       if (response.ok) {
@@ -108,7 +109,7 @@ export class FhirDispatcher implements DestinationConnectorRuntime {
       return {
         status: 'ERROR' as const,
         content: responseBody,
-        errorMessage: `FHIR ${String(response.status)}: ${response.statusText}`,
+        errorMessage: statusMessage(response.status),
       };
     });
   }
@@ -214,12 +215,12 @@ function splitQName(qname: string): [string | undefined, string] {
   return colon === -1 ? [undefined, qname] : [qname.slice(0, colon), qname.slice(colon + 1)];
 }
 
-/** Why the content is not sent, or null: a server takes the type in the URL as given and may store content that is no FHIR. */
+/** Why the content is not sent, without a word of it (D-414), or null: a server takes the type in the URL as given and may store content that is no FHIR. */
 function refusedContent(content: string, resourceId: string | undefined, config: Pick<FhirDispatcherConfig, 'format' | 'resourceType' | 'method'>): string | null {
   const type = resourceTypeOf(content, config.format);
   if (type === null) return `The message is not a FHIR resource in ${config.format.toUpperCase()}`;
   if (RESOURCE_TYPE_RE.test(config.resourceType) && type !== config.resourceType) {
-    return `The message is a resource of type ${type}, and this destination sends ${config.resourceType}`;
+    return `The message is a FHIR resource of another type than ${config.resourceType}, which this destination sends`;
   }
   // R4 servers reject a bare `PUT /{type}`: an update targets /{type}/{id}.
   if (config.method === 'PUT') {
@@ -239,11 +240,24 @@ export function buildFhirUrl(baseUrl: string, resourceType: string, resourceId?:
   const base = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
   if (resourceId !== undefined) {
     if (!isResourceId(resourceId)) {
-      throw new Error(`Invalid FHIR resource id: ${resourceId}`);
+      throw new Error('Invalid FHIR resource id');
     }
     return `${base}/${resourceType}/${resourceId}`;
   }
   return `${base}/${resourceType}`;
+}
+
+/** With the standard text for the status: the server's own can quote the message. */
+function statusMessage(status: number): string {
+  const standard = STATUS_CODES[status];
+  return `FHIR ${String(status)}${standard === undefined ? '' : `: ${standard}`}`;
+}
+
+/** A server that redirects often names the address of the resource, which holds the id: message content. */
+function withoutId(location: string | null, resourceId: string | undefined): string | null {
+  if (location === null || resourceId === undefined) return location;
+  const host = /^(?:https?:)?\/\/[^/?#]*/i.exec(location)?.[0] ?? '';
+  return host + location.slice(host.length).replaceAll(resourceId, '{id}');
 }
 
 /** Where the tag at `at` ends, past any `>` in a quoted value. -1 when it does not. */
