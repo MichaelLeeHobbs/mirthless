@@ -1,6 +1,7 @@
 // How many attachments an email has, from its own bytes (#369, D-388). Anyone can send one, and this
 // runs while the engine waits: it is linear in the bytes, and gives up on what no real email is made of.
 
+import { trimEndOf } from '@galvanigraph/core-util';
 import { lineEnd, readFields } from './email-header.js';
 
 /** A multipart whose parts are being read. */
@@ -50,12 +51,6 @@ const PART_FIELDS: ReadonlySet<string> = new Set([CONTENT_TYPE, DISPOSITION]);
 
 function isBlank(character: string | undefined): boolean {
   return character === ' ' || character === '\t' || character === '\r';
-}
-
-function trimBlankEnd(line: string): string {
-  let end = line.length;
-  while (isBlank(line[end - 1])) end -= 1;
-  return line.slice(0, end);
 }
 
 /** The value of a parameter at `at`, quoted or not, and where it ends. */
@@ -109,7 +104,7 @@ function parseField(text: string): Field {
 
 function findDelimiter(line: string, open: readonly OpenMultipart[]): { readonly level: number; readonly closes: boolean } | null {
   if (!line.startsWith('--') || line.length > MAX_DELIMITER_LENGTH) return null;
-  const text = trimBlankEnd(line);
+  const text = trimEndOf(line, ' \t\r');
   for (let level = open.length - 1; level >= 0; level -= 1) {
     const { delimiter } = open[level]!;
     if (text === delimiter) return { level, closes: false };

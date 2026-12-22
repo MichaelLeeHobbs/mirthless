@@ -56,6 +56,14 @@ describe('Hl7Message.parse', () => {
     expect(msg.get('MSH.1')).toBe('|');
     expect(msg.get('MSH.2')).toBe('^~\\&');
   });
+
+  it('reads a message with many blank lines between two segments in time that follows its length', () => {
+    const start = performance.now();
+    const message = Hl7Message.parse(ADT_A01 + '\r'.repeat(40_000) + 'NTE|1||kept');
+    expect(message.get('NTE.3')).toBe('kept');
+    expect(message.get('PID.5.1')).toBe('Doe');
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 });
 
 describe('get', () => {
