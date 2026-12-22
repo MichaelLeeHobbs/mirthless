@@ -855,6 +855,12 @@ The error a FHIR destination stores and alerts with no longer holds text from th
 
 Errors stored before the upgrade keep their text until the message is pruned.
 
+## Importing a channel that was deleted brings it back (#489)
+
+Importing a channel, or restoring a backup, whose ID a deleted channel had failed with a database error for that channel. Now Skip, Overwrite and a restore bring the deleted channel back under its ID, with its kept messages and the file's settings, and Create new makes a new channel ([details](api-automation.md#a-channel-that-was-deleted)). It comes back undeployed. Sends that waited on its queues when it was deleted go out once you deploy and start it, and the result of the import says how many there are.
+
+The answer of `POST /channels/import` has a new field `notices`, and the event `CHANNEL_UNDELETED` is new in the audit log.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

@@ -18,6 +18,15 @@ const PAGES = {
   login: '/login',
   dashboard: '/',
   'channel-new': '/channels/new',
+  // One channel of the file was deleted here, one is refused (#489).
+  'import-result': {
+    url: '/', click: ['Import', { upload: 'channels.json' }, { last: 'Import' }],
+    posts: {
+      created: 2, updated: 0, skipped: 0,
+      errors: ['Channel "ORU to Archive": not imported; it would replace a channel you cannot change'],
+      notices: ['Channel "ADT to EHR" was deleted here on 2026-12-20 09:14 UTC and is back under its ID, with the messages and the channel groups it still had. Sends that still wait on its queues: 14. Those to a destination it still has go out once it is deployed and started'],
+    },
+  },
   'channel-editor': '/channels/c1',
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
   'channel-access': { url: '/channels/c1', click: 'Access' },
@@ -141,7 +150,7 @@ async function launch() {
 }
 
 async function shoot(browser, name, target, variantName) {
-  const { url, keys, type, click, fill, scrollTo, user } = typeof target === 'string' ? { url: target } : target;
+  const { url, keys, type, click, fill, scrollTo, user, posts } = typeof target === 'string' ? { url: target } : target;
   const auth = user ? { ...AUTH, user: { ...AUTH.user, ...user } } : AUTH;
   const v = VARIANTS[variantName];
   const context = await browser.newContext({
@@ -161,7 +170,7 @@ async function shoot(browser, name, target, variantName) {
   await page.routeWebSocket('**/socket.io/**', (ws) => { ws.close(); });
   await page.route('**/api/v1/**', async (r) => {
     const u = new URL(r.request().url());
-    if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: null } });
+    if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: posts ?? null } });
     return r.fulfill({ json: { success: true, data: route(u.pathname, u.search) ?? [] } });
   });
   const signedIn = name !== 'login';
@@ -174,6 +183,11 @@ async function shoot(browser, name, target, variantName) {
   if (keys) await page.keyboard.press(keys);
   if (type) await page.keyboard.type(type);
   for (const step of [click ?? []].flat()) {
+    if (step.upload) {
+      await page.locator('input[type="file"]').setInputFiles({ name: step.upload, mimeType: 'application/json', buffer: Buffer.from('{"channels":[{},{},{}]}') });
+      await page.waitForTimeout(200);
+      continue;
+    }
     const label = step.last ?? step;
     const byText = page.getByText(label, { exact: true });
     const found = (await byText.count()) > 0 ? byText : page.getByLabel(label, { exact: true });

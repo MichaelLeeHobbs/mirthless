@@ -54,4 +54,10 @@ describe('BackupRestoreSection result', () => {
     expect(alert.className).toContain('Success');
     expect(alert.textContent).toContain('Restore complete');
   });
+
+  it('names a deleted channel that the restore brought back', async () => {
+    const notice = 'Channel "ADT" was deleted here and is back under its ID';
+    await restoreWith({ sections: [{ ...section('channels', 0), created: 1, notices: [notice] }], totalCreated: 1, totalUpdated: 0, totalSkipped: 0, totalErrors: 0 });
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toContain(notice);
+  });
 });

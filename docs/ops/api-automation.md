@@ -38,7 +38,7 @@ curl -sS --fail-with-body "$GALVANIGRAPH_URL/api/v1/channels/$CHANNEL_ID/export"
 
 ## Import it on another server
 
-The import body is the exported file plus `collisionMode`: `OVERWRITE` replaces a channel with the same ID, `SKIP` leaves it, `CREATE_NEW` imports a copy. New channels join the channel group named in an optional `groupId`, or Default when the caller can change every channel; a caller who can change channels in several groups but not all of them must name one. `OVERWRITE` needs `channels:write` on each channel it replaces; one outside the caller's scope is listed in `errors` and left as it was ([access control](../user/access-control.md)). Which credentials it keeps is [below](#credentials).
+The import body is the exported file plus `collisionMode`: `OVERWRITE` replaces a channel with the same ID, `SKIP` leaves it, `CREATE_NEW` imports a copy. A channel with the same ID that [was deleted](#a-channel-that-was-deleted) comes back, except with `CREATE_NEW`. New channels join the channel group named in an optional `groupId`, or Default when the caller can change every channel; a caller who can change channels in several groups but not all of them must name one. `OVERWRITE` needs `channels:write` on each channel it replaces; one outside the caller's scope is listed in `errors` and left as it was ([access control](../user/access-control.md)). Which credentials it keeps is [below](#credentials).
 
 An export gives each destination its `id` and its number, `metaDataId` ([what the number is for](../user/connector-reference.md#every-destination)). `OVERWRITE`, and a restore that overwrites, finds the file's destinations in the channel by `id`; one whose id the channel does not have, by number and name together, if no other destination has that name. A destination it finds keeps the number it has on the server. The others are new: each keeps its number from the file if that is higher than any the channel has used, and gets the next one otherwise. The channel's destinations that the file does not have are removed. A channel is left as it was, and listed in `errors` with the reason, when:
 
@@ -55,11 +55,20 @@ jq '. + {collisionMode: "OVERWRITE"}' channels/my-channel.json | \
     -H 'Content-Type: application/json' --data-binary @-
 ```
 
+### A channel that was deleted
+
+A deleted channel stays in the database with its messages, its groups and its stored credentials. When the file has a channel whose ID a deleted one has:
+
+- `SKIP` and `OVERWRITE`, and a backup restore with either, bring the deleted channel back under its ID and give it the file's settings, with `enabled` as the file says. The messages that were kept belong to it again, and from then on they are pruned by the settings in the file. Destinations and credentials are matched as in an `OVERWRITE`. It is not deployed. The answer counts it in `created` and names it in `notices`, with the number of sends that still wait on its queues: those go out when it is deployed and started, so look at them first if the messages may be too old to send. The audit log records `CHANNEL_UNDELETED`.
+- `CREATE_NEW` makes a new channel with an ID of its own and leaves the deleted one deleted.
+
+Bringing a channel back needs `channels:write` on it, by the groups it was in, as replacing it does. Without that it is listed in `errors`, and `CREATE_NEW` is the way to import it.
+
 ## Credentials
 
 An export masks connector credentials, and so does a backup: where a connector setting named like a secret (a password, passphrase, private key, token, API key, `Authorization` or `Cookie` header, at any depth) has a value, the file has `__REDACTED__`. So it does for the user name and password in a setting named like a URL (`url`, `baseUrl`), for that URL's query parameters named like a secret, and for the lines so named, or unreadable, in headers saved as text. In a URL, a value that is only a `${name}` stays. A credential written into a script, a query or a message template, or under a name that does not say it is one, is not recognised and is exported as it is. An import never stores the mask itself:
 
-- A new channel (`CREATE_NEW`, or an ID the server does not have) gets no credentials. Enter them in the editor before you deploy it.
+- A new channel (`CREATE_NEW`, or an ID the server has never had) gets no credentials. Enter them in the editor before you deploy it.
 - `OVERWRITE`, and a backup restore that overwrites, keeps a credential the target already has when the connector is the same one (the source, or the destination the import [found in the channel](#import-it-on-another-server); the credential kept is the one stored there now, whatever it was at export), has the same type, and nothing that decides where the credential goes or whose it is has changed: host, port, URL (with an HTTP source's path, an HTTP destination's query parameters and a FHIR destination's resource type), HTTP, FHIR and AMQP headers that are not secrets, brokers and client ID, virtual host, database and vendor, scheme, TLS settings and certificate checks, SFTP host key, user name, auth or SASL type, a Kafka destination's topic, and an AMQP destination's exchange and routing key. Queries, folders, file patterns, polling, timeouts, queue settings and scripts can change. A destination that is new to the channel gets no credential.
 - When one of those changed, the connector loses all its masked credentials, and you must enter them again before you redeploy. Some connectors refuse to deploy without them. Others deploy: a database connector signs in with an empty password, and an HTTP destination sends without its `Authorization` header. A URL that held a credential is removed whole, so an HTTP or FHIR destination does not deploy until you enter it. The import's answer does not name the connectors that lost a credential.
 - A credential in the file in clear is stored as given. In an HTTP connector's `headers`, `parameters`, `basicAuth` or `auth`, or the `headers` of a FHIR or AMQP connector, it also counts as a change, so the connector's other masked credentials are dropped.

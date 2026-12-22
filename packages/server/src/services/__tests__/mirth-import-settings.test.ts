@@ -460,7 +460,7 @@ describe('code template libraries in a channel export', () => {
   });
 
   it('that cannot be written are reported, with the channels still imported', async () => {
-    vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 1, updated: 0, skipped: 0, errors: [] }, error: null });
+    vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 1, updated: 0, skipped: 0, errors: [], notices: [] }, error: null });
     vi.spyOn(CodeTemplateService, 'listLibraries').mockResolvedValue({ ok: true, value: [], error: null });
     vi.spyOn(CodeTemplateService, 'assertCanWriteLinks').mockResolvedValue({ ok: false, value: null, error: new Error('outside your scope') } as never);
     const result = await MirthImportService.importFromXml(channelXml({ exportData: exported(library('Globals')) }), { collisionMode: 'SKIP', dryRun: false });
@@ -475,7 +475,7 @@ describe('code template libraries in a channel export', () => {
   });
 
   it('that fail part way are reported with what was written', async () => {
-    vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 1, updated: 0, skipped: 0, errors: [] }, error: null });
+    vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 1, updated: 0, skipped: 0, errors: [], notices: [] }, error: null });
     vi.spyOn(CodeTemplateService, 'listLibraries').mockResolvedValue({ ok: true, value: [], error: null });
     vi.spyOn(CodeTemplateService, 'assertCanWriteLinks').mockResolvedValue({ ok: true, value: undefined, error: null });
     vi.spyOn(CodeTemplateService, 'createLibrary').mockResolvedValue({ ok: true, value: { id: 'l' }, error: null } as never);
@@ -492,7 +492,7 @@ describe('code template libraries in a channel export', () => {
   });
 
   it('that cannot be created leaves the others to be imported', async () => {
-    vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 1, updated: 0, skipped: 0, errors: [] }, error: null });
+    vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 1, updated: 0, skipped: 0, errors: [], notices: [] }, error: null });
     vi.spyOn(CodeTemplateService, 'listLibraries').mockResolvedValue({ ok: true, value: [], error: null });
     vi.spyOn(CodeTemplateService, 'assertCanWriteLinks').mockResolvedValue({ ok: true, value: undefined, error: null });
     vi.spyOn(CodeTemplateService, 'createLibrary')
@@ -507,7 +507,7 @@ describe('code template libraries in a channel export', () => {
   describe('when the library is here already', () => {
     const stored = { id: 'l', name: 'Globals', revision: 1, channelIds: ['5c000418-0000-4000-8000-0000000000ee'] };
     async function importOver(xml: string, collisionMode: 'SKIP' | 'OVERWRITE', channelIds: readonly string[] | null = stored.channelIds): Promise<{ readonly warnings: readonly string[]; readonly rescoped: number; readonly updated: number }> {
-      vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 1, updated: 0, skipped: 0, errors: [] }, error: null });
+      vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 1, updated: 0, skipped: 0, errors: [], notices: [] }, error: null });
       vi.spyOn(CodeTemplateService, 'listLibraries').mockResolvedValue({ ok: true, value: [{ ...stored, channelIds }], error: null } as never);
       vi.spyOn(CodeTemplateService, 'assertCanWriteLinks').mockResolvedValue({ ok: true, value: undefined, error: null });
       vi.spyOn(CodeTemplateService, 'listTemplates').mockResolvedValue({ ok: true, value: [{ id: 't', name: 'f', revision: 1 }], error: null } as never);
@@ -837,7 +837,7 @@ describe('importing copies (RENAME)', () => {
 
   async function imported(copies: ReadonlyMap<string, string>): Promise<{ entries: readonly ChannelExportEntry[]; warnings: readonly string[] }> {
     vi.spyOn(ChannelImportService, 'copyIds').mockResolvedValue(copies);
-    const importChannels = vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 2, updated: 0, skipped: 0, errors: [] }, error: null });
+    const importChannels = vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 2, updated: 0, skipped: 0, errors: [], notices: [] }, error: null });
     const result = await MirthImportService.importFromXml(file, { collisionMode: 'RENAME', dryRun: false });
     if (!result.ok) throw result.error;
     return { entries: importChannels.mock.calls[0]![0], warnings: result.value.convertResult.warnings };
@@ -958,7 +958,7 @@ describe('MIG-SAFE-03: a connector\'s sign-in and plugin settings', () => {
 
 describe('importing over a channel (OVERWRITE)', () => {
   it('passes on why each channel may not run, one disabled in Mirth included', async () => {
-    const importChannels = vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 0, updated: 1, skipped: 0, errors: [] }, error: null });
+    const importChannels = vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 0, updated: 1, skipped: 0, errors: [], notices: [] }, error: null });
     const props = '<scheme>FILE</scheme><host>/data/in</host><fileFilter>*</fileFilter><fileSizeMinimum>100</fileSizeMinimum>';
     const xml = channelXml({ source: { transport: 'File Reader', className: 'file.FileReceiverProperties', props }, exportData: '<metadata><enabled>false</enabled></metadata>' });
     const result = await MirthImportService.importFromXml(xml, { collisionMode: 'OVERWRITE', dryRun: false });

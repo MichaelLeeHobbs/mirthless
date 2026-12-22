@@ -23,6 +23,7 @@ import type { SelectChangeEvent } from '@mui/material/Select';
 import type { ServerRestoreResult } from '@galvanigraph/core-models';
 import { useBackup, useRestore } from '../../hooks/use-backup.js';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
+import { MessageList } from '../common/MessageList.js';
 
 function RestoreErrors({ sections }: { readonly sections: ServerRestoreResult['sections'] }): ReactNode {
   const withErrors = sections.filter((s) => s.errors.length > 0);
@@ -32,11 +33,7 @@ function RestoreErrors({ sections }: { readonly sections: ServerRestoreResult['s
       {withErrors.map((s) => (
         <Box key={s.section} sx={{ mb: 1.5 }}>
           <Typography variant="subtitle2">{s.section}</Typography>
-          <Box component="ul" sx={{ m: 0, pl: 3 }}>
-            {s.errors.map((message, i) => (
-              <Typography component="li" variant="body2" key={i} sx={{ wordBreak: 'break-word' }}>{message}</Typography>
-            ))}
-          </Box>
+          <MessageList messages={s.errors} />
         </Box>
       ))}
     </Box>
@@ -53,6 +50,7 @@ export function BackupRestoreSection(): ReactNode {
   const [fileName, setFileName] = useState('');
   const [restoreResult, setRestoreResult] = useState<ServerRestoreResult | null>(null);
   const [backupDialogOpen, setBackupDialogOpen] = useState(false);
+  const notices = restoreResult?.sections.flatMap((s) => s.notices ?? []) ?? [];
 
   const handleDownload = (reason: string): void => {
     setBackupDialogOpen(false);
@@ -187,6 +185,9 @@ export function BackupRestoreSection(): ReactNode {
             </TableBody>
           </Table>
           <RestoreErrors sections={restoreResult.sections} />
+          {notices.length > 0 ? (
+            <Alert severity="info" sx={{ mt: 2 }}><MessageList messages={notices} /></Alert>
+          ) : null}
         </Box>
       )}
 
