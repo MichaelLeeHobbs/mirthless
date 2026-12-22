@@ -4,7 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
-import { CONTENT_TYPE, createChannelSchema, type MessageStatus } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, channelExportSchema, createChannelSchema, type MessageStatus } from '@galvanigraph/core-models';
 import {
   adminActor, deleteTestChannel, describeIntegration, heldTransactions, insertTestChannel, loadServerModules, unwrap, waitForBlocked,
   type ServerModules, type TestActor,
@@ -73,6 +73,12 @@ describeIntegration('A new channel and what reads or writes several message tabl
   const processed = async (messageId: number): Promise<unknown> =>
     (await mods.pool.query<{ processed: boolean }>('SELECT processed FROM messages WHERE channel_id = $1 AND id = $2', [channelId, messageId])).rows[0]?.processed;
 
+  it('the creation takes the tables in the order these tests go by', async () => {
+    const { rows } = await mods.pool.query<{ source: string }>(`SELECT prosrc AS source FROM pg_proc WHERE proname = 'create_channel_partitions'`);
+    const list = /ARRAY\[([^\]]*)\]/.exec(rows[0]!.source)![1]!;
+    expect([...list.matchAll(/'(\w+)'/g)].map((m) => m[1])).toEqual(TABLES);
+  });
+
   it('the dashboard\'s statistics are read', async () => {
     const { StatisticsService } = await import('../../src/services/statistics.service.js');
     await message('SENT', 'QUEUED');
@@ -121,10 +127,8 @@ describeIntegration('A new channel and what reads or writes several message tabl
     expect(await processed(messageId)).toBeUndefined();
   });
 
-  it('a destination is resent to', async () => {
-    const { DeploymentService } = await import('../../src/services/deployment.service.js');
-    const { MessageReprocessService } = await import('../../src/services/message-reprocess.service.js');
-    const { getEngine } = await import('../../src/engine.js');
+  /** In place of the test's channel: a whole one, as the API makes it. */
+  async function withStoredChannel(work: () => Promise<void>): Promise<void> {
     const channel = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
       name: `itest-602-${randomUUID()}`, enabled: true, inboundDataType: 'RAW', outboundDataType: 'RAW',
       sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'return [];', pollingIntervalMs: 600_000 },
@@ -133,20 +137,48 @@ describeIntegration('A new channel and what reads or writes several message tabl
     const before = channelId;
     channelId = channel.id;
     try {
-      const messageId = await message('SENT', 'ERROR');
-      unwrap(await mods.MessageService.storeContent(channelId, messageId, 1, CONTENT_TYPE.SENT, 'PHI', 'RAW'));
-      unwrap(await mods.MessageService.markProcessed(channelId, messageId));
-      unwrap(await DeploymentService.deploy(channelId, actor));
-      if (getEngine().getRuntime(channelId)!.runtime.getState() !== 'STARTED') unwrap(await DeploymentService.start(channelId, actor));
-
-      expect(unwrap(await duringCreation('messages', () => MessageReprocessService.resendDestination(channelId, messageId, 1, actor)))).toMatchObject({ status: 'QUEUED' });
+      await work();
     } finally {
       await held.endAll();
-      await getEngine().dispose();
       unwrap(await mods.PartitionManagerService.dropPartitions(channelId));
       await deleteTestChannel(mods, channelId);
       channelId = before;
     }
+  }
+
+  it('a destination is resent to', async () => {
+    const { DeploymentService } = await import('../../src/services/deployment.service.js');
+    const { MessageReprocessService } = await import('../../src/services/message-reprocess.service.js');
+    const { getEngine } = await import('../../src/engine.js');
+    await withStoredChannel(async () => {
+      const messageId = await message('SENT', 'ERROR');
+      unwrap(await mods.MessageService.storeContent(channelId, messageId, 1, CONTENT_TYPE.SENT, 'PHI', 'RAW'));
+      unwrap(await mods.MessageService.markProcessed(channelId, messageId));
+      try {
+        unwrap(await DeploymentService.deploy(channelId, actor));
+        if (getEngine().getRuntime(channelId)!.runtime.getState() !== 'STARTED') unwrap(await DeploymentService.start(channelId, actor));
+
+        const resent = await duringCreation('messages', () => MessageReprocessService.resendDestination(channelId, messageId, 1, actor), 'select "connector_messages"."status"');
+        expect(unwrap(resent)).toMatchObject({ status: 'QUEUED' });
+      } finally {
+        await held.endAll();
+        await getEngine().dispose();
+      }
+    });
+  });
+
+  it('an import brings a deleted channel back', async () => {
+    const { ChannelExportService } = await import('../../src/services/channel-export.service.js');
+    const { ChannelImportService } = await import('../../src/services/channel-import.service.js');
+    await withStoredChannel(async () => {
+      await message('SENT', 'QUEUED');
+      const file = channelExportSchema.parse(JSON.parse(JSON.stringify(unwrap(await ChannelExportService.exportChannel(channelId)))));
+      unwrap(await mods.ChannelService.delete(channelId));
+
+      const imported = unwrap(await duringCreation('messages', () => ChannelImportService.importChannels(file.channels, 'OVERWRITE', actor, {})));
+
+      expect(imported).toMatchObject({ created: 1, errors: [], notices: [expect.stringContaining('Messages not delivered yet: 1.')] });
+    });
   });
 
   it('rows that a deleted message left behind are deleted', async () => {
