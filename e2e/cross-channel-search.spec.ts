@@ -4,9 +4,9 @@
 import { test, expect, type APIRequestContext, type Locator, type Page, type Response } from '@playwright/test';
 import { login } from './fixtures/auth.js';
 import { adminApi, createMllpChannel, deployAndStart, getData, removeChannel, removeChannelsNamed } from './fixtures/api.js';
-import { localTime } from './fixtures/local-time.js';
 import { sendMllpMessage } from './fixtures/mllp.js';
 import { searchTrafficUpTo } from './fixtures/traffic.js';
+import { toDateTimeLocal } from '../packages/web/src/lib/datetime-local.js';
 
 const CHANNEL_NAME = 'E2E Traffic Search Channel';
 const MLLP_PORT = 18681;
@@ -107,7 +107,7 @@ test.describe('Traffic & Triage', () => {
   });
 
   test('search applies and table updates', async ({ page }) => {
-    const from = localTime(new Date(message.receivedAt));
+    const from = toDateTimeLocal(message.receivedAt);
     expect(message.status).not.toBe('ERROR');
     const ownStatus = message.status ?? '';
 
@@ -132,7 +132,7 @@ test.describe('Traffic & Triage', () => {
     await ownStatusOnly;
     await expect(messageRow(page)).toHaveCount(1);
 
-    const tomorrow = localTime(new Date(Date.now() + 86_400_000));
+    const tomorrow = toDateTimeLocal(new Date(Date.now() + 86_400_000).toISOString());
     const fromTomorrow = searchResponse(page, 'dateFrom', new Date(tomorrow).toISOString());
     await page.getByLabel('From', { exact: true }).fill(tomorrow);
     await fromTomorrow;

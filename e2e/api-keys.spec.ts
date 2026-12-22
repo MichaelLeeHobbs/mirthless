@@ -3,7 +3,7 @@
 import { test, expect, request, type APIRequestContext } from '@playwright/test';
 import { login } from './fixtures/auth.js';
 import { API_BASE } from './fixtures/api.js';
-import { localTime } from './fixtures/local-time.js';
+import { toDateTimeLocal } from '../packages/web/src/lib/datetime-local.js';
 
 const RUN_ID = Date.now().toString(36);
 const KEY_NAME = `e2e-key-${RUN_ID}`;
@@ -30,7 +30,7 @@ test.describe.serial('API keys', () => {
     await dialog.getByLabel('Name').fill(KEY_NAME);
     await dialog.getByLabel('Permissions').click();
     await page.getByRole('option', { name: 'Read channels' }).click();
-    await dialog.getByLabel('Ends').fill(localTime(new Date(Date.now() + 30 * 86_400_000)));
+    await dialog.getByLabel('Ends').fill(toDateTimeLocal(new Date(Date.now() + 30 * 86_400_000).toISOString()));
     await dialog.getByRole('button', { name: 'Issue key' }).click();
 
     const shown = page.getByRole('dialog', { name: `Token for ${KEY_NAME}` });

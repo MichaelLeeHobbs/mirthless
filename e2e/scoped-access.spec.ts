@@ -3,8 +3,8 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { login } from './fixtures/auth.js';
-import { localTime } from './fixtures/local-time.js';
 import { API_BASE, adminApi, deleteOk, getData, postData, removeChannel } from './fixtures/api.js';
+import { toDateTimeLocal } from '../packages/web/src/lib/datetime-local.js';
 
 const RUN_ID = Date.now().toString(36);
 const USERNAME = `e2e-access-view-${RUN_ID}`;
@@ -73,7 +73,7 @@ test.describe.serial('Who can access a channel', () => {
     const row = page.getByRole('row', { name: new RegExp(USERNAME) });
     await expect(row).toContainText('channel-viewer');
 
-    await page.getByLabel('As of').fill(localTime(whileViewer));
+    await page.getByLabel('As of').fill(toDateTimeLocal(whileViewer.toISOString()));
     await expect(page.getByText(/^Through GalvaniGraph, as of /)).toBeVisible();
     await expect(row).toContainText('viewer · All channels');
     await expect(row).not.toContainText('channel-viewer');
