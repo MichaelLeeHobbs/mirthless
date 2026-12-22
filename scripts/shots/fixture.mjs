@@ -353,7 +353,7 @@ const alertDetail = {
   subjectTemplate: 'GalvaniGraph: ${channelName} errored', bodyTemplate: '${error}', reAlertIntervalMs: 900000, maxAlerts: 5,
 };
 
-const collection = { id: 'k1', name: 'pending-orders', description: 'Orders waiting for a result, by accession', indexedFields: ['accession', 'facility'], defaultTtlSeconds: 2592000, createdAt: ago(90000), updatedAt: ago(100) };
+const collection = { id: 'k1', name: 'pending-orders', description: 'Orders waiting for a result, by accession', indexedFields: ['accession', 'facility'], defaultTtlSeconds: 2592000, revision: 1, createdAt: ago(90000), updatedAt: ago(100) };
 
 const FACILITIES = ['North Campus', 'South Clinic', 'Main Hospital'];
 const collectionRecords = Array.from({ length: 12 }, (_, i) => ({
@@ -363,6 +363,7 @@ const collectionRecords = Array.from({ length: 12 }, (_, i) => ({
     ? `{"orderId":"ORD-${String(7700 + i)}","test":"CBC","status":"pending"}`
     : `MSH|^~\\&|EPIC|${FACILITIES[i % 3].toUpperCase().replace(' ', '_')}|LAB|LAB|20261026${String(1000 + i)}||ORM^O01|MSG${String(90000 + i)}|P|2.5.1\rPID|1||MRN${String(400 + i)}`,
   // Two are past their expiry. The page asks the real clock, so the others expire years from now.
+  revision: 1,
   expireAt: new Date(NOW + (i === 2 || i === 9 ? 0 : 3650 * 86400000) - i * 3600000).toISOString(),
   createdAt: ago(i * 7 + 2),
 }));
@@ -416,6 +417,7 @@ export function route(pathname, search) {
     return {
       deploy: '// Runs when any channel deploys\n', undeploy: '', preprocessor: 'return rawData;\n', postprocessor: '',
       languages: { deploy: 'TYPESCRIPT', undeploy: 'JAVASCRIPT', preprocessor: 'JAVASCRIPT', postprocessor: 'JAVASCRIPT' },
+      revisions: { deploy: 2, undeploy: 1, preprocessor: 1, postprocessor: 1 },
     };
   }
   if (p === '/resources') return [

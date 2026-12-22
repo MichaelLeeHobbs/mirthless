@@ -18,9 +18,9 @@
 - [ ] `GET /collections/:id/records` — returns `{ items, total }`, newest first by default; takes `page`, `pageSize` (≤500), `sort` (`createdAt`, `expireAt`, `payload`, `fields.<name>`), `order`, `q` and `in` *(automated: collection.itest.ts)*
 - [ ] `GET /collections/:id/records?sort=fields.bogus` (field not indexed) → 400
 - [ ] `POST /collections/:id/records` — adds a record (`fields`, `payload`, optional `expireAt`/`ttlSeconds`); requires `collections:write`
-- [ ] `PUT /collections/:id/records/:recordId` — changes the given `fields` (whole set), `payload` and/or `expireAt` (null = never); answers with the record's `id` only; 400 when none is given; 404 for a record in another collection *(automated: collection.controller.test.ts)*
+- [ ] `PUT /collections/:id/records/:recordId` — changes the given `fields` (whole set), `payload` and/or `expireAt` (null = never); answers with the record's `id` and `revision` only; 409 when a `revision` is sent that is not the stored one *(automated: edit-revisions.itest.ts)*; 400 when none is given; 404 for a record in another collection *(automated: collection.controller.test.ts)*
 - [ ] `DELETE /collections/:id/records/:recordId` — deletes one record; requires `collections:delete`
-- [ ] `PUT /collections/:id` — updates name/description/fields/TTL
+- [ ] `PUT /collections/:id` — updates name/description/fields/TTL; needs the `revision` it was read at, 409 when that is not the stored one *(automated: edit-revisions.itest.ts)*
 - [ ] `DELETE /collections/:id` — deletes the collection and cascades its records; requires `collections:delete`
 - [ ] Viewer role can read but not write/delete (403 on write/delete)
 

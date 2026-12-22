@@ -14,6 +14,7 @@ const scriptsData = {
   undeploy: 'undeploy-src',
   preprocessor: 'preprocessor-src',
   postprocessor: 'postprocessor-src',
+  revisions: { deploy: 1, undeploy: 1, preprocessor: 1, postprocessor: 1 },
 };
 
 vi.mock('react-router', () => ({

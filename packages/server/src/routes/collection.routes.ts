@@ -6,7 +6,7 @@ import {
   collectionRecordParamSchema,
   listRecordsQuerySchema,
   storeRecordSchema,
-  updateRecordSchema,
+  updateRecordRequestSchema,
 } from '@galvanigraph/core-models';
 import { CollectionController } from '../controllers/collection.controller.js';
 import { requirePermission } from '../middleware/permission.middleware.js';
@@ -44,7 +44,7 @@ router.post(
 router.put(
   '/:id/records/:recordId',
   requirePermission('collections:write'),
-  validate({ params: collectionRecordParamSchema, body: updateRecordSchema }),
+  validate({ params: collectionRecordParamSchema, body: updateRecordRequestSchema }),
   CollectionController.updateRecord,
 );
 

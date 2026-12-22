@@ -6,6 +6,7 @@ import {
   findRecordsSchema,
   listRecordsQuerySchema,
   updateRecordSchema,
+  updateRecordRequestSchema,
   collectionRecordParamSchema,
 } from '../collection.schema.js';
 
@@ -56,12 +57,12 @@ describe('createCollectionSchema', () => {
 
 describe('updateCollectionSchema', () => {
   it('accepts a partial update', () => {
-    const result = updateCollectionSchema.safeParse({ description: 'updated' });
+    const result = updateCollectionSchema.safeParse({ description: 'updated', revision: 2 });
     expect(result.success).toBe(true);
   });
 
   it('accepts nulling the TTL', () => {
-    const result = updateCollectionSchema.safeParse({ defaultTtlSeconds: null });
+    const result = updateCollectionSchema.safeParse({ defaultTtlSeconds: null, revision: 2 });
     expect(result.success).toBe(true);
   });
 
@@ -192,6 +193,24 @@ describe('updateRecordSchema', () => {
 
   it('rejects an expiry that is not an ISO date-time', () => {
     expect(updateRecordSchema.safeParse({ fields: {}, payload: '', expireAt: 'tomorrow' }).success).toBe(false);
+  });
+});
+
+describe('the revision of what an update was made on (D-442)', () => {
+  it('is needed for a collection', () => {
+    expect(updateCollectionSchema.safeParse({ description: 'updated' }).success).toBe(false);
+  });
+
+  it.each([{ payload: 'v2' }, { payload: 'v2', revision: 4 }])('may be left out for a record sent over the API: %j', (input) => {
+    expect(updateRecordRequestSchema.parse(input)).toEqual(input);
+  });
+
+  it('is not a change by itself', () => {
+    expect(updateRecordRequestSchema.safeParse({ revision: 4 }).success).toBe(false);
+  });
+
+  it('is nothing a script can send: its update is not checked', () => {
+    expect(updateRecordSchema.parse({ payload: 'v2', revision: 4 })).toEqual({ payload: 'v2' });
   });
 });
 

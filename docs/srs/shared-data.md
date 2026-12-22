@@ -41,7 +41,8 @@ Named data that every channel's scripts can use, whoever wrote the channel: the 
 | SHR-COL-07 | The system shall not return a record to a script or a person after its lifetime has ended. | P1 | Test | Proposed |
 | SHR-COL-08 | The system shall permanently delete a record within 24 hours after its lifetime has ended, whether or not scheduled message pruning is turned on. | P1 | Test | Proposed |
 | SHR-COL-09 | When a script's search that gives no limit matches more than 1,000 records, the system shall fail the search with an error that says so, instead of returning part of the matches or all of them. | P2 | Test | Proposed |
-| SHR-COL-10 | When a person or an API key changes a collection record, the system shall answer with the record's identifier only: what a record holds is given only to a caller who may read collection records. | P1 | Test | Proposed |
+| SHR-COL-10 | When a person or an API key changes a collection record, the system shall answer with the record's identifier and version only: what a record holds is given only to a caller who may read collection records. | P1 | Test | Proposed |
+| SHR-COL-11 | The system shall refuse to save a change to a collection, or a change to a record that names the version it was made on, when a newer version is stored, whoever or whatever made that one, and shall report a conflict and leave the stored version as it is. | P1 | Test | Proposed |
 
 - SHR-COL-01: source: D-177 point 2 (append-only, so high-volume writes do not race); D-204; docs/design/10-collections.md "Model".
 - SHR-COL-02: source: D-177 point 3; docs/user/scripting-api.md "Collections"; docs/design/10-collections.md "Query surface" (no ranges, joins or partial keys in the first version).
@@ -52,7 +53,8 @@ Named data that every channel's scripts can use, whoever wrote the channel: the 
 - SHR-COL-07: source: docs/design/10-collections.md "Model" ("default record lifetime"). conflict: D-377 shows an expired record to a person on the records page, marked, until it is pruned, so that they can correct it; D-377 kept, and the requirement's "or a person" is for its owner to decide.
 - SHR-COL-08: source: D-177 point 5, D-390; docs/design/10-collections.md "TTL". The 24 hours is the daily pruner schedule. conflict: the design reuses the pruner schedule, which is off until an administrator turns it on, while a collection promises a lifetime with no such condition; the lifetime kept.
 - SHR-COL-09: source: code only: a script may ask for at most 1,000 records, and a search that asks for no limit has none. Compare ROADMAP "Apply row limits in the database" for data sources.
-- SHR-COL-10: source: D-410; docs/user/access-control.md `collections:read`.
+- SHR-COL-10: source: D-410, D-442 (the version); docs/user/access-control.md `collections:read`.
+- SHR-COL-11: source: #632, D-442. A person's save in the console always names the version. An API client may leave it out for a record, because it may hold no permission to read one; the last save then wins. A script's change is never refused.
 
 ## Data sources (DSR)
 

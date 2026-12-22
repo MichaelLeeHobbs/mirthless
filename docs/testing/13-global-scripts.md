@@ -24,6 +24,7 @@
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
 | 7 | Script persists after reload | Save script → refresh page | Script content still present in editor | |
+| 7a | Two people change one script *(automated: edit-revisions.itest.ts, unsaved-edits.test.tsx)* | Open the page in two browsers, save a change to Deploy in one, then another in the other | The second save says that the script was modified by another user; what was typed stays | |
 | 8 | Each tab independent | Save code in Deploy, save different code in Preprocessor | Both retain their own content after reload | |
 
 ## Dirty Tracking

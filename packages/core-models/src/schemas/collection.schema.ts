@@ -27,6 +27,7 @@ export const updateCollectionSchema = z.object({
   description: z.string().optional(),
   indexedFields: z.array(collectionFieldName).min(1).max(32).optional(),
   defaultTtlSeconds: z.number().int().positive().nullable().optional(),
+  revision: z.number().int().positive(),
 });
 
 export type UpdateCollectionInput = z.infer<typeof updateCollectionSchema>;
@@ -83,16 +84,28 @@ export const listRecordsQuerySchema = z.object({
 
 export type ListRecordsQuery = z.infer<typeof listRecordsQuerySchema>;
 
-/** Only the keys given change; `fields` replaces the whole field set; `expireAt: null` never expires. */
-export const updateRecordSchema = z.object({
+const recordChanges = z.object({
   fields: z.record(z.string(), collectionScalar).optional(),
   payload: z.string().optional(),
   expireAt: z.string().datetime().nullable().optional(),
-}).refine((v) => v.fields !== undefined || v.payload !== undefined || v.expireAt !== undefined, {
-  message: 'give at least one of fields, payload or expireAt',
 });
 
+const changesSomething = (v: z.infer<typeof recordChanges>): boolean => (
+  v.fields !== undefined || v.payload !== undefined || v.expireAt !== undefined
+);
+const NOTHING_CHANGED = { message: 'give at least one of fields, payload or expireAt' };
+
+/** Only the keys given change; `fields` replaces the whole field set; `expireAt: null` never expires. */
+export const updateRecordSchema = recordChanges.refine(changesSomething, NOTHING_CHANGED);
+
 export type UpdateRecordInput = z.infer<typeof updateRecordSchema>;
+
+/** Over the API. Optional: a caller with `collections:write` alone cannot read a record's revision (D-410, D-442). */
+export const updateRecordRequestSchema = recordChanges
+  .extend({ revision: z.number().int().positive().optional() })
+  .refine(changesSomething, NOTHING_CHANGED);
+
+export type UpdateRecordRequest = z.infer<typeof updateRecordRequestSchema>;
 
 export const collectionUuidParamSchema = z.object({
   id: idSchema,

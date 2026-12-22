@@ -837,7 +837,7 @@ Logout in the console now ends the session on the server and waits for it. When 
 
 ## Editing a collection record answers with its id (D-410)
 
-`PUT /collections/:id/records/:recordId` answers with `{ "id": "..." }` instead of the whole record. A client that used the rest of the answer reads the record with `GET /collections/:id/records`, which needs `collections:read`, is recorded in the audit log and counts toward an API key's daily rows. That route has no filter by id: find the record by one of its indexed fields. The web page and channel scripts work as before.
+`PUT /collections/:id/records/:recordId` answers with `{ "id": "...", "revision": 4 }` instead of the whole record. A client that used the rest of the answer reads the record with `GET /collections/:id/records`, which needs `collections:read`, is recorded in the audit log and counts toward an API key's daily rows. That route has no filter by id: find the record by one of its indexed fields. The web page and channel scripts work as before.
 
 ## The reason a message could not be read quotes nothing of it (D-411)
 
@@ -975,6 +975,18 @@ Another broker, or a proxy in front of one, may have accepted the name, and can 
 - Kafka: when one name in `brokers` is of that kind, no broker is given a name, those with a valid name included.
 
 It then answers with its default certificate. If that is not for the host, or not from the issuer in `tls.caCertId`, the connection fails: use a valid host name for the broker.
+
+## A save of a global script or a collection needs its revision (D-442)
+
+A global script, a collection and a collection record now have a revision, which every change raises. A save made on an older one is refused with 409, and nothing is changed. The pages send it by themselves. A client of the API has to be changed before the upgrade if it saves global scripts or collections:
+
+- `PUT /global-scripts` needs `revisions` with the number of each script it changes, by script or by language, such as `{ "deploy": "...", "revisions": { "deploy": 3 } }`. `GET /global-scripts` gives them; 0 is a script that was never saved. Without it the answer is 400.
+- `PUT /collections/:id` needs `revision`, from `GET /collections/:id`. Without it the answer is 400.
+- `PUT /collections/:id/records/:recordId` takes `revision`, and works as before without it: the edit is then written over what is stored, a change somebody made in between included. Send it if your client can. The answer is now `{ "id": "...", "revision": 4 }`.
+
+After a 409, read again and make the change on what is stored now. Channel scripts are not affected: `getCollection(...).update` is never refused.
+
+The migration adds a column to three tables. That is quick on a large `collection_records` too, because Postgres does not rewrite the table for it.
 
 ## Standard upgrade (Docker)
 
