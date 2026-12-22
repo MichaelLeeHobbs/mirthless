@@ -26,6 +26,11 @@ export function EditGroupDialog({ group, onClose }: EditGroupDialogProps): React
   const updateGroup = useUpdateChannelGroup();
   const { notify } = useNotification();
 
+  // Closed during a save, the dialog could not show that the server refused it.
+  const handleClose = (): void => {
+    if (!updateGroup.isPending) onClose();
+  };
+
   const handleSave = (): void => {
     setError(null);
     updateGroup.mutate(
@@ -41,7 +46,7 @@ export function EditGroupDialog({ group, onClose }: EditGroupDialogProps): React
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+    <Dialog open onClose={handleClose} maxWidth="xs" fullWidth>
       <DialogTitle>Edit Group</DialogTitle>
       <DialogContent>
         {error ? (
@@ -56,7 +61,7 @@ export function EditGroupDialog({ group, onClose }: EditGroupDialogProps): React
         />
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={updateGroup.isPending}>Cancel</Button>
+        <Button onClick={handleClose} disabled={updateGroup.isPending}>Cancel</Button>
         <Button variant="contained" onClick={handleSave} disabled={updateGroup.isPending || !name.trim()}>
           Save
         </Button>

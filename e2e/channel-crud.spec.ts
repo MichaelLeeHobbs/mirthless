@@ -176,8 +176,8 @@ test.describe('Channel CRUD (Dashboard)', () => {
 
     await expect(page.getByRole('menuitem', { name: GROUP, exact: true })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Deploy all', exact: true })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Edit' })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: 'Edit', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Messages' })).toHaveCount(0);
   });
 
   test('configurable columns: toggle the Source column', async ({ page }) => {

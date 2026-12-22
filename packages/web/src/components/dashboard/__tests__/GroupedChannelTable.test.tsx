@@ -15,6 +15,7 @@ const notify = vi.fn();
 const IN_BOTH = [{ channelGroupId: 'g1', channelId: 'c1' }, { channelGroupId: 'g2', channelId: 'c1' }];
 let granted = new Set<string>(['channels:read', 'channels:write']);
 let everywhere = true;
+let saving = false;
 let onDragEnd: ((e: DragEndEvent) => void) | undefined;
 
 vi.mock('@dnd-kit/core', async (importOriginal) => {
@@ -29,7 +30,7 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
 });
 vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('../../../hooks/use-channel-groups.js', () => ({
-  useUpdateChannelGroup: () => ({ mutate: updateGroup, isPending: false }),
+  useUpdateChannelGroup: () => ({ mutate: updateGroup, isPending: saving }),
   useDeleteChannelGroup: () => ({ mutate: deleteGroup, isPending: false }),
   useSetChannelGroups: () => ({ mutateAsync: setGroups, isPending: false }),
   useChannelGroups: () => ({ data: [{ id: 'g1', name: 'Lab' }, { id: 'g2', name: 'Radiology' }, { id: 'g3', name: 'Pharmacy' }], error: null, refetch: vi.fn() }),
@@ -219,7 +220,7 @@ describe('GroupedChannelTable group description (#591)', () => {
   const field = (dialog: HTMLElement, label: string): HTMLInputElement => within(dialog).getByLabelText<HTMLInputElement>(label);
   const save = (dialog: HTMLElement): void => { fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })); };
 
-  afterEach(() => { everywhere = true; });
+  afterEach(() => { everywhere = true; saving = false; });
 
   it('is shown in the group\'s row to someone who may not change groups, whose menu does not offer Edit', () => {
     everywhere = false;
@@ -273,6 +274,14 @@ describe('GroupedChannelTable group description (#591)', () => {
     act(() => { answer.onSuccess(); });
     expect(screen.queryByRole('dialog', { name: 'Edit Group' })).toBeNull();
     expect(notify).toHaveBeenCalledWith('Group "Lab" saved', 'success');
+  });
+
+  it.each([{ saving: true, open: 1 }, { saving: false, open: 0 }])('leaves $open dialog open on Escape while saving is $saving', async ({ saving: now, open }) => {
+    saving = now;
+    render(withGroups(LAB));
+    fireEvent.keyDown(openEdit('Lab'), { key: 'Escape' });
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryAllByRole('dialog', { name: 'Edit Group' })).toHaveLength(open);
   });
 });
 
