@@ -34,7 +34,7 @@ export interface LibrarySummary {
   readonly templateCount: number;
   /** null: every channel. */
   readonly channelIds: readonly string[] | null;
-  /** Links outside the reader's code_templates:read scope, left out of `channelIds`. */
+  /** Links outside the scope the list was asked for, left out of `channelIds`. */
   readonly outsideScopeCount: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
