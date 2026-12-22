@@ -19,7 +19,7 @@ import pkg from 'dcmjs-dimse';
 import { resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
 import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData } from './dicom-receiver.js';
 import { DatasetStream } from './dataset-stream.js';
-import { fileHeader, readableDataset, startsWithFileMeta } from './dicom-file.js';
+import { fileHeader, MAX_UID_LENGTH, readableDataset, startsWithFileMeta } from './dicom-file.js';
 import { makeDirectory, syncDirectory } from './durable-file.js';
 import './quiet-libraries.js';
 
@@ -109,9 +109,8 @@ interface ReceiverOptions {
   readonly roots: FileRoots;
 }
 
-/** A DICOM UID (PS3.5 9.1): digits and dots, at most 64 characters. Nothing in it can leave a directory. */
+/** A DICOM UID (PS3.5 9.1) but for its length: digits and dots. Nothing in it can leave a directory. */
 const DICOM_UID = /^[0-9]+(\.[0-9]+)*$/;
-const MAX_UID_LENGTH = 64;
 
 /** The SOP Instance UID names the file, and the sending AE supplies it, so anything but a DICOM UID is refused (#313). */
 function checkedUid(uid: string): string {

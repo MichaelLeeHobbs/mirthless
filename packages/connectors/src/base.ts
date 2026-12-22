@@ -119,12 +119,19 @@ export function fillVariables(text: string, message: Pick<ConnectorMessage, 'var
 }
 
 /** Why a message can never be sent as it is. Thrown in {@link attemptSend}, which makes it final. */
-export class UnsendableError extends Error {}
+export class UnsendableError extends Error {
+  /** `tryCatch` keeps an error's own properties and not its class. */
+  readonly isUnsendable = true;
+}
+
+export function isUnsendable(err: unknown): err is Error & { readonly isUnsendable: true } {
+  return err instanceof Error && 'isUnsendable' in err && err.isUnsendable === true;
+}
 
 /** `tryCatch` for a send: an {@link UnsendableError} is an ERROR that no queue retries. */
 export function attemptSend(send: () => Promise<ConnectorResponse>): Promise<Result<ConnectorResponse>> {
   return tryCatch(() => send().catch((err: unknown) => {
-    if (!(err instanceof UnsendableError)) throw err;
+    if (!isUnsendable(err)) throw err;
     return { status: 'ERROR' as const, content: '', errorMessage: err.message, final: true as const };
   }));
 }
