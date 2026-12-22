@@ -1,5 +1,5 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { eq, and, gte, lte, inArray, desc, sql, type SQL } from 'drizzle-orm';
+import { asc, eq, and, gte, lte, inArray, desc, sql, type SQL } from 'drizzle-orm';
 import { db, type DbTransaction } from '../lib/db.js';
 import { messages, connectorMessages, channels } from '../db/schema/index.js';
 import { ALL_CHANNELS } from '@galvanigraph/core-models';
@@ -112,7 +112,7 @@ export class CrossChannelSearchService {
           .from(messages)
           .leftJoin(channels, eq(channels.id, messages.channelId))
           .where(whereClause)
-          .orderBy(desc(messages.receivedAt))
+          .orderBy(desc(messages.receivedAt), desc(messages.id), asc(messages.channelId))
           .limit(filters.limit)
           .offset(filters.offset);
         return { rows: page, shown: await shownConnectors(tx, page, filters.status ?? 'ERROR') };

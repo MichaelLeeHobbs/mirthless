@@ -92,7 +92,7 @@ export class MessageExportService {
         SELECT id, correlation_id, received_at, processed
         FROM messages m
         WHERE ${where}
-        ORDER BY received_at DESC
+        ORDER BY received_at DESC, id DESC
         LIMIT ${query.limit}
       `);
 

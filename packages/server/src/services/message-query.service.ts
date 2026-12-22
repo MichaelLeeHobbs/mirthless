@@ -155,7 +155,7 @@ export class MessageQueryService {
         SELECT id, correlation_id, received_at, processed, processed_at
         FROM messages
         WHERE ${whereClause}
-        ORDER BY ${sql.raw(sortCol)} ${sortDirection}
+        ORDER BY ${sql.raw(sortCol)} ${sortDirection}, id ${sortDirection}
         LIMIT ${filters.limit}
         OFFSET ${filters.offset}
       `);

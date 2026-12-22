@@ -724,7 +724,7 @@ export class ChannelService {
           })
           .from(channels)
           .where(visible)
-          .orderBy(channels.name)
+          .orderBy(asc(channels.name), asc(channels.id))
           .limit(query.pageSize)
           .offset(offset),
         db

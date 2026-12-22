@@ -38,8 +38,8 @@ async function fetchRows(query: EventExportQuery, scope: ChannelScope): Promise<
     .from(events);
 
   const rows = where !== undefined
-    ? await dataQuery.where(where).orderBy(desc(events.createdAt)).limit(query.maxRows)
-    : await dataQuery.orderBy(desc(events.createdAt)).limit(query.maxRows);
+    ? await dataQuery.where(where).orderBy(desc(events.createdAt), desc(events.id)).limit(query.maxRows)
+    : await dataQuery.orderBy(desc(events.createdAt), desc(events.id)).limit(query.maxRows);
 
   return rows;
 }
