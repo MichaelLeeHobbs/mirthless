@@ -813,10 +813,10 @@ An update of a data source that changes its host, port, database, user or TLS se
 `POST /api/v1/auth/login` now answers every refused sign-in 401 `INVALID_CREDENTIALS`, with a message that says the username or password is wrong or the account is locked or disabled.
 
 - A client that looked for 429 `ACCOUNT_LOCKED` or 403 `ACCOUNT_DEACTIVATED` from this route no longer gets them. 429 now means only the limit per client address.
-- Someone whose account is locked is no longer told so, or for how long. The Users page shows a locked or disabled account, and the audit log has the reason of each refusal (`USER_LOGIN_FAILED`).
-- When the database cannot be read, the route answers 503 instead of 401.
+- Someone whose account is locked is no longer told so, or for how long. An administrator finds the reason of each refusal in the audit log (`USER_LOGIN_FAILED`; for a lock `invalid_password_locked` and then `account_locked`), and can use Unlock on the Users page at any time. That page shows whether an account is disabled, not whether it is locked.
+- When the server cannot check the sign-in, because of the database for example, the route answers 503 instead of 401. It still counts as a failed attempt of the client address.
 
-Every character of a password now counts. bcrypt reads 72 bytes, so a longer password was checked by its first 72 (72 characters without accents or symbols outside ASCII). Every existing password keeps working as it did. People with a password that long should set it again, under Change Password; it can be the same one. The server cannot tell who they are. After a downgrade, a password of 72 bytes or more set on the new version does not work, and an admin has to reset it.
+Every character of a password now counts. bcrypt reads 72 bytes (72 characters, fewer with accents or symbols outside ASCII), so a password of 72 bytes or more was checked by its first 72. Every existing password keeps working as it did. People with a password that long should set it again, under Change Password; it can be the same one. The server cannot tell who they are. After a downgrade, a password of 72 bytes or more set on the new version does not work, and another admin has to reset it: before a downgrade, make sure that one admin has a shorter one.
 
 ## Wrong current passwords count towards the account lock (D-415)
 

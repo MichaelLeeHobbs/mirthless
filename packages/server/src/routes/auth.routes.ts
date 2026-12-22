@@ -7,7 +7,8 @@ import { authJsonBody } from '../middleware/body-limit.middleware.js';
 import { z } from 'zod/v4';
 
 const loginSchema = z.object({
-  username: z.string().min(1, 'Username is required'),
+  // PostgreSQL refuses U+0000 in text, which would read as a server that is down.
+  username: z.string().min(1, 'Username is required').refine((v) => !v.includes('\0'), 'Username is not valid'),
   password: z.string().min(1, 'Password is required'),
 });
 

@@ -170,7 +170,7 @@ export class AuthService {
         // An API key's principal never signs in with a password (D-313).
         .where(and(eq(users.username, username), eq(users.kind, USER_KIND.PERSON)));
 
-      // Before anything else is looked at, so that every refusal takes as long.
+      // Before anything else is looked at: every refusal costs the same check (AUTH-LOG-11).
       const valid = await verifyPassword(password, user?.passwordHash ?? UNKNOWN_USER_HASH);
 
       if (!user) {

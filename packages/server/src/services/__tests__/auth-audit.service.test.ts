@@ -67,7 +67,7 @@ describe('AuthService.login audit', () => {
     { account: 'locked', found: [user({ lockedUntil: new Date(Date.now() + 60_000) })], hash: 'h' },
     { account: 'disabled', found: [user({ enabled: false })], hash: 'h' },
     { account: 'enabled', found: [user()], hash: 'h' },
-  ])('checks one password for an account that is $account, so that each answer takes as long', async ({ found, hash }) => {
+  ])('checks one password for an account that is $account (AUTH-LOG-11)', async ({ found, hash }) => {
     selectResult = found;
     countedRow = [{ failedLoginAttempts: 1 }];
     const bcrypt = (await import('bcrypt')).default;
