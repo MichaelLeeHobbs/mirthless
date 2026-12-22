@@ -30,7 +30,7 @@ Rank is by demand score only. Call: build, have (already ours), consider, partne
 | 25 | MSG1 | Message search: slow, no saved filters, bulk IDs, regex, cancel | 46 | Partial | N4. |
 | 26 | CON2 | TLS on MLLP and every connector without a paid plugin | 45.7 | Partial | TCP TLS and certificates exist; DICOM TLS open ([8], #350). |
 | 27 | DT5 | X12/EDI and NCPDP support | 45.5 | Partial | X12 on the path API shipped (D-258). Open: envelope validation, 999/TA1, batch splitting, NCPDP (N1). OS116: no mature open-source engine does X12 well, so this is a differentiator. |
-| 28 | SCR9 | Code template libraries: backwards dependencies, no find-usages, fragile import | 45 | Partial | Library-to-channel scoping done (D-249); editor control and find-usages open (N12). |
+| 28 | SCR9 | Code template libraries: backwards dependencies, no find-usages, fragile import | 45 | Partial | Library-to-channel scoping done, with its editor control (D-249, #266); find-usages open. |
 | 29 | CON1 | TCP/MLLP robustness: resets, keepalive, socket leaks, framing | 44.9 | Partial | #311, #352. Biggest Q&A theme by count. Framing configurable (D-253), but a destination connects only when a message needs it, retries a refused connection in a tight loop and sets no TCP keepalive, and the receiver closes a connection idle for 300 s. |
 | 30 | MON6 | Per-channel logs, channel name on every line, logs in the UI, SIEM forwarding | 44.9 | Partial | Log viewer exists; filter by channel. Script logger output is discarded (#164). |
 | 31 | MON5 | External monitoring: Prometheus, health checks, NMS, OpenTelemetry hooks | 44.8 | Partial | /metrics and health endpoints exist; per-channel labels (N10) and OTel (B4) open. |
