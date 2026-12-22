@@ -88,10 +88,10 @@ test.describe('Authentication', () => {
 
   test('signing out ends a request that is still under way', async ({ page }) => {
     await login(page);
-    const held = (url: URL): boolean => url.pathname.endsWith('/api/v1/tags');
+    const held = (url: URL): boolean => url.pathname.endsWith('/api/v1/system');
     await page.route(held, () => undefined);
     const asked = page.waitForRequest((r) => held(new URL(r.url())));
-    await page.getByRole('link', { name: 'Tags' }).click();
+    await page.getByRole('link', { name: 'System Info' }).click();
     const request = await asked;
     const ended = page.waitForEvent('requestfailed', (r) => r === request);
 
