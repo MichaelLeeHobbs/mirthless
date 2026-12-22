@@ -11,6 +11,7 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['test/integration/**/*.itest.ts'],
+    globalSetup: ['test/integration/_leftover-channels.ts'],
     passWithNoTests: true,
     // Suites share one database; sequential files avoid connection storms.
     fileParallelism: false,

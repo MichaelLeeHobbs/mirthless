@@ -116,6 +116,16 @@ describeIntegration('channel scope on channel routes (real Postgres)', () => {
     return ((await res.json()) as { data: T }).data;
   }
 
+  async function everyChannel(token: string): Promise<string[]> {
+    const ids: string[] = [];
+    for (let page = 1, pages = 1; page <= pages; page += 1) {
+      const list = await data<{ data: { id: string }[]; pagination: { totalPages: number } }>(token, `/channels?pageSize=100&page=${String(page)}`);
+      ids.push(...list.data.map((c) => c.id));
+      pages = list.pagination.totalPages;
+    }
+    return ids;
+  }
+
   const ours = (ids: readonly (string | null | undefined)[]): string[] =>
     ids.filter((id): id is string => id === LAB_CHANNEL || id === RAD_CHANNEL).sort();
 
@@ -126,7 +136,7 @@ describeIntegration('channel scope on channel routes (real Postgres)', () => {
     );
     try {
       const lists: readonly (readonly [string, (token: string) => Promise<string[]>])[] = [
-        ['channels', async (t) => ours((await data<{ data: { id: string }[] }>(t, '/channels?pageSize=100')).data.map((c) => c.id))],
+        ['channels', async (t) => ours(await everyChannel(t))],
         ['statistics', async (t) => ours((await data<{ channelId: string }[]>(t, '/channels/statistics')).map((s) => s.channelId))],
         ['memberships', async (t) => ours((await data<{ channelId: string }[]>(t, '/channel-groups/memberships')).map((m) => m.channelId))],
         ['export', async (t) => ours((await data<{ channels: { id: string }[] }>(t, '/channels/export')).channels.map((c) => c.id))],

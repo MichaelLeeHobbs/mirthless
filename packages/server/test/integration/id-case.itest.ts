@@ -7,7 +7,7 @@ import type { Server } from 'node:http';
 import type { ChannelAccessView, IssuedApiKey } from '@galvanigraph/core-models';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import {
-  apiCall, closeServer, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole,
+  apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole,
   type ApiAnswer, type ServerModules, type TestUser,
 } from './_setup.js';
 
@@ -110,9 +110,7 @@ describeIntegration('ids sent in capitals (real Postgres, real engine)', () => {
     await engineMod?.getEngine().dispose();
     if (alerts.length > 0) await mods.pool.query('DELETE FROM alerts WHERE id = ANY($1::uuid[])', [alerts]);
     if (libraries.length > 0) await mods.pool.query('DELETE FROM code_template_libraries WHERE id = ANY($1::uuid[])', [libraries]);
-    await mods.pool.query('DELETE FROM channel_dependencies WHERE channel_id = ANY($1::uuid[])', [channelIds]);
-    await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = ANY($1::uuid[])', [channelIds]);
-    await mods.pool.query('UPDATE channels SET deleted_at = now() WHERE id = ANY($1::uuid[])', [channelIds]);
+    for (const id of channelIds) await deleteTestChannel(mods, id);
     await mods.pool.query('DELETE FROM users WHERE id IN (SELECT user_id FROM api_keys WHERE issued_by = ANY($1::uuid[]))', [users]);
     await mods.pool.query('DELETE FROM roles WHERE key_role AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.role_id = roles.id)');
     await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
