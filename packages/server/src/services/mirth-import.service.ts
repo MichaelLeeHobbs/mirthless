@@ -21,6 +21,8 @@ import {
   type CodeTemplateImportCounts, type MirthCodeTemplateLibrary,
 } from './mirth-code-templates.js';
 import { connectorType, connectorTypeOfClass, connectorTypeOfTransport } from './mirth-connectors.js';
+import { databaseReaderHold, databaseReaderWarnings } from './mirth-database-reader.js';
+import { dataTypeChanges, dataTypeWarnings } from './mirth-data-types.js';
 import { httpListenerHold, httpListenerProperties, httpListenerWarnings, httpSenderHold, httpSenderProperties, httpSenderWarnings } from './mirth-http.js';
 import { mirthOnlyWarning } from './mirth-only-constructs.js';
 import {
@@ -31,6 +33,7 @@ import { referenceNames, referenceWarnings, renameReferences } from './mirth-ref
 import {
   filterOf, unrunnableStepWarnings, mirthDataType, responseTransformer, responseTransformerWarnings, scriptElements, transforms, transformerSteps,
 } from './mirth-steps.js';
+import { tcpListenerHold, tcpListenerProperties, tcpListenerWarnings, tcpSenderHold, tcpSenderProperties, tcpSenderWarnings } from './mirth-tcp.js';
 import { getBoolean, getNestedRecord, getNumber, getString, numberOrReference, stringList, toRecordList } from './mirth-xml.js';
 import { withCopies } from '../lib/import-copies.js';
 import { batchRefusal } from '../lib/batch-source.js';
@@ -500,19 +503,25 @@ function convertSourceConnector(
   const properties: Record<string, unknown> = {
     ...(remote?.properties ?? extractConnectorProperties(propsNode, finalType, 'source')),
     ...pollingInterval(propsNode),
-    ...(getBoolean(getNestedRecord(propsNode, 'sourceConnectorProperties') ?? {}, 'processBatch', false) ? { processBatch: true } : {}),
+    ...(splitsBatches(propsNode) ? { processBatch: true } : {}),
     ...(finalType === 'FILE' ? fileReaderIgnoreDot(propsNode) : {}),
   };
-  if (finalType === 'DATABASE') warnings.push(...databaseWarnings(propsNode, properties['vendor'], 'Database Reader', channelName));
+  if (finalType === 'DATABASE') {
+    warnings.push(...databaseWarnings(propsNode, properties['vendor'], 'Database Reader', channelName), ...databaseReaderWarnings(propsNode, channelName));
+  }
   if (finalType === 'FILE') warnings.push(...fileConnectorWarnings(propsNode, properties, 'File Reader', channelName));
   if (finalType === 'DICOM') warnings.push(...dicomWarnings(propsNode, 'source', 'DICOM Listener', channelName));
   if (finalType === 'HTTP') warnings.push(...httpListenerWarnings(propsNode, channelName));
-  if (finalType === 'TCP_MLLP') warnings.push(...tcpEncodingWarnings(propsNode, properties, 'TCP Listener', channelName));
+  if (finalType === 'TCP_MLLP') {
+    warnings.push(...tcpEncodingWarnings(propsNode, properties, 'TCP Listener', channelName), ...tcpListenerWarnings(propsNode, channelName));
+  }
+  warnings.push(...dataTypeWarnings(sourceConnector, SOURCE_TRANSFORMER, channelName));
+  const split = batchScriptHold(sourceConnector);
+  if (split) warnings.push(`Channel "${channelName}": ${split}`);
   warnings.push(...pluginWarnings(propsNode, transportName ?? 'source', channelName, finalType === 'HTTP'));
   const type = remote?.type ?? finalType;
   warnings.push(...referenceWarnings({ type, direction: 'source', label: transportName ?? finalType, properties }, channelName));
-  const polling = pollingWarning(propsNode, channelName);
-  if (polling) warnings.push(polling);
+  warnings.push(...pollingWarnings(propsNode, channelName));
   return { type, properties };
 }
 
@@ -772,6 +781,22 @@ function disablingSettings(mirthChannel: Record<string, unknown>): string[] {
   return [...sourceHolds(mirthChannel), ...attachmentHolds(mirthChannel, destinations), ...destinations.flatMap(destinationHolds)];
 }
 
+const SOURCE_TRANSFORMER = 'its source transformer';
+
+/** A Mirth 3.0 TCP Listener has the setting among its own. */
+function splitsBatches(propsNode: Record<string, unknown>): boolean {
+  return getBoolean(getNestedRecord(propsNode, 'sourceConnectorProperties') ?? {}, 'processBatch', getBoolean(propsNode, 'processBatch', false));
+}
+
+/** For HL7 only: a batch of any other type is refused as such, whatever splits it. */
+function batchScriptHold(source: Record<string, unknown>): string | null {
+  if ((extractDataType(source, 'inbound') ?? 'HL7V2') !== 'HL7V2') return null;
+  const inbound = getNestedRecord(getNestedRecord(source, 'transformer') ?? {}, 'inboundProperties') ?? {};
+  const split = getString(getNestedRecord(inbound, 'batchProperties') ?? {}, 'splitType') ?? '';
+  return splitsBatches(getNestedRecord(source, 'properties') ?? {}) && split === 'JavaScript'
+    ? 'its source splits a batch with a script in Mirth, and GalvaniGraph would split it at each MSH segment' : null;
+}
+
 function sourceHolds(mirthChannel: Record<string, unknown>): string[] {
   const reasons: string[] = [];
   const source = getNestedRecord(mirthChannel, 'sourceConnector') ?? {};
@@ -785,6 +810,13 @@ function sourceHolds(mirthChannel: Record<string, unknown>): string[] {
   if (plugin) reasons.push(plugin);
   const http = type === 'HTTP' ? httpListenerHold(propsNode) : null;
   if (http) reasons.push(http);
+  const tcp = type === 'TCP_MLLP' ? tcpListenerHold(propsNode) : null;
+  if (tcp) reasons.push(tcp);
+  const rows = type === 'DATABASE' ? databaseReaderHold(propsNode) : null;
+  if (rows) reasons.push(rows);
+  const split = batchScriptHold(source);
+  if (split) reasons.push(split);
+  reasons.push(...dataTypeChanges(source, SOURCE_TRANSFORMER));
   if (type === 'TCP_MLLP' && getBoolean(propsNode, 'dataTypeBinary', false)) {
     reasons.push('its TCP Listener receives binary data, which GalvaniGraph reads as text');
   }
@@ -826,9 +858,9 @@ function destinationHolds(dest: Record<string, unknown>): string[] {
   if (type === 'TCP_MLLP' && getBoolean(propsNode, 'dataTypeBinary', false)) {
     reasons.push(`the TCP Sender "${name}" sends binary data, which GalvaniGraph writes as text`);
   }
-  if (type === 'TCP_MLLP' && getBoolean(propsNode, 'ignoreResponse', false) && convertQueueSettings(dest, propsNode).queueMode !== 'NEVER') {
-    reasons.push(`the TCP Sender "${name}" ignores the answer in Mirth, and its queue would send a message again until it gets one here`);
-  }
+  const queued = convertQueueSettings(dest, propsNode).queueMode !== 'NEVER';
+  const tcp = type === 'TCP_MLLP' ? tcpSenderHold({ dest, propsNode, queued }, name) : null;
+  if (tcp) reasons.push(tcp);
   if (type === 'FILE' && binaryOverSftp(propsNode)) {
     reasons.push(`the File Writer "${name}" writes binary files over SFTP, which GalvaniGraph writes as text`);
   }
@@ -836,7 +868,7 @@ function destinationHolds(dest: Record<string, unknown>): string[] {
   if (plugin) reasons.push(plugin);
   const changed = type === 'SMTP' ? smtpHold(propsNode, name) : type === 'HTTP' ? httpSenderHold(propsNode, name) : null;
   if (changed) reasons.push(changed);
-  reasons.push(...templateHolds(dest, propsNode, name));
+  reasons.push(...templateHolds(dest, propsNode, name), ...dataTypeChanges(dest, `the transformer of "${name}"`));
   return [...reasons, ...responseTransformer(dest).holds];
 }
 
@@ -863,9 +895,21 @@ function pollingInterval(propsNode: Record<string, unknown>): Record<string, unk
   return ms > 0 ? { pollingIntervalMs: ms } : {};
 }
 
-function pollingWarning(propsNode: Record<string, unknown>, channelName: string): string | null {
+/** Written so by Mirth before 3.3, whose interval polling always began with a poll. */
+const INTERVAL_BEFORE_3_3 = 'interval';
+
+function pollingWarnings(propsNode: Record<string, unknown>, channelName: string): string[] {
   const poll = getNestedRecord(propsNode, 'pollConnectorProperties');
-  if (!poll) return null;
+  if (!poll) return [];
+  const schedule = scheduleWarning(poll, channelName);
+  return [
+    ...(schedule === null ? [] : [schedule]),
+    ...(getBoolean(poll, 'pollOnStart', getString(poll, 'pollingType') === INTERVAL_BEFORE_3_3)
+      ? [`Channel "${channelName}": the source polls as soon as it starts in Mirth, and here for the first time one polling interval later`] : []),
+  ];
+}
+
+function scheduleWarning(poll: Record<string, unknown>, channelName: string): string | null {
   const type = mirthPollingType(poll);
   const prefix = `Channel "${channelName}": the source polls`;
   const fallback = "; GalvaniGraph polls only at an interval, so it imported with the connector's default interval. Set its polling interval before deploying";
@@ -904,20 +948,8 @@ function extractConnectorProperties(propsNode: Record<string, unknown>, connecto
 
   switch (connectorType) {
     case 'TCP_MLLP': {
-      const host = getString(propsNode, 'listenerConnectorProperties')
-        ?? getString(getNestedRecord(propsNode, 'listenerConnectorProperties'), 'host');
-      const port = getNestedRecord(propsNode, 'listenerConnectorProperties');
-      if (host) result['host'] = host;
-      if (port) {
-        const portVal = getString(port, 'port');
-        if (portVal) result['port'] = Number(portVal);
-      }
-      // For dispatcher
-      const remoteAddress = getString(propsNode, 'remoteAddress');
-      if (remoteAddress) result['host'] = remoteAddress;
-      const remotePort = getString(propsNode, 'remotePort');
-      if (remotePort) result['port'] = numberOrReference(remotePort);
-      Object.assign(result, sendTemplate(propsNode, 'template'), tcpFraming(propsNode), mirthCharset(propsNode));
+      const settings = direction === 'source' ? tcpListenerProperties(propsNode) : { ...sendTemplate(propsNode, 'template'), ...tcpSenderProperties(propsNode) };
+      Object.assign(result, settings, mirthCharset(propsNode));
       break;
     }
     case 'HTTP': {
@@ -1147,13 +1179,6 @@ function sendTemplate(propsNode: Record<string, unknown>, key: string): Record<s
   return { template: renameReferences(template, { 'message.messageId': 'messageId' }) };
 }
 
-function tcpFraming(propsNode: Record<string, unknown>): Record<string, unknown> {
-  const mode = getNestedRecord(propsNode, 'transmissionModeProperties') ?? {};
-  const start = (getString(mode, 'startOfMessageBytes') ?? '0B').toUpperCase();
-  const end = (getString(mode, 'endOfMessageBytes') ?? '1C0D').toUpperCase();
-  return start === '0B' && end === '1C0D' ? {} : { frameStart: start, frameEnd: end };
-}
-
 interface ChannelContext extends WarningSink {
   readonly inboundDataType: string;
 }
@@ -1203,8 +1228,8 @@ function convertDestination(dest: Record<string, unknown>, idx: number, context:
   const properties = withRawDataRenamed(remote?.properties ?? extractConnectorProperties(propsNode, mirthType, 'destination'), dest);
   const queue = convertQueueSettings(dest, propsNode);
   const queued = queue.queueMode !== 'NEVER';
-  warnings.push(...destinationSettingWarnings({ type: mirthType, propsNode, properties, name, queued }, channelName));
-  warnings.push(...pluginWarnings(propsNode, label, channelName));
+  warnings.push(...destinationSettingWarnings({ dest, type: mirthType, propsNode, properties, name, queued }, channelName));
+  warnings.push(...pluginWarnings(propsNode, label, channelName), ...dataTypeWarnings(dest, `the transformer of "${name}"`, channelName));
   warnings.push(...referenceWarnings({ type, direction: 'destination', label, properties }, channelName));
   warnings.push(...queueWarnings(type, queue).map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
   const response = responseTransformer(dest);
@@ -1232,15 +1257,8 @@ function withRawDataRenamed(properties: Record<string, unknown>, dest: Record<st
     : { ...properties, template: renameReferences(template, { 'message.rawData': 'message.encodedData' }) };
 }
 
-function tcpAnswerWarnings(propsNode: Record<string, unknown>, queued: boolean, prefix: string): string[] {
-  if (getBoolean(propsNode, 'ignoreResponse', false)) {
-    return [`${prefix} ignores the answer in Mirth; GalvaniGraph waits for an acknowledgement, and a message that gets none is an ERROR or is sent again by its queue`];
-  }
-  return !queued || getBoolean(propsNode, 'queueOnResponseTimeout', true) ? []
-    : [`${prefix} does not queue a message again in Mirth when it gets no answer in time; GalvaniGraph's queue sends it again`];
-}
-
 interface ConvertedDestination {
+  readonly dest: Record<string, unknown>;
   readonly type: string;
   readonly propsNode: Record<string, unknown>;
   readonly properties: Record<string, unknown>;
@@ -1248,14 +1266,14 @@ interface ConvertedDestination {
   readonly queued: boolean;
 }
 
-function destinationSettingWarnings({ type, propsNode, properties, name, queued }: ConvertedDestination, channelName: string): string[] {
+function destinationSettingWarnings({ dest, type, propsNode, properties, name, queued }: ConvertedDestination, channelName: string): string[] {
   switch (type) {
     case 'DATABASE': return databaseWarnings(propsNode, properties['vendor'], `Database Writer "${name}"`, channelName);
     case 'FILE': return fileConnectorWarnings(propsNode, properties, `File Writer "${name}"`, channelName);
     case 'DICOM': return dicomWarnings(propsNode, 'destination', `DICOM Sender "${name}"`, channelName);
     case 'TCP_MLLP': return [
       ...tcpEncodingWarnings(propsNode, properties, `TCP Sender "${name}"`, channelName),
-      ...tcpAnswerWarnings(propsNode, queued, `Channel "${channelName}": the TCP Sender "${name}"`),
+      ...tcpSenderWarnings({ dest, propsNode, queued }, name, channelName),
     ];
     case 'SMTP': return smtpWarnings(propsNode, name, channelName);
     case 'HTTP': return httpSenderWarnings(propsNode, name, channelName);
