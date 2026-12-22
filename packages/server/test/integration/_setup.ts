@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { IssuedApiKey } from '@galvanigraph/core-models';
+import type { PoolClient } from 'pg';
 import { describe, expect } from 'vitest';
 import { INTEGRATION_WAIT_MS } from '../time-budgets.js';
 
@@ -202,6 +203,34 @@ export async function waitForBlocked(pool: ServerModules['pool'], queryPrefix: s
   }
   throw new Error(`No statement starting "${queryPrefix}" ever blocked on the locked row`);
 }
+
+/** Transactions that a test keeps open, so what they lock stays locked. End them all in `afterEach`. */
+export function heldTransactions(pool: () => ServerModules['pool']): {
+  readonly hold: (statement: string, params?: readonly unknown[]) => Promise<PoolClient>;
+  readonly end: (holder: PoolClient, how: 'COMMIT' | 'ROLLBACK') => Promise<void>;
+  readonly endAll: () => Promise<void>;
+} {
+  const open = new Set<PoolClient>();
+  const end = async (holder: PoolClient, how: 'COMMIT' | 'ROLLBACK'): Promise<void> => {
+    open.delete(holder);
+    await holder.query(how);
+    holder.release();
+  };
+  return {
+    hold: async (statement, params = []) => {
+      const holder = await pool().connect();
+      open.add(holder);
+      await holder.query('BEGIN');
+      await holder.query(statement, [...params]);
+      return holder;
+    },
+    end,
+    endAll: async () => { for (const holder of [...open]) await end(holder, 'ROLLBACK'); },
+  };
+}
+
+/** Long enough for a queue consumer, which polls every second, to have looked at its queue twice. */
+export const lookedTwice = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 2_500); });
 
 type ResultLike<T> =
   | { readonly ok: true; readonly value: T }

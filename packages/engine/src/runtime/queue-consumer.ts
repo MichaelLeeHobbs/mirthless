@@ -360,11 +360,11 @@ export class QueueConsumer {
     );
   }
 
-  /** A row whose status was not saved stays PENDING, and deploy re-queues PENDING rows, so it is retried, never lost. */
+  /** A row whose status was not saved stays PENDING, and the next deploy at the latest re-queues it, so it is retried, never lost. */
   private async reportUnrecorded(msg: QueuedMessage, what: string, cause: string): Promise<void> {
     await this.alert(
       `Queued destination ${String(msg.metaDataId)} could not save ${what} for message ` +
-      `${String(msg.messageId)}: ${cause}. It stays PENDING and is re-queued on the next deploy.`,
+      `${String(msg.messageId)}: ${cause}. It stays PENDING and is re-queued at the next deploy at the latest.`,
     );
   }
 

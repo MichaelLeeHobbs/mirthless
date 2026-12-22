@@ -131,7 +131,11 @@ export interface DeployedChannel {
    * every message, calls are no-ops.
    */
   readonly recoverOnce: () => Promise<void>;
-  /** Releases queue claims left by a server stop. Run before the queue consumers start. */
+  /**
+   * Releases queue claims left by a server stop. Every start awaits it before the queue consumers start.
+   * Returns early when the channel begins to stop: read `runSignal` before starting them.
+   * After one that failed, the next call tries again; after one that did not, calls are no-ops.
+   */
   readonly resetClaimsOnce: () => Promise<void>;
   /** When the channel last received a message (or last (re)started); drives NO_MESSAGES alerts. */
   readonly activity: { lastAt: number };
@@ -676,6 +680,8 @@ const SILENCE_CHECK_INTERVAL_MS = 30_000;
 const ALERTS_READ_MS = 30_000;
 /** Longest a destination send may take when the connector sets no shorter timeout of its own. */
 const SEND_BACKSTOP_MS = 300_000;
+/** How often a start that waits for the claim reset says so. */
+const CLAIM_RESET_REPORT_MS = 60_000;
 const RAW_NOT_STORED = 'Not finished after a server stop: its raw content is not stored, so it cannot be run again. '
   + 'No destination was sent to, but its scripts may have run. Check whether the channel has received it again before you send it again.';
 /** How long an undeploy waits for crash recovery to end the messages it was working on. */
@@ -698,6 +704,8 @@ export class EngineManager {
   private readonly deploying = new Set<string>();
   /** The messages and recoveries still being worked on, by channel, whichever deployment of it began them. */
   private readonly working = new Map<string, Set<Promise<void>>>();
+  /** The last claim reset of each channel, whichever deployment of it began that. */
+  private readonly claimResets = new Map<string, Promise<boolean>>();
   private alertChanges = 0;
   private alertsRefreshed = Promise.resolve();
   private alertsRefreshQueued = false;
@@ -1074,27 +1082,17 @@ export class EngineManager {
       throw runtimeNotDeployed(result.error);
     }
 
-    // Recover messages left unprocessed by a prior crash/restart on the first
-    // start. Best-effort: failures are logged, never allowed to abort a start.
-    // Claims a queue consumer held when the server stopped go back to QUEUED.
-    // This must finish before the consumers start: reset afterwards, it would
-    // also release a message a consumer had just claimed, and send it twice.
-    let claimsReset = false;
+    let claimsReset: Promise<void> | null = null;
     const resetClaimsOnce = async (): Promise<void> => {
-      if (claimsReset) return;
-      claimsReset = true;
-      const queues = await MessageService.waitingByDestination(channel.id);
-      if (!queues.ok) {
-        logger.error({ channelId: channel.id, errMsg: queues.error.message }, 'Could not read which destinations messages wait for');
-      }
-      for (const { metaDataId } of queues.ok ? queues.value : channel.destinations) {
-        const reset = await MessageService.resetPending(channel.id, metaDataId);
-        if (!reset.ok) {
-          logger.error({ channelId: channel.id, metaDataId, errMsg: reset.error.message }, 'Failed to reset PENDING messages');
-        }
-      }
+      claimsReset ??= this.resetClaims(channel).then((complete) => { if (!complete) claimsReset = null; });
+      await this.endsUnlessStopped(channel.id, claimsReset, {
+        runSignal: runtime.runSignal, raiseAlert, everyMs: CLAIM_RESET_REPORT_MS,
+        waiting: 'The queues of the channel do not send yet: the release of what a server stop left claimed has not ended',
+      });
     };
 
+    // Recover messages left unprocessed by a prior crash/restart on the first
+    // start. Best-effort: failures are logged, never allowed to abort a start.
     let heldReported = false;
     let recovered = false;
     let recovering = Promise.resolve();
@@ -1150,6 +1148,33 @@ export class EngineManager {
     return true;
   }
 
+  /**
+   * Claims a queue consumer held when the server stopped go back to QUEUED. No consumer of the channel
+   * may run meanwhile: a message it had just claimed would read QUEUED while it is being sent, and could
+   * be deleted then (#468). So a reset that an earlier deployment left under way ends first.
+   * False when some could not be released.
+   */
+  private resetClaims(channel: ChannelDetail): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      const queues = await MessageService.waitingByDestination(channel.id);
+      if (!queues.ok) {
+        logger.error({ channelId: channel.id, errMsg: queues.error.message }, 'Could not read which destinations messages wait for; the next start of the channel tries again');
+      }
+      let complete = queues.ok;
+      for (const { metaDataId } of queues.ok ? queues.value : channel.destinations) {
+        const reset = await MessageService.resetPending(channel.id, metaDataId);
+        if (!reset.ok) {
+          complete = false;
+          logger.error({ channelId: channel.id, metaDataId, errMsg: reset.error.message }, 'Failed to reset PENDING messages; the next start of the channel tries again');
+        }
+      }
+      return complete;
+    };
+    const reset = (this.claimResets.get(channel.id) ?? Promise.resolve()).then(run, run);
+    this.claimResets.set(channel.id, reset);
+    return reset;
+  }
+
   private track<T>(channelId: string, work: Promise<T>): Promise<T> {
     const working = this.working.get(channelId) ?? new Set<Promise<void>>();
     this.working.set(channelId, working);
@@ -1169,9 +1194,21 @@ export class EngineManager {
     { runSignal, raiseAlert }: Pick<ChannelRecovery, 'runSignal' | 'raiseAlert'>,
   ): Promise<boolean> {
     if (earlierWork.length === 0) return true;
-    while (!(await settleWithin(Promise.all(earlierWork), SEND_BACKSTOP_MS, runSignal))) {
+    return this.endsUnlessStopped(channelId, Promise.all(earlierWork), {
+      runSignal, raiseAlert, everyMs: SEND_BACKSTOP_MS,
+      waiting: 'Crash recovery is waiting: an earlier deployment of the channel is still sending a message',
+    });
+  }
+
+  /** Waits as long as it takes, and says so each time `everyMs` has passed. False when the channel began to stop first. */
+  private async endsUnlessStopped(
+    channelId: string,
+    work: Promise<unknown>,
+    { runSignal, raiseAlert, everyMs, waiting }: Pick<ChannelRecovery, 'runSignal' | 'raiseAlert'> & { readonly everyMs: number; readonly waiting: string },
+  ): Promise<boolean> {
+    while (!(await settleWithin(work, everyMs, runSignal))) {
       if (runSignal.aborted) return false;
-      const errorMessage = 'Crash recovery is waiting: an earlier deployment of the channel is still sending a message. If that never ends, restart the server';
+      const errorMessage = `${waiting}. If that never ends, restart the server`;
       logger.error({ channelId }, errorMessage);
       await raiseAlert({ channelId, errorType: 'DESTINATION_CONNECTOR', errorMessage, timestamp: Date.now() });
     }
@@ -1348,8 +1385,6 @@ export class EngineManager {
   /**
    * Recover unprocessed messages for a freshly deployed channel.
    *
-   * - Stale PENDING claims (in-flight dispatches interrupted by a crash) are reset
-   *   to QUEUED so the queue consumers redeliver them.
    * - A message not routed yet is run again from its stored raw content, as the same message. Without
    *   that it ends in ERROR.
    * - RECEIVED destination messages are redispatched from their stored SENT content and variables.

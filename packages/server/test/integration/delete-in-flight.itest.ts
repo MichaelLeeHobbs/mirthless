@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createChannelSchema, type MessageStatus } from '@galvanigraph/core-models';
 import type { PoolClient } from 'pg';
-import { adminActor, describeIntegration, loadServerModules, unwrap, WAIT, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, describeIntegration, heldTransactions, loadServerModules, unwrap, WAIT, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
 
 describeIntegration('Deleting a message that is still worked on (real Postgres, real database destination)', () => {
@@ -16,7 +16,7 @@ describeIntegration('Deleting a message that is still worked on (real Postgres, 
   let reprocess: typeof import('../../src/services/message-reprocess.service.js').MessageReprocessService;
   let engineMod: typeof import('../../src/engine.js');
   let channelId: string;
-  const holders: PoolClient[] = [];
+  const { hold, end, endAll } = heldTransactions(() => mods.pool);
 
   beforeAll(async () => {
     mods = await loadServerModules();
@@ -32,7 +32,7 @@ describeIntegration('Deleting a message that is still worked on (real Postgres, 
   });
 
   afterEach(async () => {
-    for (const holder of [...holders]) await end(holder, 'ROLLBACK');
+    await endAll();
     if (engineMod.getEngine().getRuntime(channelId)) {
       await deployment.stop(channelId, actor);
       await deployment.undeploy(channelId, actor);
@@ -57,21 +57,6 @@ describeIntegration('Deleting a message that is still worked on (real Postgres, 
     await createChannel(queueMode);
     unwrap(await deployment.deploy(channelId, actor));
     if (engineMod.getEngine().getRuntime(channelId)!.runtime.getState() !== 'STARTED') unwrap(await deployment.start(channelId, actor));
-  }
-
-  /** Runs it in a transaction that stays open until `end`. */
-  async function hold(statement: string, params: string[] = []): Promise<PoolClient> {
-    const holder = await mods.pool.connect();
-    holders.push(holder);
-    await holder.query('BEGIN');
-    await holder.query(statement, params);
-    return holder;
-  }
-
-  async function end(holder: PoolClient, how: 'COMMIT' | 'ROLLBACK'): Promise<void> {
-    holders.splice(holders.indexOf(holder), 1);
-    await holder.query(how);
-    holder.release();
   }
 
   const partnerDoesNotAnswer = (): Promise<PoolClient> => hold(`LOCK TABLE ${TABLE} IN ACCESS EXCLUSIVE MODE`);
