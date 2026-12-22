@@ -86,7 +86,7 @@ describe('CollectionController.createRecord', () => {
 });
 
 describe('CollectionController.updateRecord', () => {
-  it('updates the record named in the URL and answers with its id, not what it holds', async () => {
+  it('SHR-COL-10: updates the record named in the URL and answers with its id, not what it holds', async () => {
     mockService.updateRecord.mockResolvedValue({ ok: true, value: RECORD });
     const body = { fields: {}, payload: 'p', expireAt: null };
     const res = makeRes();

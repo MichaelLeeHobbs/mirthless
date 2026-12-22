@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  changedLoginFields,
   createDataSourceSchema,
   updateDataSourceSchema,
   dbQueryInputSchema,
@@ -90,5 +91,26 @@ describe('dbQueryInputSchema', () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.data.params).toEqual(['a', 1, true]);
+  });
+});
+
+describe('SEC-CRD-04: changedLoginFields', () => {
+  const stored = {
+    name: 'reporting-db', description: '', host: 'db.internal', port: 5432, database: 'reports', user: 'ro',
+    readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000,
+  };
+
+  it('names each setting that decides where the password goes, and no other', () => {
+    const change = {
+      name: 'other', description: 'other', host: 'other', port: 1, database: 'other', user: 'other',
+      readOnly: false, tls: false, maxConnections: 1, statementTimeoutMs: 1_000, maxRows: 1,
+    };
+
+    expect(changedLoginFields(stored, change)).toEqual(['host', 'port', 'database', 'user', 'tls']);
+  });
+
+  it('names none for settings left out or given as they are stored', () => {
+    expect(changedLoginFields(stored, {})).toEqual([]);
+    expect(changedLoginFields(stored, stored)).toEqual([]);
   });
 });
