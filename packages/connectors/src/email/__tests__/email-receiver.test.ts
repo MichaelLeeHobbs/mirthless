@@ -799,6 +799,31 @@ describe('EmailReceiver', () => {
       receiver = null;
     });
 
+    it.each(['onStop', 'onHalt'] as const)('%s ends a connect of the poll cycle, and the next start polls at once (#484)', async (end) => {
+      const lost = makeMockClient();
+      lost.fetchUnread.mockRejectedValue(new Error('Connection lost'));
+      const hung = makeMockClient();
+      let fail = (err: Error): void => { void err; };
+      vi.mocked(hung.connect).mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
+      vi.mocked(hung.destroy).mockImplementation(() => { fail(new Error('Connection not available')); });
+      const next = makeMockClient([makeMessage({ uid: 3 })]);
+      const clients = [lost, hung, next];
+      const { logger, errors } = makeMockLogger();
+      receiver = new EmailReceiver(makeConfig(), () => clients.shift()!, logger);
+      receiver.setDispatcher(makeDispatcher());
+      await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(hung.connect).toHaveBeenCalledOnce();
+
+      expect((await receiver[end]()).ok).toBe(true);
+      expect(hung.destroy).toHaveBeenCalledOnce();
+      expect((await receiver.onStart()).ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(next.markRead).toHaveBeenCalledExactlyOnceWith(3);
+      expect(errors).toEqual([]);
+    });
+
     it('a halt closes an idle connection without asking a server that may not answer (#413)', async () => {
       const client = makeMockClient();
       vi.mocked(client.disconnect).mockReturnValue(new Promise(() => { /* never */ }));
