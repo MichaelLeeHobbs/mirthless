@@ -129,13 +129,21 @@ describe('a TCP Sender', () => {
     expectWarned(sender({ overrideLocalBinding: 'true', localAddress: '10.0.0.5' }), 'connects from the address 10.0.0.5');
   });
 
+  const UNVALIDATED: ReadonlyArray<readonly [string, Record<string, string>, SenderOptions]> = [
+    ['does not validate the answer', {}, { queue: '<validateResponse>false</validateResponse>' }],
+    ['does not validate it, as Mirth 3.0 wrote that', { processHL7ACK: 'false' }, {}],
+    ['gets answers that are not HL7', {}, { answerType: 'RAW' }],
+  ];
   const LENIENT: ReadonlyArray<readonly [string, SenderOptions, string]> = [
-    ['does not validate the answer', { queue: '<validateResponse>false</validateResponse>' }, 'takes any answer as delivered'],
-    ['gets answers that are not HL7', { answerType: 'RAW' }, 'takes any answer as delivered'],
     ['counts a refusal as delivered', { validation: { rejectedACKCode: '' } }, 'takes the answers AR, CR as delivered'],
     ['takes an answer to another message', { validation: { validateMessageControlId: 'false' } }, 'takes an answer that names another message as delivered'],
   ];
   const withQueue = (queue: string, options: SenderOptions): string => queue.replace('</destinationConnectorProperties>', `${options.queue ?? ''}</destinationConnectorProperties>`);
+
+  it.each(UNVALIDATED)('that %s is warned about, with a queue or without', (_what, properties, options) => {
+    expectWarned(sender(properties, { ...options, queue: withQueue(QUEUE, options) }), 'sends a message again until the partner answers AA or CA');
+    expectWarned(sender(properties, { ...options, queue: withQueue(NO_QUEUE, options) }), 'takes any answer as delivered in Mirth; a message');
+  });
 
   it.each(LENIENT)('that %s holds the channel when it queues: the message would go out again', (_what, options, text) => {
     const result = sender({}, { ...options, queue: withQueue(QUEUE, options) });
