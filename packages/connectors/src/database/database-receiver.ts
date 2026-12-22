@@ -34,6 +34,7 @@ export interface DatabaseReceiverConfig {
   readonly pollingIntervalMs: number;
   readonly rowFormat: RowFormat;
   readonly tls?: boolean;
+  readonly serverPublicKey?: string;
   /** Default PostgreSQL. */
   readonly vendor?: DatabaseVendor;
 }

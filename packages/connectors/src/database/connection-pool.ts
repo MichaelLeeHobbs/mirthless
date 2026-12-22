@@ -16,6 +16,8 @@ export interface PoolConfig {
   readonly statementTimeoutMs?: number;
   /** Verifies against the system trust store. Without it, rows and credentials travel in plain text. */
   readonly tls?: boolean;
+  /** MySQL only: see `serverKey` in mysql-pool.ts. */
+  readonly serverPublicKey?: string;
 }
 
 const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
@@ -29,6 +31,7 @@ export interface ConnectorConnection {
   readonly username: string;
   readonly password: string;
   readonly tls?: boolean;
+  readonly serverPublicKey?: string;
 }
 
 export function toPoolConfig(connection: ConnectorConnection, statementTimeoutMs?: number): PoolConfig {
@@ -42,6 +45,7 @@ export function toPoolConfig(connection: ConnectorConnection, statementTimeoutMs
     idleTimeoutMs: 30_000,
     connectionTimeoutMs: 10_000,
     tls: connection.tls === true,
+    ...(connection.serverPublicKey === undefined ? {} : { serverPublicKey: connection.serverPublicKey }),
     ...(statementTimeoutMs === undefined ? {} : { statementTimeoutMs }),
   };
 }

@@ -51,7 +51,7 @@ const SOURCE_MUST_DECIDE: Readonly<Record<SourceConnectorType, readonly string[]
     'directory', 'fileFilter', 'ignoreDot', 'pollingIntervalMs', 'sortBy', 'charset', 'binary', 'checkFileAge', 'fileAgeMs',
     'postAction', 'moveToDirectory', 'processBatch',
   ],
-  DATABASE: ['vendor', 'host', 'port', 'database', 'username', 'tls'],
+  DATABASE: ['vendor', 'host', 'port', 'database', 'username', 'tls', 'serverPublicKey'],
   JAVASCRIPT: ['script', 'scriptLanguage', 'pollingIntervalMs', 'processBatch'],
   CHANNEL: ['channelId', 'processBatch'],
   DICOM: [
@@ -67,7 +67,7 @@ const DESTINATION_MUST_DECIDE: Readonly<Record<DestinationConnectorType, readonl
   TCP_MLLP: ['host', 'port', 'tls'],
   HTTP: ['url', 'parameters', 'headers', 'basicAuth', 'scheme', 'tls'],
   FILE: ['directory', 'outputPattern', 'charset', 'binary', 'tempFileEnabled', 'appendMode', 'template'],
-  DATABASE: ['vendor', 'host', 'port', 'database', 'username', 'tls'],
+  DATABASE: ['vendor', 'host', 'port', 'database', 'username', 'tls', 'serverPublicKey'],
   JAVASCRIPT: ['script', 'scriptLanguage', 'template'],
   SMTP: ['host', 'port', 'secure', 'requireTLS', 'authUser'],
   CHANNEL: ['targetChannelId', 'waitForResponse', 'template'],

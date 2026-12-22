@@ -1,7 +1,8 @@
+import mysql from 'mysql2/promise';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { DATABASE_VENDOR, MysqlPool } from '../../../index.js';
+import { createDestinationConnector, DATABASE_VENDOR, MysqlPool } from '../../../index.js';
 import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
-import { describeMysql, requireMysql } from './gates.js';
+import { describeMysql, mysqlRootPassword, requireMysql } from './gates.js';
 
 const TABLE = 'itest_db_source';
 const PROCEDURE = 'itest_db_slow_insert';
@@ -239,5 +240,50 @@ describeMysql('DATABASE on a real MySQL', () => {
       expect(lost.ok).toBe(false);
       expect((await limited.transaction((tx) => tx.query(ID, []))).ok).toBe(true);
     });
+  });
+});
+
+describeMysql('DATABASE on a MySQL that has not seen the user log in since it started', () => {
+  const USER = 'itest_cold';
+  const PASSWORD = 'cold-pw';
+  let root: mysql.Connection;
+
+  async function login(extra: { readonly serverPublicKey?: string } = {}): Promise<{ readonly ok: boolean; readonly message: string }> {
+    const { host, port, database } = requireMysql();
+    const writer = createDestinationConnector('DATABASE', { vendor: DATABASE_VENDOR.MYSQL, host, port, database, username: USER, password: PASSWORD, query: 'SELECT 1', ...extra });
+    const started = await writer.onStart();
+    await writer.onStop();
+    return { ok: started.ok, message: started.ok ? '' : started.error.message };
+  }
+
+  beforeAll(async () => {
+    const { host, port } = requireMysql();
+    root = await mysql.createConnection({ host, port, user: 'root', password: mysqlRootPassword, allowPublicKeyRetrieval: true });
+  });
+
+  beforeEach(async () => {
+    // A new user is not in the server's password cache, as nobody is after a restart.
+    await root.query(`DROP USER IF EXISTS ${USER}`);
+    await root.query(`CREATE USER ${USER} IDENTIFIED BY '${PASSWORD}'`);
+    await root.query(`GRANT SELECT ON ${requireMysql().database}.* TO ${USER}`);
+  });
+
+  afterAll(async () => {
+    await root.query(`DROP USER IF EXISTS ${USER}`);
+    await root.end();
+  });
+
+  it('CONN-DB-07: logs in without TLS with the key of the server', async () => {
+    const [rows] = await root.query<mysql.RowDataPacket[]>("SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key'");
+
+    expect(await login({ serverPublicKey: String(rows[0]?.['Value']) })).toEqual({ ok: true, message: '' });
+  });
+
+  it('CONN-DB-07: refuses to ask the server for its key, and says what to set', async () => {
+    const { ok, message } = await login();
+
+    expect(ok).toBe(false);
+    expect(message).toContain('turn on tls');
+    expect(message).toContain('serverPublicKey');
   });
 });

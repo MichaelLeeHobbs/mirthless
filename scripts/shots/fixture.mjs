@@ -162,7 +162,8 @@ const billingDetail = {
   sourceConnectorProperties: { directory: '/data/billing', fileFilter: '*.csv', pollingIntervalMs: 60000 },
   destinations: [
     { id: 'd6', metaDataId: 1, name: 'Partner billing DB', enabled: true, connectorType: 'DATABASE',
-      properties: { vendor: 'mysql', host: 'billing-db.example.test', port: 3306, database: 'billing', username: 'galvanigraph', password: '', tls: true,
+      properties: { vendor: 'mysql', host: 'billing-db.example.test', port: 3306, database: 'billing', username: 'galvanigraph', password: '', tls: false,
+        serverPublicKey: '-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBExample\n-----END PUBLIC KEY-----',
         query: 'INSERT INTO charges (mrn, code, amount) VALUES (${mrn}, ${code}, ${amount})', useTransaction: true, returnGeneratedKeys: false },
       queueMode: 'ON_FAILURE', retryCount: 3, retryIntervalMs: 10000, rotateQueue: false, queueThreadCount: 1, waitForPrevious: false },
   ],

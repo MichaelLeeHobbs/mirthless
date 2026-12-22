@@ -855,6 +855,12 @@ The error a FHIR destination stores and alerts with no longer holds text from th
 
 Errors stored before the upgrade keep their text until the message is pruned.
 
+## A MySQL connection without TLS needs TLS or the server's public key (#538)
+
+A DATABASE connector on MySQL 8 without `tls` used to ask the server for its public key when the server wanted the password encrypted, which it does for a user's first login after it restarts. Anyone on the network in between could answer with a key of their own and read the password, so the connector no longer asks (D-418). **Such a channel goes on working after the upgrade and then fails after the partner's MySQL restarts**, or at once if that server has not seen the user log in since it started. The error starts with `MySQL wants the password encrypted for this login`.
+
+Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls` off. Turn on `tls`, or set the new `serverPublicKey` (in the editor, **Server public key**) to the server's key, and deploy the channel again ([DATABASE security](../user/connector-reference.md#database-security)). A user with `sha256_password` needs one of them at every login. A user with `mysql_native_password` is not affected.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

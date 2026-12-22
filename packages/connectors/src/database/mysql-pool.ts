@@ -1,5 +1,6 @@
 // Serves MySQL and MariaDB.
 
+import { createPublicKey } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import { settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
 import { TimeoutError, withTimeout } from '../timeout.js';
@@ -59,6 +60,27 @@ async function serverSession(connection: Queryable & Pick<mysql.Connection, 'thr
   return { id: id === connection.threadId ? id : null, server: String(rows[0]?.['name']) };
 }
 
+const KEY_NEEDED = 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED';
+const KEY_NEEDED_TEXT = 'MySQL wants the password encrypted for this login, and the connection has neither TLS nor the public key of the server. '
+  + 'It does so for the first login after it restarts, and also when the username or password is wrong. If they are right, '
+  + "turn on tls, or set serverPublicKey to the value of SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key' on that server";
+
+/**
+ * The key someone set. mysql2 can also ask the server for it (`allowPublicKeyRetrieval`), but over a plain
+ * connection anyone in between can answer with a key of their own and read the password.
+ */
+function serverKey({ tls, serverPublicKey = '' }: PoolConfig): { readonly serverPublicKey?: string } {
+  const pem = serverPublicKey.trim();
+  if (tls === true || pem === '') return {};
+  try {
+    // Node takes a private key too, and nothing masks this setting.
+    if (!pem.includes('PRIVATE KEY') && createPublicKey(pem).asymmetricKeyType === 'rsa') return { serverPublicKey: pem };
+  } catch {
+    // Reported below: OpenSSL's text does not say which setting it is about.
+  }
+  throw new Error('serverPublicKey is not an RSA public key in PEM form (-----BEGIN PUBLIC KEY-----)');
+}
+
 export class MysqlPool implements DatabasePool {
   private pool: mysql.Pool | null = null;
   private options: mysql.ConnectionOptions = {};
@@ -79,6 +101,7 @@ export class MysqlPool implements DatabasePool {
         password: config.password,
         connectTimeout: config.connectionTimeoutMs,
         ...(config.tls === true ? { ssl: { rejectUnauthorized: true } } : {}),
+        ...serverKey(config),
         // Values stay exact: big integers, decimals and dates come back as text.
         supportBigNumbers: true,
         bigNumberStrings: true,
@@ -97,7 +120,9 @@ export class MysqlPool implements DatabasePool {
 
   private async connection(): Promise<Connection> {
     if (!this.pool) throw new Error('Pool not initialized — call create() first');
-    const connection = await this.pool.getConnection();
+    const connection = await this.pool.getConnection().catch((err: unknown) => {
+      throw (err as { code?: unknown } | null)?.code === KEY_NEEDED ? new Error(KEY_NEEDED_TEXT, { cause: err }) : err;
+    });
     const underlying = (connection as unknown as { connection: object }).connection;
     const known = this.sessions.get(underlying);
     if (known) return { connection, session: known, lost: false, stopped: false };

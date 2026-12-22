@@ -62,6 +62,19 @@ describe('Database type field', () => {
     expect(lastProps).toMatchObject({ vendor: 'postgresql', port: 3307 });
   });
 
+  it.each([['Database Writer', false], ['Database Reader', true]])('asks for the server key on a %s for MySQL without TLS only', (_form, source) => {
+    renderForm({ host: 'db', vendor: 'mysql', port: 3306, database: 'd' }, source);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Server public key' }), { target: { value: 'PEM' } });
+    expect(lastProps).toMatchObject({ serverPublicKey: 'PEM' });
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Encrypt the connection (TLS)' }));
+    expect(screen.queryByRole('textbox', { name: 'Server public key' })).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: 'Encrypt the connection (TLS)' }));
+
+    chooseVendor('PostgreSQL');
+    expect(screen.queryByRole('textbox', { name: 'Server public key' })).toBeNull();
+  });
+
   it('says an imported database with no driver will not deploy', () => {
     renderForm({ host: 'db', vendor: 'sqlserver', port: 1433, database: 'd', query: 'INSERT 1' });
     expect(screen.getByText(/no driver for sqlserver, so this channel will not deploy/)).toBeTruthy();
