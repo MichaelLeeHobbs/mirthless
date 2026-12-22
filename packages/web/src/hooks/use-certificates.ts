@@ -1,12 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { CreateCertificateInput, UpdateCertificateInput, CertificateListQuery } from '@galvanigraph/core-models';
+import type { CertificateType, CreateCertificateInput, UpdateCertificateInput, CertificateListQuery } from '@galvanigraph/core-models';
 import { api } from '../api/client.js';
 
 export interface CertificateSummary {
   readonly id: string;
   readonly name: string;
   readonly description: string | null;
-  readonly type: string;
+  readonly type: CertificateType;
   readonly fingerprint: string;
   readonly issuer: string;
   readonly subject: string;
@@ -19,7 +19,6 @@ export interface CertificateSummary {
 
 export interface CertificateDetail extends CertificateSummary {
   readonly certificatePem: string;
-  readonly privateKeyPem: string | null;
 }
 
 const CERT_KEYS = {
@@ -86,7 +85,11 @@ export function useUpdateCertificate(): ReturnType<typeof useMutation<Certificat
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: CERT_KEYS.all }); },
+    onSuccess: (saved, { id }) => {
+      // The dialog stays open after a key was removed, and says so even when the next read fails.
+      queryClient.setQueryData(CERT_KEYS.detail(id), saved);
+      void queryClient.invalidateQueries({ queryKey: CERT_KEYS.all });
+    },
   });
 }
 

@@ -976,6 +976,23 @@ Another broker, or a proxy in front of one, may have accepted the name, and can 
 
 It then answers with its default certificate. If that is not for the host, or not from the issuer in `tls.caCertId`, the connection fails: use a valid host name for the broker.
 
+## Certificates edited on the page may have lost their private key (#645)
+
+In every earlier version, changing anything about a certificate on the **Certificates** page, even only its description, also deleted its stored private key. The page did not say so, and nothing brings the key back after the upgrade. From this version on, an update keeps the key unless you paste another one or press **Remove Private Key**. Changes made through the API kept the key all along, unless the request sent `privateKeyPem: null`.
+
+**A channel that uses such a certificate still runs, and fails at its next deploy or server restart**, the restart of this upgrade included: an HTTP source with `scheme` HTTPS, or an HTTP, KAFKA or AMQP connector with a client certificate. The error is `Server certificate <id> has no private key; cannot terminate TLS` or `Client certificate <id> has no private key; cannot use for mutual TLS`.
+
+So before you upgrade or restart, list the certificates without a key:
+
+```sql
+SELECT id, name, type, created_at, updated_at
+FROM certificates
+WHERE coalesce(private_key_pem, '') = ''
+ORDER BY name;
+```
+
+One that was never changed (`updated_at` equals `created_at`) was added without a key. A CA certificate needs none. For each other one that a connector uses as its server or client certificate, open it on the **Certificates** page of the version you run, paste the key (from where the certificate was issued, or from `private_key_pem` in a database backup made before the edit), and press **Update**. Until you have upgraded, a later edit there deletes the key again. After the upgrade, the page's **Private Key** column shows which certificates have one.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
