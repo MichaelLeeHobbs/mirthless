@@ -16,7 +16,7 @@ vi.mock('../../../hooks/use-channels.js', () => ({
   useToggleChannelEnabled: () => ({ mutate: toggleEnabledMutate }),
 }));
 vi.mock('../../../hooks/use-permissions.js', () => ({
-  usePermissions: () => ({ has: (p: string) => granted.has(p) }),
+  usePermissions: () => ({ hasOnGroups: (p: string, groupIds: readonly string[]) => granted.has(p) && groupIds.includes('g1') }),
 }));
 
 import { ChannelContextMenu } from '../ChannelContextMenu.js';
@@ -28,6 +28,7 @@ function renderMenu(props: Partial<Parameters<typeof ChannelContextMenu>[0]> = {
         menuState={{ mouseX: 10, mouseY: 10 }}
         channelId="ch-1"
         channelName="My Channel"
+        groupIds={['g1']}
         state="STOPPED"
         enabled={true}
         onClose={vi.fn()}
