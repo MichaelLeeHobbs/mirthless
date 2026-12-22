@@ -29,6 +29,7 @@ import {
 } from '../hooks/use-config-map.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
 import { usePermissions } from '../hooks/use-permissions.js';
+import { MIXED_LINE_ENDS_NOTE, mixesLineEnds, typedOver } from '../lib/line-ends.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { EmptyState } from '../components/common/states/EmptyState.js';
@@ -46,6 +47,7 @@ export function ConfigMapPage(): ReactNode {
   const [formCategory, setFormCategory] = useState('');
   const [formName, setFormName] = useState('');
   const [formValue, setFormValue] = useState('');
+  const [storedValue, setStoredValue] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [deleteTarget, setDeleteTarget] = useState<{ category: string; name: string } | null>(null);
   const { has } = usePermissions();
@@ -69,6 +71,7 @@ export function ConfigMapPage(): ReactNode {
     setFormCategory('');
     setFormName('');
     setFormValue('');
+    setStoredValue('');
     setDialogOpen(true);
   };
 
@@ -77,6 +80,7 @@ export function ConfigMapPage(): ReactNode {
     setFormCategory(category);
     setFormName(name);
     setFormValue(value ?? '');
+    setStoredValue(value ?? '');
     setDialogOpen(true);
   };
 
@@ -85,7 +89,7 @@ export function ConfigMapPage(): ReactNode {
     const name = editing?.name ?? formName;
     if (!category.trim() || !name.trim()) return;
 
-    upsertMutation.mutate({ category: category.trim(), name: name.trim(), value: formValue }, {
+    upsertMutation.mutate({ category: category.trim(), name: name.trim(), value: typedOver(storedValue, formValue) }, {
       onSuccess: () => setDialogOpen(false),
     });
   };
@@ -224,6 +228,7 @@ export function ConfigMapPage(): ReactNode {
             minRows={3}
             value={formValue}
             onChange={(e) => setFormValue(e.target.value)}
+            helperText={mixesLineEnds(storedValue) ? MIXED_LINE_ENDS_NOTE : undefined}
           />
         </DialogContent>
         <DialogActions>

@@ -28,6 +28,7 @@ import {
 } from '../hooks/use-global-map.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
 import { usePermissions } from '../hooks/use-permissions.js';
+import { MIXED_LINE_ENDS_NOTE, mixesLineEnds, typedOver } from '../lib/line-ends.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { EmptyState } from '../components/common/states/EmptyState.js';
@@ -45,6 +46,7 @@ export function GlobalMapPage(): ReactNode {
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [formKey, setFormKey] = useState('');
   const [formValue, setFormValue] = useState('');
+  const [storedValue, setStoredValue] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const { has } = usePermissions();
@@ -54,6 +56,7 @@ export function GlobalMapPage(): ReactNode {
     setEditingKey(null);
     setFormKey('');
     setFormValue('');
+    setStoredValue('');
     setDialogOpen(true);
   };
 
@@ -61,6 +64,7 @@ export function GlobalMapPage(): ReactNode {
     setEditingKey(key);
     setFormKey(key);
     setFormValue(value ?? '');
+    setStoredValue(value ?? '');
     setDialogOpen(true);
   };
 
@@ -68,7 +72,7 @@ export function GlobalMapPage(): ReactNode {
     const key = editingKey ?? formKey;
     if (!key.trim()) return;
 
-    upsertMutation.mutate({ key: key.trim(), value: formValue }, {
+    upsertMutation.mutate({ key: key.trim(), value: typedOver(storedValue, formValue) }, {
       onSuccess: () => setDialogOpen(false),
     });
   };
@@ -201,6 +205,7 @@ export function GlobalMapPage(): ReactNode {
             minRows={3}
             value={formValue}
             onChange={(e) => setFormValue(e.target.value)}
+            helperText={mixesLineEnds(storedValue) ? MIXED_LINE_ENDS_NOTE : undefined}
           />
         </DialogContent>
         <DialogActions>

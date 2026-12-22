@@ -24,6 +24,8 @@ export const updateRoleSchema = z.strictObject({
   name: roleNameSchema.optional(),
   description: z.string().max(1000).optional(),
   permissions: rolePermissionsSchema.optional(),
+  /** Optional, so that a client which does not send one still works (D-444). */
+  revision: z.number().int().positive().optional(),
 });
 
 export const roleIdParamSchema = z.object({

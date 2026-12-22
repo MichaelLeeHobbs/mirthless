@@ -60,6 +60,7 @@ export function useUpdateAlert(): ReturnType<typeof useMutation<AlertDetail, Err
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
+    onError: () => { void queryClient.invalidateQueries({ queryKey: ALERT_KEYS.all }); },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ALERT_KEYS.all });
     },

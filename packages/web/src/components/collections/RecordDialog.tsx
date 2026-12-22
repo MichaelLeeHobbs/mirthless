@@ -11,6 +11,7 @@ import Typography from '@mui/material/Typography';
 import type { CollectionRecord, CollectionSummary } from '../../hooks/use-collections.js';
 import { filledFields, formatTtl, isExpired } from '../../lib/collections.js';
 import { fromDateTimeLocal, toDateTimeLocal } from '../../lib/datetime-local.js';
+import { MIXED_LINE_ENDS_NOTE, mixesLineEnds, typedOver } from '../../lib/line-ends.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 
 /** `expireAt: null`: never (edit) or the collection default (add). */
@@ -61,7 +62,7 @@ export function RecordDialog({ collection, record, readOnly, isPending, error, o
       return;
     }
     setFormError(null);
-    onSave({ fields: filledFields(values), payload, expireAt });
+    onSave({ fields: filledFields(values), payload: typedOver(record?.payload ?? '', payload), expireAt });
   };
 
   const shownError = formError ?? error;
@@ -94,6 +95,7 @@ export function RecordDialog({ collection, record, readOnly, isPending, error, o
           margin="normal"
           value={payload}
           onChange={(e) => { setPayload(e.target.value); }}
+          helperText={!readOnly && mixesLineEnds(record?.payload ?? '') ? MIXED_LINE_ENDS_NOTE : undefined}
           slotProps={{ input: { readOnly, sx: MONO } }}
         />
         <TextField

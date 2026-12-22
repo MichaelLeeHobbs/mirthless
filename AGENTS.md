@@ -67,6 +67,7 @@ Do NOT build features, abstractions, or flexibility that aren't explicitly requi
   - `errorMessage` in `web/src/lib/error-message.ts` (text for an unknown thrown value, with the caller's fallback), `definedSearchParams` in `web/src/lib/search-params.ts` (query params without the unset ones), `messageFilterParts` in `web/src/lib/message-filter-query.ts` (the message search and export filters), and `updateTls` on `propertyUpdaters` for a connector form's TLS fields.
   - `groupNamer` in `web/src/lib/channel-access.ts`: a channel group's name from its id, for any scope on screen.
   - `useChannels` in `web/src/hooks/use-channels.ts`: every channel the reader may see. `ChannelsField` in `web/src/components/common/ChannelsField.tsx`: every channel or chosen ones, for an alert or a library. It keeps a chosen channel that is not in the list (#598); a picker of its own would drop it.
+  - `typedOver`, `mixesLineEnds` and `toLf` in `web/src/lib/line-ends.ts`: a text edited in a `textarea` with the line ends it was stored with (D-445). `changesTo` in `web/src/lib/changes-to.ts`: only the fields of a form that differ from what is stored.
   - `useLeaveQuestion` in `web/src/hooks/use-leave-question.ts`: whether an editor asks before unsaved changes are left, also while a save runs (#654).
   - `useKnownGroups` in `web/src/hooks/use-known-groups.ts`: the channel groups and who is in them, or nothing until both have loaded. Offer no change of a channel's group without them (#459). `useChannelPermissions` in `web/src/hooks/use-channel-permissions.ts`: what the reader may do with a channel, by its groups, for a page that has a channel (#639). `has` of `usePermissions` says yes for someone who holds it on another one.
   - `parseHeaderLines` in `core-models/src/schemas/http-connector.schema.ts`: header text (`Name: value` per line) to a map, for the HTTP schema and the web headers editor; `headerMapSchema` there is the headers field (text or map) the HTTP and FHIR schemas share. `requiredTextSchema` (text that is not blank, kept as given), `trimmedTextSchema` (required text without its surrounding spaces) and `pollingIntervalSchema(min, default)` (capped at `MAX_TIMER_DELAY_MS`, the longest delay Node's timers honour) in `core-models/src/schemas/connector-property-fields.ts`. `optionalTlsSchema`, `withoutKeys` and `charsetSchema` in `core-models/src/schemas/connector-property-fields.ts`: a connector schema's optional `tls` object, its dropped legacy keys, and a payload charset with the old names (`UTF-8`, `ISO-8859-1`) mapped; the editor's list of those charsets is `CHARSET_OPTIONS` in `web/src/components/channels/common/charset-options.ts`.
@@ -179,7 +180,7 @@ Tests are mandatory, not optional. This is healthcare software.
 | connectors | 95 | 92 | 94 | 97 |
 | server | 57 | 58 | 71 | 57 |
 | core-models | 79 | 87 | 90 | 79 |
-| web | 76 | 75 | 69 | 78 |
+| web | 76 | 75 | 70 | 78 |
 
 The server number is low because the controllers, `engine.ts` and several services have few unit tests (the Postgres integration and Playwright suites exercise some of that code but are not counted here). The web number is low because most pages have no component tests of their actions and dialogs. Raising both is on `docs/progress/ROADMAP.md`.
 

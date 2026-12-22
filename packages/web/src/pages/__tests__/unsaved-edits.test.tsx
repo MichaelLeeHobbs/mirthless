@@ -528,6 +528,17 @@ describe('the alert editor', () => {
     expect(field(NAME).value).toBe('Lab is down');
   });
 
+  it('reads the version that came between when a save is refused', async () => {
+    store({});
+    await openAlert();
+    answers[SAVE] = () => { store({ name: 'Theirs', revision: 9 }); return refused(409, 'Alert has been modified by another user'); };
+    type(NAME, 'Mine');
+    press('Save');
+
+    await waitFor(() => { expect(client.getQueryData(['alerts', 'detail', A])).toMatchObject({ name: 'Theirs', revision: 9 }); });
+    expect(field(NAME).value).toBe('Mine');
+  });
+
   it('shows the newest version while nothing is unsaved, and saves on it', async () => {
     store({ name: 'Theirs', revision: 9 });
     await openAlert([[['alerts', 'detail', A], ALERT]]);
@@ -574,7 +585,7 @@ describe('the alert editor', () => {
 
 describe('the role editor', () => {
   const NAME = /^Name/;
-  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0 };
+  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0, revision: 4 };
   const SAVE = `PUT /roles/${A}`;
   const store = (...roles: Json[]): void => { answers['GET /roles'] = () => ok(roles); };
 
@@ -594,7 +605,24 @@ describe('the role editor', () => {
     expect(field(NAME).value).toBe('Night team');
     answers[SAVE] = () => ok(ROLE);
     press('Save changes');
-    expect(await sends(1)).toEqual({ name: 'Night team' });
+    expect(await sends(1)).toEqual({ name: 'Night team', revision: 4 });
+  });
+
+  it('says that the role was changed elsewhere when the save is refused, and shows that version once the edits are discarded', async () => {
+    await openRole();
+    type(NAME, 'Night team');
+    answers[SAVE] = () => { store({ ...ROLE, name: 'Theirs', revision: 5 }); return refused(409, 'Role has been modified by another user'); };
+    press('Save changes');
+
+    expect(await screen.findByText('Role has been modified by another user')).toBeTruthy();
+    expect(field(NAME).value).toBe('Night team');
+    press('Discard');
+    await waitFor(() => { expect(field(NAME).value).toBe('Theirs'); });
+    expect(screen.queryByText('Role has been modified by another user')).toBeNull();
+    answers[SAVE] = () => ok(ROLE);
+    type(NAME, 'Night team');
+    press('Save changes');
+    expect(await sends(2)).toEqual({ name: 'Night team', revision: 5 });
   });
 
   it.each([
@@ -786,6 +814,33 @@ describe('the dialogs', () => {
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
   });
 
+  it.each([
+    ['a configuration map value', '/config-map', <ConfigMapPage key="m" />, 'PUT /config-map/flags/acks'],
+    ['a global map value', '/global-map', <GlobalMapPage key="g" />, 'PUT /global-map/last'],
+  ])('saves %s with the line ends it had, and says so when it cannot', async (_what, address, element, route) => {
+    const store = (value: string): void => {
+      answers['GET /config-map'] = () => ok([{ category: 'flags', name: 'acks', value }]);
+      answers['GET /global-map'] = () => ok([{ key: 'last', value, updatedAt: AT }]);
+    };
+    store('MSH|1\rPID|1\r');
+    answers[route] = () => { store('a\r\nb\nc'); return ok({}); };
+    open(address, address, element);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit entry' }));
+    expect(screen.queryByText(/mixes line ends/)).toBeNull();
+    type('Value', 'MSH|1\nPID|2\n');
+    press('Save');
+    expect(await sends(1)).toMatchObject({ value: 'MSH|1\rPID|2\r' });
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    await readAgain();
+
+    press('Edit entry');
+    expect(screen.getByText(/mixes line ends/)).toBeTruthy();
+    type('Value', 'a\nb\nd');
+    press('Save');
+    expect(await sends(2)).toMatchObject({ value: 'a\nb\nd' });
+  });
+
   it('keeps the dialog of a user open and closed to input until the last request of its save, the access, is done', async () => {
     const access = { id: 'as1', roleId: 'r1', roleName: 'Viewer', groupIds: null, expiresAt: null, reason: null, live: true, createdAt: AT };
     answers['GET /users'] = () => ok([USER]);
@@ -854,7 +909,7 @@ describe('leaving an editor while its save runs (#654)', () => {
     id: A, name: 'Lab errors', description: '', enabled: true, revision: 3, channelIds: [], actions: [], subjectTemplate: null, bodyTemplate: null,
     reAlertIntervalMs: null, maxAlerts: null, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null }, createdAt: AT, updatedAt: AT,
   };
-  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0 };
+  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0, revision: 4 };
   const leave = async (to = '/elsewhere'): Promise<void> => { await act(async () => { await router.navigate(to); }); };
 
   async function saving(what: keyof typeof EDITORS, answer: Answer): Promise<() => Promise<void>> {

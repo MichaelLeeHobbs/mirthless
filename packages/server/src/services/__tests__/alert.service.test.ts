@@ -63,7 +63,7 @@ const mockDelete = vi.fn().mockReturnValue({ where: mockDeleteWhere });
 const mockTransaction = vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
   const txInsertValues = vi.fn().mockReturnValue({ returning: mockReturning });
   const txInsert = vi.fn().mockReturnValue({ values: txInsertValues });
-  const txUpdateWhere = vi.fn().mockResolvedValue(undefined);
+  const txUpdateWhere = vi.fn(() => ({ returning: vi.fn().mockResolvedValue([{ id: ALERT_ID }]) }));
   const txSet = vi.fn().mockReturnValue({ where: txUpdateWhere });
   const txUpdate = vi.fn().mockReturnValue({ set: txSet });
   const txDeleteWhere = vi.fn().mockResolvedValue(undefined);
@@ -96,7 +96,8 @@ vi.mock('drizzle-orm', () => ({
   count: vi.fn(() => 'count_agg'),
   asc: vi.fn((_col: unknown) => ({ type: 'asc' })),
   inArray: vi.fn((_col: unknown, vals: unknown) => ({ type: 'inArray', vals })),
-  sql: { raw: (text: string) => text },
+  and: vi.fn((...conditions: unknown[]) => ({ type: 'and', conditions })),
+  sql: Object.assign(() => 'sql', { raw: (text: string) => text }),
 }));
 
 vi.mock('../../lib/event-emitter.js', () => ({

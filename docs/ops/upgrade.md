@@ -617,6 +617,8 @@ Test Connection refuses whatever a deploy would refuse of a connector, with the 
 
 An alert you create, change, enable, disable or delete used to reach a running channel only when the channel was deployed again, so a channel could go on with alerts that the Alerts page no longer showed. Every change is now in force as soon as it is saved (D-376). An alert that changed starts its repeat interval and its maximum count again. A channel also takes every enabled alert; only the first 1,000 by name, disabled ones included, were looked at before.
 
+Turning an alert on or off now raises its revision, as it does for a channel (#653). A client that calls `PATCH /alerts/:id/enabled` and then `PUT /alerts/:id` has to send the revision from the first answer, or it gets 409.
+
 ## What scripts log is stored with the message (#164)
 
 What a channel script writes with `logger` was dropped. It is now stored with the message it ran for and shown in the message browser, as content of the message (D-387): a channel that stores no content stores none of it. Look at scripts that log on every message, imported ones among them: what they write is stored from the upgrade on, at most 200 lines for each script run, and each run that logs costs two more statements. Remove what nobody reads. The server log has none of it unless an administrator turns on **Log what channel scripts write**. That appears on the Settings page once the seed has run; with `SEED_ON_START=false`, add it with `PUT /api/v1/settings/logging.script_output`.
@@ -984,9 +986,11 @@ A global script, a collection and a collection record now have a revision, which
 - `PUT /collections/:id` needs `revision`, from `GET /collections/:id`. Without it the answer is 400.
 - `PUT /collections/:id/records/:recordId` takes `revision`, and works as before without it: the edit is then written over what is stored, a change somebody made in between included. Send it if your client can: `GET /collections/:id/records` gives it. The answer is now `{ "id": "...", "revision": 4 }`.
 
+`PUT /roles/:id` takes `revision` as well, and works as before without it (D-444). `GET /roles` gives it.
+
 After a 409, read again and make the change on what is stored now. Channel scripts are not affected: `getCollection(...).update` is never refused.
 
-The migration adds a column to three tables. That is quick on a large `collection_records` too, because Postgres does not rewrite the table for it.
+The migrations add a column to four tables. That is quick on a large `collection_records` too, because Postgres does not rewrite the table for it.
 
 ## Certificates edited on the page may have lost their private key (#645)
 

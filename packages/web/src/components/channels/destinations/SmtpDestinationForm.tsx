@@ -13,6 +13,7 @@ import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { FONT_FAMILY_MONO } from '../../../styles/tokens.js';
 import { getStr, getNum, getBool, propertyUpdaters } from '../common/connector-properties.js';
 import { SMTP_CONTENT_TYPES } from '@galvanigraph/core-models';
+import { MIXED_LINE_ENDS_NOTE, mixesLineEnds, typedOver } from '../../../lib/line-ends.js';
 
 const DEFAULT_MIME_TYPE = 'text/plain';
 
@@ -88,7 +89,8 @@ function AttachmentsEditor({ value, onChange }: AttachmentsEditorProps): ReactNo
           <TextField
             label="Content"
             value={row.content}
-            onChange={(e) => { setRow(index, 'content', e.target.value); }}
+            onChange={(e) => { setRow(index, 'content', typedOver(row.content, e.target.value)); }}
+            helperText={mixesLineEnds(row.content) ? MIXED_LINE_ENDS_NOTE : undefined}
             multiline
             minRows={1}
             sx={{ flex: 2, '& .MuiInputBase-input': { fontFamily: FONT_FAMILY_MONO, fontSize: '0.875rem' } }}

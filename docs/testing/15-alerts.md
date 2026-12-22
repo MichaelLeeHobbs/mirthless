@@ -39,6 +39,7 @@
 |---|---|---|---|---|
 | 16 | Toggle via chip | Click Enabled chip on alert row | Status toggles (enabled ↔ disabled) | |
 | 17 | Chip color updates | Toggle enabled | Chip color changes to reflect new status | |
+| 17a | An open editor does not undo a toggle | Open the alert in one tab, toggle it in the list in another, then change the name in the first and save | Refused with a conflict message; the alert keeps what the toggle set | |
 
 ## Delete Alert
 

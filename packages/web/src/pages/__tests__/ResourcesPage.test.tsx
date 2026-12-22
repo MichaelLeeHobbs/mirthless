@@ -67,7 +67,7 @@ it('leaves the content alone when a resource is updated before its content was r
   type('Description', 'Facility codes');
   press('Update');
 
-  expect(await saved()).toEqual({ name: SUMMARY.name, description: 'Facility codes', mimeType: 'text/csv' });
+  expect(await saved()).toEqual({ description: 'Facility codes' });
 });
 
 it('says that the content could not be read, takes none, and leaves it alone in an update (#634)', async () => {
@@ -78,7 +78,7 @@ it('says that the content could not be read, takes none, and leaves it alone in 
   type('Description', 'Facility codes');
   press('Update');
 
-  expect(await saved()).toEqual({ name: SUMMARY.name, description: 'Facility codes', mimeType: 'text/csv' });
+  expect(await saved()).toEqual({ description: 'Facility codes' });
 });
 
 it('shows the content once a retry reads it, and keeps what was typed meanwhile', async () => {
@@ -116,7 +116,7 @@ it('leaves what was typed for one resource and discarded out of the next one', a
   type('Description', 'Units of measure');
   press('Update');
 
-  expect(await saved()).toEqual({ name: OTHER.name, description: 'Units of measure', mimeType: 'text/csv' });
+  expect(await saved()).toEqual({ description: 'Units of measure' });
 });
 
 it('sends the content that was typed, an empty one too', async () => {
@@ -125,7 +125,7 @@ it('sends the content that was typed, an empty one too', async () => {
   type('Content', '');
   press('Update');
 
-  expect(await saved()).toEqual({ name: SUMMARY.name, description: 'Codes', mimeType: 'text/csv', content: '' });
+  expect(await saved()).toEqual({ content: '' });
 });
 
 it('keeps content that was typed when the resource is read again', async () => {
@@ -136,6 +136,42 @@ it('keeps content that was typed when the resource is read again', async () => {
   await readAgain();
 
   expect(field('Content').value).toBe('B,South\n');
+});
+
+it('sends no value that was typed and put back, and has nothing to update then', async () => {
+  await openEdit();
+  await waitFor(() => { expect(field('Content').value).toBe(STORED); });
+  type('Name', 'codes.csv');
+  type('Content', 'B,South\n');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(false);
+  type('Name', SUMMARY.name);
+  type('Content', STORED);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(true);
+  readContent = () => found('C,East\n');
+  await readAgain();
+
+  expect(field('Content').value).toBe('C,East\n');
+  type('MIME Type', 'text/plain');
+  press('Update');
+  expect(await saved()).toEqual({ mimeType: 'text/plain' });
+});
+
+it('keeps the line ends that the content had when it is edited (#646)', async () => {
+  readContent = () => found('MSH|LAB\rPID|1\r');
+  await openEdit();
+  await waitFor(() => { expect(field('Content').value).toBe('MSH|LAB\nPID|1\n'); });
+  expect(screen.queryByText(/mixes line ends/)).toBeNull();
+  type('Content', 'MSH|LAB\nPID|2\n');
+  press('Update');
+
+  expect(await saved()).toEqual({ content: 'MSH|LAB\rPID|2\r' });
+});
+
+it('says of content with several kinds of line end what an edit makes of them', async () => {
+  readContent = () => found('A,North\r\nB,South\n');
+  await openEdit();
+
+  expect(await screen.findByText('This text mixes line ends. Once you change it, all of them are saved as LF.')).toBeTruthy();
 });
 
 it('creates a resource with the content typed, and starts the next one empty', async () => {

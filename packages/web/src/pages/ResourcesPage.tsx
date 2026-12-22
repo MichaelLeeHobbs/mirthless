@@ -36,8 +36,20 @@ import { ErrorState } from '../components/common/states/ErrorState.js';
 import { TableSkeleton } from '../components/common/states/LoadingState.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { PERMISSION } from '../lib/permissions.js';
+import { changesTo } from '../lib/changes-to.js';
+import { MIXED_LINE_ENDS_NOTE, mixesLineEnds, typedOver } from '../lib/line-ends.js';
 import { formatBytes } from '../lib/system-health.js';
 import { FONT_FAMILY_MONO } from '../styles/tokens.js';
+
+interface ResourceForm {
+  readonly name: string;
+  readonly description: string;
+  readonly mimeType: string;
+}
+
+function formOf(resource: ResourceSummary | null): ResourceForm {
+  return { name: resource?.name ?? '', description: resource?.description ?? '', mimeType: resource?.mimeType ?? 'text/plain' };
+}
 
 export function ResourcesPage(): ReactNode {
   const { data: resources, isLoading, error, isFetching, refetch } = useResources();
@@ -46,50 +58,43 @@ export function ResourcesPage(): ReactNode {
   const deleteResource = useDeleteResource();
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [mimeType, setMimeType] = useState('text/plain');
+  /** The row the dialog was opened from; null while adding a resource. */
+  const [editing, setEditing] = useState<ResourceSummary | null>(null);
+  const [form, setForm] = useState<ResourceForm>(formOf(null));
   /** Null until someone types it. An update leaves out what nobody typed: the content may not have been read (#634). */
   const [typedContent, setTypedContent] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ResourceSummary | null>(null);
   const { has } = usePermissions();
   const canWrite = has(PERMISSION.RESOURCES_WRITE);
   const canDelete = has(PERMISSION.RESOURCES_DELETE);
 
-  const { data: editingDetail, error: detailError, refetch: readDetail } = useResource(editingId ?? '');
-  const contentUnread = editingId !== null && !editingDetail;
+  const { data: editingDetail, error: detailError, refetch: readDetail } = useResource(editing?.id ?? '');
+  const contentUnread = editing !== null && !editingDetail;
+  const storedContent = editingDetail?.content ?? '';
+  const changes = { ...changesTo(formOf(editing), form), ...(typedContent === null ? {} : { content: typedOver(storedContent, typedContent) }) };
+  const dirty = Object.keys(changes).length > 0;
 
-  const handleOpenCreate = (): void => {
-    setEditingId(null);
-    setName('');
-    setDescription('');
-    setMimeType('text/plain');
+  const openDialog = (resource: ResourceSummary | null): void => {
+    setEditing(resource);
+    setForm(formOf(resource));
     setTypedContent(null);
     setDialogError(null);
-    setDirty(false);
-    setDialogOpen(true);
-  };
-
-  const handleOpenEdit = (resource: ResourceSummary): void => {
-    setEditingId(resource.id);
-    setName(resource.name);
-    setDescription(resource.description ?? '');
-    setMimeType(resource.mimeType ?? 'text/plain');
-    setTypedContent(null);
-    setDialogError(null);
-    setDirty(false);
     setDialogOpen(true);
   };
 
   const handleClose = (): void => {
     setDialogOpen(false);
-    setEditingId(null);
+    setEditing(null);
+    setForm(formOf(null));
+    setTypedContent(null);
     setDialogError(null);
-    setDirty(false);
+  };
+
+  // Held as an edit, content put back would hide a newer version and be saved over it.
+  const typeContent = (text: string): void => {
+    setTypedContent(typedOver(storedContent, text) === storedContent ? null : text);
   };
 
   const handleRequestClose = (): void => {
@@ -103,9 +108,9 @@ export function ResourcesPage(): ReactNode {
   const saving = createResource.isPending || updateResource.isPending;
 
   const handleSave = (): void => {
-    if (editingId) {
+    if (editing) {
       updateResource.mutate(
-        { id: editingId, input: { name, description, mimeType, ...(typedContent === null ? {} : { content: typedContent }) } },
+        { id: editing.id, input: changes },
         {
           onSuccess: () => { handleClose(); },
           onError: (err) => { setDialogError(err.message); },
@@ -113,7 +118,7 @@ export function ResourcesPage(): ReactNode {
       );
     } else {
       createResource.mutate(
-        { name, description, mimeType, content: typedContent ?? '' },
+        { ...form, content: typedContent ?? '' },
         {
           onSuccess: () => { handleClose(); },
           onError: (err) => { setDialogError(err.message); },
@@ -137,7 +142,7 @@ export function ResourcesPage(): ReactNode {
         actions={
           <Tooltip title={canWrite ? '' : 'Requires resources:write permission'}>
             <span>
-              <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreate} disabled={!canWrite}>
+              <Button variant="contained" startIcon={<AddIcon />} onClick={() => { openDialog(null); }} disabled={!canWrite}>
                 Create Resource
               </Button>
             </span>
@@ -175,7 +180,7 @@ export function ResourcesPage(): ReactNode {
                     <TableCell align="right">
                       <Tooltip title={canWrite ? 'Edit' : 'Requires resources:write permission'}>
                         <span>
-                          <IconButton aria-label="Edit resource" size="small" onClick={() => { handleOpenEdit(resource); }} disabled={!canWrite}>
+                          <IconButton aria-label="Edit resource" size="small" onClick={() => { openDialog(resource); }} disabled={!canWrite}>
                             <EditIcon fontSize="small" />
                           </IconButton>
                         </span>
@@ -207,7 +212,7 @@ export function ResourcesPage(): ReactNode {
       </TableContainer>
 
       <Dialog open={dialogOpen} onClose={() => { if (!saving) handleRequestClose(); }} maxWidth="md" fullWidth>
-        <DialogTitle>{editingId ? 'Edit Resource' : 'Create Resource'}</DialogTitle>
+        <DialogTitle>{editing ? 'Edit Resource' : 'Create Resource'}</DialogTitle>
         <DialogContent inert={saving}>
           {dialogError && <Alert severity="error" sx={{ mb: 2 }}>{dialogError}</Alert>}
           <TextField
@@ -215,22 +220,22 @@ export function ResourcesPage(): ReactNode {
             margin="dense"
             label="Name"
             fullWidth
-            value={name}
-            onChange={(e) => { setName(e.target.value); setDirty(true); }}
+            value={form.name}
+            onChange={(e) => { setForm({ ...form, name: e.target.value }); }}
           />
           <TextField
             margin="dense"
             label="Description"
             fullWidth
-            value={description}
-            onChange={(e) => { setDescription(e.target.value); setDirty(true); }}
+            value={form.description}
+            onChange={(e) => { setForm({ ...form, description: e.target.value }); }}
           />
           <TextField
             margin="dense"
             label="MIME Type"
             fullWidth
-            value={mimeType}
-            onChange={(e) => { setMimeType(e.target.value); setDirty(true); }}
+            value={form.mimeType}
+            onChange={(e) => { setForm({ ...form, mimeType: e.target.value }); }}
           />
           {detailError ? (
             <ErrorState
@@ -247,8 +252,9 @@ export function ResourcesPage(): ReactNode {
               fullWidth
               multiline
               rows={12}
-              value={typedContent ?? editingDetail?.content ?? ''}
-              onChange={(e) => { setTypedContent(e.target.value); setDirty(true); }}
+              value={typedContent ?? storedContent}
+              onChange={(e) => { typeContent(e.target.value); }}
+              helperText={mixesLineEnds(storedContent) ? MIXED_LINE_ENDS_NOTE : undefined}
               disabled={contentUnread}
               placeholder={contentUnread ? 'Loading content...' : ''}
               sx={{ fontFamily: FONT_FAMILY_MONO }}
@@ -260,9 +266,9 @@ export function ResourcesPage(): ReactNode {
           <Button
             onClick={handleSave}
             variant="contained"
-            disabled={!name.trim() || !canWrite || saving}
+            disabled={!form.name.trim() || !canWrite || saving || (editing !== null && !dirty)}
           >
-            {editingId ? 'Update' : 'Create'}
+            {editing ? 'Update' : 'Create'}
           </Button>
         </DialogActions>
       </Dialog>

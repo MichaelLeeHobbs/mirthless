@@ -38,6 +38,7 @@ import {
   type CertificateDetail,
   type CertificateSummary,
 } from '../hooks/use-certificates.js';
+import { changesTo } from '../lib/changes-to.js';
 import { expiryColor, expiryDays, expiryLabel } from '../lib/certificate-expiry.js';
 import { formatTimestamp } from '../lib/format.js';
 import { FONT_FAMILY_MONO } from '../styles/tokens.js';
@@ -59,13 +60,6 @@ function formOf(cert: CertificateSummary | CertificateDetail | null): Certificat
     type: cert.type,
     certificatePem: 'certificatePem' in cert ? cert.certificatePem : '',
   };
-}
-
-/** Only what differs from what is stored: a certificate has no revision that would refuse a save made on an older one (D-441). */
-function changesTo(stored: CertificateForm, typed: Partial<CertificateForm>): Partial<CertificateForm> {
-  return Object.fromEntries(
-    Object.entries(typed).filter(([key, value]) => value !== stored[key as keyof CertificateForm]),
-  );
 }
 
 const CERT_TYPES = [
