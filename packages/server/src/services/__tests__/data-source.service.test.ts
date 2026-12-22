@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const selectWhere = vi.fn().mockResolvedValue([]);
 
 const mockDb = {
+  transaction: vi.fn(async (run: (tx: unknown) => Promise<unknown>) => run(mockDb)),
   select: vi.fn().mockReturnValue({ from: vi.fn().mockReturnValue({ where: selectWhere }) }),
   insert: vi.fn(),
   update: vi.fn(),
@@ -86,6 +87,57 @@ describe('DataSourceService.create — credential encryption guard', () => {
     if (!result.ok) return;
     expect((result.value as unknown as Record<string, unknown>)['password']).toBeUndefined();
     expect((result.value as unknown as Record<string, unknown>)['passwordEncrypted']).toBeUndefined();
+  });
+});
+
+describe('DataSourceService.update — SEC-CRD-04: the stored password stays with its connection', () => {
+  const stored = {
+    id: 'id-1', name: 'reporting-db', description: '', driver: 'postgres', host: 'db', port: 5432, database: 'reports', dbUser: 'ro',
+    passwordEncrypted: 'enc:secret', readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000,
+    createdAt: new Date(), updatedAt: new Date(),
+  };
+  const set = vi.fn();
+
+  beforeEach(() => {
+    mockIsConfigured.mockReturnValue(true);
+    selectWhere.mockReturnValue({ for: vi.fn().mockResolvedValue([stored]) });
+    set.mockReturnValue({ where: vi.fn().mockReturnValue({ returning: vi.fn().mockResolvedValue([stored]) }) });
+    mockDb.update.mockReturnValue({ set });
+  });
+
+  it.each([
+    ['host', { host: 'other' }],
+    ['port', { port: 5433 }],
+    ['database', { database: 'other' }],
+    ['user', { user: 'other' }],
+    ['tls', { tls: false }],
+  ])('refuses another %s without a password, and changes nothing', async (field, change) => {
+    const result = await DataSourceService.update('id-1', change);
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT', message: expect.stringContaining(`${field} changed`) as unknown } });
+    expect(mockDb.update).not.toHaveBeenCalled();
+    expect(createEvent).not.toHaveBeenCalled();
+  });
+
+  it('takes another host with a password', async () => {
+    const result = await DataSourceService.update('id-1', { host: 'other', password: 'typed' });
+
+    expect(result.ok).toBe(true);
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ host: 'other', passwordEncrypted: 'enc:typed' }));
+  });
+
+  it('takes an empty password as the password given, for a server that asks for none', async () => {
+    const result = await DataSourceService.update('id-1', { host: 'other', password: '' });
+
+    expect(result.ok).toBe(true);
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ passwordEncrypted: 'enc:' }));
+  });
+
+  it('keeps the password when the connection is given as it is stored and other settings change', async () => {
+    const result = await DataSourceService.update('id-1', { host: 'db', port: 5432, database: 'reports', user: 'ro', tls: true, maxRows: 5 });
+
+    expect(result.ok).toBe(true);
+    expect(set).toHaveBeenCalledWith(expect.not.objectContaining({ passwordEncrypted: expect.anything() as unknown }));
   });
 });
 

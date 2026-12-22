@@ -41,7 +41,7 @@ export const updateDataSourceSchema = z.object({
   port: portSchema.optional(),
   database: z.string().min(1).max(255).optional(),
   user: z.string().min(1).max(255).optional(),
-  /** Omit to leave the stored password unchanged. */
+  /** Omit to leave the stored password unchanged. Required when `changedLoginFields` names a field. */
   password: z.string().optional(),
   readOnly: z.boolean().optional(),
   tls: z.boolean().optional(),
@@ -51,6 +51,31 @@ export const updateDataSourceSchema = z.object({
 });
 
 export type UpdateDataSourceInput = z.infer<typeof updateDataSourceSchema>;
+
+type DataSourceSettings = Required<Omit<UpdateDataSourceInput, 'password'>>;
+
+/** Whether a setting decides where the password is sent, over what protection or as whom. */
+const DECIDES_LOGIN: Readonly<Record<keyof DataSourceSettings, boolean>> = {
+  name: false,
+  description: false,
+  host: true,
+  port: true,
+  database: true,
+  user: true,
+  readOnly: false,
+  tls: true,
+  maxConnections: false,
+  statementTimeoutMs: false,
+  maxRows: false,
+};
+
+/** The settings a change gives another value, for which the stored password must not be kept (D-409). */
+export function changedLoginFields(stored: Readonly<DataSourceSettings>, change: Readonly<Omit<UpdateDataSourceInput, 'password'>>): string[] {
+  return Object.entries(DECIDES_LOGIN)
+    .filter(([, decides]) => decides)
+    .map(([field]) => field as keyof DataSourceSettings)
+    .filter((field) => change[field] !== undefined && change[field] !== stored[field]);
+}
 
 export const dbQueryInputSchema = z.object({
   sql: z.string().min(1),
