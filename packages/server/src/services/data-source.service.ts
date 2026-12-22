@@ -1,6 +1,6 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { eq, asc } from 'drizzle-orm';
-import type { CreateDataSourceInput, UpdateDataSourceInput } from '@galvanigraph/core-models';
+import { changedLoginFields, type CreateDataSourceInput, type UpdateDataSourceInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
@@ -62,12 +62,9 @@ function toSummary(row: typeof dataSources.$inferSelect): DataSourceSummary {
   };
 }
 
-/** What decides where the password is sent, over what protection and as whom (D-332, D-335). */
-const LOGIN_FIELDS = ['host', 'port', 'database', 'user', 'tls'] as const;
-
 function requirePasswordForNewLogin(stored: DataSourceSummary, input: UpdateDataSourceInput): void {
   if (input.password !== undefined) return;
-  const changed = LOGIN_FIELDS.filter((field) => input[field] !== undefined && input[field] !== stored[field]);
+  const changed = changedLoginFields(stored, input);
   if (changed.length === 0) return;
   throw new ServiceError('INVALID_INPUT', `Enter the password again: ${changed.join(', ')} changed, and the stored password is kept only for the connection it was saved for`);
 }

@@ -27,6 +27,7 @@ import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import StorageIcon from '@mui/icons-material/Storage';
+import { changedLoginFields } from '@galvanigraph/core-models';
 import {
   useDataSources,
   useCreateDataSource,
@@ -65,8 +66,8 @@ const EMPTY_FORM: FormState = {
 
 /** The server refuses such an update without a password. */
 function changesConnection(form: FormState, stored: DataSourceSummary): boolean {
-  return form.host !== stored.host || Number(form.port) !== stored.port || form.database !== stored.database
-    || form.user !== stored.user || form.tls !== stored.tls;
+  const { host, database, user, tls } = form;
+  return changedLoginFields(stored, { host, port: Number(form.port), database, user, tls }).length > 0;
 }
 
 export function DataSourcesPage(): ReactNode {

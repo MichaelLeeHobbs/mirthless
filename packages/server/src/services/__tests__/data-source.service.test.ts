@@ -126,6 +126,13 @@ describe('DataSourceService.update — SEC-CRD-04: the stored password stays wit
     expect(set).toHaveBeenCalledWith(expect.objectContaining({ host: 'other', passwordEncrypted: 'enc:typed' }));
   });
 
+  it('takes an empty password as the password given, for a server that asks for none', async () => {
+    const result = await DataSourceService.update('id-1', { host: 'other', password: '' });
+
+    expect(result.ok).toBe(true);
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ passwordEncrypted: 'enc:' }));
+  });
+
   it('keeps the password when the connection is given as it is stored and other settings change', async () => {
     const result = await DataSourceService.update('id-1', { host: 'db', port: 5432, database: 'reports', user: 'ro', tls: true, maxRows: 5 });
 
