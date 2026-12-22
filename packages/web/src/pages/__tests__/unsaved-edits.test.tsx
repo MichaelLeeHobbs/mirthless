@@ -103,6 +103,12 @@ function heldSave(route: string, answer: Answer): () => Promise<void> {
   return async () => { await act(async () => { end(); await held; }); };
 }
 
+async function chooseBackup(): Promise<HTMLElement> {
+  const file = new File(['{"version":1}'], 'backup.json', { type: 'application/json' });
+  fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
+  return screen.findByRole('combobox', { name: 'Collision Mode' });
+}
+
 const field = (label: string | RegExp): HTMLInputElement => screen.getByLabelText<HTMLInputElement>(label);
 const type = (label: string | RegExp, value: string): void => { fireEvent.change(field(label), { target: { value } }); };
 const press = (name: string): void => { fireEvent.click(screen.getByRole('button', { name })); };
@@ -788,6 +794,27 @@ describe('the settings', () => {
     expect(field(label).value).toBe(value);
   });
 
+  it('keep what was typed when a restore has them read again, and show what it stored once that is discarded (#680)', async () => {
+    store('Lab');
+    open('/settings', '/settings', <><SettingsPage /><BackupRestoreSection /></>);
+    await screen.findByLabelText(NAME);
+    type(NAME, 'Typed');
+    answers['POST /system/backup'] = () => {
+      store('Restored');
+      return ok({ sections: [], totalCreated: 0, totalUpdated: 1, totalSkipped: 0, totalErrors: 0 });
+    };
+
+    await chooseBackup();
+    press('Restore');
+    await screen.findByText(/^Restore complete/);
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    await nextTask();
+
+    expect(field(NAME).value).toBe('Typed');
+    press('Discard');
+    expect(field(NAME).value).toBe('Restored');
+  });
+
   it('show the newest value of one that was typed and then put back', async () => {
     await openSettings();
     type(NAME, 'Lab 3');
@@ -976,9 +1003,7 @@ describe('the dialogs', () => {
     ['fails', (): Response => refused(503, 'Server is starting'), 'Restore failed: Server is starting'],
   ])('keeps the dialog of a restore open and closed to input until it %s', async (_how, answer, outcome) => {
     open('/', '/', <BackupRestoreSection />);
-    const file = new File(['{"version":1}'], 'backup.json', { type: 'application/json' });
-    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
-    const mode = await screen.findByRole('combobox', { name: 'Collision Mode' });
+    const mode = await chooseBackup();
     const end = heldSave('POST /system/backup', answer);
     press('Restore');
     await sends(1);

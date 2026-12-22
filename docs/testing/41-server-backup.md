@@ -49,4 +49,5 @@
 - [ ] Cancel button closes dialog without restoring
 - [ ] Restore button triggers restore
 - [ ] Result summary table shown after restore
-- [ ] Error alert shown on failure
+- [ ] Pages opened shortly before the restore are read again once it is answered, or its answer is lost; unsaved edits stay *(automated: use-backup.test.tsx, unsaved-edits.test.tsx)*
+- [ ] A refused restore says "Restore failed" and why; one with no answer says that it may have restored some or all of the backup, and to check before restoring again *(automated: BackupRestoreSection.test.tsx)*

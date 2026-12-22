@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client.js';
+import { changeError, mayBeDone } from '../lib/lost-answer.js';
 import { unsentMessageKeeper, type KeepUnsent } from '../lib/unsent-messages.js';
 import { useNotificationStore } from '../stores/notification.store.js';
 
@@ -76,12 +77,6 @@ interface SendMessageInput {
   readonly content: string;
 }
 
-/** Codes under which the channel may have the message all the same: no answer, one that cannot be read, or an error along the way. */
-const MAY_HAVE_ARRIVED: ReadonlySet<string> = new Set(['NETWORK_ERROR', 'PARSE_ERROR', 'INTERNAL']);
-
-/** The server's answer that it did not take the message. */
-class SendRefusedError extends Error {}
-
 interface SendMessageResult {
   readonly messageId: number;
   readonly status: 'PROCESSED' | 'FILTERED' | 'ERROR';
@@ -95,9 +90,7 @@ export function useSendMessage(): ReturnType<typeof useMutation<SendMessageResul
   return useMutation({
     mutationFn: async ({ channelId, content }: SendMessageInput) => {
       const result = await api.post<SendMessageResult>(`/channels/${channelId}/send-message`, { content });
-      if (!result.success) {
-        throw MAY_HAVE_ARRIVED.has(result.error.code) ? new Error(result.error.message) : new SendRefusedError(result.error.message);
-      }
+      if (!result.success) throw changeError(result.error);
       return result.data;
     },
     onMutate: ({ channelId }) => unsentMessageKeeper(channelId),
@@ -109,7 +102,7 @@ export function useSendMessage(): ReturnType<typeof useMutation<SendMessageResul
       await queryClient.invalidateQueries({ queryKey: ['statistics'] });
     },
     onError: (error, { channelName, content }, keep) => {
-      const mayHaveArrived = !(error instanceof SendRefusedError);
+      const mayHaveArrived = mayBeDone(error);
       const { notify } = useNotificationStore.getState();
       if (keep?.({ content, mayHaveArrived }) !== true) {
         // Someone else may be signed in by now, who need not know the channel.

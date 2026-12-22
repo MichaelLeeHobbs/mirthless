@@ -1,5 +1,6 @@
 import { useState, useRef, type ReactNode, type ChangeEvent } from 'react';
 import { saveBlob } from '../../lib/download.js';
+import { mayBeDone } from '../../lib/lost-answer.js';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
@@ -86,6 +87,7 @@ export function BackupRestoreSection(): ReactNode {
 
   const handleRestore = (): void => {
     if (!backupData) return;
+    setRestoreResult(null);
     restoreMutation.mutate(
       { backup: backupData, collisionMode },
       {
@@ -151,7 +153,9 @@ export function BackupRestoreSection(): ReactNode {
 
       {restoreMutation.isError && (
         <Alert severity="error" sx={{ mb: 2 }}>
-          Restore failed: {restoreMutation.error.message}
+          {mayBeDone(restoreMutation.error)
+            ? `The server did not say how the restore ended (${restoreMutation.error.message}). It may have restored some or all of the backup. Check the configuration before you restore again.`
+            : `Restore failed: ${restoreMutation.error.message}`}
         </Alert>
       )}
 

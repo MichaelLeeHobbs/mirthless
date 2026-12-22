@@ -268,7 +268,8 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
       return {
         success: false,
         error: {
-          code: 'NETWORK_ERROR',
+          // A proxy that answers 4xx did not pass the request on (413 for a body that is too large).
+          code: response.status >= 500 ? 'NETWORK_ERROR' : 'REFUSED',
           message: `Request failed with status ${String(response.status)}`,
         },
       };
