@@ -82,8 +82,15 @@ test.describe('Alerts', () => {
     await nameField.fill(UPDATED_NAME);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText('Alert saved successfully.')).toBeVisible();
-
     await expect.poll(async () => (await ownAlerts()).map((a) => a.name)).toEqual([UPDATED_NAME]);
+
+    // Saved, so leaving asks nothing (#608); and the new alert starts without the one that was open (#607).
+    await page.keyboard.press('Control+k');
+    await page.getByRole('combobox', { name: 'Jump to' }).fill('Create alert');
+    await page.getByRole('option', { name: 'Create alert' }).click();
+    await expect(page.getByRole('heading', { name: 'New Alert' })).toBeVisible();
+    await expect(nameField).toHaveValue('');
+
     await openAlertsAt(page, UPDATED_NAME);
     await expect(page.getByRole('link', { name: UPDATED_NAME, exact: true })).toBeVisible();
   });
