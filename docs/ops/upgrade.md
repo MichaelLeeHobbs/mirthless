@@ -769,6 +769,17 @@ In `http_requests_total` and `http_request_duration_seconds`, a request that was
 
 Two labels of real routes change too. A list or create route loses the slash at its end (`/api/v1/channels/` is now `/api/v1/channels`), which is how the refusal audit already writes it, and the part a router is mounted at is always in lower case.
 
+## Channels imported from Mirth: check their sign-in and TLS (D-407)
+
+The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic sign-in with one login is carried over. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A disabled destination with such settings gets the warning only.
+
+An import before this release left all of these settings out and said nothing, so check the channels you imported from Mirth earlier, those that run first:
+
+- A channel whose HTTP Listener had a sign-in in Mirth: set `auth` on its source through the API (see the connector reference; the editor has no field for it), or limit who can reach its port, and redeploy it.
+- A channel whose listener or sender used TLS in Mirth: set TLS on its connector here and redeploy it.
+
+Importing the same export again with OVERWRITE sets a one-login Basic sign-in for you. For anything else the import refuses to overwrite a channel that is enabled, and says why.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
