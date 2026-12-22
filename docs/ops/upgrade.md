@@ -1030,6 +1030,14 @@ The console says so too: "It is not known whether the message to ... arrived."
 
 `POST /channels/:id/messages/:msgId/reprocess` answered 500 for this before, and still does. The same holds for it: look for the new message before you reprocess again. In the answer to `bulk-reprocess`, each message without a `newMessageId` now has a `code` beside its `error`, and `INTERNAL` means that the new message may be there (D-460, #685). These answers no longer carry the failed SQL statement; the server log has it.
 
+## The text of a failed database statement is shorter (#688)
+
+When one of the server's own database statements fails, the error text says why and no longer holds the statement: `Failed query (23505, notes_body_idx)`, where it went on with `: insert into "notes" ...`. The text is in API answers, alert emails, the errors stored with messages, events and the `errMsg` of log lines. Nothing changes in texts stored before the upgrade.
+
+- **Alerts:** a pattern (regex) that names a table or a part of a statement no longer matches. Use the error code or the constraint, or `^Failed query` for any of them. Look for it in the patterns of your alerts, and in log monitoring that reads `errMsg`.
+- **Log:** the statement is in a field of its own, `statement`, beside `errMsg`. On the request line of a 500 it is `err.statement`. More error lines now have `name` and `stack` too.
+- **API clients:** `POST /connectors/test` answers 500 `INTERNAL` when the database could not be read for a certificate, and `POST /channels/import/mirth` when the import failed for a reason that is not in the file. Both were 400. A file or a setting that is wrong is still 400.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
@@ -1153,11 +1161,3 @@ a bad upgrade:
 Because rollback means a database restore, **the pre-upgrade `pg_dump` is mandatory** —
 do not skip step 2 of the upgrade. Test upgrades in staging first whenever a release
 includes migrations.
-
-## The text of a failed database statement is shorter (#688)
-
-When one of the server's own database statements fails, the error text says why and no longer holds the statement: `Failed query (23505, notes_body_idx)`, where it went on with `: insert into "notes" ...`. The text is in API answers, alert emails, the errors stored with messages, events and the `errMsg` of log lines. Nothing changes in texts stored before the upgrade.
-
-- **Alerts:** a pattern (regex) that names a table or a part of a statement no longer matches. Use the error code or the constraint, or `^Failed query` for any of them. Look for it in the patterns of your alerts, and in log monitoring that reads `errMsg`.
-- **Log:** the statement is in a field of its own, `statement`, beside `errMsg`. On the request line of a 500 it is `err.statement`. More error lines now have `name` and `stack` too.
-- **API clients:** `POST /connectors/test` answers 500 `INTERNAL` when the database could not be read for a certificate, and `POST /channels/import/mirth` when the import failed for a reason that is not in the file. Both were 400. A file or a setting that is wrong is still 400.

@@ -2,7 +2,9 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Request, Response } from 'express';
+import { errorInfo } from '@galvanigraph/core-util';
 import type { DeployedChannel, EngineManager } from '../../engine.js';
+import { QueryError } from '../../lib/query-error.js';
 
 let engine: EngineManager;
 
@@ -121,7 +123,7 @@ describe('DeploymentController.sendMessage', () => {
   });
 
   it('answers 500 INTERNAL, says to look for the message, and keeps the cause for the log, when the channel failed while storing it (#683)', async () => {
-    const processMessage = vi.fn().mockResolvedValue({ ok: false, value: null, error: new Error('Failed query (Connection terminated): INSERT INTO messages') });
+    const processMessage = vi.fn().mockResolvedValue({ ok: false, value: null, error: new QueryError('INSERT INTO messages', new Error('Connection terminated')) });
     deploy('STARTED', processMessage);
     const res = makeRes();
 
@@ -133,6 +135,6 @@ describe('DeploymentController.sendMessage', () => {
       error: { code: 'INTERNAL', message: 'The server failed while storing the message. Look for it in the channel before you send it again.' },
     });
     const { error } = vi.mocked(res.json).mock.calls[0]![0] as { error: unknown };
-    expect(internalCause(error)?.cause).toMatchObject({ message: 'Failed query (Connection terminated): INSERT INTO messages' });
+    expect(errorInfo(internalCause(error)?.cause)).toMatchObject({ errMsg: 'Failed query (Connection terminated)', statement: 'INSERT INTO messages' });
   });
 });

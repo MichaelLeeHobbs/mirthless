@@ -1353,7 +1353,7 @@ export class EngineManager {
       if (!deployed.ok) throw deployed.error;
       const result = await deployed.value.processMessage(content);
       if (!result.ok) {
-        throw new ServiceError('INTERNAL', result.error.message);
+        throw new ServiceError('INTERNAL', result.error.message, undefined, { cause: result.error });
       }
       return result.value;
     });
