@@ -59,7 +59,7 @@
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react-hooks": "^7.1.1",
     "imapflow": "^2.12.2",
-    "mysql2": "3.24.6",
+    "mysql2": "3.25.0",
     "nodemailer": "^10.6.1",
     "pg": "8.23.1",
     "prettier": "3.10.1",
