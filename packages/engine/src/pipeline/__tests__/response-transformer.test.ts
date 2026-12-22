@@ -9,6 +9,7 @@ import type {
   DestinationResponse,
 } from '../message-processor.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS, type CompiledScript } from '../../sandbox/sandbox-executor.js';
+import { noDeadline } from './support/no-deadline.js';
 
 function makeScript(code: string): CompiledScript {
   return { code };
@@ -75,7 +76,7 @@ describe('Response Transformer', () => {
     const config = makeConfig();
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), new AbortController().signal);
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -103,7 +104,7 @@ describe('Response Transformer', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), new AbortController().signal);
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -131,7 +132,7 @@ describe('Response Transformer', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), new AbortController().signal);
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -153,7 +154,7 @@ describe('Response Transformer', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), new AbortController().signal);
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -180,7 +181,7 @@ describe('Response Transformer', () => {
     } as Partial<PipelineConfig>);
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), new AbortController().signal);
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -210,7 +211,7 @@ describe('Response Transformer', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), new AbortController().signal);
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -241,7 +242,7 @@ describe('Response Transformer', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), new AbortController().signal);
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -265,7 +266,7 @@ describe('Response Transformer', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), new AbortController().signal);
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -287,7 +288,7 @@ describe('Response Transformer', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    const result = await processor.processMessage(makeInput(), new AbortController().signal);
+    const result = await processor.processMessage(makeInput(), noDeadline());
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -309,7 +310,7 @@ describe('Response Transformer', () => {
     });
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
-    await processor.processMessage(makeInput(), new AbortController().signal);
+    await processor.processMessage(makeInput(), noDeadline());
 
     const storeContentCalls = (store.storeContent as ReturnType<typeof vi.fn>).mock.calls;
     const txStore = storeContentCalls.find((c: unknown[]) => c[3] === 7);

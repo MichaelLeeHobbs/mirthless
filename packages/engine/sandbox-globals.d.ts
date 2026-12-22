@@ -162,7 +162,10 @@ declare function httpFetch(
   options?: { method?: string; headers?: Record<string, string>; body?: string; timeout?: number },
 ): Promise<HttpFetchResult>;
 
-/** Route a raw message into another deployed, started channel by name. */
+/**
+ * Route a raw message into another deployed, started channel by name. Throws when that channel is not
+ * started, or records the message with an error, even one its response mode does not report.
+ */
 declare function routeMessage(channelName: string, rawData: string): Promise<{
   success: boolean;
   /** The id the target channel gave the message. */

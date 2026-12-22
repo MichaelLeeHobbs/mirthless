@@ -226,7 +226,9 @@ declare function httpFetch(
 
 /**
  * Route a raw message into another deployed, started channel by name. Guarded
- * against routing loops by a hop-depth cap.
+ * against routing loops by a hop-depth cap. Throws when that channel is not
+ * started, or records the message with an error, even one its response mode
+ * does not report.
  */
 declare function routeMessage(channelName: string, rawData: string): Promise<{
   success: boolean;

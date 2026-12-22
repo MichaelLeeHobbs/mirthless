@@ -931,6 +931,17 @@ Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls`
 
 An HTTP or FHIR destination made a message an ERROR ("terminated") when the partner took it and answered with a body that is not valid in its `Content-Encoding`, such as plain text under `gzip`, and a queue sent the message again. The message is now SENT. What could be decompressed of the answer is stored, often nothing, and a warning in the log names the message. A response transformer on such a destination now runs, with that text. A message of this kind that waits in a queue is sent once more after the upgrade, and then leaves it.
 
+## `routeMessage` throws for an error that the target's response mode hides (D-432, #512)
+
+A script's `routeMessage` returned `success` when the target channel answers before its destinations ("On receipt" or "After source transformer") and something failed there after that. It now throws, as it does for a target that reports the error and as a Channel Writer does (D-393). What an error that the script does not catch does depends on where it runs, and is what it already does for a target that reports its error:
+
+- in a filter, a transformer or a JavaScript destination without a queue, the calling channel's message ends in ERROR. Under the response mode "After destinations" its sender gets an error, for example an MLLP NAK, and may send the message again, which routes it again;
+- in a JavaScript destination that queues, the script runs again at every retry, and each run makes another message in the target, which delivers it again to those of its destinations that work. With `retryCount` 0 that goes on for as long as the target fails;
+- in a JavaScript source, the poll fails and the script runs again at the next one;
+- in a deploy script, the deploy fails.
+
+Look at scripts that route to a channel that answers before its destinations, those of JavaScript destinations that queue first. Catch the error where the script should not run again, and reprocess the failed message in the target channel.
+
 ## A message stops after 10 channels, also through queues (D-433, #512)
 
 A CHANNEL destination refuses a message that has passed through 10 channels, which ends a routing loop. With a destination in the loop that queues, or a restart in between, the count began again, so such a loop went round without end, storing a message at each turn. The hops are now counted there too, from the messages handed on after the upgrade, and the send that goes over the limit ends in ERROR with an alert ("Channel routing loop detected"). A channel that starts to show this has a loop, or a chain of more than 10 channels: change where it sends, or join channels. Then reprocess the messages that were refused, which also sends them again to the channel's other destinations; a Resend is refused again.

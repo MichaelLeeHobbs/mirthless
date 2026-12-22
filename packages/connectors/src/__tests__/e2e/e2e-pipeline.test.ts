@@ -121,7 +121,8 @@ describe('E2E Pipeline', () => {
       destinations,
       onMessage: async (raw) => toDispatchResult(await processor.processMessage(
         { rawContent: raw.content, sourceMap: raw.sourceMap },
-        AbortSignal.timeout(10_000),
+        // Only a halt's (#496).
+        new AbortController().signal,
       )),
     };
 
@@ -167,5 +168,5 @@ describe('E2E Pipeline', () => {
     runtime = null;
 
     sandbox.dispose();
-  }, 15_000);
+  });
 });

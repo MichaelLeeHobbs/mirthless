@@ -5,9 +5,7 @@ import { compileScript } from '../../sandbox/script-compiler.js';
 import { MessageProcessor, type PipelineConfig, type MessageStore, type SendToDestination, type ChannelScripts } from '../message-processor.js';
 import { GlobalChannelMap } from '../../runtime/global-channel-map.js';
 import { GlobalMapProxy } from '../../runtime/global-map-proxy.js';
-
-/** Generous: these tests check the maps, not speed, and compile and run several scripts each (#125). */
-const MESSAGE_BUDGET_MS = 20_000;
+import { noDeadline } from './support/no-deadline.js';
 
 function makeStore(): MessageStore {
   return {
@@ -71,7 +69,7 @@ describe('Pipeline Map Continuity', () => {
     const processor = new MessageProcessor(executor, store, makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
     const result = await processor.processMessage(
       { rawContent: 'MSH|test', sourceMap: {} },
-      AbortSignal.timeout(MESSAGE_BUDGET_MS),
+      noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -96,7 +94,7 @@ describe('Pipeline Map Continuity', () => {
     const processor = new MessageProcessor(executor, makeStore(), makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
     const result = await processor.processMessage(
       { rawContent: 'test', sourceMap: {} },
-      AbortSignal.timeout(MESSAGE_BUDGET_MS),
+      noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -132,7 +130,7 @@ describe('Pipeline Map Continuity', () => {
     const processor = new MessageProcessor(executor, makeStore(), sendFn, config, DEFAULT_EXECUTION_OPTIONS);
     const result = await processor.processMessage(
       { rawContent: 'test', sourceMap: {} },
-      AbortSignal.timeout(MESSAGE_BUDGET_MS),
+      noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -157,7 +155,7 @@ describe('Pipeline Map Continuity', () => {
     const processor = new MessageProcessor(executor, makeStore(), makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
     await processor.processMessage(
       { rawContent: 'test', sourceMap: {} },
-      AbortSignal.timeout(MESSAGE_BUDGET_MS),
+      noDeadline(),
     );
 
     expect(gcm.get('counter')).toBe(2);
@@ -180,7 +178,7 @@ describe('Pipeline Map Continuity', () => {
     const store = makeStore();
     const processor = new MessageProcessor(executor, store, makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
     const statusOf = async (rawContent: string): Promise<string> => {
-      const result = await processor.processMessage({ rawContent, sourceMap: {} }, AbortSignal.timeout(MESSAGE_BUDGET_MS));
+      const result = await processor.processMessage({ rawContent, sourceMap: {} }, noDeadline());
       return result.ok ? result.value.status : result.error.message;
     };
 
@@ -206,7 +204,7 @@ describe('Pipeline Map Continuity', () => {
     const processor = new MessageProcessor(executor, store, makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
     const result = await processor.processMessage(
       { rawContent: 'test', sourceMap: { customField: 'sourceValue' } },
-      AbortSignal.timeout(MESSAGE_BUDGET_MS),
+      noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -237,7 +235,7 @@ describe('Pipeline Map Continuity', () => {
     const processor = new MessageProcessor(executor, makeStore(), send, config, DEFAULT_EXECUTION_OPTIONS);
     const result = await processor.processMessage(
       { rawContent: 'test', sourceMap: {} },
-      AbortSignal.timeout(MESSAGE_BUDGET_MS),
+      noDeadline(),
     );
 
     expect(result.ok).toBe(true);
@@ -257,7 +255,7 @@ describe('Pipeline Map Continuity', () => {
       ],
     };
     const processor = new MessageProcessor(executor, makeStore(), send, config, DEFAULT_EXECUTION_OPTIONS);
-    const result = await processor.processMessage({ rawContent: 'x', sourceMap: {} }, AbortSignal.timeout(MESSAGE_BUDGET_MS));
+    const result = await processor.processMessage({ rawContent: 'x', sourceMap: {} }, noDeadline());
 
     expect(result.ok).toBe(true);
     expect(sentBy(send)).toEqual([[1, 'from-x'], [2, 'undefined']]);
@@ -275,7 +273,7 @@ describe('Pipeline Map Continuity', () => {
       globalChannelMap: gcm,
     };
     const processor = new MessageProcessor(executor, makeStore(), makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
-    const result = await processor.processMessage({ rawContent: 'x', sourceMap: {} }, AbortSignal.timeout(MESSAGE_BUDGET_MS));
+    const result = await processor.processMessage({ rawContent: 'x', sourceMap: {} }, noDeadline());
 
     expect(result.ok).toBe(true);
     expect(gcm.get('seen')).toBe('accepted');
@@ -290,8 +288,8 @@ describe('Pipeline Map Continuity', () => {
     const storeB = makeStore();
     const b = new MessageProcessor(executor, storeB, makeSendFn(), { ...base, channelId: 'ch-b', scripts: { sourceTransformer: reader } }, DEFAULT_EXECUTION_OPTIONS);
 
-    expect((await a.processMessage({ rawContent: 'x', sourceMap: {} }, AbortSignal.timeout(MESSAGE_BUDGET_MS))).ok).toBe(true);
-    expect((await b.processMessage({ rawContent: 'y', sourceMap: {} }, AbortSignal.timeout(MESSAGE_BUDGET_MS))).ok).toBe(true);
+    expect((await a.processMessage({ rawContent: 'x', sourceMap: {} }, noDeadline())).ok).toBe(true);
+    expect((await b.processMessage({ rawContent: 'y', sourceMap: {} }, noDeadline())).ok).toBe(true);
 
     const calls = (storeB.storeContent as ReturnType<typeof vi.fn>).mock.calls;
     expect(calls.find((c: unknown[]) => c[3] === 3)![4]).toBe('00123');
@@ -304,7 +302,7 @@ describe('Pipeline Map Continuity', () => {
     const preprocessor = await compile('delete globalChannelMap["stale"]; return msg;');
     const config: PipelineConfig = { channelId: 'ch-1', serverId: 'srv-1', dataType: 'RAW', scripts: { preprocessor }, destinations: [], globalChannelMap: gcm };
     const processor = new MessageProcessor(executor, makeStore(), makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
-    expect((await processor.processMessage({ rawContent: 'x', sourceMap: {} }, AbortSignal.timeout(MESSAGE_BUDGET_MS))).ok).toBe(true);
+    expect((await processor.processMessage({ rawContent: 'x', sourceMap: {} }, noDeadline())).ok).toBe(true);
     expect(gcm.containsKey('stale')).toBe(false);
   });
 
@@ -325,7 +323,7 @@ describe('Pipeline Map Continuity', () => {
     const processor = new MessageProcessor(executor, store, makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
     const result = await processor.processMessage(
       { rawContent: 'test', sourceMap: {} },
-      AbortSignal.timeout(MESSAGE_BUDGET_MS),
+      noDeadline(),
     );
 
     expect(result.ok).toBe(true);

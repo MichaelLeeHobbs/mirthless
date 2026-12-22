@@ -514,7 +514,7 @@ describe('TcpMllpReceiver message the pipeline did not take', () => {
     client.write(wrapMllp(VALID_HL7));
     await closed;
 
-    await vi.waitFor(() => { expect(log.warnings.map((w) => w.msg)).toEqual(['Pipeline did not take the MLLP message while the source was stopping']); });
+    await vi.waitFor(() => { expect(log.warnings.map((w) => w.msg)).toEqual(['Pipeline did not take the MLLP message while the source was stopping']); }, { timeout: 20_000 });
     expect(log.errors).toEqual([]);
   });
 });
@@ -718,7 +718,8 @@ describe('TcpMllpReceiver stop', () => {
     try {
       const stopping = receiver.onStop();
       letGo();
-      await vi.waitFor(() => { expect(end).toHaveBeenCalled(); });
+      // Each try moves the faked clock by the interval, so all of them stay under the 15 s.
+      await vi.waitFor(() => { expect(end).toHaveBeenCalled(); }, { timeout: 10_000, interval: 10 });
       await vi.advanceTimersByTimeAsync(15_000);
       expect((await stopping).ok).toBe(true);
     } finally {

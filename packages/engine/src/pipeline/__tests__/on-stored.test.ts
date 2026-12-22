@@ -3,6 +3,7 @@ import type { Result } from '@galvanigraph/core-util';
 import { MessageProcessor } from '../message-processor.js';
 import type { MessageStore, PipelineInput, ProcessedMessage } from '../message-processor.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
+import { noDeadline } from './support/no-deadline.js';
 
 const CHANNEL = '00000000-0000-0000-0000-000000000012';
 const CORRELATION = '00000000-0000-0000-0000-000000000099';
@@ -34,7 +35,7 @@ async function run(input: Partial<PipelineInput>, storing: Result<unknown> = ok(
     destinations: [{ metaDataId: 1, name: 'Partner', enabled: true, scripts: {}, queueMode: 'NEVER' as const }],
   };
   const result = await new MessageProcessor(new VmSandboxExecutor(), store, send, config, DEFAULT_EXECUTION_OPTIONS)
-    .processMessage({ rawContent: 'x', sourceMap: {}, onStored: () => { order.push('onStored'); }, ...input }, AbortSignal.timeout(5_000));
+    .processMessage({ rawContent: 'x', sourceMap: {}, onStored: () => { order.push('onStored'); }, ...input }, noDeadline());
   return { order, result, store };
 }
 

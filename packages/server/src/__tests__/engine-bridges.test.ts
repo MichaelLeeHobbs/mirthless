@@ -46,6 +46,19 @@ describe('EngineManager.routeMessage', () => {
     expect(result.error.message).toContain('recorded message 7 with an ERROR status');
   });
 
+  it('fails when something failed in the target channel after it answered (#512)', async () => {
+    const engine = new EngineManager();
+    const { deployed, processMessage } = fakeDeployed('Target');
+    processMessage.mockResolvedValue({ ok: true, value: { messageId: 9, status: 'PROCESSED', response: 'ACK', destinationFailed: true } });
+    internals(engine).runtimes.set('id-Target', deployed);
+
+    const result = await engine.routeMessage('Target', 'MSH|raw');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toBe('routeMessage: channel "Target" recorded message 9 with an error that its response mode does not report');
+  });
+
   it('reports a message the target channel filtered', async () => {
     const engine = new EngineManager();
     const { deployed, processMessage } = fakeDeployed('Target');

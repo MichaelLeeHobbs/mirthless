@@ -192,7 +192,8 @@ export const consumeAmqp: AmqpConsume = async (options, onDelivery) => {
   try {
     channel = await model.createChannel();
     channel.on('error', (err: Error) => { lastError = err; });
-    channel.on('close', () => { settle(lastError ?? new Error('AMQP channel closed')); });
+    // Not at once: a lost connection closes its channels first and gives its reason after, in the same turn.
+    channel.on('close', () => { queueMicrotask(() => { settle(lastError ?? new Error('AMQP channel closed')); }); });
     await channel.checkQueue(options.queue);
     await channel.prefetch(1);
     await channel.consume(options.queue, (msg) => {
@@ -236,8 +237,13 @@ export type AmqpPublisherFactory = (config: AmqpConnectionConfig) => Promise<Amq
 export const createAmqpPublisher: AmqpPublisherFactory = async (config) => {
   const model = await open(config);
   let connectionOpen = true;
-  model.on('close', () => { connectionOpen = false; });
-  model.on('error', () => { connectionOpen = false; });
+  let closedBy: Error | null = null;
+  const lost = (err?: Error): void => {
+    connectionOpen = false;
+    if (err) closedBy ??= new Error(`AMQP connection lost: ${err.message}`, { cause: err });
+  };
+  model.on('error', lost);
+  model.on('close', lost);
   let channel: ConfirmChannel;
   try {
     channel = await model.createConfirmChannel();
@@ -245,9 +251,6 @@ export const createAmqpPublisher: AmqpPublisherFactory = async (config) => {
     await close(model, STOP_CLOSE_MS).catch(() => undefined);
     throw err;
   }
-  // amqplib emits the broker's reason (a missing exchange: 404 NOT_FOUND) before it fails each unconfirmed
-  // publish with only "channel closed".
-  let closedBy: Error | null = null;
   channel.on('close', () => { connectionOpen = false; });
   channel.on('error', (err: Error) => { connectionOpen = false; closedBy = err; });
   const returned = new Set<string>();
@@ -269,7 +272,9 @@ export const createAmqpPublisher: AmqpPublisherFactory = async (config) => {
           timestamp: Math.floor(Date.now() / 1000),
         }, (err: unknown) => {
           if (err) {
-            reject(closedBy ?? (err instanceof Error ? err : new Error('Broker did not confirm the message (nack)')));
+            // amqplib fails it with only "channel closed", and when the broker closes the whole connection
+            // it gives the reason after that, in the same turn.
+            queueMicrotask(() => { reject(closedBy ?? (err instanceof Error ? err : new Error('Broker did not confirm the message (nack)'))); });
           } else if (returned.delete(message.messageId)) {
             reject(new Error(`No queue is bound to exchange "${message.exchange}" with routing key "${message.routingKey}"; the broker returned the message`));
           } else {
