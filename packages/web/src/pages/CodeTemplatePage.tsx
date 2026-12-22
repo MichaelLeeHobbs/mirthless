@@ -1,5 +1,5 @@
 import { useBeforeUnload } from '../hooks/use-beforeunload.js';
-import { useState, useCallback, type ReactNode } from 'react';
+import { useState, useCallback, useRef, type ReactNode } from 'react';
 import { useBlocker } from 'react-router';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
@@ -91,22 +91,25 @@ export function CodeTemplatePage(): ReactNode {
   const [dialogLinks, setDialogLinks] = useState<readonly string[] | null | undefined>(undefined);
   const [confirm, setConfirm] = useState<ConfirmState>(CLOSED_CONFIRM);
   const [editorDirty, setEditorDirty] = useState(false);
+  // For a request that ends after more was typed.
+  const editorDirtyRef = useRef(false);
   // undefined = no pending in-page switch; a value = switch target once confirmed.
   const [pendingSwitch, setPendingSwitch] = useState<CodeTemplateDetail | null | undefined>(undefined);
 
   const handleDirtyChange = useCallback((dirty: boolean): void => {
+    editorDirtyRef.current = dirty;
     setEditorDirty(dirty);
   }, []);
 
   const requestSelectTemplate = useCallback((next: CodeTemplateDetail | null): void => {
     setSelectedTemplate((current) => {
-      if (current && current.id !== next?.id && editorDirty) {
+      if (current && current.id !== next?.id && editorDirtyRef.current) {
         setPendingSwitch(next);
         return current;
       }
       return next;
     });
-  }, [editorDirty]);
+  }, []);
 
   const handleDeselectTemplate = useCallback((): void => {
     requestSelectTemplate(null);
@@ -118,7 +121,7 @@ export function CodeTemplatePage(): ReactNode {
   const unsavedOpen = pendingSwitch !== undefined || blocker.state === 'blocked';
 
   const handleUnsavedConfirm = useCallback((): void => {
-    setEditorDirty(false);
+    handleDirtyChange(false);
     if (blocker.state === 'blocked') {
       blocker.proceed?.();
     }
@@ -126,7 +129,7 @@ export function CodeTemplatePage(): ReactNode {
       setSelectedTemplate(pendingSwitch);
       setPendingSwitch(undefined);
     }
-  }, [blocker, pendingSwitch]);
+  }, [blocker, pendingSwitch, handleDirtyChange]);
 
   const handleUnsavedCancel = useCallback((): void => {
     if (blocker.state === 'blocked') {
@@ -202,7 +205,7 @@ export function CodeTemplatePage(): ReactNode {
         code: '// Enter your code here\n',
         contexts: [],
       });
-      setSelectedTemplate(result);
+      requestSelectTemplate(result);
       notify('Template created', 'success');
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Failed to create template', 'error');
@@ -232,7 +235,7 @@ export function CodeTemplatePage(): ReactNode {
           revision: updates.revision,
         },
       });
-      setSelectedTemplate(result);
+      setSelectedTemplate((current) => (current?.id === result.id ? result : current));
       notify('Template saved', 'success');
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Failed to save template', 'error');
@@ -275,6 +278,8 @@ export function CodeTemplatePage(): ReactNode {
   };
 
   const isLoading = libLoading || tmplLoading;
+  const savingLibrary = createLibrary.isPending || updateLibrary.isPending;
+  const closeLibraryDialog = (): void => { if (!savingLibrary) setDialogMode(null); };
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 100px)' }}>
@@ -378,14 +383,14 @@ export function CodeTemplatePage(): ReactNode {
 
       <Dialog
         open={dialogMode === 'create-library' || dialogMode === 'edit-library'}
-        onClose={() => { setDialogMode(null); }}
+        onClose={closeLibraryDialog}
         maxWidth="sm"
         fullWidth
       >
         <DialogTitle>
           {dialogMode === 'create-library' ? 'Create Library' : 'Edit Library'}
         </DialogTitle>
-        <DialogContent>
+        <DialogContent inert={savingLibrary}>
           <TextField
             label="Name"
             value={dialogName}
@@ -418,11 +423,11 @@ export function CodeTemplatePage(): ReactNode {
           </Box>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setDialogMode(null); }}>Cancel</Button>
+          <Button onClick={closeLibraryDialog} disabled={savingLibrary}>Cancel</Button>
           <Button
             variant="contained"
             onClick={dialogMode === 'create-library' ? handleCreateLibrary : handleEditLibrary}
-            disabled={!dialogName.trim()}
+            disabled={!dialogName.trim() || savingLibrary}
           >
             {dialogMode === 'create-library' ? 'Create' : 'Save'}
           </Button>

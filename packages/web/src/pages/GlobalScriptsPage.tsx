@@ -4,7 +4,8 @@ import Box from '@mui/material/Box';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Button from '@mui/material/Button';
-import type { ScriptLanguageCode } from '@galvanigraph/core-models';
+import type { ScriptLanguageCode, UpdateGlobalScriptsInput } from '@galvanigraph/core-models';
+import type { GlobalScriptsData } from '../api/client.js';
 import { ScriptEditor } from '../components/editors/ScriptEditor.js';
 import { NEW_CHANNEL_SCRIPT_LANGUAGES, loadedScriptLanguage } from '../lib/script-language.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
@@ -41,33 +42,47 @@ const EMPTY_SCRIPTS: ScriptsState = {
   languages: { ...NEW_CHANNEL_SCRIPT_LANGUAGES },
 };
 
+function scriptsFromApi(data: GlobalScriptsData): ScriptsState {
+  return {
+    deploy: data.deploy,
+    undeploy: data.undeploy,
+    preprocessor: data.preprocessor,
+    postprocessor: data.postprocessor,
+    languages: {
+      deploy: loadedScriptLanguage(data.deploy, data.languages?.deploy),
+      undeploy: loadedScriptLanguage(data.undeploy, data.languages?.undeploy),
+      preprocessor: loadedScriptLanguage(data.preprocessor, data.languages?.preprocessor),
+      postprocessor: loadedScriptLanguage(data.postprocessor, data.languages?.postprocessor),
+    },
+  };
+}
+
+/** Global scripts have no revision, so a script nobody touched here is left out: it may have been changed elsewhere since (D-441). */
+function changedScripts(before: ScriptsState, after: ScriptsState): UpdateGlobalScriptsInput {
+  const changed = TABS.map((t) => t.key).filter((k) => before[k] !== after[k] || before.languages[k] !== after.languages[k]);
+  return {
+    ...Object.fromEntries(changed.map((k) => [k, after[k]])),
+    languages: Object.fromEntries(changed.map((k) => [k, after.languages[k]])),
+  };
+}
+
 export function GlobalScriptsPage(): ReactNode {
   const { data, isLoading, isFetching, error, refetch } = useGlobalScripts();
   const updateMutation = useUpdateGlobalScripts();
   const { notify } = useNotification();
 
   const [scripts, setScripts] = useState<ScriptsState>(EMPTY_SCRIPTS);
+  const [loaded, setLoaded] = useState<ScriptsState>(EMPTY_SCRIPTS);
   const [activeTab, setActiveTab] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [blockerConfirmOpen, setBlockerConfirmOpen] = useState(false);
 
   useEffect(() => {
-    if (data) {
-      setScripts({
-        deploy: data.deploy,
-        undeploy: data.undeploy,
-        preprocessor: data.preprocessor,
-        postprocessor: data.postprocessor,
-        languages: {
-          deploy: loadedScriptLanguage(data.deploy, data.languages?.deploy),
-          undeploy: loadedScriptLanguage(data.undeploy, data.languages?.undeploy),
-          preprocessor: loadedScriptLanguage(data.preprocessor, data.languages?.preprocessor),
-          postprocessor: loadedScriptLanguage(data.postprocessor, data.languages?.postprocessor),
-        },
-      });
-      setDirty(false);
-    }
-  }, [data]);
+    if (!data || dirty) return;
+    const stored = scriptsFromApi(data);
+    setScripts(stored);
+    setLoaded(stored);
+  }, [data, dirty]);
 
   const blocker = useBlocker(dirty);
   useBeforeUnload(dirty);
@@ -100,7 +115,7 @@ export function GlobalScriptsPage(): ReactNode {
 
   const handleSave = async (): Promise<void> => {
     try {
-      await updateMutation.mutateAsync(scripts);
+      await updateMutation.mutateAsync(changedScripts(loaded, scripts));
       setDirty(false);
       notify('Global scripts saved', 'success');
     } catch (e) {
@@ -150,7 +165,8 @@ export function GlobalScriptsPage(): ReactNode {
             ))}
           </Tabs>
 
-          <Box sx={{ flexGrow: 1, minHeight: 0, mt: 2 }}>
+          {/* What was typed during a save would be lost with it. */}
+          <Box sx={{ flexGrow: 1, minHeight: 0, mt: 2 }} inert={updateMutation.isPending}>
             {/* One editor per tab, so undo stays in the tab it was typed in (#228). */}
             <ScriptEditor
               key={activeKey}
