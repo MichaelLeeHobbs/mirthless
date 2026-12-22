@@ -67,8 +67,8 @@ describe('updateCollectionSchema', () => {
   });
 
   it('rejects an invalid field name on update', () => {
-    const result = updateCollectionSchema.safeParse({ indexedFields: ['ok', 'not ok'] });
-    expect(result.success).toBe(false);
+    const result = updateCollectionSchema.safeParse({ indexedFields: ['ok', 'not ok'], revision: 2 });
+    expect(result.error?.issues.map((i) => i.path)).toEqual([['indexedFields', 1]]);
   });
 });
 

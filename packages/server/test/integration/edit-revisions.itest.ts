@@ -2,9 +2,9 @@
 
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import type { IssuedApiKey, UpdateGlobalScriptsInput } from '@galvanigraph/core-models';
+import type { UpdateGlobalScriptsInput } from '@galvanigraph/core-models';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { apiCall, closeServer, describeIntegration, listen, loadServerModules, unwrap, userWithRole, type ServerModules, type TestUser } from './_setup.js';
+import { apiCall, closeServer, describeIntegration, issueKey, listen, loadServerModules, unwrap, userWithRole, type ServerModules, type TestUser } from './_setup.js';
 
 const PAGE = { page: 1, pageSize: 25, sort: 'createdAt', order: 'desc' } as const;
 
@@ -179,11 +179,7 @@ describeIntegration('Edits of something that was changed since it was read (real
     it('can be edited without a revision by a key that may write records and not read them', async () => {
       const { path, name, id, collectionId } = await record();
       unwrap(await mods.CollectionService.updateByName(name, id, { payload: 'by the script' }));
-      const issued = await call<IssuedApiKey>('POST', '/api-keys', {
-        name: 'Writer', permissions: ['collections:write'], groupIds: null, expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-      });
-      expect(issued.status).toBe(201);
-      const { token } = issued.json.data!;
+      const { token } = await issueKey(base, admin, ['collections:write']);
       expect((await call('GET', `/collections/${collectionId}/records`, undefined, token)).status).toBe(403);
 
       const edit = await call<{ id: string; revision: number }>('PUT', path, { payload: 'by the key' }, token);

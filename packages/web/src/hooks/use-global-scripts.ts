@@ -30,7 +30,7 @@ export function useUpdateGlobalScripts(): ReturnType<typeof useMutation<GlobalSc
       // The page shows this until the scripts are read again, which can fail.
       queryClient.setQueryData(GS_KEYS.all, saved);
     },
-    // After a conflict too: the page is then to show the version that came between.
+    // After a conflict too: the page opened again then shows the version that came between.
     onSettled: () => queryClient.invalidateQueries({ queryKey: GS_KEYS.all }),
   });
 }

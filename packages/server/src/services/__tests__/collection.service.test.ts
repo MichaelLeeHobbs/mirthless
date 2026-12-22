@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const selectWhere = vi.fn().mockResolvedValue([]);
 const updateReturning = vi.fn();
-const updateWhere = vi.fn(() => ({ returning: updateReturning }));
+const updateWhere = vi.fn((_condition: unknown) => ({ returning: updateReturning }));
 const updateSet = vi.fn((_patch: Record<string, unknown>) => ({ where: updateWhere }));
 const insertReturning = vi.fn();
 const insertValues = vi.fn(() => ({ returning: insertReturning }));
@@ -125,6 +125,7 @@ describe('CollectionService.update', () => {
     const result = await CollectionService.update('col-1', { description: 'mine', revision: 3 });
 
     expect(result.error).toHaveProperty('code', 'CONFLICT');
+    expect(updateWhere).toHaveBeenLastCalledWith({ and: [{ v: 'col-1' }, { v: 3 }] });
     expect(emitEvent).not.toHaveBeenCalled();
   });
 

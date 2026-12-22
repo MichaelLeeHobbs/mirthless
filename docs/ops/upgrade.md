@@ -978,11 +978,11 @@ It then answers with its default certificate. If that is not for the host, or no
 
 ## A save of a global script or a collection needs its revision (D-442)
 
-A global script, a collection and a collection record now have a revision, which every change raises. A save made on an older one is refused with 409, and nothing is changed. The pages send it by themselves. A client of the API has to be changed before the upgrade if it saves global scripts or collections:
+A global script, a collection and a collection record now have a revision, which every change raises. A save made on an older one is refused with 409, and nothing is changed. The pages send it by themselves, but a tab that was open before the upgrade gets 400 for such a save until it is reloaded. A client of the API has to be changed before the upgrade if it saves global scripts or collections:
 
 - `PUT /global-scripts` needs `revisions` with the number of each script it changes, by script or by language, such as `{ "deploy": "...", "revisions": { "deploy": 3 } }`. `GET /global-scripts` gives them; 0 is a script that was never saved. Without it the answer is 400.
 - `PUT /collections/:id` needs `revision`, from `GET /collections/:id`. Without it the answer is 400.
-- `PUT /collections/:id/records/:recordId` takes `revision`, and works as before without it: the edit is then written over what is stored, a change somebody made in between included. Send it if your client can. The answer is now `{ "id": "...", "revision": 4 }`.
+- `PUT /collections/:id/records/:recordId` takes `revision`, and works as before without it: the edit is then written over what is stored, a change somebody made in between included. Send it if your client can: `GET /collections/:id/records` gives it. The answer is now `{ "id": "...", "revision": 4 }`.
 
 After a 409, read again and make the change on what is stored now. Channel scripts are not affected: `getCollection(...).update` is never refused.
 
