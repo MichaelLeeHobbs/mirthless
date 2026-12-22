@@ -8,7 +8,9 @@ import { channelScopeOf, inScope } from '../lib/channel-scope.js';
 
 function refuseSend(res: Response, channelId: string, error: Error): void {
   logger.warn({ errMsg: error.message, channelId }, 'Failed to send message');
-  res.status(mapErrorToStatus(error)).json({ success: false, error: errorResponse(error) });
+  const body = errorResponse(error);
+  if (body.code === 'INTERNAL') body.message = 'The server failed while storing the message. Look for it in the channel before you send it again.';
+  res.status(mapErrorToStatus(error)).json({ success: false, error: body });
 }
 
 export class DeploymentController {

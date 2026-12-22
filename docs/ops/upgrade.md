@@ -1017,6 +1017,17 @@ It also lists a connector whose TLS is off, which needs no key. Open each other 
 
 The query does not see a certificate that no connector uses at the moment. `SELECT name, type FROM certificates WHERE coalesce(private_key_pem, '') = ''` lists every one without a key; a CA certificate needs none. After the upgrade, the page's **Private Key** column shows the same.
 
+## A sent message that may be stored is answered 500, not 409 (D-459, #683)
+
+`POST /channels/:id/send-message` answered 409 also when the server failed while it was storing the message, for example because the connection to Postgres broke. The message can be stored then all the same, so a client that sent it again could deliver it twice. That failure is now answered 500 with the code `INTERNAL`.
+
+If a client of yours sends messages this way, check what it does with each answer:
+
+- 404 and 409: the channel is not deployed or not started, and nothing was stored. Sending again later is safe.
+- 500: it is not known whether the message is stored. Look for it in the channel's messages before you send it again. A client that sends again after every 500 can make a duplicate.
+
+The console says so too: "It is not known whether the message to ... arrived."
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

@@ -95,6 +95,7 @@ it.each([
   ['the message is not sent', REFUSED, 'The message to c1 was not sent.', 'This message was not sent.'],
   ['a proxy refuses it as too large', new Response('<html>413 Request Entity Too Large</html>', { status: 413 }), 'The message to c1 was not sent.', 'This message was not sent.'],
   ['nobody answers', LOST, 'It is not known whether the message to c1 arrived.', 'It is not known whether this message arrived.'],
+  ['the server fails while storing it', Response.json({ success: false, error: { code: 'INTERNAL', message: 'The server failed.' } }, { status: 500 }), 'It is not known whether the message to c1 arrived.', 'It is not known whether this message arrived.'],
   ['a proxy gives up waiting', new Response('<html>504 Gateway Time-out</html>', { status: 504 }), 'It is not known whether the message to c1 arrived.', 'It is not known whether this message arrived.'],
 ])('says so when %s, and offers the text again for that channel only', async (_when, answer, outcome, warning) => {
   answers = [answer, SENT];

@@ -481,7 +481,7 @@ export class DeploymentService {
     return taking.ok ? { ok: true, value: undefined, error: null } : taking;
   }
 
-  /** NOT_FOUND when not deployed; CONFLICT when not STARTED or the message could not be processed. */
+  /** NOT_FOUND when not deployed and CONFLICT when not STARTED, with nothing stored; INTERNAL when the message may be stored (D-459). */
   static async sendMessage(channelId: string, content: string): Promise<Result<SourceDispatchOutcome>> {
     return getEngine().sendMessage(channelId, content);
   }
