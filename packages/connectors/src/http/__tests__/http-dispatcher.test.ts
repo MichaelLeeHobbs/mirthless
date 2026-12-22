@@ -369,6 +369,23 @@ describe('HttpDispatcher', () => {
     expect(warnings.map((w) => w.obj['problem'])).toEqual(['it is not valid gzip, so only what could be decompressed was kept']);
   });
 
+  it.each(['HTTP', 'HTTPS'] as const)('CONN-DST-14: does not count a message as sent when the connection drops in an answer of success, over %s (#562)', async (scheme) => {
+    const cutShort = (_req: http.IncomingMessage, res: http.ServerResponse): void => {
+      res.writeHead(200, { 'Content-Length': '100' });
+      res.write('MSA|AA', () => { res.socket?.destroy(); });
+    };
+    const secure = scheme === 'HTTPS';
+    const server = secure ? https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, cutShort) : http.createServer(cutShort);
+    mockServer = { server, requests: [], close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
+    await new Promise<void>((resolve) => { server.listen(secure ? destHttpsPort : destPort, '127.0.0.1', () => { resolve(); }); });
+    dispatcher = new HttpDispatcher(makeConfig(secure ? { url: httpsUrl(), tls: { rejectUnauthorized: false } } : {}));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+    expect(result).toMatchObject({ ok: false, error: { message: secure ? 'aborted' : 'terminated' } });
+  });
+
   it('counts a message as sent when its answer is too large to decompress (#441)', async () => {
     const { logger, warnings } = makeMockLogger();
     const answer = gzipSync(Buffer.alloc(DEFAULT_MAX_BODY_BYTES + 1, 'a'));

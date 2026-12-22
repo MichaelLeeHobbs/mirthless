@@ -623,6 +623,19 @@ describe('FhirDispatcher redirects', () => {
     expect(warnings.map((w) => w.obj['problem'])).toEqual(['it is not valid gzip, so only what could be decompressed was kept']);
   });
 
+  it('CONN-DST-14: does not count a message as sent when the connection drops in an answer of success (#562)', async () => {
+    const created = http.createServer((_req, res) => {
+      res.writeHead(201, { 'Content-Length': '100' });
+      res.write('{"resourceType"', () => { res.socket?.destroy(); });
+    });
+    server = created;
+    await new Promise<void>((resolve) => { created.listen(0, '127.0.0.1', resolve); });
+    const dispatcher = new FhirDispatcher(makeConfig({ baseUrl: `http://127.0.0.1:${String((created.address() as AddressInfo).port)}/fhir` }));
+    await dispatcher.onStart();
+
+    expect(await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000))).toMatchObject({ ok: false, error: { message: 'terminated' } });
+  });
+
   it.each([301, 302, 303, 307, 308])('reports a %i redirect as an error naming the target and does not follow it', async (status) => {
     const baseUrl = await startRedirectingServer(status);
     const dispatcher = new FhirDispatcher(makeConfig({ baseUrl }));
