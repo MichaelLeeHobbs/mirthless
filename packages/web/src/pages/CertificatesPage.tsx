@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
@@ -23,7 +23,7 @@ import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import SecurityIcon from '@mui/icons-material/Security';
-import { CERTIFICATE_TYPE } from '@galvanigraph/core-models';
+import { CERTIFICATE_TYPE, type CertificateType } from '@galvanigraph/core-models';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { EmptyState } from '../components/common/states/EmptyState.js';
@@ -35,11 +35,38 @@ import {
   useCreateCertificate,
   useUpdateCertificate,
   useDeleteCertificate,
+  type CertificateDetail,
   type CertificateSummary,
 } from '../hooks/use-certificates.js';
 import { expiryColor, expiryDays, expiryLabel } from '../lib/certificate-expiry.js';
 import { formatTimestamp } from '../lib/format.js';
 import { FONT_FAMILY_MONO } from '../styles/tokens.js';
+
+interface CertificateForm {
+  readonly name: string;
+  readonly description: string;
+  readonly type: CertificateType;
+  readonly certificatePem: string;
+}
+
+const BLANK: CertificateForm = { name: '', description: '', type: CERTIFICATE_TYPE.CA, certificatePem: '' };
+
+function formOf(cert: CertificateSummary | CertificateDetail | null): CertificateForm {
+  if (cert === null) return BLANK;
+  return {
+    name: cert.name,
+    description: cert.description ?? '',
+    type: cert.type,
+    certificatePem: 'certificatePem' in cert ? cert.certificatePem : '',
+  };
+}
+
+/** Only what differs from what is stored: a certificate has no revision that would refuse a save made on an older one (D-441). */
+function changesTo(stored: CertificateForm, typed: Partial<CertificateForm>): Partial<CertificateForm> {
+  return Object.fromEntries(
+    Object.entries(typed).filter(([key, value]) => value !== stored[key as keyof CertificateForm]),
+  );
+}
 
 const CERT_TYPES = [
   CERTIFICATE_TYPE.CA,
@@ -55,88 +82,71 @@ export function CertificatesPage(): ReactNode {
   const deleteCertificate = useDeleteCertificate();
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [certType, setCertType] = useState<string>(CERTIFICATE_TYPE.CA);
-  const [certificatePem, setCertificatePem] = useState('');
-  const [privateKeyPem, setPrivateKeyPem] = useState('');
+  /** The row the dialog was opened from; null while adding a certificate. */
+  const [editing, setEditing] = useState<CertificateSummary | null>(null);
+  const [typed, setTyped] = useState<Partial<CertificateForm>>({});
+  /** The server never sends a stored key, so an empty field says nothing about it (#645). */
+  const [typedKey, setTypedKey] = useState('');
+  const [confirmRemoveKey, setConfirmRemoveKey] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<CertificateSummary | null>(null);
 
-  const { data: editingDetail, isLoading: isDetailLoading } = useCertificate(editingId ?? '');
+  const { data: editingDetail, error: detailError, refetch: readDetail } = useCertificate(editing?.id ?? '');
+  const certificateUnread = editing !== null && !editingDetail;
+  const stored = editingDetail ?? editing;
+  const form: CertificateForm = { ...formOf(stored), ...typed };
+  const changes = changesTo(formOf(stored), typed);
+  const keyGiven = typedKey.trim().length > 0;
+  const keyStored = stored?.hasPrivateKey === true;
+  const saving = createCertificate.isPending || updateCertificate.isPending;
+  const complete = form.name.trim().length > 0
+    && (form.certificatePem.trim().length > 0 || (certificateUnread && typed.certificatePem === undefined));
+  const hasChanges = editing === null || keyGiven || Object.keys(changes).length > 0;
 
-  useEffect(() => {
-    if (editingDetail) {
-      setCertificatePem(editingDetail.certificatePem);
-      setPrivateKeyPem(editingDetail.privateKeyPem ?? '');
-    }
-  }, [editingDetail]);
+  // Held as an edit, a value put back would hide a newer one and be saved over it.
+  const change = (fields: Partial<CertificateForm>): void => { setTyped((before) => changesTo(formOf(stored), { ...before, ...fields })); };
 
-  const handleOpenCreate = (): void => {
-    setEditingId(null);
-    setName('');
-    setDescription('');
-    setCertType(CERTIFICATE_TYPE.CA);
-    setCertificatePem('');
-    setPrivateKeyPem('');
-    setDialogError(null);
-    setDialogOpen(true);
-  };
-
-  const handleOpenEdit = (cert: CertificateSummary): void => {
-    setEditingId(cert.id);
-    setName(cert.name);
-    setDescription(cert.description ?? '');
-    setCertType(cert.type);
-    setCertificatePem('');
-    setPrivateKeyPem('');
+  const openDialog = (cert: CertificateSummary | null): void => {
+    setEditing(cert);
+    setTyped({});
+    setTypedKey('');
     setDialogError(null);
     setDialogOpen(true);
   };
 
   const handleClose = (): void => {
     setDialogOpen(false);
-    setEditingId(null);
+    setEditing(null);
+    setTyped({});
+    setTypedKey('');
     setDialogError(null);
   };
 
   const handleSave = (): void => {
-    if (editingId) {
-      updateCertificate.mutate(
-        {
-          id: editingId,
-          input: {
-            name,
-            description,
-            type: certType as typeof CERTIFICATE_TYPE[keyof typeof CERTIFICATE_TYPE],
-            certificatePem,
-            privateKeyPem: privateKeyPem.length > 0 ? privateKeyPem : null,
-          },
-        },
-        {
-          onSuccess: () => { handleClose(); },
-          onError: (err) => { setDialogError(err.message); },
-        },
-      );
-    } else {
-      const input: Record<string, unknown> = {
-        name,
-        type: certType,
-        certificatePem,
-      };
-      if (description.length > 0) input['description'] = description;
-      if (privateKeyPem.length > 0) input['privateKeyPem'] = privateKeyPem;
-
-      createCertificate.mutate(
-        input as Parameters<typeof createCertificate.mutate>[0],
-        {
-          onSuccess: () => { handleClose(); },
-          onError: (err) => { setDialogError(err.message); },
-        },
-      );
+    const answered = {
+      onSuccess: () => { handleClose(); },
+      onError: (err: Error) => { setDialogError(err.message); },
+    };
+    const key = keyGiven ? { privateKeyPem: typedKey } : {};
+    if (editing) {
+      updateCertificate.mutate({ id: editing.id, input: { ...changes, ...key } }, answered);
+      return;
     }
+    const { description, ...required } = form;
+    createCertificate.mutate({ ...required, ...(description.length > 0 ? { description } : {}), ...key }, answered);
+  };
+
+  const handleRemoveKey = (): void => {
+    if (!editing) return;
+    setDialogError(null);
+    updateCertificate.mutate(
+      { id: editing.id, input: { privateKeyPem: null } },
+      {
+        onError: (err) => { setDialogError(err.message); },
+        onSettled: () => { setConfirmRemoveKey(false); },
+      },
+    );
   };
 
   const handleDeleteClick = (cert: CertificateSummary): void => {
@@ -162,15 +172,14 @@ export function CertificatesPage(): ReactNode {
         description="Manage SSL/TLS certificates and key pairs for secure connectors."
         isFetching={isFetching && !isLoading}
         actions={
-          <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreate}>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => { openDialog(null); }}>
             Add Certificate
           </Button>
         }
       />
 
       <Alert severity="info" sx={{ mb: 2 }}>
-        Certificates stored here are referenced by ID from HTTPS connectors (HTTP
-        source/destination). The server resolves the referenced material to PEM at
+        HTTP, Kafka and AMQP connectors use the certificates stored here, by ID. The server resolves the referenced material to PEM at
         deploy time — no key material leaves this store through the API.
       </Alert>
 
@@ -187,12 +196,13 @@ export function CertificatesPage(): ReactNode {
               <TableCell>Subject</TableCell>
               <TableCell>Issuer</TableCell>
               <TableCell>Expiry</TableCell>
+              <TableCell>Private Key</TableCell>
               <TableCell align="right">Actions</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {isLoading ? (
-              <TableSkeleton rows={6} columns={6} />
+              <TableSkeleton rows={6} columns={7} />
             ) : certificates && certificates.length > 0 ? (
               certificates.map((cert) => {
                   const days = expiryDays(cert.notAfter);
@@ -227,9 +237,12 @@ export function CertificatesPage(): ReactNode {
                           {formatTimestamp(cert.notBefore, { dateOnly: true })} - {formatTimestamp(cert.notAfter, { dateOnly: true })}
                         </Typography>
                       </TableCell>
+                      <TableCell>
+                        <Typography variant="body2">{cert.hasPrivateKey ? 'Stored' : 'None'}</Typography>
+                      </TableCell>
                       <TableCell align="right">
                         <Tooltip title="Edit">
-                          <IconButton aria-label="Edit certificate" size="small" onClick={() => { handleOpenEdit(cert); }}>
+                          <IconButton aria-label="Edit certificate" size="small" onClick={() => { openDialog(cert); }}>
                             <EditIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
@@ -244,7 +257,7 @@ export function CertificatesPage(): ReactNode {
                 })
             ) : error ? null : (
               <TableRow>
-                <TableCell colSpan={6}>
+                <TableCell colSpan={7}>
                   <EmptyState
                     dense
                     icon={<SecurityIcon />}
@@ -258,73 +271,107 @@ export function CertificatesPage(): ReactNode {
         </Table>
       </TableContainer>
 
-      <Dialog open={dialogOpen} onClose={handleClose} maxWidth="md" fullWidth>
-        <DialogTitle>{editingId ? 'Edit Certificate' : 'Add Certificate'}</DialogTitle>
-        <DialogContent>
+      <Dialog open={dialogOpen} onClose={() => { if (!saving) handleClose(); }} maxWidth="md" fullWidth>
+        <DialogTitle>{editing ? 'Edit Certificate' : 'Add Certificate'}</DialogTitle>
+        <DialogContent inert={saving}>
           {dialogError && <Alert severity="error" sx={{ mb: 2 }}>{dialogError}</Alert>}
           <TextField
             autoFocus
             margin="dense"
             label="Name"
             fullWidth
-            value={name}
-            onChange={(e) => { setName(e.target.value); }}
+            value={form.name}
+            onChange={(e) => { change({ name: e.target.value }); }}
           />
           <TextField
             margin="dense"
             label="Description"
             fullWidth
-            value={description}
-            onChange={(e) => { setDescription(e.target.value); }}
+            value={form.description}
+            onChange={(e) => { change({ description: e.target.value }); }}
           />
           <TextField
             margin="dense"
             label="Type"
             fullWidth
             select
-            value={certType}
-            onChange={(e) => { setCertType(e.target.value); }}
+            value={form.type}
+            onChange={(e) => { change({ type: e.target.value as CertificateType }); }}
           >
             {CERT_TYPES.map((t) => (
               <MenuItem key={t} value={t}>{t}</MenuItem>
             ))}
           </TextField>
-          <TextField
-            margin="dense"
-            label="Certificate PEM"
-            fullWidth
-            multiline
-            rows={8}
-            value={certificatePem}
-            onChange={(e) => { setCertificatePem(e.target.value); }}
-            disabled={editingId != null && isDetailLoading}
-            placeholder={editingId != null && isDetailLoading ? 'Loading...' : '-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----'}
-            sx={{ fontFamily: FONT_FAMILY_MONO }}
-          />
+          {detailError ? (
+            <ErrorState
+              title={certificateUnread ? "Couldn't load the certificate" : "Couldn't check for a newer certificate"}
+              error={detailError}
+              onRetry={() => void readDetail()}
+              sx={{ mt: 1 }}
+            />
+          ) : null}
+          {certificateUnread && detailError ? null : (
+            <TextField
+              margin="dense"
+              label="Certificate PEM"
+              fullWidth
+              multiline
+              rows={8}
+              value={form.certificatePem}
+              onChange={(e) => { change({ certificatePem: e.target.value }); }}
+              disabled={certificateUnread}
+              placeholder={certificateUnread ? 'Loading...' : '-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----'}
+              sx={{ fontFamily: FONT_FAMILY_MONO }}
+            />
+          )}
           <TextField
             margin="dense"
             label="Private Key PEM (optional)"
             fullWidth
             multiline
             rows={6}
-            value={privateKeyPem}
-            onChange={(e) => { setPrivateKeyPem(e.target.value); }}
-            disabled={editingId != null && isDetailLoading}
-            placeholder="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+            value={typedKey}
+            onChange={(e) => { setTypedKey(e.target.value); }}
+            placeholder={'-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----'}
+            helperText={editing === null ? undefined : keyStored
+              ? 'A private key is stored. It is not shown here, and stays unless you paste another one.'
+              : 'No private key is stored.'}
             sx={{ fontFamily: FONT_FAMILY_MONO }}
           />
+          {keyStored && changes.certificatePem !== undefined && !keyGiven ? (
+            <Alert severity="warning" sx={{ mt: 1 }}>
+              The stored private key stays with the new certificate. If the certificate was issued for another key, paste that key too.
+            </Alert>
+          ) : null}
+          {keyStored ? (
+            <Button color="error" size="small" sx={{ mt: 1 }} onClick={() => { setConfirmRemoveKey(true); }}>
+              Remove Private Key
+            </Button>
+          ) : null}
         </DialogContent>
         <DialogActions>
-          <Button onClick={handleClose}>Cancel</Button>
+          <Button onClick={handleClose} disabled={saving}>Cancel</Button>
           <Button
             onClick={handleSave}
             variant="contained"
-            disabled={!name.trim() || !certificatePem.trim() || createCertificate.isPending || updateCertificate.isPending}
+            disabled={!complete || !hasChanges || saving}
           >
-            {editingId ? 'Update' : 'Create'}
+            {editing ? 'Update' : 'Create'}
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ConfirmDialog
+        open={confirmRemoveKey}
+        title="Remove Private Key"
+        message={`Remove the private key of "${editing?.name ?? ''}" now? It cannot be brought back. A connector that identifies itself with this certificate then fails its next deploy, also after a server restart.`}
+        confirmLabel="Remove Key"
+        cancelLabel="Keep Key"
+        severity="error"
+        isPending={updateCertificate.isPending}
+        onConfirm={handleRemoveKey}
+        onCancel={() => { setConfirmRemoveKey(false); }}
+      />
 
       <ConfirmDialog
         open={deleteTarget !== null}

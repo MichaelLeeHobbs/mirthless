@@ -28,7 +28,10 @@ nXWIs7HS6iYJd3IfLwFrda/xxL7Q3bA7cfhHcDZoZFUz2LSUEWTOiTFBhr99uEaR
 2A+q0sR6IK7uQXImRZrg5fNQjmyzymRRoPWbT+Y=
 -----END CERTIFICATE-----`;
 
-interface CertificateSummary { readonly id: string; readonly name: string; readonly type: string }
+// The server stores a key as it is given; it reads one only when a channel deploys.
+const TEST_KEY = '-----BEGIN PRIVATE KEY-----\ne2e placeholder\n-----END PRIVATE KEY-----';
+
+interface CertificateSummary { readonly id: string; readonly name: string; readonly type: string; readonly hasPrivateKey: boolean }
 
 let api: APIRequestContext;
 
@@ -67,7 +70,7 @@ test.describe('Certificates', () => {
 
   test('navigate to certificates page', async ({ page }) => {
     await openCertificates(page);
-    for (const column of ['Name', 'Type', 'Subject', 'Issuer', 'Expiry', 'Actions']) {
+    for (const column of ['Name', 'Type', 'Subject', 'Issuer', 'Expiry', 'Private Key', 'Actions']) {
       await expect(page.getByRole('columnheader', { name: column, exact: true })).toBeVisible();
     }
     await expect(page.getByRole('button', { name: 'Add Certificate' })).toBeEnabled();
@@ -83,12 +86,13 @@ test.describe('Certificates', () => {
     await dialog.getByLabel('Description').fill(TEST_CERT_DESCRIPTION);
     // Type defaults to CA.
     await dialog.getByLabel('Certificate PEM').fill(TEST_CERT_PEM);
+    await dialog.getByLabel('Private Key PEM').fill(TEST_KEY);
     await dialog.getByRole('button', { name: 'Create', exact: true }).click();
 
     await expect(dialog).toBeHidden({ timeout: 10_000 });
     await expect(certRow(page, TEST_CERT_NAME)).toHaveCount(1);
-    await expect.poll(async () => (await testCertificates()).map((c) => `${c.name}:${c.type}`))
-      .toEqual([`${TEST_CERT_NAME}:CA`]);
+    await expect.poll(async () => (await testCertificates()).map((c) => `${c.name}:${c.type}:${c.hasPrivateKey}`))
+      .toEqual([`${TEST_CERT_NAME}:CA:true`]);
   });
 
   test('new certificate appears in list', async ({ page }) => {
@@ -100,6 +104,33 @@ test.describe('Certificates', () => {
     // Subject and issuer both carry the self-signed CN.
     await expect(row.getByText(/mirthless-e2e-test/)).toHaveCount(2);
     await expect(row.getByText(/^\d+d remaining$/)).toBeVisible();
+  });
+
+  test('an edit keeps the stored private key, and only its removal deletes it (#645)', async ({ page }) => {
+    const edited = `${TEST_CERT_DESCRIPTION}, edited`;
+    await openCertificates(page);
+    const row = certRow(page, TEST_CERT_NAME);
+    await row.getByRole('button', { name: 'Edit certificate' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Edit Certificate' });
+    await expect(dialog.getByText(/A private key is stored/)).toBeVisible();
+    await expect(dialog.getByLabel('Certificate PEM')).toHaveValue(TEST_CERT_PEM);
+    await dialog.getByLabel('Description').fill(edited);
+    await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect(dialog).toBeHidden({ timeout: 10_000 });
+
+    await expect(row.getByText(edited, { exact: true })).toBeVisible();
+    await expect(row.getByRole('cell', { name: 'Stored', exact: true })).toBeVisible();
+    expect((await testCertificates()).map((c) => c.hasPrivateKey)).toEqual([true]);
+
+    await row.getByRole('button', { name: 'Edit certificate' }).click();
+    await dialog.getByLabel('Description').fill(TEST_CERT_DESCRIPTION);
+    await dialog.getByRole('button', { name: 'Remove Private Key' }).click();
+    await page.getByRole('dialog', { name: 'Remove Private Key' }).getByRole('button', { name: 'Remove Key' }).click();
+    await expect(dialog.getByText('No private key is stored.')).toBeVisible({ timeout: 10_000 });
+    expect((await testCertificates()).map((c) => c.hasPrivateKey)).toEqual([false]);
+    await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect(row.getByText(TEST_CERT_DESCRIPTION, { exact: true })).toBeVisible({ timeout: 10_000 });
   });
 
   test('invalid PEM is rejected on create', async ({ page }) => {
