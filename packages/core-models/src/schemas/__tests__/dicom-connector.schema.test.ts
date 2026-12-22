@@ -6,7 +6,7 @@ import {
 
 // DICOM_SOURCE_DEFAULTS / DICOM_DEST_DEFAULTS as the editor saves them now.
 const SOURCE_SAVED = {
-  port: 4242, storageDir: '/dicom/in', aeTitle: 'MIRTHLESS', connectionTimeoutMs: 10000, maxInstanceBytes: 2_147_483_648,
+  port: 4242, storageDir: '/dicom/in', aeTitle: 'MIRTHLESS', connectionTimeoutMs: 10000, maxInstanceBytes: 2_000_000_000,
   dispatchMode: 'PER_FILE', postAction: 'DELETE', moveToDirectory: '',
 };
 const DEST_SAVED = {
@@ -34,7 +34,7 @@ describe('dicomSourcePropertiesSchema', () => {
 
   it('needs a port and a storage directory, and fills the rest', () => {
     expect(dicomSourcePropertiesSchema.parse({ port: '4242', storageDir: '/in' })).toEqual({
-      port: 4242, storageDir: '/in', aeTitle: 'GALVANIGRAPH', connectionTimeoutMs: 10000, maxInstanceBytes: 2_147_483_648,
+      port: 4242, storageDir: '/in', aeTitle: 'GALVANIGRAPH', connectionTimeoutMs: 10000, maxInstanceBytes: 2_000_000_000,
       dispatchMode: 'PER_FILE', postAction: 'DELETE', moveToDirectory: '',
     });
   });

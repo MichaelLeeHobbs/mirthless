@@ -74,7 +74,7 @@ describe('a partner that ends its connections', () => {
 
     expect((await pool.query('SELECT 1', [])).ok).toBe(true);
     expect(sockets).toHaveLength(2);
-    expect(warnings).toEqual([expect.objectContaining({ errMsg: 'terminating connection due to administrator command' })]);
+    expect(warnings).toEqual([expect.objectContaining({ errMsg: 'terminating connection due to administrator command', host: '127.0.0.1' })]);
   });
 
   it('fails the transaction that held the connection, and not the one after it', async () => {

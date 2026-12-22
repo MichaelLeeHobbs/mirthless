@@ -22,8 +22,8 @@ const aeTitle = z.string().max(16);
 /** 0: dcmjs-dimse's own default (180 s connect, 60 s association). */
 const dicomTimeout = wholeNumberSchema(0, MAX_TIMER_DELAY_MS);
 
-/** 2 GiB. The DICOM Sender can read no larger file, because Node reads none. */
-export const DEFAULT_MAX_INSTANCE_BYTES = 2 * 1024 * 1024 * 1024;
+/** 2 GB, and not 2 GiB: with its header the instance is a file that the DICOM Sender can read, and Node reads none of 2 GiB. */
+export const DEFAULT_MAX_INSTANCE_BYTES = 2_000_000_000;
 
 /** The source's keys; the docs guard compares them with the connector reference. */
 export const dicomSourceObjectSchema = z.strictObject({

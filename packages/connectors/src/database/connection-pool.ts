@@ -67,12 +67,12 @@ export interface DatabasePool {
 }
 
 /** Without a listener, pg throws the loss of a connection as an uncaught exception, which ends the process. */
-function surviveLoss(pool: pg.Pool, logger: ConnectorLogger): void {
+function surviveLoss(pool: pg.Pool, { host, database }: PoolConfig, logger: ConnectorLogger): void {
   pool.on('connect', (client) => {
     let logged = false;
     // Stays on while the client is checked out, when the pool takes its own listener off.
     client.on('error', (err) => {
-      if (!logged) logger.warn(errorInfo(err), 'The database ended a connection; the pool opens another when it needs one');
+      if (!logged) logger.warn({ ...errorInfo(err), host, database }, 'The database ended a connection; the pool opens another when it needs one');
       logged = true;
     });
   });
@@ -104,7 +104,7 @@ export class ConnectionPool implements DatabasePool {
         statement_timeout: timeoutMs,
         query_timeout: timeoutMs + CLIENT_MARGIN_MS,
       });
-      surviveLoss(this.pool, this.logger);
+      surviveLoss(this.pool, config, this.logger);
 
       const client = await this.pool.connect();
       client.release();

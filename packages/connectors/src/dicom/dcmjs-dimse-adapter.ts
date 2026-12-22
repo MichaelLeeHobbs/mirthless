@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import type { Socket } from 'node:net';
 import type { Writable } from 'node:stream';
 import { settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
 import pkg from 'dcmjs-dimse';
@@ -123,8 +124,8 @@ const CANNOT_UNDERSTAND = 0xc000;
 const OUT_OF_RESOURCES = 0xa700;
 
 /**
- * The most the library may hold of what is not an image: an unfinished PDU, a command, the dataset of
- * another service. It has no limit of its own. Four times the longest PDU the listener announces.
+ * The most one association may hold of what is not an image: an unfinished PDU, a command, the dataset of
+ * another service. The listener sets this limit, the library does not. Four times the longest PDU the listener announces.
  */
 const MAX_OTHER_BYTES = 4 * Implementation.getMaxPduLength();
 
@@ -262,6 +263,9 @@ class DimseReceiver implements DcmtkReceiver {
     const { maxInstanceBytes } = this.options;
 
     class ConnectorScp extends Scp implements OpenAssociation {
+      /** Of the library, which does not type it: the command it is reading. */
+      declare private dimseStream: unknown;
+      private readonly connection: Socket;
       private callingAe = '';
       private calledAe = '';
       private readonly assocId = `assoc-${randomUUID()}`;
@@ -269,7 +273,7 @@ class DimseReceiver implements DcmtkReceiver {
       private readonly storing = new Set<Promise<void>>();
       private readonly startedAt = Date.now();
       private ended = false;
-      /** What came since the last image, verification or association request. */
+      /** What came since the last image or verification. */
       private otherBytes = 0;
       /** What a C-STORE whose dataset was not taken is answered. */
       private refusal = CANNOT_UNDERSTAND;
@@ -278,6 +282,7 @@ class DimseReceiver implements DcmtkReceiver {
         super(...args);
         associations.add(this);
         const [socket] = args;
+        this.connection = socket;
         // Before the library's own listener, which starts the count again when it finds something.
         socket.prependListener('data', (data: Buffer) => {
           this.otherBytes += data.length;
@@ -323,7 +328,6 @@ class DimseReceiver implements DcmtkReceiver {
       override abort(): void { /* nothing else to do */ }
 
       override associationRequested(association: AssociationType): void {
-        this.otherBytes = 0;
         this.callingAe = association.getCallingAeTitle();
         this.calledAe = association.getCalledAeTitle();
         if (isStopping()) {
@@ -351,7 +355,6 @@ class DimseReceiver implements DcmtkReceiver {
         callback: (dataset: ReceivedDataset) => void,
       ): void {
         let dataset: ReceivedDataset | undefined;
-        this.refusal = CANNOT_UNDERSTAND;
         try {
           if (!(stream instanceof DatasetStream)) throw new Error('The received dataset cannot be read back');
           if (stream.isOverLimit) {
@@ -367,6 +370,8 @@ class DimseReceiver implements DcmtkReceiver {
       }
 
       override cEchoRequest(request: CEchoRequestType, callback: (response: CEchoResponseType) => void): void {
+        // The library keeps a command without a dataset, and would read it again with the next one.
+        this.dimseStream = undefined;
         this.otherBytes = 0;
         const response = CEchoResponse.fromRequest(request);
         response.setStatus(Status.Success);
@@ -379,9 +384,12 @@ class DimseReceiver implements DcmtkReceiver {
         // Nothing would make a message of an image sent after the release, or while the listener stops.
         if (!(dataset instanceof ReceivedDataset) || this.ended || isStopping()) {
           response.setStatus(dataset instanceof ReceivedDataset ? Status.ProcessingFailure : this.refusal);
+          this.refusal = CANNOT_UNDERSTAND;
           callback(response);
           return;
         }
+        // A sender that does not wait for the response is read again once this image is stored, so one is held at a time.
+        this.connection.pause();
         // The SCU waits for the response, so it learns whether the file was stored.
         const association = { associationId: this.assocId, callingAE: this.callingAe, calledAE: this.calledAe };
         const stored = handleInstance(dataset, association, this.files).then(
@@ -390,6 +398,7 @@ class DimseReceiver implements DcmtkReceiver {
         ).finally(() => {
           callback(response);
           this.storing.delete(stored);
+          if (this.storing.size === 0) this.connection.resume();
         });
         this.storing.add(stored);
       }

@@ -207,11 +207,9 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
 
     const PID = 'SELECT pg_backend_pid() AS pid';
 
-    /** Ended on the server, and long enough ago for the pool to have heard. */
     async function end(pid: unknown): Promise<void> {
       await sql(`SELECT pg_terminate_backend(${String(pid)})`);
       await expect.poll(() => sql(`SELECT 1 FROM pg_stat_activity WHERE pid = ${String(pid)}`)).toEqual([]);
-      await new Promise((resolve) => { setTimeout(resolve, 100); });
     }
 
     it('opens another in place of an idle one', async () => {
@@ -221,9 +219,12 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
 
       await end(pid);
 
-      const after = await lossy.query(PID, []);
-      if (!after.ok) throw after.error;
-      expect(after.value.rows[0]?.['pid']).not.toBe(pid);
+      // The pool may hear of it after the server has ended it: a query until then fails.
+      const next = async (): Promise<unknown> => {
+        const after = await lossy.query(PID, []);
+        return after.ok ? after.value.rows[0]?.['pid'] : pid;
+      };
+      await expect.poll(next).not.toBe(pid);
     });
 
     it('fails the transaction that held it, and runs the next one', async () => {

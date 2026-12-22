@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_INSTANCE_BYTES } from '@galvanigraph/core-models';
 import { KAFKA_CONNECTION_DEFAULTS, AMQP_CONNECTION_DEFAULTS } from '../common/queue-connection-defaults.js';
 import { NEW_SCRIPT_LANGUAGE } from '../../../lib/script-language.js';
 
@@ -71,7 +72,7 @@ export const DICOM_SOURCE_DEFAULTS: Readonly<Record<string, unknown>> = {
   storageDir: '',
   aeTitle: 'GALVANIGRAPH',
   connectionTimeoutMs: 10000,
-  maxInstanceBytes: 2147483648,
+  maxInstanceBytes: DEFAULT_MAX_INSTANCE_BYTES,
   dispatchMode: 'PER_FILE',
   postAction: 'DELETE',
   moveToDirectory: '',

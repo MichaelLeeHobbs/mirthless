@@ -12,7 +12,7 @@ import { DicomReceiver } from '../dicom-receiver.js';
 import { freePort } from '../../__fixtures__/free-port.js';
 
 const { Client, Dataset, constants, requests } = pkg;
-const { CEchoRequest, CStoreRequest } = requests;
+const { CStoreRequest } = requests;
 const { Status } = constants;
 
 const CT = '1.2.840.10008.5.1.4.1.1.2';
@@ -29,11 +29,13 @@ let dir: string;
 let port: number;
 let listener: DicomReceiver;
 let sockets: net.Socket[];
+let dispatch: MessageDispatcher;
 
 beforeEach(async () => {
   dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dicom-limits-')));
   port = await freePort();
   sockets = [];
+  dispatch = async () => PROCESSED;
   listener = new DicomReceiver({
     port,
     storageDir: dir,
@@ -47,7 +49,7 @@ beforeEach(async () => {
     channelId: 'channel-1',
     roots: { allowed: [dir], denied: [] },
   });
-  listener.setDispatcher((async () => PROCESSED) as MessageDispatcher);
+  listener.setDispatcher((raw) => dispatch(raw));
   const started = await listener.onStart();
   if (!started.ok) throw started.error;
 });
@@ -202,6 +204,17 @@ function us(value: number): Buffer {
   return bytes;
 }
 
+/** A verification request of about this many bytes. */
+function echoCommand(size: number, messageId?: number): Buffer {
+  return Buffer.concat([
+    element(0x0000, 0x0002, uid('1.2.840.10008.1.1')),
+    element(0x0000, 0x0100, us(0x0030)),
+    ...(messageId === undefined ? [] : [element(0x0000, 0x0110, us(messageId))]),
+    element(0x0000, 0x0800, us(0x0101)),
+    element(0x0000, 0x5010, Buffer.alloc(size, 'x')),
+  ]);
+}
+
 /** A C-STORE request for an instance, its dataset still to come. */
 function storeCommand(instance: string): Buffer {
   return Buffer.concat([
@@ -240,21 +253,74 @@ describe('what a sender sends that is not an image', () => {
     expect(await stored()).toEqual([]);
   });
 
-  it('may be any number of verifications', async () => {
-    const answers = await new Promise<number>((resolve, reject) => {
-      let count = 0;
-      const client = new Client();
-      for (let i = 0; i < 50; i++) {
-        const request = new CEchoRequest();
-        request.on('response', () => { count++; });
-        client.addRequest(request);
-      }
-      client.on('networkError', reject);
-      client.on('closed', () => { resolve(count); });
-      client.send('127.0.0.1', port, 'SCU', 'LISTENER', TIMEOUTS);
-    });
-    expect(answers).toBe(50);
+  it('ends the association when a command goes on across association requests', async () => {
+    const request = await associationRequest();
+    const peer = await associate();
+
+    for (let i = 0; i < 6; i++) {
+      peer.socket.write(dataPdu(fragment(COMMAND, Buffer.alloc(200_000))));
+      peer.socket.write(request);
+    }
+
+    await peer.closed;
   });
+
+  it('ends the association when a dataset goes on in fragments with nothing in them', async () => {
+    const peer = await associate();
+    peer.socket.write(dataPdu(fragment(COMMAND | LAST, storeCommand('1.2.3'))));
+    const empty = dataPdu(...Array.from({ length: 30_000 }, () => fragment(0, Buffer.alloc(0))));
+
+    for (let i = 0; i < 6; i++) peer.socket.write(empty);
+
+    await peer.closed;
+    expect(await stored()).toEqual([]);
+  });
+
+  it('may be any number of verifications', async () => {
+    const peer = await associate();
+    const before = peer.received().length;
+    const echo = dataPdu(fragment(COMMAND | LAST, echoCommand(200_000, 1)));
+
+    peer.socket.write(echo);
+    await expect.poll(() => peer.received().length).toBeGreaterThan(before);
+    const answer = peer.received().length - before;
+    for (let i = 1; i < 8; i++) peer.socket.write(echo);
+
+    await expect.poll(() => peer.received().length).toBe(before + 8 * answer);
+  });
+
+  it('is not kept after a verification, to be read again with the next one', async () => {
+    const peer = await associate();
+    const answerTo = async (command: Buffer): Promise<Buffer> => {
+      const before = peer.received().length;
+      peer.socket.write(dataPdu(fragment(COMMAND | LAST, command)));
+      await expect.poll(() => peer.received().length).toBeGreaterThan(before);
+      return peer.received().subarray(before);
+    };
+    const idBeingAnswered = element(0x0000, 0x0120, us(7));
+
+    expect((await answerTo(echoCommand(10, 7))).includes(idBeingAnswered)).toBe(true);
+    expect((await answerTo(echoCommand(10))).includes(idBeingAnswered)).toBe(false);
+  });
+});
+
+it('takes one image at a time from a sender that does not wait for the answers', async () => {
+  let finish = (): void => undefined;
+  const finished = new Promise<void>((resolve) => { finish = resolve; });
+  dispatch = async () => { await finished; return PROCESSED; };
+  const peer = await associate();
+
+  for (const instance of ['1.2.1', '1.2.2', '1.2.3']) {
+    peer.socket.write(dataPdu(fragment(COMMAND | LAST, storeCommand(instance))));
+    peer.socket.write(dataPdu(fragment(LAST, image(instance, 200_000))));
+  }
+
+  await expect.poll(stored).toEqual(['1.2.1.dcm']);
+  // Nothing says that the listener has read all it will: long enough for it to have stored the others.
+  await new Promise((resolve) => { setTimeout(resolve, 300); });
+  expect(await stored()).toEqual(['1.2.1.dcm']);
+  finish();
+  await expect.poll(stored).toEqual(['1.2.1.dcm', '1.2.2.dcm', '1.2.3.dcm']);
 });
 
 it('stores an image whose fragments share PDUs in the order they came', async () => {

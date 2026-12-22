@@ -211,11 +211,9 @@ describeMysql('DATABASE on a real MySQL', () => {
   describe('when the server ends a connection', () => {
     const ID = 'SELECT CONNECTION_ID() AS id';
 
-    /** Ended on the server, and long enough ago for the pool to have heard. */
     async function end(id: unknown): Promise<void> {
       await sql(`KILL CONNECTION ${String(id)}`);
       await expect.poll(() => sql(`SELECT ID FROM information_schema.PROCESSLIST WHERE ID = ${String(id)}`)).toEqual([]);
-      await new Promise((resolve) => { setTimeout(resolve, 100); });
     }
 
     it('opens another in place of an idle one', async () => {
@@ -225,9 +223,12 @@ describeMysql('DATABASE on a real MySQL', () => {
 
       await end(id);
 
-      const after = await limited.query(ID, []);
-      if (!after.ok) throw after.error;
-      expect(after.value.rows[0]?.['id']).not.toBe(id);
+      // The pool may hear of it after the server has ended it: a query until then fails.
+      const next = async (): Promise<unknown> => {
+        const after = await limited.query(ID, []);
+        return after.ok ? after.value.rows[0]?.['id'] : id;
+      };
+      await expect.poll(next).not.toBe(id);
     });
 
     it('fails the transaction that held it, and runs the next one', async () => {
