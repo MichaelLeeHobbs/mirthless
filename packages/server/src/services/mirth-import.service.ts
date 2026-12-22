@@ -1310,7 +1310,7 @@ function convertQueueSettings(dest: Record<string, unknown>, propsNode: Record<s
     retryCount: getNumber(settings, 'retryCount', 0),
     retryIntervalMs: getNumber(settings, modern ? 'retryIntervalMillis' : 'retryIntervalMs', 10000),
     rotateQueue: getBoolean(settings, 'rotate', false),
-    queueThreadCount: queueThreads(dest, Math.max(1, getNumber(settings, 'threadCount', 1))),
+    queueThreadCount: queueThreads(settings),
   };
 }
 

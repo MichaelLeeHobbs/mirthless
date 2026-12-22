@@ -60,14 +60,16 @@ describe('a destination queue', () => {
     expect(writer({ queueEnabled: 'false', regenerateTemplate: 'true', includeFilterTransformer: 'true', threadAssignmentVariable: 'mrn', threadCount: '4' })).toMatchObject({ warnings: [], holds: {} });
   });
 
-  it('that keeps messages in order by a variable gets one thread, which keeps them all in order', () => {
+  it('that keeps messages in order by a variable gets one thread, since that variable is not kept', () => {
     const result = writer({ threadAssignmentVariable: 'mrn', threadCount: '4' });
-    expectWarned(result, 'keeps messages with the same "mrn" in order over 4 threads');
+    expectWarned(result, 'over 4 threads in Mirth, those with the same "mrn" in order; here one message goes at a time');
     expect(channelOf(result).destinations[0]?.queueThreadCount).toBe(1);
   });
 
-  it('keeps its threads when nothing ties a message to one', () => {
-    expect(channelOf(writer({ threadCount: '4' })).destinations[0]?.queueThreadCount).toBe(4);
+  it('that has several threads is told that it has one here, and keeps the count', () => {
+    const result = writer({ threadCount: '4' });
+    expectWarned(result, 'over 4 threads in Mirth; here one message goes at a time');
+    expect(channelOf(result).destinations[0]?.queueThreadCount).toBe(4);
     expect(writer({ threadAssignmentVariable: 'mrn' })).toMatchObject({ warnings: [] });
   });
 });
@@ -81,12 +83,14 @@ describe('a source', () => {
     expectWarned(listener({ respondAfterProcessing: 'false' }), 'answers before it processes a message');
   });
 
-  it('that nobody waits for is not', () => {
+  it.each([
+    ['JavaScript Reader', 'js.JavaScriptReceiverProperties', '<script>return [];</script>'],
+    ['DICOM Listener', 'dimse.DICOMReceiverProperties', '<listenerConnectorProperties><host>0.0.0.0</host><port>104</port></listenerConnectorProperties>'],
+  ])('that nobody waits for (%s) is not', (transport, className, own) => {
     const result = convertChannel({
-      transport: 'JavaScript Reader', className: 'js.JavaScriptReceiverProperties',
-      properties: `<sourceConnectorProperties version="4.5.0">${xml({ ...SOURCE, respondAfterProcessing: 'false' })}</sourceConnectorProperties><script>return [];</script>`,
+      transport, className, properties: `<sourceConnectorProperties version="4.5.0">${xml({ ...SOURCE, respondAfterProcessing: 'false' })}</sourceConnectorProperties>${own}`,
     });
-    expect(result.warnings).toEqual([]);
+    expect(result.warnings.join(' ')).not.toContain('answers before');
   });
 
   it('that processes several messages at once is named', () => {

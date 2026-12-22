@@ -66,8 +66,8 @@ export function runWarnings(mirthChannel: Record<string, unknown>, destinations:
   ].map((what) => `Channel "${channelName}": ${what}`);
 }
 
-/** The sources whose sender waits for an answer. */
-const ANSWERS: ReadonlySet<string> = new Set(['TCP_MLLP', 'HTTP', 'DICOM', 'CHANNEL']);
+/** The sources whose sender waits until its message is processed. A DICOM one waits only until it is stored. */
+const ANSWERS: ReadonlySet<string> = new Set(['TCP_MLLP', 'HTTP', 'CHANNEL']);
 
 function sourceRunWarnings(source: Record<string, unknown>): string[] {
   const settings = getNestedRecord(propertiesOf(source), 'sourceConnectorProperties') ?? {};
@@ -88,16 +88,14 @@ function queueSettings(dest: Record<string, unknown>): Record<string, unknown> |
   return settings !== null && getBoolean(settings, 'queueEnabled', false) ? settings : null;
 }
 
-/** The variable that keeps messages in order over several threads, or null when nothing does. */
-function orderedBy(settings: Record<string, unknown>): string | null {
-  const variable = (getString(settings, 'threadAssignmentVariable') ?? '').trim();
-  return variable !== '' && getNumber(settings, 'threadCount', 1) > 1 ? variable : null;
+/** The variable whose equal values Mirth keeps in order over several threads, or an empty text. */
+function orderedBy(settings: Record<string, unknown>): string {
+  return (getString(settings, 'threadAssignmentVariable') ?? '').trim();
 }
 
-/** GalvaniGraph gives a message to any free thread, so only one keeps the order. */
-export function queueThreads(dest: Record<string, unknown>, threads: number): number {
-  const settings = queueSettings(dest);
-  return settings !== null && orderedBy(settings) !== null ? 1 : threads;
+/** The channel cannot keep the variable, so a count that is applied one day (ROADMAP N7) must not break its order. */
+export function queueThreads(settings: Record<string, unknown>): number {
+  return orderedBy(settings) === '' ? Math.max(1, getNumber(settings, 'threadCount', 1)) : 1;
 }
 
 function destinationChanges(dest: Record<string, unknown>): readonly string[] {
@@ -117,12 +115,13 @@ export function destinationRunHolds(dest: Record<string, unknown>): string[] {
 
 export function destinationRunWarnings(dest: Record<string, unknown>): string[] {
   const settings = queueSettings(dest) ?? {};
+  const threads = getNumber(settings, 'threadCount', 1);
   const variable = orderedBy(settings);
   const refills = getBoolean(settings, 'regenerateTemplate', false) && !getBoolean(settings, 'includeFilterTransformer', false);
   return [
     ...destinationChanges(dest),
     ...(refills ? ['fills its settings again at each try in Mirth; here a try sends what the first one was filled with'] : []),
-    ...(variable === null ? []
-      : [`keeps messages with the same "${variable}" in order over ${String(getNumber(settings, 'threadCount', 1))} threads in Mirth; here it has one thread, which keeps all of them in order`]),
+    ...(threads > 1
+      ? [`sends from its queue over ${String(threads)} threads in Mirth${variable === '' ? '' : `, those with the same "${variable}" in order`}; here one message goes at a time, all in order, so a busy queue can fall behind`] : []),
   ];
 }
