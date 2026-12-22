@@ -83,7 +83,7 @@ test.describe('Global Scripts', () => {
     expect((await savedScripts()).undeploy).toBe('// line one\n// line two\n// line three');
   });
 
-  test('switch to preprocessor tab and edit',async ({ page }) => {
+  test('switch to preprocessor tab and edit', async ({ page }) => {
     await page.goto('/global-scripts');
 
     await page.getByRole('tab', { name: 'Preprocessor' }).click();

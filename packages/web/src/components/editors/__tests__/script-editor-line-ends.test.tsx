@@ -1,4 +1,4 @@
-// #626: Monaco gives an empty document the line end of the browser's system, so a script first typed on Windows was saved with \r\n.
+// #626: Monaco gives a document with no line break the line end of the browser's system, so a script whose first break was typed on Windows was saved with \r\n.
 
 import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -38,5 +38,14 @@ describe('ScriptEditor line ends', () => {
     expect(changes).toEqual([]);
     act(() => { fakeEditor('Deploy').type('one\r\ntwo\r\nthree'); });
     expect(changes).toEqual(['one\ntwo\nthree']);
+  });
+
+  // Replacing the model's text would clear its undo history.
+  it('does not put the host\'s \\n back into an editor that holds \\r\\n', () => {
+    renderScript('one\r\ntwo');
+    act(() => { fakeEditor('Deploy').type('one\r\ntwo\r\nthree'); });
+    expect(fakeEditor('Deploy').getValue()).toBe('one\r\ntwo\r\nthree');
+    act(() => { fakeEditor('Deploy').undo(); });
+    expect(fakeEditor('Deploy').getValue()).toBe('one\r\ntwo');
   });
 });
