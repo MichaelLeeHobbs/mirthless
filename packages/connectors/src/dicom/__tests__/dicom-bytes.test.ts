@@ -328,12 +328,10 @@ describe('an image whose UID is longer than DICOM allows', () => {
   it('is retried when the file cannot be read, which may pass', async () => {
     const dispatcher = new DicomDispatcher({ host: '127.0.0.1', port, calledAETitle: 'A', callingAETitle: 'B', maxRetries: 0, retryDelayMs: 0, timeoutMs: 10_000, roots: { allowed: [dir], denied: [] } });
     await dispatcher.onStart();
-    const file = await fileOf(Buffer.alloc(0), EXPLICIT);
 
-    const result = await dispatcher.send({ channelId: 'ch', messageId: 1, metaDataId: 1, content: file, dataType: 'DICOM' }, new AbortController().signal);
+    const result = await dispatcher.send({ channelId: 'ch', messageId: 1, metaDataId: 1, content: path.join(dir, 'missing.dcm'), dataType: 'DICOM' }, new AbortController().signal);
 
-    expect(result.ok && result.value.status).toBe('ERROR');
-    expect(result.ok && result.value.final).toBeUndefined();
+    expect(result.value).toEqual({ status: 'ERROR', content: '', errorMessage: expect.stringContaining('cannot be read: open failed: ENOENT') as string });
   });
 });
 
