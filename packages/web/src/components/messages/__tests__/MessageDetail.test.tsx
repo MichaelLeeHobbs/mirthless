@@ -2,6 +2,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@mui/material/styles';
 import { withScriptLogRun } from '@galvanigraph/core-models';
 import { lightTheme } from '../../../styles/theme.js';
@@ -20,13 +21,23 @@ vi.mock('../../../hooks/use-messages.js', () => ({
   useDeleteMessage: idle,
 }));
 vi.mock('../../../hooks/use-message-actions.js', () => ({ useResendDestination: idle }));
-vi.mock('../../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true }) }));
+vi.mock('../../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true, hasEverywhere: () => true, hasOnGroups: () => true }) }));
+
+vi.mock('../../../api/client.js', () => ({ api: { get: () => Promise.resolve({ success: true, data: [] }) } }));
 
 const { MessageDetailPanel } = await import('../MessageDetail.js');
 
+function show(channelDeleted: boolean): void {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={channelDeleted} /></ThemeProvider>
+    </QueryClientProvider>,
+  );
+}
+
 function open(stored: Readonly<Record<string, string>>): void {
   content = stored;
-  render(<ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={false} /></ThemeProvider>);
+  show(false);
 }
 
 const LOG = withScriptLogRun(null, { script: 'Source filter', lines: [{ level: 'WARN', time: '2026-11-25T10:00:00.000Z', text: 'no MRN' }], leftOut: 2 });
@@ -38,7 +49,7 @@ describe('the resend of a destination', () => {
   it.each([[false, false], [true, true]])('is offered unless the channel is deleted (deleted: %s)', (channelDeleted, disabled) => {
     destinations = [{ metaDataId: 1, connectorName: 'HL7 out', status: 'ERROR', sendAttempts: 1, content: {} }];
     content = {};
-    render(<ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={channelDeleted} /></ThemeProvider>);
+    show(channelDeleted);
 
     fireEvent.click(screen.getByRole('tab', { name: 'HL7 out' }));
 

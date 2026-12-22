@@ -19,7 +19,7 @@ export const GROUP_KEYS = {
   list: () => [...GROUP_KEYS.all, 'list'] as const,
 } as const;
 
-export function useChannelGroups(): ReturnType<typeof useQuery<readonly ChannelGroupSummary[]>> {
+export function useChannelGroups(enabled = true): ReturnType<typeof useQuery<readonly ChannelGroupSummary[]>> {
   return useQuery({
     queryKey: GROUP_KEYS.list(),
     queryFn: async () => {
@@ -27,6 +27,7 @@ export function useChannelGroups(): ReturnType<typeof useQuery<readonly ChannelG
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
+    enabled,
   });
 }
 
@@ -35,7 +36,7 @@ export interface GroupMembership {
   readonly channelId: string;
 }
 
-export function useGroupMemberships(): ReturnType<typeof useQuery<readonly GroupMembership[]>> {
+export function useGroupMemberships(enabled = true): ReturnType<typeof useQuery<readonly GroupMembership[]>> {
   return useQuery({
     queryKey: [...GROUP_KEYS.all, 'memberships'] as const,
     queryFn: async () => {
@@ -45,6 +46,7 @@ export function useGroupMemberships(): ReturnType<typeof useQuery<readonly Group
     },
     // Others move channels too, and a person's rights on a channel follow its groups: as often as the dashboard reads the channels.
     refetchInterval: 60_000,
+    enabled,
   });
 }
 

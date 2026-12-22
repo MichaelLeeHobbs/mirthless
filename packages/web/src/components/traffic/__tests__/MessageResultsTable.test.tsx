@@ -55,13 +55,13 @@ describe('MessageResultsTable', () => {
     expect(screen.queryByRole('button', { name: /reprocess/i })).toBeNull();
     cleanup();
     const onReprocess = vi.fn();
-    renderTable({ onReprocess });
+    renderTable({ onReprocess, mayReprocess: () => true });
     fireEvent.click(screen.getByRole('button', { name: /reprocess/i }));
     expect(onReprocess).toHaveBeenCalledWith('ch-1', 42);
   });
 
   it('marks the row of a deleted channel, and offers no reprocessing of it (#202)', () => {
-    renderTable({ items: [...items, { ...items[0]!, messageId: 43, channelId: 'ch-2', channelName: 'Old Feed', channelDeleted: true }], total: 2, onReprocess: vi.fn() });
+    renderTable({ items: [...items, { ...items[0]!, messageId: 43, channelId: 'ch-2', channelName: 'Old Feed', channelDeleted: true }], total: 2, onReprocess: vi.fn(), mayReprocess: () => true });
     const live = within(screen.getByText('Lab Feed').closest('tr')!);
     const deleted = within(screen.getByText('Old Feed').closest('tr')!);
 
@@ -74,7 +74,7 @@ describe('MessageResultsTable', () => {
 
   it('offers no reprocessing of a deleted channel\'s message on a phone either', () => {
     onPhone();
-    renderTable({ items: [...items, { ...items[0]!, messageId: 43, channelId: 'ch-2', channelName: 'Old Feed', channelDeleted: true }], total: 2, onReprocess: vi.fn() });
+    renderTable({ items: [...items, { ...items[0]!, messageId: 43, channelId: 'ch-2', channelName: 'Old Feed', channelDeleted: true }], total: 2, onReprocess: vi.fn(), mayReprocess: () => true });
     const reprocess = (name: string): HTMLElement => within(screen.getByText(name).closest('tr')!).getByRole('button', { name: 'Reprocess' });
 
     expect(screen.queryByText('Open')).toBeNull();

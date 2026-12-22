@@ -22,7 +22,7 @@ import { ContentViewer } from './ContentViewer.js';
 import { ScriptLogView } from './ScriptLogView.js';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
 import { useNotification } from '../../stores/notification.store.js';
-import { usePermissions } from '../../hooks/use-permissions.js';
+import { missingOnChannel, useChannelPermissions } from '../../hooks/use-channel-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
 
 interface MessageDetailProps {
@@ -94,9 +94,11 @@ function ConnectorContentTabs({ connector }: { readonly connector: ConnectorDeta
   );
 }
 
-function resendTitle(canResend: boolean, channelDeleted: boolean): string {
-  if (canResend) return 'Resend to this destination (queue-enabled destinations only; use Reprocess for others)';
-  return channelDeleted ? 'The channel is deleted: its messages cannot be sent again' : 'Requires messages:reprocess permission';
+function resendTitle(mayResend: boolean | undefined, channelDeleted: boolean): string {
+  if (channelDeleted) return 'The channel is deleted: its messages cannot be sent again';
+  return mayResend === true
+    ? 'Resend to this destination (queue-enabled destinations only; use Reprocess for others)'
+    : missingOnChannel(PERMISSION.MESSAGES_REPROCESS, mayResend);
 }
 
 export function MessageDetailPanel({ channelId, messageId, channelDeleted }: MessageDetailProps): ReactNode {
@@ -107,9 +109,9 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted }: Mes
   const [connectorTab, setConnectorTab] = useState(0);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [resendTarget, setResendTarget] = useState<number | null>(null);
-  const { has } = usePermissions();
-  const canDelete = has(PERMISSION.MESSAGES_DELETE);
-  const canResend = has(PERMISSION.MESSAGES_REPROCESS) && !channelDeleted;
+  const { may } = useChannelPermissions();
+  const mayDelete = may(PERMISSION.MESSAGES_DELETE, channelId);
+  const mayResend = may(PERMISSION.MESSAGES_REPROCESS, channelId);
 
   if (isLoading) {
     return (
@@ -172,14 +174,14 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted }: Mes
             {detail.processedAt ? ` (${String(new Date(detail.processedAt).getTime() - new Date(detail.receivedAt).getTime())}ms)` : ''}
           </Typography>
         </Box>
-        <Tooltip title={canDelete ? 'Delete message' : 'Requires messages:delete permission'}>
+        <Tooltip title={mayDelete === true ? 'Delete message' : missingOnChannel(PERMISSION.MESSAGES_DELETE, mayDelete)}>
           <span>
             <IconButton
               size="small"
               color="error"
               aria-label="Delete message"
               onClick={() => { setConfirmDeleteOpen(true); }}
-              disabled={deleteMutation.isPending || !canDelete}
+              disabled={deleteMutation.isPending || mayDelete !== true}
             >
               <DeleteIcon fontSize="small" />
             </IconButton>
@@ -233,12 +235,12 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted }: Mes
             )}
             <Box sx={{ flexGrow: 1 }} />
             {activeConnector.metaDataId > 0 && (
-              <Tooltip title={resendTitle(canResend, channelDeleted)}>
+              <Tooltip title={resendTitle(mayResend, channelDeleted)}>
                 <span>
                   <Button
                     size="small"
                     startIcon={<ReplayIcon />}
-                    disabled={resendMutation.isPending || !canResend}
+                    disabled={resendMutation.isPending || channelDeleted || mayResend !== true}
                     onClick={() => { setResendTarget(activeConnector.metaDataId); }}
                   >
                     Resend

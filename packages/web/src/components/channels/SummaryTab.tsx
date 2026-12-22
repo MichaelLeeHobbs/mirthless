@@ -29,7 +29,7 @@ import { useNotification } from '../../stores/notification.store.js';
 import { groupNamer } from '../../lib/channel-access.js';
 import { errorMessage } from '../../lib/error-message.js';
 import { isSameGroupSet, multiGroupNote } from '../../lib/group-membership.js';
-import { usePermissions } from '../../hooks/use-permissions.js';
+import { useChannelPermissions } from '../../hooks/use-channel-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
 
 const DATA_TYPES = ['RAW', 'HL7V2', 'HL7V3', 'XML', 'JSON', 'DICOM', 'DELIMITED', 'FHIR', 'X12'] as const;
@@ -70,7 +70,8 @@ export function SummaryTab({ control, errors, isEditMode, channelId, revision, a
   const currentGroupIds = useMemo(() => channelGroupIds(known, channelId), [known, channelId]);
 
   const currentGroupId = known ? currentGroupIds[0] ?? NONE_GROUP : '';
-  const canChangeGroup = usePermissions().has(PERMISSION.CHANNELS_WRITE);
+  const { may } = useChannelPermissions();
+  const canChangeGroup = channelId !== undefined && may(PERMISSION.CHANNELS_WRITE, channelId) === true;
   const groupNote = multiGroupNote(currentGroupIds.map(groupNamer(known?.groups)));
 
   const handleGroupChange = useCallback(async (newGroupId: string): Promise<void> => {
