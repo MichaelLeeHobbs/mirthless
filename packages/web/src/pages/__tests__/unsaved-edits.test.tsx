@@ -25,6 +25,8 @@ import { BackupRestoreSection } from '../../components/system/BackupRestoreSecti
 import { ResourcesPage } from '../ResourcesPage.js';
 import { RoleEditorPage } from '../RoleEditorPage.js';
 import { SettingsPage } from '../SettingsPage.js';
+import { useNotificationStore } from '../../stores/notification.store.js';
+import { REDACTED } from '../../lib/settings-catalog.js';
 import { TagsPage } from '../TagsPage.js';
 import { UsersPage } from '../UsersPage.js';
 import { ChangePasswordDialog } from '../../components/account/ChangePasswordDialog.js';
@@ -740,6 +742,50 @@ describe('the settings', () => {
     press('Save changes');
     await sends(3);
     expect(sent[2]).toEqual({ enabled: true, cronExpression: '30 1 * * *' });
+  });
+
+  /** Each case has a reason of its own: the store leaves out a notice that comes again at once. */
+  const notices = (): readonly string[] => useNotificationStore.getState().notifications.map((n) => n.message);
+
+  it("say that all but the pruner's were saved when only its request failed, and keep only that one unsaved (#669)", async () => {
+    const password = setting('smtp.auth_pass', REDACTED);
+    await openSettings();
+    const stored = (name: string): void => {
+      answers['GET /settings'] = () => ok([setting('general.server_name', name), password, setting('pruner.enabled', 'false', 'boolean'), setting('pruner.cron_expression', '0 3 * * *')]);
+    };
+    stored('Lab');
+    await readAgain();
+    answers['PUT /settings/bulk'] = () => {
+      stored('Lab 2');
+      return ok([setting('general.server_name', 'Lab 2'), password]);
+    };
+    answers['GET /admin/prune/schedule'] = () => ok({ enabled: false, cronExpression: '0 3 * * *', lastRunAt: null, lastRunResult: null });
+    answers['PUT /admin/prune/schedule'] = () => refused(503, 'Server is starting');
+    type(NAME, 'Lab 2');
+    type('Password', 'typed');
+    type('Schedule', '30 1 * * *');
+
+    press('Save changes');
+
+    await waitFor(() => { expect(notices()).toContain("Settings saved, except the pruner's: Server is starting"); });
+    expect(screen.getAllByText('Edited')).toHaveLength(1);
+    expect(field(NAME).value).toBe('Lab 2');
+    expect(field('Schedule').value).toBe('30 1 * * *');
+  });
+
+  it.each([
+    ['the pruner is all that was changed', 'Schedule', '30 1 * * *', 'Out of memory'],
+    ['the first request failed', NAME, 'Lab 2', 'Out of disk'],
+  ])('say that nothing was saved when %s', async (_when, label, value, reason) => {
+    await openSettings();
+    answers['PUT /settings/bulk'] = () => refused(503, reason);
+    answers['GET /admin/prune/schedule'] = () => refused(503, reason);
+    type(label, value);
+
+    press('Save changes');
+
+    await waitFor(() => { expect(notices()).toContain(`Not saved: ${reason}`); });
+    expect(field(label).value).toBe(value);
   });
 
   it('show the newest value of one that was typed and then put back', async () => {

@@ -36,7 +36,7 @@
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
 | 13 | Edit enables Save | Change a setting value | Save Changes button becomes enabled | |
-| 14 | Bulk save | Change multiple settings → click Save Changes | All changes saved in one request | |
+| 14 | Bulk save | Change multiple settings → click Save Changes | All changes saved. When only the data pruner's part fails, the message says that the others were saved, and only the pruner's stays marked Edited | |
 | 15 | Success message | Save settings | Success alert displayed | |
 | 16 | Persistence | Save changes → reload page | Values match what was saved | |
 

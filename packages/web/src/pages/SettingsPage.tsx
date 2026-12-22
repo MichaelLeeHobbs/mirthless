@@ -140,8 +140,10 @@ export function SettingsPage(): ReactNode {
   const save = async (): Promise<void> => {
     if (!dirty || invalid.length > 0 || saving) return;
     setSaving(true);
+    const pruner = changed.filter((s) => s.key === PRUNER_KEYS.enabled || s.key === PRUNER_KEYS.cron);
+    const plain = changed.filter((s) => !pruner.includes(s));
+    let failed = 'Not saved';
     try {
-      const plain = changed.filter((s) => s.key !== PRUNER_KEYS.enabled && s.key !== PRUNER_KEYS.cron);
       if (plain.length > 0) {
         await bulkUpsert.mutateAsync({
           settings: plain.map((s) => ({
@@ -152,11 +154,13 @@ export function SettingsPage(): ReactNode {
             category: s.category ?? 'general',
           })),
         });
+        failed = "Settings saved, except the pruner's";
+        setEdits(Object.fromEntries(pruner.map((s) => [s.key, valueOf(s)])));
       }
-      if (plain.length < changed.length) {
+      if (pruner.length > 0) {
         // The one nobody changed here is left out: what this page read can be old, and would turn the pruner on again (#668).
-        const enabled = changed.find((s) => s.key === PRUNER_KEYS.enabled);
-        const cron = changed.find((s) => s.key === PRUNER_KEYS.cron);
+        const enabled = pruner.find((s) => s.key === PRUNER_KEYS.enabled);
+        const cron = pruner.find((s) => s.key === PRUNER_KEYS.cron);
         await updateSchedule.mutateAsync({
           ...(enabled ? { enabled: valueOf(enabled) === 'true' } : {}),
           ...(cron ? { cronExpression: valueOf(cron) } : {}),
@@ -166,7 +170,7 @@ export function SettingsPage(): ReactNode {
       setEdits({});
       notify(changed.length === 1 ? 'Setting saved' : `${changed.length} settings saved`, 'success');
     } catch (e) {
-      notify(`Not saved: ${e instanceof Error ? e.message : 'unknown error'}`, 'error');
+      notify(`${failed}: ${e instanceof Error ? e.message : 'unknown error'}`, 'error');
     } finally {
       setSaving(false);
     }
