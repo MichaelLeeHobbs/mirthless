@@ -3,11 +3,7 @@
 
 const PLACEHOLDER = /\$\{([^}]*)\}/g;
 
-/**
- * Where the last placeholder can end. PLACEHOLDER runs only on the text before
- * it: past it, each `${` would search to the end of the text for a `}` that is
- * not there, which takes the square of the length.
- */
+/** Where the last placeholder can end. PLACEHOLDER runs only on the text before it, so its time follows the length. */
 function closedEnd(text: string): number {
   return text.lastIndexOf('}') + 1;
 }

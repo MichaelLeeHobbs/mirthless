@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fillPlaceholders, placeholderNames, placeholderText, recordLookup } from '../placeholders.js';
 
-// A pass over this text takes milliseconds when its time follows its length, and seconds when it follows the square.
 const UNCLOSED = '${'.repeat(40_000);
+/** Far above what a pass whose time follows the length takes. */
 const LIMIT_MS = 500;
 
 function timed<T>(run: () => T): { readonly result: T; readonly ms: number } {

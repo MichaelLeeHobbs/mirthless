@@ -871,7 +871,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       const start = performance.now();
       const result = MirthImportService.convertXml(xml);
       expect(performance.now() - start).toBeLessThan(1_000);
-      expect(result.ok && result.value.warnings.join(' ')).toContain('the import needs a host and a database');
+      expect(result.ok && result.value.warnings.join(' ')).toContain('URL uses a reference with no name or no closing brace where the import needs a host and a database');
     });
 
     it('does not put the URL itself in a multi-host warning, which can carry credentials', () => {
