@@ -102,6 +102,53 @@ async function connectAndSendTls(port: number, message: string): Promise<string>
   });
 }
 
+/** Open a connection that stays open, as real HL7 senders do. */
+async function openPersistent(port: number, secure = false): Promise<{ client: net.Socket; acks: string[]; closed: Promise<void> }> {
+  const acks: string[] = [];
+  const parser = new MllpParser();
+  const client = secure ? tls.connect({ host: '127.0.0.1', port, ca: TEST_CERT_PEM }) : net.createConnection({ host: '127.0.0.1', port });
+  client.on('data', (chunk: Buffer) => { acks.push(...parser.parse(chunk)); });
+  client.on('error', () => { /* a reset during stop is expected */ });
+  const closed = new Promise<void>((resolve) => { client.once('close', () => { resolve(); }); });
+  await new Promise<void>((resolve) => { client.once(secure ? 'secureConnect' : 'connect', () => { resolve(); }); });
+  return { client, acks, closed };
+}
+
+const hl7 = (controlId: string): string => VALID_HL7.replace('MSGID123', controlId);
+
+/** A dispatcher that holds each message until it is let go, and what it was given. */
+function heldDispatcher(): { dispatch: (raw: RawMessage) => Promise<Result<DispatchResult>>; received: string[]; letGo: () => void; entered: Promise<void> } {
+  let letGo = (): void => undefined;
+  let enter = (): void => undefined;
+  const gate = new Promise<void>((resolve) => { letGo = resolve; });
+  const entered = new Promise<void>((resolve) => { enter = resolve; });
+  const received: string[] = [];
+  return {
+    received,
+    letGo: () => { letGo(); },
+    entered,
+    dispatch: async (raw) => {
+      received.push(raw.content);
+      enter();
+      await gate;
+      return { ok: true as const, value: { messageId: received.length }, error: null };
+    },
+  };
+}
+
+/** Runs with the 5 minutes of the idle limit as half a second. */
+async function withShortIdleLimit(run: () => Promise<void>): Promise<void> {
+  const setTimeoutOf = net.Socket.prototype.setTimeout;
+  const shortened = vi.spyOn(net.Socket.prototype, 'setTimeout').mockImplementation(function (this: net.Socket, ms: number) {
+    return setTimeoutOf.call(this, ms === 300_000 ? 500 : ms);
+  });
+  try {
+    await run();
+  } finally {
+    shortened.mockRestore();
+  }
+}
+
 let receiver: TcpMllpReceiver | null = null;
 
 afterEach(async () => {
@@ -439,18 +486,6 @@ describe('TcpMllpReceiver ACK of a message whose delimiters are not characters',
 });
 
 describe('TcpMllpReceiver stop', () => {
-  /** Open a connection that stays open, as real HL7 senders do. */
-  async function openPersistent(port: number): Promise<{ client: net.Socket; acks: string[]; closed: Promise<void> }> {
-    const acks: string[] = [];
-    const parser = new MllpParser();
-    const client = net.createConnection({ host: '127.0.0.1', port });
-    client.on('data', (chunk: Buffer) => { acks.push(...parser.parse(chunk)); });
-    client.on('error', () => { /* a reset during stop is expected */ });
-    const closed = new Promise<void>((resolve) => { client.once('close', () => { resolve(); }); });
-    await new Promise<void>((resolve) => { client.once('connect', () => { resolve(); }); });
-    return { client, acks, closed };
-  }
-
   it('stops promptly while a sender keeps its connection open', async () => {
     receiver = new TcpMllpReceiver(makeConfig());
     receiver.setDispatcher(makeDispatcher());
@@ -511,28 +546,6 @@ describe('TcpMllpReceiver stop', () => {
     expect(acks).toHaveLength(1);
     expect(acks[0]).toContain('MSA|AA|MSGID123');
   });
-
-  const hl7 = (controlId: string): string => VALID_HL7.replace('MSGID123', controlId);
-
-  /** A dispatcher that holds each message until it is let go, and what it was given. */
-  function heldDispatcher(): { dispatch: (raw: RawMessage) => Promise<Result<DispatchResult>>; received: string[]; letGo: () => void; entered: Promise<void> } {
-    let letGo = (): void => undefined;
-    let enter = (): void => undefined;
-    const gate = new Promise<void>((resolve) => { letGo = resolve; });
-    const entered = new Promise<void>((resolve) => { enter = resolve; });
-    const received: string[] = [];
-    return {
-      received,
-      letGo: () => { letGo(); },
-      entered,
-      dispatch: async (raw) => {
-        received.push(raw.content);
-        enter();
-        await gate;
-        return { ok: true as const, value: { messageId: received.length }, error: null };
-      },
-    };
-  }
 
   it('answers a message that takes longer than 5 seconds, so its sender does not send it again (#413)', async () => {
     const { dispatch, letGo, entered } = heldDispatcher();
@@ -682,12 +695,8 @@ describe('TcpMllpReceiver stop', () => {
   });
 
   it('does not close a connection as idle while its message is being processed, and does once it waits for the next', async () => {
-    const { dispatch, letGo, entered } = heldDispatcher();
-    const setTimeoutOf = net.Socket.prototype.setTimeout;
-    const shortened = vi.spyOn(net.Socket.prototype, 'setTimeout').mockImplementation(function (this: net.Socket, ms: number) {
-      return setTimeoutOf.call(this, ms === 300_000 ? 500 : ms);
-    });
-    try {
+    await withShortIdleLimit(async () => {
+      const { dispatch, letGo, entered } = heldDispatcher();
       receiver = new TcpMllpReceiver(makeConfig(), makeLogger().logger);
       receiver.setDispatcher(dispatch);
       await receiver.onStart();
@@ -701,9 +710,7 @@ describe('TcpMllpReceiver stop', () => {
 
       expect(acks).toHaveLength(1);
       expect(acks[0]).toContain('MSA|AA|MSGID123');
-    } finally {
-      shortened.mockRestore();
-    }
+    });
   });
 
   it('closes a connection that waits for nothing at once, while another has a message in hand', async () => {
@@ -814,5 +821,159 @@ describe('TcpMllpReceiver stop', () => {
 
     expect((await receiver.onStart()).ok).toBe(true);
     expect(await connectAndSend(TEST_PORT, VALID_HL7)).toContain('MSA|AA|MSGID123');
+  });
+});
+
+describe.each([
+  { transport: 'plain', secure: false },
+  { transport: 'TLS', secure: true },
+])('TcpMllpReceiver with a sender that half-closes and goes on reading, $transport (#464)', ({ secure }) => {
+  const halfCloseConfig = (): TcpMllpReceiverConfig =>
+    makeConfig(secure ? { tls: { cert: TEST_CERT_PEM, key: TEST_KEY_PEM } } : {});
+
+  /** Long enough for the sender's FIN to have been read. */
+  const finRead = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 100); });
+
+  it('answers its message, then closes', async () => {
+    receiver = new TcpMllpReceiver(halfCloseConfig());
+    receiver.setDispatcher(async () => {
+      await finRead();
+      return { ok: true as const, value: { messageId: 1 }, error: null };
+    });
+    await receiver.onStart();
+    const { client, acks, closed } = await openPersistent(TEST_PORT, secure);
+
+    client.end(wrapMllp(VALID_HL7));
+    await closed;
+
+    expect(acks).toHaveLength(1);
+    expect(acks[0]).toContain('MSA|AA|MSGID123');
+  });
+
+  it('answers every message it sent before that, in order', async () => {
+    receiver = new TcpMllpReceiver(halfCloseConfig());
+    receiver.setDispatcher(async () => {
+      await finRead();
+      return { ok: true as const, value: { messageId: 1 }, error: null };
+    });
+    await receiver.onStart();
+    const { client, acks, closed } = await openPersistent(TEST_PORT, secure);
+
+    client.end(Buffer.concat(['A', 'B', 'C'].map((id) => wrapMllp(hl7(id)))));
+    await closed;
+
+    expect(acks.map((ack) => /MSA\|AA\|(\w+)/.exec(ack)?.[1])).toEqual(['A', 'B', 'C']);
+  });
+
+  it.each([
+    { sent: 'nothing', bytes: Buffer.alloc(0) },
+    { sent: 'part of a message', bytes: wrapMllp(VALID_HL7).subarray(0, 20) },
+  ])('closes at once a connection whose sender sent $sent', async ({ bytes }) => {
+    const received: string[] = [];
+    receiver = new TcpMllpReceiver(halfCloseConfig());
+    receiver.setDispatcher(makeDispatcher((raw) => { received.push(raw.content); return { messageId: 1 }; }));
+    await receiver.onStart();
+    const { client, closed } = await openPersistent(TEST_PORT, secure);
+
+    const started = Date.now();
+    client.end(bytes);
+    await closed;
+
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(received).toEqual([]);
+  });
+
+  it('a stop answers its message in hand, takes none behind it, and closes', async () => {
+    const { dispatch, received, letGo, entered } = heldDispatcher();
+    receiver = new TcpMllpReceiver(halfCloseConfig(), makeLogger().logger);
+    receiver.setDispatcher(dispatch);
+    await receiver.onStart();
+    const { client, acks, closed } = await openPersistent(TEST_PORT, secure);
+    client.end(Buffer.concat(['A', 'B'].map((id) => wrapMllp(hl7(id)))));
+    await entered;
+    await finRead();
+
+    const stopping = receiver.onStop();
+    letGo();
+    expect((await stopping).ok).toBe(true);
+    await closed;
+
+    expect(received).toEqual([hl7('A')]);
+    expect(acks).toHaveLength(1);
+    expect(acks[0]).toContain('MSA|AA|A');
+  });
+
+  it('a halt closes it while its message is in hand', async () => {
+    const { dispatch, letGo, entered } = heldDispatcher();
+    receiver = new TcpMllpReceiver(halfCloseConfig());
+    receiver.setDispatcher(dispatch);
+    await receiver.onStart();
+    const { client, acks, closed } = await openPersistent(TEST_PORT, secure);
+    client.end(wrapMllp(VALID_HL7));
+    await entered;
+    await finRead();
+    expect(client.destroyed).toBe(false);
+
+    expect((await receiver.onHalt()).ok).toBe(true);
+    await closed;
+    letGo();
+
+    expect(acks).toEqual([]);
+  });
+
+  it('the idle limit does not close it while its message is in hand', async () => {
+    await withShortIdleLimit(async () => {
+      const { dispatch, letGo, entered } = heldDispatcher();
+      receiver = new TcpMllpReceiver(halfCloseConfig(), makeLogger().logger);
+      receiver.setDispatcher(dispatch);
+      await receiver.onStart();
+      const { client, acks, closed } = await openPersistent(TEST_PORT, secure);
+      client.end(wrapMllp(VALID_HL7));
+      await entered;
+
+      await new Promise((resolve) => { setTimeout(resolve, 1_200); });
+      letGo();
+      await closed;
+
+      expect(acks).toHaveLength(1);
+    });
+  });
+
+  it('the idle limit closes it when it does not read its answer', async () => {
+    await withShortIdleLimit(async () => {
+      const { dispatch, letGo, entered } = heldDispatcher();
+      receiver = new TcpMllpReceiver(halfCloseConfig(), makeLogger().logger);
+      receiver.setDispatcher(dispatch);
+      await receiver.onStart();
+      const { client, closed } = await openPersistent(TEST_PORT, secure);
+      client.end(wrapMllp(VALID_HL7));
+      await entered;
+      await finRead();
+
+      // As a socket whose peer reads nothing: its last write never finishes.
+      const end = vi.spyOn(net.Socket.prototype, 'end').mockReturnThis();
+      try {
+        letGo();
+        await closed;
+        expect(end).toHaveBeenCalled();
+      } finally {
+        end.mockRestore();
+      }
+    });
+  });
+});
+
+describe('TcpMllpReceiver over TLS', () => {
+  it('closes at once a connection whose sender leaves before its handshake', async () => {
+    receiver = new TcpMllpReceiver(makeConfig({ tls: { cert: TEST_CERT_PEM, key: TEST_KEY_PEM } }));
+    receiver.setDispatcher(makeDispatcher());
+    await receiver.onStart();
+    const { client, closed } = await openPersistent(TEST_PORT);
+
+    const started = Date.now();
+    client.end();
+    await closed;
+
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
