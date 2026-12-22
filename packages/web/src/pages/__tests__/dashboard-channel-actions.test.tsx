@@ -104,7 +104,7 @@ it('the flat view says that the groups could not be read, which leaves someone w
   expect(await menuOf(MINE)).toEqual(['Edit', 'Messages', 'Export']);
   fireEvent.click(within(rowOf(MINE)).getByRole('checkbox'));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Start' }).disabled).toBe(true);
-  expect(screen.queryByText('You may not deploy every selected channel')).toBeNull();
+  expect(screen.queryByText('You cannot deploy every selected channel: that requires channels:deploy on each')).toBeNull();
 });
 
 describe('the drag handle', () => {
@@ -117,7 +117,7 @@ describe('the drag handle', () => {
 });
 
 describe('the toolbar for selected channels', () => {
-  const REFUSAL = 'You may not deploy every selected channel';
+  const REFUSAL = 'You cannot deploy every selected channel: that requires channels:deploy on each';
   const select = (channel: string): void => { fireEvent.click(within(rowOf(channel)).getByRole('checkbox')); };
   const action = (name: string): HTMLButtonElement => screen.getByRole('button', { name });
 
@@ -136,7 +136,7 @@ describe('the toolbar for selected channels', () => {
     await show('flat view');
     select(MINE);
     select(OTHER);
-    expect(screen.getByText(REFUSAL)).toBeTruthy();
+    expect(await screen.findByText(REFUSAL)).toBeTruthy();
     for (const name of ['Deploy', 'Start', 'Stop', 'Undeploy']) expect(action(name).disabled).toBe(true);
     select(OTHER);
     await waitFor(() => { expect(action('Deploy').disabled).toBe(false); });

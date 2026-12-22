@@ -148,6 +148,6 @@ test.describe.serial('Who can access a channel', () => {
     await expect(deploy).toBeEnabled();
     await page.getByRole('checkbox', { name: `Select ${OTHER_CHANNEL}` }).check();
     await expect(deploy).toBeDisabled();
-    await expect(page.getByText('You may not deploy every selected channel')).toBeVisible();
+    await expect(page.getByText('You cannot deploy every selected channel: that requires channels:deploy on each')).toBeVisible();
   });
 });

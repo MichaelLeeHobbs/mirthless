@@ -60,7 +60,7 @@ export function BulkActionsToolbar({ selectedIds, known, onClear }: BulkActionsT
         {count} selected
       </Typography>
       {mayDeployAll || !known ? null : (
-        <Typography variant="body2" color="text.secondary">You may not deploy every selected channel</Typography>
+        <Typography variant="body2" color="text.secondary">You cannot deploy every selected channel: that requires channels:deploy on each</Typography>
       )}
       <Button size="small" startIcon={<CloudUploadIcon />} onClick={() => handleBulk('deploy')} disabled={disabled}>
         Deploy

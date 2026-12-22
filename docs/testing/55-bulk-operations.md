@@ -13,6 +13,9 @@
 - [ ] "Start" button fires start action for all selected
 - [ ] "Stop" button fires stop action for all selected
 - [ ] "Undeploy" button fires undeploy action for all selected
+- [ ] With a channel selected that you cannot deploy (`channel-deployer` on one group, `viewer` on every channel) → the four buttons are disabled and the toolbar says why; without it they work again
+- [ ] Someone who can deploy no channel gets no toolbar
+- [ ] On a phone the toolbar wraps inside the screen
 - [ ] X button clears selection and hides toolbar
 - [ ] Deselecting all channels hides toolbar
 
