@@ -30,6 +30,7 @@ import {
   isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings,
 } from './mirth-not-carried.js';
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
+import { destinationRunHolds, destinationRunWarnings, queueThreads, readableColumnsHold, runWarnings, storageSettings } from './mirth-running.js';
 import {
   filterOf, unrunnableStepWarnings, mirthDataType, responseTransformer, responseTransformerWarnings, scriptElements, transforms, transformerSteps,
 } from './mirth-steps.js';
@@ -335,8 +336,7 @@ function convertChannel(
     responseConnectorName: response.responseConnectorName,
     initialState: mapInitialState(getString(props, 'initialState') ?? getString(mirthChannel, 'initialState')),
     messageStorageMode: mapStorageMode(getString(props, 'messageStorageMode')),
-    encryptData: getBoolean(props, 'encryptData', false),
-    removeContentOnCompletion: getBoolean(props, 'removeContentOnCompletion', false),
+    ...storageSettings(props),
     removeAttachmentsOnCompletion: getBoolean(props, 'removeAttachmentsOnCompletion', false),
     ...convertPruning(mirthChannel, props, name, warnings),
     scripts: convertScripts(mirthChannel),
@@ -347,6 +347,7 @@ function convertChannel(
   };
   if (sourceConnector) warnings.push(...ackWarnings(sourceConnector, name));
   warnings.push(...attachmentWarnings(mirthChannel, name), ...exportDataWarnings(mirthChannel, name));
+  warnings.push(...runWarnings(mirthChannel, destinationConnectorsById(mirthChannel).map(([, dest]) => dest), name));
   warnings.push(...transformers.flatMap((t) => unrunnableStepWarnings(t.steps, name)));
   warnings.push(...delimitedWarnings(entry));
   const scriptWarning = mirthOnlyWarning(`Channel "${name}": its scripts use`, channelScripts(entry));
@@ -778,7 +779,10 @@ function fileWriterWarnings(propsNode: Record<string, unknown>, properties: Reco
 function disablingSettings(mirthChannel: Record<string, unknown>): string[] {
   // A destination disabled in Mirth never sends, so nothing of it can lose or change data.
   const destinations = destinationConnectorsById(mirthChannel).map(([, dest]) => dest).filter((dest) => getBoolean(dest, 'enabled', true));
-  return [...sourceHolds(mirthChannel), ...attachmentHolds(mirthChannel, destinations), ...destinations.flatMap(destinationHolds)];
+  const columns = readableColumnsHold(mirthChannel);
+  return [
+    ...sourceHolds(mirthChannel), ...(columns === null ? [] : [columns]), ...attachmentHolds(mirthChannel, destinations), ...destinations.flatMap(destinationHolds),
+  ];
 }
 
 const SOURCE_TRANSFORMER = 'its source transformer';
@@ -863,7 +867,7 @@ function destinationHolds(dest: Record<string, unknown>): string[] {
   const changed = type === 'SMTP' ? smtpHold(propsNode, name) : type === 'HTTP' ? httpSenderHold(propsNode, name) : null;
   if (changed) reasons.push(changed);
   reasons.push(...templateHolds(dest, propsNode, name), ...dataTypeChanges(dest, `the transformer of "${name}"`));
-  return [...reasons, ...responseTransformer(dest).holds];
+  return [...reasons, ...destinationRunHolds(dest), ...responseTransformer(dest).holds];
 }
 
 /** In the description, so the editor shows why the import disabled the channel and an export carries it. */
@@ -1222,7 +1226,7 @@ function convertDestination(dest: Record<string, unknown>, idx: number, context:
   warnings.push(...destinationSettingWarnings({ dest, type: mirthType, propsNode, properties, name, queued }, channelName));
   warnings.push(...pluginWarnings(propsNode, label, channelName), ...dataTypeWarnings(dest, `the transformer of "${name}"`, channelName));
   warnings.push(...referenceWarnings({ type, direction: 'destination', label, properties }, channelName));
-  warnings.push(...queueWarnings(type, queue).map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
+  warnings.push(...[...queueWarnings(type, queue), ...destinationRunWarnings(dest)].map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
   const response = responseTransformer(dest);
   warnings.push(...responseTransformerWarnings(response, {
     channelName, destination: name, queued, dataType: context.inboundDataType,
@@ -1297,7 +1301,7 @@ function convertQueueSettings(dest: Record<string, unknown>, propsNode: Record<s
     retryCount: getNumber(settings, 'retryCount', 0),
     retryIntervalMs: getNumber(settings, modern ? 'retryIntervalMillis' : 'retryIntervalMs', 10000),
     rotateQueue: getBoolean(settings, 'rotate', false),
-    queueThreadCount: Math.max(1, getNumber(settings, 'threadCount', 1)),
+    queueThreadCount: queueThreads(dest, Math.max(1, getNumber(settings, 'threadCount', 1))),
   };
 }
 

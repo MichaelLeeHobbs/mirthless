@@ -4,13 +4,7 @@
 import { isPlainObject } from '@galvanigraph/core-util';
 import { connectorType } from './mirth-connectors.js';
 import { filterOf, scriptElements } from './mirth-steps.js';
-import { getBoolean, getNestedRecord, getString, stringList, toRecordList } from './mirth-xml.js';
-
-/** The entries of a Mirth map of strings. */
-function stringEntries(node: unknown): ReadonlyArray<readonly [string, string]> {
-  if (!isPlainObject(node)) return [];
-  return toRecordList(node['entry']).map(stringList).map(([key, value]) => [key ?? '', value ?? ''] as const);
-}
+import { getBoolean, getNestedRecord, getString, stringEntries, toRecordList } from './mirth-xml.js';
 
 /** Mirth's name for the channel's attachment handler, or null when it has none that does anything. */
 function attachmentHandler(mirthChannel: Record<string, unknown>): string | null {

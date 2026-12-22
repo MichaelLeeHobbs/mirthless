@@ -50,3 +50,9 @@ export function stringList(node: unknown): string[] {
   const list: readonly unknown[] = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
   return list.map(String);
 }
+
+/** The entries of a Mirth map of strings. */
+export function stringEntries(node: unknown): ReadonlyArray<readonly [string, string]> {
+  if (!isPlainObject(node)) return [];
+  return toRecordList(node['entry']).map(stringList).map(([key, value]) => [key ?? '', value ?? ''] as const);
+}
