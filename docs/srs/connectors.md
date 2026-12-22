@@ -226,7 +226,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 
 - CONN-EML-01: source: docs/user/connector-reference.md "EMAIL: what it does"; D-195. A mailbox that refuses custom keywords can have an email delivered twice after a restart; that is logged.
 - CONN-EML-02: source: #369 (what the content should be is undecided); docs/user/capabilities.md "Read email over IMAP". Bytes that are not UTF-8 are replaced today, which is also CONN-SRC-05.
-- CONN-EML-03: source: D-410.
+- CONN-EML-03: source: D-411.
 
 ## FHIR (FHIR)
 
