@@ -3,7 +3,7 @@
 
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, createAlertSchema, createChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, lookedTwice, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 
 const HL7 = 'MSH|^~\\&|LAB|HOSP|EHR|HOSP|20261222080000||ADT^A01|M1|P|2.5\rPID|1||4711';
@@ -15,7 +15,9 @@ describeIntegration('A routing loop through queued Channel Writers (real Postgre
   let deployment: typeof import('../../src/services/deployment.service.js');
   let engineMod: typeof import('../../src/engine.js');
   let shutdown: typeof import('../../src/lib/shutdown.js');
+  let alerts: typeof import('../../src/services/alert.service.js').AlertService;
   const created: string[] = [];
+  const createdAlerts: string[] = [];
 
   beforeAll(async () => {
     mods = await loadServerModules();
@@ -23,10 +25,12 @@ describeIntegration('A routing loop through queued Channel Writers (real Postgre
     deployment = await import('../../src/services/deployment.service.js');
     engineMod = await import('../../src/engine.js');
     shutdown = await import('../../src/lib/shutdown.js');
+    alerts = (await import('../../src/services/alert.service.js')).AlertService;
   });
 
   afterEach(async () => {
     await shutdown.undeployAll(engineMod.getEngine(), { error: () => {} });
+    for (const id of createdAlerts.splice(0)) unwrap(await alerts.delete(id));
     for (const id of created.splice(0).reverse()) await deleteTestChannel(mods, id);
   });
 
@@ -77,18 +81,56 @@ describeIntegration('A routing loop through queued Channel Writers (real Postgre
     expect(await sends([first, second])).toHaveLength(MAX_HOPS + 1);
   });
 
-  it('counts on for a message that is run again after a restart', async () => {
-    const second = await create("$s('sourceChannelId')", false);
-    const first = await create(`'${second}'`, false, 'NEVER');
-    unwrap(await mods.MessageService.initializeMessage(first, 'itest', 'Source', [
+  /** A channel that takes plain text and passes it on to another, which ends there. */
+  async function alertRoute(): Promise<readonly [end: string, first: string]> {
+    const common = {
+      enabled: true, responseMode: 'AUTO_AFTER_DESTINATIONS', inboundDataType: 'RAW', outboundDataType: 'RAW',
+      properties: { initialState: 'STARTED' }, sourceConnectorType: 'CHANNEL', sourceConnectorProperties: {},
+    };
+    const end = unwrap(await mods.ChannelService.create(createChannelSchema.parse({ ...common, name: `itest-512-end-${randomUUID()}` }), actor)).id;
+    created.push(end);
+    const first = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
+      ...common, name: `itest-512-alert-${randomUUID()}`,
+      destinations: [{ name: 'On', connectorType: 'CHANNEL', queueMode: 'NEVER', properties: { targetChannelId: end } }],
+    }), actor)).id;
+    created.push(first);
+    return [end, first];
+  }
+
+  /** A message that has made all its hops, on a channel that stopped before it sent it on. */
+  async function atTheLimit(next: string): Promise<string> {
+    const id = await create(`'${next}'`, false, 'NEVER');
+    unwrap(await mods.MessageService.initializeMessage(id, 'itest', 'Source', [
       { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: HL7, dataType: 'HL7V2' },
       { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: JSON.stringify({ connectorType: 'CHANNEL', channelHops: MAX_HOPS }), dataType: 'JSON' },
     ]));
+    return id;
+  }
+
+  it('counts on for a message that is run again after a restart', async () => {
+    const second = await create("$s('sourceChannelId')", false);
+    const first = await atTheLimit(second);
 
     for (const id of [second, first]) unwrap(await deployment.DeploymentService.deploy(id, actor));
 
     await vi.waitFor(async () => {
       expect(await sends([first, second])).toEqual([{ status: 'ERROR', error: expect.stringContaining('routing loop') }]);
+    }, WAIT);
+  });
+
+  it('starts the count again for the alert about it, which a Channel Writer sends on', async () => {
+    const [end, alertChannel] = await alertRoute();
+    const first = await atTheLimit(end);
+    createdAlerts.push(unwrap(await alerts.create(createAlertSchema.parse({
+      name: `itest-512-alert-${randomUUID()}`, channelIds: [first],
+      trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null },
+      actions: [{ type: 'CHANNEL', channelId: alertChannel }],
+    }))).id);
+
+    for (const id of [end, alertChannel, first]) unwrap(await deployment.DeploymentService.deploy(id, actor));
+
+    await vi.waitFor(async () => {
+      expect(await sends([alertChannel])).toEqual([{ status: 'SENT', error: null }]);
     }, WAIT);
   });
 });

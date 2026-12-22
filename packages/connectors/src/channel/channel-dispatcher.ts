@@ -88,7 +88,7 @@ export class ChannelDispatcher implements DestinationConnectorRuntime {
         return {
           status: 'ERROR' as const,
           content: '',
-          errorMessage: `Channel routing loop detected: exceeded ${String(MAX_CHANNEL_HOPS)} chained channel hops (target ${this.config.targetChannelId})`,
+          errorMessage: `Channel routing loop detected: exceeded ${String(MAX_CHANNEL_HOPS)} chained channel hops (target ${this.config.targetChannelId}). Once the loop is gone, reprocess the message: a resend is refused again`,
           final: true as const,
         };
       }

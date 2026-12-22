@@ -896,7 +896,8 @@ export class EngineManager {
       }
       const unstorable = content.includes('\u0000') && storesPlainText(target.config);
       if (unstorable) logger.warn({ channelId: channel.id, targetChannelId }, 'An alert holds U+0000, which its target channel cannot store as text: it is sent with U+2400 for each');
-      const sent = await target.processMessage(unstorable ? shownNul(content) : content, { alertSourceChannelId: channel.id });
+      // Of no message's hops: the alert about a routing loop would be refused by the limit that ended the loop.
+      const sent = await withHopsOf({}, () => target.processMessage(unstorable ? shownNul(content) : content, { alertSourceChannelId: channel.id }));
       if (!sent.ok) throw sent.error;
     };
 

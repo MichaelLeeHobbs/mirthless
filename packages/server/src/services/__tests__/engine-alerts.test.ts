@@ -23,6 +23,7 @@ vi.mock('@galvanigraph/connectors', () => ({
   JavaScriptReceiver: vi.fn(),
   JavaScriptDispatcher: vi.fn(),
   DISPATCH_STATUS: { PROCESSED: 'PROCESSED', FILTERED: 'FILTERED', ERROR: 'ERROR' },
+  withHopsOf: (_sourceMap: unknown, run: () => unknown) => run(),
 }));
 
 const ms = vi.hoisted(() => ({

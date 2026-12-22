@@ -933,7 +933,7 @@ An HTTP or FHIR destination made a message an ERROR ("terminated") when the part
 
 ## A message stops after 10 channels, also through queues (D-433, #512)
 
-A CHANNEL destination refuses a message that has passed through 10 channels, which ends a routing loop. With a destination in the loop that queues, or a restart in between, the count began again, so such a loop went round without end, storing a message at each turn. The hops are now counted there too, from the messages handed on after the upgrade, and the send that goes over the limit ends in ERROR with an alert ("Channel routing loop detected"). A channel that starts to show this has a loop, or a chain of more than 10 channels: change where it sends, or join channels.
+A CHANNEL destination refuses a message that has passed through 10 channels, which ends a routing loop. With a destination in the loop that queues, or a restart in between, the count began again, so such a loop went round without end, storing a message at each turn. The hops are now counted there too, from the messages handed on after the upgrade, and the send that goes over the limit ends in ERROR with an alert ("Channel routing loop detected"). A channel that starts to show this has a loop, or a chain of more than 10 channels: change where it sends, or join channels. Then reprocess the messages that were refused, which also sends them again to the channel's other destinations; a Resend is refused again.
 
 A channel with a CHANNEL source now stores the source map of every message it takes when its storage mode stores raw content: the ids of the message it came from, and `channelHops`.
 
