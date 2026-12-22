@@ -1,12 +1,16 @@
-import type { AddressInfo } from 'node:net';
+import { generateKeyPairSync } from 'node:crypto';
+import * as net from 'node:net';
 import * as tls from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
 import { allNamesAreLocal } from '../../__fixtures__/local-names.js';
 import { freePort } from '../../__fixtures__/free-port.js';
 import { CA_PEM, CERT_FOR, CERT_FOR_ANOTHER_ADDRESS, SERVER_KEY_PEM } from '../../__fixtures__/named-certs.js';
+import { TEST_CERT_PEM } from '../../__fixtures__/tls-certs.js';
 import { createAmqpPublisher } from '../amqp-client.js';
 
-let server: tls.Server | undefined;
+const ANOTHER_KEY_PEM = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+let server: net.Server | undefined;
 
 afterEach(async () => {
   await new Promise<void>((resolve) => {
@@ -38,7 +42,7 @@ async function connectTo(host: string, cert: string, rejectUnauthorized = true):
   });
   server = broker;
   await new Promise<void>((resolve) => { broker.listen(0, '127.0.0.1', resolve); });
-  const { port } = broker.address() as AddressInfo;
+  const { port } = broker.address() as net.AddressInfo;
   const opened = createAmqpPublisher({ host, port, vhost: '/', username: 'u', password: 'p', tls: { ca: `${CA_PEM}\n${CERT_FOR_ANOTHER_ADDRESS}`, rejectUnauthorized } });
   const error = await opened.then(() => 'none', (err: unknown) => (err as Error).message);
   return { error, header, named };
@@ -93,5 +97,26 @@ describe('the name an AMQP broker is given in the handshake (#601)', () => {
     using _names = allNamesAreLocal();
     const port = await freePort();
     await expect(createAmqpPublisher({ host: 'lab_1.example.test', port, vhost: '/', username: 'u', password: 'p', tls: {} })).rejects.toThrow('ECONNREFUSED');
+  });
+
+  it('is left out, and the next address of the host is tried when the first refuses', async () => {
+    using _names = allNamesAreLocal([{ address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 }]);
+    expect(await connectTo('lab_1.example.test', CERT_FOR['db.example.test'], false)).toMatchObject({ header: 'AMQP', named: false });
+  });
+
+  it('is left out, and a client key that is not for its certificate opens no connection', async () => {
+    using _names = allNamesAreLocal();
+    const met: string[] = [];
+    const broker = net.createServer((socket) => { socket.once('data', (data) => { met.push(data.toString()); socket.end(); }).once('error', () => undefined); });
+    broker.on('connection', () => { met.push('connection'); });
+    server = broker;
+    await new Promise<void>((resolve) => { broker.listen(0, '127.0.0.1', resolve); });
+    const { port } = broker.address() as net.AddressInfo;
+
+    await expect(createAmqpPublisher({ host: 'lab_1.example.test', port, vhost: '/', username: 'u', password: 'p', tls: { cert: TEST_CERT_PEM, key: ANOTHER_KEY_PEM } })).rejects.toThrow('key values mismatch');
+
+    // A connection that the connector had opened would be met before this one.
+    await new Promise<void>((resolve) => { net.connect(port, 'lab_1.example.test').on('close', () => { resolve(); }).end('after'); });
+    expect(met).toEqual(['connection', 'after']);
   });
 });

@@ -729,7 +729,7 @@ Each broker is given its host name in the handshake (SNI). If one name in `broke
 - The destination writes the value, key and headers as UTF-8 only; it has no `charset` setting.
 - The source reads keys and header values as UTF-8 whatever `charset` says.
 - Over TLS, a broker that advertises a name with an underscore or a dot at its end refuses the connection (`alert illegal parameter`) unless `brokers` has such a name too. Add the advertised `host:port` to `brokers`.
-- TLS and the `maxStoreAttempts` stop have not been tested against a real Kafka broker ([#151](https://github.com/MichaelLeeHobbs/mirthless/issues/151)).
+- TLS has been tried by hand against a real Kafka broker, for the destination only; no automated test does it. The `maxStoreAttempts` stop has not been tested against one ([#151](https://github.com/MichaelLeeHobbs/mirthless/issues/151)).
 
 ## AMQP
 
