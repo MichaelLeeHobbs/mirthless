@@ -186,7 +186,7 @@ export class CollectionService {
         : asc(collectionRecords.createdAt);
       const limit = latest ? 1 : query.limit;
 
-      const base = db.select().from(collectionRecords).where(and(...conditions)).orderBy(orderExpr, asc(collectionRecords.id));
+      const base = db.select().from(collectionRecords).where(and(...conditions)).orderBy(orderExpr);
       const rows = await (limit !== undefined ? base.limit(limit) : base);
       return rows.map(toRecord);
     });

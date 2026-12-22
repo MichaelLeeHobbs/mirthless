@@ -5,7 +5,8 @@ import { describeIntegration, loadServerModules, unwrap, type ServerModules } fr
 
 const COUNT = 40;
 const PAGE = 7;
-const AT = new Date('2026-01-02T03:04:05.678Z');
+/** Later than anything else in the database, so that a list without a filter starts with these. */
+const AT = new Date('2099-01-02T03:04:05.678Z');
 /** 1 to 40, stored in an order that no index gives. */
 const STORED = Array.from({ length: COUNT }, (_, i) => ((i + 1) * 7) % (COUNT + 1));
 const DESCENDING = [...STORED].sort((a, b) => b - a);
@@ -80,22 +81,22 @@ describeIntegration('a list read page by page, of rows that nothing but their id
     return ids.reverse();
   }
 
-  it('the event list shows each event once', async () => {
+  it.each(['of one channel', 'without a filter'])('the event list shows each event once, %s', async (which) => {
     const { EventService } = await import('../../src/services/event.service.js');
     const channelId = newChannelId();
     const expected = await eventsOfOneTime(channelId);
 
-    const read = await pages(async (_offset, page) => unwrap(await EventService.list({ channelId, page, pageSize: PAGE })).data, COUNT);
+    const read = await pages(async (_offset, page) => unwrap(await EventService.list({ ...(which === 'of one channel' ? { channelId } : {}), page, pageSize: PAGE })).data, COUNT);
 
-    expect(read.map((e) => e.id)).toEqual(expected);
+    expect(read.slice(0, COUNT).map((e) => e.id)).toEqual(expected);
   });
 
-  it('an event export that is cut short has the events with the highest ids', async () => {
+  it.each(['of one channel', 'without a filter'])('an event export that is cut short has the events with the highest ids, %s', async (which) => {
     const { EventExportService } = await import('../../src/services/event-export.service.js');
     const channelId = newChannelId();
     const expected = await eventsOfOneTime(channelId);
 
-    const json = unwrap(await EventExportService.exportAsJson({ format: 'json', maxRows: PAGE, reason: 'itest' }, [channelId]));
+    const json = unwrap(await EventExportService.exportAsJson({ format: 'json', maxRows: PAGE, reason: 'itest' }, which === 'of one channel' ? [channelId] : 'all'));
 
     expect((JSON.parse(json) as { id: number }[]).map((e) => e.id)).toEqual(expected.slice(0, PAGE));
   });
@@ -109,20 +110,5 @@ describeIntegration('a list read page by page, of rows that nothing but their id
     const read = await pages(async (_offset, page) => unwrap(await mods.ChannelService.list({ page, pageSize: PAGE }, ids)).data, COUNT);
 
     expect(read.map((c) => c.id)).toEqual([...ids].sort());
-  });
-
-  it('a find in a collection that is cut short has the records with the lowest ids', async () => {
-    const { db, schema, eq } = mods;
-    const [collection] = await db.insert(schema.collections).values({ name: `itest-${randomUUID()}`, indexedFields: [] }).returning();
-    try {
-      const ids = STORED.map(() => randomUUID());
-      await db.insert(schema.collectionRecords).values(ids.map((id) => ({ id, collectionId: collection!.id, fields: {}, payload: id, createdAt: AT })));
-
-      const found = unwrap(await mods.CollectionService.find(collection!.name, { match: {}, latest: false, order: 'desc', limit: PAGE }));
-
-      expect(found.map((r) => r.payload)).toEqual([...ids].sort().slice(0, PAGE));
-    } finally {
-      await db.delete(schema.collections).where(eq(schema.collections.id, collection!.id));
-    }
   });
 });

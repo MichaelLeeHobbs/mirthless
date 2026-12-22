@@ -748,9 +748,8 @@ export class ChannelService {
   }
 
   /**
-   * The startup auto-deploy reads this rather than paging `list`, whose name
-   * order is not unique and whose offsets shift while the API serves, so a page
-   * could repeat one channel and skip another.
+   * The startup auto-deploy reads this rather than paging `list`, whose offsets
+   * shift while the API serves, so a page could repeat one channel and skip another.
    */
   static async listLiveForDeploy(): Promise<Result<readonly ChannelDeployEntry[]>> {
     return tryCatch(async () => db
