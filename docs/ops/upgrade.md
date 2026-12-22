@@ -783,6 +783,17 @@ Two labels of real routes change too. A list or create route loses the slash at 
 
 A TCP_MLLP source with `tls` now closes a connection whose TLS handshake is not finished after 30 seconds. It logs that, and a handshake that fails, as the warning `MLLP TLS handshake failed; connection closed` with the sender's address, so a sender set to plain MLLP by mistake now shows in the log. A sender that leaves before the handshake is finished is not logged: a port check does that, and so can a sender that does not trust the source's certificate.
 
+## Channels imported from Mirth: check their sign-in and TLS (D-408)
+
+The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic sign-in is carried over when it is one login, in ASCII characters and without a `${...}` or `$name` reference. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A destination that is disabled gets the warning only.
+
+An import before this release left all of these settings out and said nothing. **A channel imported earlier whose listener had a sign-in in Mirth takes requests without one here until you set it.** Check the channels you imported from Mirth, those that run first:
+
+- HTTP Listener with a sign-in in Mirth: set `auth` on its source through the API (see the connector reference; the editor has no field for it), or limit who can reach its port. Then deploy the channel again: a restart alone brings back what was deployed.
+- Listener or sender with TLS in Mirth: set TLS on its connector here and deploy it again. For TCP/MLLP that is `tls` through the API; the editor has no field for it.
+
+Do not import the export again over a channel you have edited since: OVERWRITE replaces the whole channel, scripts and destinations included, with what the export holds.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
