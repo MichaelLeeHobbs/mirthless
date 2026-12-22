@@ -54,7 +54,6 @@ describeIntegration('API key daily row ceiling (real Postgres)', () => {
     await mods.pool.query(`DELETE FROM users WHERE id IN (SELECT user_id FROM api_keys WHERE issued_by = ANY($1::uuid[]))`, [users]);
     await mods.pool.query(`DELETE FROM roles WHERE key_role AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.role_id = roles.id)`);
     await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
-    await mods.db.delete(mods.schema.messages).where(mods.eq(mods.schema.messages.channelId, CHANNEL));
     await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = $1', [CHANNEL]);
     await deleteTestChannel(mods, CHANNEL);
     await mods.pool.query('DELETE FROM channel_groups WHERE id = $1', [lab]);

@@ -256,7 +256,8 @@ export function ScriptEditor({
         language={MONACO_LANGUAGE[language]}
         theme={theme}
         defaultValue={value}
-        onChange={(v) => { if (!isExternalReplace(editor)) onChange(v ?? ''); }}
+        // Monaco gives a document with no line break the line end of the browser's system: \r\n on Windows (#626).
+        onChange={(v) => { if (!isExternalReplace(editor)) onChange((v ?? '').replaceAll('\r\n', '\n')); }}
         onMount={(ed) => { setEditor(ed); }}
         options={{ ...BASE_EDITOR_OPTIONS, readOnly, ariaLabel: label, autoClosingBrackets: 'always', formatOnPaste: true }}
       />

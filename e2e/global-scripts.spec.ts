@@ -68,6 +68,21 @@ test.describe('Global Scripts', () => {
     await expect(page.locator('.monaco-editor').first()).toContainText('E2E test deploy script');
   });
 
+  // #626: a script stored with \r\n puts the editor in the state that an empty one is in on Windows.
+  test('saves \\n for a script stored with \\r\\n, once someone edits it', async ({ page }) => {
+    const stored = '// line one\r\n// line two';
+    await api.put(`${API_BASE}/global-scripts`, { data: { undeploy: stored } });
+    await page.goto('/global-scripts');
+    await page.getByRole('tab', { name: 'Undeploy' }).click();
+    await expect(page.locator('.monaco-editor').first()).toContainText('line two');
+    await expect(page.getByRole('button', { name: /save/i })).toBeDisabled();
+    expect((await savedScripts()).undeploy).toBe(stored);
+
+    await appendLineAndSave(page, '// line three');
+
+    expect((await savedScripts()).undeploy).toBe('// line one\n// line two\n// line three');
+  });
+
   test('switch to preprocessor tab and edit', async ({ page }) => {
     await page.goto('/global-scripts');
 

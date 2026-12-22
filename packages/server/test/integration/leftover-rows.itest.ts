@@ -29,7 +29,6 @@ describeIntegration('Rows that deleted messages left behind (real Postgres)', ()
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    unwrap(await mods.PartitionManagerService.dropPartitions(channelId));
     await deleteTestChannel(mods, channelId);
   });
 

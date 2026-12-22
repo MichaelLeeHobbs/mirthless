@@ -114,6 +114,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
   describe('put back as it was received', () => {
     const { RAW, SOURCE_MAP, TRANSFORMED, SENT, PROCESSING_ERROR } = CONTENT_TYPE;
     const channelId = randomUUID();
+    afterAll(async () => { await deleteTestChannel(mods, channelId); });
 
     async function contentsOf(messageId: number): Promise<unknown[]> {
       return (await mods.pool.query('SELECT meta_data_id AS c, content_type AS t FROM message_content WHERE message_id = $1 ORDER BY 1, 2', [messageId])).rows;

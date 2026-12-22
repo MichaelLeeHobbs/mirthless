@@ -1,7 +1,7 @@
 // Rows with one time or one name have no order of their own, so a page can repeat one and leave another out (#613).
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
 
 const COUNT = 40;
 const PAGE = 7;
@@ -26,9 +26,8 @@ describeIntegration('a list read page by page, of rows that nothing but their id
   afterEach(async () => {
     const { db, schema, eq } = mods;
     for (const id of channelIds.splice(0)) {
-      await db.delete(schema.messages).where(eq(schema.messages.channelId, id));
       await db.delete(schema.events).where(eq(schema.events.channelId, id));
-      await db.delete(schema.channels).where(eq(schema.channels.id, id));
+      await deleteTestChannel(mods, id);
     }
   });
 

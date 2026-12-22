@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { channelExportSchema, createChannelSchema, serverBackupSchema, updateChannelSchema, type ChannelExportEntry, type CollisionMode, type ImportResult } from '@galvanigraph/core-models';
-import { adminActor, describeIntegration, insertTestGroup, loadServerModules, unwrap, userWithRole, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, insertTestGroup, loadServerModules, unwrap, userWithRole, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
 
 type Properties = Record<string, unknown>;
 
@@ -55,7 +55,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
   });
 
   afterAll(async () => {
-    if (created.length > 0) await mods.pool.query('DELETE FROM channels WHERE id = ANY($1::uuid[])', [created]);
+    for (const id of created) await deleteTestChannel(mods, id);
     if (users.length > 0) await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
     if (groups.length > 0) await mods.pool.query('DELETE FROM channel_groups WHERE id = ANY($1::uuid[])', [groups]);
     await mods?.pool.end();

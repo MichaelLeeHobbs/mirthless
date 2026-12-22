@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { adminActor, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 
 interface Stored {
   readonly id: string;
@@ -29,7 +29,8 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
   });
 
   afterAll(async () => {
-    await mods?.pool.query('DELETE FROM channels WHERE name LIKE $1', [`${run}%`]);
+    const made = await mods?.pool.query<{ id: string }>('SELECT id FROM channels WHERE name LIKE $1', [`${run}%`]);
+    for (const { id } of made?.rows ?? []) await deleteTestChannel(mods, id);
     await mods?.pool.query('DELETE FROM users WHERE id = $1::uuid', [actor?.userId]);
     await mods?.pool.end();
   });

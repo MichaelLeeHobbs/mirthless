@@ -38,11 +38,7 @@ describeIntegration('the messages of deleted channels (real Postgres)', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    for (const id of made.splice(0)) {
-      for (const table of TABLES) await mods.pool.query(`DELETE FROM ${table} WHERE channel_id = $1`, [id]);
-      unwrap(await mods.PartitionManagerService.dropPartitions(id));
-      await deleteTestChannel(mods, id);
-    }
+    for (const id of made.splice(0)) await deleteTestChannel(mods, id);
   });
 
   afterAll(async () => {

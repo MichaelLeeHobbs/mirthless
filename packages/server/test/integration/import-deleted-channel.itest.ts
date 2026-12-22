@@ -12,8 +12,6 @@ import {
   type ServerModules, type TestActor,
 } from './_setup.js';
 
-const TABLES = ['messages', 'connector_messages', 'message_content', 'message_attachments', 'message_custom_metadata'] as const;
-
 describeIntegration('An import of a channel that was deleted here (real Postgres)', () => {
   let mods: ServerModules;
   let actor: TestActor;
@@ -33,11 +31,7 @@ describeIntegration('An import of a channel that was deleted here (real Postgres
   });
 
   afterEach(async () => {
-    for (const id of made.splice(0)) {
-      for (const table of TABLES) await mods.pool.query(`DELETE FROM ${table} WHERE channel_id = $1`, [id]);
-      unwrap(await mods.PartitionManagerService.dropPartitions(id));
-      await deleteTestChannel(mods, id);
-    }
+    for (const id of made.splice(0)) await deleteTestChannel(mods, id);
   });
 
   afterAll(async () => {

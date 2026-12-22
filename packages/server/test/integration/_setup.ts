@@ -62,6 +62,7 @@ export async function loadServerModules() {
     QueueManagerService: queueMod.QueueManagerService,
     ChannelService: channelMod.ChannelService,
     PartitionManagerService: partitionMod.PartitionManagerService,
+    PARTITIONED_TABLES: partitionMod.PARTITIONED_TABLES,
     DataPrunerService: prunerMod.DataPrunerService,
     CollectionService: collectionMod.CollectionService,
     DataSourceService: dataSourceMod.DataSourceService,
@@ -174,8 +175,21 @@ export async function issueKey(base: string, as: TestUser, permissions: readonly
   return res.json.data!;
 }
 
+/** With its partitions: a statement over all channels plans every one, so those left behind slow each later run (#627). */
 export async function deleteTestChannel(mods: ServerModules, id: string): Promise<void> {
+  unwrap(await mods.PartitionManagerService.dropPartitions(id));
+  // A channel without partitions has its messages in the default ones.
+  for (const table of mods.PARTITIONED_TABLES) await mods.pool.query(`DELETE FROM ${table} WHERE channel_id = $1`, [id]);
   await mods.db.execute(mods.sql`DELETE FROM channels WHERE id = ${id}`);
+}
+
+/** Channel ids for a suite that stores messages without making a channel. Call `removeAll` before the pool ends. */
+export function madeUpChannelIds(mods: () => ServerModules): { readonly next: () => string; readonly removeAll: () => Promise<void> } {
+  const made: string[] = [];
+  return {
+    next: () => { const id = randomUUID(); made.push(id); return id; },
+    removeAll: async () => { for (const id of made.splice(0)) await deleteTestChannel(mods(), id); },
+  };
 }
 
 /** A blocked statement shows in pg_stat_activity as a Lock wait with the statement as its query. */
