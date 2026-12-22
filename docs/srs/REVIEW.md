@@ -275,7 +275,7 @@ Temporary. Delete this file, and its line in [README.md](README.md), once the de
 
 276 rows: 210 Accept, 15 Rewrite (needs your number or choice), 12 Defer, 7 Reject, 32 already rewritten by the debate (no answer needed). To take them all, reply "accept all recommendations in batch 2"; to change some, add "except <ID> <your words>". It takes the Appendix A defaults for its rows, and a row marked Rewrite stays Proposed until you answer Appendix B.
 
-- Rewrite, needs your number or choice: CONN-SRC-01, CONN-DST-05, CONN-JS-01, CONN-EML-02, CONN-DCM-10, CPI-RES-03, CPI-LIF-07, CPI-DST-06, CPI-DST-18, DATA-GEN-06, DATA-BAT-03, DATA-OTH-03, MIG-IMP-01, MIG-SAFE-07, MIG-BAK-02
+- Rewrite, needs your number or choice: CONN-SRC-01, CONN-DST-05, CONN-JS-01, CONN-EML-02, CONN-DCM-10 (answered: 2 GB), CPI-RES-03, CPI-LIF-07, CPI-DST-06, CPI-DST-18, DATA-GEN-06, DATA-BAT-03, DATA-OTH-03, MIG-IMP-01, MIG-SAFE-07, MIG-BAK-02
 - Reject: CONN-DST-06, CONN-CHN-02, CONN-DCM-09, CONN-NEW-04, CONN-NEW-09, CONN-NEW-10, DATA-BAT-02
 - Defer: CONN-DCM-08, CONN-INB-03, CONN-INB-04, CONN-EXT-01, CPI-DST-19, CPI-REG-03, CPI-VER-01, CPI-VER-03, DATA-HL7-08, DATA-BAT-04, DATA-OTH-04, DATA-OTH-05
 
@@ -373,7 +373,7 @@ Temporary. Delete this file, and its line in [README.md](README.md), once the de
 | CONN-DCM-07 (P2) | The DICOM source shall be able to accept only associations from a list of calling AE titles and addressed to its own AE title, and shall reject any other association before it stores anything. | **Accept** | The listener takes any association (#350 step 2); pairs with CONN-INB-02, which is the real control. |
 | CONN-DCM-08 (P3) | The DICOM source shall answer a modality worklist query from entries that channels add, change and remove, matching on scheduled date, modality, station AE title, patient ID and accession number, with wildcards. | **Defer** | Wanted (#350, CON12) but a new service beyond Mirth parity, after TLS and the source fixes. |
 | CONN-DCM-09 (P2) | A DICOM connector's log lines shall hold no SOP Instance UID or other identifier taken from an instance. | **Reject** | Debate C39 (Domain): a UID leads to one patient's study, so SEC-LOG-02 already forbids it; #321 tracks it. |
-| CONN-DCM-10 (P1) | The DICOM source shall refuse an instance larger than its limit, 2 GB unless set otherwise, and shall keep nothing of it. | **Rewrite** | Owner must give the number; 2 GB is what was built (D-407; decision D-C3). |
+| CONN-DCM-10 (P1) | The DICOM source shall refuse an instance larger than its limit, 2 GB unless set otherwise, and shall keep nothing of it. | **Rewrite** | The owner confirmed 2 GB, as built, on 2026-12-22 (D-407; decision D-C3). |
 | CONN-DCM-11 (P1) | The DICOM source shall give scripts each instance's calling and called AE titles. | **Accept** | DICOM routing in Mirth reads them; without them a router cannot be moved. |
 | CONN-DCM-12 (P1) | The DICOM source shall answer a C-STORE with success only after the instance is flushed to storage so that it survives a power loss, and shall record one message for every instance so answered, also when the channel stops or the server process is killed in between. | **Accept** | An image answered Success and never made a message is a lost study. |
 | CONN-KFK-01 (P1) | The Kafka source shall read a topic as a member of a consumer group, process the records of a partition one at a time in offset order, and continue after a restart from the group's committed offset. | **Accept** | Provisional: Partial. Order within a partition carries admit before update; committed offsets make a restart lossless (D-266). |
@@ -1108,7 +1108,7 @@ Every row recommended **Rewrite** in the batches. "Accept all recommendations in
 | CONN-DST-05 | A `${name}` nothing fills, in a URL, a recipient or a bound value | Error the send |
 | CONN-JS-01 | A JavaScript source message that cannot be recorded | Raise an alert |
 | CONN-EML-02 | Email content (#369): raw, text or parsed | Raw bytes plus the attachment count |
-| CONN-DCM-10 | Largest DICOM instance (D-C3) | 2 GB |
+| CONN-DCM-10 | Largest DICOM instance (D-C3). Answered on 2026-12-22: the default. | 2 GB |
 | CPI-RES-03 | Is the list of named error codes part of v1.0? | Yes |
 | CPI-LIF-07 | Halt limit | 10 s |
 | CPI-DST-06 | Abort within 1 s; may database, file, DICOM, script and channel sends stay uncancellable? | Yes, if declared |
@@ -1192,4 +1192,4 @@ Two reviewers that had seen none of the work read the branch. Their contradictio
 
 - **Rows that hold more than one behaviour** and should be split before you accept them; the default is to accept them as they are and split when they are built: CPI-CFG-01, CPI-CFG-05, CPI-LIF-01, SEC-SUP-03, SEC-WEB-04, MSG-RET-02, MSG-RET-09, MIG-PAR-02, MIG-SAFE-01, OPS-RUN-05, SCR-ISO-02, DATA-ACK-01, AUTH-USR-01, and several that the verifiers list at the end of trace.md.
 - **Partial duplicates**, where each row also holds something of its own: SHR-DSR-01 and SHR-DSR-03 with the database half of SCR-API-03; DATA-HL7-03 and DATA-EDI-01 with SCR-API-01; SEC-CRD-04 with part of CHAN-IMP-02; AUD-PHI-01 and -02 with the second half of SCR-EDT-05; SCR-LNG-03's deploy half with CHAN-DEP-03. Default: keep both, the owner is the first named.
-- **Numbers that are only the drafter's or a reviewer's**: 256 KB for an identity provider's answer (API-LIM-02), 100 connections (CONN-INB-05), 2 GB (CONN-DCM-10), 1 second and 10 seconds in the interface, 24 hours and 12 hours for sessions.
+- **Numbers that are only the drafter's or a reviewer's**: 256 KB for an identity provider's answer (API-LIM-02), 100 connections (CONN-INB-05), 1 second and 10 seconds in the interface, 24 hours and 12 hours for sessions.
