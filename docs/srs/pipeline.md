@@ -42,7 +42,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 - PIPE-RTE-04: source: #395 (queue, resend, switched-off destination, stranded queue); D-343 (recovery compares the name and refuses). A queue goes by position today. #395 does not say whether a switched-off destination's queue is held or failed; the row asks only that it is visible.
 - PIPE-RTE-05: source: D-212 (connector timeout with a five-minute backstop). Conflict: the code ends a queued or recovered send after 30 seconds whatever the destination's limit, and connector-reference.md "TCP_MLLP as a destination" says a queued message waits at most 30 seconds for a connection; D-212 kept.
 - PIPE-RTE-06: source: ROADMAP "Remaining for v1.0" (overall deadline, review item L23); D-212 says there is none.
-- PIPE-RTE-07: source: docs/user/connector-reference.md "CHANNEL: what it does" (10 hops); the script hand-off has its own limit of 25 (code), counted apart, so a mixed chain passes both. Conflict between the two numbers; the documented one kept.
+- PIPE-RTE-07: source: docs/user/connector-reference.md "CHANNEL: what it does" (10 hops); the script hand-off has its own limit of 25 (code), counted apart, so a mixed chain passes both. D-433 counts the hops of destinations through queues and server stops; those of scripts are not (#588). Conflict between the two numbers; the documented one kept.
 
 ## Answer to the sender (RSP)
 

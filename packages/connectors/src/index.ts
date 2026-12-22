@@ -107,6 +107,7 @@ export {
   ChannelReceiver,
   ChannelDispatcher,
   resolveTarget,
+  withHopsOf,
   registerChannel,
   unregisterChannel,
   getChannelDispatcher,
