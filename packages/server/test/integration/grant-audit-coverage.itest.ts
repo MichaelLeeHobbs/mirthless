@@ -18,6 +18,7 @@ describeIntegration('every grant write is recorded once (real Postgres)', () => 
   const groups: string[] = [];
   const roleIds: string[] = [];
   const CHANNEL = randomUUID();
+  const channelIds: string[] = [CHANNEL];
   let admin: TestUser;
 
   async function auditRows(action: string): Promise<number> {
@@ -50,7 +51,7 @@ describeIntegration('every grant write is recorded once (real Postgres)', () => 
     if (users.length > 0) await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
     if (roleIds.length > 0) await mods.pool.query('DELETE FROM roles WHERE id = ANY($1::uuid[])', [roleIds]);
     await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = $1', [CHANNEL]);
-    await deleteTestChannel(mods, CHANNEL);
+    for (const id of channelIds) await deleteTestChannel(mods, id);
     if (groups.length > 0) await mods.pool.query('DELETE FROM channel_groups WHERE id = ANY($1::uuid[])', [groups]);
     await mods.pool.end();
   });
@@ -82,18 +83,17 @@ describeIntegration('every grant write is recorded once (real Postgres)', () => 
     expect(await recorded(() => call('DELETE', `/roles/${roleId}`))).toEqual({ ROLE_DELETED: 1 });
     expect(await recorded(() => call('PUT', `/users/${userId}`, { role: 'developer' }))).toEqual({ ASSIGNMENTS_CHANGED: 1 });
 
-    let created = '';
     expect(await recorded(async () => {
       const res = await call('POST', '/channels', {
         name: `itest-audit-${randomUUID().slice(0, 8)}`, inboundDataType: 'RAW', outboundDataType: 'RAW',
         sourceConnectorType: 'CHANNEL', sourceConnectorProperties: {}, responseMode: 'NONE', groupId: groups[0],
       });
-      created = (res.json.data as { id: string }).id;
+      channelIds.push((res.json.data as { id: string }).id);
       return res;
     })).toEqual({ CHANNEL_GROUPS_CHANGED: 1 });
-    await deleteTestChannel(mods, created);
 
     const imported = randomUUID();
+    channelIds.push(imported);
     expect(await recorded(() => call('POST', '/channels/import', {
       version: 1, exportedAt: new Date().toISOString(), collisionMode: 'SKIP', groupId: groups[0],
       channels: [{ id: imported, name: `itest-audit-${randomUUID().slice(0, 8)}`, description: '', enabled: false, revision: 1, inboundDataType: 'RAW', outboundDataType: 'RAW',
@@ -105,6 +105,5 @@ describeIntegration('every grant write is recorded once (real Postgres)', () => 
     const { GrantService } = await import('../../src/services/grant.service.js');
     expect(await recorded(async () => { await GrantService.restoreMembership(imported, groups[0]!, { userId: admin.id }); return { status: 200 }; }))
       .toEqual({ CHANNEL_GROUPS_CHANGED: 1 });
-    await deleteTestChannel(mods, imported);
   });
 });

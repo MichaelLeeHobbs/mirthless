@@ -37,7 +37,7 @@ describeIntegration('Deleting a message that is still worked on (real Postgres, 
       await deployment.stop(channelId, actor);
       await deployment.undeploy(channelId, actor);
     }
-    await deleteTestChannel(mods, channelId);
+    if (channelId) await deleteTestChannel(mods, channelId);
     await mods.pool.query(`DROP TABLE IF EXISTS ${TABLE}`);
   });
 
