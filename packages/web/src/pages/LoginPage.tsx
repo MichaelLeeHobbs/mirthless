@@ -45,7 +45,11 @@ export function LoginPage(): ReactNode {
   const onSubmit = async (data: LoginInput): Promise<void> => {
     setErrorMessage(null);
 
-    const result = await api.post<LoginResponseData>('/auth/login', data);
+    const result = await api.post<LoginResponseData>('/auth/login', data).catch(() => null);
+    if (result === null) {
+      setErrorMessage('The server could not be reached. Try again shortly.');
+      return;
+    }
 
     if (!result.success) {
       setErrorMessage(result.error.message);

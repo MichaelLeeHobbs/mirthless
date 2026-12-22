@@ -60,6 +60,9 @@ export function scriptBodyMarkers(
   });
 }
 
+/** "Cannot find name", the same with a suggestion or with advice for a well-known name (`test`, `process`), and "No value exists in scope" for a shorthand property. */
+const UNKNOWN_NAME_CODES: ReadonlySet<number> = new Set([2304, 2552, 2580, 2581, 2582, 2583, 2584, 2591, 2592, 2593, 18004]);
+
 let hiddenModels = 0;
 
 /**
@@ -72,11 +75,14 @@ function createBodyModel(): monaco.editor.ITextModel {
   return monaco.editor.createModel('', 'plaintext', monaco.Uri.parse(`file:///script-body/${String(hiddenModels)}.ts`));
 }
 
-async function checkBody(model: monaco.editor.ITextModel, body: monaco.editor.ITextModel): Promise<monaco.editor.IMarkerData[]> {
+async function checkBody(
+  model: monaco.editor.ITextModel, body: monaco.editor.ITextModel, namesMissing: boolean,
+): Promise<monaco.editor.IMarkerData[]> {
   const code = model.getValue();
   body.setValue(wrapScriptBody(code));
   const worker = await (await monaco.typescript.getTypeScriptWorker())(body.uri);
-  const diagnostics = await worker.getSemanticDiagnostics(body.uri.toString());
+  const found = await worker.getSemanticDiagnostics(body.uri.toString());
+  const diagnostics = namesMissing ? found.filter((d) => !UNKNOWN_NAME_CODES.has(d.code)) : found;
   return scriptBodyMarkers(code, diagnostics, (offset) => body.getPositionAt(offset));
 }
 
@@ -89,8 +95,11 @@ function checkFailed(err: unknown): monaco.editor.IMarkerData[] {
   }];
 }
 
-/** `active`: a TypeScript script whose surface is the one applied (surface-state.ts). Inactive, no type errors show. */
-export function useScriptBodyTypeMarkers(editor: CodeEditor | null, active: boolean): void {
+/**
+ * `active`: a TypeScript script whose surface is the one applied (surface-state.ts). Inactive, no type errors show.
+ * `namesMissing`: the surface lacks declarations the script may use, so an unknown name is not marked.
+ */
+export function useScriptBodyTypeMarkers(editor: CodeEditor | null, active: boolean, namesMissing = false): void {
   useEffect(() => {
     const model = editor?.getModel();
     if (!model) return undefined;
@@ -112,7 +121,7 @@ export function useScriptBodyTypeMarkers(editor: CodeEditor | null, active: bool
         if (run !== latest || model.isDisposed() || model.getVersionId() !== version) return;
         monaco.editor.setModelMarkers(model, SCRIPT_BODY_MARKER_OWNER, markers);
       };
-      checkBody(model, body).then(set, (err: unknown) => { set(checkFailed(err)); });
+      checkBody(model, body, namesMissing).then(set, (err: unknown) => { set(checkFailed(err)); });
     };
     const later = (): void => { clearTimeout(timer); timer = setTimeout(check, CHECK_DELAY_MS); };
     // Not at once: this editor's surface was applied just before, and Monaco
@@ -129,5 +138,5 @@ export function useScriptBodyTypeMarkers(editor: CodeEditor | null, active: bool
       body.dispose();
       if (!model.isDisposed()) monaco.editor.setModelMarkers(model, SCRIPT_BODY_MARKER_OWNER, []);
     };
-  }, [editor, active]);
+  }, [editor, active, namesMissing]);
 }

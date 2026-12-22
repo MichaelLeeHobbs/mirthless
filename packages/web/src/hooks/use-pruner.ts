@@ -14,9 +14,10 @@ interface PrunerScheduleStatus {
   }) | null;
 }
 
+/** A field left out stays as the server has it. */
 interface UpdatePrunerScheduleInput {
-  readonly enabled: boolean;
-  readonly cronExpression: string;
+  readonly enabled?: boolean;
+  readonly cronExpression?: string;
 }
 
 interface PruneAllResult {
@@ -35,15 +36,18 @@ const PRUNER_KEYS = {
   status: () => [...PRUNER_KEYS.all, 'status'] as const,
 } as const;
 
-export function usePrunerStatus(): ReturnType<typeof useQuery<PrunerScheduleStatus>> {
+async function readPrunerStatus(): Promise<PrunerScheduleStatus> {
+  const result = await api.get<PrunerScheduleStatus>('/admin/prune/schedule');
+  if (!result.success) throw new Error(result.error.message);
+  return result.data;
+}
+
+export function usePrunerStatus(enabled: boolean): ReturnType<typeof useQuery<PrunerScheduleStatus>> {
   return useQuery({
     queryKey: PRUNER_KEYS.status(),
-    queryFn: async () => {
-      const result = await api.get<PrunerScheduleStatus>('/admin/prune/schedule');
-      if (!result.success) throw new Error(result.error.message);
-      return result.data;
-    },
+    queryFn: readPrunerStatus,
     refetchInterval: 30_000,
+    enabled,
   });
 }
 
@@ -51,12 +55,18 @@ export function useUpdatePrunerSchedule(): ReturnType<typeof useMutation<PrunerS
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (input: UpdatePrunerScheduleInput) => {
-      const result = await api.put<PrunerScheduleStatus>('/admin/prune/schedule', input);
+    mutationFn: async ({ enabled, cronExpression }: UpdatePrunerScheduleInput) => {
+      // The server takes both, and what this page last read can be old: a save must not turn the pruner on again.
+      const stored = enabled === undefined || cronExpression === undefined ? await readPrunerStatus() : undefined;
+      const result = await api.put<PrunerScheduleStatus>('/admin/prune/schedule', {
+        enabled: enabled ?? stored?.enabled, cronExpression: cronExpression ?? stored?.cronExpression,
+      });
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    onSuccess: ({ enabled, cronExpression }) => {
+    onSuccess: (saved) => {
+      const { enabled, cronExpression } = saved;
+      queryClient.setQueryData(PRUNER_KEYS.status(), saved);
       showSavedSettings(queryClient, [
         { key: PRUNER_SETTINGS.enabled, value: String(enabled) },
         { key: PRUNER_SETTINGS.cron, value: cronExpression },

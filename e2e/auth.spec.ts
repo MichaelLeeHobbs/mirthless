@@ -20,6 +20,19 @@ test.describe('Authentication', () => {
     await expect(page).toHaveURL('/login');
   });
 
+  test('login while the server cannot be reached says so (#649)', async ({ page }) => {
+    await page.goto('/login');
+    await page.route('**/api/v1/auth/login', (route) => route.abort());
+    await page.getByLabel('Username').fill(ADMIN_USER.username);
+    await page.getByLabel('Password').fill(ADMIN_USER.password);
+    await page.getByRole('button', { name: 'Sign In' }).click();
+
+    await expect(page.getByText('The server could not be reached. Try again shortly.')).toBeVisible();
+    await page.unroute('**/api/v1/auth/login');
+    await page.getByRole('button', { name: 'Sign In' }).click();
+    await expect(page).toHaveURL('/');
+  });
+
   test('empty fields show validation errors', async ({ page }) => {
     await page.goto('/login');
     await page.getByRole('button', { name: 'Sign In' }).click();

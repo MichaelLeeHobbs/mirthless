@@ -3,6 +3,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import { lightTheme } from '../../styles/theme.js';
+import { signIn, signOut } from './support/sign-in.js';
 
 const GB = 2 ** 30;
 const MB = 2 ** 20;
@@ -71,7 +72,7 @@ beforeEach(() => {
   notifyMock.mockReset();
   useSystemInfoMock.mockReset().mockReturnValue(query());
 });
-afterEach(() => { cleanup(); });
+afterEach(() => { cleanup(); signOut(); });
 
 describe('SystemInfoPage tabs', () => {
   it('opens on Overview and polls system info there', () => {
@@ -81,6 +82,7 @@ describe('SystemInfoPage tabs', () => {
   });
 
   it('opens the tab named in the path and stops polling system info', () => {
+    signIn({ 'system:info': 'all', 'settings:read': 'all' });
     renderAt('/system/pruner');
     expect(screen.getByRole('tab', { name: 'Data pruner', selected: true })).toBeTruthy();
     expect(screen.getByText('Auto-prune enabled')).toBeTruthy();

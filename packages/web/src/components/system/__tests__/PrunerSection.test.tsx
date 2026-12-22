@@ -22,6 +22,8 @@ vi.mock('../../../hooks/use-pruner.js', () => ({
   useRunPrunerNow: () => ({ mutate: runNow.mutate, ...(runNow.state as RunState) }),
 }));
 
+vi.mock('../../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true }) }));
+
 const { PrunerSection } = await import('../PrunerSection.js');
 
 const IDLE: RunState = { isSuccess: false, isError: false, isPending: false, error: null };
