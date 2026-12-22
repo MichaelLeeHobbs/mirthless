@@ -364,7 +364,7 @@ describe('TcpMllpDispatcher and the name of a partner that uses TLS (#595)', () 
   }
 
   /** One send to a partner that has this certificate, and `byName` for who names it. */
-  async function sendTo(host: string, cert: string, byName?: Readonly<Record<string, string>>): Promise<Met> {
+  async function sendTo(host: string, cert: string, byName?: Readonly<Record<string, string>>, rejectUnauthorized = true): Promise<Met> {
     const named: (string | false | null)[] = [];
     const server = tls.createServer({
       cert, key: SERVER_KEY_PEM,
@@ -383,7 +383,7 @@ describe('TcpMllpDispatcher and the name of a partner that uses TLS (#595)', () 
     await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
     mockServer = { server: server as unknown as net.Server, close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
     dispatcher = new TcpMllpDispatcher(makeConfig({
-      host, port: (server.address() as net.AddressInfo).port, acquireTimeoutMs: 400, tls: { ca: `${CA_PEM}\n${CERT_FOR_ANOTHER_ADDRESS}` },
+      host, port: (server.address() as net.AddressInfo).port, acquireTimeoutMs: 400, tls: { ca: `${CA_PEM}\n${CERT_FOR_ANOTHER_ADDRESS}`, rejectUnauthorized },
     }), makeMockLogger().logger);
     await dispatcher.onDeploy();
     await dispatcher.onStart();
@@ -397,6 +397,21 @@ describe('TcpMllpDispatcher and the name of a partner that uses TLS (#595)', () 
 
   it('gives no name for an address, which TLS does not allow as one', async () => {
     expect(await sendTo('127.0.0.1', CERT_FOR['127.0.0.1'])).toEqual({ status: 'SENT', named: [false] });
+  });
+
+  // A partner on Java ends the handshake for a name with a dot at its end or a character that no host name has.
+  it.each([
+    ['without the dot at the end of a full name', 'db.example.test.', 'db.example.test', true],
+    ['not at all when it is no host name', 'lab_1.example.test', false, false],
+  ] as const)('gives the name %s', async (_what, host, named, verify) => {
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(((_host: string, _options: unknown, done: (err: null, found: readonly dns.LookupAddress[]) => void) => {
+      done(null, [{ address: '127.0.0.1', family: 4 }]);
+    }) as unknown as typeof dns.lookup);
+    try {
+      expect(await sendTo(host, CERT_FOR['db.example.test'], undefined, verify)).toEqual({ status: 'SENT', named: [named] });
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   it.each([
