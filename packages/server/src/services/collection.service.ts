@@ -10,6 +10,7 @@ import type {
   ListRecordsQuery,
   RecordColumn,
   UpdateRecordInput,
+  UpdateRecordRequest,
 } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
@@ -17,6 +18,8 @@ import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
 import { db } from '../lib/db.js';
 import { containsPattern } from '../lib/like.js';
 import { collections, collectionRecords } from '../db/schema/index.js';
+
+const changedSinceRead = (): ServiceError => new ServiceError('CONFLICT', 'Collection has been modified by another user');
 
 function nameTaken(name: string): ServiceError {
   return new ServiceError('ALREADY_EXISTS', `Collection "${name}" already exists`);
@@ -30,6 +33,7 @@ export interface CollectionSummary {
   readonly description: string;
   readonly indexedFields: readonly string[];
   readonly defaultTtlSeconds: number | null;
+  readonly revision: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -39,6 +43,7 @@ export interface CollectionRecordResult {
   readonly fields: Record<string, string>;
   readonly payload: string | null;
   readonly expireAt: Date | null;
+  readonly revision: number;
   readonly createdAt: Date;
 }
 
@@ -72,6 +77,7 @@ function toSummary(row: typeof collections.$inferSelect): CollectionSummary {
     description: row.description,
     indexedFields: row.indexedFields,
     defaultTtlSeconds: row.defaultTtlSeconds,
+    revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -122,6 +128,7 @@ export class CollectionService {
     return tryCatch(async () => {
       const [existing] = await db.select().from(collections).where(eq(collections.id, id));
       if (!existing) throw new ServiceError('NOT_FOUND', `Collection ${id} not found`);
+      if (existing.revision !== input.revision) throw changedSinceRead();
 
       if (input.name && input.name !== existing.name) {
         const [dup] = await db
@@ -131,16 +138,19 @@ export class CollectionService {
         if (dup) throw nameTaken(input.name);
       }
 
-      const updates: Record<string, unknown> = { updatedAt: new Date() };
+      const updates: Record<string, unknown> = { updatedAt: new Date(), revision: existing.revision + 1 };
       if (input.name !== undefined) updates['name'] = input.name;
       if (input.description !== undefined) updates['description'] = input.description;
       if (input.indexedFields !== undefined) updates['indexedFields'] = input.indexedFields;
       if (input.defaultTtlSeconds !== undefined) updates['defaultTtlSeconds'] = input.defaultTtlSeconds;
 
-      const [row] = await db.update(collections).set(updates).where(eq(collections.id, id)).returning()
+      const [row] = await db.update(collections).set(updates)
+        .where(and(eq(collections.id, id), eq(collections.revision, existing.revision)))
+        .returning()
         .catch((err: unknown) => { throw input.name && uniqueConstraint(err) === collections.name.uniqueName ? nameTaken(input.name) : err; });
+      if (!row) throw changedSinceRead();
       emitSuccessEvent('COLLECTION_UPDATED', context, { action: 'update', collectionId: id });
-      return toSummary(row!);
+      return toSummary(row);
     });
   }
 
@@ -225,15 +235,19 @@ export class CollectionService {
     });
   }
 
-  /** Only the keys given change. */
+  /** Only the keys given change. Without a revision the edit is written over whatever is stored (D-442). */
   static async updateRecord(
     collectionId: string,
     recordId: string,
-    input: UpdateRecordInput,
+    { revision, ...changes }: UpdateRecordRequest,
     context?: AuditContext,
   ): Promise<Result<CollectionRecordResult>> {
     return tryCatch(async () => {
-      const record = await patchRecord(await requireById(collectionId), recordId, input);
+      const unchanged = revision === undefined ? undefined : eq(collectionRecords.revision, revision);
+      const record = await patchRecord(await requireById(collectionId), recordId, changes, unchanged);
+      if (!record && unchanged && await hasRecord(collectionId, recordId)) {
+        throw new ServiceError('CONFLICT', 'Record has been modified by another user or a channel script');
+      }
       if (!record) throw new ServiceError('NOT_FOUND', `Record ${recordId} not found`);
       emitSuccessEvent('COLLECTION_UPDATED', context, { action: 'record.update', collectionId, recordId });
       return record;
@@ -320,10 +334,18 @@ async function patchRecord(
   if (input.expireAt !== undefined) changes.expireAt = input.expireAt === null ? null : new Date(input.expireAt);
   const [row] = await db
     .update(collectionRecords)
-    .set(changes)
+    .set({ ...changes, revision: sql`${collectionRecords.revision} + 1` })
     .where(and(eq(collectionRecords.id, recordId), eq(collectionRecords.collectionId, collection.id), only))
     .returning();
   return row ? toRecord(row) : null;
+}
+
+async function hasRecord(collectionId: string, recordId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: collectionRecords.id })
+    .from(collectionRecords)
+    .where(and(eq(collectionRecords.id, recordId), eq(collectionRecords.collectionId, collectionId)));
+  return rows.length > 0;
 }
 
 async function removeRecord(collectionId: string, recordId: string): Promise<boolean> {
@@ -377,6 +399,7 @@ function toRecord(row: typeof collectionRecords.$inferSelect): CollectionRecordR
     fields: row.fields as Record<string, string>,
     payload: row.payload,
     expireAt: row.expireAt,
+    revision: row.revision,
     createdAt: row.createdAt,
   };
 }

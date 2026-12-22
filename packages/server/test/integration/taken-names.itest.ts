@@ -25,7 +25,7 @@ const KINDS: readonly Kind[] = [
   { table: 'channel_groups', path: '/channel-groups', label: 'Channel group', body: (name) => ({ name }), revised: true },
   { table: 'alerts', path: '/alerts', label: 'Alert', body: (name) => ({ name, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'] } }), revised: true },
   { table: 'code_template_libraries', path: '/code-templates/libraries', label: 'Library', body: (name) => ({ name }), revised: true },
-  { table: 'collections', path: '/collections', label: 'Collection', body: (name) => ({ name, indexedFields: ['mrn'] }), revised: false },
+  { table: 'collections', path: '/collections', label: 'Collection', body: (name) => ({ name, indexedFields: ['mrn'] }), revised: true },
   {
     table: 'data_sources', path: '/datasources', label: 'Data source',
     body: (name) => ({ name, host: 'localhost', database: 'itest', user: 'itest', password: 'itest' }), revised: false,

@@ -123,7 +123,7 @@ Every user had one of the first four roles before roles were stored in the datab
 | `resources:write` | Yes | Yes | Yes | No | No | No | No | Channel scripts read resources with `getResource`, so an edit changes what they receive. |
 | `resources:delete` | Yes | Yes | No | No | No | No | No | |
 | `collections:read` | Yes | Yes | Yes | Yes | No | No | No | Reads collection records, which channel scripts write and which can hold PHI. Viewers have it, and reads are recorded in the audit log, best effort. |
-| `collections:write` | Yes | Yes | Yes | No | No | No | No | Adds and edits records that running channels read. The answer to an edit holds the record's id, not the record: reading it takes `collections:read`. |
+| `collections:write` | Yes | Yes | Yes | No | No | No | No | Adds and edits records that running channels read. The answer to an edit holds the record's id and revision, not the record: reading it takes `collections:read`. |
 | `collections:delete` | Yes | Yes | No | No | No | No | No | |
 | `datasources:read` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Shows each data source's host, port, database and user name. The password is never returned. |
 | `datasources:write` | Yes | Yes | No | No | No | No | No | Channel scripts query data sources with `dbQuery`, using the stored credentials. Changing a data source's host, port, database, user or TLS setting needs its password typed again. Also runs a data source connection test from the server. |

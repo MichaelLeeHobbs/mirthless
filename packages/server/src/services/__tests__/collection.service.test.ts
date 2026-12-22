@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const selectWhere = vi.fn().mockResolvedValue([]);
 const updateReturning = vi.fn();
-const updateWhere = vi.fn(() => ({ returning: updateReturning }));
+const updateWhere = vi.fn((_condition: unknown) => ({ returning: updateReturning }));
 const updateSet = vi.fn((_patch: Record<string, unknown>) => ({ where: updateWhere }));
 const insertReturning = vi.fn();
 const insertValues = vi.fn(() => ({ returning: insertReturning }));
@@ -44,6 +44,7 @@ function makeRow(overrides: Record<string, unknown> = {}): Record<string, unknow
     description: 'demographics',
     indexedFields: ['mrn'],
     defaultTtlSeconds: null,
+    revision: 3,
     createdAt: new Date('2026-01-01T00:00:00Z'),
     updatedAt: new Date('2026-01-01T00:00:00Z'),
     ...overrides,
@@ -71,6 +72,7 @@ describe('CollectionService.update', () => {
       description: 'updated demographics',
       indexedFields: ['mrn', 'dob'],
       defaultTtlSeconds: 3600,
+      revision: 3,
     });
 
     expect(result.ok).toBe(true);
@@ -83,6 +85,7 @@ describe('CollectionService.update', () => {
     expect(patch['description']).toBe('updated demographics');
     expect(patch['indexedFields']).toEqual(['mrn', 'dob']);
     expect(patch['defaultTtlSeconds']).toBe(3600);
+    expect(patch['revision']).toBe(4);
     expect(patch).toHaveProperty('updatedAt');
     expect(patch).not.toHaveProperty('name');
 
@@ -96,7 +99,7 @@ describe('CollectionService.update', () => {
       .mockResolvedValueOnce([makeRow({ name: 'patients' })])
       .mockResolvedValueOnce([makeRow({ id: 'col-2', name: 'labs' })]);
 
-    const result = await CollectionService.update('col-1', { name: 'labs' });
+    const result = await CollectionService.update('col-1', { name: 'labs', revision: 3 });
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -105,10 +108,31 @@ describe('CollectionService.update', () => {
     expect(emitEvent).not.toHaveBeenCalled();
   });
 
+  it('returns CONFLICT for a revision that is not the stored one, and writes nothing', async () => {
+    selectWhere.mockResolvedValueOnce([makeRow()]);
+
+    const result = await CollectionService.update('col-1', { description: 'mine', revision: 2 });
+
+    expect(result.error).toHaveProperty('code', 'CONFLICT');
+    expect(mockDb.update).not.toHaveBeenCalled();
+    expect(emitEvent).not.toHaveBeenCalled();
+  });
+
+  it('returns CONFLICT when someone else saves between the check and the write', async () => {
+    selectWhere.mockResolvedValueOnce([makeRow()]);
+    updateReturning.mockResolvedValueOnce([]);
+
+    const result = await CollectionService.update('col-1', { description: 'mine', revision: 3 });
+
+    expect(result.error).toHaveProperty('code', 'CONFLICT');
+    expect(updateWhere).toHaveBeenLastCalledWith({ and: [{ v: 'col-1' }, { v: 3 }] });
+    expect(emitEvent).not.toHaveBeenCalled();
+  });
+
   it('returns NOT_FOUND when the collection to update does not exist', async () => {
     selectWhere.mockResolvedValueOnce([]);
 
-    const result = await CollectionService.update('missing', { description: 'x' });
+    const result = await CollectionService.update('missing', { description: 'x', revision: 1 });
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -142,6 +166,7 @@ describe('CollectionService.getById', () => {
       description: 'demographics',
       indexedFields: ['mrn'],
       defaultTtlSeconds: null,
+      revision: 3,
       createdAt: new Date('2026-01-01T00:00:00Z'),
       updatedAt: new Date('2026-01-01T00:00:00Z'),
     });

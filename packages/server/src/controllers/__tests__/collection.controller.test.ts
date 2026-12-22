@@ -20,7 +20,7 @@ const { ServiceError } = await import('../../lib/service-error.js');
 
 const COLLECTION_ID = '00000000-0000-4000-8000-000000000001';
 const RECORD_ID = '00000000-0000-4000-8000-000000000002';
-const RECORD = { id: RECORD_ID, fields: { accession: 'A1' }, payload: 'p', expireAt: null, createdAt: new Date() };
+const RECORD = { id: RECORD_ID, fields: { accession: 'A1' }, payload: 'p', expireAt: null, revision: 5, createdAt: new Date() };
 
 function makeRes(): Response {
   return { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis(), send: vi.fn().mockReturnThis() } as unknown as Response;
@@ -86,13 +86,20 @@ describe('CollectionController.createRecord', () => {
 });
 
 describe('CollectionController.updateRecord', () => {
-  it('SHR-COL-10: updates the record named in the URL and answers with its id, not what it holds', async () => {
+  it('SHR-COL-10: updates the record named in the URL and answers with its id and revision, not what it holds', async () => {
     mockService.updateRecord.mockResolvedValue({ ok: true, value: RECORD });
     const body = { fields: {}, payload: 'p', expireAt: null };
     const res = makeRes();
     await CollectionController.updateRecord(makeReq({ body }), res);
     expect(mockService.updateRecord).toHaveBeenCalledWith(COLLECTION_ID, RECORD_ID, body, { userId: 'u1', ipAddress: '10.0.0.1' });
-    expect(res.json).toHaveBeenCalledWith({ success: true, data: { id: RECORD_ID } });
+    expect(res.json).toHaveBeenCalledWith({ success: true, data: { id: RECORD_ID, revision: 5 } });
+  });
+
+  it('returns 409 when the record was changed since it was read', async () => {
+    mockService.updateRecord.mockResolvedValue(fail('CONFLICT'));
+    const res = makeRes();
+    await CollectionController.updateRecord(makeReq(), res);
+    expect(res.status).toHaveBeenCalledWith(409);
   });
 
   it('returns 404 when the record is not in this collection', async () => {
