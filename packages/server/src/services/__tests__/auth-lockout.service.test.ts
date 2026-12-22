@@ -5,7 +5,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 let selectResponses: unknown[][] = [];
 let countedRow: unknown[] = [];
-const mockSelect = vi.fn(() => ({ from: () => ({ where: () => Promise.resolve(selectResponses.shift() ?? []) }) }));
+const mockSelect = vi.fn(() => ({
+  from: () => ({ where: () => Object.assign(Promise.resolve(selectResponses.shift() ?? []), { for: () => Promise.resolve([]) }) }),
+}));
 const mockUpdate = vi.fn(() => ({ set: () => ({ where: () => ({ returning: () => Promise.resolve(countedRow) }) }) }));
 const consumedSession = [{ userId: 'u-1', expiresAt: new Date(Date.now() + 60_000) }];
 const mockDelete = vi.fn(() => ({ where: () => ({ returning: () => Promise.resolve(consumedSession) }) }));
@@ -13,7 +15,10 @@ const insertValues: Record<string, unknown>[] = [];
 const mockInsert = vi.fn(() => ({
   values: (values: Record<string, unknown>) => { insertValues.push(values); return { returning: () => Promise.resolve([{ id: 'new-session' }]) }; },
 }));
-const mockDb = { select: mockSelect, update: mockUpdate, delete: mockDelete, insert: mockInsert };
+const mockDb = {
+  select: mockSelect, update: mockUpdate, delete: mockDelete, insert: mockInsert,
+  transaction: (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(mockDb),
+};
 
 vi.mock('../../lib/db.js', () => ({ db: mockDb, default: mockDb }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn(), emitAuditEvent: vi.fn() }));
@@ -80,7 +85,8 @@ describe('AuthService.login wrong password', () => {
 
 describe('AuthService.refreshSession client details', () => {
   it('stores the user agent and address of the refreshing request on the new session', async () => {
-    selectResponses = [[user()]];
+    // The session's user, the lock on their row, then the user.
+    selectResponses = [[{ userId: 'u-1' }], [], [user()]];
 
     const result = await AuthService.refreshSession('token', { userAgent: 'Firefox/140', ipAddress: '10.0.0.7' });
 

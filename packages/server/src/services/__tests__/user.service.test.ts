@@ -81,9 +81,11 @@ vi.mock('bcrypt', () => ({
 
 vi.mock('../../lib/event-emitter.js', () => ({
   emitEvent: vi.fn(),
+  emitAuditEvent: vi.fn(),
 }));
 
 const { UserService } = await import('../user.service.js');
+const { emitAuditEvent } = await import('../../lib/event-emitter.js');
 
 const NOW = new Date('2026-02-28T12:00:00Z');
 const ADMIN_ID = '00000000-0000-0000-0000-000000000001';
@@ -368,6 +370,7 @@ describe('UserService', () => {
     it('verifies the current password, updates, and clears other sessions', async () => {
       vi.mocked(bcrypt.compare).mockResolvedValueOnce(true as unknown as never);
       pushResponse([{ id: USER_ID, passwordHash: '$2a$12$existing' }]);
+      mockReturning.mockResolvedValueOnce([{ id: USER_ID }]);
 
       const result = await UserService.changeOwnPassword(USER_ID, 'oldPass123', 'newPass123', 'session-1');
 
@@ -376,9 +379,28 @@ describe('UserService', () => {
       expect(mockDelete).toHaveBeenCalled();
     });
 
+    it.each([
+      { now: { enabled: true, lockedUntil: null }, code: 'CONFLICT', reason: 'password_changed' },
+      { now: { enabled: false, lockedUntil: null }, code: 'CONFLICT', reason: 'account_disabled' },
+      { now: { enabled: true, lockedUntil: new Date(Date.now() + 60_000) }, code: 'ACCOUNT_LOCKED', reason: 'account_locked' },
+    ])('answers $code, ends no session and records it when the check was overtaken: $reason', async ({ now, code, reason }) => {
+      vi.mocked(bcrypt.compare).mockResolvedValueOnce(true as unknown as never);
+      pushResponse([{ id: USER_ID, passwordHash: '$2a$12$existing' }]);
+      pushResponse([now]);
+
+      const result = await UserService.changeOwnPassword(USER_ID, 'oldPass123', 'newPass123', 'session-1', '10.0.0.9');
+
+      expect(result).toMatchObject({ ok: false, error: { code } });
+      expect(mockDelete).not.toHaveBeenCalled();
+      expect(emitAuditEvent).toHaveBeenCalledExactlyOnceWith({
+        action: 'PASSWORD_CHANGE_FAILED', outcome: 'FAILURE', userId: USER_ID, ipAddress: '10.0.0.9', attributes: { reason },
+      });
+    });
+
     it('rejects when the current password is wrong', async () => {
       vi.mocked(bcrypt.compare).mockResolvedValueOnce(false as unknown as never);
       pushResponse([{ id: USER_ID, passwordHash: '$2a$12$existing' }]);
+      mockReturning.mockResolvedValueOnce([{ failedLoginAttempts: 1 }]);
 
       const result = await UserService.changeOwnPassword(USER_ID, 'wrong', 'newPass123', 'session-1');
 

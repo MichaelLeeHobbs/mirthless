@@ -3,7 +3,8 @@ import { tryCatch, type Result } from 'stderr-lib';
 import { eq, and, ne, asc, type SQL } from 'drizzle-orm';
 import type { AssignmentInput, AssignmentView, CreateUserInput, UpdateUserInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
-import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
+import { emitAuditEvent, emitEvent, type AuditContext } from '../lib/event-emitter.js';
+import { changedSince, lockedOutError, FAILED_ATTEMPT_REASON, recordFailedAttempt, stillAsChecked, type ChangedSince } from '../lib/account-lock.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { heldRoleNamesSql, loadUserStanding, roleLabel } from '../lib/principal.js';
 import { db } from '../lib/db.js';
@@ -89,6 +90,33 @@ function userUpdates(input: UpdateUserInput): Record<string, unknown> {
   if (input.lastName !== undefined) updates['lastName'] = input.lastName;
   if (input.enabled !== undefined) updates['enabled'] = input.enabled;
   return updates;
+}
+
+function auditPasswordChangeFailure(userId: string, reason: string, ipAddress: string | null): void {
+  emitAuditEvent({ action: AUDIT_ACTION.PASSWORD_CHANGE_FAILED, outcome: 'FAILURE', userId, ipAddress, attributes: { reason } });
+}
+
+/** Null once the password is replaced; a reset, a disable or a lock since the current one was checked wins. */
+async function replaceOwnPassword(
+  tx: DbExecutor,
+  user: { readonly id: string; readonly passwordHash: string },
+  passwordHash: string,
+  currentSessionId: string | undefined,
+): Promise<ChangedSince | null> {
+  const now = new Date();
+  const replaced = await tx
+    .update(users)
+    .set({ passwordHash, mustChangePassword: false, failedLoginAttempts: 0, lockedUntil: null, updatedAt: now })
+    .where(stillAsChecked(user, now))
+    .returning({ id: users.id });
+  if (replaced.length === 0) return changedSince(tx, user.id, now);
+
+  if (currentSessionId === undefined) {
+    await revokeSessions(tx, user.id);
+  } else {
+    await tx.delete(sessions).where(and(eq(sessions.userId, user.id), ne(sessions.id, currentSessionId)));
+  }
+  return null;
 }
 
 export interface UserSummary {
@@ -381,16 +409,21 @@ export class UserService {
     });
   }
 
-  /** Revokes every session but `currentSessionId`, so the caller stays logged in. */
+  /**
+   * Revokes every session but `currentSessionId`, so the caller stays logged in.
+   * A wrong current password counts towards the account's lock as one at sign-in
+   * does, and while the account is locked the right one is refused too.
+   */
   static async changeOwnPassword(
     userId: string,
     currentPassword: string,
     newPassword: string,
     currentSessionId?: string,
+    ipAddress: string | null = null,
   ): Promise<Result<void>> {
     return tryCatch(async () => {
       const [user] = await db
-        .select({ id: users.id, passwordHash: users.passwordHash })
+        .select({ id: users.id, passwordHash: users.passwordHash, lockedUntil: users.lockedUntil })
         .from(users)
         .where(eq(users.id, userId));
 
@@ -398,27 +431,27 @@ export class UserService {
         throw new ServiceError('NOT_FOUND', `User not found: ${userId}`);
       }
 
+      if (user.lockedUntil && user.lockedUntil > new Date()) {
+        auditPasswordChangeFailure(userId, 'account_locked', ipAddress);
+        throw lockedOutError();
+      }
+
       const valid = await verifyPassword(currentPassword, user.passwordHash);
       if (!valid) {
+        const outcome = await recordFailedAttempt(userId, new Date());
+        auditPasswordChangeFailure(userId, FAILED_ATTEMPT_REASON[outcome], ipAddress);
+        if (outcome !== 'counted') throw lockedOutError();
         throw new ServiceError('INVALID_CREDENTIALS', 'Current password is incorrect');
       }
 
       const passwordHash = await hashPassword(newPassword);
 
-      await db.transaction(async (tx) => {
-        await tx
-          .update(users)
-          .set({ passwordHash, mustChangePassword: false, updatedAt: new Date() })
-          .where(eq(users.id, userId));
-
-        if (currentSessionId !== undefined) {
-          await tx
-            .delete(sessions)
-            .where(and(eq(sessions.userId, userId), ne(sessions.id, currentSessionId)));
-        } else {
-          await revokeSessions(tx, userId);
-        }
-      });
+      const refused = await db.transaction((tx) => replaceOwnPassword(tx, user, passwordHash, currentSessionId));
+      if (refused !== null) {
+        auditPasswordChangeFailure(userId, refused, ipAddress);
+        if (refused === 'account_locked') throw lockedOutError();
+        throw new ServiceError('CONFLICT', 'Your account changed while the password was being set, so it was not. Sign in again.');
+      }
 
       emitEvent({
         level: 'INFO', name: 'PASSWORD_CHANGED', outcome: 'SUCCESS',
