@@ -1,11 +1,10 @@
 // A start puts back what a server stop left claimed. One that is slow must not put back what the queues
 // of a later start have claimed since: such a message reads QUEUED while it is being sent (#468).
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
-import type { PoolClient } from 'pg';
-import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, heldTransactions, loadServerModules, lookedTwice, unwrap, WAIT, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
 
 describeIntegration('A start during the claim reset of an earlier start (real Postgres, real database destinations)', () => {
@@ -15,7 +14,7 @@ describeIntegration('A start during the claim reset of an earlier start (real Po
   let deployment: typeof import('../../src/services/deployment.service.js').DeploymentService;
   let engineMod: typeof import('../../src/engine.js');
   let channelId: string;
-  const holders: PoolClient[] = [];
+  const { hold, end, endAll } = heldTransactions(() => mods.pool);
 
   beforeAll(async () => {
     mods = await loadServerModules();
@@ -36,7 +35,7 @@ describeIntegration('A start during the claim reset of an earlier start (real Po
   });
 
   afterEach(async () => {
-    for (const holder of [...holders]) await letGo(holder);
+    await endAll();
     await deployment.stop(channelId, actor);
     await deployment.undeploy(channelId, actor);
     await deleteTestChannel(mods, channelId);
@@ -47,20 +46,6 @@ describeIntegration('A start during the claim reset of an earlier start (real Po
     if (engineMod) await engineMod.getEngine().dispose();
     await mods?.pool.end();
   });
-
-  async function hold(statement: string, params: unknown[] = []): Promise<PoolClient> {
-    const holder = await mods.pool.connect();
-    holders.push(holder);
-    await holder.query('BEGIN');
-    await holder.query(statement, params);
-    return holder;
-  }
-
-  async function letGo(holder: PoolClient): Promise<void> {
-    holders.splice(holders.indexOf(holder), 1);
-    await holder.query('ROLLBACK');
-    holder.release();
-  }
 
   async function messageFor(metaDataId: number, name: string, status: 'QUEUED' | 'PENDING'): Promise<number> {
     const { MessageService } = mods;
@@ -77,9 +62,6 @@ describeIntegration('A start during the claim reset of an earlier start (real Po
   const received = async (): Promise<unknown[]> =>
     (await mods.pool.query(`SELECT partner, message_id::int AS "messageId" FROM ${TABLE} ORDER BY message_id`)).rows;
 
-  /** Long enough for a queue consumer to have looked at its queue twice. */
-  const lookedTwice = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 2_500); });
-
   it('claims nothing until that has ended, and then sends each message once', async () => {
     const claimed = await messageFor(1, 'Lab A', 'PENDING');
     const waiting = await messageFor(2, 'Clinic B', 'QUEUED');
@@ -90,15 +72,15 @@ describeIntegration('A start during the claim reset of an earlier start (real Po
     const first = deployment.start(channelId, actor);
     await waitForBlocked(mods.pool, 'update "connector_messages"');
     unwrap(await deployment.stop(channelId, actor));
+    expect((await first).error?.message).toBe('Cannot start channel: it was stopped before it had started');
     const second = deployment.start(channelId, actor);
     await lookedTwice();
     expect(await status(waiting, 2)).toBe('QUEUED');
 
-    await letGo(claimedRow);
-    expect((await first).error?.message).toBe('Cannot start channel: it was stopped before it had started');
+    await end(claimedRow, 'ROLLBACK');
     unwrap(await second);
     await vi.waitFor(async () => { expect([await status(claimed, 1), await status(waiting, 2)]).toEqual(['PENDING', 'PENDING']); }, WAIT);
-    await letGo(partners);
+    await end(partners, 'ROLLBACK');
 
     await vi.waitFor(async () => { expect([await status(claimed, 1), await status(waiting, 2)]).toEqual(['SENT', 'SENT']); }, WAIT);
     expect(await received()).toEqual([{ partner: 'Lab A', messageId: claimed }, { partner: 'Clinic B', messageId: waiting }]);

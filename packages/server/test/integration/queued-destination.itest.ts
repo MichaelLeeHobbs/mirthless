@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createChannelSchema, updateChannelSchema } from '@galvanigraph/core-models';
 import type { ChannelDetail } from '../../src/services/channel.service.js';
-import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, lookedTwice, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
 
 describeIntegration('Queued messages and edited destinations (real Postgres, real database destinations)', () => {
@@ -104,9 +104,6 @@ describeIntegration('Queued messages and edited destinations (real Postgres, rea
     const { rows } = await mods.pool.query<{ attributes: unknown }>(`SELECT attributes FROM events WHERE name = 'QUEUE_HELD' AND channel_id = $1`, [channel!.id]);
     return rows.map((r) => r.attributes);
   }
-
-  /** Long enough for a queue consumer to have looked at its queue twice. */
-  const lookedTwice = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 2_500); });
 
   it('a removed destination\'s go to nobody, and the start says that they wait', async () => {
     const messageId = await waiting();

@@ -1140,9 +1140,9 @@ describe('EngineManager recovery', () => {
     await engine.deploy(bundleOf(makeChannel({ inboundDataType: 'RAW', outboundDataType: 'RAW', destinations: [{ ...DEST, queueMode: 'ALWAYS' }] })));
     const deployed = engine.getRuntime(CHANNEL_ID)!;
 
-    await deployed.resetClaimsOnce();
-    await deployed.resetClaimsOnce();
     await deployed.runtime.start();
+    await deployed.resetClaimsOnce();
+    await deployed.resetClaimsOnce();
     await deployed.recoverOnce();
 
     expect(ms.resetPending.mock.calls).toEqual([[CHANNEL_ID, 1], [CHANNEL_ID, 4]]);
@@ -1154,7 +1154,10 @@ describe('EngineManager recovery', () => {
     const engine = new EngineManager('test-server');
     await engine.deploy(bundleOf(makeChannel({ inboundDataType: 'RAW', outboundDataType: 'RAW', destinations: [DEST] })));
 
-    await engine.getRuntime(CHANNEL_ID)!.resetClaimsOnce();
+    const deployed = engine.getRuntime(CHANNEL_ID)!;
+    await deployed.runtime.start();
+
+    await deployed.resetClaimsOnce();
 
     expect(ms.resetPending.mock.calls).toEqual([[CHANNEL_ID, 1]]);
     await engine.dispose();
@@ -1166,20 +1169,30 @@ describe('EngineManager recovery', () => {
 
     beforeEach(() => { ms.waitingByDestination.mockResolvedValue(ok([{ metaDataId: 1, waiting: 1 }])); });
 
-    it.each([
-      ['the same deployment', false],
-      ['a later deployment', true],
-    ])('that is still going on is waited for by the next start of %s', async (_which, redeployed) => {
+    /** A started channel whose release does not end until `release`. */
+    async function heldRelease(): Promise<{ readonly engine: InstanceType<typeof EngineManager>; readonly release: () => void }> {
       let release: () => void = () => undefined;
       ms.resetPending.mockImplementationOnce(() => new Promise((resolve) => { release = (): void => { resolve(OK); }; }));
       const engine = new EngineManager('test-server');
       await engine.deploy(bundleOf(queued));
+      await engine.getRuntime(CHANNEL_ID)!.runtime.start();
+      return { engine, release: () => { release(); } };
+    }
+
+    it.each([
+      ['the same deployment', false],
+      ['a later deployment', true],
+    ])('that is still going on is waited for by the next start of %s', async (_which, redeployed) => {
+      const { engine, release } = await heldRelease();
       const first = engine.getRuntime(CHANNEL_ID)!.resetClaimsOnce();
       await vi.waitFor(() => { expect(ms.resetPending).toHaveBeenCalledOnce(); });
+      await engine.getRuntime(CHANNEL_ID)!.runtime.stop();
+      await first;
       if (redeployed) {
         await engine.undeploy(CHANNEL_ID);
         await engine.deploy(bundleOf(queued));
       }
+      await engine.getRuntime(CHANNEL_ID)!.runtime.start();
 
       let consumersMayStart = false;
       const second = engine.getRuntime(CHANNEL_ID)!.resetClaimsOnce().then(() => { consumersMayStart = true; });
@@ -1187,9 +1200,33 @@ describe('EngineManager recovery', () => {
       expect(consumersMayStart).toBe(false);
       expect(ms.resetPending).toHaveBeenCalledOnce();
       release();
-      await Promise.all([first, second]);
+      await second;
 
       expect(ms.resetPending).toHaveBeenCalledTimes(redeployed ? 2 : 1);
+      await engine.dispose();
+    });
+
+    it('that does not end is said to hold the queues, and an alert raised, every minute', async () => {
+      const logger = (await import('../../lib/logger.js')).default;
+      const { engine, release } = await heldRelease();
+      const deployed = engine.getRuntime(CHANNEL_ID)!;
+      vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorType, event.errorMessage); });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const waiting = deployed.resetClaimsOnce();
+      try {
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(logger.error).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith({ channelId: CHANNEL_ID }, expect.stringContaining('do not send yet'));
+        expect(alerts).toHaveBeenCalledExactlyOnceWith('DESTINATION_CONNECTOR', expect.stringContaining('do not send yet'));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(logger.error).toHaveBeenCalledTimes(2);
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+      } finally {
+        vi.useRealTimers();
+      }
+      await waiting;
       await engine.dispose();
     });
 
@@ -1201,7 +1238,8 @@ describe('EngineManager recovery', () => {
       fails();
       const engine = new EngineManager('test-server');
       await engine.deploy(bundleOf(queued));
-      const { resetClaimsOnce } = engine.getRuntime(CHANNEL_ID)!;
+      const { runtime, resetClaimsOnce } = engine.getRuntime(CHANNEL_ID)!;
+      await runtime.start();
 
       await resetClaimsOnce();
       expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, errMsg: 'cannot decrypt' }), expect.any(String));
