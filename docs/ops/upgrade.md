@@ -779,6 +779,12 @@ In `http_requests_total` and `http_request_duration_seconds`, a request that was
 
 Two labels of real routes change too. A list or create route loses the slash at its end (`/api/v1/channels/` is now `/api/v1/channels`), which is how the refusal audit already writes it, and the part a router is mounted at is always in lower case.
 
+## An EMAIL source reads one email at a time
+
+An EMAIL source now lists the unread emails and then reads each by itself, so that one the mail server cannot hand over costs only itself: it stays unread, the log has `Emails could not be read` with its UID, the source shows as failing until it is read or gone, and later polls try it again after all others ([EMAIL](../user/connector-reference.md#email-what-it-does)). A folder with more emails than can be downloaded in 30 seconds no longer fails the poll.
+
+`subject`, `from`, `to` and `date` in the source map are read from the email's header and no longer from what the mail server makes of it. They are the same for an ordinary email. They can differ for one that has a field twice, where servers differ among themselves and the first now counts, for an address without a domain (`From: root`), which is now empty where it had a domain made up by the server, and for a subject in 8-bit text that is not UTF-8, which is now readable. If a `subjectFilter` or a script relies on one of these, check it.
+
 ## An MLLP source over TLS gives a sender 30 seconds for the handshake
 
 A TCP_MLLP source with `tls` now closes a connection whose TLS handshake is not finished after 30 seconds. It logs that, and a handshake that fails, as the warning `MLLP TLS handshake failed; connection closed` with the sender's address, so a sender set to plain MLLP by mistake now shows in the log. A sender that leaves before the handshake is finished is not logged: a port check does that, and so can a sender that does not trust the source's certificate.
@@ -797,6 +803,10 @@ Do not import the export again over a channel you have edited since: OVERWRITE r
 ## A FHIR update goes only to the resource's own id
 
 A FHIR destination with `method` PUT takes the id for the address from the resource itself. In XML that is the `id` element directly under the root. A resource whose own `id` comes after a contained resource's now goes to its own address, and one that has none of its own is an ERROR and is not sent, a Bundle included. If a channel sends such XML, check on the server for updates that an earlier version stored under a contained resource's id. An id of `.` or `..` is refused, as an id outside the FHIR id rules is. A PUT without a usable id is an ERROR that a queue does not retry, where a queue tried it again before ([FHIR](../user/connector-reference.md#fhir-what-it-does)). If a channel has such messages waiting in its queue, they end in ERROR after the upgrade; correct the transformer and reprocess them.
+
+## Moving a data source needs its password again (D-409)
+
+An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
 
 ## Standard upgrade (Docker)
 

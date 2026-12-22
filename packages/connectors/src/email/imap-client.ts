@@ -1,5 +1,7 @@
+import { constants } from 'node:buffer';
 import { createRequire } from 'node:module';
 import { createConnectorLogger, errorInfo } from '../logger.js';
+import { envelopeOf, type Envelope } from './email-header.js';
 
 // ESM has no bare `require` at runtime (vitest injects one, which hid this).
 const require = createRequire(import.meta.url);
@@ -33,25 +35,22 @@ export function hasErrorKeyword(flags: ReadonlySet<string> | undefined): boolean
   return hasKeyword(flags, [ERROR_KEYWORD]);
 }
 
-export interface EmailMessage {
+export interface UnreadEmail {
   readonly uid: number;
-  readonly subject: string;
-  readonly from: string;
-  readonly to: string;
-  readonly date: string;
-  readonly source: Buffer;
   /** True when the email already carries {@link DISPATCHED_KEYWORD} or one of {@link LEGACY_DISPATCHED_KEYWORDS}. */
   readonly dispatched: boolean;
   /** True when the email carries {@link ERROR_KEYWORD}. */
   readonly held: boolean;
 }
 
+export interface EmailMessage extends UnreadEmail, Envelope {
+  readonly source: Buffer;
+}
+
 export interface UnreadEmails {
   /** Of the folder: under another one, the same UID is another email. */
   readonly uidValidity: string;
-  readonly emails: readonly EmailMessage[];
-  /** UIDs the server listed and did not answer whole. */
-  readonly unreadable: readonly number[];
+  readonly emails: readonly UnreadEmail[];
 }
 
 /** The server answered that it does not do it. Any other error leaves open what it did, and the connection in doubt. */
@@ -59,7 +58,12 @@ export class ImapRefusal extends Error {}
 
 export interface ImapClient {
   connect(): Promise<void>;
-  fetchUnread(folder: string): Promise<UnreadEmails>;
+  listUnread(folder: string): Promise<UnreadEmails>;
+  /**
+   * One email of the folder listed last, so that one that cannot be read keeps no other from being read.
+   * Null when the server answers without it.
+   */
+  read(uid: number): Promise<EmailMessage | null>;
   markRead(uid: number): Promise<void>;
   /** Resolves false when the mailbox does not accept custom keywords. */
   mark(uid: number, keyword: string): Promise<boolean>;
@@ -79,22 +83,9 @@ export interface ImapConnectionOptions {
   readonly password: string;
 }
 
-interface ImapFlowEnvelopeAddress {
-  readonly address?: string;
-}
-
-interface ImapFlowEnvelope {
-  readonly subject?: string;
-  readonly from?: readonly ImapFlowEnvelopeAddress[];
-  readonly to?: readonly ImapFlowEnvelopeAddress[];
-  /** The text of the header when imapflow cannot read it as a date. */
-  readonly date?: Date | string;
-}
-
 export interface ImapFlowFetchMessage {
   readonly uid?: number;
   readonly source?: Buffer;
-  readonly envelope?: ImapFlowEnvelope;
   readonly flags?: ReadonlySet<string>;
 }
 
@@ -159,23 +150,14 @@ function keepsKeyword({ mailbox }: ImapFlowInstance, keyword: string): boolean {
   return kept === undefined || kept.has('\\*') || kept.has(keyword);
 }
 
-function dateText(date: Date | string | undefined): string {
-  return date instanceof Date ? date.toISOString() : date ?? '';
+/** Null for a row without all of the email: the server may add one at any time that says only that its flags changed. */
+function toEmail({ uid, source, flags }: ImapFlowFetchMessage): EmailMessage | null {
+  if (uid === undefined || source === undefined || source.length === 0 || flags === undefined) return null;
+  return { ...toUnread(uid, flags), ...envelopeOf(source), source };
 }
 
-/** Null for a row without all of the email: the server may add one at any time that says only that its flags changed. */
-function toEmail({ uid, source, envelope, flags }: ImapFlowFetchMessage): EmailMessage | null {
-  if (uid === undefined || source === undefined || source.length === 0 || flags === undefined) return null;
-  return {
-    uid,
-    subject: envelope?.subject ?? '',
-    from: envelope?.from?.[0]?.address ?? '',
-    to: envelope?.to?.[0]?.address ?? '',
-    date: dateText(envelope?.date),
-    source,
-    dispatched: hasDispatchedKeyword(flags),
-    held: hasErrorKeyword(flags),
-  };
+function toUnread(uid: number, flags: ReadonlySet<string> | undefined): UnreadEmail {
+  return { uid, dispatched: hasDispatchedKeyword(flags), held: hasErrorKeyword(flags) };
 }
 
 /** A search the server refuses answers false, which a fetch by query takes for an empty folder. */
@@ -188,28 +170,44 @@ async function searchUnread(client: ImapFlowInstance): Promise<readonly number[]
 /** A server limits how long a command may be. */
 const FETCH_CHUNK = 200;
 
-async function fetchUnread(client: ImapFlowInstance, folder: string): Promise<UnreadEmails> {
+async function listUnread(client: ImapFlowInstance, folder: string): Promise<UnreadEmails> {
   const lock = await client.getMailboxLock(folder);
   try {
     if (client.mailbox === false) throw new Error(`The IMAP folder "${folder}" is not open`);
     const uidValidity = String(client.mailbox.uidValidity ?? '');
     const uids = await searchUnread(client);
-    const read = new Map<number, EmailMessage>();
+    const flags = new Map<number, ReadonlySet<string>>();
     for (let i = 0; i < uids.length; i += FETCH_CHUNK) {
       const range = uids.slice(i, i + FETCH_CHUNK).join(',');
-      for await (const row of client.fetch(range, { source: true, envelope: true, uid: true, flags: true }, BY_UID)) {
-        const email = toEmail(row);
-        if (email !== null) read.set(email.uid, email);
+      for await (const row of client.fetch(range, { uid: true, flags: true }, BY_UID)) {
+        if (row.uid !== undefined && row.flags !== undefined) flags.set(row.uid, row.flags);
       }
     }
-    return {
-      uidValidity,
-      emails: uids.flatMap((uid) => read.get(uid) ?? []),
-      unreadable: uids.filter((uid) => !read.has(uid)),
-    };
+    return { uidValidity, emails: uids.map((uid) => toUnread(uid, flags.get(uid))) };
   } finally {
     lock.release();
   }
+}
+
+/** Any other failure, such as an answer imapflow cannot take, ends the connection, which still reads as usable then. */
+function isAnsweredNo(err: unknown): err is Error {
+  if (!(err instanceof Error) || !('responseStatus' in err)) return false;
+  const throttled = 'code' in err && err.code === 'ETHROTTLE';
+  return (err.responseStatus === 'NO' || err.responseStatus === 'BAD') && !throttled;
+}
+
+async function readEmail(client: ImapFlowInstance, uid: number): Promise<EmailMessage | null> {
+  let email: EmailMessage | null = null;
+  try {
+    for await (const row of client.fetch(String(uid), { source: true, uid: true, flags: true }, BY_UID)) {
+      if (row.uid === uid) email = toEmail(row) ?? email;
+    }
+  } catch (err) {
+    if (!isAnsweredNo(err)) throw err;
+    const why = 'responseText' in err && typeof err.responseText === 'string' && err.responseText !== '' ? err.responseText : err.message;
+    throw new ImapRefusal(`The IMAP server did not send UID ${String(uid)}: ${why}`, { cause: err });
+  }
+  return email;
 }
 
 export function wrapImapFlow(client: ImapFlowInstance): ImapClient {
@@ -217,7 +215,8 @@ export function wrapImapFlow(client: ImapFlowInstance): ImapClient {
     async connect(): Promise<void> {
       await client.connect();
     },
-    fetchUnread: (folder) => fetchUnread(client, folder),
+    listUnread: (folder) => listUnread(client, folder),
+    read: (uid) => readEmail(client, uid),
     async markRead(uid: number): Promise<void> {
       requireDone(client, await client.messageFlagsAdd(String(uid), ['\\Seen'], BY_UID), 'mark read', uid);
     },
@@ -256,6 +255,8 @@ export function createImapClient(options: ImapConnectionOptions): ImapClient {
     secure: options.secure,
     auth: { user: options.username, pass: options.password },
     logger: false,
+    // The longest text there can be: a larger email could not become a message, and is not downloaded.
+    maxLiteralSize: constants.MAX_STRING_LENGTH,
   });
 
   // ImapFlow emits 'error' when the connection drops between polls; with no listener

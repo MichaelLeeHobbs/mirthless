@@ -17,6 +17,7 @@
 - [ ] `POST /datasources` invalid port / driver ≠ postgres → 400
 - [ ] `GET /datasources` / `GET /datasources/:id` — never include `password`/`passwordEncrypted`
 - [ ] `PUT /datasources/:id` without `password` → credential unchanged; with `password` → rotated
+- [ ] `PUT /datasources/:id` with another `host`, `port`, `database`, `user` or `tls` and no `password` → 400, nothing changed
 - [ ] `POST /datasources/test` — `{ connected: true }` for good creds, `{ connected: false, error }` for bad
 - [ ] `DELETE /datasources/:id` — removes the source; requires `datasources:delete`
 - [ ] Viewer role: read allowed; write/delete/test forbidden (403)
@@ -30,7 +31,8 @@
 | 3 | Test Connection (good) | Enter valid creds, click "Test Connection" | Green "Connected successfully" | |
 | 4 | Test Connection (bad) | Enter a wrong password, Test | Red error message | |
 | 5 | Read-write chip | Create with Read-only off | Row shows a "Read-write" chip (warning color) | |
-| 6 | Edit keeps password | Edit a source, leave password blank, Save | Update succeeds; querying still works | |
+| 6 | Edit keeps password | Edit a source's max rows, leave password blank, Update | Update succeeds; querying still works | |
+| 6a | Another connection asks for the password | Edit a source, change its host | Update is off until the password is typed again | |
 | 7 | Password never shown | Edit an existing source | Password field is blank (never pre-filled) | |
 | 8 | Delete | Delete → confirm | Source removed | |
 | 9 | RBAC | As viewer | Create/Edit/Delete disabled with permission tooltips | |

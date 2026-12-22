@@ -222,9 +222,11 @@ What a channel's source and destinations guarantee to the partner system on the 
 |---|---|---|---|---|
 | CONN-EML-01 | The Email source shall make one message of each unread email in its IMAP folder that its subject filter lets through, and then mark it read, delete it or move it as set; when that action fails it shall retry only the action, also after a restart. | P1 | Test | Proposed |
 | CONN-EML-02 | The Email source shall store the email byte for byte as the mail server holds it, attachments included, and shall report with the message how many attachments it has. | P2 | Test | Proposed |
+| CONN-EML-03 | When an unread email cannot be read, the Email source shall leave it unread in its folder, report it in the log and raise an alert, shall still make messages of the other unread emails, and shall try it again at later polls. | P1 | Test | Proposed |
 
 - CONN-EML-01: source: docs/user/connector-reference.md "EMAIL: what it does"; D-195. A mailbox that refuses custom keywords can have an email delivered twice after a restart; that is logged.
 - CONN-EML-02: source: #369 (what the content should be is undecided); docs/user/capabilities.md "Read email over IMAP". Bytes that are not UTF-8 are replaced today, which is also CONN-SRC-05.
+- CONN-EML-03: source: D-410.
 
 ## FHIR (FHIR)
 

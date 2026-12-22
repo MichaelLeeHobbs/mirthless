@@ -177,6 +177,23 @@ describeMail('SMTP + IMAP connector cascade (real GreenMail)', () => {
     deployed = deployed.filter((c) => c !== channel);
   }
 
+  it('reads an email with a very long list of recipients, and those behind it', async () => {
+    const cfg = requireMail();
+    const subject = `E2E-RECIPIENTS-${Date.now()}`;
+    const line = `To: ${Array.from({ length: 1_250 }, () => `${'a@b,'.repeat(20).slice(0, -1)}`).join(',\r\n ')}`;
+    const raw = ['From: sender@hospital.org', ...Array.from({ length: 10 }, () => line), `Subject: ${subject}`, '', 'LONG-LIST'].join('\r\n');
+    await nodemailer.createTransport({ host: cfg.host, port: cfg.smtpPort, secure: false })
+      .sendMail({ envelope: { from: cfg.address, to: [cfg.address] }, raw });
+    await sendEmail(subject, 'BEHIND-IT');
+    const sink = new CaptureDestination();
+
+    // DELETE, because other tests ask for the envelope of every email in the mailbox.
+    await deployReader(subject, { destinations: [{ metaDataId: 1, name: 'sink', connector: sink }] }, 'DELETE');
+
+    await vi.waitFor(() => { expect(sink.received).toHaveLength(2); }, WAIT);
+    expect(sink.received.map(({ content }) => content.trimEnd().split('\r\n').at(-1))).toEqual(['LONG-LIST', 'BEHIND-IT']);
+  }, TEST_TIMEOUT);
+
   it('does not dispatch an email recorded with an error again after a redeploy (#413)', async () => {
     const subject = `E2E-ERROR-${Date.now()}`;
     await sendEmail(subject, 'ERROR-PAYLOAD');

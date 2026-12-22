@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import type { RawMessage, DispatchResult } from '../../base.js';
 import { stderr, type Result } from '@galvanigraph/core-util';
 import {
@@ -51,14 +51,34 @@ function makeMessage({ body = 'MSH|^~\\&|SENDER|HOSPITAL', ...overrides }: Parti
   };
 }
 
-function listing(emails: readonly EmailMessage[], uidValidity = '1', unreadable: readonly number[] = []): UnreadEmails {
+interface Folder {
+  readonly uidValidity: string;
+  readonly emails: readonly EmailMessage[];
+  /** UIDs the server lists and does not answer. */
+  readonly unreadable: readonly number[];
+}
+
+/** What a poll finds in the folder. */
+interface MockClient extends ImapClient {
+  readonly fetchUnread: Mock<(folder: string) => Promise<Folder>>;
+  readonly read: Mock<ImapClient['read']>;
+}
+
+function listing(emails: readonly EmailMessage[], uidValidity = '1', unreadable: readonly number[] = []): Folder {
   return { uidValidity, emails, unreadable };
 }
 
-function makeMockClient(messages: readonly EmailMessage[] = []): ImapClient {
+function makeMockClient(messages: readonly EmailMessage[] = []): MockClient {
+  let found = listing([]);
+  const fetchUnread = vi.fn<(folder: string) => Promise<Folder>>().mockResolvedValue(listing(messages));
   return {
     connect: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
-    fetchUnread: vi.fn<(folder: string) => Promise<UnreadEmails>>().mockResolvedValue(listing(messages)),
+    fetchUnread,
+    listUnread: async (folder): Promise<UnreadEmails> => {
+      found = await fetchUnread(folder);
+      return { uidValidity: found.uidValidity, emails: [...found.emails, ...found.unreadable.map((uid) => ({ uid, dispatched: false, held: false }))] };
+    },
+    read: vi.fn<ImapClient['read']>(async (uid) => found.emails.find((email) => email.uid === uid) ?? null),
     markRead: vi.fn<(uid: number) => Promise<void>>().mockResolvedValue(undefined),
     mark: vi.fn<(uid: number, keyword: string) => Promise<boolean>>().mockResolvedValue(true),
     moveMessage: vi.fn<(uid: number, folder: string) => Promise<void>>().mockResolvedValue(undefined),
@@ -656,7 +676,7 @@ describe('EmailReceiver', () => {
 
     it('a stop during a fetch dispatches nothing of what it brings (#413)', async () => {
       const client = makeMockClient();
-      let fetched = (unread: UnreadEmails): void => { void unread; };
+      let fetched = (unread: Folder): void => { void unread; };
       vi.mocked(client.fetchUnread).mockReturnValue(new Promise((resolve) => { fetched = resolve; }));
       const pending = pendingDispatcher();
       receiver = new EmailReceiver(makeConfig(), makeClientFactory(client));
@@ -851,7 +871,7 @@ describe('EmailReceiver', () => {
       expect(dispatched).toHaveLength(1);
     });
 
-    it('times out a hung fetchUnread instead of wedging the poll loop', async () => {
+    it('times out a hung listing instead of wedging the poll loop', async () => {
       const client = makeMockClient();
       vi.mocked(client.fetchUnread).mockReturnValue(new Promise(() => { /* never */ }));
 
@@ -1292,6 +1312,44 @@ describe('EmailReceiver and what a poll lists (#413)', () => {
     expect(log.warnings.map((w) => w.obj)).toEqual([{ emails: 2, uids: [4, 9], folder: 'INBOX' }]);
   });
 
+  it('does not download an email again that it leaves in the folder and has said so of', async () => {
+    const client = makeMockClient([makeMessage({ uid: 1, held: true })]);
+    await startWith(client);
+
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(client.read).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('downloads an email that the subject filter leaves out once', async () => {
+    const client = makeMockClient([makeMessage({ uid: 1, subject: 'Newsletter' })]);
+    const { logger } = makeMockLogger();
+    receiver = new EmailReceiver(makeConfig({ subjectFilter: 'ORU' }), makeClientFactory(client), logger);
+    receiver.setDispatcher(makeDispatcher());
+    await receiver.onStart();
+
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(client.fetchUnread).toHaveBeenCalledTimes(3);
+    expect(client.read).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('filters an email on a new connection to a server without UIDVALIDITY, where its UID may be another\'s', async () => {
+    const first = makeMockClient();
+    first.fetchUnread.mockResolvedValueOnce(listing([makeMessage({ uid: 1, subject: 'Newsletter' })], '')).mockRejectedValue(new Error('gone'));
+    const second = makeMockClient();
+    second.fetchUnread.mockResolvedValue(listing([makeMessage({ uid: 1, subject: 'ORU', body: 'result' })], ''));
+    const dispatched: string[] = [];
+    const clients = [first, second];
+    receiver = new EmailReceiver(makeConfig({ subjectFilter: 'ORU' }), () => clients.shift()!, makeMockLogger().logger);
+    receiver.setDispatcher(makeDispatcher((raw) => { dispatched.push(raw.content); return { messageId: 1 }; }));
+    await receiver.onStart();
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(dispatched).toEqual(['result']);
+  });
+
   it('says nothing of emails that the subject filter leaves out', async () => {
     const client = makeMockClient([makeMessage({ uid: 1, held: true, subject: 'other' })]);
     const { log } = await startWith(client, { subjectFilter: 'HL7' });
@@ -1353,6 +1411,187 @@ describe('EmailReceiver and what a poll lists (#413)', () => {
     expect(stopped).toBe(false);
     loggedOut();
     await stopping;
+  });
+});
+
+describe('EmailReceiver and an email that cannot be read', () => {
+  const bodies = ['first', 'second', 'third'].map((body, i) => makeMessage({ uid: i + 1, body }));
+  let dispatched: string[];
+  let health: (string | null)[];
+  let log: ReturnType<typeof makeMockLogger>;
+
+  /** Each client is a connection; the last one stays. The second email fails to be read for as long as `failure` says. */
+  async function startWith(clients: readonly MockClient[], failure: () => Error | null, overrides: Partial<EmailReceiverConfig> = {}): Promise<void> {
+    dispatched = [];
+    health = [];
+    log = makeMockLogger();
+    for (const client of clients) {
+      const read = client.read.getMockImplementation()!;
+      client.read.mockImplementation(async (uid) => {
+        const failed = uid === 2 ? failure() : null;
+        if (failed !== null) throw failed;
+        return read(uid);
+      });
+    }
+    let connected = 0;
+    receiver = new EmailReceiver(makeConfig(overrides), () => clients[Math.min(connected++, clients.length - 1)]!, log.logger);
+    receiver.setDispatcher(makeDispatcher((raw) => { dispatched.push(raw.content); return { messageId: 1 }; }));
+    receiver.setHealthHandler((reason) => { health.push(reason?.message ?? null); });
+    await receiver.onStart();
+  }
+
+  it('costs only itself when the server refuses it, and says so', async () => {
+    await startWith([makeMockClient(bodies)], () => new ImapRefusal('The IMAP server did not send UID 2'));
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(dispatched).toEqual(['first', 'third']);
+    expect(log.warnings.map((w) => w.obj)).toEqual([{ emails: 1, uids: [2], folder: 'INBOX' }]);
+    expect(health.at(-1)).toBe('The IMAP server did not send UID 2');
+  });
+
+  it('fails the source without a break for as long as it is there', async () => {
+    await startWith([makeMockClient([bodies[1]!])], () => new ImapRefusal('refused'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    health.length = 0;
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(health).toEqual(['refused', 'refused']);
+  });
+
+  it('is read after one that was dispatched before', async () => {
+    const client = makeMockClient([bodies[1]!, makeMessage({ uid: 3, dispatched: true })]);
+    await startWith([client], () => new Error('Connection closed'));
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(client.read.mock.calls).toEqual([[2], [3], [2]]);
+  });
+
+  it('is read after all others once it ended the connection', async () => {
+    const lost = makeMockClient(bodies);
+    const next = makeMockClient([bodies[1]!, bodies[2]!]);
+    await startWith([lost, next], () => new Error('Connection closed'));
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(dispatched).toEqual(['first']);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(dispatched).toEqual(['first', 'third']);
+    expect(next.read.mock.calls).toEqual([[3], [2]]);
+    expect(health.at(-1)).toBe('Connection closed');
+    expect(log.warnings.map((w) => w.obj)).toEqual([{ emails: 1, uids: [2], folder: 'INBOX' }]);
+  });
+
+  it('is read after all others once it took too long', async () => {
+    const slow = makeMockClient(bodies);
+    const next = makeMockClient([bodies[1]!, bodies[2]!]);
+    await startWith([slow, next], () => null);
+    slow.read.mockImplementation((uid) => uid === 2 ? new Promise(() => undefined) : Promise.resolve(bodies[uid - 1]!));
+
+    await vi.advanceTimersByTimeAsync(5_000 + 30_000 + 5_000);
+
+    expect(dispatched).toEqual(['first', 'third', 'second']);
+  });
+
+  it('keeps no other that failed once from its next try', async () => {
+    const client = makeMockClient(bodies.slice(1));
+    let thirdFails = true;
+    await startWith([client], () => new Error('Connection closed'));
+    const read = client.read.getMockImplementation()!;
+    client.read.mockImplementation(async (uid) => {
+      if (uid !== 3 || !thirdFails) return read(uid);
+      thirdFails = false;
+      throw new Error('Connection closed');
+    });
+
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(client.read.mock.calls).toEqual([[2], [3], [2]]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(dispatched).toEqual(['third']);
+  });
+
+  it('is failing the source when the server lists it a second time and does not send it', async () => {
+    const client = makeMockClient();
+    client.fetchUnread.mockResolvedValue(listing([], '1', [4]));
+    await startWith([client], () => null);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(health.at(-1)).toBeNull();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(health.at(-1)).toBe('The IMAP server lists UID 4 and does not send it');
+  });
+
+  it('is not said of one whose reading a stop cut short', async () => {
+    const client = makeMockClient(bodies);
+    let cut: (reason: Error) => void = () => undefined;
+    await startWith([client], () => null);
+    client.read.mockReturnValue(new Promise((_resolve, reject) => { cut = reject; }));
+    vi.mocked(client.disconnect).mockImplementation(async () => { cut(new Error('Connection closed')); });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    await receiver!.onStop();
+
+    expect(log.warnings).toEqual([]);
+  });
+
+  it('gets its next try although another ends every poll with its post-action', async () => {
+    const client = makeMockClient([bodies[1]!, makeMessage({ uid: 3, dispatched: true })]);
+    let failure: Error | null = new Error('Connection closed');
+    await startWith([client], () => failure);
+    vi.mocked(client.markRead).mockRejectedValue(new Error('Connection closed'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    failure = null;
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(client.read.mock.calls).toEqual([[2], [3], [2]]);
+    expect(dispatched).toEqual(['second']);
+  });
+
+  it('is still known to have failed after a stop cut its next try short', async () => {
+    const client = makeMockClient([bodies[1]!]);
+    let cut: (reason: Error) => void = () => undefined;
+    await startWith([client], () => new ImapRefusal('refused'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    client.read.mockReturnValueOnce(new Promise((_resolve, reject) => { cut = reject; }));
+    vi.mocked(client.disconnect).mockImplementation(async () => { cut(new Error('Connection closed')); });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await receiver!.onStop();
+    health.length = 0;
+
+    await receiver!.onStart();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(health.filter((reason) => reason === null)).toEqual([]);
+    expect(health.at(-1)).toBe('refused');
+  });
+
+  it('is dispatched, and the source is well again, once it can be read', async () => {
+    let failure: Error | null = new ImapRefusal('refused');
+    await startWith([makeMockClient([bodies[1]!])], () => failure);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(health.at(-1)).toBe('refused');
+
+    failure = null;
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(dispatched).toEqual(['second']);
+    expect(health.at(-1)).toBeNull();
+  });
+
+  it('is not failing the source any more once it is gone from the folder', async () => {
+    const client = makeMockClient(bodies);
+    client.fetchUnread.mockResolvedValueOnce(listing([bodies[1]!])).mockResolvedValue(listing([]));
+    await startWith([client], () => new ImapRefusal('refused'));
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(health.at(-1)).toBeNull();
   });
 });
 
