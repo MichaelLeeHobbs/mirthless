@@ -39,6 +39,12 @@ describe('RecordDialog', () => {
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ payload: 'MSH|LAB\rPID|2\r' }));
   });
 
+  it.each([['a\r\nb\n', 1], ['a\r\nb\r\n', 0]])('says of the payload %j whether an edit changes its line ends', (payload, times) => {
+    editRecord(undefined, payload);
+
+    expect(screen.queryAllByText(/mixes line ends/)).toHaveLength(times);
+  });
+
   it.each([['2020-01-01T00:00:00.000Z', 1], ['2999-01-01T00:00:00.000Z', 0]])('says of a record that expired that scripts no longer find it: %s', (expireAt, times) => {
     editRecord(expireAt);
 

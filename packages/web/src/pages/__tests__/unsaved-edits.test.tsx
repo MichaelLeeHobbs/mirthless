@@ -528,6 +528,17 @@ describe('the alert editor', () => {
     expect(field(NAME).value).toBe('Lab is down');
   });
 
+  it('reads the version that came between when a save is refused', async () => {
+    store({});
+    await openAlert();
+    answers[SAVE] = () => { store({ name: 'Theirs', revision: 9 }); return refused(409, 'Alert has been modified by another user'); };
+    type(NAME, 'Mine');
+    press('Save');
+
+    await waitFor(() => { expect(client.getQueryData(['alerts', 'detail', A])).toMatchObject({ name: 'Theirs', revision: 9 }); });
+    expect(field(NAME).value).toBe('Mine');
+  });
+
   it('shows the newest version while nothing is unsaved, and saves on it', async () => {
     store({ name: 'Theirs', revision: 9 });
     await openAlert([[['alerts', 'detail', A], ALERT]]);
@@ -607,6 +618,7 @@ describe('the role editor', () => {
     expect(field(NAME).value).toBe('Night team');
     press('Discard');
     await waitFor(() => { expect(field(NAME).value).toBe('Theirs'); });
+    expect(screen.queryByText('Role has been modified by another user')).toBeNull();
     answers[SAVE] = () => ok(ROLE);
     type(NAME, 'Night team');
     press('Save changes');

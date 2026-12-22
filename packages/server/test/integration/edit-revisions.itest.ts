@@ -1,4 +1,4 @@
-// Two edits of the same global script, collection or record: the second is refused, not written over the first (#632, D-442).
+// Two edits of the same global script, collection, record or role: the second is refused, not written over the first (#632, #655, D-442, D-444).
 
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
@@ -155,6 +155,24 @@ describeIntegration('Edits of something that was changed since it was read (real
       expect(won.revision).toBe(2);
       expect((await call<Role>('GET', path)).json.data).toMatchObject({ permissions: won.permissions, revision: 2 });
       expect(answers.find((a) => a.status === 409)!.json.error).toEqual({ code: 'CONFLICT', message: 'Role has been modified by another user' });
+    });
+
+    it('says to someone who may not manage its holders that they may not, not that it was changed', async () => {
+      const path = await role();
+      const editorRole = await call<Role>('POST', '/roles', { name: `itest-revision-${randomUUID()}`, permissions: ['roles:read', 'roles:write'] });
+      roles.push(editorRole.json.data!.id);
+      const editor = await userWithRole(mods.pool, null, null);
+      const holder = await userWithRole(mods.pool, null, null);
+      try {
+        for (const [user, id] of [[editor.id, editorRole.json.data!.id], [holder.id, path.replace('/roles/', '')]]) {
+          await mods.pool.query('INSERT INTO assignments (user_id, role_id, all_channels) VALUES ($1, $2, true)', [user, id]);
+        }
+
+        expect((await call('PUT', path, { description: 'mine', revision: 9 }, editor.token)).status).toBe(403);
+        expect((await call('PUT', path, { description: 'mine', revision: 9 })).status).toBe(409);
+      } finally {
+        await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [[editor.id, holder.id]]);
+      }
     });
 
     it('is written over whatever is stored by an edit without a revision, which raises it', async () => {

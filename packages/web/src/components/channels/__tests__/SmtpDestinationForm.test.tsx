@@ -66,6 +66,18 @@ describe('SmtpDestinationForm — attachments editor', () => {
     ]);
   });
 
+  it.each([
+    ['H1,H2\r\n${msg}\r\n', 'H1,H3\n${msg}\n', 'H1,H3\r\n${msg}\r\n', 0],
+    ['H1\r\n${msg}\n', 'H2\n${msg}\n', 'H2\n${msg}\n', 1],
+  ])('saves an edit of the content %j with its line ends, or says that it cannot', (stored, typed, content, notes) => {
+    renderForm({ ...BASE, attachments: [{ filename: 'a.csv', mimeType: 'text/csv', content: stored }] });
+    expect(screen.queryAllByText(/mixes line ends/)).toHaveLength(notes);
+
+    fireEvent.change(screen.getByLabelText('Content'), { target: { value: typed } });
+
+    expect(attachments()[0]?.['content']).toBe(content);
+  });
+
   it('removes a row when Remove is clicked', () => {
     renderForm({ ...BASE, attachments: [{ filename: 'a.txt', mimeType: 'text/plain', content: 'x' }] });
 

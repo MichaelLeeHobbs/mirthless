@@ -137,7 +137,7 @@ export function RoleEditorPage(): ReactNode {
       {changes > 0 && (
         <UnsavedChangesBar count={changes} saving={saving}
           blockedReason={draft.name.trim().length === 0 ? 'Give the role a name' : null}
-          onDiscard={() => { setDraft(initial); if (isNew) question.leaveSaved('/roles'); }} onSave={save} />
+          onDiscard={() => { setDraft(initial); setSaveError(null); if (isNew) question.leaveSaved('/roles'); }} onSave={save} />
       )}
       <Dialog open={question.asked}>
         <DialogTitle>Leave without saving?</DialogTitle>
