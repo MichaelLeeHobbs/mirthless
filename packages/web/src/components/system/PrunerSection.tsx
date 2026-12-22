@@ -10,6 +10,7 @@ import Alert from '@mui/material/Alert';
 import CircularProgress from '@mui/material/CircularProgress';
 import Chip from '@mui/material/Chip';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
+import { ErrorState } from '../common/states/ErrorState.js';
 import { usePrunerStatus, useUpdatePrunerSchedule, useRunPrunerNow } from '../../hooks/use-pruner.js';
 
 interface PrunedCounts {
@@ -37,7 +38,7 @@ function isFailed(run: RunResult & { readonly failed?: boolean }): boolean {
 }
 
 export function PrunerSection(): ReactNode {
-  const { data: status, isLoading } = usePrunerStatus();
+  const { data: status, error, refetch } = usePrunerStatus();
   const updateMutation = useUpdatePrunerSchedule();
   const runNowMutation = useRunPrunerNow();
 
@@ -61,11 +62,16 @@ export function PrunerSection(): ReactNode {
     runNowMutation.mutate(undefined);
   };
 
-  if (isLoading) {
+  const readError = error ? (
+    <ErrorState title="Couldn't load the pruner's schedule" error={error} onRetry={() => void refetch()} sx={{ mb: 2 }} />
+  ) : null;
+
+  // Never the form without the schedule: it would show a pruner that is off, and save that (#631).
+  if (status === undefined) {
     return (
       <Paper sx={{ p: 3 }}>
         <Typography variant="h6" sx={{ mb: 2 }}>Data Pruner</Typography>
-        <CircularProgress size={24} />
+        {readError ?? <CircularProgress size={24} />}
       </Paper>
     );
   }
@@ -73,6 +79,8 @@ export function PrunerSection(): ReactNode {
   return (
     <Paper sx={{ p: 3 }}>
       <Typography variant="h6" sx={{ mb: 2 }}>Data Pruner</Typography>
+
+      {readError}
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
         <FormControlLabel
@@ -136,7 +144,7 @@ export function PrunerSection(): ReactNode {
         </Alert>
       )}
 
-      {status?.lastRunResult && (
+      {status.lastRunResult && (
         <Box sx={{ mt: 2 }}>
           <Typography variant="body2" sx={{
             color: 'text.secondary'

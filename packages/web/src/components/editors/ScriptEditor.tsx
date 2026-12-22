@@ -81,7 +81,7 @@ export function ScriptEditor({
 }: ScriptEditorProps): ReactNode {
   const theme = useEditorTheme();
   const channelDataType = useScriptDataType();
-  const { data: templates } = useCodeTemplates();
+  const { data: templates, error: templatesError, isLoading: templatesLoading, refetch: refetchTemplates } = useCodeTemplates();
   const surface = useMemo((): ScriptSurface => ({
     dataType: surfaceProp?.message === false ? undefined : channelDataType,
     message: surfaceProp?.message,
@@ -180,6 +180,7 @@ export function ScriptEditor({
     </ToggleButtonGroup>
   ) : null;
 
+  const showsTemplates = surface.templateContext !== undefined && has('code_templates:read');
   const end = (
     <>
       {readOnly ? <Chip size="small" variant="outlined" label="Read only" /> : null}
@@ -192,7 +193,16 @@ export function ScriptEditor({
           onClick={() => { if (testOpen) runTest(); else setTestOpen(true); }}
         />
       ) : null}
-      {!readOnly ? <ScriptReferenceButton editor={editor} surface={surface} templates={templates ?? []} /> : null}
+      {!readOnly ? (
+        <ScriptReferenceButton
+          editor={editor}
+          surface={surface}
+          templates={templates ?? []}
+          templatesError={showsTemplates ? templatesError : null}
+          templatesLoading={showsTemplates && templatesLoading}
+          onRetryTemplates={() => { void refetchTemplates(); }}
+        />
+      ) : null}
       <ShortcutsButton />
       {!readOnly ? (
         <EditorToolbarButton

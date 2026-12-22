@@ -30,6 +30,8 @@ interface LibraryTreeProps {
   readonly readOnly: boolean;
   /** True with code_templates:delete. */
   readonly canDelete: boolean;
+  /** The templates could not be read, so none in a library does not mean that it has none. */
+  readonly templatesFailed: boolean;
 }
 
 export function LibraryTree({
@@ -42,6 +44,7 @@ export function LibraryTree({
   onDeleteLibrary,
   readOnly,
   canDelete,
+  templatesFailed,
 }: LibraryTreeProps): ReactNode {
   const [expandedLibraries, setExpandedLibraries] = useState<ReadonlySet<string>>(
     new Set(libraries.map((l) => l.id)),
@@ -146,7 +149,7 @@ export function LibraryTree({
                     />
                   </ListItemButton>
                 ))}
-                {libTemplates.length === 0 ? (
+                {libTemplates.length === 0 && !templatesFailed ? (
                   <Typography
                     variant="caption"
                     sx={{

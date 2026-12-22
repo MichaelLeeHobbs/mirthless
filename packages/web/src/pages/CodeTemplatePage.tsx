@@ -337,7 +337,7 @@ export function CodeTemplatePage(): ReactNode {
         >
           {isLoading ? (
             <LoadingBlock label="Loading templates" />
-          ) : (
+          ) : libError && libraries.length === 0 ? null : (
             <LibraryTree
               libraries={libraries}
               templates={templates}
@@ -348,6 +348,7 @@ export function CodeTemplatePage(): ReactNode {
               onDeleteLibrary={handleDeleteLibrary}
               readOnly={!canWrite}
               canDelete={canDelete}
+              templatesFailed={tmplError !== null}
             />
           )}
         </Paper>
