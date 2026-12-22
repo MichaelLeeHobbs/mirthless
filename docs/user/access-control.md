@@ -36,7 +36,9 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 **Refresh token.** A separate JWT in a cookie named `refreshToken` that is `httpOnly`, `SameSite=strict`, limited to the path `/api/v1/auth`, and `Secure` when `NODE_ENV=production`. The browser cannot read it from script, and other sites cannot send it.
 
-**Session record.** Each login and each refresh creates a row in the `sessions` table holding a SHA-256 hash of the refresh token, the user agent and client address of that request, and an expiry `JWT_REFRESH_EXPIRES_IN` later (default 7 days). Logout deletes the row.
+**Session record.** Each login and each refresh creates a row in the `sessions` table holding a SHA-256 hash of the refresh token, the user agent and client address of that request, and an expiry `JWT_REFRESH_EXPIRES_IN` later (default 7 days).
+
+**Signing out.** `POST /api/v1/auth/logout` deletes the session of the access token and, when the browser sends a refresh cookie, the session that cookie belongs to, so neither credential works again. It answers success only once they are gone. When the database cannot delete them it answers 503 and the session may still be open; when the session was already gone, for example because a refresh had just replaced it, it answers 401, and the caller signs out with the new token. The console waits for the answer: it says so and stays signed in when the sign-out failed. After a sign-out it drops everything it had loaded, and the browser's other open tabs go to the sign-in page too, each ending the session it held or was just renewing. The same user's sessions in other browsers go on.
 
 **Rotation.** `POST /api/v1/auth/refresh` checks the refresh token's signature, then deletes its session in the same statement that finds it, so of two refreshes sent with one token only one gets the session. It checks that the session has not expired and that the user still exists and is enabled, then creates a new session with a new refresh token and a new expiry. A refresh token works once. The response carries the user with their current role and permissions, and the web UI replaces the list it was given at sign-in, so a role change reaches an open browser at its next refresh.
 
@@ -231,7 +233,7 @@ Any signed-in user:
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/v1/auth/logout` | End the current session |
+| `POST /api/v1/auth/logout` | End the current session (an API key has none and gets 403) |
 | `POST /api/v1/users/me/password` | Change your own password (needs the current one) |
 | `GET`, `PUT`, `DELETE` under `/api/v1/users/me/preferences` | Read and change your own UI preferences |
 | Socket.IO connection | Receives channel state changes (channel ID and state). Joining the dashboard, channel or log feed needs a permission. |

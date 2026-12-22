@@ -4,6 +4,7 @@ import { AuthService, type SessionMetadata } from '../services/auth.service.js';
 import logger from '../lib/logger.js';
 import { setRefreshTokenCookie, clearRefreshTokenCookie, getRefreshTokenFromCookie } from '../lib/cookies.js';
 import { isServiceError } from '../lib/service-error.js';
+import { deny, DENY_REASON } from '../middleware/permission.middleware.js';
 
 function sessionMetadata(req: Request): SessionMetadata {
   const userAgent = req.headers['user-agent'];
@@ -94,13 +95,25 @@ export class AuthController {
   }
 
   static async logout(req: Request, res: Response): Promise<void> {
-    const sessionId = req.sessionId;
+    if (req.sessionId === undefined) {
+      // An API key: it has no session to end, and goes on working.
+      deny(req, res, DENY_REASON.NO_PERMISSION);
+      return;
+    }
 
-    if (sessionId) {
-      const result = await AuthService.logout(sessionId, req.user?.id ?? null, req.ip ?? null);
-      if (!result.ok) {
-        logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Logout failed');
-      }
+    const refreshToken = getRefreshTokenFromCookie(req.cookies as Record<string, string | undefined>);
+    const result = await AuthService.logout(req.sessionId, refreshToken, req.ip ?? null);
+
+    if (!result.ok && isServiceError(result.error, 'UNAUTHORIZED')) {
+      deny(req, res, DENY_REASON.SESSION_REVOKED);
+      return;
+    }
+
+    if (!result.ok) {
+      // The cookie stays: the session it renews is still open.
+      logger.error({ ...errorInfo(result.error) }, 'Could not end a session');
+      res.status(503).json({ success: false, error: { code: 'UNAVAILABLE', message: 'The session could not be ended. Try again shortly.' } });
+      return;
     }
 
     clearRefreshTokenCookie(res);

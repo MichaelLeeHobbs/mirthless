@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { MutationObserver } from '@tanstack/react-query';
 import { queryClient } from '../QueryProvider.js';
 import { useNotificationStore } from '../../stores/notification.store.js';
+import { useAuthStore } from '../../stores/auth.store.js';
 
 async function toastTextFor(rejection: unknown): Promise<ReadonlyArray<string>> {
   const observer = new MutationObserver(queryClient, {
@@ -12,6 +13,31 @@ async function toastTextFor(rejection: unknown): Promise<ReadonlyArray<string>> 
     .filter((n) => n.severity === 'error')
     .map((n) => n.message);
 }
+
+describe('what one user read', () => {
+  const user = (id: string): Parameters<ReturnType<typeof useAuthStore.getState>['setAuth']>[0] => ({ id, username: id, email: `${id}@example.test`, role: 'viewer', permissions: [] });
+  const KEY = ['messages', 'detail', 'm1'];
+
+  beforeEach(() => {
+    useAuthStore.getState().setAuth(user('u1'), 't1');
+    queryClient.setQueryData(KEY, { content: 'PID|1' });
+  });
+
+  it('is gone after they sign out', () => {
+    useAuthStore.getState().clearAuth();
+    expect(queryClient.getQueryData(KEY)).toBeUndefined();
+  });
+
+  it('is gone when a refresh finds someone else signed in', () => {
+    useAuthStore.getState().setAuth(user('u2'), 't2');
+    expect(queryClient.getQueryData(KEY)).toBeUndefined();
+  });
+
+  it('is kept when a refresh renews the same user', () => {
+    useAuthStore.getState().setAuth(user('u1'), 't2');
+    expect(queryClient.getQueryData(KEY)).toEqual({ content: 'PID|1' });
+  });
+});
 
 describe('global MutationCache onError', () => {
   beforeEach(() => {
