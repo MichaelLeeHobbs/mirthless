@@ -1,14 +1,14 @@
-import { api } from '../api/client.js';
+import { api, endSessionOf, SESSION_REQUEST_TIMEOUT_MS } from '../api/client.js';
 import { SIGNED_OUT, useAuthStore } from '../stores/auth.store.js';
 
-const SIGN_OUT_TIMEOUT_MS = 15_000;
-
-/** The browser's other tabs hold the same session, and what they read with it. */
+/** The browser's other tabs show what the user could read, and may have renewed the session just now. */
 const signedOut = new BroadcastChannel('galvanigraph_signed_out');
 signedOut.onmessage = (): void => {
   // Not clearAuth: the tab that signed out emptied the storage, and by the time
   // a suspended tab hears of it the next person may have signed in.
+  const { accessToken } = useAuthStore.getState();
   useAuthStore.setState(SIGNED_OUT);
+  if (accessToken !== null) void endSessionOf(accessToken);
 };
 
 /**
@@ -25,7 +25,7 @@ export async function signOut(): Promise<string | null> {
 
 async function endSession(): Promise<string | null> {
   try {
-    const result = await api.post('/auth/logout', {}, AbortSignal.timeout(SIGN_OUT_TIMEOUT_MS));
+    const result = await api.post('/auth/logout', {}, AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS));
     if (result.success) return null;
     // Refused a renewal too, or the account was disabled, which ends its sessions.
     if (!useAuthStore.getState().isAuthenticated || result.error.code === 'ACCOUNT_DEACTIVATED') return null;

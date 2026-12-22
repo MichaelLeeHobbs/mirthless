@@ -77,6 +77,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 | AUTH-SES-11 | The console shall remove message content from the screen within 60 seconds after its session ends. | P1 | Test | Proposed |
 | AUTH-SES-12 | The system shall treat a caller as signed in only on an unaltered credential issued by this install for a session or API key that is open, and whose user or issuer is enabled, at the time of the request. | P1 | Test | Proposed |
 | AUTH-SES-13 | The system shall not keep a credential that gives access to the API in browser storage that page scripts can read. | P2 | Test | Proposed |
+| AUTH-SES-14 | When a user signs out in the console, the console shall sign out that browser's other tabs too, and it shall show nothing it read for one user after another user signs in. | P1 | Test | Proposed |
 
 - AUTH-SES-01: source: access-control.md "Every request is checked against the database" and "Endpoints any signed-in user, or anyone, can call"; D-299. A session is also refused while AUTH-USR-05 applies. Which permission a request needs is ACC's.
 - AUTH-SES-02: source: capabilities.md "Idle session timeout" (No); #172; hipaa-security-checklist.md "Automatic logoff" (45 CFR 164.312(a)(2)(iii)). No source gives the number or says what counts as activity; 15 minutes and the activity rule are the drafter's. Without the activity rule an open dashboard never goes idle.
@@ -91,6 +92,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-SES-11: source: srs-debate 2026-11-24, finding A10 (Domain 7, Customer, Scope).
 - AUTH-SES-12: source: srs-debate 2026-11-24, finding A11 (Scope 6; Domain agrees provided "at the time of the request" stays). Refusing a caller who is not signed in is ACC-ENF-01's, live connections API-LIV-01's. Replaces AUTH-SES-01: when this row is accepted, that row becomes Superseded by AUTH-SES-12.
 - AUTH-SES-13: source: srs-debate 2026-11-24, finding A12 (Tester 8). Same words, Verify changed from Inspection: a browser test can prove it, inspection cannot prove absence. Replaces AUTH-SES-07: when this row is accepted, that row becomes Superseded by AUTH-SES-13.
+- AUTH-SES-14: source: D-414. The console half of AUTH-SES-04 on a shared workstation; the row is the drafter's.
 
 ## Second factors (MFA)
 

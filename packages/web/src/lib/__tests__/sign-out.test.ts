@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { refreshOrSignOut } from '../../api/client.js';
 import { useAuthStore } from '../../stores/auth.store.js';
+import { useNotificationStore } from '../../stores/notification.store.js';
 import { signOut } from '../sign-out.js';
 
 const USER = { id: 'u1', username: 'kpatel', email: 'k@example.test', role: 'viewer', permissions: [] } as const;
@@ -84,9 +86,50 @@ describe('signOut', () => {
 });
 
 describe('a sign-out in another tab', () => {
-  it('signs this one out, and leaves the storage to whoever signed in since', async () => {
+  const ENDED = (token: string): unknown[] => ['/api/v1/auth/logout', expect.objectContaining({
+    method: 'POST', headers: { Authorization: `Bearer ${token}` }, credentials: 'omit',
+  })];
+
+  beforeEach(() => { useNotificationStore.setState({ notifications: [] }); });
+
+  it('signs this one out, ends the session it held, and leaves the storage to whoever signed in since', async () => {
+    const fetchMock = answers(refused(401, 'UNAUTHORIZED', 'Session expired or revoked'));
+
+    otherTab.postMessage(null);
+
+    await vi.waitFor(() => { expect(fetchMock.mock.calls).toEqual([ENDED('t1')]); });
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEY)).toContain('"t1"');
+    expect(useNotificationStore.getState().notifications).toEqual([]);
+  });
+
+  it('is not undone by a refresh on its way, whose new session is ended', async () => {
+    let answerRefresh: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn((url: string) => (url.endsWith('/auth/refresh')
+      ? new Promise<Response>((resolve) => { answerRefresh = resolve; })
+      : Promise.resolve(json(200, { success: true, data: {} }))));
+    vi.stubGlobal('fetch', fetchMock);
+    const refresh = refreshOrSignOut();
     otherTab.postMessage(null);
     await vi.waitFor(() => { expect(useAuthStore.getState().isAuthenticated).toBe(false); });
-    expect(localStorage.getItem(STORAGE_KEY)).toContain('"t1"');
+
+    answerRefresh(json(200, { success: true, data: { accessToken: 't2', user: { ...USER } } }));
+
+    expect(await refresh).toBeNull();
+    expect(fetchMock.mock.calls.slice(1)).toEqual([ENDED('t1'), ENDED('t2')]);
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEY)).not.toContain('"t2"');
+  });
+
+  it('says so when the session of this tab could not be ended', async () => {
+    answers(refused(503, 'UNAVAILABLE', 'The session could not be ended.'));
+
+    otherTab.postMessage(null);
+
+    await vi.waitFor(() => {
+      expect(useNotificationStore.getState().notifications).toEqual([
+        expect.objectContaining({ severity: 'error', message: expect.stringContaining('may still be open') as unknown }),
+      ]);
+    });
   });
 });

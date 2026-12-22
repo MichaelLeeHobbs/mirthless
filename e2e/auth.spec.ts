@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { API_BASE } from './fixtures/api.js';
 import { login } from './fixtures/auth.js';
 import { ADMIN_USER } from './fixtures/test-data.js';
 
@@ -44,7 +45,7 @@ test.describe('Authentication', () => {
   test('signing out ends the session on the server', async ({ page, context, playwright }) => {
     await login(page);
     const accessToken = await page.evaluate(() => (JSON.parse(localStorage.getItem('galvanigraph_auth') ?? '{}') as { accessToken?: string }).accessToken ?? '');
-    const refreshToken = (await context.cookies('http://localhost:3000/api/v1/auth')).find((c) => c.name === 'refreshToken')?.value ?? '';
+    const refreshToken = (await context.cookies(`${API_BASE}/auth`)).find((c) => c.name === 'refreshToken')?.value ?? '';
     expect(refreshToken).not.toBe('');
 
     await signOut(page);
@@ -52,10 +53,10 @@ test.describe('Authentication', () => {
     await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible();
 
     // Outside the page's context, so its emptied cookie jar plays no part.
-    const api = await playwright.request.newContext({ baseURL: 'http://localhost:3000/api/v1/' });
+    const api = await playwright.request.newContext();
     try {
-      expect((await api.post('auth/refresh', { headers: { cookie: `refreshToken=${refreshToken}` } })).status()).toBe(401);
-      expect((await api.get('channels', { headers: { authorization: `Bearer ${accessToken}` } })).status()).toBe(401);
+      expect((await api.post(`${API_BASE}/auth/refresh`, { headers: { cookie: `refreshToken=${refreshToken}` } })).status()).toBe(401);
+      expect((await api.get(`${API_BASE}/channels`, { headers: { authorization: `Bearer ${accessToken}` } })).status()).toBe(401);
     } finally {
       await api.dispose();
     }

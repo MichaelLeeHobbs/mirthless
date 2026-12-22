@@ -1,9 +1,13 @@
 import { ALL_CHANNELS, type ApiResponse, type GrantEntry } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { useAuthStore, type AuthUser } from '../stores/auth.store.js';
+import { useNotificationStore } from '../stores/notification.store.js';
 import { noticeAuditUnavailable } from '../lib/audit-unavailable.js';
 
 const BASE_URL = '/api/v1';
+
+/** For the requests that renew or end a session. */
+export const SESSION_REQUEST_TIMEOUT_MS = 30_000;
 
 interface RefreshResult {
   readonly accessToken: string;
@@ -71,15 +75,9 @@ export function accessKey(user: AuthUser | null): string {
  * server could not refresh.
  */
 export async function refreshOrSignOut(): Promise<string | null> {
-  if (!refreshPromise) {
-    refreshPromise = refreshSession().finally(() => { refreshPromise = null; });
-  }
-  const refreshed = await refreshPromise;
+  const refreshed = await sharedRefresh();
   if (refreshed === 'unavailable') return null;
-  if (refreshed !== 'refused') {
-    applyRefresh(refreshed);
-    return refreshed.accessToken;
-  }
+  if (refreshed !== 'refused') return refreshed.accessToken;
   useAuthStore.getState().clearAuth();
   return null;
 }
@@ -108,13 +106,52 @@ export async function checkAccess(force = false): Promise<void> {
   if (!force && now - lastAccessCheck < ACCESS_CHECK_INTERVAL_MS) return;
   lastAccessCheck = now;
   const before = accessKey(useAuthStore.getState().user);
-  if (!refreshPromise) {
-    refreshPromise = refreshSession().finally(() => { refreshPromise = null; });
-  }
-  const refreshed = await refreshPromise;
+  const refreshed = await sharedRefresh();
   if (typeof refreshed === 'string' || !refreshed.user) return;
-  applyRefresh(refreshed);
   if (accessKey(refreshed.user.profile) !== before) useAuthStore.getState().setAccessChanged(new Date().toISOString());
+}
+
+function sharedRefresh(): Promise<RefreshOutcome> {
+  refreshPromise ??= renew().finally(() => { refreshPromise = null; });
+  return refreshPromise;
+}
+
+/**
+ * Another tab can sign this one out while its refresh is on the way. The answer
+ * must not sign it in again, and nobody but this tab can end the session it opened.
+ */
+async function renew(): Promise<RefreshOutcome> {
+  const startedFor = useAuthStore.getState().user?.id;
+  const refreshed = await refreshSession();
+  if (useAuthStore.getState().user?.id === startedFor) {
+    if (typeof refreshed !== 'string') applyRefresh(refreshed);
+    return refreshed;
+  }
+  if (typeof refreshed !== 'string') void endSessionOf(refreshed.accessToken);
+  return 'unavailable';
+}
+
+/**
+ * For a token this tab no longer signs in with. Without the refresh cookie, which
+ * may be the next person's by now.
+ */
+export async function endSessionOf(accessToken: string): Promise<void> {
+  let ended = false;
+  try {
+    const response = await fetch(`${BASE_URL}/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      credentials: 'omit',
+      signal: AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS),
+    });
+    // Refused: the session had ended already.
+    ended = response.ok || response.status === 401 || response.status === 403;
+  } catch {
+    // Not ended, as far as this tab can tell.
+  }
+  if (!ended) {
+    useNotificationStore.getState().notify('The session of one of this browser\'s tabs may still be open until it expires: the server did not end it.', 'error');
+  }
 }
 
 async function refreshSession(): Promise<RefreshOutcome> {
@@ -124,6 +161,7 @@ async function refreshSession(): Promise<RefreshOutcome> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
+      signal: AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS),
     });
   } catch {
     return 'unavailable';
