@@ -4,7 +4,7 @@
 
 import { and, eq, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { users } from '../db/schema/index.js';
-import { db } from './db.js';
+import { db, type DbReader } from './db.js';
 import { ServiceError } from './service-error.js';
 
 const MAX_FAILED_ATTEMPTS = 5;
@@ -64,7 +64,7 @@ export function stillAsChecked(user: { readonly id: string; readonly passwordHas
 export type ChangedSince = 'account_locked' | 'account_disabled' | 'password_changed';
 
 /** Which of them it was, when that UPDATE found no row. */
-export async function changedSince(tx: Pick<typeof db, 'select'>, userId: string, now: Date): Promise<ChangedSince> {
+export async function changedSince(tx: DbReader, userId: string, now: Date): Promise<ChangedSince> {
   const [user] = await tx.select({ enabled: users.enabled, lockedUntil: users.lockedUntil }).from(users).where(eq(users.id, userId));
   if (user?.lockedUntil && user.lockedUntil > now) return 'account_locked';
   return user?.enabled ? 'password_changed' : 'account_disabled';

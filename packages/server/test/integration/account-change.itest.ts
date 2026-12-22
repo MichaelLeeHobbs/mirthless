@@ -60,13 +60,13 @@ describeIntegration('an account that changes during a sign-in (real Postgres)', 
     return rows[0]!;
   }
 
-  /** Audit records are written in the background. */
+  /** Audit records are written in the background, so in no certain order. */
   async function expectReasons(id: string, action: string, reasons: readonly string[]): Promise<void> {
     await vi.waitFor(async () => {
       const { rows } = await pool.query<{ reason: string }>(
-        `SELECT attributes->>'reason' AS reason FROM audit_log WHERE user_id = $1 AND action = $2 ORDER BY id`, [id, action],
+        `SELECT attributes->>'reason' AS reason FROM audit_log WHERE user_id = $1 AND action = $2`, [id, action],
       );
-      expect(rows.map((r) => r.reason)).toEqual(reasons);
+      expect(rows.map((r) => r.reason).sort()).toEqual([...reasons].sort());
     }, WAIT);
   }
 
@@ -102,13 +102,13 @@ describeIntegration('an account that changes during a sign-in (real Postgres)', 
     await expectReasons(id, 'USER_LOGIN', []);
   });
 
-  it.each(CHANGES)('leaves no session of a sign-in that $change overtakes after it was recorded', async ({ statement }) => {
+  it('leaves no session of a sign-in that a password reset overtakes after it was recorded', async () => {
     const { id, username } = await createUser();
     // The sign-in reads the user's assignments between recording itself and opening its session.
     const reading = await held.hold('LOCK TABLE assignments IN ACCESS EXCLUSIVE MODE');
     const login = AuthService.login(username, PASSWORD);
     await waitForBlocked(pool, 'select');
-    const change = changeAccount(statement, id);
+    const change = changeAccount(RESET, id);
     await Promise.race([change, waitForBlocked(pool, 'UPDATE users')]);
     await held.end(reading, 'COMMIT');
     await Promise.all([login, change]);

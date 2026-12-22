@@ -2,7 +2,7 @@ import { verifyPassword } from '../lib/password.js';
 import { hashToken } from '../lib/token-hash.js';
 import { tryCatch, type Result } from 'stderr-lib';
 import { ServiceError } from '../lib/service-error.js';
-import { db } from '../lib/db.js';
+import { db, type DbTransaction } from '../lib/db.js';
 import { users, sessions } from '../db/schema/index.js';
 import { queryUserStanding, roleLabel } from '../lib/principal.js';
 import { changedSince, lockedOutError, FAILED_ATTEMPT_REASON, recordFailedAttempt, stillAsChecked, type ChangedSince } from '../lib/account-lock.js';
@@ -67,10 +67,8 @@ export interface LoginResult {
   refreshToken: string;
 }
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
 /** Resolved live from assignments, so each login and refresh carries current access (D-298). */
-async function currentUserResponse(tx: Tx, userId: string): Promise<UserResponse | null> {
+async function currentUserResponse(tx: DbTransaction, userId: string): Promise<UserResponse | null> {
   const standing = await queryUserStanding(tx, userId);
   if (!standing || !standing.enabled) return null;
   return {
@@ -88,11 +86,11 @@ async function currentUserResponse(tx: Tx, userId: string): Promise<UserResponse
 /**
  * Records the sign-in and opens its session in one transaction, which holds the
  * user's row. A reset, a disable or a lock that was committed first refuses the
- * sign-in and leaves it no trace on the account; one that comes later waits, and
- * then ends this session with the others.
+ * sign-in and leaves it no trace on the account. A reset or a disable that comes
+ * later waits, and then ends this session with the others.
  */
 async function openSession(
-  tx: Tx,
+  tx: DbTransaction,
   user: { readonly id: string; readonly passwordHash: string },
   metadata: SessionMetadata | undefined,
 ): Promise<LoginResult | ChangedSince> {
@@ -115,7 +113,7 @@ const REFUSED_SINCE: Readonly<Record<ChangedSince, () => ServiceError>> = {
   password_changed: () => new ServiceError('INVALID_CREDENTIALS', 'Invalid credentials'),
 };
 
-async function createTokens(tx: Tx, userId: string, metadata: SessionMetadata | undefined): Promise<AuthTokens> {
+async function createTokens(tx: DbTransaction, userId: string, metadata: SessionMetadata | undefined): Promise<AuthTokens> {
   const refreshToken = signRefreshToken({ userId });
 
   // The session ends when the token does, so JWT_REFRESH_EXPIRES_IN sets both.
@@ -143,7 +141,7 @@ async function createTokens(tx: Tx, userId: string, metadata: SessionMetadata | 
  * in the order a reset and a disable take them, so either one ends this session
  * before it is renewed or waits and ends the new one.
  */
-async function renewSession(tx: Tx, refreshToken: string, metadata: SessionMetadata | undefined): Promise<LoginResult | null> {
+async function renewSession(tx: DbTransaction, refreshToken: string, metadata: SessionMetadata | undefined): Promise<LoginResult | null> {
   const isThisSession = eq(sessions.refreshToken, hashToken(refreshToken));
   const [found] = await tx.select({ userId: sessions.userId }).from(sessions).where(isThisSession);
   if (!found) return null;

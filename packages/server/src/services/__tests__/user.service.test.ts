@@ -404,9 +404,8 @@ describe('UserService', () => {
 
       const result = await UserService.changeOwnPassword(USER_ID, 'wrong', 'newPass123', 'session-1');
 
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.error).toHaveProperty('code', 'INVALID_CREDENTIALS');
+      expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_CREDENTIALS' } });
+      expect(emitAuditEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'PASSWORD_CHANGE_FAILED', userId: USER_ID, attributes: { reason: 'invalid_password' } }));
     });
 
     it('returns NOT_FOUND when the user does not exist', async () => {

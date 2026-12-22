@@ -28,7 +28,7 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 **Every rejected login is audited** as `USER_LOGIN_FAILED`, with the reason (unknown user, wrong password, locked, disabled, or a password changed while it was being checked) and the client address. A refused change of one's own password is audited as `PASSWORD_CHANGE_FAILED`, in the same way.
 
-**A login already under way** when an admin resets the password, disables or deletes the user, or the account is locked, is refused once that change is saved, or its session is ended with the user's other sessions. The same holds for a token refresh. A change of one's own password that such a change overtakes is answered 409, and the password the admin set stays.
+**A login already under way** when an admin resets the password or disables or deletes the user is refused once that change is saved, or its session is ended with the user's other sessions. The same holds for a token refresh. A change of one's own password that such a change overtakes is answered 409, and the password the admin set stays. A lock refuses a login or a change of one's own password that was still being checked (423 for the change), and leaves open sessions and their refreshes alone.
 
 ## Sessions and tokens
 
