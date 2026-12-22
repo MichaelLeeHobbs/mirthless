@@ -43,6 +43,8 @@ export function useGroupMemberships(): ReturnType<typeof useQuery<readonly Group
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
+    // Others move channels too, and a person's rights on a channel follow its groups: as often as the dashboard reads the channels.
+    refetchInterval: 60_000,
   });
 }
 

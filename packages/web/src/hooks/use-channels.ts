@@ -176,7 +176,11 @@ export function useCreateChannel(): ReturnType<typeof useMutation<ChannelDetail,
       return result.data;
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: CHANNEL_KEYS.lists() });
+      // The server puts a new channel in a group, which decides what the dashboard offers on it.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: CHANNEL_KEYS.lists() }),
+        queryClient.invalidateQueries({ queryKey: GROUP_KEYS.all }),
+      ]);
     },
   });
 }
@@ -235,7 +239,11 @@ export function useCloneChannel(): ReturnType<typeof useMutation<ChannelDetail, 
       return result.data;
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: CHANNEL_KEYS.lists() });
+      // The server puts a new channel in a group, which decides what the dashboard offers on it.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: CHANNEL_KEYS.lists() }),
+        queryClient.invalidateQueries({ queryKey: GROUP_KEYS.all }),
+      ]);
     },
   });
 }
