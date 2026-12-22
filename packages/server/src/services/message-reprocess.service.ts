@@ -9,7 +9,8 @@ import { db } from '../lib/db.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { messages, messageContent, connectorMessages } from '../db/schema/index.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
-import { deleteMessagesByIds, type DeletedMessages } from './message-delete-helper.js';
+import { EventService } from './event.service.js';
+import { deleteMessagesByIds, type DeletedMessages, type RecordDeletion } from './message-delete-helper.js';
 import { MessageService } from './message.service.js';
 import { getEngine } from '../engine.js';
 
@@ -62,8 +63,8 @@ async function hasStoredVariables(channelId: string, messageId: number, metaData
  * A message that is not finished can be deleted only while nothing here works on the channel's messages: what
  * is stored for it afterwards would outlive it. One that waits on a queue can, which takes it off the queue.
  */
-async function deleteUnused(channelId: string, messageIds: readonly number[]): Promise<DeletedMessages> {
-  const result = await deleteMessagesByIds(channelId, messageIds, { unfinished: () => getEngine().isAtRest(channelId), queued: true });
+async function deleteUnused(channelId: string, messageIds: readonly number[], record: RecordDeletion): Promise<DeletedMessages> {
+  const result = await deleteMessagesByIds(channelId, messageIds, { unfinished: () => getEngine().isAtRest(channelId), queued: true }, record);
   if (result.deletedIds.length > 0) return result;
   if (result.refusedIds.length === 0) throw new ServiceError('NOT_FOUND', 'No matching messages found');
   const what = result.refusedIds.length === 1 ? `Message ${String(result.refusedIds[0])} was not deleted: it is` : `${String(result.refusedIds.length)} messages were not deleted: they are`;
@@ -269,13 +270,12 @@ export class MessageReprocessService {
           eq(messageContent.metaDataId, metaDataId),
           eq(messageContent.contentType, CONTENT_TYPE.HAND_OFF),
         ));
-      });
-
-      emitEvent({
-        level: 'INFO', name: 'MESSAGE_RESEND_QUEUED', outcome: 'SUCCESS',
-        userId: context?.userId ?? null, channelId,
-        serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { messageId, metaDataId },
+        await EventService.createInTx(tx, {
+          level: 'INFO', name: 'MESSAGE_RESEND_QUEUED', outcome: 'SUCCESS',
+          userId: context?.userId ?? null, channelId,
+          serverId: null, ipAddress: context?.ipAddress ?? null,
+          attributes: { messageId, metaDataId },
+        });
       });
 
       return { messageId, metaDataId, status: 'QUEUED' as const };
@@ -288,14 +288,12 @@ export class MessageReprocessService {
     context?: AuditContext,
   ): Promise<Result<void>> {
     return tryCatch(async () => {
-      const { unfinishedIds } = await deleteUnused(channelId, [messageId]);
-      const unfinished = unfinishedIds.length > 0;
-      emitEvent({
+      await deleteUnused(channelId, [messageId], (tx, { unfinishedIds }) => EventService.createInTx(tx, {
         level: 'WARN', name: 'MESSAGE_DELETED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { messageId, ...(unfinished ? { unfinished } : {}) },
-      });
+        attributes: { messageId, ...(unfinishedIds.length > 0 ? { unfinished: true } : {}) },
+      }));
     });
   }
 
@@ -310,13 +308,12 @@ export class MessageReprocessService {
         return { deletedCount: 0, refusedIds: [] };
       }
 
-      const { deletedIds, unfinishedIds, refusedIds } = await deleteUnused(channelId, messageIds);
-      emitEvent({
-        level: unfinishedIds.length > 0 ? 'WARN' : 'INFO', name: 'MESSAGES_DELETED', outcome: 'SUCCESS',
+      const { deletedIds, refusedIds } = await deleteUnused(channelId, messageIds, (tx, deleted) => EventService.createInTx(tx, {
+        level: deleted.unfinishedIds.length > 0 ? 'WARN' : 'INFO', name: 'MESSAGES_DELETED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { deletedCount: deletedIds.length, ...(unfinishedIds.length > 0 ? { unfinishedIds } : {}) },
-      });
+        attributes: { deletedCount: deleted.deletedIds.length, ...(deleted.unfinishedIds.length > 0 ? { unfinishedIds: deleted.unfinishedIds } : {}) },
+      }));
 
       return { deletedCount: deletedIds.length, refusedIds };
     });

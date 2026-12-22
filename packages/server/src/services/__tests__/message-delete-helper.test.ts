@@ -74,6 +74,27 @@ describe('deleteMessagesByIds', () => {
     expect(await deleteMessagesByIds(CHANNEL_ID, [1], { unfinished: () => true, queued: true })).toMatchObject({ deletedIds: [1], unfinishedIds: [1] });
   });
 
+  describe('and the record of it', () => {
+    const DELETED = [[{ id: '1', processed: true }], [{ message_id: '1', status: 'SENT' }], [{ message_id: '1', n: 1 }]] as const;
+
+    it('is made in the transaction of each batch of which something was deleted', async () => {
+      given(...DELETED);
+      const record = vi.fn();
+
+      await deleteMessagesByIds(CHANNEL_ID, Array.from({ length: DELETE_BATCH_SIZE + 1 }, (_, i) => i + 1), FINISHED_ONLY, record);
+
+      expect(mockTransaction).toHaveBeenCalledTimes(2);
+      expect(record).toHaveBeenCalledExactlyOnceWith({ execute: mockExecute }, { deletedIds: [1], unfinishedIds: [] });
+    });
+
+    it('ends the transaction with its error when it cannot be made', async () => {
+      given(...DELETED);
+
+      await expect(deleteMessagesByIds(CHANNEL_ID, [1], FINISHED_ONLY, () => Promise.reject(new Error('no event')))).rejects.toThrow('no event');
+      await expect(mockTransaction.mock.results[0]!.value).rejects.toThrow('no event');
+    });
+  });
+
   it('deletes nothing unfinished when the channel came back while the rows were being locked', async () => {
     given([{ id: '1', processed: false }], [{ message_id: '1', status: 'RECEIVED' }], [{ message_id: '1', n: 1 }], [{ id: '1' }]);
     const unfinished = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);

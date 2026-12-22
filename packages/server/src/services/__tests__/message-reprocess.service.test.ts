@@ -10,6 +10,11 @@ vi.mock('../../lib/event-emitter.js', () => ({
   emitEvent: vi.fn(),
 }));
 
+const mockCreateInTx = vi.fn();
+vi.mock('../event.service.js', () => ({
+  EventService: { createInTx: (...args: unknown[]): unknown => mockCreateInTx(...args) },
+}));
+
 vi.mock('../../lib/logger.js', () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
@@ -26,8 +31,8 @@ vi.mock('../message-delete-helper.js', () => ({
 }));
 
 import { MessageReprocessService } from '../message-reprocess.service.js';
+import type { RecordDeletion } from '../message-delete-helper.js';
 import { db } from '../../lib/db.js';
-import { emitEvent } from '../../lib/event-emitter.js';
 import logger from '../../lib/logger.js';
 import { messageContent } from '../../db/schema/index.js';
 
@@ -74,7 +79,7 @@ beforeEach(() => {
   mockGetRuntime.mockReset();
   mockIsAtRest.mockReset();
   mockDeleteMessagesByIds.mockReset();
-  vi.mocked(emitEvent).mockReset();
+  mockCreateInTx.mockReset();
   vi.mocked(logger.error).mockReset();
   vi.mocked(logger.warn).mockReset();
   mockVariablesUsed.mockReset().mockReturnValue([]);
@@ -180,8 +185,12 @@ describe('MessageReprocessService.reprocessMessage', () => {
 });
 
 describe('MessageReprocessService, deleting', () => {
+  const tx = { its: 'transaction' };
   const outcome = (deletedIds: number[], refusedIds: number[], unfinishedIds: number[] = []): void => {
-    mockDeleteMessagesByIds.mockResolvedValue({ deletedIds, refusedIds, unfinishedIds });
+    mockDeleteMessagesByIds.mockImplementation(async (_channel, _ids, _rules, record: RecordDeletion) => {
+      if (deletedIds.length > 0) await record(tx as never, { deletedIds, unfinishedIds });
+      return { deletedIds, refusedIds, unfinishedIds };
+    });
   };
   const context = { userId: 'user-1', ipAddress: '10.0.0.7' };
 
@@ -189,7 +198,7 @@ describe('MessageReprocessService, deleting', () => {
     outcome([1, 2], [3]);
 
     expect(await MessageReprocessService.bulkDelete('ch-001', [1, 2, 3], context)).toMatchObject({ ok: true, value: { deletedCount: 2, refusedIds: [3] } });
-    expect(emitEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    expect(mockCreateInTx).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({
       name: 'MESSAGES_DELETED', level: 'INFO', userId: 'user-1', ipAddress: '10.0.0.7', attributes: { deletedCount: 2 },
     }));
   });
@@ -212,7 +221,7 @@ describe('MessageReprocessService, deleting', () => {
 
     expect(await MessageReprocessService.bulkDelete('ch-001', ids)).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringMatching(message) } });
     if (ids.length === 1) expect(await MessageReprocessService.deleteMessage('ch-001', ids[0]!)).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
-    expect(emitEvent).not.toHaveBeenCalled();
+    expect(mockCreateInTx).not.toHaveBeenCalled();
   });
 
   it('records which deleted messages were not finished, as a warning', async () => {
@@ -221,7 +230,7 @@ describe('MessageReprocessService, deleting', () => {
     outcome([2], [], [2]);
     await MessageReprocessService.deleteMessage('ch-001', 2, context);
 
-    expect(vi.mocked(emitEvent).mock.calls.map(([event]) => [event.name, event.level, event.attributes])).toEqual([
+    expect(mockCreateInTx.mock.calls.map(([, event]: { name: string; level: string; attributes: unknown }[]) => [event!.name, event!.level, event!.attributes])).toEqual([
       ['MESSAGES_DELETED', 'WARN', { deletedCount: 2, unfinishedIds: [2] }],
       ['MESSAGE_DELETED', 'WARN', { messageId: 2, unfinished: true }],
     ]);
@@ -231,7 +240,7 @@ describe('MessageReprocessService, deleting', () => {
     outcome([7], []);
 
     expect((await MessageReprocessService.deleteMessage('ch-001', 7, context)).ok).toBe(true);
-    expect(emitEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'MESSAGE_DELETED', channelId: 'ch-001', userId: 'user-1', attributes: { messageId: 7 } }));
+    expect(mockCreateInTx).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ name: 'MESSAGE_DELETED', channelId: 'ch-001', userId: 'user-1', attributes: { messageId: 7 } }));
   });
 
   it('finds nothing to delete', async () => {
@@ -315,10 +324,11 @@ describe('MessageReprocessService.resendDestination', () => {
     mockSelectSequence([{ status: 'ERROR' }], [{ content: 'MSH|sent' }]);
     const { set } = mockUpdateCapture();
 
-    const result = await MessageReprocessService.resendDestination('ch-001', 5, 1);
+    const result = await MessageReprocessService.resendDestination('ch-001', 5, 1, { userId: 'user-1' });
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
+    expect(mockCreateInTx).toHaveBeenCalledExactlyOnceWith(db, expect.objectContaining({ name: 'MESSAGE_RESEND_QUEUED', channelId: 'ch-001', userId: 'user-1', attributes: { messageId: 5, metaDataId: 1 } }));
     expect(result.value).toEqual({ messageId: 5, metaDataId: 1, status: 'QUEUED' });
     // Re-enqueued with a fresh retry budget.
     expect(set).toHaveBeenCalledWith({ status: 'QUEUED', sendAttempts: 0 });
@@ -418,7 +428,7 @@ describe('MessageReprocessService.resendDestination', () => {
     mockUpdateCapture([]);
 
     expect(await MessageReprocessService.resendDestination('ch-001', 5, 1)).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringContaining('was not resent') } });
-    expect(emitEvent).not.toHaveBeenCalled();
+    expect(mockCreateInTx).not.toHaveBeenCalled();
   });
 
   it('refuses to resend content it cannot decrypt', async () => {

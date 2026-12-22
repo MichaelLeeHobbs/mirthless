@@ -191,11 +191,9 @@ describeIntegration('Deleting a message that is still worked on (real Postgres, 
       expect(refused).toMatchObject(refusal);
       expect(await received()).toEqual(['first']);
       expect(await leftBehind()).toEqual({});
-      await vi.waitFor(async () => {
-        expect(await auditEvents()).toEqual([
-          { name: 'MESSAGES_DELETED', level: 'WARN', userId: actor.userId, attributes: { deletedCount: 1, unfinishedIds: [second] } },
-        ]);
-      }, WAIT);
+      expect(await auditEvents()).toEqual([
+        { name: 'MESSAGES_DELETED', level: 'WARN', userId: actor.userId, attributes: { deletedCount: 1, unfinishedIds: [second] } },
+      ]);
     });
 
     it('it is refused when the queue takes it at the same moment', async () => {
@@ -251,11 +249,9 @@ describeIntegration('Deleting a message that is still worked on (real Postgres, 
 
       expect(await state(messageId)).toEqual(GONE);
       expect(await leftBehind()).toEqual({});
-      await vi.waitFor(async () => {
-        expect(await auditEvents()).toEqual([
-          { name: 'MESSAGE_DELETED', level: 'WARN', userId: actor.userId, attributes: { messageId, unfinished: true } },
-        ]);
-      }, WAIT);
+      expect(await auditEvents()).toEqual([
+        { name: 'MESSAGE_DELETED', level: 'WARN', userId: actor.userId, attributes: { messageId, unfinished: true } },
+      ]);
     });
   });
 

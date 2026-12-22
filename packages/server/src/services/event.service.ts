@@ -3,8 +3,8 @@ import { eq, count, desc, and, inArray, gte, lte, sql } from 'drizzle-orm';
 import { AUDIT_ACTION, type CreateEventInput, type EventListQuery } from '@galvanigraph/core-models';
 import { AUDIT_WRITE_TIMEOUT_MS, AuditService } from './audit.service.js';
 import { ServiceError } from '../lib/service-error.js';
-import { db } from '../lib/db.js';
-import { events } from '../db/schema/index.js';
+import { db, type DbTransaction } from '../lib/db.js';
+import { events, type Event } from '../db/schema/index.js';
 import { ALL_CHANNELS } from '@galvanigraph/core-models';
 import { channelIdIn, type ChannelScope } from '../lib/channel-scope.js';
 
@@ -32,6 +32,22 @@ export interface EventListResult {
     readonly total: number;
     readonly totalPages: number;
   };
+}
+
+async function insertEvent(executor: Pick<typeof db, 'insert'>, input: CreateEventInput): Promise<Event[]> {
+  return executor
+    .insert(events)
+    .values({
+      level: input.level,
+      name: input.name,
+      outcome: input.outcome,
+      userId: input.userId,
+      channelId: input.channelId,
+      serverId: input.serverId,
+      ipAddress: input.ipAddress,
+      attributes: input.attributes,
+    })
+    .returning();
 }
 
 export type EventFilter = Pick<EventListQuery, 'level' | 'name' | 'outcome' | 'userId' | 'channelId' | 'startDate' | 'endDate'>;
@@ -160,22 +176,15 @@ export class EventService {
     }));
   }
 
+  /** Throws, so the caller's change rolls back with it. */
+  static async createInTx(tx: DbTransaction, input: CreateEventInput): Promise<void> {
+    await insertEvent(tx, input);
+  }
+
   /** Internal use only. */
   static async create(input: CreateEventInput): Promise<Result<EventDetail>> {
     return tryCatch(async () => {
-      const [row] = await db
-        .insert(events)
-        .values({
-          level: input.level,
-          name: input.name,
-          outcome: input.outcome,
-          userId: input.userId,
-          channelId: input.channelId,
-          serverId: input.serverId,
-          ipAddress: input.ipAddress,
-          attributes: input.attributes,
-        })
-        .returning();
+      const [row] = await insertEvent(db, input);
 
       return {
         id: row!.id,
