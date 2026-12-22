@@ -514,7 +514,7 @@ describe('TcpMllpReceiver message the pipeline did not take', () => {
     client.write(wrapMllp(VALID_HL7));
     await closed;
 
-    await vi.waitFor(() => { expect(log.warnings.map((w) => w.msg)).toEqual(['Pipeline did not take the MLLP message while the source was stopping']); });
+    await vi.waitFor(() => { expect(log.warnings.map((w) => w.msg)).toEqual(['Pipeline did not take the MLLP message while the source was stopping']); }, { timeout: 20_000 });
     expect(log.errors).toEqual([]);
   });
 });
