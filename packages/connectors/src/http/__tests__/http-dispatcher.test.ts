@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { DEFAULT_MAX_BODY_BYTES } from '@galvanigraph/core-models';
 import * as http from 'node:http';
@@ -10,12 +10,19 @@ import type { ConnectorMessage } from '../../base.js';
 import { freePort } from '../../__fixtures__/free-port.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
 
-const DEST_PORT = await freePort();
-const DEST_HTTPS_PORT = await freePort();
+// New for each test. Node keeps a connection to a port open for the next request, and one to the
+// closed server of the test before is reset (#576).
+let destPort = 0;
+let destHttpsPort = 0;
+
+beforeEach(async () => {
+  destPort = await freePort();
+  destHttpsPort = await freePort();
+});
 
 function makeConfig(overrides?: Partial<HttpDispatcherConfig>): HttpDispatcherConfig {
   return {
-    url: `http://127.0.0.1:${String(DEST_PORT)}/receive`,
+    url: `http://127.0.0.1:${String(destPort)}/receive`,
     method: 'POST',
     headers: {},
     contentType: 'text/plain',
@@ -145,7 +152,7 @@ describe('HttpDispatcher', () => {
   });
 
   it('sends message and receives response', async () => {
-    mockServer = createMockServer(DEST_PORT);
+    mockServer = createMockServer(destPort);
     await new Promise<void>((resolve) => {
       mockServer!.server.once('listening', resolve);
     });
@@ -163,7 +170,7 @@ describe('HttpDispatcher', () => {
   });
 
   it('returns ERROR for non-2xx response', async () => {
-    mockServer = createMockServer(DEST_PORT, () => ({ status: 500, body: 'Server Error' }));
+    mockServer = createMockServer(destPort, () => ({ status: 500, body: 'Server Error' }));
     await new Promise<void>((resolve) => {
       mockServer!.server.once('listening', resolve);
     });
@@ -182,7 +189,7 @@ describe('HttpDispatcher', () => {
   });
 
   it('sends correct content and headers', async () => {
-    mockServer = createMockServer(DEST_PORT);
+    mockServer = createMockServer(destPort);
     await new Promise<void>((resolve) => {
       mockServer!.server.once('listening', resolve);
     });
@@ -207,7 +214,7 @@ describe('HttpDispatcher', () => {
   });
 
   it('sends with custom method (PUT)', async () => {
-    mockServer = createMockServer(DEST_PORT);
+    mockServer = createMockServer(destPort);
     await new Promise<void>((resolve) => {
       mockServer!.server.once('listening', resolve);
     });
@@ -230,7 +237,7 @@ describe('HttpDispatcher', () => {
   });
 
   it('errors when signal is already aborted', async () => {
-    mockServer = createMockServer(DEST_PORT);
+    mockServer = createMockServer(destPort);
     await new Promise<void>((resolve) => {
       mockServer!.server.once('listening', resolve);
     });
@@ -248,7 +255,7 @@ describe('HttpDispatcher', () => {
   });
 
   it('captures response body', async () => {
-    mockServer = createMockServer(DEST_PORT, () => ({ status: 200, body: 'Response payload here' }));
+    mockServer = createMockServer(destPort, () => ({ status: 200, body: 'Response payload here' }));
     await new Promise<void>((resolve) => {
       mockServer!.server.once('listening', resolve);
     });
@@ -264,10 +271,10 @@ describe('HttpDispatcher', () => {
     expect(result.value.content).toBe('Response payload here');
   });
 
-  const httpsUrl = `https://127.0.0.1:${String(DEST_HTTPS_PORT)}/receive`;
+  const httpsUrl = (): string => `https://127.0.0.1:${String(destHttpsPort)}/receive`;
 
   async function startHttpsServer(): Promise<void> {
-    mockHttpsServer = createMockHttpsServer(DEST_HTTPS_PORT);
+    mockHttpsServer = createMockHttpsServer(destHttpsPort);
     await new Promise<void>((resolve) => {
       mockHttpsServer!.server.once('listening', resolve);
     });
@@ -277,7 +284,7 @@ describe('HttpDispatcher', () => {
     await startHttpsServer();
 
     dispatcher = new HttpDispatcher(makeConfig({
-      url: httpsUrl,
+      url: httpsUrl(),
       tls: { ca: TEST_CERT_PEM },
     }));
     await dispatcher.onDeploy();
@@ -295,7 +302,7 @@ describe('HttpDispatcher', () => {
     await startHttpsServer();
 
     dispatcher = new HttpDispatcher(makeConfig({
-      url: httpsUrl,
+      url: httpsUrl(),
       tls: { rejectUnauthorized: false },
     }));
     await dispatcher.onDeploy();
@@ -317,8 +324,8 @@ describe('HttpDispatcher', () => {
       }),
       close: () => new Promise<void>((resolve) => { mockHttpsServer!.server.close(() => { resolve(); }); }),
     };
-    await new Promise<void>((resolve) => { mockHttpsServer!.server.listen(DEST_HTTPS_PORT, '127.0.0.1', () => { resolve(); }); });
-    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl, tls: { rejectUnauthorized: false } }));
+    await new Promise<void>((resolve) => { mockHttpsServer!.server.listen(destHttpsPort, '127.0.0.1', () => { resolve(); }); });
+    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl(), tls: { rejectUnauthorized: false } }));
     await dispatcher.onStart();
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
@@ -338,8 +345,8 @@ describe('HttpDispatcher', () => {
       }),
       close: () => new Promise<void>((resolve) => { mockHttpsServer!.server.close(() => { resolve(); }); }),
     };
-    await new Promise<void>((resolve) => { mockHttpsServer!.server.listen(DEST_HTTPS_PORT, '127.0.0.1', () => { resolve(); }); });
-    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl, tls: { rejectUnauthorized: false } }), logger);
+    await new Promise<void>((resolve) => { mockHttpsServer!.server.listen(destHttpsPort, '127.0.0.1', () => { resolve(); }); });
+    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl(), tls: { rejectUnauthorized: false } }), logger);
     await dispatcher.onStart();
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
@@ -352,7 +359,7 @@ describe('HttpDispatcher', () => {
     const { logger, warnings } = makeMockLogger();
     const server = http.createServer((_req, res) => { res.writeHead(200, { 'Content-Encoding': 'gzip' }); res.end('OK'); });
     mockServer = { server, requests: [], close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
-    await new Promise<void>((resolve) => { server.listen(DEST_PORT, '127.0.0.1', () => { resolve(); }); });
+    await new Promise<void>((resolve) => { server.listen(destPort, '127.0.0.1', () => { resolve(); }); });
     dispatcher = new HttpDispatcher(makeConfig(), logger);
     await dispatcher.onStart();
 
@@ -372,8 +379,8 @@ describe('HttpDispatcher', () => {
       }),
       close: () => new Promise<void>((resolve) => { mockHttpsServer!.server.close(() => { resolve(); }); }),
     };
-    await new Promise<void>((resolve) => { mockHttpsServer!.server.listen(DEST_HTTPS_PORT, '127.0.0.1', () => { resolve(); }); });
-    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl, tls: { rejectUnauthorized: false } }), logger);
+    await new Promise<void>((resolve) => { mockHttpsServer!.server.listen(destHttpsPort, '127.0.0.1', () => { resolve(); }); });
+    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl(), tls: { rejectUnauthorized: false } }), logger);
     await dispatcher.onStart();
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
@@ -386,7 +393,7 @@ describe('HttpDispatcher', () => {
     await startHttpsServer();
 
     // No tls options → routed through fetch, which rejects the untrusted cert.
-    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl }));
+    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl() }));
     await dispatcher.onDeploy();
     await dispatcher.onStart();
 
@@ -400,7 +407,7 @@ describe('HttpDispatcher', () => {
 
     // The client cert takes the node:https path; the self-signed server cert is not trusted.
     dispatcher = new HttpDispatcher(makeConfig({
-      url: httpsUrl,
+      url: httpsUrl(),
       tls: { cert: TEST_CERT_PEM, key: TEST_KEY_PEM, rejectUnauthorized: true },
     }));
     await dispatcher.onDeploy();
@@ -425,11 +432,11 @@ describe('HttpDispatcher', () => {
       }),
       close: () => new Promise<void>((resolve) => { mockHttpsServer!.server.close(() => { resolve(); }); }),
     };
-    mockHttpsServer.server.listen(DEST_HTTPS_PORT, '127.0.0.1');
+    mockHttpsServer.server.listen(destHttpsPort, '127.0.0.1');
     await new Promise<void>((resolve) => { mockHttpsServer!.server.once('listening', resolve); });
 
     dispatcher = new HttpDispatcher(makeConfig({
-      url: httpsUrl,
+      url: httpsUrl(),
       tls: { ca: TEST_CERT_PEM },
     }));
     await dispatcher.onDeploy();
@@ -443,9 +450,9 @@ describe('HttpDispatcher', () => {
 
 describe('HttpDispatcher per-message values, parameters and Basic auth', () => {
   it('fills the URL, parameters and headers from the message variables and sends Basic credentials', async () => {
-    mockServer = createMockServer(DEST_PORT);
+    mockServer = createMockServer(destPort);
     dispatcher = new HttpDispatcher(makeConfig({
-      url: `http://127.0.0.1:${String(DEST_PORT)}/orders/\${accession}`,
+      url: `http://127.0.0.1:${String(destPort)}/orders/\${accession}`,
       method: 'PUT',
       parameters: { site: '${site}', fixed: 'a b' },
       headers: { 'X-Site': '${site}' },
@@ -465,7 +472,7 @@ describe('HttpDispatcher per-message values, parameters and Basic auth', () => {
   });
 
   it('leaves a reference the message does not have as written', async () => {
-    mockServer = createMockServer(DEST_PORT);
+    mockServer = createMockServer(destPort);
     dispatcher = new HttpDispatcher(makeConfig({ parameters: { site: '${site}' } }));
     await dispatcher.onStart();
 
@@ -479,8 +486,8 @@ describe('HttpDispatcher URL credentials', () => {
   const withCredentials = (scheme: string, port: number): string => `${scheme}://svc:hunter2@127.0.0.1:${String(port)}/receive`;
 
   it('deploys, and fails each send without quoting the URL', async () => {
-    mockServer = createMockServer(DEST_PORT);
-    dispatcher = new HttpDispatcher(makeConfig({ url: withCredentials('http', DEST_PORT) }));
+    mockServer = createMockServer(destPort);
+    dispatcher = new HttpDispatcher(makeConfig({ url: withCredentials('http', destPort) }));
     expect((await dispatcher.onDeploy()).ok).toBe(true);
     await dispatcher.onStart();
 
@@ -494,7 +501,7 @@ describe('HttpDispatcher URL credentials', () => {
   });
 
   it('names a header whose value holds a line break, and not its value', async () => {
-    mockServer = createMockServer(DEST_PORT);
+    mockServer = createMockServer(destPort);
     dispatcher = new HttpDispatcher(makeConfig({ headers: { Authorization: 'Bearer hunter2\nline2' } }));
     await dispatcher.onStart();
 
@@ -505,7 +512,7 @@ describe('HttpDispatcher URL credentials', () => {
   });
 
   it('sends a header value that ends in a line break, which fetch trims', async () => {
-    mockServer = createMockServer(DEST_PORT);
+    mockServer = createMockServer(destPort);
     dispatcher = new HttpDispatcher(makeConfig({ headers: { 'X-Token': 'abc\n' } }));
     await dispatcher.onStart();
 
@@ -524,8 +531,8 @@ describe('HttpDispatcher URL credentials', () => {
   });
 
   it('fails a send whose message variables make the URL hold them, without quoting it', async () => {
-    mockServer = createMockServer(DEST_PORT);
-    dispatcher = new HttpDispatcher(makeConfig({ url: `http://\${login}@127.0.0.1:${String(DEST_PORT)}/receive` }));
+    mockServer = createMockServer(destPort);
+    dispatcher = new HttpDispatcher(makeConfig({ url: `http://\${login}@127.0.0.1:${String(destPort)}/receive` }));
     expect((await dispatcher.onDeploy()).ok).toBe(true);
     await dispatcher.onStart();
 
@@ -543,9 +550,9 @@ describe('HttpDispatcher URL credentials', () => {
       res.writeHead(200);
       res.end('OK');
     });
-    server.listen(DEST_HTTPS_PORT, '127.0.0.1');
+    server.listen(destHttpsPort, '127.0.0.1');
     mockHttpsServer = { server, close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
-    dispatcher = new HttpDispatcher(makeConfig({ url: withCredentials('https', DEST_HTTPS_PORT), scheme: 'HTTPS', tls: { rejectUnauthorized: false } }));
+    dispatcher = new HttpDispatcher(makeConfig({ url: withCredentials('https', destHttpsPort), scheme: 'HTTPS', tls: { rejectUnauthorized: false } }));
     expect((await dispatcher.onDeploy()).ok).toBe(true);
     await dispatcher.onStart();
 
@@ -574,8 +581,8 @@ describe('HttpDispatcher redirects', () => {
   }
 
   it.each([301, 302, 303, 307, 308])('reports a %i redirect as an error and does not follow it', async (status) => {
-    mockServer = createRedirectingServer(DEST_PORT, status);
-    dispatcher = new HttpDispatcher(makeConfig({ url: `http://127.0.0.1:${String(DEST_PORT)}/receive` }));
+    mockServer = createRedirectingServer(destPort, status);
+    dispatcher = new HttpDispatcher(makeConfig({ url: `http://127.0.0.1:${String(destPort)}/receive` }));
     await dispatcher.onDeploy();
     await dispatcher.onStart();
 
@@ -594,10 +601,10 @@ describe('HttpDispatcher redirects', () => {
       res.writeHead(302, { Location: 'https://elsewhere.example/login' });
       res.end();
     });
-    server.listen(DEST_HTTPS_PORT, '127.0.0.1');
+    server.listen(destHttpsPort, '127.0.0.1');
     mockHttpsServer = { server, close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
     dispatcher = new HttpDispatcher(makeConfig({
-      url: `https://127.0.0.1:${String(DEST_HTTPS_PORT)}/receive`, scheme: 'HTTPS', tls: { rejectUnauthorized: false },
+      url: `https://127.0.0.1:${String(destHttpsPort)}/receive`, scheme: 'HTTPS', tls: { rejectUnauthorized: false },
     }));
     await dispatcher.onDeploy();
     await dispatcher.onStart();
