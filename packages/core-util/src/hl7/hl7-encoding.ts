@@ -26,7 +26,7 @@ export function detectEncoding(mshSegment: string): Hl7Encoding {
   }
   const chars = mshSegment.slice(4).split(fieldSep)[0]!.split(/[\r\n]/)[0]!;
   if (chars.length < 3 || chars.length > 5 || new Set(chars).size !== chars.length) {
-    throw new Error(`Invalid MSH-2 encoding characters "${chars}": expected 3 to 5 distinct characters`);
+    throw new Error('Invalid MSH-2 encoding characters: expected 3 to 5 distinct characters');
   }
   return {
     fieldSep,
