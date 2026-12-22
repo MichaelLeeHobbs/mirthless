@@ -186,7 +186,8 @@ test.describe('Collection records grid', () => {
     await page.getByRole('button', { name: 'Delete record' }).click();
     await page.getByRole('dialog', { name: 'Delete record' }).getByRole('button', { name: 'Delete', exact: true }).click();
 
-    await expect(page.getByText('1–25 of 25')).toBeVisible();
+    // One page has no pager: left past the end, the reader had no way back to these.
+    await expect(page.getByText('25 records')).toBeVisible();
     await expect.poll(() => accessions(page)).toHaveLength(25);
 
     await page.getByRole('button', { name: 'Add Record' }).click();
