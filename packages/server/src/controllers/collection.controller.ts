@@ -128,7 +128,8 @@ export class CollectionController {
       return;
     }
     logger.info({ collectionId: id, recordId }, 'Collection record updated');
-    res.json({ success: true, data: result.value });
+    // Not the record: reading one takes `collections:read`, and is audited and counted (D-410).
+    res.json({ success: true, data: { id: result.value.id } });
   }
 
   static async deleteRecord(req: Request, res: Response): Promise<void> {
