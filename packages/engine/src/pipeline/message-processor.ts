@@ -8,6 +8,7 @@ import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
 import { DestinationSet, createDestinationSetProxy } from './destination-set.js';
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, serializeTransformed, type DataTypeOptions } from './data-type-handler.js';
+import { parseFailureReason } from './parse-failure.js';
 import { mergeVariables, renderDestinationTemplate } from './destination-template.js';
 import { reportUnsaved } from './report-unsaved.js';
 import { sendFailureReason } from './send-failure.js';
@@ -596,7 +597,7 @@ export class MessageProcessor {
       parseForSandbox(content, this.config.dataType, this.config.dataTypeOptions);
       return null;
     } catch (error) {
-      return `Invalid ${this.config.dataType}: ${error instanceof Error ? error.message : String(error)}`;
+      return `Invalid ${this.config.dataType}: ${parseFailureReason(error, this.config.dataType)}`;
     }
   }
 

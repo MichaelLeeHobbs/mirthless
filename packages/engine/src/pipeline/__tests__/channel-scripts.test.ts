@@ -161,11 +161,11 @@ describe('channel preprocessor', () => {
     const BROKEN = `junk ${HL7}`;
     const strip = { code: 'return rawData.slice(rawData.indexOf("MSH"));' };
 
-    async function run(scripts: PipelineConfig['scripts'], rawContent: string): Promise<{ readonly sent: unknown[]; readonly outcome: unknown; readonly kept: unknown[]; readonly alerted: unknown[] }> {
+    async function run(scripts: PipelineConfig['scripts'], rawContent: string, dataType = 'HL7V2'): Promise<{ readonly sent: unknown[]; readonly outcome: unknown; readonly kept: unknown[]; readonly alerted: unknown[] }> {
       const store = makeStore();
       const sendFn = makeSendFn();
       const alerted: unknown[] = [];
-      const config = makeConfig({ dataType: 'HL7V2', scripts, onError: async (e) => { alerted.push([e.errorType, e.errorMessage]); } });
+      const config = makeConfig({ dataType, scripts, onError: async (e) => { alerted.push([e.errorType, e.errorMessage]); } });
       const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
       const result = await processor.processMessage(makeInput(rawContent), AbortSignal.timeout(5_000));
       const value = result.ok ? result.value : null;
@@ -205,6 +205,14 @@ describe('channel preprocessor', () => {
       expect(outcome).toEqual(['ERROR', 'SOURCE']);
       expect(kept).toEqual([expect.stringMatching(/msg\.get is not a function \(as received: Invalid HL7V2: /)]);
       expect(alerted).toEqual([['SOURCE_CONNECTOR', expect.stringMatching(new RegExp(`^Script error in ${which}: .*Invalid HL7V2: `))]]);
+    });
+
+    it('DATA-GEN-04: the stored reason and the alert quote nothing of the message', async () => {
+      const { outcome, kept, alerted } = await run({}, 'ZEBRA^JANE', 'JSON');
+
+      expect(outcome).toEqual(['ERROR', 'SOURCE']);
+      expect(kept).toEqual(['Invalid JSON: unexpected character']);
+      expect(alerted).toEqual([['SOURCE_CONNECTOR', 'Invalid JSON: unexpected character']]);
     });
 
     it('the reason is the script\'s alone when the message was readable', async () => {
