@@ -6,7 +6,7 @@ import { SettingsService } from './settings.service.js';
 import { DataPrunerService, type PruneAllResult } from './data-pruner.service.js';
 import { inTurn } from '../lib/channel-turns.js';
 import { emitEvent } from '../lib/event-emitter.js';
-import { foundOrThrow } from '../lib/service-error.js';
+import { foundOrThrow, ServiceError } from '../lib/service-error.js';
 import logger from '../lib/logger.js';
 
 const JOB_NAME = 'data-pruner-auto';
@@ -39,27 +39,31 @@ let lastRunResult: PrunerLastRunResult | null = null;
 let lastRunAt: string | null = null;
 let workerRegistered = false;
 
+async function readEnabled(): Promise<boolean> {
+  return foundOrThrow(await SettingsService.getByKey('pruner.enabled'))?.value === 'true';
+}
+
 async function readSchedule(): Promise<UpdatePrunerScheduleInput> {
-  const enabled = foundOrThrow(await SettingsService.getByKey('pruner.enabled'));
+  const enabled = await readEnabled();
   const cron = foundOrThrow(await SettingsService.getByKey('pruner.cron_expression'));
-  return { enabled: enabled?.value === 'true', cronExpression: cron?.value ?? DEFAULT_CRON };
+  return { enabled, cronExpression: cron?.value ?? DEFAULT_CRON };
 }
 
 /** A job may come from a schedule that should be gone, or have been sent before the pruner was turned off. */
 async function runScheduled(): Promise<void> {
-  const schedule = await tryCatch(readSchedule);
-  if (schedule.ok && !schedule.value.enabled) {
+  const enabled = await tryCatch(readEnabled);
+  if (enabled.ok && !enabled.value) {
     logger.info({ component: 'pruner' }, 'Auto data pruner is off: nothing pruned');
     return;
   }
-  logger.info({ component: 'pruner' }, 'Auto data pruner triggered');
-  const result = schedule.ok ? await DataPrunerService.pruneAll() : schedule;
+  if (enabled.ok) logger.info({ component: 'pruner' }, 'Auto data pruner triggered');
+  const result = enabled.ok ? await DataPrunerService.pruneAll() : enabled;
   const now = new Date().toISOString();
   lastRunAt = now;
 
   if (!result.ok) {
     lastRunResult = { ...NOTHING_PRUNED, failed: true, completedAt: now };
-    logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Auto data pruner failed');
+    logger.error({ errMsg: result.error.message, stack: result.error.stack }, enabled.ok ? 'Auto data pruner failed' : 'Whether the auto data pruner is on could not be read: nothing pruned');
     return;
   }
   const { channelsPruned, totalDeleted, failedChannelIds, expiredRecordsDeleted, expiredRecordsComplete, expiredRecordsFailed } = result.value;
@@ -127,6 +131,8 @@ export class PrunerSchedulerService {
     return inTurn(JOB_NAME, () => tryCatch(async () => {
       const { enabled, cronExpression } = input;
       const boss = getBoss();
+      // Turning it off needs no queue: each job asks the setting.
+      if (enabled && !boss) throw new ServiceError('UNAVAILABLE', 'The job queue is not running, so the pruner cannot be scheduled.');
 
       const saved = await SettingsService.bulkUpsert([
         {

@@ -12,6 +12,7 @@
 - [ ] Enabling schedule creates pg-boss cron job
 - [ ] Disabling schedule removes pg-boss cron job *(automated: pruner-schedule.itest.ts)*
 - [ ] When the queue refuses the change, the request fails and the settings stay as they were *(automated: pruner-schedule.itest.ts)*
+- [ ] While the job queue is not running, turning the pruner on is refused with 503 and turning it off works *(automated: pruner-scheduler.service.test.ts)*
 - [ ] Invalid cron expression returns 400
 - [ ] Requires settings:write permission
 
