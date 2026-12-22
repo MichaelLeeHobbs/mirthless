@@ -217,7 +217,7 @@ describeIntegration('what scripts log (real Postgres)', () => {
         messageId = await send(id);
       });
 
-      const at = { channelId, messageId: String(messageId) };
+      const at = { channelId, messageId };
       const of = `channel ${channelId}, message ${String(messageId)}`;
       const destination = `${of}, destination 1`;
       const firstPoll = serverLines().findIndex((l) => l['script'] === 'JavaScript source');

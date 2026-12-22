@@ -142,7 +142,7 @@ export class QueueConsumer {
     this.queueReadFailing = false;
 
     const messages = [...(dequeueResult.value as readonly QueuedMessage[])]
-      .sort((a, b) => Number(a.messageId) - Number(b.messageId));
+      .sort((a, b) => a.messageId - b.messageId);
     let failed = 0;
     for (let i = 0; i < messages.length; i++) {
       if (this.stopRequested) {

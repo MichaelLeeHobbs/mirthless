@@ -1038,6 +1038,16 @@ When one of the server's own database statements fails, the error text says why 
 - **Log:** the statement is in a field of its own, `statement`, beside `errMsg`. On the request line of a 500 it is `err.statement`. More error lines now have `name` and `stack` too.
 - **API clients:** `POST /connectors/test` answers 500 `INTERNAL` when the database could not be read for a certificate, and `POST /channels/import/mirth` when the import failed for a reason that is not in the file. So does `PUT /channels/{id}/dependencies` when the existing dependencies could not be read. All three were 400. A file or a setting that is wrong is still 400.
 
+## The id of a message is a number everywhere (D-463, #686)
+
+The answers of `POST /channels/:id/send-message`, `POST /channels/:id/messages/:msgId/reprocess` and `bulk-reprocess` gave the id of the new message as text (`"messageId": "47"`), and the lists gave it as a number. They all give a number now (`"messageId": 47`).
+
+- **API clients:** a client that reads the id strictly as text, or compares it with text, needs a change. One that puts it in an address needs none. The id can go into `bulk-reprocess` and `DELETE /messages/bulk` as it is.
+- **Scripts:** `routeMessage(...).messageId`, `connectorMessage.messageId` in a JavaScript destination and `$s('sourceMessageId')` in a channel that takes messages from another channel are numbers. Look for `===`, `!==`, `switch`, `typeof` and text methods such as `padStart` on them, and for `+`, which adds two numbers where it joined two texts. An id that a script stored before the upgrade, in a map or a collection, is still text: compare with `String(...)` on both sides.
+- **Log:** `messageId` is a number in every line. A log query that looks for `"messageId":"47"` has to look for `"messageId":47`. The audit event of a reprocess has `newMessageId` as a number too.
+- **Database destinations:** `${messageId}` puts the same value into a column as before, text or number. Only a JSON value that a MySQL statement makes of it (`JSON_OBJECT`) has a number where it had text.
+- **Alerts (#693):** the warning that an alert could not be handed to its target channel now says why, in `errMsg`, and for a failed database statement in `statement`.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

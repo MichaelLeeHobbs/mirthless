@@ -296,7 +296,7 @@ export class MessageService {
       // keeps failing sinks behind messages that have not been tried yet.
       const order = rotate ? sql`send_attempts ASC, message_id ASC` : sql`message_id ASC`;
       const result = await db.execute<{
-        channelId: string; messageId: number; metaDataId: number;
+        channelId: string; messageId: string; metaDataId: number;
         connectorName: string | null; status: string; sendAttempts: number; errorCode: number;
       }>(sql`
         UPDATE connector_messages
@@ -321,7 +321,7 @@ export class MessageService {
           send_attempts AS "sendAttempts",
           error_code AS "errorCode"
       `);
-      return result.rows as unknown as readonly ConnectorMessage[];
+      return result.rows.map((row) => ({ ...row, messageId: Number(row.messageId) })) as unknown as readonly ConnectorMessage[];
     });
   }
 
@@ -713,7 +713,7 @@ export class MessageService {
           )`
         : sql``;
 
-      const result = await db.execute<{ message_id: number; correlation_id: string }>(sql`
+      const result = await db.execute<{ message_id: string; correlation_id: string }>(sql`
         WITH new_msg AS (
           ${correlationInsert}
           RETURNING id, correlation_id
@@ -733,7 +733,7 @@ export class MessageService {
         SELECT id AS message_id, correlation_id FROM new_msg
       `);
 
-      const messageId = result.rows[0]!.message_id;
+      const messageId = Number(result.rows[0]!.message_id);
       const resolvedCorrelationId = result.rows[0]!.correlation_id;
 
       emitMessageNew(channelId);

@@ -296,7 +296,7 @@ describe('MessageService', () => {
   });
 
   describe('dequeue', () => {
-    it('returns queued messages using FOR UPDATE SKIP LOCKED', async () => {
+    it('returns queued messages, with the id as a number, using FOR UPDATE SKIP LOCKED', async () => {
       const queuedRow = {
         channelId: CHANNEL_ID,
         messageId: 10,
@@ -306,7 +306,8 @@ describe('MessageService', () => {
         sendAttempts: 0,
         errorCode: 0,
       };
-      mockExecute.mockResolvedValue({ rows: [queuedRow] });
+      // Postgres gives a bigint as text.
+      mockExecute.mockResolvedValue({ rows: [{ ...queuedRow, messageId: '10' }] });
 
       const result = await MessageService.dequeue(CHANNEL_ID, 1, 5);
 
@@ -534,7 +535,7 @@ describe('MessageService', () => {
 
   describe('initializeMessage', () => {
     it('persists the message even when no content rows are provided (PRODUCTION/METADATA/DISABLED)', async () => {
-      mockExecute.mockResolvedValue({ rows: [{ message_id: 7, correlation_id: 'corr-7' }] });
+      mockExecute.mockResolvedValue({ rows: [{ message_id: '7', correlation_id: 'corr-7' }] });
 
       const result = await MessageService.initializeMessage(CHANNEL_ID, SERVER_ID, 'Source', []);
 
@@ -549,7 +550,7 @@ describe('MessageService', () => {
     });
 
     it('inserts content rows bound to the new message id (never currval)', async () => {
-      mockExecute.mockResolvedValue({ rows: [{ message_id: 8, correlation_id: 'corr-8' }] });
+      mockExecute.mockResolvedValue({ rows: [{ message_id: '8', correlation_id: 'corr-8' }] });
 
       const result = await MessageService.initializeMessage(CHANNEL_ID, SERVER_ID, 'Source', [
         { metaDataId: 0, contentType: 1, content: 'RAW', dataType: 'HL7V2' },
