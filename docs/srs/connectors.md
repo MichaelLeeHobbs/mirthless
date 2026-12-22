@@ -60,6 +60,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DST-10 | A destination shall record a message as SENT only when its partner has confirmed it at the level its protocol defines: an HL7 acceptance, an HTTP success status or one CONN-HTTP-07 names, a C-STORE success or warning status, a broker confirmation, a mail server's acceptance, a completed statement or file write, a target channel that recorded the message without an error, or a script that ended without an error; the one exception is CONN-TCP-08. | P1 | Test | Proposed |
 | CONN-DST-11 | A halt shall end, within 10 seconds and whether or not the partner answers, every connection attempt, wait and send of the channel's connectors, except a database statement, file write, DICOM send, script or send to another channel already begun; PIPE-LIF-02 says what becomes of the message. | P1 | Test | Proposed |
 | CONN-DST-12 | Every destination shall have a send time limit, 30 seconds unless set otherwise and at most 5 minutes, enforced as PIPE-RTE-05 says. | P1 | Test | Proposed |
+| CONN-DST-13 | An HTTP or FHIR destination shall store a gzip, deflate or br answer decompressed, and an answer it cannot decompress or read shall not change whether the message counts as sent: it shall be stored as far as it could be read, with a warning in the log. | P1 | Test | Proposed |
 
 - CONN-DST-01: source: docs/user/connector-reference.md "what it does" of each type; D-136, D-227, D-231, D-266. From reading `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`, the DICOM Sender does not read the C-STORE status (CONN-DCM-04).
 - CONN-DST-02: source: D-212 (a five-minute limit behind each connector's own); docs/user/connector-reference.md `responseTimeout`, `timeout`, "A send that takes over 30 seconds is an ERROR"; docs/standards/CodingStandard.md as summarised in AGENTS.md "All async operations need timeouts". A file write and a send to another channel have no limit of their own.
@@ -73,6 +74,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DST-10: source: srs-debate 2026-11-24, finding C7 (Contractor 6, Customer 5, Tester 4). Replaces CONN-DST-01: when this row is accepted, that row becomes Superseded by CONN-DST-10.
 - CONN-DST-11: source: srs-debate 2026-11-24, finding C8 (Tester 3; Contractor 7, Domain 7, Scope 2 on PIPE-LIF-02). Replaces CONN-DST-07: when this row is accepted, that row becomes Superseded by CONN-DST-11.
 - CONN-DST-12: source: srs-debate 2026-11-24, finding C18 (Scope 3). Replaces CONN-DST-02: when this row is accepted, that row becomes Superseded by CONN-DST-12.
+- CONN-DST-13: source: D-358, D-420, #441. Not met when `fetch` cannot decompress the answer: the send fails (#562).
 
 ## Configuration and Test Connection (CFG)
 

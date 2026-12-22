@@ -73,14 +73,14 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-ISO-03 | While a script of one channel computes without pause until its time limit, every other channel shall still start processing a received message, and the health check shall still answer, within 1 second. | P1 | Test | Proposed |
 | SCR-ISO-04 | When a script uses more memory than the limit set for scripts, the system shall end that script and show its message as error; the server and every other channel shall keep running. | P1 | Test | Proposed |
 | SCR-ISO-05 | A script shall reach no file, process, environment value, module, network address, database or other channel's data except through the functions this area and Shared data name. | P1 | Test | Proposed |
-| SCR-ISO-06 | A script's HTTP call shall return a redirect to the script instead of following it, fail when the response is larger than 10 MB, and fail after its own time limit, 30 seconds unless the script sets another. | P2 | Test | Proposed |
+| SCR-ISO-06 | A script's HTTP call shall return a redirect to the script instead of following it, fail when the response is larger than 10 MB as received or decompressed, and fail after its own time limit, 30 seconds unless the script sets another. | P2 | Test | Proposed |
 
 - SCR-ISO-01: source: D-212, D-300, D-323, D-184; docs/ops/resource-and-observability.md "Resource Sizing"; the range is from the channel schema. Building the script's surroundings and reading its result back each have a limit of their own, as long as the script's (D-323).
 - SCR-ISO-02: source: D-340; docs/ops/resource-and-observability.md "A script that hangs the server": 60 seconds, then up to 8 to record the hold. The restart needs a supervisor that starts the server again (the shipped deployment has one, OPS-RUN-03). Stays needed as the last resort once SCR-ISO-03 holds.
 - SCR-ISO-03: source: docs/user/capabilities.md "Write scripts in JavaScript or TypeScript" (Limits); ROADMAP "Remaining for v1.0" (worker threads); #348 ("within a stated latency"), #402; D-212. The 1 second is the drafter's number.
 - SCR-ISO-04: source: #402, #348; packages/engine/src/sandbox/README.md "Notes / limitations" (no memory limit today). The size of the limit is in no source.
 - SCR-ISO-05: source: docs/design/04-transformer-sandbox.md "The Problem"; docs/user/scripting-api.md "What a script does not have"; D-129, D-206, D-223, D-329, D-339. Conflict: SECURITY.md and scripting-api.md promise best effort, not a boundary, and tell sites to trust script authors with the server; design 04's goal kept as the rule, and #402 asks for the decision that could meet it.
-- SCR-ISO-06: source: docs/user/scripting-api.md "Optional IO bridges"; D-227 for the reason redirects are not followed; the 30 seconds is from code. Which addresses a call may reach is SEC-NET-01 and SEC-NET-02 (D-235).
+- SCR-ISO-06: source: docs/user/scripting-api.md "Optional IO bridges"; D-227 for the reason redirects are not followed; D-420 for the decompressed size; the 30 seconds is from code. Which addresses a call may reach is SEC-NET-01 and SEC-NET-02 (D-235).
 
 ## Errors and logging (ERR)
 
