@@ -49,4 +49,5 @@
 - [ ] Cancel button closes dialog without restoring
 - [ ] Restore button triggers restore
 - [ ] Result summary table shown after restore
+- [ ] Pages opened shortly before the restore are read again once it is answered, or its answer is lost; unsaved edits stay *(automated: use-backup.test.tsx, unsaved-edits.test.tsx)*
 - [ ] Error alert shown on failure
