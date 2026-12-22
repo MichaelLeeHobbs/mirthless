@@ -53,7 +53,7 @@ function emitStateChange(channelId: string, state: ChannelState): void {
 
 /** The channel stays deployed and stopped, so it can be started once the cause is fixed. */
 function notRunning(action: 'deployed' | 'redeployed', channelId: string, cause: Error): ServiceError {
-  logger.error({ channelId, errMsg: cause.message }, `Channel was ${action} but could not start`);
+  logger.error({ channelId, ...errorInfo(cause) }, `Channel was ${action} but could not start`);
   emitStateChange(channelId, CHANNEL_STATE.STOPPED);
   return new ServiceError('CONFLICT', `Channel was ${action} but is stopped. ${cause.message}`);
 }
@@ -65,7 +65,7 @@ function notRunning(action: 'deployed' | 'redeployed', channelId: string, cause:
  */
 async function withConfigReferences(channel: ChannelDetail): Promise<ChannelDetail> {
   const references = await ConfigMapService.references();
-  if (!references.ok) throw new ServiceError('INTERNAL', `Could not load the configuration map: ${references.error.message}`);
+  if (!references.ok) throw new ServiceError('INTERNAL', `Could not load the configuration map: ${references.error.message}`, undefined, { cause: references.error });
   const sourceProps = resolveConfigReferences(channel.sourceConnectorProperties, references.value);
   return {
     ...channel,
@@ -120,10 +120,10 @@ async function recordOrUndo(bundle: DeploymentBundle, context: AuditContext | un
   const undone = await tryCatch(() => getEngine().undeploy(channelId));
   if (!undone.ok) {
     logger.error({ channelId, ...errorInfo(undone.error) }, 'Could not undeploy a channel whose deployment was not recorded');
-    throw new ServiceError('INTERNAL', `The deployment could not be recorded, and the channel could not be undeployed: it is deployed and stopped, and a restart would not run this version. Undeploy it. ${recorded.error.message}`);
+    throw new ServiceError('INTERNAL', `The deployment could not be recorded, and the channel could not be undeployed: it is deployed and stopped, and a restart would not run this version. Undeploy it. ${recorded.error.message}`, undefined, { cause: recorded.error });
   }
   emitStateChange(channelId, CHANNEL_STATE.UNDEPLOYED);
-  throw new ServiceError('INTERNAL', `Channel was not deployed: the deployment could not be recorded, so a restart would not run it. ${recorded.error.message}`);
+  throw new ServiceError('INTERNAL', `Channel was not deployed: the deployment could not be recorded, so a restart would not run it. ${recorded.error.message}`, undefined, { cause: recorded.error });
 }
 
 /** Start (and pause) a just-deployed channel as its initial state asks. */
@@ -181,7 +181,7 @@ function assertUndeployable(channelId: string): void {
 async function markUndeployed(channelId: string, undeployed: boolean): Promise<void> {
   const marked = await DeploymentRecordService.markUndeployed(channelId, undeployed);
   if (!marked.ok) {
-    throw new ServiceError('INTERNAL', `Channel was not undeployed: the server could not record it, so a restart would bring it back. ${marked.error.message}`);
+    throw new ServiceError('INTERNAL', `Channel was not undeployed: the server could not record it, so a restart would bring it back. ${marked.error.message}`, undefined, { cause: marked.error });
   }
 }
 
@@ -315,7 +315,7 @@ export class DeploymentService {
       // large backlog must not hold up the start, and the channel is already
       // taking new messages. Recovery logs its own failures.
       void deployed.recoverOnce().catch((err: unknown) => {
-        logger.error({ channelId, errMsg: err instanceof Error ? err.message : String(err) }, 'Channel recovery failed');
+        logger.error({ channelId, ...errorInfo(err) }, 'Channel recovery failed');
       });
 
       emitEvent({
@@ -373,7 +373,7 @@ export class DeploymentService {
       emitStateChange(channelId, state);
 
       if (!result.ok) {
-        logger.error({ channelId, errMsg: result.error.message }, 'A channel was halted, but a connector did not halt');
+        logger.error({ channelId, ...errorInfo(result.error) }, 'A channel was halted, but a connector did not halt');
         throw new ServiceError('CONFLICT', `The channel is halted, but: ${result.error.message}`);
       }
       return { channelId, state };
@@ -620,7 +620,7 @@ async function orderForDeploy<T extends { readonly id: string }>(channels: reado
   const edgesResult = await ChannelDependencyService.listAll();
   if (!edgesResult.ok) {
     logger.error(
-      { errMsg: edgesResult.error.message, channelCount: channels.length },
+      { ...errorInfo(edgesResult.error), channelCount: channels.length },
       'Failed to load channel dependencies; skipping auto-deploy. Deploy channels manually once the database is reachable.',
     );
     return null;

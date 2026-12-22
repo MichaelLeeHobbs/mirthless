@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { config } from '../config/index.js';
@@ -35,7 +36,7 @@ export function buildPoolConfig(): pg.PoolConfig {
 const pool = new pg.Pool(buildPoolConfig());
 
 pool.on('error', (err) => {
-  logger.error({ errMsg: err.message, stack: err.stack }, 'Unexpected database pool error');
+  logger.error(errorInfo(err), 'Unexpected database pool error');
 });
 
 export { pool };

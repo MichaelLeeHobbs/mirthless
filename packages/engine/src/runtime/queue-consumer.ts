@@ -131,7 +131,7 @@ export class QueueConsumer {
 
     if (!dequeueResult.ok) {
       const errorMessage = `Queued destination ${String(this.config.metaDataId)} could not read its queue: ${dequeueResult.error.message}`;
-      this.reportRetriedRead('queue', errorMessage);
+      this.reportRetriedRead('queue', errorMessage, dequeueResult.error);
       // Alert on the first failure of a streak, not on every poll.
       if (!this.queueReadFailing) {
         this.queueReadFailing = true;
@@ -187,7 +187,7 @@ export class QueueConsumer {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       const errorMessage = `Queued destination ${String(this.config.metaDataId)} poll failed: ${message}`;
-      this.reportRetriedRead('poll', errorMessage);
+      this.reportRetriedRead('poll', errorMessage, e);
       await this.alert(errorMessage).catch(() => undefined);
     }
   }
@@ -206,6 +206,7 @@ export class QueueConsumer {
       await this.reportUnread(msg,
         `Queued destination ${String(msg.metaDataId)} could not load message ${String(msg.messageId)} ` +
         `to deliver it: ${contentResult.error.message}. It stays queued and is retried.`,
+        contentResult.error,
       );
       return 'RETRY_LATER';
     }
@@ -222,6 +223,7 @@ export class QueueConsumer {
       await this.reportUnread(msg,
         `Queued destination ${String(msg.metaDataId)} could not load the variables of message ${String(msg.messageId)}: ` +
         `${variablesResult.error.message}. It stays queued and is retried.`,
+        variablesResult.error,
       );
       return 'RETRY_LATER';
     }
@@ -327,13 +329,13 @@ export class QueueConsumer {
     const what = `delivered message ${String(msg.messageId)}, but the source's after-processing action`;
     const delivered = await this.store.isFullyDelivered(this.config.channelId, msg.messageId);
     if (!delivered.ok) {
-      await this.reportActionNotRun(msg, `Queued destination ${String(msg.metaDataId)} ${what} did not run: the message's state could not be read: ${delivered.error.message}`);
+      await this.reportActionNotRun(msg, `Queued destination ${String(msg.metaDataId)} ${what} did not run: the message's state could not be read: ${delivered.error.message}`, delivered.error);
       return;
     }
     if (!delivered.value) return;
     const raw = await this.store.loadContent(this.config.channelId, msg.messageId, 0, CONTENT_TYPE.RAW);
     if (!raw.ok) {
-      await this.reportActionNotRun(msg, `Queued destination ${String(msg.metaDataId)} ${what} did not run: ${raw.error.message}`);
+      await this.reportActionNotRun(msg, `Queued destination ${String(msg.metaDataId)} ${what} did not run: ${raw.error.message}`, raw.error);
       return;
     }
     // Gone: the pipeline saw the message finished too, ran the action itself
@@ -377,30 +379,30 @@ export class QueueConsumer {
     return this.saved(msg, 'why a destination failed', this.store.storeContent(this.config.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.ERROR, reason, 'TEXT'));
   }
 
-  private async reportUnread(msg: QueuedMessage, errorMessage: string): Promise<void> {
-    this.reportRetriedRead(msg.messageId, errorMessage, msg.messageId);
+  private async reportUnread(msg: QueuedMessage, errorMessage: string, error: Error): Promise<void> {
+    this.reportRetriedRead(msg.messageId, errorMessage, error, msg.messageId);
     await this.alertOnce(errorMessage);
   }
 
   /** Not tried again, so each one is reported. */
-  private async reportActionNotRun(msg: QueuedMessage, errorMessage: string): Promise<void> {
-    this.reportRead(errorMessage, msg.messageId);
+  private async reportActionNotRun(msg: QueuedMessage, errorMessage: string, error: Error): Promise<void> {
+    this.reportRead(errorMessage, error, msg.messageId);
     await this.alert(errorMessage);
   }
 
-  private reportRetriedRead(of: string | number, errorMessage: string, messageId?: number): void {
+  private reportRetriedRead(of: string | number, errorMessage: string, error: unknown, messageId?: number): void {
     const now = Date.now();
     for (const [key, at] of this.readFailuresReported) {
       if (now - at >= READ_FAILURE_REPEAT_MS) this.readFailuresReported.delete(key);
     }
     if (this.readFailuresReported.has(of)) return;
     this.readFailuresReported.set(of, now);
-    this.reportRead(errorMessage, messageId);
+    this.reportRead(errorMessage, error, messageId);
   }
 
-  private reportRead(errorMessage: string, messageId?: number): void {
+  private reportRead(errorMessage: string, error: unknown, messageId?: number): void {
     const { channelId, metaDataId, onReadFailure } = this.config;
-    onReadFailure?.({ channelId, metaDataId, messageId, errorMessage });
+    onReadFailure?.({ channelId, metaDataId, messageId, errorMessage, error });
   }
 
   private async alertOnce(errorMessage: string): Promise<void> {

@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { eq, and, sql, type SQL } from 'drizzle-orm';
 import { db } from '../lib/db.js';
@@ -136,7 +137,7 @@ export class DataPrunerService {
         const pruned = await tryCatch(deleteOldMessages(ch.id, cutoff));
         if (!pruned.ok) {
           failedChannelIds.push(ch.id);
-          logger.error({ channelId: ch.id, errMsg: pruned.error.message }, 'Data pruner failed for channel');
+          logger.error({ channelId: ch.id, ...errorInfo(pruned.error) }, 'Data pruner failed for channel');
           continue;
         }
         if (pruned.value > 0) {
@@ -146,7 +147,7 @@ export class DataPrunerService {
       }
 
       const swept = await tryCatch(sweepLeftoverRows(budgetMs / 2));
-      if (!swept.ok) logger.error({ errMsg: swept.error.message }, 'Data pruner could not look for rows that deleted messages left behind');
+      if (!swept.ok) logger.error(errorInfo(swept.error), 'Data pruner could not look for rows that deleted messages left behind');
       const leftoverRowsComplete = swept.ok && swept.value.complete;
       if (!leftoverRowsComplete) logger.info('Data pruner did not get to every row that deleted messages may have left behind; the next run goes on');
       const expired = await pruneExpiredRecords(budgetMs / 2);

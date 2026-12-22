@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { AUDIT_ACTION, type UpsertConfigMapEntryInput, type BulkUpsertConfigMapInput, type ConfigMapQuery } from '@galvanigraph/core-models';
 import { ConfigMapService } from '../services/config-map.service.js';
@@ -12,7 +13,7 @@ export class ConfigMapController {
     const result = await ConfigMapService.list(query);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list config map entries');
+      logger.error(errorInfo(result.error), 'Failed to list config map entries');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }
@@ -52,7 +53,7 @@ export class ConfigMapController {
     const result = await ConfigMapService.upsert(category, name, input.value, context);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack, category, name }, 'Failed to upsert config map entry');
+      logger.error({ ...errorInfo(result.error), category, name }, 'Failed to upsert config map entry');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }
@@ -67,7 +68,7 @@ export class ConfigMapController {
     const result = await ConfigMapService.bulkUpsert(input.entries, context);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to bulk upsert config map entries');
+      logger.error(errorInfo(result.error), 'Failed to bulk upsert config map entries');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

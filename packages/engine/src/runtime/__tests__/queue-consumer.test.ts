@@ -9,7 +9,7 @@ function ok<T>(value: T): Result<T> {
 }
 
 function fail(message: string): Result<never> {
-  return { ok: false, value: null, error: { message, code: 'ERROR' } } as unknown as Result<never>;
+  return { ok: false, value: null, error: new Error(message) } as unknown as Result<never>;
 }
 
 function makeConfig(overrides?: Partial<QueueConsumerConfig>): QueueConsumerConfig {
@@ -236,7 +236,7 @@ describe('QueueConsumer', () => {
 
       const onStoreFailure = vi.fn();
       const reported = (): unknown[] => onStoreFailure.mock.calls.map((c: unknown[]) => c[0]);
-      const failure = (what: string): unknown => ({ channelId: CH, messageId: 12, metaDataId: 1, what, errorMessage: 'db down' });
+      const failure = (what: string): unknown => ({ channelId: CH, messageId: 12, metaDataId: 1, what, error: new Error('db down') });
       const refuse = (write: 'storeContent' | 'incrementStats' | 'release' | 'updateConnectorMessageStatus'): MessageStore => {
         const store = makeStore();
         (store[write] as ReturnType<typeof vi.fn>).mockResolvedValue(fail('db down'));

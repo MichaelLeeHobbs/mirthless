@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { PrunerSchedule } from '../services/pruner-schedule.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
@@ -10,7 +11,7 @@ export class PrunerSchedulerController {
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to get pruner status');
+      logger.error(errorInfo(result.error), 'Failed to get pruner status');
       res.status(status).json({ success: false, error: errorResponse(result.error) });
       return;
     }
@@ -24,7 +25,7 @@ export class PrunerSchedulerController {
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
-      if (status === 500) logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to update pruner schedule');
+      if (status === 500) logger.error(errorInfo(result.error), 'Failed to update pruner schedule');
       res.status(status).json({ success: false, error: errorResponse(result.error) });
       return;
     }

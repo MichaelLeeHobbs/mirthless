@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { holdsPermission, type SetAssignmentsInput, type CreateUserInput, type UpdateUserInput, type ChangePasswordInput, type ChangeOwnPasswordInput, type DeleteUserQuery } from '@galvanigraph/core-models';
 import { UserService } from '../services/user.service.js';
@@ -30,7 +31,7 @@ export class UserController {
     const result = await UserService.listUsers();
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list users');
+      logger.error(errorInfo(result.error), 'Failed to list users');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

@@ -4,7 +4,7 @@
 
 import { tryCatch, type Result } from 'stderr-lib';
 import { CODE_TEMPLATE_CONTEXTS } from '@galvanigraph/core-models';
-import { isPlainObject } from '@galvanigraph/core-util';
+import { errorInfo, isPlainObject } from '@galvanigraph/core-util';
 import logger from '../lib/logger.js';
 import { mirthOnlyTemplateWarning } from './mirth-only-constructs.js';
 import { getString, stringList, toRecordList } from './mirth-xml.js';
@@ -153,7 +153,7 @@ interface ImportedLibrary {
 }
 
 function notImported(what: string, error: Error): string {
-  logger.error({ errMsg: error.message, stack: error.stack, what }, 'Part of a Mirth import was not imported');
+  logger.error({ ...errorInfo(error), what }, 'Part of a Mirth import was not imported');
   return `${what} was not imported: ${error.message}`;
 }
 

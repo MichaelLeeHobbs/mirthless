@@ -129,7 +129,7 @@ describe('the message', () => {
     });
 
     expect(status).toBe('SENT');
-    expect(failures).toEqual([{ channelId: 'ch', messageId: 7, metaDataId: 0, what: 'what a script logged', errorMessage: 'disk full' }]);
+    expect(failures).toEqual([{ channelId: 'ch', messageId: 7, metaDataId: 0, what: 'what a script logged', error: new Error('disk full') }]);
   });
 
   // Another message's script can run while the log is stored.

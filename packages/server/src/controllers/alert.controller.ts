@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type {
   CreateAlertInput,
@@ -17,7 +18,7 @@ export class AlertController {
     const result = await AlertService.list(query);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list alerts');
+      logger.error(errorInfo(result.error), 'Failed to list alerts');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

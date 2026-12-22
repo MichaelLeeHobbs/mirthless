@@ -34,7 +34,7 @@ export class AuthController {
 
     if (!result.ok) {
       if (!SIGN_IN_REFUSALS.some((code) => isServiceError(result.error, code))) {
-        logger.error({ ...errorInfo(result.error) }, 'Could not check a sign-in');
+        logger.error(errorInfo(result.error), 'Could not check a sign-in');
         res.status(503).json({ success: false, error: { code: 'UNAVAILABLE', message: 'Sign-in is not possible right now. Try again shortly.' } });
         return;
       }
@@ -67,7 +67,7 @@ export class AuthController {
 
     if (!result.ok && !isServiceError(result.error, 'UNAUTHORIZED')) {
       // The token may be good: clearing the cookie would sign the person out (#473).
-      logger.error({ ...errorInfo(result.error) }, 'Could not refresh a session');
+      logger.error(errorInfo(result.error), 'Could not refresh a session');
       res.status(503).json({ success: false, error: { code: 'UNAVAILABLE', message: 'The session cannot be refreshed right now; try again shortly' } });
       return;
     }
@@ -100,7 +100,7 @@ export class AuthController {
 
     if (!result.ok) {
       // The cookie stays: the session it renews is still open.
-      logger.error({ ...errorInfo(result.error) }, 'Could not end a session');
+      logger.error(errorInfo(result.error), 'Could not end a session');
       res.status(503).json({ success: false, error: { code: 'UNAVAILABLE', message: 'The session could not be ended. Try again shortly.' } });
       return;
     }

@@ -65,7 +65,7 @@ async function run(scripts: DestinationConfig['scripts'] = {}, overrides: Partia
   return result.value;
 }
 
-const failure = (metaDataId: number, what: string): unknown => ({ channelId: CHANNEL, messageId: MESSAGE, metaDataId, what, errorMessage: 'db refused it' });
+const failure = (metaDataId: number, what: string): unknown => ({ channelId: CHANNEL, messageId: MESSAGE, metaDataId, what, error: new Error('db refused it') });
 
 describe('a delivered destination whose answer cannot be stored', () => {
   it.each([
@@ -159,4 +159,27 @@ it('reports content that was to be removed once a message was done, and could no
   expect(await run()).toMatchObject({ status: 'SENT' });
 
   expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith(failure(0, 'the removal of the content of a completed message'));
+});
+
+describe('a write that fails while the message can still be failed for it (#688)', () => {
+  const refuseStatus = (metaDataId: number, refused: string): void => {
+    store.updateConnectorMessageStatus.mockImplementation(async (_c: string, _m: number, id: number, status: string) =>
+      (id === metaDataId && status === refused ? fail('db refused it') : ok(undefined)));
+  };
+  it.each([
+    ['what is to be sent', () => { refuseContent(CONTENT_TYPE.SENT); }, PARTNER, 'what a destination is to send', 'NEVER'],
+    ['a place in the queue', () => { store.enqueue.mockResolvedValue(fail('db refused it')); }, PARTNER, 'the QUEUED status of a destination', 'ALWAYS'],
+    ['the TRANSFORMED status', () => { refuseStatus(0, 'TRANSFORMED'); }, 0, 'the TRANSFORMED status of a message', 'NEVER'],
+    ['a row for the destination', () => {
+      store.createConnectorMessage.mockImplementation(async (_c: string, _m: number, id: number) => (id === PARTNER ? fail('db refused it') : ok(undefined)));
+    }, 0, 'what a message is to be sent from', 'NEVER'],
+  ] as const)('%s: nothing is sent, and it is reported with its error', async (_what, refuse, metaDataId, what, queueMode) => {
+    refuse();
+
+    const processed = await run({}, { destinations: [{ metaDataId: PARTNER, name: 'Partner', enabled: true, scripts: {}, queueMode }] });
+
+    expect(processed.status).toBe('ERROR');
+    expect(send).not.toHaveBeenCalled();
+    expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith(failure(metaDataId, what));
+  });
 });

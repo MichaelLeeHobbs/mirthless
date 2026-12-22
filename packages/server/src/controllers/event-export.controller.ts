@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { AUDIT_ACTION, type EventExportQuery } from '@galvanigraph/core-models';
 import { EventExportService } from '../services/event-export.service.js';
@@ -17,7 +18,7 @@ export class EventExportController {
       : await EventExportService.exportAsJson(query, scope);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack, format: query.format }, 'Failed to export events');
+      logger.error({ ...errorInfo(result.error), format: query.format }, 'Failed to export events');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }

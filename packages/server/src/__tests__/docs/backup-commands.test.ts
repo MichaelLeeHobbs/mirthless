@@ -109,13 +109,20 @@ describe.skipIf(!RUN_DOCKER)('the documented backups, run against Postgres', { t
   const age = (file: string, days: number): void => { utimesSync(path(file), new Date(), new Date(Date.now() - days * 86_400_000)); };
   const repairExample = (): Run => sh(documented(fenceWith(BACKUP_PAGE, 'docker/repair-dump.sh')));
   const check = (file: string): Run => sh(`sh docker/check-dump.sh "${backups}/${file}"`);
-  /** Runs the check with `docker` replaced by a shell script. */
-  function checkWithDocker(script: string): Run {
-    mkdirSync(path('bin'));
-    writeFileSync(path('bin/docker'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-    writeFileSync(path('any.dump'), 'x');
-    return sh(`bin=$(cd "${backups}/bin" && pwd) && PATH="$bin:$PATH" sh docker/check-dump.sh "${backups}/any.dump"`);
+  /** Runs a command with `docker` replaced by a shell script, in which $DOCKER is the real one, and without its pauses. */
+  function withDocker(script: string, command: string): Run {
+    mkdirSync(path('bin'), { recursive: true });
+    writeFileSync(path('bin/docker'), `#!/bin/sh\necho "$1" >> "$0.calls"\n${script}\n`, { mode: 0o755 });
+    writeFileSync(path('bin/sleep'), '#!/bin/sh\n', { mode: 0o755 });
+    return sh(`DOCKER=$(command -v docker) && export DOCKER && bin=$(cd "${backups}/bin" && pwd) && PATH="$bin:$PATH" && ${command}`);
   }
+  function checkWithDocker(script: string): Run {
+    writeFileSync(path('any.dump'), 'x');
+    return withDocker(script, `sh docker/check-dump.sh "${backups}/any.dump"`);
+  }
+  const LOST = "{ echo 'read unix @->/run/docker.sock: read: connection reset by peer' >&2; exit 1; }";
+  const NEVER_CHECKED = `case $1 in run) ${LOST} ;; esac; exec "$DOCKER" "$@"`;
+  const dumps = (): readonly string[] => readdirSync(backups).filter((f) => f !== 'bin');
   const cron = (): string => documented(fenceWith(BACKUP_PAGE, '* * *').trim().replace(/^(?:\S+ ){5}/, ''));
 
   function newDump(folder = ''): string {
@@ -226,18 +233,19 @@ describe.skipIf(!RUN_DOCKER)('the documented backups, run against Postgres', { t
   });
 
   it('the cron job deletes only dumps past their age, and none when the backup fails', () => {
-    const kept = ['galvanigraph-recent.dump', 'galvanigraph-old.dump.gpg', 'galvanigraph-old.dump.repaired', 'pre-upgrade/galvanigraph-old.dump'];
+    const kept = ['galvanigraph-recent.dump', 'galvanigraph-recent.dump.unchecked', 'galvanigraph-old.dump.gpg', 'galvanigraph-old.dump.repaired', 'pre-upgrade/galvanigraph-old.dump'];
     mkdirSync(path('pre-upgrade'));
-    for (const file of [...kept, 'galvanigraph-old.dump']) {
+    const deleted = ['galvanigraph-old.dump', 'galvanigraph-old.dump.unchecked'];
+    for (const file of [...kept, ...deleted]) {
       writeFileSync(path(file), 'x');
       age(file, file.includes('recent') ? 10 : 30);
     }
 
     expect(sh(cron(), { DB_CONTAINER: `${container}-missing` }).status).not.toBe(0);
-    expect(existsSync(path('galvanigraph-old.dump'))).toBe(true);
+    expect(deleted.filter((file) => existsSync(path(file)))).toEqual(deleted);
 
     ok(cron());
-    expect(existsSync(path('galvanigraph-old.dump'))).toBe(false);
+    expect(deleted.filter((file) => existsSync(path(file)))).toEqual([]);
     expect(kept.filter((file) => !existsSync(path(file)))).toEqual([]);
     newDump();
   });
@@ -274,16 +282,74 @@ describe.skipIf(!RUN_DOCKER)('the documented backups, run against Postgres', { t
     expect(run.output).toContain('NOT OK');
   });
 
-  it('the check does not call a dump damaged when Docker could not run it', () => {
-    const run = checkWithDocker('exit 125');
+  it.each([
+    ['could not run it', 'exit 125'],
+    ['lost the connection', LOST],
+    ['lost the connection after pg_restore had ended', `printf '\\npg_restore exited 1\\n'; ${LOST}`],
+    ['ended without the whole answer', "echo '; the first line of a list'"],
+    ['had pg_restore killed', "printf '\\npg_restore exited 137\\n'"],
+  ])('the check does not call a dump damaged when Docker %s, each time it is asked', (_what, docker) => {
+    const run = checkWithDocker(docker);
 
     expect(run.status).toBe(2);
     expect(run.output).toContain('says nothing about');
     expect(run.output).not.toMatch(/dump OK|NOT OK/);
+    expect(readFileSync(path('bin/docker.calls'), 'utf8')).toBe('run\nrun\nrun\n');
+  });
+
+  it('the check sends all of the dump also when pg_restore stops reading, which resets the connection of a client that is still sending', () => {
+    mkdirSync(path('bin'));
+    writeFileSync(path('bin/pg_restore'), "#!/bin/sh\necho '1; 0 0 TABLE DATA public channels x'\n", { mode: 0o755 });
+
+    const run = checkWithDocker(`until [ "$1" != "\${1#postgres:}" ]; do shift; done; shift; "$@"; [ "$(wc -c)" -eq 0 ] || ${LOST}`);
+
+    expect(run).toMatchObject({ status: 0, output: expect.stringContaining('dump OK') as string });
+  });
+
+  it.each([['reading the dump', 1], ['listing it', 2]])('the check asks again after a connection lost while %s', (_when, call) => {
+    goodDump();
+
+    const run = withDocker(`[ "$(wc -l < "$0.calls")" -ne ${String(call)} ] || ${LOST}; exec "$DOCKER" "$@"`, `sh docker/check-dump.sh "${backups}/good.dump"`);
+
+    expect(run).toMatchObject({ status: 0, output: expect.stringContaining('dump OK') as string });
+  });
+
+  it('a backup that could not be checked is kept, under a name that says so, and can be checked later', () => {
+    const run = withDocker(NEVER_CHECKED, `sh docker/backup.sh "${backups}"`);
+
+    expect(run.status).toBe(2);
+    expect(run.output).not.toMatch(/dump OK|NOT OK/);
+    expect(dumps()).toEqual([expect.stringMatching(/^galvanigraph-\d{8}-\d{6}\.dump\.unchecked$/)]);
+    const [file = ''] = dumps();
+    expect(run.output).toContain(`sh docker/check-dump.sh "${backups}/${file}"`);
+    if (process.platform !== 'win32') expect(statSync(path(file)).mode & 0o777).toBe(0o600);
+    expect(check(file)).toMatchObject({ status: 0, output: expect.stringContaining('dump OK') as string });
+  });
+
+  it.each([['backup.sh', ''], ['repair-dump.sh', '/example.dump']])('%s fails when the check beside it is an older one, which leaves the dump under its first name', (script, argument) => {
+    writeFileSync(path('example.dump'), throughTty(goodDump()));
+    mkdirSync(path('scripts'));
+    writeFileSync(path(`scripts/${script}`), readRepoFile(`docker/${script}`));
+    writeFileSync(path('scripts/check-dump.sh'), 'echo "dump OK: $1"\n');
+
+    const run = sh(`sh "${backups}/scripts/${script}" "${backups}${argument}"`);
+
+    expect(run).toMatchObject({ status: 1, output: expect.stringContaining('was not kept') as string });
+  });
+
+  it('a repaired dump that could not be checked is kept, under a name that says so', () => {
+    const original = goodDump();
+    writeFileSync(path('example.dump'), throughTty(original));
+
+    expect(withDocker(NEVER_CHECKED, `sh docker/repair-dump.sh "${backups}/example.dump"`).status).toBe(2);
+
+    expect(dumps()).toEqual(['example.dump', 'example.dump.repaired.unchecked', 'good.dump']);
+    expect(readFileSync(path('example.dump.repaired.unchecked')).equals(original)).toBe(true);
+    expect(repairExample()).toMatchObject({ status: 1, output: expect.stringContaining('already exists') as string });
   });
 
   it('the check refuses a dump whose contents could not be listed to the end', () => {
-    const run = checkWithDocker("case $* in *--list) echo '1; 0 0 TABLE DATA public channels x'; exit 1 ;; esac");
+    const run = checkWithDocker("case $* in *--list) echo '1; 0 0 TABLE DATA public channels x'; printf '\\npg_restore exited 1\\n' ;; *) printf '\\npg_restore exited 0\\n' ;; esac");
 
     expect(run.status).toBe(1);
     expect(run.output).toContain('NOT OK');

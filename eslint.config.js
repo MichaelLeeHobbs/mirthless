@@ -66,6 +66,13 @@ const permissionCheckSelectors = [
 const idSchemaSelectors = [
   { selector: 'CallExpression[callee.property.name=/^(uuid|uuidv[0-9]+|guid)$/]', message: 'Read an id with idSchema from @galvanigraph/core-models (schemas/id.schema.ts), which lowercases it.' },
 ];
+// The message of a failed statement leaves the statement out, and errorInfo logs it (D-462).
+const wholeErrorSelectors = [
+  {
+    selector: 'CallExpression[callee.property.name=/^(error|fatal)$/] > ObjectExpression > Property[key.name="errMsg"] MemberExpression[property.name="message"]',
+    message: 'Log ...errorInfo(error) from @galvanigraph/core-util: the message alone leaves out the database statement that failed.',
+  },
+];
 const trimEndSelectors = [
   {
     selector: 'CallExpression[callee.property.name=/^replace(All)?$/] > Literal[regex.pattern=/^(\\\\.|\\[[^\\]]+\\]|[^\\\\[])[+*]\\$$/]',
@@ -216,6 +223,10 @@ export default tseslint.config(
         }],
       }],
     },
+  },
+  {
+    files: ['packages/server/src/**/*.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...sharedHelperSelectors, ...wholeErrorSelectors] },
   },
   {
     files: ['packages/web/**/*.{ts,tsx}'],

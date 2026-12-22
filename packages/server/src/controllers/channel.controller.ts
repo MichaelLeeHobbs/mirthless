@@ -84,7 +84,7 @@ export class ChannelController {
     const result = await ChannelService.list(query, await channelScopeOf(req, 'channels:read'));
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list channels');
+      logger.error(errorInfo(result.error), 'Failed to list channels');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

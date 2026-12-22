@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type {
   SettingsListQuery,
@@ -17,7 +18,7 @@ export class SettingsController {
     );
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list settings');
+      logger.error(errorInfo(result.error), 'Failed to list settings');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }
@@ -65,7 +66,7 @@ export class SettingsController {
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
-      if (status === 500) logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to bulk upsert settings');
+      if (status === 500) logger.error(errorInfo(result.error), 'Failed to bulk upsert settings');
       res.status(status).json({ success: false, error: errorResponse(result.error) });
       return;
     }
