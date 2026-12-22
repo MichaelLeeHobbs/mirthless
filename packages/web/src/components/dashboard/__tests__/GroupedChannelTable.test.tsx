@@ -337,7 +337,8 @@ describe('GroupedChannelTable group menu (#605)', () => {
     expect(itemsOf('Radiology')).toEqual(BULK);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Deploy all' }));
     expect(deploy.mock.calls).toEqual([[{ channelId: 'c1', action: 'deploy' }]]);
-    expect(notify).toHaveBeenCalledWith('Deploy sent to 1 channel(s)', 'success');
+    // The action says how each channel's went. A success said here hid a failure (#635).
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('acts once when an item is clicked twice, and on nothing more while the menu fades', () => {
@@ -351,7 +352,6 @@ describe('GroupedChannelTable group menu (#605)', () => {
     fireEvent.click(deployAll);
     fireEvent.click(edit);
     expect(deploy.mock.calls).toEqual([[{ channelId: 'c1', action: 'deploy' }]]);
-    expect(notify).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog', { name: 'Edit Group', hidden: true })).toBeNull();
   });
 });
