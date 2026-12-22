@@ -22,7 +22,7 @@ import SaveIcon from '@mui/icons-material/Save';
 import HistoryIcon from '@mui/icons-material/History';
 import { type CreateChannelInput, type ScriptLanguageCode, type UpdateChannelInput } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
-import { useChannel,useCreateChannel, useUpdateChannel, type ChannelDetail } from '../hooks/use-channels.js';
+import { useChannel, useCreateChannel, useUpdateChannel, type ChannelDetail } from '../hooks/use-channels.js';
 import { useNewChannelGroups } from '../hooks/use-new-channel-groups.js';
 import { NewChannelGroupField } from '../components/channels/NewChannelGroupField.js';
 import { AccessTab } from '../components/channels/AccessTab.js';
