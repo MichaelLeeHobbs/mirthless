@@ -399,4 +399,34 @@ describe('explicitToImplicit', () => {
   it('refuses compressed pixel data', () => {
     expect(() => explicitToImplicit(ENCAPSULATED)).toThrow('compressed');
   });
+
+  it('refuses a value that overruns an outer item, from within a sequence of undefined length', () => {
+    const inner = Buffer.concat([
+      header([0x0009, 0x1002], 'SQ', UNDEFINED), header(ITEM, null, UNDEFINED),
+      header([0x0009, 0x1004], 'LO', 4), Buffer.from('ab'),
+    ]);
+    const bytes = Buffer.concat([
+      header([0x0009, 0x1002], 'SQ', inner.length + 8), header(ITEM, null, inner.length), inner,
+      Buffer.from('cd'), header(ITEM_END, null, 0), header(SEQUENCE_END, null, 0),
+    ]);
+
+    expect(() => explicitToImplicit(bytes)).toThrow('cut short');
+  });
+
+  it('takes time that follows the size of the dataset, however deep its sequences are', () => {
+    const levels = 10_000;
+    const value = Buffer.concat([header([0x0009, 0x1004], 'LO', 2), Buffer.from('ab')]);
+    const bytes = Buffer.concat([
+      ...Array.from({ length: levels }, () => Buffer.concat([header([0x0009, 0x1002], 'SQ', UNDEFINED), header(ITEM, null, UNDEFINED)])),
+      ...Array.from({ length: 8 * levels }, () => value),
+      ...Array.from({ length: levels }, () => Buffer.concat([header(ITEM_END, null, 0), header(SEQUENCE_END, null, 0)])),
+    ]);
+
+    const started = performance.now();
+    const converted = explicitToImplicit(bytes);
+
+    expect(performance.now() - started).toBeLessThan(1_000);
+    // The header of a sequence is four bytes shorter in implicit VR.
+    expect(converted.length).toBe(bytes.length - 4 * levels);
+  });
 });
