@@ -6,7 +6,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { walkApiRoutes, isPublic, PUBLIC_ROUTES, type ApiRoute } from './api-routes.js';
 import { ROUTE_TREE_LOAD_MS } from '../../../test/time-budgets.js';
-import { postUnfinishedBody, UNFINISHED_BODY_TEST_MS } from '../../../test/unfinished-body.js';
+import { postUnfinishedBody } from '../../../test/unfinished-body.js';
 
 const ID = '3f1c2a4e-8b7d-4c1e-9a2b-5d6e7f8a9b0c';
 
@@ -135,7 +135,7 @@ describe('request bodies are read only after the guard (#157)', () => {
 
   it('answers a caller without a session before reading the body', async () => {
     expect(await postUnfinishedBody(base, channels.path)).toBe(401);
-  }, UNFINISHED_BODY_TEST_MS);
+  });
 
   it('refuses a login body over its small limit with 413', async () => {
     expect((await call(login, {}, JSON.stringify({ pad: 'x'.repeat(8 * 1024) }))).status).toBe(413);

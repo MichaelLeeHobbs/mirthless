@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { postUnfinishedBody, UNFINISHED_BODY_TEST_MS } from '../../../test/unfinished-body.js';
+import { postUnfinishedBody } from '../../../test/unfinished-body.js';
 import { jsonBody, largeJsonBody, isLargeBodyRoute } from '../body-limit.middleware.js';
 
 let server: Server | null = null;
@@ -60,7 +60,7 @@ describe('jsonBody', () => {
 
   it('answers a caller who is not signed in before it has read the body of a large-body route', async () => {
     expect(await postUnfinishedBody(start(false), '/api/v1/system/backup')).toBe(401);
-  }, UNFINISHED_BODY_TEST_MS);
+  });
 
   it('still accepts a small body everywhere', async () => {
     expect(await post('/api/v1/auth/login', 100)).toBe(200);

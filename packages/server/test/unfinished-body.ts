@@ -1,9 +1,7 @@
 import { connect } from 'node:net';
 
+/** Inside a test's 30 s, so that a miss says what waited. */
 const ANSWER_WAIT_MS = 15_000;
-
-/** For a test of {@link postUnfinishedBody}, so that a miss says what waited. */
-export const UNFINISHED_BODY_TEST_MS = ANSWER_WAIT_MS + 5_000;
 
 /**
  * POST a chunked body that never ends and read the answer's status line. A body
