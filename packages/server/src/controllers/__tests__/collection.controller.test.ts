@@ -86,13 +86,13 @@ describe('CollectionController.createRecord', () => {
 });
 
 describe('CollectionController.updateRecord', () => {
-  it('updates the record named in the URL', async () => {
+  it('updates the record named in the URL and answers with its id, not what it holds', async () => {
     mockService.updateRecord.mockResolvedValue({ ok: true, value: RECORD });
     const body = { fields: {}, payload: 'p', expireAt: null };
     const res = makeRes();
     await CollectionController.updateRecord(makeReq({ body }), res);
     expect(mockService.updateRecord).toHaveBeenCalledWith(COLLECTION_ID, RECORD_ID, body, { userId: 'u1', ipAddress: '10.0.0.1' });
-    expect(res.json).toHaveBeenCalledWith({ success: true, data: RECORD });
+    expect(res.json).toHaveBeenCalledWith({ success: true, data: { id: RECORD_ID } });
   });
 
   it('returns 404 when the record is not in this collection', async () => {

@@ -790,6 +790,10 @@ An import before this release left all of these settings out and said nothing. *
 
 Do not import the export again over a channel you have edited since: OVERWRITE replaces the whole channel, scripts and destinations included, with what the export holds.
 
+## Editing a collection record answers with its id (D-410)
+
+`PUT /collections/:id/records/:recordId` answers with `{ "id": "..." }` instead of the whole record. A client that used the rest of the answer reads the record with `GET /collections/:id/records`, which needs `collections:read` and is recorded in the audit log. The web page and channel scripts work as before.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
