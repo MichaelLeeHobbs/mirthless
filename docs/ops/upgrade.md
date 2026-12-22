@@ -959,7 +959,7 @@ To see before the upgrade what a partner answers, compare `openssl s_client -con
 
 ## The server's connections turn JIT off (#603)
 
-The server now sends `options=-c jit=off` when it connects to Postgres. A connection pooler between the two can refuse that, as it can the `statement_timeout` the server already sends: PgBouncer takes it once `options` is in its `ignore_startup_parameters`, and then leaves it out, so turn JIT off on the database instead (`ALTER DATABASE <name> SET jit = off`). If `DATABASE_URL` has an `options` parameter of its own, that one counts, so add `-c jit=off` to it.
+The server now sends `options=-c jit=off` when it connects to Postgres. A connection pooler between the two can refuse that, as it can the `statement_timeout` the server already sends: PgBouncer takes it once `options` is in its `ignore_startup_parameters`, and then leaves it out, so turn JIT off on the database instead (`ALTER DATABASE <name> SET jit = off`). If `DATABASE_URL` has an `options` parameter of its own, that one counts, so add `-c jit=off` to it. The `PGOPTIONS` environment variable no longer counts: put what it sets in that parameter too.
 
 ## Standard upgrade (Docker)
 

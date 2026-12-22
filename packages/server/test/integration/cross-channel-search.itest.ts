@@ -85,12 +85,12 @@ describeIntegration('CrossChannelSearchService (real Postgres)', () => {
     expect(queued.items[0]!.status).toBe('QUEUED');
   });
 
-  it('shows for each message the connector with the wanted status, else one that failed, else the source', async () => {
+  it('shows for each message the connector with the wanted status, a failed one when none is asked for, else the source', async () => {
     const channelId = randomUUID();
     channelIds.push(channelId);
     const source = { metaDataId: 0, name: 'Source', status: 'SENT' } as const;
     const failed = await seedMessage(channelId, [source, { metaDataId: 1, name: 'Waits', status: 'QUEUED' }, { metaDataId: 2, name: 'Failed', status: 'ERROR' }]);
-    const waits = await seedMessage(channelId, [source, { metaDataId: 1, name: 'Waits', status: 'QUEUED' }]);
+    const waits = await seedMessage(channelId, [{ metaDataId: 1, name: 'Waits', status: 'QUEUED' }, source]);
     const none = await seedMessage(channelId, []);
     const shown = async (status?: string): Promise<ReadonlyMap<number, unknown>> => {
       const { items } = unwrap(await mods.CrossChannelSearchService.search({ channelIds: channelId, limit: 50, offset: 0, ...(status === undefined ? {} : { status }) }));

@@ -40,7 +40,7 @@ interface ShownConnector {
   readonly connectorName: string | null;
 }
 
-/** For each message its connector with `status`, else one that failed, else the source. */
+/** For each message its first connector with `status`, else its source. */
 async function shownConnectors(tx: DbTransaction, page: ReadonlyArray<{ readonly channelId: string; readonly messageId: number }>, status: string): Promise<readonly ShownConnector[]> {
   if (page.length === 0) return [];
   const cm = connectorMessages;
@@ -48,7 +48,7 @@ async function shownConnectors(tx: DbTransaction, page: ReadonlyArray<{ readonly
     .selectDistinctOn([cm.channelId, cm.messageId], { channelId: cm.channelId, messageId: cm.messageId, status: cm.status, connectorName: cm.connectorName })
     .from(cm)
     .where(and(inArray(cm.channelId, [...new Set(page.map((m) => m.channelId))]), inArray(cm.messageId, page.map((m) => m.messageId))))
-    .orderBy(cm.channelId, cm.messageId, desc(sql`${cm.status} = ${status}`), desc(sql`${cm.status} = 'ERROR'`), cm.metaDataId);
+    .orderBy(cm.channelId, cm.messageId, desc(sql`${cm.status} = ${status}`), cm.metaDataId);
 }
 
 export class CrossChannelSearchService {
