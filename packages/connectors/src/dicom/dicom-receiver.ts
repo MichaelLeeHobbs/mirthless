@@ -36,6 +36,8 @@ export interface DicomReceiverConfig {
   readonly storageDir: string;
   readonly aeTitle: string;
   readonly connectionTimeoutMs: number;
+  /** A larger dataset is refused, and nothing of it kept. */
+  readonly maxInstanceBytes: number;
   readonly dispatchMode: DicomDispatchMode;
   readonly postAction: DicomPostAction;
   readonly moveToDirectory: string;
@@ -92,6 +94,7 @@ export type ReceiverFactory = (options: {
   readonly storageDir: string;
   readonly aeTitle: string;
   readonly connectionTimeoutMs: number;
+  readonly maxInstanceBytes: number;
   /** Checked before each file is written, as well as at deploy. */
   readonly roots: FileRoots;
 }) => Result<DcmtkReceiver>;
@@ -174,6 +177,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
         storageDir: this.config.storageDir,
         aeTitle: this.config.aeTitle,
         connectionTimeoutMs: this.config.connectionTimeoutMs,
+        maxInstanceBytes: this.config.maxInstanceBytes,
         roots: this.config.roots,
       });
       if (!result.ok) {

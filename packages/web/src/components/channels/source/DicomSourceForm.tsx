@@ -100,6 +100,17 @@ export function DicomSourceForm({ properties, onChange }: SourceConnectorFormPro
         />
 
         <TextField
+          label="Max Instance Bytes"
+          type="number"
+          value={getNum(properties, 'maxInstanceBytes', 2147483648)}
+          onChange={handleNumber('maxInstanceBytes')}
+          helperText="Largest image taken; a larger one is refused (default 2147483648 = 2 GiB)"
+          fullWidth
+          sx={{ mb: 2 }}
+          slotProps={{ htmlInput: { min: 1 } }}
+        />
+
+        <TextField
           label="Dispatch Mode"
           value={getStr(properties, 'dispatchMode', 'PER_FILE')}
           onChange={handleText('dispatchMode')}

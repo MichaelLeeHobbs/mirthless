@@ -25,7 +25,7 @@ describe('registry DICOM factories', () => {
   // DICOM_*_DEFAULTS since 4349bf4 (2026-03-02), the storage directory filled.
   it('build from the properties the editor saves', () => {
     expect(() => createSourceConnector('DICOM', {
-      port: 4242, storageDir: '/in', aeTitle: 'GALVANIGRAPH', connectionTimeoutMs: 10000,
+      port: 4242, storageDir: '/in', aeTitle: 'GALVANIGRAPH', connectionTimeoutMs: 10000, maxInstanceBytes: 2_147_483_648,
       dispatchMode: 'PER_FILE', postAction: 'DELETE', moveToDirectory: '',
     })).not.toThrow();
     expect(() => createDestinationConnector('DICOM', {

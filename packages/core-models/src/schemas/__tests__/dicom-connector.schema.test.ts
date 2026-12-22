@@ -34,7 +34,7 @@ describe('dicomSourcePropertiesSchema', () => {
 
   it('needs a port and a storage directory, and fills the rest', () => {
     expect(dicomSourcePropertiesSchema.parse({ port: '4242', storageDir: '/in' })).toEqual({
-      port: 4242, storageDir: '/in', aeTitle: 'GALVANIGRAPH', connectionTimeoutMs: 10000,
+      port: 4242, storageDir: '/in', aeTitle: 'GALVANIGRAPH', connectionTimeoutMs: 10000, maxInstanceBytes: 2_147_483_648,
       dispatchMode: 'PER_FILE', postAction: 'DELETE', moveToDirectory: '',
     });
   });

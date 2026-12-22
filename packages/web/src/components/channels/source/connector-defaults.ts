@@ -71,6 +71,7 @@ export const DICOM_SOURCE_DEFAULTS: Readonly<Record<string, unknown>> = {
   storageDir: '',
   aeTitle: 'GALVANIGRAPH',
   connectionTimeoutMs: 10000,
+  maxInstanceBytes: 2147483648,
   dispatchMode: 'PER_FILE',
   postAction: 'DELETE',
   moveToDirectory: '',

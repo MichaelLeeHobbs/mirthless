@@ -17,6 +17,7 @@ import { settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
 import pkg from 'dcmjs-dimse';
 import { resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
 import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData } from './dicom-receiver.js';
+import { DatasetStream } from './dataset-stream.js';
 import { fileHeader, readableDataset, startsWithFileMeta } from './dicom-file.js';
 import { makeDirectory, syncDirectory } from './durable-file.js';
 import './quiet-libraries.js';
@@ -103,6 +104,7 @@ interface ReceiverOptions {
   readonly storageDir: string;
   readonly aeTitle: string;
   readonly connectionTimeoutMs: number;
+  readonly maxInstanceBytes: number;
   readonly roots: FileRoots;
 }
 
@@ -118,6 +120,13 @@ function checkedUid(uid: string): string {
 
 /** PS3.4 B.2.3. The library's constants stop at the general statuses. */
 const CANNOT_UNDERSTAND = 0xc000;
+const OUT_OF_RESOURCES = 0xa700;
+
+/**
+ * The most the library may hold of what is not an image: an unfinished PDU, a command, the dataset of
+ * another service. It has no limit of its own. Four times the longest PDU the listener announces.
+ */
+const MAX_OTHER_BYTES = 4 * Implementation.getMaxPduLength();
 
 /** A received dataset: its attributes as the library reads them, for the source map, and the bytes that came, for the file. */
 class ReceivedDataset extends Dataset {
@@ -137,15 +146,6 @@ class ReceivedDataset extends Dataset {
     this.sopClass = SOPClassUID;
     this.sopInstance = SOPInstanceUID;
   }
-}
-
-/** What the library collected of a C-STORE. Its types leave the method out. */
-function bytesOf(stream: Writable): Buffer {
-  if ('toBuffer' in stream && typeof stream.toBuffer === 'function') {
-    const bytes: unknown = stream.toBuffer();
-    if (Buffer.isBuffer(bytes)) return bytes;
-  }
-  throw new Error('The received dataset cannot be read back');
 }
 
 /** Write an instance as a DICOM file with its dataset as it came. It is on disk once this resolves. */
@@ -259,6 +259,7 @@ class DimseReceiver implements DcmtkReceiver {
     const report = this.report.bind(this);
     const associations = this.associations;
     const isStopping = (): boolean => this.stopping;
+    const { maxInstanceBytes } = this.options;
 
     class ConnectorScp extends Scp implements OpenAssociation {
       private callingAe = '';
@@ -268,10 +269,22 @@ class DimseReceiver implements DcmtkReceiver {
       private readonly storing = new Set<Promise<void>>();
       private readonly startedAt = Date.now();
       private ended = false;
+      /** What came since the last image, verification or association request. */
+      private otherBytes = 0;
+      /** What a C-STORE whose dataset was not taken is answered. */
+      private refusal = CANNOT_UNDERSTAND;
 
       constructor(...args: ConstructorParameters<typeof Scp>) {
         super(...args);
         associations.add(this);
+        const [socket] = args;
+        // Before the library's own listener, which starts the count again when it finds something.
+        socket.prependListener('data', (data: Buffer) => {
+          this.otherBytes += data.length;
+          if (this.otherBytes <= MAX_OTHER_BYTES || socket.destroyed) return;
+          report(new Error(`More than ${String(MAX_OTHER_BYTES)} bytes came in one PDU, or in requests that are no image; the connection was closed`), this.assocId);
+          socket.destroy();
+        });
         this.on('close', () => {
           associations.delete(this);
           this.end(false);
@@ -310,6 +323,7 @@ class DimseReceiver implements DcmtkReceiver {
       override abort(): void { /* nothing else to do */ }
 
       override associationRequested(association: AssociationType): void {
+        this.otherBytes = 0;
         this.callingAe = association.getCallingAeTitle();
         this.calledAe = association.getCalledAeTitle();
         if (isStopping()) {
@@ -317,6 +331,8 @@ class DimseReceiver implements DcmtkReceiver {
           return;
         }
         negotiatePresentationContexts(association);
+        // 0 is no limit (PS3.8 D.1), and the library answers with the lower of the sender's and its own.
+        if (association.getMaxPduLength() === 0) association.setMaxPduLength(Implementation.getMaxPduLength());
         this.sendAssociationAccept();
       }
 
@@ -325,22 +341,33 @@ class DimseReceiver implements DcmtkReceiver {
         this.sendAssociationReleaseResponse();
       }
 
+      override createStoreWritableStream(): Writable {
+        return new DatasetStream(maxInstanceBytes, () => { this.otherBytes = 0; });
+      }
+
       override createDatasetFromStoreWritableStream(
         stream: Writable,
         context: PresentationContextType,
         callback: (dataset: ReceivedDataset) => void,
       ): void {
         let dataset: ReceivedDataset | undefined;
+        this.refusal = CANNOT_UNDERSTAND;
         try {
-          dataset = new ReceivedDataset(bytesOf(stream), context.getAcceptedTransferSyntaxUid() ?? '');
+          if (!(stream instanceof DatasetStream)) throw new Error('The received dataset cannot be read back');
+          if (stream.isOverLimit) {
+            this.refusal = OUT_OF_RESOURCES;
+            throw new Error(`The instance is over maxInstanceBytes (${String(maxInstanceBytes)} bytes); it was not stored`);
+          }
+          dataset = new ReceivedDataset(stream.toBuffer(), context.getAcceptedTransferSyntaxUid() ?? '');
         } catch (err) {
-          // Answered as not understood; thrown, it would end the association.
+          // Answered as refused; thrown, it would end the association.
           report(err, this.assocId);
         }
         callback(dataset as ReceivedDataset);
       }
 
       override cEchoRequest(request: CEchoRequestType, callback: (response: CEchoResponseType) => void): void {
+        this.otherBytes = 0;
         const response = CEchoResponse.fromRequest(request);
         response.setStatus(Status.Success);
         callback(response);
@@ -351,7 +378,7 @@ class DimseReceiver implements DcmtkReceiver {
         const dataset = request.getDataset();
         // Nothing would make a message of an image sent after the release, or while the listener stops.
         if (!(dataset instanceof ReceivedDataset) || this.ended || isStopping()) {
-          response.setStatus(dataset instanceof ReceivedDataset ? Status.ProcessingFailure : CANNOT_UNDERSTAND);
+          response.setStatus(dataset instanceof ReceivedDataset ? Status.ProcessingFailure : this.refusal);
           callback(response);
           return;
         }
@@ -412,6 +439,7 @@ export function createDimseReceiver(options: {
   readonly storageDir: string;
   readonly aeTitle: string;
   readonly connectionTimeoutMs: number;
+  readonly maxInstanceBytes: number;
   readonly roots: FileRoots;
 }): Result<DcmtkReceiver> {
   return ok(new DimseReceiver({
@@ -419,6 +447,7 @@ export function createDimseReceiver(options: {
     storageDir: options.storageDir,
     aeTitle: options.aeTitle,
     connectionTimeoutMs: options.connectionTimeoutMs,
+    maxInstanceBytes: options.maxInstanceBytes,
     roots: options.roots,
   }));
 }

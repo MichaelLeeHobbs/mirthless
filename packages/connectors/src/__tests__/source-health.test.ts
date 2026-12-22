@@ -162,7 +162,7 @@ async function dicom(): Promise<Partner> {
   const storageDir = await folder();
   const receiver = { onEvent: () => undefined, onFileReceived: () => undefined, onAssociationComplete: () => undefined, start: async () => OK, stop: async () => OK } as unknown as DcmtkReceiver;
   const source = new DicomReceiver({
-    port: 11112, storageDir, aeTitle: 'TEST', connectionTimeoutMs: 1_000, dispatchMode: DICOM_DISPATCH_MODE.PER_ASSOCIATION,
+    port: 11112, storageDir, aeTitle: 'TEST', connectionTimeoutMs: 1_000, maxInstanceBytes: 1_000_000, dispatchMode: DICOM_DISPATCH_MODE.PER_ASSOCIATION,
     postAction: DICOM_POST_ACTION.NONE, moveToDirectory: '', channelId: 'c1', roots: anywhereTemporary,
   }, () => ({ ok: true, value: receiver, error: null }), 50);
   // A missing folder is an empty list; a file in its place cannot be listed.
