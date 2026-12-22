@@ -1023,8 +1023,8 @@ The query does not see a certificate that no connector uses at the moment. `SELE
 
 If a client of yours sends messages this way, check what it does with each answer:
 
-- 404 and 409: the channel is not deployed or not started, and nothing was stored. Sending again later is safe.
-- 500: it is not known whether the message is stored. Look for it in the channel's messages before you send it again. A client that sends again after every 500 can make a duplicate.
+- 404 and 409: the channel is not there for you, not deployed or not started, and nothing was stored. Sending again later is safe.
+- 500, a proxy's 502 or 504, or no answer at all: it is not known whether the message is stored. Wait a moment and look for it in the channel's messages before you send it again. A client that sends again by itself after one of these can make a duplicate.
 
 The console says so too: "It is not known whether the message to ... arrived."
 
