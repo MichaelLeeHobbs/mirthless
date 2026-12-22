@@ -63,6 +63,8 @@ export function AlertEditorPage(): ReactNode {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const formInitializedRef = useRef(false);
 
+  /** Of the alert the form was filled from. A later one, which a refetch brings, would let a save undo someone else's change unseen. */
+  const [revision, setRevision] = useState(0);
   const [trigger, setTrigger] = useState<TriggerFormValues>(DEFAULT_TRIGGER);
   // null: every channel. The API says that with an empty list, which here means that none is chosen yet.
   const [channelIds, setChannelIds] = useState<readonly string[] | null>(null);
@@ -108,6 +110,7 @@ export function AlertEditorPage(): ReactNode {
         windowMinutes: alert.trigger.windowMinutes ?? DEFAULT_TRIGGER.windowMinutes,
       });
 
+      setRevision(alert.revision);
       setChannelIds(alert.channelIds.length > 0 ? alert.channelIds : null);
 
       setActions(alert.actions.map((a) => ({
@@ -187,7 +190,7 @@ export function AlertEditorPage(): ReactNode {
 
     try {
       if (isEditMode) {
-        await updateAlert.mutateAsync({
+        const updated = await updateAlert.mutateAsync({
           id,
           input: {
             name: data.name,
@@ -200,9 +203,10 @@ export function AlertEditorPage(): ReactNode {
             bodyTemplate: templates.bodyTemplate || null,
             reAlertIntervalMs: templates.reAlertIntervalMs,
             maxAlerts: templates.maxAlerts,
-            revision: alert!.revision,
+            revision,
           },
         });
+        setRevision(updated.revision);
         setExtraDirty(false);
         setSaveSuccess(true);
       } else {
@@ -326,7 +330,7 @@ export function AlertEditorPage(): ReactNode {
         <TriggerSection values={trigger} onChange={handleTriggerChange} />
 
         <Divider sx={{ my: 3 }} />
-        <ChannelsSection channelIds={channelIds} onChange={handleChannelIdsChange} />
+        <ChannelsSection key={id ?? 'new'} channelIds={channelIds} onChange={handleChannelIdsChange} />
 
         <Divider sx={{ my: 3 }} />
         <ActionsSection actions={actions} onChange={handleActionsChange} />

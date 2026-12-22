@@ -11,6 +11,7 @@ const createMutateAsync = vi.fn();
 const updateMutateAsync = vi.fn();
 let params: { id?: string } = {}; // no id -> create mode
 let stored: Record<string, unknown> | undefined;
+let channelsError: Error | null = null;
 
 vi.mock('react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router')>();
@@ -33,7 +34,9 @@ vi.mock('../../hooks/use-alerts.js', () => ({
 }));
 
 vi.mock('../../hooks/use-channels.js', () => ({
-  useChannels: () => ({ data: [{ id: 'c1', name: 'ADT In' }, { id: 'c2', name: 'Orders Out' }], isLoading: false, error: null }),
+  useChannels: () => (channelsError
+    ? { data: undefined, isLoading: false, error: channelsError }
+    : { data: [{ id: 'c1', name: 'ADT In' }, { id: 'c2', name: 'Orders Out' }], isLoading: false, error: null }),
 }));
 
 import { AlertEditorPage } from '../AlertEditorPage.js';
@@ -58,6 +61,7 @@ beforeEach(() => {
   updateMutateAsync.mockReset();
   params = {};
   stored = undefined;
+  channelsError = null;
 });
 afterEach(() => { cleanup(); });
 
@@ -154,6 +158,20 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
     expect(await saved()).toMatchObject({ channelIds: [] });
   });
 
+  it('sends the revision its form was filled from, not one that arrived later, and after a save the one the server gave', async () => {
+    open(['c1']);
+    // Someone else's change arrives. With its revision, this save would undo it unseen.
+    stored = { ...stored, revision: 4, channelIds: ['c1', 'c2'] };
+    updateMutateAsync.mockResolvedValue({ ...stored, revision: 5 });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed 2' } });
+    expect(await saved()).toMatchObject({ channelIds: ['c1'], revision: 3 });
+
+    await screen.findByText('Alert saved successfully.');
+    updateMutateAsync.mockClear();
+    pick('Watched channels', 'Orders Out');
+    expect(await saved()).toMatchObject({ channelIds: ['c1', 'c2'], revision: 5 });
+  });
+
   it('shows an alert that watches every channel as that', () => {
     open([]);
     expect(screen.getByRole('combobox', { name: 'Channels' }).textContent).toBe('Every channel');
@@ -164,6 +182,12 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
     expect(screen.getByText(/^This action has a channel that is not in your list/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed 2' } });
     expect(await saved()).toMatchObject({ actions: [{ type: 'CHANNEL', channelId: 'hidden' }] });
+  });
+
+  it('says under an action that the channels could not be loaded', () => {
+    channelsError = new Error('Server is starting');
+    open([], [{ id: 'x', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'c1' } }]);
+    expect(screen.getByText("Couldn't load the channels: Server is starting")).toBeTruthy();
   });
 
   it('says nothing under an action whose channel is listed, or not chosen yet', () => {
