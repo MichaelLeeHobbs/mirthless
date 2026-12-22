@@ -230,9 +230,15 @@ export function ResourcesPage(): ReactNode {
             value={mimeType}
             onChange={(e) => { setMimeType(e.target.value); setDirty(true); }}
           />
-          {contentUnread && detailError ? (
-            <ErrorState title="Couldn't load the content" error={detailError} onRetry={() => void readDetail()} sx={{ mt: 1 }} />
-          ) : (
+          {detailError ? (
+            <ErrorState
+              title={contentUnread ? "Couldn't load the content" : "Couldn't check for newer content"}
+              error={detailError}
+              onRetry={() => void readDetail()}
+              sx={{ mt: 1 }}
+            />
+          ) : null}
+          {contentUnread && detailError ? null : (
             <TextField
               margin="dense"
               label="Content"

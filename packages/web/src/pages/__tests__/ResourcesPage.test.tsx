@@ -10,11 +10,12 @@ import { ResourcesPage } from '../ResourcesPage.js';
 const AT = '2026-11-25T12:00:00Z';
 const SUMMARY = { id: 'aaaaaaaa-0000-4000-8000-00000000000a', name: 'facility-codes.csv', description: 'Codes', mimeType: 'text/csv', sizeBytes: 8, createdAt: AT, updatedAt: AT };
 const STORED = 'A,North\n';
+const OTHER = { ...SUMMARY, id: 'bbbbbbbb-0000-4000-8000-00000000000b', name: 'units.txt', description: 'Units' };
 
 const found = (content: string): Response => Response.json({ success: true, data: { ...SUMMARY, content } });
 const failed = (): Response => Response.json({ success: false, error: { code: 'INTERNAL', message: 'The database is down' } }, { status: 500 });
 
-let readContent: () => Response | Promise<Response>;
+let readContent: (path: string) => Response | Promise<Response>;
 let sent: unknown[];
 let client: QueryClient;
 
@@ -26,7 +27,7 @@ beforeEach(() => {
       sent.push(JSON.parse(init.body as string));
       return found(STORED);
     }
-    return input.endsWith('/resources') ? Response.json({ success: true, data: [SUMMARY] }) : readContent();
+    return input.endsWith('/resources') ? Response.json({ success: true, data: [SUMMARY, OTHER] }) : readContent(input);
   }));
   useAuthStore.setState({
     user: { id: 'u1', username: 'admin', email: 'admin@example.org', role: 'admin', permissions: Object.values(PERMISSIONS) },
@@ -48,7 +49,12 @@ afterEach(() => {
 const field = (label: string): HTMLTextAreaElement => screen.getByLabelText<HTMLTextAreaElement>(label);
 const type = (label: string, value: string): void => { fireEvent.change(field(label), { target: { value } }); };
 const press = (name: string): void => { fireEvent.click(screen.getByRole('button', { name })); };
-const openEdit = async (): Promise<void> => { fireEvent.click(await screen.findByRole('button', { name: 'Edit resource' })); };
+const openEdit = async (row = 0): Promise<void> => { fireEvent.click((await screen.findAllByRole('button', { name: 'Edit resource' }))[row]!); };
+const readAgain = async (): Promise<void> => {
+  await act(async () => { await client.invalidateQueries(); });
+  // The query client tells the page in a later task.
+  await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+};
 const saved = async (): Promise<unknown> => {
   await waitFor(() => { expect(sent).toHaveLength(1); });
   return sent[0];
@@ -87,6 +93,32 @@ it('shows the content once a retry reads it, and keeps what was typed meanwhile'
   expect(field('Description').value).toBe('Facility codes');
 });
 
+it('says that content read earlier could not be read again, and still shows it', async () => {
+  await openEdit();
+  await waitFor(() => { expect(field('Content').value).toBe(STORED); });
+  readContent = failed;
+  await readAgain();
+
+  expect(screen.getByText("Couldn't check for newer content")).toBeTruthy();
+  expect(field('Content').value).toBe(STORED);
+});
+
+it('leaves what was typed for one resource and discarded out of the next one', async () => {
+  readContent = (path) => found(path.endsWith(OTHER.id) ? 'mg\n' : STORED);
+  await openEdit();
+  await waitFor(() => { expect(field('Content').value).toBe(STORED); });
+  type('Content', 'B,South\n');
+  press('Cancel');
+  press('Discard');
+  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+  await openEdit(1);
+  await waitFor(() => { expect(field('Content').value).toBe('mg\n'); });
+  type('Description', 'Units of measure');
+  press('Update');
+
+  expect(await saved()).toEqual({ name: OTHER.name, description: 'Units of measure', mimeType: 'text/csv' });
+});
+
 it('sends the content that was typed, an empty one too', async () => {
   await openEdit();
   await waitFor(() => { expect(field('Content').value).toBe(STORED); });
@@ -101,9 +133,7 @@ it('keeps content that was typed when the resource is read again', async () => {
   await waitFor(() => { expect(field('Content').value).toBe(STORED); });
   type('Content', 'B,South\n');
   readContent = () => found('C,East\n');
-  await act(async () => { await client.invalidateQueries(); });
-  // The query client tells the page in a later task.
-  await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+  await readAgain();
 
   expect(field('Content').value).toBe('B,South\n');
 });
