@@ -30,6 +30,8 @@ export const queryClient = new QueryClient({
     },
     mutations: {
       retry: 0,
+      // By default a change waits too, and is sent at a moment nobody chose (#635).
+      networkMode: 'always',
     },
   },
 });
