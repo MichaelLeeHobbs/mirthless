@@ -8,11 +8,13 @@ import type { DragEndEvent } from '@dnd-kit/core';
 import { darkTheme } from '../../../styles/theme.js';
 
 const setGroups = vi.fn();
+const updateGroup = vi.fn();
 const deleteGroup = vi.fn();
 const refreshGroups = vi.fn();
 const notify = vi.fn();
 const IN_BOTH = [{ channelGroupId: 'g1', channelId: 'c1' }, { channelGroupId: 'g2', channelId: 'c1' }];
 let granted = new Set<string>(['channels:read', 'channels:write']);
+let everywhere = true;
 let onDragEnd: ((e: DragEndEvent) => void) | undefined;
 
 vi.mock('@dnd-kit/core', async (importOriginal) => {
@@ -27,7 +29,7 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
 });
 vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('../../../hooks/use-channel-groups.js', () => ({
-  useUpdateChannelGroup: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateChannelGroup: () => ({ mutate: updateGroup, isPending: false }),
   useDeleteChannelGroup: () => ({ mutate: deleteGroup, isPending: false }),
   useSetChannelGroups: () => ({ mutateAsync: setGroups, isPending: false }),
   useChannelGroups: () => ({ data: [{ id: 'g1', name: 'Lab' }, { id: 'g2', name: 'Radiology' }, { id: 'g3', name: 'Pharmacy' }], error: null, refetch: vi.fn() }),
@@ -40,7 +42,7 @@ vi.mock('../../../hooks/use-channels.js', () => ({
   useToggleChannelEnabled: () => ({ mutate: vi.fn() }),
 }));
 vi.mock('../../../hooks/use-permissions.js', () => ({
-  usePermissions: () => ({ has: (p: string) => granted.has(p) }),
+  usePermissions: () => ({ has: (p: string) => granted.has(p), hasEverywhere: (p: string) => everywhere && granted.has(p) }),
 }));
 vi.mock('../../../stores/notification.store.js', () => ({
   useNotification: () => ({ notify }),
@@ -115,6 +117,7 @@ beforeEach(() => {
   setGroups.mockReset();
   setGroups.mockResolvedValue(undefined);
   notify.mockClear();
+  updateGroup.mockClear();
   deleteGroup.mockClear();
   refreshGroups.mockClear();
   onDragEnd = undefined;
@@ -194,6 +197,82 @@ describe('GroupedChannelTable group delete (#553)', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     rerender(table(INITIAL_MEMBERSHIPS, 1));
     expect(screen.getByRole('dialog', { name: 'Delete Group' }).textContent).toContain('1 channel will be taken out of it, and kept.');
+  });
+});
+
+describe('GroupedChannelTable group description (#591)', () => {
+  const LAB = { ...group('g1', 'Lab'), description: 'Results.\nAsk the lab team first.', revision: 4 };
+  const withGroups = (...groups: Known['groups'][number][]): ReactNode => (
+    <ThemeProvider theme={darkTheme}>
+      <GroupedChannelTable
+        statistics={[stats('c1', 'ADT In')]} deploymentStatuses={[]} onRefreshGroups={refreshGroups}
+        known={{ groups, memberships: [{ channelGroupId: 'g1', channelId: 'c1' }] }}
+      />
+    </ThemeProvider>
+  );
+  const openMenu = (name: string): void => { fireEvent.click(screen.getByRole('button', { name: `Group actions for ${name}` })); };
+  const openEdit = (name: string): HTMLElement => {
+    openMenu(name);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+    return screen.getByRole('dialog', { name: 'Edit Group' });
+  };
+  const field = (dialog: HTMLElement, label: string): HTMLInputElement => within(dialog).getByLabelText<HTMLInputElement>(label);
+  const save = (dialog: HTMLElement): void => { fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })); };
+
+  afterEach(() => { everywhere = true; });
+
+  it('is shown in the group\'s row to someone who may not change groups, whose menu does not offer Edit', () => {
+    everywhere = false;
+    render(withGroups(LAB));
+    expect(screen.getByText('Lab (1)').closest('tr')?.textContent).toContain('Results.\nAsk the lab team first.');
+    openMenu('Lab');
+    expect(screen.getByRole('menuitem', { name: 'Deploy all' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Edit' })).toBeNull();
+  });
+
+  it('is saved with the name, over the revision the dialog opened with', () => {
+    const { rerender } = render(withGroups(LAB));
+    const dialog = openEdit('Lab');
+    expect(field(dialog, 'Name').value).toBe('Lab');
+    expect(field(dialog, 'Description').value).toBe(LAB.description);
+    // Someone else's change arrives meanwhile. Sending its revision would overwrite it unseen.
+    rerender(withGroups({ ...LAB, description: 'Changed by someone else', revision: 5 }));
+    fireEvent.change(field(dialog, 'Name'), { target: { value: ' Laboratory ' } });
+    fireEvent.change(field(dialog, 'Description'), { target: { value: 'Results and orders ' } });
+    save(dialog);
+    expect(updateGroup.mock.calls.map(([vars]) => vars as unknown)).toEqual([
+      { id: 'g1', input: { name: 'Laboratory', description: 'Results and orders', revision: 4 } },
+    ]);
+  });
+
+  it('can be cleared', () => {
+    render(withGroups(LAB));
+    const dialog = openEdit('Lab');
+    fireEvent.change(field(dialog, 'Description'), { target: { value: '' } });
+    save(dialog);
+    expect(updateGroup.mock.calls[0]?.[0]).toEqual({ id: 'g1', input: { name: 'Lab', description: '', revision: 4 } });
+  });
+
+  it('can be changed on the Default group, whose name cannot', () => {
+    render(withGroups(group('g1', 'Default')));
+    const dialog = openEdit('Default');
+    expect(field(dialog, 'Name').disabled).toBe(true);
+    expect(dialog.textContent).toContain('This group keeps its name');
+    fireEvent.change(field(dialog, 'Description'), { target: { value: 'New channels' } });
+    save(dialog);
+    expect(updateGroup.mock.calls[0]?.[0]).toEqual({ id: 'g1', input: { name: 'Default', description: 'New channels', revision: 1 } });
+  });
+
+  it('keeps the dialog open with the reason when the server refuses, and closes it once saved', () => {
+    render(withGroups(LAB));
+    const dialog = openEdit('Lab');
+    save(dialog);
+    const answer = updateGroup.mock.calls[0]?.[1] as { onSuccess: () => void; onError: (e: Error) => void };
+    act(() => { answer.onError(new Error('Channel group has been modified by another user')); });
+    expect(within(dialog).getByRole('alert').textContent).toBe('Channel group has been modified by another user');
+    act(() => { answer.onSuccess(); });
+    expect(screen.queryByRole('dialog', { name: 'Edit Group' })).toBeNull();
+    expect(notify).toHaveBeenCalledWith('Group "Lab" saved', 'success');
   });
 });
 

@@ -4,10 +4,10 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import TextField from '@mui/material/TextField';
 import Alert from '@mui/material/Alert';
 import { useCreateChannelGroup } from '../../hooks/use-channel-groups.js';
 import { useNotification } from '../../stores/notification.store.js';
+import { GroupFields } from './GroupFields.js';
 
 interface CreateGroupDialogProps {
   readonly open: boolean;
@@ -52,26 +52,7 @@ export function CreateGroupDialog({ open, onClose }: CreateGroupDialogProps): Re
         {error ? (
           <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>
         ) : null}
-        <TextField
-          autoFocus
-          fullWidth
-          label="Name"
-          value={name}
-          onChange={(e) => { setName(e.target.value); }}
-          slotProps={{ htmlInput: { maxLength: 255 } }}
-          sx={{ mt: 1 }}
-        />
-        <TextField
-          fullWidth
-          label="Description"
-          value={description}
-          onChange={(e) => { setDescription(e.target.value); }}
-          multiline
-          minRows={2}
-          maxRows={4}
-          slotProps={{ htmlInput: { maxLength: 1000 } }}
-          sx={{ mt: 2 }}
-        />
+        <GroupFields name={name} onNameChange={setName} description={description} onDescriptionChange={setDescription} />
       </DialogContent>
       <DialogActions>
         <Button onClick={handleClose} disabled={createGroup.isPending}>Cancel</Button>
