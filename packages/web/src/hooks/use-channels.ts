@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { CreateChannelInput, UpdateChannelInput } from '@galvanigraph/core-models';
 import { api } from '../api/client.js';
+import { GROUP_KEYS } from './use-channel-groups.js';
 import { STATS_KEYS } from './use-statistics.js';
 
 // Mirror the server's ChannelSummary and ChannelDetail.
@@ -207,10 +208,11 @@ export function useDeleteChannel(): ReturnType<typeof useMutation<void, Error, s
       }
     },
     onSuccess: async () => {
-      // The dashboard lists channels from the statistics query, so refresh it too.
+      // The dashboard lists channels from the statistics query and counts them in the groups' one.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: CHANNEL_KEYS.lists() }),
         queryClient.invalidateQueries({ queryKey: STATS_KEYS.all }),
+        queryClient.invalidateQueries({ queryKey: GROUP_KEYS.all }),
       ]);
     },
   });

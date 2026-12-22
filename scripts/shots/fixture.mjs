@@ -37,6 +37,7 @@ const tags = [
 const groups = [
   { id: 'g1', name: 'Clinical', description: 'ADT, results and orders', revision: 2, memberCount: 3, givesAccess: true, createdAt: ago(9000), updatedAt: ago(600) },
   { id: 'g2', name: 'Imaging', description: null, revision: 1, memberCount: 1, createdAt: ago(9000), updatedAt: ago(900) },
+  { id: 'g3', name: 'Retired', description: null, revision: 1, memberCount: 0, createdAt: ago(9000), updatedAt: ago(900) },
 ];
 
 const channelDetail = {

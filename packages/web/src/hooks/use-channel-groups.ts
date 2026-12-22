@@ -18,7 +18,7 @@ export interface ChannelGroupDetail extends ChannelGroupSummary {
   readonly channels: ReadonlyArray<{ readonly id: string; readonly name: string }>;
 }
 
-const GROUP_KEYS = {
+export const GROUP_KEYS = {
   all: ['channel-groups'] as const,
   list: () => [...GROUP_KEYS.all, 'list'] as const,
   detail: (id: string) => [...GROUP_KEYS.all, 'detail', id] as const,
