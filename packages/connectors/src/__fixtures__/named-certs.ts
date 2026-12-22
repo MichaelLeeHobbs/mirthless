@@ -1,5 +1,5 @@
-// Server certificates that differ in the name they are for, all signed by one CA of the tests and
-// with one key. Good until 2126.
+// Server certificates that differ in the name they are for, all with one key. Those of CERT_FOR are
+// signed by one CA of the tests. Good until 2126.
 
 export const CA_PEM = `-----BEGIN CERTIFICATE-----
 MIIBpjCCAUugAwIBAgIUYiZ3+4Il4XHZWUhVDF82lrcVTmQwCgYIKoZIzj0EAwIw

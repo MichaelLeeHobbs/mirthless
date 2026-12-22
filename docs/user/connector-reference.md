@@ -744,7 +744,7 @@ Delivery is at least once: a message is acked only after the pipeline has stored
 
 ### AMQP security
 
-Set `useTls` to connect with AMQPS. The broker's certificate is verified against `tls.caCertId` or the system trust store, and has to be for the `host` as you give it, a name or an IP address, and `tls.clientCertId` adds a client certificate. At deploy the server replaces the IDs with PEM and refuses to deploy if one is missing or a client certificate has no private key. Without `useTls` the broker password and the PHI travel in plaintext. Turning on `useTls` does not change the port, which defaults to 5672; AMQPS brokers usually listen on 5671, so set `port` too.
+Set `useTls` to connect with AMQPS. The broker's certificate is verified against `tls.caCertId` or the system trust store, and has to be for the `host` as you give it, a name or an IP address. `tls.clientCertId` adds a client certificate. At deploy the server replaces the IDs with PEM and refuses to deploy if one is missing or a client certificate has no private key. Without `useTls` the broker password and the PHI travel in plaintext. Turning on `useTls` does not change the port, which defaults to 5672; AMQPS brokers usually listen on 5671, so set `port` too.
 
 ### AMQP as a source
 
