@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { API_BASE } from './fixtures/api.js';
 import { login } from './fixtures/auth.js';
 import { ADMIN_USER } from './fixtures/test-data.js';
 
@@ -34,6 +35,54 @@ test.describe('Authentication', () => {
 
     await expect(page).toHaveURL('/');
     await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  });
+
+  async function signOut(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'user menu' }).click();
+    await page.getByRole('menuitem', { name: 'Logout' }).click();
+  }
+
+  test('signing out ends the session on the server', async ({ page, context, playwright }) => {
+    await login(page);
+    const accessToken = await page.evaluate(() => (JSON.parse(localStorage.getItem('galvanigraph_auth') ?? '{}') as { accessToken?: string }).accessToken ?? '');
+    const refreshToken = (await context.cookies(`${API_BASE}/auth`)).find((c) => c.name === 'refreshToken')?.value ?? '';
+    expect(refreshToken).not.toBe('');
+
+    await signOut(page);
+    await expect(page).toHaveURL('/login');
+    await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible();
+
+    // Outside the page's context, so its emptied cookie jar plays no part.
+    const api = await playwright.request.newContext();
+    try {
+      expect((await api.post(`${API_BASE}/auth/refresh`, { headers: { cookie: `refreshToken=${refreshToken}` } })).status()).toBe(401);
+      expect((await api.get(`${API_BASE}/channels`, { headers: { authorization: `Bearer ${accessToken}` } })).status()).toBe(401);
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test('signing out signs the browser\'s other tabs out', async ({ page, context }) => {
+    await login(page);
+    const other = await context.newPage();
+    await other.goto('/tags');
+    await expect(other.getByRole('heading', { level: 1, name: 'Tags' })).toBeVisible();
+
+    await signOut(page);
+
+    await expect(other).toHaveURL('/login');
+  });
+
+  test('a sign-out the server could not do says so and keeps the user signed in', async ({ page }) => {
+    await login(page);
+    await page.route('**/api/v1/auth/logout', (route) => route.fulfill({
+      status: 503, json: { success: false, error: { code: 'UNAVAILABLE', message: 'The session could not be ended.' } },
+    }));
+
+    await signOut(page);
+
+    await expect(page.getByText(/Could not sign you out/)).toBeVisible();
+    await expect(page).toHaveURL('/');
   });
 
   test('protected route redirects to login when not authenticated', async ({ page }) => {

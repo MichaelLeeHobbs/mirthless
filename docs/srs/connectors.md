@@ -63,7 +63,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 
 - CONN-DST-01: source: docs/user/connector-reference.md "what it does" of each type; D-136, D-227, D-231, D-266. From reading `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`, the DICOM Sender does not read the C-STORE status (CONN-DCM-04).
 - CONN-DST-02: source: D-212 (a five-minute limit behind each connector's own); docs/user/connector-reference.md `responseTimeout`, `timeout`, "A send that takes over 30 seconds is an ERROR"; docs/standards/CodingStandard.md as summarised in AGENTS.md "All async operations need timeouts". A file write and a send to another channel have no limit of their own.
-- CONN-DST-03: source: D-227; docs/user/connector-reference.md "HTTP limits", "FHIR: what it does"; #163. How the error names an address with a resource's id in it: D-414.
+- CONN-DST-03: source: D-227; docs/user/connector-reference.md "HTTP limits", "FHIR: what it does"; #163. How the error names an address with a resource's id in it: D-415.
 - CONN-DST-04: source: D-246, D-247, D-252, D-275; docs/user/connector-reference.md "Every destination".
 - CONN-DST-05: source: docs/user/connector-reference.md `targetChannelId`, Kafka `topic`; D-252; #390 (NULL written and read as SENT). conflict: D-252 and D-275 leave an unknown name as written in an HTTP URL and an email address, and `packages/connectors/src/database/query-builder.ts` binds NULL; the stricter rule D-252 itself sets for a target channel is kept for all three.
 - CONN-DST-06: source: AGENTS.md "Data integrity is non-negotiable"; D-219 (a character set that cannot be used refuses to deploy), D-334. The per-character case is from code only: the File and TCP/MLLP destinations write Latin-1 and ASCII through an encoder that changes other characters without an error.
@@ -239,12 +239,12 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-FHIR-05 | A FHIR source shall make one message of each create, update or transaction Bundle of chosen R4 resource types received over HTTPS, answer it in FHIR's form, errors as an OperationOutcome, and answer no read or search. | P2 | Test | Proposed |
 | CONN-FHIR-06 | The reason the FHIR destination records when it does not send a message, or when the server redirects or refuses it, shall quote no text from the message. | P1 | Test | Proposed |
 
-- CONN-FHIR-01: source: docs/user/connector-reference.md "FHIR: what it does", `method`; #349 step 1. conflict: the reference takes the type from a setting that defaults to Patient; #349 wants it per message, kept. Until #349 builds that, D-401 refuses a resource whose type is not the setting's, and content that is no FHIR resource. Which ID counts, and which are refused: D-413. What the error may say: D-414.
+- CONN-FHIR-01: source: docs/user/connector-reference.md "FHIR: what it does", `method`; #349 step 1. conflict: the reference takes the type from a setting that defaults to Patient; #349 wants it per message, kept. Until #349 builds that, D-401 refuses a resource whose type is not the setting's, and content that is no FHIR resource. Which ID counts, and which are refused: D-413. What the error may say: D-415.
 - CONN-FHIR-02: source: #349 step 1 and its acceptance list.
 - CONN-FHIR-03: source: #349 step 1 and its acceptance list.
 - CONN-FHIR-04: source: docs/user/capabilities.md "Receive FHIR (as a source)" (No); #349 step 3; ROADMAP V12. It receives messages and is not a FHIR server (README Out of scope).
 - CONN-FHIR-05: source: srs-debate 2026-11-24, finding C37 (Scope 12). Replaces CONN-FHIR-04: when this row is accepted, that row becomes Superseded by CONN-FHIR-05.
-- CONN-FHIR-06: source: D-414, which applies the rule of DATA-GEN-04 to what this destination, or its server, refuses.
+- CONN-FHIR-06: source: D-415, which applies the rule of DATA-GEN-04 to what this destination, or its server, refuses.
 
 ## DICOM (DCM)
 

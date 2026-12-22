@@ -808,6 +808,13 @@ A FHIR destination with `method` PUT takes the id for the address from the resou
 
 An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
 
+## Signing out ends the session on the server (D-414)
+
+Logout in the console now ends the session on the server and waits for it. When the server cannot end it, the console says so and stays signed in. A sign-out also signs out the browser's other open tabs.
+
+- Sessions started before the upgrade last until they expire, unless they are signed out of after it. To start clean, end them all once after the upgrade with `DELETE FROM sessions;`. Everyone signs in again.
+- A client of `POST /api/v1/auth/logout` now gets 503 when the session could not be ended (try again), 401 when the token's session was already gone, and 403 with an API key, which has no session. Before, these answered 200.
+
 ## Editing a collection record answers with its id (D-410)
 
 `PUT /collections/:id/records/:recordId` answers with `{ "id": "..." }` instead of the whole record. A client that used the rest of the answer reads the record with `GET /collections/:id/records`, which needs `collections:read`, is recorded in the audit log and counts toward an API key's daily rows. That route has no filter by id: find the record by one of its indexed fields. The web page and channel scripts work as before.
@@ -822,7 +829,7 @@ When a message cannot be read as its channel's data type, the stored error and t
 
 Errors stored before the upgrade keep their text until the message is pruned, and alert emails and log lines already written keep theirs.
 
-## A FHIR destination's errors quote nothing of the message (D-414)
+## A FHIR destination's errors quote nothing of the message (D-415)
 
 The error a FHIR destination stores and alerts with no longer holds text from the message. An alert or a script that matches the old wording needs changing:
 

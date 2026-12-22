@@ -77,6 +77,10 @@ function persistState(user: AuthUser | null, accessToken: string | null, mustCha
   }
 }
 
+export const SIGNED_OUT = {
+  user: null, accessToken: null, isAuthenticated: false, isLoading: false, mustChangePassword: false, accessChangedAt: null,
+} as const satisfies AuthState;
+
 const initialState = loadPersistedState();
 
 export const useAuthStore = create<AuthStore>((set) => ({
@@ -105,7 +109,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
   clearAuth: (): void => {
     persistState(null, null, false);
-    set({ user: null, accessToken: null, isAuthenticated: false, isLoading: false, mustChangePassword: false, accessChangedAt: null });
+    set(SIGNED_OUT);
   },
 
   setLoading: (isLoading: boolean): void => {

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider, MutationCache } from '@tanstack/react
 import type { ReactNode } from 'react';
 import { useNotificationStore } from '../stores/notification.store.js';
 import { errorMessage } from '../lib/error-message.js';
+import { useAuthStore } from '../stores/auth.store.js';
 
 const MUTATION_ERROR_FALLBACK = 'An unexpected error occurred';
 
@@ -27,6 +28,12 @@ export const queryClient = new QueryClient({
       retry: 0,
     },
   },
+});
+
+// What one user read is never shown to the next one in this tab. Also on a
+// sign-in: an answer still on its way at the sign-out can have been stored since.
+useAuthStore.subscribe((state, previous) => {
+  if (state.user?.id !== previous.user?.id) queryClient.clear();
 });
 
 interface QueryProviderProps {

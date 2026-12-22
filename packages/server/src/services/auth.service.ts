@@ -240,10 +240,23 @@ export class AuthService {
     });
   }
 
-  static async logout(sessionId: string, userId: string | null, ipAddress: string | null): Promise<Result<void>> {
+  /**
+   * Ends the session and, when the browser sent a refresh token, the session of
+   * that one too: another tab may have renewed or signed in since. UNAUTHORIZED
+   * when neither was there: a refresh sent at the same time replaced the session,
+   * and what replaced it still works.
+   */
+  static async logout(sessionId: string, refreshToken: string | undefined, ipAddress: string | null): Promise<Result<void>> {
     return tryCatch(async () => {
-      await db.delete(sessions).where(eq(sessions.id, sessionId));
-      emitAuditEvent({ action: AUDIT_ACTION.USER_LOGOUT, outcome: 'SUCCESS', userId, ipAddress, attributes: {} });
+      const bySession = eq(sessions.id, sessionId);
+      const ended = await db
+        .delete(sessions)
+        .where(refreshToken === undefined ? bySession : or(bySession, eq(sessions.refreshToken, hashToken(refreshToken))))
+        .returning({ userId: sessions.userId });
+      if (ended.length === 0) throw new ServiceError('UNAUTHORIZED', 'Session expired or revoked');
+      for (const userId of new Set(ended.map((s) => s.userId))) {
+        emitAuditEvent({ action: AUDIT_ACTION.USER_LOGOUT, outcome: 'SUCCESS', userId, ipAddress, attributes: {} });
+      }
     });
   }
 

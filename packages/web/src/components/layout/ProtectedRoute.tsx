@@ -6,6 +6,7 @@ import { useAuthStore } from '../../stores/auth.store.js';
 
 export function ProtectedRoute(): ReactNode {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const userId = useAuthStore((state) => state.user?.id);
   const isLoading = useAuthStore((state) => state.isLoading);
 
   if (isLoading) {
@@ -27,5 +28,7 @@ export function ProtectedRoute(): ReactNode {
     return <Navigate to="/login" replace />;
   }
 
-  return <Outlet />;
+  // Keyed: a refresh can find that another tab signed in as someone else, and
+  // the open page still shows what the user before could read.
+  return <Outlet key={userId} />;
 }
