@@ -243,7 +243,7 @@ describe('ChannelDispatcher.send', () => {
   });
 
   it('returns ERROR when target dispatch fails, and logs the error with the statement that its text leaves out (#688)', async () => {
-    const error = Object.assign(new Error('pipeline error', { cause: Object.assign(new Error('Failed query'), { statement: 'insert into "messages"' }) }), { code: 'PIPELINE_ERROR' });
+    const error = stderr(new Error('pipeline error', { cause: Object.assign(new Error('Failed query'), { statement: 'insert into "messages"' }) }));
     registerChannel('target-ch-001', async () => ({ ok: false as const, value: null, error }));
 
     const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };

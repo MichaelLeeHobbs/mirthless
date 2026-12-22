@@ -100,7 +100,7 @@ describe('a queued message that cannot be read', () => {
 
     await consumer.poll();
 
-    expect(failures).toEqual([expect.objectContaining({ messageId: 10, errorMessage: expect.stringContaining(text) as string, error: expect.any(Error) as Error })]);
+    expect(failures).toEqual([expect.objectContaining({ messageId: 10, errorMessage: expect.stringContaining(text) as string, error: new Error('db down') })]);
   });
 
   it('is reported although another message was within the last minute', async () => {

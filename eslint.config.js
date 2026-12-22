@@ -69,7 +69,7 @@ const idSchemaSelectors = [
 // The message of a failed statement leaves the statement out, and errorInfo logs it (D-462).
 const wholeErrorSelectors = [
   {
-    selector: 'CallExpression[callee.property.name=/^(error|fatal)$/] > ObjectExpression > Property[key.name="errMsg"] > MemberExpression[property.name="message"]',
+    selector: 'CallExpression[callee.property.name=/^(error|fatal)$/] > ObjectExpression > Property[key.name="errMsg"] MemberExpression[property.name="message"]',
     message: 'Log ...errorInfo(error) from @galvanigraph/core-util: the message alone leaves out the database statement that failed.',
   },
 ];

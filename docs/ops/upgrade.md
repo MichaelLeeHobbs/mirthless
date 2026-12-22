@@ -480,7 +480,7 @@ An import with `OVERWRITE` keeps a credential in a URL or in text headers when t
 
 ## The log no longer holds the parameters of a failed statement (D-347)
 
-When a database statement failed, for example during a database restart, its parameters were in the error's text: passwords when saving a channel, a setting or a certificate failed (with the certificate's private key), and message content when storing it failed. The server logged that text. Alerts, events, the errors stored with a message (from a script's use of a collection) and a few API answers (a backup restore's, for one) could carry it too. It now names the statement and the database's error code. What was written before stays: treat those logs as you treat the database, and replace the passwords and keys they show. The log pages of the web UI did not show them.
+When a database statement failed, for example during a database restart, its parameters were in the error's text: passwords when saving a channel, a setting or a certificate failed (with the certificate's private key), and message content when storing it failed. The server logged that text. Alerts, events, the errors stored with a message (from a script's use of a collection) and a few API answers (a backup restore's, for one) could carry it too. It now names the statement and the database's error code (the statement has [a field of its own](#the-text-of-a-failed-database-statement-is-shorter-688) since #688). What was written before stays: treat those logs as you treat the database, and replace the passwords and keys they show. The log pages of the web UI did not show them.
 
 ## Destinations keep their numbers (#395)
 
@@ -1036,7 +1036,7 @@ When one of the server's own database statements fails, the error text says why 
 
 - **Alerts:** a pattern (regex) that names a table or a part of a statement no longer matches. Use the error code or the constraint, or `^Failed query` for any of them. Look for it in the patterns of your alerts, and in log monitoring that reads `errMsg`.
 - **Log:** the statement is in a field of its own, `statement`, beside `errMsg`. On the request line of a 500 it is `err.statement`. More error lines now have `name` and `stack` too.
-- **API clients:** `POST /connectors/test` answers 500 `INTERNAL` when the database could not be read for a certificate, and `POST /channels/import/mirth` when the import failed for a reason that is not in the file. Both were 400. A file or a setting that is wrong is still 400.
+- **API clients:** `POST /connectors/test` answers 500 `INTERNAL` when the database could not be read for a certificate, and `POST /channels/import/mirth` when the import failed for a reason that is not in the file. So does `PUT /channels/{id}/dependencies` when the existing dependencies could not be read. All three were 400. A file or a setting that is wrong is still 400.
 
 ## Standard upgrade (Docker)
 

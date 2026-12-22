@@ -130,7 +130,7 @@ export class MirthImportService {
     const { collisionMode, dryRun } = options;
     return tryCatch(async () => {
       const convertResult = MirthImportService.convertXml(xml);
-      if (!convertResult.ok) throw new ServiceError('INVALID_INPUT', convertResult.error.message);
+      if (!convertResult.ok) throw new ServiceError('INVALID_INPUT', convertResult.error.message, undefined, { cause: convertResult.error });
 
       if (dryRun) {
         return {

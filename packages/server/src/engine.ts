@@ -1885,7 +1885,7 @@ function templateData(bundle: DeploymentBundle): ReadonlyArray<CodeTemplateData>
 }
 
 function deployLoadError(channelId: string, what: string, cause: Error): Error {
-  return new Error(`Channel ${channelId} cannot deploy: failed to load ${what}: ${cause.message}`);
+  return new Error(`Channel ${channelId} cannot deploy: failed to load ${what}: ${cause.message}`, { cause });
 }
 
 function unwrapGenerated(result: Result<string | null>, where: string): string | null {
