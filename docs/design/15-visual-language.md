@@ -51,7 +51,7 @@ This doc is the rulebook. The values live in code; the rules below say how to us
 ### Layout and page anatomy
 
 - **Every page starts with `PageHeader`**: title, one line saying what the page is for, primary actions on the right. One primary (contained) button per page; the rest are outlined.
-- **States are not blank space.** Loading uses `TableSkeleton` or `LoadingBlock`, empty uses `EmptyState` with the next action, and failure uses `ErrorState` with retry. A failed request must never look like "no data".
+- **States are not blank space.** Loading uses `TableSkeleton` or `LoadingBlock`, empty uses `EmptyState` with the next action, and failure uses `ErrorState` with retry. A failed request must never look like "no data": a list that could not be read leaves its empty text and its zeros out, and keeps the rows of an earlier read under the error. After an earlier read that found nothing, only the error stays. A page or section whose list has an empty text has a case in `packages/web/src/pages/__tests__/failed-list.test.tsx` (#625), but for the code templates (#636).
 - **Admin lists** are a table inside a Paper, with row actions as icon buttons with tooltips. A disabled action's tooltip says which permission it needs.
   - The row's name links to its editor, so opening an item is one click.
   - An "Enabled" column is a small `Switch` (one click, with an `aria-label` naming the row). It is never a coloured "Enabled/Disabled" or "Yes/No" chip.

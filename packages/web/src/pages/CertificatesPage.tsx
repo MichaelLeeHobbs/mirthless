@@ -242,7 +242,7 @@ export function CertificatesPage(): ReactNode {
                     </TableRow>
                   );
                 })
-            ) : (
+            ) : error ? null : (
               <TableRow>
                 <TableCell colSpan={6}>
                   <EmptyState

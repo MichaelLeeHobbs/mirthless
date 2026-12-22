@@ -196,7 +196,7 @@ export function CollectionsPage(): ReactNode {
                   </TableCell>
                 </TableRow>
               ))
-            ) : (
+            ) : error ? null : (
               <TableRow>
                 <TableCell colSpan={5}>
                   <EmptyState

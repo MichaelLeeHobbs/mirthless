@@ -298,7 +298,7 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
 
       {isLoading ? (
         <LoadingBlock label="Loading messages" py={4} />
-      ) : (
+      ) : error && !searchResult?.items.length ? null : (
         <MessageTable
           items={searchResult?.items ?? []}
           total={searchResult?.total ?? 0}

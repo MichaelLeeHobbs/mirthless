@@ -116,7 +116,8 @@ export function DeletedChannelsSection(): ReactNode {
       <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
         Deleting a channel keeps its messages. They are pruned by the settings the channel had, and can be deleted here.
       </Typography>
-      {error ? <ErrorState title="Couldn't load the deleted channels" error={error} onRetry={() => void refetch()} /> : (
+      {error ? <ErrorState title="Couldn't load the deleted channels" error={error} onRetry={() => void refetch()} sx={{ mb: 2 }} /> : null}
+      {error && !data?.length ? null : (
         <TableContainer>
           <Table size="small">
             <TableHead>

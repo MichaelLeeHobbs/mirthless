@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { MutationObserver } from '@tanstack/react-query';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { MutationObserver, QueryObserver, onlineManager } from '@tanstack/react-query';
 import { queryClient } from '../QueryProvider.js';
 import { useNotificationStore } from '../../stores/notification.store.js';
 import { useAuthStore } from '../../stores/auth.store.js';
@@ -36,6 +36,23 @@ describe('what one user read', () => {
   it('is kept when a refresh renews the same user', () => {
     useAuthStore.getState().setAuth(user('u1'), 't2');
     expect(queryClient.getQueryData(KEY)).toEqual({ content: 'PID|1' });
+  });
+});
+
+describe('a read while the browser is offline', () => {
+  beforeEach(() => { queryClient.clear(); queryClient.mount(); });
+  afterEach(() => { onlineManager.setOnline(true); queryClient.unmount(); });
+
+  it('is tried, and tried again once the browser is online', async () => {
+    onlineManager.setOnline(false);
+    const read = vi.fn(() => Promise.reject<string>(new Error('unreachable')));
+    const observer = new QueryObserver(queryClient, { queryKey: ['offline'], queryFn: read, retry: false });
+    const stop = observer.subscribe(() => undefined);
+    await vi.waitFor(() => { expect(observer.getCurrentResult().error?.message).toBe('unreachable'); });
+    read.mockImplementation(() => Promise.resolve('answer'));
+    onlineManager.setOnline(true);
+    await vi.waitFor(() => { expect(observer.getCurrentResult().data).toBe('answer'); });
+    stop();
   });
 });
 
