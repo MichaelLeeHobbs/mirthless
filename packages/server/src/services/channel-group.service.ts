@@ -70,6 +70,16 @@ async function assertGroupsExist(tx: GroupTx, groupIds: readonly string[]): Prom
   }
 }
 
+/** A deleted channel keeps its memberships, for a restore, and is in no group on screen. */
+async function memberCountOf(groupId: string): Promise<number> {
+  const [row] = await db
+    .select({ value: count() })
+    .from(channelGroupMembers)
+    .innerJoin(channels, eq(channelGroupMembers.channelId, channels.id))
+    .where(and(eq(channelGroupMembers.channelGroupId, groupId), isNull(channels.deletedAt)));
+  return row?.value ?? 0;
+}
+
 export class ChannelGroupService {
   static async listGroups(): Promise<Result<readonly ChannelGroupSummary[]>> {
     return tryCatch(async () => {
@@ -82,17 +92,12 @@ export class ChannelGroupService {
       const giving = await GrantService.groupsGivingAccess();
 
       for (const group of groups) {
-        const [countRow] = await db
-          .select({ value: count() })
-          .from(channelGroupMembers)
-          .where(eq(channelGroupMembers.channelGroupId, group.id));
-
         summaries.push({
           id: group.id,
           name: group.name,
           description: group.description,
           revision: group.revision,
-          memberCount: countRow?.value ?? 0,
+          memberCount: await memberCountOf(group.id),
           givesAccess: giving.has(group.id),
           createdAt: group.createdAt,
           updatedAt: group.updatedAt,
@@ -134,7 +139,7 @@ export class ChannelGroupService {
         })
         .from(channelGroupMembers)
         .innerJoin(channels, eq(channelGroupMembers.channelId, channels.id))
-        .where(eq(channelGroupMembers.channelGroupId, id));
+        .where(and(eq(channelGroupMembers.channelGroupId, id), isNull(channels.deletedAt)));
 
       return {
         id: group.id,
@@ -250,11 +255,6 @@ export class ChannelGroupService {
         throw new ServiceError('CONFLICT', 'Channel group has been modified by another user');
       }
 
-      const [countRow] = await db
-        .select({ value: count() })
-        .from(channelGroupMembers)
-        .where(eq(channelGroupMembers.channelGroupId, id));
-
       emitEvent({
         level: 'INFO', name: 'CHANNEL_GROUP_UPDATED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId: null,
@@ -267,7 +267,7 @@ export class ChannelGroupService {
         name: row!.name,
         description: row!.description,
         revision: row!.revision,
-        memberCount: countRow?.value ?? 0,
+        memberCount: await memberCountOf(id),
         givesAccess: (await GrantService.groupsGivingAccess()).has(id),
         createdAt: row!.createdAt,
         updatedAt: row!.updatedAt,

@@ -237,6 +237,7 @@ export function DashboardPage(): ReactNode {
               statistics={filteredStatistics}
               deploymentStatuses={deploymentStatuses}
               known={knownGroups.known}
+              onRefreshGroups={knownGroups.retry}
               onSendMessage={handleSendMessage}
               tagsByChannel={tagsByChannel}
               visibleColumns={columns.visible}
@@ -281,7 +282,7 @@ export function DashboardPage(): ReactNode {
         onClose={() => { setCreateGroupOpen(false); }}
       />
       <NewChannelDialog open={newChannelOpen} onClose={() => { setNewChannelOpen(false); }} />
-      <ImportDialog open={importOpen} onClose={() => { setImportOpen(false); }} onSuccess={() => { /* TanStack Query auto-refetches */ }} />
+      <ImportDialog open={importOpen} onClose={() => { setImportOpen(false); }} onSuccess={knownGroups.retry} />
       {crud.dialogs}
     </Box>
   );
