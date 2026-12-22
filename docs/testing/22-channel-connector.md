@@ -44,6 +44,7 @@
 | 19 | Target channel not deployed | targetChannelId points to undeployed channel | Response status ERROR with "not deployed or not registered" message | |
 | 20 | Target channel not found | targetChannelId is an invalid UUID | Response status ERROR with "not deployed or not registered" message | |
 | 21 | sourceMap populated on target | Send message from Channel A to Channel B | Target channel receives sourceMap with connectorType="CHANNEL", sourceChannelId, sourceMessageId, sourceMetaDataId, channelHops | |
+| 21a | Routing loop ends | Channel A (CHANNEL dest, queue Always) and Channel B, whose transformer calls `routeMessage` to A; send one message to A | After 25 hops the last message is ERROR with "Channel routing loop detected", and no new messages appear | |
 | 22 | Missing targetChannelId rejected on deploy | targetChannelId empty, deploy channel | Deploy fails with "Target channel ID is required" | |
 | 23 | Send aborted | Send with already-aborted AbortSignal | Error: "Send aborted" | |
 

@@ -1,6 +1,7 @@
 // The sandbox side is tested in packages/engine/src/sandbox/__tests__/bridge-io-functions.test.ts.
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
+import { withHopsOf } from '@galvanigraph/connectors';
 import { errorInfo } from '@galvanigraph/core-util';
 import { createCollectionBridge, createResourceBridge, EngineManager, type DeployedChannel } from '../engine.js';
 import logger from '../lib/logger.js';
@@ -36,7 +37,7 @@ describe('EngineManager.routeMessage', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.messageId).toBe(42);
-    expect(processMessage).toHaveBeenCalledWith('MSH|raw');
+    expect(processMessage).toHaveBeenCalledExactlyOnceWith('MSH|raw', { connectorType: 'SCRIPT', channelHops: 1 });
   });
 
   it('fails when the target channel recorded the message with an ERROR status', async () => {
@@ -112,8 +113,21 @@ describe('EngineManager.routeMessage', () => {
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error.message).toContain('max hop depth');
-    expect(hops).toBe(25); // MAX_ROUTE_DEPTH
+    expect(result.error.message).toContain('routing loop');
+    expect(hops).toBe(25);
+  });
+
+  it('PIPE-RTE-07: counts on from the hops the message made through Channel Writers (#588)', async () => {
+    const engine = new EngineManager();
+    const { deployed, processMessage } = fakeDeployed('Target');
+    internals(engine).runtimes.set('id-Target', deployed);
+
+    const last = await withHopsOf({ connectorType: 'CHANNEL', channelHops: 24 }, () => engine.routeMessage('Target', 'x'));
+    const refused = await withHopsOf({ connectorType: 'CHANNEL', channelHops: 25 }, () => engine.routeMessage('Target', 'x'));
+
+    expect(last.ok).toBe(true);
+    expect(refused.error?.message).toContain('routing loop');
+    expect(processMessage).toHaveBeenCalledExactlyOnceWith('x', { connectorType: 'SCRIPT', channelHops: 25 });
   });
 
   it('does not count concurrent, unrelated routeMessage calls against each other', async () => {

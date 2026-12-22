@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { stderr } from '@galvanigraph/core-util';
 import type { ConnectorMessage } from '../../base.js';
-import { ChannelDispatcher, resolveTarget, withHopsOf, type ChannelDispatcherConfig } from '../channel-dispatcher.js';
+import { ChannelDispatcher, resolveTarget, type ChannelDispatcherConfig } from '../channel-dispatcher.js';
+import { hopRefusal, onNextHop, withHopsOf } from '../channel-hops.js';
 
 // The target channel id is a template like the others, filled by the shared rule (D-275).
 describe('resolveTarget', () => {
@@ -164,7 +165,7 @@ describe('ChannelDispatcher.send', () => {
       expect(result.value.status).toBe('ERROR');
       expect(result.value.errorMessage).toContain('routing loop');
     }
-    expect(calls).toBeLessThanOrEqual(11);
+    expect(calls).toBe(25);
   });
 
   it('counts on from the hops of a message whose hand-off is over, as in a send from a queue (#512)', async () => {
@@ -179,7 +180,7 @@ describe('ChannelDispatcher.send', () => {
       withHopsOf(sourceMap, () => dispatcher.send(makeMessage(), makeSignal()));
 
     let sourceMap: Readonly<Record<string, unknown>> = {};
-    for (let hops = 1; hops <= 10; hops++) {
+    for (let hops = 1; hops <= 25; hops++) {
       expect((await sendAgain(sourceMap)).value?.status).toBe('SENT');
       sourceMap = received.at(-1)!;
       expect(sourceMap['channelHops']).toBe(hops);
@@ -188,12 +189,30 @@ describe('ChannelDispatcher.send', () => {
 
     // Final: a queue that tried it again would be refused again, without end.
     expect(refused.value).toMatchObject({ status: 'ERROR', final: true, errorMessage: expect.stringContaining('routing loop') });
-    expect(received).toHaveLength(10);
+    expect(received).toHaveLength(25);
+  });
+
+  it('counts on from the hops of scripts, awaited or stored with the message (#588)', async () => {
+    const received: Readonly<Record<string, unknown>>[] = [];
+    registerChannel('target-ch-001', async (raw) => {
+      received.push(raw.sourceMap);
+      return { ok: true as const, value: { messageId: 1 }, error: null };
+    });
+    const dispatcher = new ChannelDispatcher(makeConfig());
+    await dispatcher.onStart();
+    const send = (): ReturnType<ChannelDispatcher['send']> => dispatcher.send(makeMessage(), makeSignal());
+
+    await onNextHop(send);
+    await withHopsOf({ connectorType: 'SCRIPT', channelHops: 24 }, send);
+    const refused = await withHopsOf({ connectorType: 'SCRIPT', channelHops: 25 }, send);
+
+    expect(received.map((sourceMap) => sourceMap['channelHops'])).toEqual([2, 25]);
+    expect(refused.value).toMatchObject({ status: 'ERROR', final: true, errorMessage: withHopsOf({ connectorType: 'SCRIPT', channelHops: 25 }, () => hopRefusal('target-ch-001')) });
   });
 
   it.each([
-    ['another source', { connectorType: 'JAVASCRIPT', channelHops: 10 }],
-    ['a count that is no whole number', { connectorType: 'CHANNEL', channelHops: '10' }],
+    ['another source', { connectorType: 'JAVASCRIPT', channelHops: 25 }],
+    ['a count that is no whole number', { connectorType: 'CHANNEL', channelHops: '25' }],
     ['no count, as from before it was kept', { connectorType: 'CHANNEL' }],
   ])('counts from the start for a source map with %s', async (_what, sourceMap) => {
     const received: Readonly<Record<string, unknown>>[] = [];

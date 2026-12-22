@@ -34,7 +34,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 | PIPE-RTE-04 | The system shall send a queued, resent or recovered message only to the destination it was prepared for, whatever destinations were since added, removed or reordered in the channel; when that destination is gone or switched off it shall not send the message, and shall show on the message, with an alert, why it was not sent. | P1 | Test | Proposed |
 | PIPE-RTE-05 | The system shall end a send that has run longer than its destination's limit (CONN-DST-12) and treat it as a failed attempt at that limit, even where its transport cannot be ended; the limit shall be the same for a direct send, a send from the queue and a send after a server stop. | P1 | Test | Proposed |
 | PIPE-RTE-06 | The system shall let a channel set a longest time for one message across all its stages, and when a message passes it shall end the scripts and sends still running for it and show it as error with that reason. | P2 | Test | Proposed |
-| PIPE-RTE-07 | The system shall refuse to hand a message to another channel when it has already been handed from channel to channel 10 times, counting destinations and scripts together, and shall show the hand-off that was refused as error. | P1 | Test | Proposed |
+| PIPE-RTE-07 | The system shall refuse to hand a message to another channel when it has already been handed from channel to channel 25 times, counting destinations and scripts together, through queues and server stops, and shall show the hand-off that was refused as error. | P1 | Test | Proposed |
 
 - PIPE-RTE-01: source: docs/user/capabilities.md "Filter, transform and route messages through a channel" (Yes); docs/design/04-transformer-sandbox.md "Destination Routing Control"; D-238.
 - PIPE-RTE-02: source: docs/design/02-engine.md "Destination Routing"; D-189; docs/user/capabilities.md "Multiple threads per destination queue" (destinations run as parallel chains).
@@ -42,7 +42,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 - PIPE-RTE-04: source: #395 (queue, resend, switched-off destination, stranded queue); D-343 (recovery compares the name and refuses). A queue goes by position today. #395 does not say whether a switched-off destination's queue is held or failed; the row asks only that it is visible.
 - PIPE-RTE-05: source: D-212 (connector timeout with a five-minute backstop). Conflict: the code ends a queued or recovered send after 30 seconds whatever the destination's limit, and connector-reference.md "TCP_MLLP as a destination" says a queued message waits at most 30 seconds for a connection; D-212 kept.
 - PIPE-RTE-06: source: ROADMAP "Remaining for v1.0" (overall deadline, review item L23); D-212 says there is none.
-- PIPE-RTE-07: source: docs/user/connector-reference.md "CHANNEL: what it does" (10 hops); the script hand-off has its own limit of 25 (code), counted apart, so a mixed chain passes both. D-433 counts the hops of destinations through queues and server stops; those of scripts are not (#588). Conflict between the two numbers; the documented one kept.
+- PIPE-RTE-07: source: the developer's decision of 2026-12-22 on #588 (one count, 25), D-468; D-433 for queues and server stops. A script that catches the refusal decides itself what its message ends as.
 
 ## Answer to the sender (RSP)
 
