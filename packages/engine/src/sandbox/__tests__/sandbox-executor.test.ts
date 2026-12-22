@@ -124,16 +124,33 @@ describe('VmSandboxExecutor', () => {
     });
 
     it.each([
-      ['throws', 'throw new Error("broke");'],
-      ['runs out of time', 'while (true) { /* never ends */ }'],
-      ['has a result that cannot be read', 'return { get x() { logger.warn("in a getter"); throw new Error("unreadable"); } };'],
-    ])('keeps what a script wrote before it %s', async (_case, rest) => {
+      ['throws', 'throw new Error("broke");', 'broke'],
+      ['has a result that cannot be read', 'return { get x() { logger.warn("in a getter"); throw new Error("unreadable"); } };', 'Script result cannot be converted to JSON: unreadable'],
+    ])('keeps what a script wrote before it %s', async (_case, rest, error) => {
       const log = new ScriptRunLog('Source filter');
 
-      const result = await executor.execute(makeScript(`logger.info("before"); ${rest}`), makeContext(), { ...makeOptions(), timeout: 500, log });
+      const result = await executor.execute(makeScript(`logger.info("before"); ${rest}`), makeContext(), { ...makeOptions(), log });
 
-      expect(result.ok).toBe(false);
+      expect(result.error?.message).toBe(error);
       expect(log.run()?.lines[0]).toMatchObject({ level: 'INFO', text: 'before' });
+    });
+
+    it('keeps what a script wrote before it runs out of time', async () => {
+      // The first line moves the host clock to 100 ms before the limit, so the line is always
+      // written in time and the loop never has long, however slow the machine (#504).
+      const realNow = Date.now.bind(Date);
+      let skew = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+      const log = new ScriptRunLog('Source filter', { line: () => { skew = DEFAULT_EXECUTION_OPTIONS.timeout - 100; }, leftOut: () => undefined });
+      const reading = new VmSandboxExecutor({ getResource: async () => 'x' });
+      try {
+        const result = await reading.execute(makeScript('logger.info("before"); await getResource("a"); while (true) { /* never ends */ }'), makeContext(), { ...makeOptions(), log });
+
+        expect(result.error?.message).toBe(`Script execution timed out after ${String(DEFAULT_EXECUTION_OPTIONS.timeout)}ms`);
+        expect(log.run()?.lines[0]).toMatchObject({ level: 'INFO', text: 'before' });
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     it.each([
