@@ -182,7 +182,7 @@ describe('resending a message to a destination', () => {
     change = (): Promise<Response> => { reads = []; return answer(); };
     await resend();
 
-    expect(await saidInAll()).toEqual(['error: It is not known whether message 7 was queued again for destination 1. Look at its status, and at Events, before you resend it.']);
+    expect(await saidInAll()).toEqual(['error: It is not known whether message 7 was queued again for destination 1. If neither its status nor Events shows it, ask the receiver before you resend it.']);
     await waitFor(() => { expect(reads).toContain(`/channels/${CHANNEL}/messages/7`); });
   });
 
@@ -192,6 +192,13 @@ describe('resending a message to a destination', () => {
 
     expect(await saidInAll()).toEqual(['error: Message 7 was not queued again for destination 1: Channel is STOPPED.']);
   });
+});
+
+it('closes the details of a message that was deleted', async () => {
+  change = (): Promise<Response> => Promise.resolve(Response.json({ success: true, data: { deletedCount: 1, refusedIds: [] } }));
+  await deleteMessage7();
+
+  await waitFor(() => { expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull(); }, { timeout: 5000 });
 });
 
 it.each([['a message', deleteMessage7], ['a selection', deleteTheSelection]])('says why %s was not deleted, and reads the list again', async (_what, start) => {
