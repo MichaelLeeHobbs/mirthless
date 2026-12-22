@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
+import type { ChannelGroupId, GrantEntry } from '@galvanigraph/core-models';
 import { usePermissions } from '../use-permissions.js';
 import { useAuthStore } from '../../stores/auth.store.js';
 import { PERMISSION } from '../../lib/permissions.js';
 
-function setPermissions(permissions: readonly string[]): void {
+function setPermissions(permissions: readonly string[], grants?: readonly GrantEntry[]): void {
   useAuthStore.setState({
     user: {
       id: 'u1',
@@ -12,6 +13,7 @@ function setPermissions(permissions: readonly string[]): void {
       email: 't@example.com',
       role: 'viewer',
       permissions,
+      ...(grants ? { grants } : {}),
     },
     accessToken: 'token',
     isAuthenticated: true,
@@ -41,6 +43,25 @@ describe('usePermissions', () => {
     const { result } = renderHook(() => usePermissions());
     expect(result.current.has(PERMISSION.CHANNELS_READ)).toBe(false);
     expect(result.current.permissions.size).toBe(0);
+  });
+
+  it('hasEverywhere is false for a permission held on some groups only', () => {
+    setPermissions([PERMISSION.CHANNELS_READ, PERMISSION.CHANNELS_WRITE], [
+      { permission: PERMISSION.CHANNELS_READ, scope: 'all' },
+      { permission: PERMISSION.CHANNELS_WRITE, scope: ['g1' as ChannelGroupId] },
+    ]);
+    const { result } = renderHook(() => usePermissions());
+    expect(result.current.has(PERMISSION.CHANNELS_WRITE)).toBe(true);
+    expect(result.current.hasEverywhere(PERMISSION.CHANNELS_WRITE)).toBe(false);
+    expect(result.current.hasEverywhere(PERMISSION.CHANNELS_READ)).toBe(true);
+    expect(result.current.hasEverywhere(PERMISSION.CHANNELS_DELETE)).toBe(false);
+  });
+
+  it('hasEverywhere follows the flat permissions when the server sends no grants', () => {
+    setPermissions([PERMISSION.CHANNELS_WRITE]);
+    const { result } = renderHook(() => usePermissions());
+    expect(result.current.hasEverywhere(PERMISSION.CHANNELS_WRITE)).toBe(true);
+    expect(result.current.hasEverywhere(PERMISSION.CHANNELS_DELETE)).toBe(false);
   });
 
   it('hasAny is true when at least one permission is present', () => {

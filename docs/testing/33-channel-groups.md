@@ -46,14 +46,15 @@
 - [ ] Click "New Group" above the channel table: the New Group dialog opens, and Create stays disabled until there is a name
 - [ ] Fill in a name and a description, click Create: the dialog closes and a message says the group was created
 - [ ] Create a group with a name that is taken: the dialog stays open and shows the error
-- [ ] Click the grouped view button: every group has a row with its name and how many of its channels are listed, the new one with `(0)`
+- [ ] Click the grouped view button: every group has a row with its name and how many of its channels are listed, the new one with `(0)`, and its description under the name when it has one
 - [ ] Right-click a group's row, or click the button with three dots that shows when the pointer is on it: the group's menu opens
-- [ ] In the new group's menu choose Rename, change the name, click Rename: the row shows the new name
-- [ ] Rename the Default group: the dialog stays open and says that the group keeps its name
+- [ ] In the new group's menu choose Edit, change the name and the description, click Save: the row shows both
+- [ ] Edit the Default group: its name is locked and its description can be changed
 - [ ] Open the menu of an empty group and choose Delete: the question names the group and says that it has no channels. Confirm: the row goes away
 - [ ] Open the menu of a group with channels: Delete is disabled and says how many channels the group has
 - [ ] Open the menu of the Default group: Delete is disabled and says "This group always stays"
 
 ### Permissions
-- [ ] Viewer role cannot create/edit/delete groups (buttons disabled or 403)
+- [ ] Viewer role reads the descriptions, and the group menu does not offer Edit
+- [ ] Viewer role cannot create or delete groups (403)
 - [ ] Developer role can view groups

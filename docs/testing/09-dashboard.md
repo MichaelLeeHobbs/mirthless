@@ -91,7 +91,7 @@
 | 34 | Tags inline | Assign tags to a channel, view Dashboard | Tag chips render next to the channel name, readable on light/dark colors | |
 | 35 | Configurable columns | Click "Columns", toggle Source/Rev/Updated | Columns appear/disappear; choice persists across reloads (per-user) | |
 | 36 | Column values | Enable Source/Rev/Updated (server restarted) | Values populate from the channel metadata | |
-| 37 | Group right-click menu | Right-click a group header | Menu with Deploy/Start/Stop/Undeploy all, Rename, Delete. Delete is disabled for a group that has channels, also when a filter hides them, and says how many | |
+| 37 | Group right-click menu | Right-click a group header | Menu with Deploy/Start/Stop/Undeploy all, Edit, Delete. Edit is there only for someone who can change channels on every channel. Delete is disabled for a group that has channels, also when a filter hides them, and says how many | |
 | 38 | Group bulk lifecycle | Group menu → "Start all" | Only applicable (STOPPED) channels start; toast summarizes count | |
 | 39 | Drag to regroup | Drag a channel's handle onto another group header | Row moves to that group and persists; drop target highlights while hovering. A channel in several groups opens Change Group instead, set to that group and naming all of its groups; it moves on Save | |
 | 40 | Drag to Ungrouped | Drag a channel onto the Ungrouped section header | Channel's group membership is removed. A channel in several groups opens Change Group set to None; it leaves them on Save | |
