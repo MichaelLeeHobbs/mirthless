@@ -4,13 +4,7 @@
 import { isPlainObject } from '@galvanigraph/core-util';
 import { connectorType } from './mirth-connectors.js';
 import { filterOf, scriptElements } from './mirth-steps.js';
-import { getBoolean, getNestedRecord, getString, stringList, toRecordList } from './mirth-xml.js';
-
-/** The entries of a Mirth map of strings. */
-function stringEntries(node: unknown): ReadonlyArray<readonly [string, string]> {
-  if (!isPlainObject(node)) return [];
-  return toRecordList(node['entry']).map(stringList).map(([key, value]) => [key ?? '', value ?? ''] as const);
-}
+import { destinationGroup, getBoolean, getNestedRecord, getString, sourceGroup, stringEntries, toRecordList } from './mirth-xml.js';
 
 /** Mirth's name for the channel's attachment handler, or null when it has none that does anything. */
 function attachmentHandler(mirthChannel: Record<string, unknown>): string | null {
@@ -38,7 +32,7 @@ export function attachmentHolds(mirthChannel: Record<string, unknown>, destinati
   const holds: string[] = [];
   if (!EXTRACTS_ONLY.test(handler)) holds.push(`its ${handler} attachment handler can change the message before it is processed, and does not run here`);
   for (const dest of destinations) {
-    const props = getNestedRecord(getNestedRecord(dest, 'properties') ?? {}, 'destinationConnectorProperties') ?? {};
+    const props = destinationGroup(getNestedRecord(dest, 'properties') ?? {}) ?? {};
     if (!getBoolean(props, 'reattachAttachments', true)) {
       holds.push(`Mirth sends "${getString(dest, 'name') ?? ''}" the message without its attachments, and it would get them here`);
     }
@@ -133,7 +127,7 @@ function hasEnabledRule(sourceConnector: Record<string, unknown>): boolean {
 /** Mirth uses these settings only where it generates the answer itself, and only a TCP listener here answers with one. */
 export function ackWarnings(sourceConnector: Record<string, unknown>, channelName: string): string[] {
   const transformer = getNestedRecord(sourceConnector, 'transformer') ?? {};
-  const source = getNestedRecord(getNestedRecord(sourceConnector, 'properties') ?? {}, 'sourceConnectorProperties') ?? {};
+  const source = sourceGroup(getNestedRecord(sourceConnector, 'properties') ?? {}) ?? {};
   const respondFrom = getString(source, 'responseVariable') ?? '';
   if (connectorType(sourceConnector) !== 'TCP_MLLP') return [];
   if (getString(transformer, 'inboundDataType') !== 'HL7V2' || !respondFrom.startsWith('Auto-generate')) return [];
