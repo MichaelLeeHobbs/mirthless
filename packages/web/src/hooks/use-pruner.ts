@@ -1,5 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client.js';
+import { PRUNER_KEYS as PRUNER_SETTINGS } from '../lib/settings-catalog.js';
+import { showSavedSettings } from './use-settings.js';
 
 interface PrunerScheduleStatus {
   readonly enabled: boolean;
@@ -54,7 +56,11 @@ export function useUpdatePrunerSchedule(): ReturnType<typeof useMutation<PrunerS
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    onSuccess: () => {
+    onSuccess: ({ enabled, cronExpression }) => {
+      showSavedSettings(queryClient, [
+        { key: PRUNER_SETTINGS.enabled, value: String(enabled) },
+        { key: PRUNER_SETTINGS.cron, value: cronExpression },
+      ]);
       void queryClient.invalidateQueries({ queryKey: PRUNER_KEYS.all });
     },
   });

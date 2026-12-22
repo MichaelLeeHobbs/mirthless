@@ -531,9 +531,9 @@ describe('the role editor', () => {
   });
 
   it.each([
-    ['cannot be read again', (): void => { answers['GET /roles'] = () => refused(503, 'Server is starting'); }],
-    ['is deleted elsewhere', (): void => { store(); }],
-  ])('keeps the form with what was typed when the role %s', async (_what, change) => {
+    ['cannot be read again, and says so', (): void => { answers['GET /roles'] = () => refused(503, 'Server is starting'); }, 'Server is starting'],
+    ['is deleted elsewhere', (): void => { store(); }, null],
+  ])('keeps the form with what was typed when the role %s', async (_what, change, says) => {
     await openRole();
     type(NAME, 'Night team');
     change();
@@ -541,6 +541,7 @@ describe('the role editor', () => {
     await readAgain();
 
     expect(field(NAME).value).toBe('Night team');
+    if (says !== null) expect(screen.getByText(says)).toBeTruthy();
   });
 
   it('shows the newest version while nothing is unsaved', async () => {
@@ -569,15 +570,52 @@ describe('the role editor', () => {
 
 describe('the settings', () => {
   const NAME = 'Server name';
-  const store = (value: string): void => {
-    answers['GET /settings'] = () => ok([{ id: 's', key: 'general.server_name', value, type: 'string', description: null, category: 'general', createdAt: AT, updatedAt: AT }]);
+  const setting = (key: string, value: string, type = 'string'): Json => ({ id: key, key, value, type, description: null, category: 'general', createdAt: AT, updatedAt: AT });
+  const store = (name: string): void => {
+    answers['GET /settings'] = () => ok([setting('general.server_name', name), setting('pruner.enabled', 'false', 'boolean'), setting('pruner.cron_expression', '0 3 * * *')]);
   };
 
-  it('take no input while a save runs', async () => {
+  async function openSettings(): Promise<void> {
     store('Lab');
     open('/settings', '/settings', <SettingsPage />);
     await screen.findByLabelText(NAME);
-    const end = heldSave('PUT /settings/bulk', () => { store('Lab 2'); return ok([]); });
+  }
+
+  it('show what was saved when it cannot be read again, and save on it', async () => {
+    await openSettings();
+    answers['PUT /settings/bulk'] = () => ok([setting('general.server_name', 'Lab 2')]);
+    answers['PUT /admin/prune/schedule'] = (body) => ok({ ...body, lastRunAt: null, lastRunResult: null });
+    answers['GET /settings'] = () => refused(503, 'Server is starting');
+    type(NAME, 'Lab 2');
+    type('Schedule', '30 1 * * *');
+    press('Save changes');
+    await sends(2);
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull(); });
+
+    expect(field(NAME).value).toBe('Lab 2');
+    expect(field('Schedule').value).toBe('30 1 * * *');
+    expect(await screen.findByText('Server is starting')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Prune on a schedule' }));
+    press('Save changes');
+    await sends(3);
+    expect(sent[2]).toEqual({ enabled: true, cronExpression: '30 1 * * *' });
+  });
+
+  it('show the newest value of one that was typed and then put back', async () => {
+    await openSettings();
+    type(NAME, 'Lab 3');
+    type(NAME, 'Lab');
+    store('Theirs');
+
+    await readAgain();
+
+    expect(field(NAME).value).toBe('Theirs');
+  });
+
+  it('take no input while a save runs', async () => {
+    await openSettings();
+    const end = heldSave('PUT /settings/bulk', () => { store('Lab 2'); return ok([setting('general.server_name', 'Lab 2')]); });
     type(NAME, 'Lab 2');
     press('Save changes');
     await sends(1);

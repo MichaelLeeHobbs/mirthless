@@ -132,7 +132,11 @@ export function SettingsPage(): ReactNode {
   const blocker = useBlocker(dirty);
 
   const handleChange = (key: string, value: string): void => {
-    setEdits((prev) => ({ ...prev, [key]: value }));
+    const stored = all.find((s) => s.key === key);
+    setEdits(({ [key]: _before, ...others }) => (
+      // Held as an edit, a value put back would hide a newer one and be saved over it.
+      stored !== undefined && value === savedValue(stored) ? others : { ...others, [key]: value }
+    ));
   };
 
   const save = async (): Promise<void> => {
