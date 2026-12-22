@@ -1038,6 +1038,14 @@ When one of the server's own database statements fails, the error text says why 
 - **Log:** the statement is in a field of its own, `statement`, beside `errMsg`. On the request line of a 500 it is `err.statement`. More error lines now have `name` and `stack` too.
 - **API clients:** `POST /connectors/test` answers 500 `INTERNAL` when the database could not be read for a certificate, and `POST /channels/import/mirth` when the import failed for a reason that is not in the file. So does `PUT /channels/{id}/dependencies` when the existing dependencies could not be read. All three were 400. A file or a setting that is wrong is still 400.
 
+## A backup that could not be checked is kept (#694)
+
+`docker/check-dump.sh` called a good dump damaged when the Docker client lost its connection during the check, and `docker/backup.sh` then deleted it. On Linux the check itself caused that, for some runs and not for others, once a dump was large (it did in 4 of 10 runs with 32 MB). It no longer does. It also asks again after any other lost connection, and says `NOT OK` only when `pg_restore` itself refused the dump or it lacks GalvaniGraph's tables (D-465). If the check still can't be run, `backup.sh` exits 2 and keeps the dump as `galvanigraph-<UTC time>.dump.unchecked`.
+
+- Change your nightly job's clean-up so that it deletes these files too, or they pile up, and they hold PHI. The new line is in [Backup & restore](backup-restore.md#logical-backup-with-pg_dump-recommended).
+- If your nightly job reported `NOT OK` beside a Docker error, such as `connection reset by peer`, the dump was probably good, and there is no backup from that night. Take one now.
+- If you copied the scripts elsewhere, copy `backup.sh`, `repair-dump.sh` and `check-dump.sh` together: the first two now leave the renaming to the third, and fail beside an older one.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
