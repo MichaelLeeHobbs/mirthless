@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({ role: 'deployer', insertedUserAgents: [] as un
 vi.mock('../../lib/db.js', () => {
   const session = { userId: 'u-1', expiresAt: new Date(Date.now() + 3_600_000) };
   const db = {
+    transaction: (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(db),
+    select: () => ({ from: () => ({ where: () => Object.assign(Promise.resolve([session]), { for: () => Promise.resolve([]) }) }) }),
     // Each refresh consumes the session (DELETE ... RETURNING); the resolver reads the user.
     delete: () => ({ where: () => ({ returning: () => (state.deleteFails ? Promise.reject(new Error('Connection terminated due to connection timeout')) : Promise.resolve([session])) }) }),
     insert: () => ({
@@ -27,7 +29,7 @@ vi.mock('../../lib/db.js', () => {
 vi.mock('../../lib/principal.js', async () => {
   const { standingFor } = await import('../../../test/standing.js');
   return {
-    loadUserStanding: vi.fn(() => Promise.resolve(standingFor({ id: 'u-1', username: 'kpatel', email: 'kpatel@example.test', role: state.role }))),
+    queryUserStanding: vi.fn(() => Promise.resolve(standingFor({ id: 'u-1', username: 'kpatel', email: 'kpatel@example.test', role: state.role }))),
     roleLabel: (names: readonly string[]) => names.join(', '),
   };
 });

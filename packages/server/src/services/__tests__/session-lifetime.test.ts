@@ -16,9 +16,9 @@ vi.mock('../../config/index.js', () => ({
 
 const insertedSessions: Record<string, unknown>[] = [];
 const sessionRow = { id: 'sess-1', userId: 'user-1', expiresAt: new Date(Date.now() + 60_000) };
-const selectResponses: unknown[][] = [];
 const mockDb = {
-  select: vi.fn(() => ({ from: () => ({ where: () => Promise.resolve(selectResponses.shift() ?? []) }) })),
+  transaction: (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(mockDb),
+  select: vi.fn(() => ({ from: () => ({ where: () => Object.assign(Promise.resolve([sessionRow]), { for: () => Promise.resolve([]) }) }) })),
   delete: vi.fn(() => ({ where: () => ({ returning: vi.fn().mockResolvedValue([sessionRow]) }) })),
   insert: vi.fn(() => ({
     values: (values: Record<string, unknown>) => {
@@ -32,7 +32,7 @@ vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn(), emitAuditEven
 vi.mock('../../lib/principal.js', async () => {
   const { standingFor } = await import('../../../test/standing.js');
   return {
-    loadUserStanding: vi.fn(() => Promise.resolve(standingFor({ id: 'user-1', role: 'viewer' }))),
+    queryUserStanding: vi.fn(() => Promise.resolve(standingFor({ id: 'user-1', role: 'viewer' }))),
     roleLabel: (names: readonly string[]) => names.join(', '),
   };
 });

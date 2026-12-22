@@ -19,12 +19,14 @@ The protected record of who signed in, who was refused, who saw patient data, an
 | AUD-SIGN-03 | The system shall record the first refusal for a given caller, operation and reason at once, and shall record the number of repeats in the following 60 seconds as one further record when those 60 seconds end. | P2 | Test | Proposed |
 | AUD-SIGN-04 | The system shall record in the same way a refusal to give access the person does not hold, and a refusal to join a live feed. | P1 | Test | Proposed |
 | AUD-SIGN-05 | The record of a sign-in shall identify the text of the system use notice the person agreed to, when one was shown. | P2 | Test | Proposed |
+| AUD-SIGN-06 | The system shall record each refused change of a user's own password, and each sign-in refused because the password changed while it was being checked, with the reason and the client address. | P1 | Test | Proposed |
 
 - AUD-SIGN-01: source: docs/user/capabilities.md "Audit sign-ins and sign-outs" (Yes, rate-limited requests excluded); docs/user/access-control.md "Signing in". Conflict: capabilities.md lists a rate-limited sign-in as not recorded; drafted as recorded, because a password-guessing run is mostly rate-limited. Records of these are best effort (D-312).
 - AUD-SIGN-02: source: D-314; docs/user/access-control.md "Refused requests".
 - AUD-SIGN-03: source: D-314; docs/user/access-control.md "Refused requests".
 - AUD-SIGN-04: source: docs/design/20-rbac-access-plan.md slice 10a "Open after 10a" (an access refusal is answered but not recorded); for live feeds, code only (a refused join is logged, not recorded).
 - AUD-SIGN-05: source: srs-debate 2026-11-24, finding A26 (Scope 5; Domain agrees). Replaces AUTH-SUN-02: when this row is accepted, that row becomes Superseded by AUD-SIGN-05.
+- AUD-SIGN-06: source: D-415. A wrong current password counts towards the account's lock, so it is recorded like a rejected sign-in; the row is the drafter's.
 
 ## Reads of patient data and secrets (PHI)
 

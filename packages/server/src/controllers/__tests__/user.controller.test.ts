@@ -60,7 +60,9 @@ describe('UserController password changes', () => {
   it('returns 204 when the password is changed', async () => {
     mockService.changeOwnPassword.mockResolvedValue({ ok: true, value: undefined, error: null });
     const res = makeRes();
-    await UserController.changeOwnPassword(makeReq({ currentPassword: 'old', newPassword: 'N3w-password!' }), res);
+    const req = Object.assign(makeReq({ currentPassword: 'old', newPassword: 'N3w-password!' }), { sessionId: 's1', ip: '10.0.0.1' });
+    await UserController.changeOwnPassword(req, res);
     expect(res.status).toHaveBeenCalledWith(204);
+    expect(mockService.changeOwnPassword).toHaveBeenCalledWith(req.user?.id, 'old', 'N3w-password!', 's1', '10.0.0.1');
   });
 });

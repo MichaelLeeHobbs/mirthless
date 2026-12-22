@@ -129,7 +129,7 @@ export class UserController {
   static async changeOwnPassword(req: Request, res: Response): Promise<void> {
     const { currentPassword, newPassword } = req.body as ChangeOwnPasswordInput;
     const userId = req.user!.id;
-    const result = await UserService.changeOwnPassword(userId, currentPassword, newPassword, req.sessionId);
+    const result = await UserService.changeOwnPassword(userId, currentPassword, newPassword, req.sessionId, req.ip ?? null);
 
     if (!result.ok) {
       const status = userErrorStatus(result.error);

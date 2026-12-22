@@ -3,14 +3,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 let selectResult: unknown[] = [];
-const mockSelect = vi.fn(() => ({ from: () => ({ where: () => Promise.resolve(selectResult) }) }));
+/** What a select after the first one finds, when the account changed since. */
+let changedTo: unknown[] | undefined;
+let selects = 0;
+const mockSelect = vi.fn(() => ({
+  from: () => ({ where: () => Promise.resolve(selects++ > 0 && changedTo ? changedTo : selectResult) }),
+}));
 /** The row the failed-attempt UPDATE ... RETURNING gives back. */
 let countedRow: unknown[] = [];
 const mockSet = vi.fn((_values: Record<string, unknown>) => ({ where: () => ({ returning: () => Promise.resolve(countedRow) }) }));
 const mockUpdate = vi.fn(() => ({ set: mockSet }));
 let endedSessions: unknown[] = [];
 const mockDelete = vi.fn(() => ({ where: () => ({ returning: () => Promise.resolve(endedSessions) }) }));
-const mockDb = { select: mockSelect, update: mockUpdate, delete: mockDelete };
+const mockDb = {
+  select: mockSelect, update: mockUpdate, delete: mockDelete,
+  transaction: (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(mockDb),
+};
 
 vi.mock('../../lib/db.js', () => ({ db: mockDb, default: mockDb }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitAuditEvent: vi.fn() }));
@@ -35,6 +43,8 @@ function expectFailureAudit(userId: string | null, reason: string): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  changedTo = undefined;
+  selects = 0;
 });
 
 describe('AuthService.login audit', () => {
@@ -93,16 +103,21 @@ describe('AuthService.login audit', () => {
     expectFailureAudit('u-1', 'account_locked');
   });
 
-  it('records a correct password refused because a concurrent attempt locked the account', async () => {
+  it.each([
+    { since: 'locked by a concurrent attempt', now: { enabled: true, lockedUntil: new Date(Date.now() + 60_000) }, reason: 'account_locked' },
+    { since: 'disabled', now: { enabled: false, lockedUntil: null }, reason: 'account_disabled' },
+    { since: 'given another password', now: { enabled: true, lockedUntil: null }, reason: 'password_changed' },
+  ])('records a correct password refused because the account was $since meanwhile', async ({ now, reason }) => {
     const bcrypt = (await import('bcrypt')).default;
     vi.mocked(bcrypt.compare).mockResolvedValueOnce(true as never);
     selectResult = [user({ failedLoginAttempts: 4 })];
-    countedRow = []; // the UPDATE matched nothing: the account is locked now
+    changedTo = [now];
+    countedRow = []; // the UPDATE matched nothing
     const result = await AuthService.login('alice', 'pw', META);
     expect(result.ok).toBe(false);
     // Only a correct password gets as far as recording a sign-in.
     expect(mockSet).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ lastLoginAt: expect.any(Date) as Date }));
-    expectFailureAudit('u-1', 'account_locked');
+    expectFailureAudit('u-1', reason);
     expect(emitEvent).toHaveBeenCalledTimes(1);
   });
 });
