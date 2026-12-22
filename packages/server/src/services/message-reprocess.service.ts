@@ -313,7 +313,11 @@ export class MessageReprocessService {
         level: deleted.unfinishedIds.length > 0 ? 'WARN' : 'INFO', name: 'MESSAGES_DELETED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { deletedCount: deleted.deletedIds.length, ...(deleted.unfinishedIds.length > 0 ? { unfinishedIds: deleted.unfinishedIds } : {}) },
+        attributes: {
+          deletedCount: deleted.deletedIds.length,
+          messageIds: deleted.deletedIds,
+          ...(deleted.unfinishedIds.length > 0 ? { unfinishedIds: deleted.unfinishedIds } : {}),
+        },
       }));
 
       return { deletedCount: deletedIds.length, refusedIds };

@@ -659,7 +659,7 @@ Audit log. Every significant operation creates an event for HIPAA compliance and
 | `MESSAGE_VIEWED` | INFO | PHI access — message content viewed (HIPAA audit) |
 | `MESSAGE_REPROCESSED` | INFO | Message reprocessed |
 | `MESSAGE_RESEND_QUEUED` | INFO | Message queued again for one destination |
-| `MESSAGE_DELETED`, `MESSAGES_DELETED` | WARN, INFO (WARN with unfinished ones) | Message(s) deleted |
+| `MESSAGE_DELETED`, `MESSAGES_DELETED` | WARN, INFO (WARN with unfinished ones) | Message(s) deleted, with the id of each |
 | `MESSAGES_PRUNED` | INFO | Data pruner removed messages |
 | `BACKUP_CREATED` | INFO | Server backup exported |
 | `BACKUP_RESTORED` | WARN | Server backup imported |
