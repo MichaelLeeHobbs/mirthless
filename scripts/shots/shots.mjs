@@ -124,6 +124,8 @@ const PAGES = {
   // Two editors with different declarations: the one not focused says types are checked when you click in.
   'channel-scripts': { url: '/channels/c1', click: ['Scripts', 'Deploy Script', 'Preprocessor'] },
   resources: '/resources',
+  'resource-edit': { url: '/resources', click: 'Edit resource' },
+  'resource-edit-failed': { url: '/resources', click: 'Edit resource', fail: '/resources/r1' },
   collections: '/collections',
   'collection-records': '/collections/k1/records',
   'collection-record-edit': { url: '/collections/k1/records', click: 'ACC20480' },

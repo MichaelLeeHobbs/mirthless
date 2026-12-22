@@ -40,6 +40,7 @@
 - [ ] Fill name, MIME type, content, click Create — resource appears in table
 - [ ] Size column shows human-readable bytes (e.g. "1.2 KB")
 - [ ] Click Edit icon — dialog pre-fills with resource data
+- [ ] With the server stopped after the list has loaded, click Edit: the dialog says that the content could not be loaded and offers Retry, not an empty content field
 - [ ] Update content, click Update — table updates with new size
 - [ ] Click Delete icon — resource removed from table
 
