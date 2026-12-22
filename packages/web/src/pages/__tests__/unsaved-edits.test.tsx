@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { StrictMode, useState, type ReactElement, type ReactNode } from 'react';
+import { lazy, StrictMode, Suspense, useState, type LazyExoticComponent, type ReactElement, type ReactNode } from 'react';
 import { PERMISSIONS } from '@galvanigraph/core-models';
 import { lightTheme } from '../../styles/theme.js';
 import { getDestDefaultProperties } from '../../components/channels/destinations/connector-defaults.js';
@@ -19,6 +19,7 @@ import { GlobalScriptsPage } from '../GlobalScriptsPage.js';
 import { useChannelCrud } from '../../hooks/use-channel-crud.js';
 import { ConfigMapPage } from '../ConfigMapPage.js';
 import { DataSourcesPage } from '../DataSourcesPage.js';
+import { EventsPage } from '../EventsPage.js';
 import { GlobalMapPage } from '../GlobalMapPage.js';
 import { ResourcesPage } from '../ResourcesPage.js';
 import { RoleEditorPage } from '../RoleEditorPage.js';
@@ -58,7 +59,12 @@ let router: ReturnType<typeof createMemoryRouter>;
 function open(path: string, address: string, element: ReactElement, cached: ReadonlyArray<readonly [readonly string[], unknown]> = []): void {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   for (const [key, data] of cached) client.setQueryData(key, data);
-  router = createMemoryRouter([{ path, element }, { path: '*', element: <p>Another page</p> }], { initialEntries: [address] });
+  router = createMemoryRouter([
+    // In a boundary, as App.tsx has every page: React keeps the page on screen until the next one's code has arrived.
+    { path, element: <Suspense fallback={null}>{element}</Suspense> },
+    { path: '/slow', element: <Suspense fallback={null}><SlowPage /></Suspense> },
+    { path: '*', element: <p>Another page</p> },
+  ], { initialEntries: [address] });
   render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={THEME}>
@@ -66,6 +72,16 @@ function open(path: string, address: string, element: ReactElement, cached: Read
       </ThemeProvider>
     </QueryClientProvider>,
   );
+}
+
+/** A page whose code the test lets arrive, as on a slow connection. */
+let SlowPage: LazyExoticComponent<() => ReactNode>;
+let slowPageArrives: () => Promise<void>;
+function holdSlowPage(): void {
+  let arrive = (): void => undefined;
+  const held = new Promise<void>((resolve) => { arrive = resolve; });
+  SlowPage = lazy(async () => { await held; return { default: () => <p>The slow page</p> }; });
+  slowPageArrives = async () => { await act(async () => { arrive(); await held; }); };
 }
 
 const nextTask = async (): Promise<void> => { await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); }); };
@@ -94,6 +110,7 @@ const sends = async (count: number): Promise<Json> => {
 };
 
 beforeEach(() => {
+  holdSlowPage();
   sent = [];
   answers = {
     'GET /channels/statistics': () => ok([]),
@@ -769,6 +786,45 @@ describe('the dialogs', () => {
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
   });
 
+  it('keeps the dialog of a user open and closed to input until the last request of its save, the access, is done', async () => {
+    const access = { id: 'as1', roleId: 'r1', roleName: 'Viewer', groupIds: null, expiresAt: null, reason: null, live: true, createdAt: AT };
+    answers['GET /users'] = () => ok([USER]);
+    answers['GET /roles'] = () => ok([{ id: 'r1', name: 'Viewer', description: '', permissions: ['channels:read'], admin: false, builtIn: true, holders: 1, revision: 1 }]);
+    answers[`GET /users/${A}/assignments`] = () => ok([access]);
+    open('/users', '/users', <UsersPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit user' }));
+    await screen.findByLabelText('Reason');
+    const end = heldSave(`PUT /users/${A}/assignments`, () => ok([{ ...access, reason: 'Night shift' }]));
+    type('Reason', 'Night shift');
+    press('Save');
+    await sends(1);
+
+    await waitFor(() => { expect(takesInput('Reason')).toBe(false); });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+
+    await end();
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+  });
+
+  it('keeps the dialog of an event purge open and closed to input while it runs', async () => {
+    answers['GET /events'] = () => ok({ data: [], pagination: { page: 1, pageSize: 25, total: 0, totalPages: 0 } });
+    open('/events', '/events', <EventsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Purge old events' }));
+    const end = heldSave('DELETE /events', () => ok({ deleted: 2 }));
+    type('Days', '30');
+    press('Purge');
+    await sends(1);
+
+    await waitFor(() => { expect(takesInput('Days')).toBe(false); });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await nextTask();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    await end();
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+  });
+
   it('keeps the dialog of your own password open and closed to input while its save runs', async () => {
     open('/', '/', <Shown dialog={(close) => <ChangePasswordDialog open onClose={close} />} />);
     const end = heldSave('POST /users/me/password', () => ok({}));
@@ -777,6 +833,11 @@ describe('the dialogs', () => {
     await sends(1);
 
     await waitFor(() => { expect(takesInput(/^New Password/)).toBe(false); });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await nextTask();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
     await end();
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
   });
@@ -794,7 +855,7 @@ describe('leaving an editor while its save runs (#654)', () => {
     reAlertIntervalMs: null, maxAlerts: null, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null }, createdAt: AT, updatedAt: AT,
   };
   const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0 };
-  const leave = async (): Promise<void> => { await act(async () => { await router.navigate('/elsewhere'); }); };
+  const leave = async (to = '/elsewhere'): Promise<void> => { await act(async () => { await router.navigate(to); }); };
 
   async function saving(what: keyof typeof EDITORS, answer: Answer): Promise<() => Promise<void>> {
     answers[`GET /alerts/${A}`] = () => ok(ALERT);
@@ -830,6 +891,51 @@ describe('leaving an editor while its save runs (#654)', () => {
     await end();
 
     expect(await screen.findByText('Another page')).toBeTruthy();
+  });
+
+  it.each(['channels', 'alerts', 'roles'] as const)('of %s and answering with Leave opens the page once, also when the save works before that page has loaded', async (what) => {
+    const end = await saving(what, () => ok({ ...ALERT, ...(what === 'channels' ? storedChannel(A, 'Typed') : ROLE), revision: 4 }));
+    await leave('/slow');
+    press('Leave');
+    const name = field(NAME);
+    await end();
+    await nextTask();
+    // An error in a page takes it off the screen, and the router may then put up a new one.
+    expect(name.isConnected).toBe(true);
+
+    await slowPageArrives();
+
+    expect(await screen.findByText('The slow page')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/slow');
+  });
+
+  it.each(['channels', 'alerts', 'roles'] as const)('of %s leaves no question on screen once the save has worked, while the other page still loads', async (what) => {
+    const end = await saving(what, () => ok({ ...ALERT, ...(what === 'channels' ? storedChannel(A, 'Typed') : ROLE), revision: 4 }));
+    await leave('/slow');
+    expect(await screen.findByRole('button', { name: 'Leave' })).toBeTruthy();
+
+    await end();
+
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull(); });
+    await slowPageArrives();
+    expect(await screen.findByText('The slow page')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/slow');
+  });
+
+  it('of a new alert and answering with Leave stays on the other page when the alert is created', async () => {
+    open('/alerts/new', '/alerts/new', <AlertEditorPage />);
+    type(NAME, 'Typed');
+    const end = heldSave('POST /alerts', () => ok({ ...ALERT, name: 'Typed' }));
+    press('Create');
+    await sends(1);
+    await leave();
+    press('Leave');
+    expect(await screen.findByText('Another page')).toBeTruthy();
+
+    await end();
+    await nextTask();
+
+    expect(router.state.location.pathname).toBe('/elsewhere');
   });
 
   it('of a role goes to the roles without a question once the save has worked', async () => {

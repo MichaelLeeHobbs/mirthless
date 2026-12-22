@@ -314,7 +314,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     if (channel && !isDirty && channel.revision >= revision) fillForm(channel);
   }, [channel, isDirty, revision, fillForm]);
 
-  const { blocker, leaveUnasked } = useLeaveQuestion(isDirty);
+  const question = useLeaveQuestion(isDirty);
 
   useEffect(() => {
     if (!saveSuccess) return;
@@ -581,8 +581,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
           },
           ...(newGroupId === '' ? {} : { groupId: newGroupId }),
         });
-        leaveUnasked();
-        navigate(`/channels/${created.id}`, { replace: true, state: { tab: activeTab } });
+        question.leaveSaved(`/channels/${created.id}`, { replace: true, state: { tab: activeTab } });
       }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save channel');
@@ -721,7 +720,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
       </ScriptTestSampleContext.Provider>
       </ScriptDataTypeContext.Provider>
 
-      <Dialog open={blocker.state === 'blocked'}>
+      <Dialog open={question.asked}>
         <DialogTitle>Unsaved Changes</DialogTitle>
         <DialogContent>
           <DialogContentText>
@@ -729,8 +728,8 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { blocker.reset?.(); }}>Stay</Button>
-          <Button color="error" onClick={() => { blocker.proceed?.(); }}>Leave</Button>
+          <Button onClick={question.stay}>Stay</Button>
+          <Button color="error" onClick={question.leave}>Leave</Button>
         </DialogActions>
       </Dialog>
 
