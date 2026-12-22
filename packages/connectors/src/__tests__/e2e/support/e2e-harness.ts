@@ -362,7 +362,8 @@ export async function deployChannel(spec: ChannelSpec): Promise<DeployedChannel>
     queues: queueConsumers,
     onMessage: async (raw) => toDispatchResult(await processor.processMessage(
       { rawContent: raw.content, sourceMap: raw.sourceMap, onStored: () => raw.onStored?.({ recoverable: true }) },
-      AbortSignal.timeout(30_000),
+      // Only a halt's (#496).
+      new AbortController().signal,
     ), spec.answersBeforeDestinations),
   };
 

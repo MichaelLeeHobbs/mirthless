@@ -146,7 +146,8 @@ describe('E2E Destination Scripts (filter + transformer + responseTransformer)',
       destinations,
       onMessage: async (raw) => toDispatchResult(await processor.processMessage(
         { rawContent: raw.content, sourceMap: raw.sourceMap },
-        AbortSignal.timeout(10_000),
+        // Only a halt's (#496).
+        new AbortController().signal,
       )),
     };
 
