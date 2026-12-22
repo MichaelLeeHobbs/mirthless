@@ -190,7 +190,7 @@ export function DashboardPage(): ReactNode {
           </Box>
           <Skeleton variant="rounded" height={320} sx={{ borderRadius: 3 }} />
         </Box>
-      ) : (
+      ) : !statsQuery.data || !deployQuery.data ? null : (
         <>
           <NeedsAttention statistics={filteredStatistics} statuses={deploymentStatuses} />
           <SummaryCards

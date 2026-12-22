@@ -192,7 +192,7 @@ export function ResourcesPage(): ReactNode {
                     </TableCell>
                   </TableRow>
                 ))
-            ) : (
+            ) : error ? null : (
               <TableRow>
                 <TableCell colSpan={5}>
                   <EmptyState

@@ -19,6 +19,9 @@ const PAGES = {
   dashboard: '/',
   // GET /channel-groups/memberships fails: nothing offers to change a group (#459).
   'dashboard-groups-failed': { url: '/', fail: '/channel-groups/memberships' },
+  'dashboard-failed': { url: '/', fail: '/channels/statistics' },
+  'traffic-failed': { url: '/messages', fail: '/messages' },
+  'users-failed': { url: '/users', fail: '/users' },
   'change-group-failed': { url: '/', fail: '/channel-groups/memberships', click: [{ last: 'ADT Inbound - Epic', button: 'right' }, 'Change Group'] },
   'group-menu': { url: '/', click: 'Group actions for Imaging' },
   'group-edit': { url: '/', click: ['Group actions for Clinical', 'Edit'] },

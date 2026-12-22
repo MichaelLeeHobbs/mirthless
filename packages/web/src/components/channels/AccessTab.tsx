@@ -101,11 +101,13 @@ interface AccessBodyProps {
 
 function AccessBody({ data, isLoading, error, groupName, time, channelName, fetchedAt, onRetry }: AccessBodyProps): ReactNode {
   if (isLoading) return <LoadingBlock label="Loading access" />;
-  if (error || !data) return <ErrorState title="Access could not load" error={error} onRetry={onRetry} />;
+  const failed = error || !data ? <ErrorState title="Access could not load" error={error} onRetry={onRetry} /> : null;
+  if (!data) return failed;
   const stamp = data.asOf === null ? 'now' : data.asOf.replace(/[:.]/g, '-');
 
   return (
     <Stack spacing={2}>
+      {failed}
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
         <Typography variant="subtitle1">
           {data.asOf === null ? 'Through GalvaniGraph (message reads are recorded)' : `Through GalvaniGraph, as of ${time(data.asOf)}`}
@@ -114,9 +116,9 @@ function AccessBody({ data, isLoading, error, groupName, time, channelName, fetc
           Export CSV
         </Button>
       </Stack>
-      {data.people.length === 0 ? (
+      {data.people.length === 0 ? (failed ? null : (
         <EmptyState title={data.asOf === null ? 'Nobody has access through an assignment' : 'Nobody had access through an assignment then'} description="Give a role on a group this channel is in, or on every channel, from the Users page." />
-      ) : (
+      )) : (
         <TableContainer>
           <Table size="small">
             <TableHead>
