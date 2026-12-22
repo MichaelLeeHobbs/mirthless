@@ -93,6 +93,21 @@ describeIntegration('ChannelGroupService (real Postgres)', () => {
     });
   });
 
+  it('counts and lists only the channels of a group that are not deleted (#553)', async () => {
+    const groupId = await makeGroup('count');
+    const [kept, deleted] = [await makeChannel(), await makeChannel()];
+    for (const id of [kept, deleted]) unwrap(await ChannelGroupService.setChannelGroups(id, [groupId], actor));
+    unwrap(await ChannelService.delete(deleted));
+
+    const listed = unwrap(await ChannelGroupService.listGroups()).find((g) => g.id === groupId);
+    const detail = unwrap(await ChannelGroupService.getById(groupId));
+    const updated = unwrap(await ChannelGroupService.update(groupId, { revision: detail.revision, description: 'x' }));
+    expect([listed?.memberCount, detail.memberCount, updated.memberCount]).toEqual([1, 1, 1]);
+    expect(detail.channels.map((c) => c.id)).toEqual([kept]);
+    // What a restore of the channel puts it back in.
+    expect(await groupsOf(deleted)).toEqual([groupId]);
+  });
+
   describe('setChannelGroups', () => {
     it('replaces the channel\'s groups, and an empty list takes it out of every group', async () => {
       const channelId = await makeChannel();
