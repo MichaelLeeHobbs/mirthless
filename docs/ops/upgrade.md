@@ -1046,6 +1046,12 @@ When one of the server's own database statements fails, the error text says why 
 - If your nightly job reported `NOT OK` beside a Docker error, such as `connection reset by peer`, the dump was probably good, and there is no backup from that night. Take one now.
 - If you copied the scripts elsewhere, copy `backup.sh`, `repair-dump.sh` and `check-dump.sh` together: the first two now leave the renaming to the third, and fail beside an older one.
 
+## A broken database connection no longer stops the server (#699)
+
+When a connection to GalvaniGraph's own database broke during a transaction, as when Postgres restarts, the server logged `Uncaught exception. Shutting down` and exited with code 1. Now only what used the connection fails, and the next statement opens another. The log line is a warning, `The database ended a connection; the pool opens another when it needs one`. It replaces the error `Unexpected database pool error`, so change log monitoring that looks for that text.
+
+A message that cannot be recorded in Events as deleted or resent is now not deleted or resent: the request is answered 500 (D-466, #691).
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

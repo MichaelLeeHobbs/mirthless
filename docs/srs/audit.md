@@ -60,6 +60,7 @@ The protected record of who signed in, who was refused, who saw patient data, an
 | AUD-CHG-04 | When the record of a change in AUD-CHG-02 or AUD-CHG-03 cannot be written, the system shall refuse the change. | P2 | Test | Proposed |
 | AUD-CHG-05 | The system shall record each purge of operational events, with the age chosen and the number removed, and shall remove nothing when that record cannot be written. | P1 | Test | Proposed |
 | AUD-CHG-06 | The system shall record in the audit log, or refuse, each account creation, change of an account's email address, change of a user's own password, second-factor change and identity link. | P1 | Test | Proposed |
+| AUD-CHG-07 | When a person deletes messages or resends one, the system shall record who did it such that the change and its record are both kept or neither is. | P1 | Test | Proposed |
 
 - AUD-CHG-01: source: D-312, D-319, D-320; docs/design/20-rbac-access-plan.md section 6 and slice 11a (one record per change, proved by a test).
 - AUD-CHG-02: source: docs/design/20-rbac-access-plan.md section 6 ("who authored code and config, who deployed, who restored"); docs/user/capabilities.md "Keep the audit record where the server cannot change it" (Partial: configuration changes are still events that can be purged); docs/user/access-control.md "What is not audited" (an extension change names no user, and unlocks, statistics resets and connection tests are unrecorded). Conflict: capabilities.md says these move "until grant changes move there in #265"; grant changes moved, configuration changes did not.
@@ -67,6 +68,7 @@ The protected record of who signed in, who was refused, who saw patient data, an
 - AUD-CHG-04: source: docs/ops/hipaa-security-checklist.md "Known gaps" 5 (audit events can be dropped). Conflict: D-044 chose that a failed event write never stops the operation; D-312 made only reads, exports and access changes refuse.
 - AUD-CHG-05: source: D-316, D-312; docs/user/access-control.md "What is not audited".
 - AUD-CHG-06: source: srs-debate 2026-11-24, finding A27 (Domain 8, moved here by Scope).
+- AUD-CHG-07: source: #691, D-466. The record is an operational event, which can be purged; AUD-CHG-03 asks for the protected record. For these two changes it is stricter than D-044; AUD-CHG-04 asks it of every change, and is the developer's to choose.
 
 ## Exports (EXP)
 

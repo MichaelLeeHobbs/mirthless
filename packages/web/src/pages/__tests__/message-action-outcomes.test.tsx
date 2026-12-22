@@ -182,7 +182,7 @@ describe('resending a message to a destination', () => {
     change = (): Promise<Response> => { reads = []; return answer(); };
     await resend();
 
-    expect(await saidInAll()).toEqual(['error: It is not known whether message 7 was queued again for destination 1. If neither its status nor Events shows it, ask the receiver before you resend it.']);
+    expect(await saidInAll()).toEqual(['error: It is not known whether message 7 was queued again for destination 1. Events lists it if it was: look there before you resend it.']);
     await waitFor(() => { expect(reads).toContain(`/channels/${CHANNEL}/messages/7`); });
   });
 
