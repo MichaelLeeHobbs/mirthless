@@ -10,12 +10,15 @@
 - [ ] PUT /api/v1/admin/prune/schedule updates the schedule
 - [ ] Updates pruner.enabled and pruner.cron_expression settings
 - [ ] Enabling schedule creates pg-boss cron job
-- [ ] Disabling schedule removes pg-boss cron job
+- [ ] Disabling schedule removes pg-boss cron job *(automated: pruner-schedule.itest.ts)*
+- [ ] When the queue refuses the change, the request fails and the settings stay as they were *(automated: pruner-schedule.itest.ts)*
 - [ ] Invalid cron expression returns 400
 - [ ] Requires settings:write permission
 
 ## Auto Pruning
 - [ ] Scheduled job triggers DataPrunerService.pruneAll()
+- [ ] A job that comes while the pruner is off prunes nothing *(automated: pruner-schedule.itest.ts)*
+- [ ] A job that cannot read whether the pruner is on prunes nothing, and shows as a failed run *(automated: pruner-scheduler.service.test.ts)*
 - [ ] Last run result is tracked in memory
 - [ ] Status endpoint reflects last run after auto-prune
 
@@ -42,5 +45,5 @@
 - [ ] Pruner scheduler initializes after pg-boss starts
 - [ ] Reads pruner settings on startup
 - [ ] Creates schedule if enabled
-- [ ] Skips schedule if disabled
+- [ ] Removes a schedule that is still there if disabled *(automated: pruner-schedule.itest.ts)*
 - [ ] Logs scheduler status on startup

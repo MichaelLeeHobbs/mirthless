@@ -6,7 +6,7 @@ import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { SCRIPT_LOG_SETTING, setScriptLogging } from '../lib/script-log.js';
 import { REDACTED, redactSettingValue } from '../lib/secret-redaction.js';
-import { db } from '../lib/db.js';
+import { db, type DbTransaction } from '../lib/db.js';
 import { systemSettings } from '../db/schema/index.js';
 
 export interface SettingDetail {
@@ -39,8 +39,6 @@ function toReadDetail(row: typeof systemSettings.$inferSelect): SettingDetail {
   return { ...detail, value: redactSettingValue(detail.key, detail.type, detail.value) };
 }
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
 const SMTP_HOST = 'smtp.host';
 const SMTP_PASSWORD = 'smtp.auth_pass';
 
@@ -48,13 +46,13 @@ const SMTP_PASSWORD = 'smtp.auth_pass';
  * One at a time, taken before either row: a host row that does not exist cannot be locked, so
  * a host saved beside a password being saved would keep it (D-332).
  */
-async function lockSmtp(tx: Tx, keys: readonly string[]): Promise<void> {
+async function lockSmtp(tx: DbTransaction, keys: readonly string[]): Promise<void> {
   if (!keys.includes(SMTP_HOST) && !keys.includes(SMTP_PASSWORD)) return;
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('settings.smtp_password'))`);
 }
 
 /** True when there was one. */
-async function clearPassword(tx: Tx): Promise<boolean> {
+async function clearPassword(tx: DbTransaction): Promise<boolean> {
   const cleared = await tx.update(systemSettings).set({ value: '', updatedAt: new Date() })
     .where(and(eq(systemSettings.key, SMTP_PASSWORD), ne(systemSettings.value, '')))
     .returning({ id: systemSettings.id });
@@ -65,7 +63,7 @@ async function clearPassword(tx: Tx): Promise<boolean> {
  * The password was typed for the host that was there: kept, a settings writer who never sees it
  * could have it sent to a server of theirs (D-332). A save that sets the password too keeps that one.
  */
-async function clearPasswordOfChangedHost(tx: Tx, inputs: readonly UpsertSettingInput[]): Promise<boolean> {
+async function clearPasswordOfChangedHost(tx: DbTransaction, inputs: readonly UpsertSettingInput[]): Promise<boolean> {
   const hosts = inputs.filter((i) => i.key === SMTP_HOST);
   if (hosts.length === 0 || inputs.some((i) => i.key === SMTP_PASSWORD)) return false;
   const [stored] = await tx.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SMTP_HOST));
@@ -74,7 +72,7 @@ async function clearPasswordOfChangedHost(tx: Tx, inputs: readonly UpsertSetting
 }
 
 /** Drizzle skips what is undefined: a stored setting keeps it, a new one takes the column's default. */
-async function upsertRow(tx: Tx, input: UpsertSettingInput): Promise<SettingDetail> {
+async function upsertRow(tx: DbTransaction, input: UpsertSettingInput): Promise<SettingDetail> {
   const { key, value, type, description, category } = input;
   const [row] = await tx
     .insert(systemSettings)
@@ -90,13 +88,16 @@ function refuseMasked(inputs: readonly UpsertSettingInput[]): void {
   if (masked) throw new ServiceError('INVALID_INPUT', `Setting "${masked.key}" holds a masked value (${REDACTED}). Enter the value, or leave the setting out.`);
 }
 
-async function saveAll(inputs: readonly UpsertSettingInput[]): Promise<{ readonly detail: readonly SettingDetail[]; readonly cleared: boolean }> {
+type Alongside = (tx: DbTransaction) => Promise<void>;
+
+async function saveAll(inputs: readonly UpsertSettingInput[], alongside?: Alongside): Promise<{ readonly detail: readonly SettingDetail[]; readonly cleared: boolean }> {
   refuseMasked(inputs);
   return db.transaction(async (tx) => {
     await lockSmtp(tx, inputs.map((i) => i.key));
     const cleared = await clearPasswordOfChangedHost(tx, inputs);
     const detail: SettingDetail[] = [];
     for (const input of inputs) detail.push(await upsertRow(tx, input));
+    await alongside?.(tx);
     return { detail, cleared };
   });
 }
@@ -184,9 +185,10 @@ export class SettingsService {
     });
   }
 
-  static async bulkUpsert(inputs: readonly UpsertSettingInput[], context?: AuditContext): Promise<Result<readonly SettingDetail[]>> {
+  /** Nothing is saved when `alongside` fails: what it writes in the transaction and the settings belong together. */
+  static async bulkUpsert(inputs: readonly UpsertSettingInput[], context?: AuditContext, alongside?: Alongside): Promise<Result<readonly SettingDetail[]>> {
     return tryCatch(async () => {
-      const { detail, cleared } = await saveAll(inputs);
+      const { detail, cleared } = await saveAll(inputs, alongside);
       await SettingsService.applied(inputs.map((i) => i.key));
       recordChange({ keys: inputs.map((i) => i.key), ...scriptLogAttribute(inputs), ...clearedAttribute(cleared) }, context);
       return detail;
