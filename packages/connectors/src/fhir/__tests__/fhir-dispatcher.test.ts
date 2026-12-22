@@ -103,8 +103,11 @@ describe('extractResourceId', () => {
     ['in an element with an end tag', '<Patient><id value="xyz"></id></Patient>'],
     ['with other attributes', '<Patient><id extension-value="no" id="no" value = "xyz" /></Patient>'],
     ['with another attribute that holds one', `<Patient><id id=' value="no"' value="xyz"/></Patient>`],
+    ['with another prefix for the same namespace', '<f:Patient xmlns:f="http://hl7.org/fhir" xmlns="http://hl7.org/fhir"><id value="xyz"/></f:Patient>'],
+    ['that declares the namespace itself', '<f:Patient xmlns:f="http://hl7.org/fhir"><id xmlns="http://hl7.org/fhir" value="xyz"/></f:Patient>'],
+    ['after one of another namespace', '<Patient xmlns="http://hl7.org/fhir"><id xmlns="urn:x" value="no"/><id value="xyz"/></Patient>'],
     ['with the prefix of the resource', '<f:Patient xmlns:f="http://hl7.org/fhir"><f:id value="xyz"/></f:Patient>'],
-    ['after a declaration and comments that name another', '<?xml version="1.0"?><!-- <id value="no"/> --><Patient><!-- <id value="no"/> --><id value="xyz"/></Patient>'],
+    ['after a declaration and comments that name another', '<?xml version="1.0"?><!-- <a> --><Patient><!-- <a/> <id value="no"/> --><?a <id value="no"/> ?><id value="xyz"/></Patient>'],
     ['after other elements', '<Patient><meta><versionId value="1"/></meta><active value="true"/><id value="xyz"/></Patient>'],
     ['after a contained resource with its own', '<Patient><contained><Practitioner><id value="no"/></Practitioner></contained><id value="xyz"/></Patient>'],
     ['after an attribute that holds a tag', '<Patient><name value="a > b <id"/><id value="xyz"/></Patient>'],
@@ -115,14 +118,20 @@ describe('extractResourceId', () => {
 
   it.each([
     ['only a contained resource has one', '<Patient><contained><Practitioner><id value="no"/></Practitioner></contained></Patient>'],
-    ['only a comment has one', '<Patient><!-- <id value="no"/> --></Patient>'],
-    ['only character data has one', '<Patient><text><![CDATA[</text><id value="no"/>]]></text></Patient>'],
+    ['only a comment has one', '<Patient><!-- <a/> <id value="no"/> --></Patient>'],
+    ['only character data has one', '<Patient><text><![CDATA[<a/></text><id value="no"/>]]></text></Patient>'],
     ['only another namespace has one', '<f:Patient xmlns:f="http://hl7.org/fhir"><id value="no"/></f:Patient>'],
+    ['another element after it has one', '<Patient/><Patient><id value="no"/></Patient>'],
     ['it has no value', '<Patient><id/></Patient>'],
     ['its value is empty', '<Patient><id value=""/></Patient>'],
     ['the tag before it has no end', '<Patient><name value="><id value=no/></Patient>'],
   ])('finds no id in an XML resource when %s', (_what, content) => {
     expect(extractResourceId(content, 'xml')).toBeUndefined();
+  });
+
+  it.each(['json', 'xml'] as const)('reads the id of a resource in %s after a byte order mark', (format) => {
+    const content = format === 'json' ? '{"resourceType":"Patient","id":"xyz"}' : '<Patient><id value="xyz"/></Patient>';
+    expect(extractResourceId(`${String.fromCharCode(0xfeff)}${content}`, format)).toBe('xyz');
   });
 
   it('reads no id of a contained resource in JSON', () => {
@@ -134,6 +143,7 @@ describe('extractResourceId', () => {
     ['quotes that do not end', `<Patient>${'<a b="'.repeat(200_001)}`],
     ['an id with a very long tag', `<Patient><id${' a'.repeat(500_000)}/></Patient>`],
     ['an id with a very long attribute name', `<Patient><id ${'a'.repeat(1_000_000)}/></Patient>`],
+    ['ids of another namespace', `<Patient ${'a="b" '.repeat(1_000)}>${'<id xmlns="x"/>'.repeat(50_000)}</Patient>`],
     ['elements without an id', `<Patient>${'<a/>'.repeat(250_000)}</Patient>`],
   ])('reads %s in one pass', (_what, content) => {
     const started = performance.now();
@@ -334,6 +344,7 @@ describe('FhirDispatcher.send', () => {
       ['JSON that is not a resource', 'json', '{"name":"Doe"}', 'is not a FHIR resource in JSON'],
       ['a JSON array', 'json', '[{"resourceType":"Patient"}]', 'is not a FHIR resource in JSON'],
       ['XML outside the FHIR namespace', 'xml', '<Patient><name/></Patient>', 'is not a FHIR resource in XML'],
+      ['XML with text before its root', 'xml', '<![CDATA[x]]><Patient xmlns="http://hl7.org/fhir"/>', 'is not a FHIR resource in XML'],
       ['a JSON resource to an XML destination', 'xml', '{"resourceType":"Patient"}', 'is not a FHIR resource in XML'],
       ['an XML resource of another type', 'xml', '<Observation xmlns="http://hl7.org/fhir"/>', 'is a resource of type Observation, and this destination sends Patient'],
     ] as const)('refuses %s without sending it', async (_what, format, content, why) => {
@@ -507,9 +518,9 @@ describe('FhirDispatcher.send', () => {
   });
 
   it.each([
-    ['no id', 'json', '{"resourceType":"Patient"}', 'has no id'],
-    ['an id that is not text', 'json', '{"resourceType":"Patient","id":7}', 'has no id'],
-    ['only a contained resource\'s id', 'xml', '<Patient xmlns="http://hl7.org/fhir"><contained><Practitioner><id value="p1"/></Practitioner></contained></Patient>', 'has no id'],
+    ['no id', 'json', '{"resourceType":"Patient"}', 'has no usable id'],
+    ['an id that is not text', 'json', '{"resourceType":"Patient","id":7}', 'has no usable id'],
+    ['only a contained resource\'s id', 'xml', '<Patient xmlns="http://hl7.org/fhir"><contained><Practitioner><id value="p1"/></Practitioner></contained></Patient>', 'has no usable id'],
     ['an id outside the FHIR rules', 'json', '{"resourceType":"Patient","id":"a/b"}', 'is not one a FHIR address can hold'],
     ['an id that is a step of the path', 'json', '{"resourceType":"Patient","id":".."}', 'is not one a FHIR address can hold'],
   ] as const)('refuses a PUT of a resource with %s without sending it, and no queue tries it again', async (_what, format, content, why) => {

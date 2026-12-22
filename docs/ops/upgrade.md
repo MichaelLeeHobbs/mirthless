@@ -796,7 +796,7 @@ Do not import the export again over a channel you have edited since: OVERWRITE r
 
 ## A FHIR update goes only to the resource's own id
 
-A FHIR destination with `method` PUT takes the id for the address from the resource itself. In XML that is the `id` element directly under the root: a resource that has none, but contains one that has, is now an ERROR and is not sent. An id of `.` or `..` is refused, as an id outside the FHIR id rules is. A PUT without a usable id is an ERROR that a queue does not retry, where a queue tried it again before ([FHIR](../user/connector-reference.md#fhir-what-it-does)). If a channel has such messages waiting in its queue, they end in ERROR after the upgrade; correct the transformer and reprocess them.
+A FHIR destination with `method` PUT takes the id for the address from the resource itself. In XML that is the `id` element directly under the root. A resource whose own `id` comes after a contained resource's now goes to its own address, and one that has none of its own is an ERROR and is not sent, a Bundle included. If a channel sends such XML, check on the server for updates that an earlier version stored under a contained resource's id. An id of `.` or `..` is refused, as an id outside the FHIR id rules is. A PUT without a usable id is an ERROR that a queue does not retry, where a queue tried it again before ([FHIR](../user/connector-reference.md#fhir-what-it-does)). If a channel has such messages waiting in its queue, they end in ERROR after the upgrade; correct the transformer and reprocess them.
 
 ## Standard upgrade (Docker)
 
