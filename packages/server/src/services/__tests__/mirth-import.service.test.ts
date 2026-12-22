@@ -703,7 +703,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       .replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, reader));
 
     expect(channel.destinations[0]?.properties).toEqual({
-      vendor: 'postgresql', host: 'db.example.org', port: 5433, database: 'partner', username: 'mirth', password: '0123', query: 'INSERT INTO t (a) VALUES (${mrn})',
+      vendor: 'postgresql', host: 'db.example.org', port: 5433, database: 'partner', tls: true, username: 'mirth', password: '0123', query: 'INSERT INTO t (a) VALUES (${mrn})',
     });
     expect(channel.sourceConnectorProperties).toEqual({
       vendor: 'postgresql', host: 'db.example.org', database: 'orders', username: 'mirth', password: 'pw',
@@ -770,7 +770,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.js\.JavaScriptDispatcherProperties"[\s\S]*?<\/properties>/, () => xml);
     const withReader = (xml: string) => (x: string): string =>
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, () => xml);
-    const databaseWarnings = (warnings: readonly string[]): readonly string[] => warnings.filter((w) => /Database (Reader|Writer)/.test(w) && !w.includes('rows arrive as JSON'));
+    const databaseWarnings = (warnings: readonly string[]): readonly string[] => warnings.filter((w) => /Database (Reader|Writer)/.test(w) && !/rows arrive as JSON|uses TLS in Mirth when/.test(w));
 
     it.each([
       ['jdbc:sqlserver://db:1433;databaseName=lab', 'sqlserver'],

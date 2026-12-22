@@ -25,7 +25,7 @@ const SENDER: Changes = {
   queueOnResponseTimeout: 'true', dataTypeBinary: 'false', charsetEncoding: 'UTF-8', template: '${message.encodedData}',
 };
 const READER: Changes = {
-  driver: 'org.postgresql.Driver', url: 'jdbc:postgresql://db.example:5432/app', username: 'u', password: 'p', select: 'SELECT id FROM t', update: '', useScript: 'false',
+  driver: 'org.postgresql.Driver', url: 'jdbc:postgresql://db.example:5432/app?sslmode=disable', username: 'u', password: 'p', select: 'SELECT id FROM t', update: '', useScript: 'false',
   aggregateResults: 'false', cacheResults: 'true', keepConnectionOpen: 'true', updateMode: '1', retryCount: '3', retryInterval: '10000', fetchSize: '1000', encoding: 'DEFAULT_ENCODING',
 };
 const POLL: Changes = { pollingType: 'INTERVAL', pollOnStart: 'false', pollingFrequency: '5000' };
