@@ -91,8 +91,7 @@ describeIntegration('every grant write is recorded once (real Postgres)', () => 
       created = (res.json.data as { id: string }).id;
       return res;
     })).toEqual({ CHANNEL_GROUPS_CHANGED: 1 });
-    await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = $1', [created]);
-    await mods.pool.query('UPDATE channels SET deleted_at = now() WHERE id = $1', [created]);
+    await deleteTestChannel(mods, created);
 
     const imported = randomUUID();
     expect(await recorded(() => call('POST', '/channels/import', {
@@ -106,7 +105,6 @@ describeIntegration('every grant write is recorded once (real Postgres)', () => 
     const { GrantService } = await import('../../src/services/grant.service.js');
     expect(await recorded(async () => { await GrantService.restoreMembership(imported, groups[0]!, { userId: admin.id }); return { status: 200 }; }))
       .toEqual({ CHANNEL_GROUPS_CHANGED: 1 });
-    await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = $1', [imported]);
-    await mods.pool.query('UPDATE channels SET deleted_at = now() WHERE id = $1', [imported]);
+    await deleteTestChannel(mods, imported);
   });
 });

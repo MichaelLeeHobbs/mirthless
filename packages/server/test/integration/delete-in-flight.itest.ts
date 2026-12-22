@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createChannelSchema, type MessageStatus } from '@galvanigraph/core-models';
 import type { PoolClient } from 'pg';
-import { adminActor, describeIntegration, heldTransactions, loadServerModules, unwrap, WAIT, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, heldTransactions, loadServerModules, unwrap, WAIT, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
 
 describeIntegration('Deleting a message that is still worked on (real Postgres, real database destination)', () => {
@@ -37,6 +37,7 @@ describeIntegration('Deleting a message that is still worked on (real Postgres, 
       await deployment.stop(channelId, actor);
       await deployment.undeploy(channelId, actor);
     }
+    await deleteTestChannel(mods, channelId);
     await mods.pool.query(`DROP TABLE IF EXISTS ${TABLE}`);
   });
 

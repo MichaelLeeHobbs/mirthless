@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import {
-  apiCall, closeServer, describeIntegration, insertTestGroup, listen, loadServerModules, userWithRole,
+  apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, userWithRole,
   type ApiAnswer, type ServerModules, type TestUser,
 } from './_setup.js';
 
@@ -71,10 +71,7 @@ describeIntegration('new channels land in the creator\'s scope (real Postgres)',
 
   afterAll(async () => {
     await closeServer(server);
-    if (channelIds.length > 0) {
-      await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = ANY($1::uuid[])', [channelIds]);
-      await mods.pool.query('UPDATE channels SET deleted_at = now() WHERE id = ANY($1::uuid[])', [channelIds]);
-    }
+    for (const id of channelIds) await deleteTestChannel(mods, id);
     if (users.length > 0) await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
     if (groups.length > 0) await mods.pool.query('DELETE FROM channel_groups WHERE id = ANY($1::uuid[])', [groups]);
     await mods.pool.end();

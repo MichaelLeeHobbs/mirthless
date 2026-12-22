@@ -4,7 +4,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { START_TIMEOUT_MS, startAndDie, WAITS_FOR_THE_LOCK } from './support/killed-server.js';
 
 describeIntegration('A message interrupted again and again (real Postgres, killed processes)', () => {
@@ -26,7 +26,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
 
   afterEach(async () => {
     await shutdown.undeployAll(engineMod.getEngine(), silent);
-    for (const id of created.splice(0)) await mods.ChannelService.setEnabled(id, false);
+    for (const id of created.splice(0)) await deleteTestChannel(mods, id);
   });
 
   afterAll(async () => {
