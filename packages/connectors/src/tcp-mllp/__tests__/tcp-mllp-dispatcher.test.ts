@@ -8,6 +8,7 @@ import * as tls from 'node:tls';
 import { TcpMllpDispatcher, type TcpMllpDispatcherConfig } from '../tcp-mllp-dispatcher.js';
 import { wrapMllp, MllpParser } from '../../transmission/mllp-mode.js';
 import type { ConnectorMessage } from '../../base.js';
+import { CA_PEM, CERT_FOR, CERT_FOR_ANOTHER_ADDRESS, SERVER_KEY_PEM } from '../../__fixtures__/named-certs.js';
 import { TEST_CERT_PEM, TEST_KEY_PEM } from '../../__fixtures__/tls-certs.js';
 import { makeMockLogger, type MockLogger } from '../../__fixtures__/mock-logger.js';
 import { withTimeout } from '../../timeout.js';
@@ -352,6 +353,73 @@ describe('TcpMllpDispatcher resilience', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.status).toBe('SENT');
+  });
+});
+
+describe('TcpMllpDispatcher and the name of a partner that uses TLS (#595)', () => {
+  interface Met {
+    readonly status: string;
+    /** What the partner was named in each handshake that ended; false when it was not. */
+    readonly named: readonly (string | false | null)[];
+  }
+
+  /** One send to a partner that has this certificate, and `byName` for who names it. */
+  async function sendTo(host: string, cert: string, byName?: Readonly<Record<string, string>>, rejectUnauthorized = true): Promise<Met> {
+    const named: (string | false | null)[] = [];
+    const server = tls.createServer({
+      cert, key: SERVER_KEY_PEM,
+      SNICallback: (name, done) => {
+        const its = byName?.[name];
+        done(null, its === undefined ? undefined : tls.createSecureContext({ cert: its, key: SERVER_KEY_PEM }));
+      },
+    }, (socket) => {
+      named.push(socket.servername);
+      socket.on('error', () => undefined);
+      const parser = new MllpParser();
+      socket.on('data', (chunk: Buffer) => {
+        for (const _msg of parser.parse(chunk)) socket.write(wrapMllp(ackFrame('AA')));
+      });
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    mockServer = { server: server as unknown as net.Server, close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
+    dispatcher = new TcpMllpDispatcher(makeConfig({
+      host, port: (server.address() as net.AddressInfo).port, acquireTimeoutMs: 400, tls: { ca: `${CA_PEM}\n${CERT_FOR_ANOTHER_ADDRESS}`, rejectUnauthorized },
+    }), makeMockLogger().logger);
+    await dispatcher.onDeploy();
+    await dispatcher.onStart();
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+    return { status: result.ok ? result.value.status : result.error.message, named };
+  }
+
+  it('gives a host name, so a partner with several certificates answers with its own', async () => {
+    expect(await sendTo('localhost', CERT_FOR['db.example.test'], { localhost: CERT_FOR.localhost })).toEqual({ status: 'SENT', named: ['localhost'] });
+  });
+
+  it('gives no name for an address, which TLS does not allow as one', async () => {
+    expect(await sendTo('127.0.0.1', CERT_FOR['127.0.0.1'])).toEqual({ status: 'SENT', named: [false] });
+  });
+
+  // A partner on Java ends the handshake for a name with a dot at its end or a character that no host name has.
+  it.each([
+    ['without the dot at the end of a full name', 'db.example.test.', 'db.example.test', true],
+    ['not at all when it is no host name', 'lab_1.example.test', false, false],
+  ] as const)('gives the name %s', async (_what, host, named, verify) => {
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(((_host: string, _options: unknown, done: (err: null, found: readonly dns.LookupAddress[]) => void) => {
+      done(null, [{ address: '127.0.0.1', family: 4 }]);
+    }) as unknown as typeof dns.lookup);
+    try {
+      expect(await sendTo(host, CERT_FOR['db.example.test'], undefined, verify)).toEqual({ status: 'SENT', named: [named] });
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it.each([
+    ['another host', 'localhost', CERT_FOR['db.example.test']],
+    ['another address', '127.0.0.1', CERT_FOR_ANOTHER_ADDRESS],
+    ['localhost, and the host is given by address', '127.0.0.1', CERT_FOR.localhost],
+  ] as const)('does not send to a partner whose certificate is for %s', async (_what, host, cert) => {
+    expect((await sendTo(host, cert)).status).toContain("does not match certificate's altnames");
   });
 });
 

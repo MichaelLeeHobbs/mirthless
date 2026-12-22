@@ -31,6 +31,15 @@ function connectFailureText(err: unknown): string {
   return err.message || nestedErrorMessages(err).join('; ');
 }
 
+/**
+ * Node sends the partner no name of its own accord, and checks the certificate against the host without one.
+ * It refuses an address as a name, and Java refuses one that ends in a dot or has an underscore.
+ */
+function serverName(host: string): { servername?: string } {
+  const name = host.replace(/\.$/, '');
+  return net.isIP(name) === 0 && /^[a-z\d-]+(?:\.[a-z\d-]+)*$/i.test(name) ? { servername: name } : {};
+}
+
 export interface TcpMllpDispatcherConfig {
   readonly host: string;
   readonly port: number;
@@ -253,8 +262,10 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
   private openSocket(timeout: number, onConnect: () => void): net.Socket {
     if (this.config.tls) {
       const t = this.config.tls;
+      const { host } = this.config;
       return tls.connect({
-        host: this.config.host,
+        host,
+        ...serverName(host),
         port: this.config.port,
         timeout,
         rejectUnauthorized: t.rejectUnauthorized !== false,
