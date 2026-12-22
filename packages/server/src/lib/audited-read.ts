@@ -27,7 +27,7 @@ const keyCeiling = new KeyRowCeiling({
   seedWarned: async (userId, since) => {
     const found = await EventService.hasEventSince(EVENT_NAME.API_KEY_ROW_CEILING_WARNING, userId, since);
     if (found.ok) return found.value;
-    logger.warn({ ...errorInfo(found.error) }, 'Could not read whether an API key was warned today; it may be warned again');
+    logger.warn(errorInfo(found.error), 'Could not read whether an API key was warned today; it may be warned again');
     return false;
   },
 });

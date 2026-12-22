@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { holdsPermission, type ScriptTestRunInput } from '@galvanigraph/core-models';
 import { ScriptValidationService } from '../services/script-validation.service.js';
@@ -17,7 +18,7 @@ export class ScriptValidationController {
     const result = await ScriptValidationService.validate(script, language);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Script validation service error');
+      logger.error(errorInfo(result.error), 'Script validation service error');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }

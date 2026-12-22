@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { CreateResourceInput, UpdateResourceInput } from '@galvanigraph/core-models';
 import { ResourceService } from '../services/resource.service.js';
@@ -9,7 +10,7 @@ export class ResourceController {
     const result = await ResourceService.list();
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list resources');
+      logger.error(errorInfo(result.error), 'Failed to list resources');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

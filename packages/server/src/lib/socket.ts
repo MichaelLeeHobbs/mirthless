@@ -88,7 +88,7 @@ export async function authMiddleware(
     userData = await loadSocketUser(decoded.userId, decoded.sessionId, decoded.type);
   } catch (err: unknown) {
     // Refused either way, but as unavailable, so the web does not sign the person out (#473).
-    logger.error({ ...errorInfo(err) }, 'Could not read a socket caller\'s credentials');
+    logger.error(errorInfo(err), 'Could not read a socket caller\'s credentials');
     next(new Error(SOCKET_ERROR.UNAVAILABLE));
     return;
   }

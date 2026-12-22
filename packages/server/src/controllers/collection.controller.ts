@@ -1,5 +1,6 @@
 // Scripts store and find records in-process through the script bridge, not over HTTP.
 
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type {
   CreateCollectionInput,
@@ -18,7 +19,7 @@ export class CollectionController {
   static async list(_req: Request, res: Response): Promise<void> {
     const result = await CollectionService.list();
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list collections');
+      logger.error(errorInfo(result.error), 'Failed to list collections');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

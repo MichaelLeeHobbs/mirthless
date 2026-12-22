@@ -65,7 +65,7 @@ describeIntegration('the log of a failed statement (real Postgres)', () => {
 
   it('holds no connector password when Postgres refuses a channel', async () => {
     expect((await create('S-refused', `SELECT 'a${NUL}b'`)).status).toBe(500);
-    expect(logged).toContain('Failed query (22P05): insert into');
+    expect(logged).toMatch(/"errMsg":"Failed query \(22P05\)"[^\n]*"statement":"insert into/);
     expect(logged).not.toContain('S-refused');
   });
 
@@ -95,7 +95,7 @@ describeIntegration('the log of a failed statement (real Postgres)', () => {
       await holder.query('ROLLBACK');
       holder.release();
     }
-    expect(logged).toContain('Failed query (57014): insert into');
+    expect(logged).toMatch(/"errMsg":"Failed query \(57014\)"[^\n]*"statement":"insert into/);
     expect(logged).not.toContain('S-timeout');
   }));
 
@@ -151,6 +151,7 @@ describeIntegration('the log of a failed statement (real Postgres)', () => {
       const stored = await mods.pool.query('SELECT content_type FROM message_content WHERE channel_id = $1 AND meta_data_id = 1', [channelId]);
       expect(stored.rows).not.toContainEqual({ content_type: CONTENT_TYPE.RESPONSE });
       expect(logged).toContain('Failed query (23514');
+      expect(logged).toMatch(/"statement":"insert into/i);
       expect(logged).not.toContain('MRN-8675309');
     });
   });
@@ -159,7 +160,8 @@ describeIntegration('the log of a failed statement (real Postgres)', () => {
     await withMessageTo('/accept', { queueMode: 'NEVER', transformer: 'msg = String(msg) + String.fromCharCode(0);' }, async (channelId) => {
       await vi.waitFor(async () => { expect(await destinationStatus(channelId)).toEqual([{ status: 'ERROR' }]); }, WAIT);
       const stored = await mods.pool.query('SELECT content FROM message_content WHERE channel_id = $1 AND meta_data_id = 1 ORDER BY content_type', [channelId]);
-      expect(stored.rows).toEqual([{ content: expect.stringContaining('storeSentContent: Failed query (22021)') as unknown }]);
+      expect(stored.rows).toEqual([{ content: 'Script error in storeSentContent: Failed query (22021)' }]);
+      expect(logged).toMatch(/"what":"what a destination is to send"[^\n]*"statement":"insert into/i);
       expect(requests).toBe(0);
     });
   });

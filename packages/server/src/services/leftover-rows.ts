@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch } from 'stderr-lib';
 import { sql, type SQL } from 'drizzle-orm';
 import { db } from '../lib/db.js';
@@ -110,7 +111,7 @@ async function sweep(budgetMs: number): Promise<SweepResult> {
     const swept = await tryCatch(sweepStep(from, limit, deadline));
     if (!swept.ok) {
       failed = true;
-      logger.error({ ...step, errMsg: swept.error.message }, 'Could not delete rows that deleted messages left behind');
+      logger.error({ ...step, ...errorInfo(swept.error) }, 'Could not delete rows that deleted messages left behind');
       continue;
     }
     if (swept.value.deleted > 0) {

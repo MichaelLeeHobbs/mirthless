@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import { PgBoss } from 'pg-boss';
 import { tryCatch } from 'stderr-lib';
 import { config } from '../config/index.js';
@@ -27,7 +28,7 @@ export function scheduleProblem(expression: string): string | null {
 async function stopQuietly(instance: PgBoss): Promise<void> {
   const stopped = await tryCatch(() => instance.stop({ graceful: false, timeout: 10_000 }));
   if (!stopped.ok) {
-    logger.warn({ component: 'pgboss', errMsg: stopped.error.message }, 'Could not stop a pgboss that did not start');
+    logger.warn({ component: 'pgboss', ...errorInfo(stopped.error) }, 'Could not stop a pgboss that did not start');
   }
 }
 
@@ -43,7 +44,7 @@ export async function startQueue(): Promise<PgBoss> {
   });
 
   instance.on('error', (err: Error) => {
-    logger.error({ errMsg: err.message, stack: err.stack }, 'pgboss error');
+    logger.error(errorInfo(err), 'pgboss error');
   });
 
   starting = instance;

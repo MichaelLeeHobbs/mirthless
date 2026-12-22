@@ -29,9 +29,11 @@ export class ServiceError extends Error {
   constructor(
     public readonly code: ServiceErrorCode,
     message: string,
-    public readonly details?: Record<string, unknown>
+    public readonly details?: Record<string, unknown>,
+    /** For the log: the error that `message` tells of. */
+    options?: { readonly cause: unknown },
   ) {
-    super(message);
+    super(message, options);
     this.name = 'ServiceError';
   }
 }

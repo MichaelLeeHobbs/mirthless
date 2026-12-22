@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { StatisticsService } from '../services/statistics.service.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
@@ -22,7 +23,7 @@ export class StatisticsController {
     const result = await StatisticsService.getAllChannelStatistics(await channelScopeOf(req, 'channels:read'));
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to get all channel statistics');
+      logger.error(errorInfo(result.error), 'Failed to get all channel statistics');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

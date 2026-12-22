@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch } from 'stderr-lib';
 import { sql } from 'drizzle-orm';
 import { db } from '../lib/db.js';
@@ -52,6 +53,6 @@ export async function pruneExpiredRecords(budgetMs: number): Promise<ExpiredPrun
       if (Date.now() - started >= budgetMs) return false;
     }
   });
-  if (!run.ok) logger.error({ errMsg: run.error.message, deleted }, 'Data pruner could not delete every expired collection record');
+  if (!run.ok) logger.error({ ...errorInfo(run.error), deleted }, 'Data pruner could not delete every expired collection record');
   return { deleted, byCollection, complete: run.ok && run.value, failed: !run.ok };
 }

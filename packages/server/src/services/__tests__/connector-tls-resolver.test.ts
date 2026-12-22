@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { QueryError } from '../../lib/query-error.js';
+import { ServiceError } from '../../lib/service-error.js';
 
 const mockGetMaterialById = vi.fn();
 
@@ -13,12 +15,12 @@ function okMaterial(certificatePem: string, privateKeyPem: string | null): unkno
 }
 
 function notFound(id: string): unknown {
-  return { ok: false, value: null, error: { message: `Certificate ${id} not found` } };
+  return { ok: false, value: null, error: new ServiceError('NOT_FOUND', `Certificate ${id} not found`) };
 }
 
-const CA_ID = 'ca-1';
-const CLIENT_ID = 'client-1';
-const SERVER_ID = 'server-1';
+const CA_ID = '00000000-0000-4000-8000-0000000000ca';
+const CLIENT_ID = '00000000-0000-4000-8000-0000000000c1';
+const SERVER_ID = '00000000-0000-4000-8000-000000000051';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -78,6 +80,21 @@ describe('resolveHttpDestinationTls', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.message).toContain(CA_ID);
+  });
+
+  it('refuses an id that is none, without asking the database', async () => {
+    const result = await resolveHttpDestinationTls({ scheme: 'HTTPS', url: 'https://x', tls: { caCertId: 'my-ca' } });
+
+    expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message: 'Referenced certificate my-ca could not be resolved: this is not a certificate id' });
+    expect(mockGetMaterialById).not.toHaveBeenCalled();
+  });
+
+  it('does not blame the setting for a certificate that could not be read (#688)', async () => {
+    mockGetMaterialById.mockResolvedValueOnce({ ok: false, value: null, error: new QueryError('select "id" from "certificates"', new Error('timeout')) });
+
+    const result = await resolveHttpDestinationTls({ scheme: 'HTTPS', url: 'https://x', tls: { caCertId: CA_ID } });
+
+    expect(result.error).toMatchObject({ name: 'QueryError', message: 'Failed query (timeout)' });
   });
 
   it('fails loud when the selected client cert has no private key', async () => {

@@ -72,7 +72,7 @@ function noteKeyUse(keyId: string, ip: string | undefined): void {
   if (now - (lastTouched.get(keyId) ?? 0) < TOUCH_INTERVAL_MS) return;
   lastTouched.set(keyId, now);
   ApiKeyService.touch(keyId, ip ?? null).catch((err: unknown) => {
-    logger.warn({ errMsg: err instanceof Error ? err.message : String(err), apiKeyId: keyId }, 'Could not record an API key\'s last use');
+    logger.warn({ ...errorInfo(err), apiKeyId: keyId }, 'Could not record an API key\'s last use');
   });
 }
 
@@ -169,7 +169,7 @@ export async function authenticate(
     try {
       payload = verifyAccessToken(token);
     } catch (error) {
-      logger.debug({ errMsg: error instanceof Error ? error.message : String(error) }, 'Token verification failed');
+      logger.debug(errorInfo(error), 'Token verification failed');
       deny(req, res, DENY_REASON.BAD_TOKEN);
       return;
     }

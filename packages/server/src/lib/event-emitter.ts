@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { CreateEventInput } from '@galvanigraph/core-models';
 import { EventService } from '../services/event.service.js';
 import { AuditService, type AuditRecordInput } from '../services/audit.service.js';
@@ -11,10 +12,10 @@ export interface AuditContext {
 export function emitEvent(input: CreateEventInput): void {
   EventService.create(input).then((result) => {
     if (!result.ok) {
-      logger.warn({ errMsg: result.error.message, event: input.name }, 'Failed to emit event');
+      logger.warn({ ...errorInfo(result.error), event: input.name }, 'Failed to emit event');
     }
   }).catch((err: unknown) => {
-    logger.warn({ errMsg: err instanceof Error ? err.message : String(err), event: input.name }, 'Failed to emit event');
+    logger.warn({ ...errorInfo(err), event: input.name }, 'Failed to emit event');
   });
 }
 
@@ -23,13 +24,13 @@ export function emitAuditEvent(input: AuditRecordInput, onWritten?: () => void):
   AuditService.record(input).then((result) => {
     if (!result.ok) {
       lostAuditRecords += 1;
-      logger.warn({ errMsg: result.error.message, action: input.action }, 'Failed to write audit record');
+      logger.warn({ ...errorInfo(result.error), action: input.action }, 'Failed to write audit record');
       return;
     }
     onWritten?.();
   }).catch((err: unknown) => {
     lostAuditRecords += 1;
-    logger.warn({ errMsg: err instanceof Error ? err.message : String(err), action: input.action }, 'Failed to write audit record');
+    logger.warn({ ...errorInfo(err), action: input.action }, 'Failed to write audit record');
   });
 }
 

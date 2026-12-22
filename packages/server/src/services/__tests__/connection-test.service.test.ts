@@ -9,6 +9,7 @@ vi.mock('../certificate.service.js', () => ({
 
 import type { DestinationConnectorType, SourceConnectorType } from '@galvanigraph/core-models';
 import { validateConnectorProperties } from '../connector-validation.service.js';
+import { ServiceError } from '../../lib/service-error.js';
 import {
   ConnectionTestService,
   setPoolFactory,
@@ -299,7 +300,7 @@ describe('ConnectionTestService', () => {
       const result = await ConnectionTestService.testConnection('HTTP', 'SOURCE', {
         scheme: 'HTTPS',
         port: 8443,
-        tls: { serverCertId: 'srv-1', requireClientCert: false },
+        tls: { serverCertId: '00000000-0000-4000-8000-0000000000ca', requireClientCert: false },
       });
 
       expect(result.ok).toBe(true);
@@ -316,7 +317,7 @@ describe('ConnectionTestService', () => {
       const result = await ConnectionTestService.testConnection('HTTP', 'SOURCE', {
         scheme: 'HTTPS',
         port: 8443,
-        tls: { serverCertId: 'srv-1', requireClientCert: false },
+        tls: { serverCertId: '00000000-0000-4000-8000-0000000000ca', requireClientCert: false },
       });
 
       expect(result.ok).toBe(true);
@@ -327,13 +328,13 @@ describe('ConnectionTestService', () => {
 
     it('fails loud for an HTTPS SOURCE when the referenced cert cannot be resolved', async () => {
       mockGetMaterialById.mockResolvedValueOnce({
-        ok: false, value: null, error: { message: 'Certificate srv-1 not found' },
+        ok: false, value: null, error: new ServiceError('NOT_FOUND', 'Certificate srv-1 not found'),
       });
 
       const result = await ConnectionTestService.testConnection('HTTP', 'SOURCE', {
         scheme: 'HTTPS',
         port: 8443,
-        tls: { serverCertId: 'srv-1', requireClientCert: false },
+        tls: { serverCertId: '00000000-0000-4000-8000-0000000000ca', requireClientCert: false },
       });
 
       expect(result.ok).toBe(false);

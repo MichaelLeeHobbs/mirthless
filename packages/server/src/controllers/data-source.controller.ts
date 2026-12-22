@@ -1,5 +1,6 @@
 // Passwords are never returned.
 
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { CreateDataSourceInput, UpdateDataSourceInput } from '@galvanigraph/core-models';
 import { DataSourceService, type TestConnectionInput } from '../services/data-source.service.js';
@@ -10,7 +11,7 @@ export class DataSourceController {
   static async list(_req: Request, res: Response): Promise<void> {
     const result = await DataSourceService.list();
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message }, 'Failed to list data sources');
+      logger.error(errorInfo(result.error), 'Failed to list data sources');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

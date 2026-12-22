@@ -26,8 +26,8 @@ vi.mock('node:https', async (importOriginal) => ({
 const { ConnectionTestService } = await import('../connection-test.service.js');
 
 const PEM: Readonly<Record<string, object>> = {
-  'ca-1': { certificatePem: 'CA-PEM', privateKeyPem: null },
-  'client-1': { certificatePem: 'CERT-PEM', privateKeyPem: 'KEY-PEM' },
+  '00000000-0000-4000-8000-0000000000ca': { certificatePem: 'CA-PEM', privateKeyPem: null },
+  '00000000-0000-4000-8000-0000000000c1': { certificatePem: 'CERT-PEM', privateKeyPem: 'KEY-PEM' },
 };
 
 const test = (properties: object): ReturnType<typeof ConnectionTestService.testConnection> =>
@@ -41,7 +41,7 @@ beforeEach(() => {
 
 describe('an HTTPS destination', () => {
   it('is tested with the certificates it deploys with', async () => {
-    const result = await test({ tls: { caCertId: 'ca-1', clientCertId: 'client-1', rejectUnauthorized: true } });
+    const result = await test({ tls: { caCertId: '00000000-0000-4000-8000-0000000000ca', clientCertId: '00000000-0000-4000-8000-0000000000c1', rejectUnauthorized: true } });
 
     expect(result.value).toMatchObject({ success: true, message: 'HTTPS 200 OK' });
     expect(mockRequest).toHaveBeenCalledExactlyOnceWith(
@@ -56,7 +56,7 @@ describe('an HTTPS destination', () => {
     [true, true],
     [false, false],
   ])('checks the server certificate as it is set to: %s', async (rejectUnauthorized, checked) => {
-    await test({ tls: { caCertId: 'ca-1', ...(rejectUnauthorized === undefined ? {} : { rejectUnauthorized }) } });
+    await test({ tls: { caCertId: '00000000-0000-4000-8000-0000000000ca', ...(rejectUnauthorized === undefined ? {} : { rejectUnauthorized }) } });
 
     expect(mockRequest.mock.calls[0]?.[1]).toMatchObject({ rejectUnauthorized: checked });
   });
@@ -64,7 +64,7 @@ describe('an HTTPS destination', () => {
   it('fails on a redirect, which the destination does not follow', async () => {
     answer = { statusCode: 302, statusMessage: 'Found', headers: { location: 'http://169.254.169.254/' } };
 
-    const result = await test({ tls: { caCertId: 'ca-1' } });
+    const result = await test({ tls: { caCertId: '00000000-0000-4000-8000-0000000000ca' } });
 
     expect(result.value).toMatchObject({ success: false });
     expect(result.value?.message).toContain('HTTP 302: the server redirected');
@@ -73,6 +73,6 @@ describe('an HTTPS destination', () => {
 
   it.each([400, 500])('reports the HTTP status %i of a server that answers', async (statusCode) => {
     answer = { statusCode, statusMessage: 'Said no', headers: {} };
-    expect((await test({ tls: { caCertId: 'ca-1' } })).value?.message).toBe(`HTTPS ${String(statusCode)} Said no`);
+    expect((await test({ tls: { caCertId: '00000000-0000-4000-8000-0000000000ca' } })).value?.message).toBe(`HTTPS ${String(statusCode)} Said no`);
   });
 });

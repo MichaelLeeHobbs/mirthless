@@ -51,6 +51,25 @@ describe('errorInfo', () => {
     expect(errorInfo(hostile)).toEqual({ errMsg: '[object Object]' });
   });
 
+  it('takes the statement of a failed database statement from the error, or from the nearest cause that has one', () => {
+    const statement = 'insert into "notes" ("body") values ($1)';
+    const failed = Object.assign(new Error('Failed query (23505)', { cause: new Error('duplicate key') }), { statement });
+
+    expect(errorInfo(failed)).toMatchObject({ errMsg: 'Failed query (23505)', statement });
+    const wrapped = new Error('not saved', { cause: new Error('no row', { cause: failed }) });
+    expect(errorInfo(wrapped)).toMatchObject({ errMsg: 'not saved', statement });
+    expect(errorInfo(new Error('other', { cause: 'text' }))).not.toHaveProperty('statement');
+    expect(errorInfo(Object.assign(new Error('odd'), { statement: { toJSON: () => 'x' } }))).not.toHaveProperty('statement');
+  });
+
+  it('ends for a chain of causes that is a loop, and keeps the text when reading a cause throws', () => {
+    const loop = new Error('loop');
+    loop.cause = loop;
+    expect(errorInfo(loop)).toEqual({ errMsg: 'loop', name: 'Error', stack: loop.stack });
+    const hostile = Object.defineProperty(new Error('kept'), 'cause', { get(): never { throw new Error('cause'); } });
+    expect(errorInfo(hostile)).toEqual({ errMsg: 'kept', name: 'Error', stack: hostile.stack });
+  });
+
   it('returns only strings for an Error whose message is not a string', () => {
     const poison = { toJSON(): never { throw new Error('toJSON'); } };
     const err = Object.assign(new Error('x'), { message: poison });

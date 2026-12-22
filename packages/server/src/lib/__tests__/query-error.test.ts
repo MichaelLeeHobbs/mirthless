@@ -9,7 +9,9 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { pgTable, text } from 'drizzle-orm/pg-core';
 import { tryCatch } from 'stderr-lib';
 import { describe, expect, it } from 'vitest';
+import { errorInfo } from '@galvanigraph/core-util';
 import { QueryError } from '../query-error.js';
+import { ServiceError } from '../service-error.js';
 
 const SECRET = 'hunter2';
 const notes = pgTable('notes', { id: text('id'), body: text('body') });
@@ -46,15 +48,17 @@ describe('a failed statement', () => {
     ['a count', (db: Db) => db.$count(notes, eq(notes.body, SECRET))],
     ['a prepared statement', (db: Db) => db.select().from(notes).where(eq(notes.body, sql.placeholder('body'))).prepare('p').execute({ body: SECRET })],
     ['a relational query', (db: Db) => db.query.notes.findFirst({ where: eq(notes.body, SECRET) })],
-  ])('names the statement and the reason, and no parameter: %s', async (_what, run) => {
+  ])('gives the reason in its text, the statement beside it, and no parameter: %s', async (_what, run) => {
     const refused = refusal();
     const err = await thrownBy(() => run(failingWith(refused)));
 
     expect(err).toBeInstanceOf(QueryError);
-    const { message, stack } = err as QueryError;
-    expect(message).toMatch(/^Failed query \(23505, notes_body_idx\): (insert|update|select|delete)/i);
+    const { message, stack, statement } = err as QueryError;
+    expect(message).toBe('Failed query (23505, notes_body_idx)');
+    expect(statement).toMatch(/^(insert|update|select|delete)/i);
     expect(inspect(err, { depth: 10 })).not.toContain(SECRET);
-    expect(message + String(stack)).not.toContain(SECRET);
+    expect(message + String(stack) + statement).not.toContain(SECRET);
+    expect(message + String(stack)).not.toContain(statement);
     expect(String(stack)).toContain('query-error.test');
     expect((err as QueryError).cause).toBe(refused);
     expect(refused).toMatchObject({ message: 'duplicate key', code: '23505', constraint: 'notes_body_idx', table: 'notes' });
@@ -62,13 +66,12 @@ describe('a failed statement', () => {
 
   it('says why the driver failed when the database did not answer', async () => {
     const err = await thrownBy(() => failingWith(new Error('timeout exceeded when trying to connect')).insert(notes).values({ body: SECRET }));
-    expect((err as Error).message).toMatch(/^Failed query \(timeout exceeded when trying to connect\): insert/);
-    expect((err as Error).message).not.toContain(SECRET);
+    expect((err as Error).message).toBe('Failed query (timeout exceeded when trying to connect)');
   });
 
   it.each([undefined, null, 'text', { code: 7 }])('is an error without a reason when the cause is %j', async (cause) => {
     const err = await thrownBy(() => failingWith(cause).insert(notes).values({ body: SECRET }));
-    expect((err as Error).message).toMatch(/^Failed query: insert/);
+    expect((err as Error).message).toBe('Failed query');
     expect(inspect(err)).not.toContain(SECRET);
   });
 
@@ -80,6 +83,17 @@ describe('a failed statement', () => {
     expect(JSON.stringify(result.error)).not.toContain(SECRET);
     expect(String(result.error)).not.toContain(SECRET);
     expect(JSON.stringify(result.error)).toContain('23505');
+  });
+
+  it('is logged with its statement, also when another error was made from its text (D-462)', async () => {
+    const result = await tryCatch(async () => { await failingWith(refusal()).insert(notes).values({ body: SECRET }); });
+    if (result.ok) throw new Error('It did not fail');
+    const told = await tryCatch(() => { throw new ServiceError('INTERNAL', `Not saved: ${result.error.message}`, undefined, { cause: result.error }); });
+
+    expect(errorInfo(result.error)).toMatchObject({ errMsg: 'Failed query (23505, notes_body_idx)', statement: expect.stringMatching(/^insert into "notes"/) as string });
+    expect(told.error?.message).toBe('Not saved: Failed query (23505, notes_body_idx)');
+    expect(errorInfo(told.error)).toMatchObject({ statement: expect.stringMatching(/^insert into "notes"/) as string });
+    expect(JSON.stringify(errorInfo(told.error))).not.toContain(SECRET);
   });
 
   it('leaves an error that a transaction\'s own code throws as it is', async () => {
