@@ -144,6 +144,7 @@ const PAGES = {
   'global-map': '/global-map',
   'config-map': '/config-map',
   certificates: '/certificates',
+  'certificate-edit': { url: '/certificates', click: 'Edit certificate' },
   extensions: '/extensions',
   'message-generator': '/tools/message-generator',
   'jump-to': { url: '/', keys: 'Control+k', type: 'ad' },
