@@ -1160,6 +1160,60 @@ describe('EngineManager recovery', () => {
     await engine.dispose();
   });
 
+  describe('a release of stale queue claims', () => {
+    const queued = makeChannel({ inboundDataType: 'RAW', outboundDataType: 'RAW', destinations: [{ ...DEST, queueMode: 'ALWAYS' }] });
+    const turnOfTheEventLoop = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
+
+    beforeEach(() => { ms.waitingByDestination.mockResolvedValue(ok([{ metaDataId: 1, waiting: 1 }])); });
+
+    it.each([
+      ['the same deployment', false],
+      ['a later deployment', true],
+    ])('that is still going on is waited for by the next start of %s', async (_which, redeployed) => {
+      let release: () => void = () => undefined;
+      ms.resetPending.mockImplementationOnce(() => new Promise((resolve) => { release = (): void => { resolve(OK); }; }));
+      const engine = new EngineManager('test-server');
+      await engine.deploy(bundleOf(queued));
+      const first = engine.getRuntime(CHANNEL_ID)!.resetClaimsOnce();
+      await vi.waitFor(() => { expect(ms.resetPending).toHaveBeenCalledOnce(); });
+      if (redeployed) {
+        await engine.undeploy(CHANNEL_ID);
+        await engine.deploy(bundleOf(queued));
+      }
+
+      let consumersMayStart = false;
+      const second = engine.getRuntime(CHANNEL_ID)!.resetClaimsOnce().then(() => { consumersMayStart = true; });
+      await turnOfTheEventLoop();
+      expect(consumersMayStart).toBe(false);
+      expect(ms.resetPending).toHaveBeenCalledOnce();
+      release();
+      await Promise.all([first, second]);
+
+      expect(ms.resetPending).toHaveBeenCalledTimes(redeployed ? 2 : 1);
+      await engine.dispose();
+    });
+
+    it.each([
+      ['a destination', (): unknown => ms.resetPending.mockResolvedValueOnce(FAILED)],
+      ['the list of the queues', (): unknown => ms.waitingByDestination.mockResolvedValueOnce(FAILED)],
+    ])('that failed for %s is said to have, and is tried again by the next start until it succeeds', async (_what, fails) => {
+      const logger = (await import('../../lib/logger.js')).default;
+      fails();
+      const engine = new EngineManager('test-server');
+      await engine.deploy(bundleOf(queued));
+      const { resetClaimsOnce } = engine.getRuntime(CHANNEL_ID)!;
+
+      await resetClaimsOnce();
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, errMsg: 'cannot decrypt' }), expect.any(String));
+      await resetClaimsOnce();
+      await resetClaimsOnce();
+
+      expect(ms.resetPending).toHaveBeenCalledTimes(2);
+      expect(logger.error).toHaveBeenCalledOnce();
+      await engine.dispose();
+    });
+  });
+
   it('says once, with one alert, which messages wait on a queue that does not send them, and why', async () => {
     const logger = (await import('../../lib/logger.js')).default;
     ms.waitingByDestination.mockResolvedValue(ok([1, 2, 3, 4, 5].map((metaDataId) => ({ metaDataId, waiting: metaDataId + 1, notKnown: metaDataId === 5 ? 2 : 0 }))));

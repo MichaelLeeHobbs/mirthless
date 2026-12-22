@@ -131,7 +131,10 @@ export interface DeployedChannel {
    * every message, calls are no-ops.
    */
   readonly recoverOnce: () => Promise<void>;
-  /** Releases queue claims left by a server stop. Run before the queue consumers start. */
+  /**
+   * Releases queue claims left by a server stop. Every start awaits it before the queue consumers start.
+   * After one that failed, the next call tries again; after one that did not, calls are no-ops.
+   */
   readonly resetClaimsOnce: () => Promise<void>;
   /** When the channel last received a message (or last (re)started); drives NO_MESSAGES alerts. */
   readonly activity: { lastAt: number };
@@ -698,6 +701,8 @@ export class EngineManager {
   private readonly deploying = new Set<string>();
   /** The messages and recoveries still being worked on, by channel, whichever deployment of it began them. */
   private readonly working = new Map<string, Set<Promise<void>>>();
+  /** The last claim reset of each channel, whichever deployment of it began that. */
+  private readonly claimResets = new Map<string, Promise<boolean>>();
   private alertChanges = 0;
   private alertsRefreshed = Promise.resolve();
   private alertsRefreshQueued = false;
@@ -1074,27 +1079,14 @@ export class EngineManager {
       throw runtimeNotDeployed(result.error);
     }
 
-    // Recover messages left unprocessed by a prior crash/restart on the first
-    // start. Best-effort: failures are logged, never allowed to abort a start.
-    // Claims a queue consumer held when the server stopped go back to QUEUED.
-    // This must finish before the consumers start: reset afterwards, it would
-    // also release a message a consumer had just claimed, and send it twice.
-    let claimsReset = false;
-    const resetClaimsOnce = async (): Promise<void> => {
-      if (claimsReset) return;
-      claimsReset = true;
-      const queues = await MessageService.waitingByDestination(channel.id);
-      if (!queues.ok) {
-        logger.error({ channelId: channel.id, errMsg: queues.error.message }, 'Could not read which destinations messages wait for');
-      }
-      for (const { metaDataId } of queues.ok ? queues.value : channel.destinations) {
-        const reset = await MessageService.resetPending(channel.id, metaDataId);
-        if (!reset.ok) {
-          logger.error({ channelId: channel.id, metaDataId, errMsg: reset.error.message }, 'Failed to reset PENDING messages');
-        }
-      }
+    let claimsReset: Promise<void> | null = null;
+    const resetClaimsOnce = (): Promise<void> => {
+      claimsReset ??= this.resetClaims(channel).then((complete) => { if (!complete) claimsReset = null; });
+      return claimsReset;
     };
 
+    // Recover messages left unprocessed by a prior crash/restart on the first
+    // start. Best-effort: failures are logged, never allowed to abort a start.
     let heldReported = false;
     let recovered = false;
     let recovering = Promise.resolve();
@@ -1148,6 +1140,33 @@ export class EngineManager {
       await raiseAlert({ channelId: channel.id, errorType: 'DESTINATION_CONNECTOR', errorMessage: `Messages wait on a queue and are kept, not sent: ${held.join('; ')}`, timestamp: Date.now() });
     }
     return true;
+  }
+
+  /**
+   * Claims a queue consumer held when the server stopped go back to QUEUED. No consumer of the channel
+   * may run meanwhile: a message it had just claimed would read QUEUED while it is being sent, and could
+   * be deleted then (#468). So one that an earlier deployment left under way ends first.
+   * False when some could not be released.
+   */
+  private resetClaims(channel: ChannelDetail): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      const queues = await MessageService.waitingByDestination(channel.id);
+      if (!queues.ok) {
+        logger.error({ channelId: channel.id, errMsg: queues.error.message }, 'Could not read which destinations messages wait for; the next start of the channel tries again');
+      }
+      let complete = queues.ok;
+      for (const { metaDataId } of queues.ok ? queues.value : channel.destinations) {
+        const reset = await MessageService.resetPending(channel.id, metaDataId);
+        if (!reset.ok) {
+          complete = false;
+          logger.error({ channelId: channel.id, metaDataId, errMsg: reset.error.message }, 'Failed to reset PENDING messages; the next start of the channel tries again');
+        }
+      }
+      return complete;
+    };
+    const reset = (this.claimResets.get(channel.id) ?? Promise.resolve()).then(run, run);
+    this.claimResets.set(channel.id, reset);
+    return reset;
   }
 
   private track<T>(channelId: string, work: Promise<T>): Promise<T> {
