@@ -1,4 +1,7 @@
-/** The deploy, undeploy, redeploy, delete or purge of each channel in progress, as the tail of a queue. */
+/**
+ * The deploy, undeploy, redeploy, delete or purge of each channel in progress, as the tail of a queue.
+ * Not only channels: the pruner's schedule has its turns here under its job's name.
+ */
 const queues = new Map<string, Promise<unknown>>();
 
 /**
