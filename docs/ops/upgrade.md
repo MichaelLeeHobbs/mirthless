@@ -1049,6 +1049,14 @@ The answers of `POST /channels/:id/send-message`, `POST /channels/:id/messages/:
 - **Database destinations:** `${messageId}` puts the same value into a column as before, text or number. MySQL gets it as a number now: `JSON_OBJECT` makes a number of it, and `WHERE text_column = ${messageId}` compares numbers, which does not use the column's index. Use `CAST(${messageId} AS CHAR)` there.
 - **Alerts (#693):** the warning that an alert could not be handed to its target channel now says why, in `errMsg`, and for a failed database statement in `statement`.
 
+## A backup that could not be checked is kept (#694)
+
+`docker/check-dump.sh` called a good dump damaged when the Docker client lost its connection during the check, and `docker/backup.sh` then deleted it. On Linux the check itself caused that, for some runs and not for others, once a dump was large (it did in 4 of 10 runs with 32 MB). It no longer does. It also asks again after any other lost connection, and says `NOT OK` only when `pg_restore` itself refused the dump or it lacks GalvaniGraph's tables (D-465). If the check still can't be run, `backup.sh` exits 2 and keeps the dump as `galvanigraph-<UTC time>.dump.unchecked`.
+
+- Change your nightly job's clean-up so that it deletes these files too, or they pile up, and they hold PHI. The new line is in [Backup & restore](backup-restore.md#logical-backup-with-pg_dump-recommended).
+- If your nightly job reported `NOT OK` beside a Docker error, such as `connection reset by peer`, the dump was probably good, and there is no backup from that night. Take one now.
+- If you copied the scripts elsewhere, copy `backup.sh`, `repair-dump.sh` and `check-dump.sh` together: the first two now leave the renaming to the third, and fail beside an older one.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

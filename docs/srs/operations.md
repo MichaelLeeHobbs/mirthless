@@ -40,12 +40,12 @@ In this file, the reference host is one machine with 4 CPU cores and 16 GB of me
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| OPS-BAK-01 | The documented database backup command shall read each backup back and check that it lists the product's own tables, shall keep the backup only when both hold, and shall otherwise report failure and leave no backup file behind. | P1 | Test | Proposed |
+| OPS-BAK-01 | The documented database backup command shall read each backup back and check that it lists the product's own tables, shall report success only when both hold, and shall otherwise report failure and leave no backup file behind, except that a backup it could not check shall be kept under a name that says so. | P1 | Test | Proposed |
 | OPS-BAK-02 | The documented restore steps, run on every release into a fresh database, shall check the backup before they replace any database and shall reproduce every row of a populated install, after which every channel deploys and delivers a message. | P1 | Test | Proposed |
 | OPS-BAK-03 | A configuration backup shall hold every kind of configuration the product stores apart from secrets (channels, code templates, scripts with their languages, alerts, users, roles, assignments, settings, resources, groups, tags, dependencies, maps, certificates, data sources and collection definitions), or fail and name the item it could not read. | P1 | Test | Proposed |
 | OPS-BAK-04 | A configuration restore shall report, for each kind, how many items it created, updated, skipped and failed, with the reason for each failure, and one failed item shall not stop the others from being restored. | P2 | Test | Proposed |
 
-- OPS-BAK-01: source: D-338; #361; docs/ops/backup-restore.md "Logical backup with pg_dump".
+- OPS-BAK-01: source: D-338; D-465; #361; #694; docs/ops/backup-restore.md "Logical backup with pg_dump".
 - OPS-BAK-02: source: docs/ops/backup-restore.md "Restore with pg_restore" ("Only a restore proves a backup"); D-338; #340. CI runs the documented commands against a throwaway database today; "every row, and every channel delivers" is the rule of #340 applied to restore.
 - OPS-BAK-03: source: docs/user/capabilities.md "Back up and restore server configuration" (Yes); docs/ops/backup-restore.md "Application Config Backup" ("A backup is complete or it fails"). Conflict: that page calls the list complete, but the backup format has no certificates, data sources, collection definitions, roles or assignments, and no language for a code template; the stated intent (complete or fail) kept.
 - OPS-BAK-04: source: docs/ops/backup-restore.md "Restore"; docs/ops/upgrade.md "An alert's regex must compile" (reports it and restores the others); D-303.

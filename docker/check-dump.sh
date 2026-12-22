@@ -1,28 +1,49 @@
 #!/bin/sh
-# Usage: sh docker/check-dump.sh <file>
+# Usage: sh docker/check-dump.sh <file> [<name>]
 # Reads a GalvaniGraph database dump (pg_dump -F c) back without restoring it. Exits 0 with "dump OK" if it can be read,
 # 1 if it cannot, and 2 if the check could not be run.
+# With <name>, <file> becomes <name> if it can be read, and <name>.unchecked if the check could not be run.
 
 set -eu
-file=${1:?usage: check-dump.sh <file>}
+file=${1:?usage: check-dump.sh <file> [<name>]}
+name=${2:-$file}
 # The production database's image (docker-compose.prod.yml), in a container of its own, not the database's.
 image=postgres:17-alpine
+newline='
+'
 
-pg_restore_file() {
-  docker run --rm -i --init --network none "$image" pg_restore "$@" < "$file"
+# Prints what pg_restore prints, and then what it exited with. Docker's client exits 1 for errors of its own too (#694),
+# so only that last line is pg_restore's word on the dump. The rest of the dump is read as well: a container that ends
+# before the client has sent all of it can reset the client's connection.
+in_container='pg_restore "$@"; said=$?; cat > /dev/null; printf "\npg_restore exited %s\n" "$said"'
+
+could_not_check() {
+  echo "The check could not be run, each time it was tried. This says nothing about $name" >&2
+  if [ "$name" != "$file" ]; then
+    mv "$file" "$name.unchecked" || exit 2
+    echo "It is kept, unchecked. To check it: sh $0 \"$name.unchecked\"" >&2
+    echo 'If that exits 0, take ".unchecked" off its name.' >&2
+  fi
+  exit 2
+}
+
+# Sets $answer. Fails only if pg_restore itself refused the dump.
+ask_pg_restore() {
+  for pause in 10 10 0; do
+    if answer=$(docker run --rm -i --init --network none "$image" sh -c "$in_container" sh "$@" < "$file"); then
+      case "$answer" in
+        *"${newline}pg_restore exited 0") return 0 ;;
+        *"${newline}pg_restore exited 1") return 1 ;;
+      esac
+    fi
+    sleep "$pause"
+  done
+  could_not_check
 }
 
 not_ok() {
-  echo "$file: NOT OK, $1" >&2
+  echo "$name: NOT OK, $1" >&2
   exit 1
-}
-
-# 125 and up come from Docker or a signal, not from pg_restore.
-stop_if_not_run() {
-  if [ "$1" -ge 125 ]; then
-    echo "The check did not run (docker run exited $1). This says nothing about $file" >&2
-    exit 2
-  fi
 }
 
 if [ ! -f "$file" ] || [ ! -r "$file" ]; then
@@ -31,16 +52,13 @@ if [ ! -f "$file" ] || [ ! -r "$file" ]; then
 fi
 
 # Reads all the data.
-status=0
-pg_restore_file -f /dev/null || status=$?
-stop_if_not_run "$status"
-[ "$status" -eq 0 ] || not_ok 'pg_restore could not read it'
+ask_pg_restore -f /dev/null || not_ok 'pg_restore could not read it'
 
 # pg_restore takes a damaged header for an empty archive and exits 0 (#361), so the tables must be there too.
-contents=$(pg_restore_file --list) || status=$?
-stop_if_not_run "$status"
-[ "$status" -eq 0 ] || not_ok 'pg_restore could not list it'
-case "$contents" in
-  *' TABLE DATA public channels '*) echo "dump OK: $file" ;;
+ask_pg_restore --list || not_ok 'pg_restore could not list it'
+case "$answer" in
+  *' TABLE DATA public channels '*) ;;
   *) not_ok 'it does not hold the channels table' ;;
 esac
+[ "$name" = "$file" ] || mv "$file" "$name"
+echo "dump OK: $name"
