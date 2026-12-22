@@ -608,11 +608,11 @@ export class MessageProcessor {
         { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: input.rawContent, dataType },
         { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: JSON.stringify(input.sourceMap), dataType: 'JSON' },
       ], input.correlationId, input.handOff);
-      if (!initResult.ok) throw new Error('Failed to initialize message');
+      if (!initResult.ok) throw new Error(`Failed to initialize message: ${initResult.error.message}`);
       return initResult.value;
     }
     const createResult = await this.store.createMessage(channelId, serverId, input.correlationId);
-    if (!createResult.ok) throw new Error('Failed to create message');
+    if (!createResult.ok) throw new Error(`Failed to create message: ${createResult.error.message}`);
     const { messageId } = createResult.value;
     const initial = await Promise.all([
       this.store.createConnectorMessage(channelId, messageId, 0, 'Source', 'RECEIVED'),
@@ -622,7 +622,8 @@ export class MessageProcessor {
     ]);
     // A message whose raw content was not stored cannot be recovered or
     // reprocessed, so refuse it: the sender gets an error and resends.
-    if (initial.some((r) => !r.ok)) throw new Error('Failed to initialize message');
+    const refused = initial.find((r) => !r.ok);
+    if (refused?.error) throw new Error(`Failed to initialize message: ${refused.error.message}`);
     return createResult.value;
   }
 

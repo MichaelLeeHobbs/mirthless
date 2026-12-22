@@ -855,6 +855,10 @@ The error a FHIR destination stores and alerts with no longer holds text from th
 
 Errors stored before the upgrade keep their text until the message is pruned.
 
+## A file the channel could not store is logged at each poll (#441)
+
+A File or SFTP source left such a file in place and read it again at the next poll without a word. Each time it now logs an ERROR with the file's name and the reason the database gave, so new errors after the upgrade can be about files that have been waiting for a while. A file that can never be stored (text with U+0000 on a channel that stores its content without encryption) logs it until you take it out. The same reason is now in the log of every other source, in the alert for an HL7 batch that was not recorded whole, and in the answer to someone who sends a message from the web UI.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

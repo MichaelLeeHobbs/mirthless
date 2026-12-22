@@ -187,14 +187,17 @@ describe('dispatchQuarantined', () => {
     expect(job.ledger.has(KEY)).toBe(false);
   });
 
-  it('leaves the file for the next poll when the pipeline did not take it', async () => {
+  it('leaves the file for the next poll when the pipeline did not take it, and says so at each one', async () => {
     const { job, calls, log } = makeJob({
       dispatcher: async () => ({ ok: false, value: null, error: stderr('queue full') }),
     });
     await dispatchQuarantined(job);
-    expect(calls).toEqual(['read']);
+    await dispatchQuarantined(job);
+    expect(calls).toEqual(['read', 'read']);
     expect(job.ledger.has(KEY)).toBe(false);
-    expect(log.errors).toEqual([]);
+    expect(log.errors).toHaveLength(2);
+    expect(log.errors[1]!.obj).toMatchObject({ file: '/in/a.hl7', errMsg: 'queue full' });
+    expect(log.errors[1]!.msg).toBe('Pipeline did not store this file; it is left in place and read again at the next poll');
   });
 
   it('quarantines and persists, without post-processing, a file the pipeline recorded an error for', async () => {

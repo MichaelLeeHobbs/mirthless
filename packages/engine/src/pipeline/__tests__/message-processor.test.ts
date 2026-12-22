@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { Result } from '@galvanigraph/core-util';
+import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { CONTENT_TYPE, delimitedOptionsSchema } from '@galvanigraph/core-models';
 import { MessageProcessor, groupDestinationChains } from '../message-processor.js';
 import type {
@@ -121,6 +121,25 @@ describe('MessageProcessor', () => {
     expect(vi.mocked(store.storeContent).mock.calls.map((c) => c[3])).not.toContain(CONTENT_TYPE.RAW);
     expect(vi.mocked(store.incrementStats).mock.calls.map((c) => c[3])).not.toContain('received');
     expect(vi.mocked(sendFn).mock.calls.map((c) => [c[1], c[4]])).toEqual([[7, 'kept']]);
+  });
+
+  const refused = (): Promise<Result<never>> => tryCatch(() => Promise.reject(new Error('Failed query (22021)')));
+
+  it.each([
+    ['one round-trip', { initializeMessage: vi.fn(refused), finalizeMessage: vi.fn() }, 'Failed to initialize message: Failed query (22021)'],
+    ['no message row', { createMessage: vi.fn(refused) }, 'Failed to create message: Failed query (22021)'],
+    ['no connector message', { createConnectorMessage: vi.fn(refused) }, 'Failed to initialize message: Failed query (22021)'],
+    ['no raw content', { storeContent: vi.fn(refused) }, 'Failed to initialize message: Failed query (22021)'],
+    ['no count', { incrementStats: vi.fn(refused) }, 'Failed to initialize message: Failed query (22021)'],
+  ])('refuses a message the store did not take, with the reason the store gave: %s', async (_name, extra, message) => {
+    const store = { ...makeStore(), ...extra };
+    const sendFn = makeSendFn();
+    const processor = new MessageProcessor(sandbox, store, sendFn, makeConfig(), DEFAULT_EXECUTION_OPTIONS);
+
+    const result = await processor.processMessage(makeInput(), AbortSignal.timeout(5_000));
+
+    expect(!result.ok && result.error.message).toBe(message);
+    expect(sendFn).not.toHaveBeenCalled();
   });
 
   it.each([

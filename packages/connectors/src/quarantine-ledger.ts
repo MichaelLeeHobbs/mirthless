@@ -213,8 +213,12 @@ export async function dispatchQuarantined(job: QuarantinedFile): Promise<void> {
 
   const result = await job.dispatcher(taken.raw);
   if (!result.ok) {
-    // Not taken by the pipeline at all: the file is there for the next poll, unless it is gone.
-    if (taken.gone) logger.error({ ...errorInfo(result.error), file }, 'File was gone once it was read, and the pipeline did not take it: its content is lost');
+    logger.error(
+      { ...errorInfo(result.error), file },
+      taken.gone
+        ? 'File was gone once it was read, and the pipeline did not take it: its content is lost'
+        : 'Pipeline did not store this file; it is left in place and read again at the next poll',
+    );
     return;
   }
 
