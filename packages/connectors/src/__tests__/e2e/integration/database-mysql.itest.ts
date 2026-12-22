@@ -1,4 +1,4 @@
-import { it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { DATABASE_VENDOR, MysqlPool } from '../../../index.js';
 import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeMysql, requireMysql } from './gates.js';

@@ -1,4 +1,4 @@
-import { it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { ConnectionPool } from '../../../index.js';
 import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeDb, requireDb } from './gates.js';
