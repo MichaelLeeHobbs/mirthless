@@ -1,6 +1,6 @@
+import { surviveConnectionLoss } from '@galvanigraph/core-util';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
-import { surviveConnectionLoss } from '@galvanigraph/core-util';
 import { config } from '../config/index.js';
 import * as schema from '../db/schema/index.js';
 import logger from './logger.js';

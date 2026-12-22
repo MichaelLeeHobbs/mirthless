@@ -123,7 +123,7 @@ describeIntegration('Channel export and import (real Postgres)', () => {
     await withPartitionsRefused(async () => {
       const refused = await ChannelService.create(rawChannel(`${name}-new`), actor);
       expect(refused.ok).toBe(false);
-      expect(refused.error?.message).toContain(`Channel "${name}-new" was not created: its message partitions could not be created`);
+      expect(refused.error?.message).toMatch(new RegExp(`^Channel "${name}-new" was not created: its message partitions could not be created: Failed query \\([^()]*\\)$`));
       expect(await channelRows('name', `${name}-new`)).toBe(0);
 
       const cloned = await ChannelService.clone(source.id, `${name}-clone`, actor);
@@ -132,7 +132,7 @@ describeIntegration('Channel export and import (real Postgres)', () => {
 
       const imported = unwrap(await importMod.ChannelImportService.importChannels([{ ...entry, id: copyId, name: `${name}-copy` }], 'CREATE_NEW', actor));
       expect(imported.created).toBe(0);
-      expect(imported.errors).toEqual([expect.stringContaining(`Error importing "${name}-copy": its message partitions could not be created, so it was not imported`)]);
+      expect(imported.errors).toEqual([expect.stringMatching(new RegExp(`^Error importing "${name}-copy": its message partitions could not be created, so it was not imported: Failed query \\([^()]*\\)$`))]);
       expect(await channelRows('id', copyId)).toBe(0);
     });
 

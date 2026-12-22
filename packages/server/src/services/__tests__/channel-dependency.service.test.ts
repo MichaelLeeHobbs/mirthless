@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mapErrorToStatus } from '../../lib/controller-helpers.js';
 
 let selectCallIndex = 0;
 let selectResponses: (() => unknown)[] = [];
@@ -221,6 +222,21 @@ describe('ChannelDependencyService', () => {
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.error).toHaveProperty('message', expect.stringContaining('Circular dependency'));
+    });
+
+    it('fails as the database did, not as a wrong request, when the dependencies cannot be read (#688)', async () => {
+      const down = new Error('Failed query (57P01)');
+      const unread = Promise.reject(down);
+      unread.catch(() => undefined);
+      pushResponse([{ id: 'ch-a' }]);
+      pushResponse([{ id: 'ch-b' }]);
+      pushResponse(unread);
+
+      const result = await ChannelDependencyService.setDependencies('ch-a', { dependsOnChannelIds: ['ch-b'] });
+
+      expect(result.error?.message).toBe('Failed query (57P01)');
+      expect(mapErrorToStatus(result.error)).toBe(500);
+      expect(mockDelete).not.toHaveBeenCalled();
     });
 
     it('rejects transitive circular dependency (A->B->C->A)', async () => {

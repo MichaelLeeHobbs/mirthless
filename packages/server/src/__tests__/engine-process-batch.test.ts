@@ -61,6 +61,7 @@ describe('processBatch', () => {
 
     expect(result.ok).toBe(false);
     expect(result.error?.message).toBe('Not recorded of the 3 messages in the batch: 3. store down');
+    expect(result.error?.cause).toBe(notRecorded.error);
   });
 
   it('runs no message after one that was not recorded, so that they keep their order when the batch is offered again', async () => {

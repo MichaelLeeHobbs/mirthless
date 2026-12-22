@@ -92,7 +92,7 @@ describe('DestinationRedispatcher', () => {
       expect(await redispatch()).toMatchObject({ ok: true, value: 'SENT' });
 
       expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith({
-        channelId: CHANNEL_ID, messageId: 7, metaDataId: DESTINATION, what: 'the SENT status of a delivered destination', errorMessage: 'db down',
+        channelId: CHANNEL_ID, messageId: 7, metaDataId: DESTINATION, what: 'the SENT status of a delivered destination', error: new Error('db down'),
       });
     });
 
@@ -105,7 +105,7 @@ describe('DestinationRedispatcher', () => {
       expect(await redispatch()).toMatchObject({ ok: true, value: 'SENT' });
 
       expect(statuses()).toEqual([[7, DESTINATION, 'SENT']]);
-      expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith({ channelId: CHANNEL_ID, messageId: 7, metaDataId: DESTINATION, what, errorMessage: 'db down' });
+      expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith({ channelId: CHANNEL_ID, messageId: 7, metaDataId: DESTINATION, what, error: new Error('db down') });
     });
 
     it('reports its status and its response when neither can be saved', async () => {
@@ -336,7 +336,7 @@ describe('DestinationRedispatcher', () => {
 
       expect(await redispatch()).toMatchObject({ ok: true, value: 'ERROR' });
 
-      expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ what, errorMessage: 'db busy' }));
+      expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ what, error: new Error('db busy') }));
       expect(onError).toHaveBeenCalledOnce();
     });
 

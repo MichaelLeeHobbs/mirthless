@@ -7,8 +7,8 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { sql } from 'drizzle-orm';
-import { ALL_CHANNELS, type FoldedGrants, type Permission } from '@galvanigraph/core-models';
-import { ServiceError } from '../lib/service-error.js';
+import { ALL_CHANNELS, idSchema, type FoldedGrants, type Permission } from '@galvanigraph/core-models';
+import { ServiceError, foundOrThrow } from '../lib/service-error.js';
 import { db } from '../lib/db.js';
 import { grantedChannels } from '../lib/channel-scope.js';
 
@@ -19,11 +19,12 @@ import { CertificateService } from './certificate.service.js';
 async function loadMaterial(
   id: string,
 ): Promise<{ certificatePem: string; privateKeyPem: string | null }> {
-  const result = await CertificateService.getMaterialById(id);
-  if (!result.ok) {
-    throw new ServiceError('INVALID_INPUT', `Referenced certificate ${id} could not be resolved: ${result.error.message}`);
-  }
-  return result.value;
+  // Checked here: Postgres fails on one as it does on a fault of its own.
+  const certificateId = idSchema.safeParse(id);
+  if (!certificateId.success) throw new ServiceError('INVALID_INPUT', `Referenced certificate ${id} could not be resolved: this is not a certificate id`);
+  const material = foundOrThrow(await CertificateService.getMaterialById(certificateId.data));
+  if (material === null) throw new ServiceError('INVALID_INPUT', `Referenced certificate ${id} could not be resolved: Certificate ${id} not found`);
+  return material;
 }
 
 function readTlsBag(props: Readonly<Record<string, unknown>>): Record<string, unknown> {

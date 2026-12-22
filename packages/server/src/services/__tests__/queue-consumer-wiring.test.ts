@@ -263,10 +263,10 @@ describe('QueueConsumer wiring', () => {
       await engine.deploy(bundleOf(makeChannel({ destinations: [makeDest()] }) as never));
 
       const config = MockQueueConsumerCtor.mock.calls[0]![0] as { onReadFailure?: (failure: Record<string, unknown>) => void };
-      config.onReadFailure?.({ channelId: CHANNEL_ID, metaDataId: 1, messageId: 7, errorMessage: 'db down' });
+      config.onReadFailure?.({ channelId: CHANNEL_ID, metaDataId: 1, messageId: 7, errorMessage: 'queue not read: db down', error: Object.assign(new Error('db down'), { statement: 'select 1' }) });
 
       expect(logger.error).toHaveBeenCalledWith(
-        { channelId: CHANNEL_ID, metaDataId: 1, messageId: 7, errMsg: 'db down' }, 'A destination queue could not be worked on as it should',
+        expect.objectContaining({ channelId: CHANNEL_ID, metaDataId: 1, messageId: 7, errMsg: 'queue not read: db down', statement: 'select 1' }), 'A destination queue could not be worked on as it should',
       );
     });
 

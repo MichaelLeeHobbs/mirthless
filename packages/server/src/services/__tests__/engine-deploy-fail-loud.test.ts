@@ -286,7 +286,10 @@ describe('EngineManager.deploy refuses to start a channel it cannot run as confi
   ])('fails when %s cannot be loaded', async (what, breakIt) => {
     breakIt();
 
-    expect(await deployError()).toBe(`Channel ${CHANNEL_ID} cannot deploy: failed to load ${what}: connection refused`);
+    const engine = new EngineManager('test-server');
+    await expect(engine.deploy(bundleOf(makeChannel()))).rejects.toMatchObject({
+      message: `Channel ${CHANNEL_ID} cannot deploy: failed to load ${what}: connection refused`, cause: DB_DOWN.error,
+    });
   });
 });
 

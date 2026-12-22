@@ -141,9 +141,7 @@ export class ChannelDependencyService {
 
       if (input.dependsOnChannelIds.length > 0) {
         const cycleResult = await ChannelDependencyService.validateDAG(channelId, input.dependsOnChannelIds);
-        if (!cycleResult.ok) {
-          throw new ServiceError('INVALID_INPUT', cycleResult.error.message);
-        }
+        if (!cycleResult.ok) throw cycleResult.error;
       }
 
       await db

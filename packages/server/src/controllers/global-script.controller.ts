@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { UpdateGlobalScriptsInput } from '@galvanigraph/core-models';
 import { GlobalScriptService } from '../services/global-script.service.js';
@@ -9,7 +10,7 @@ export class GlobalScriptController {
     const result = await GlobalScriptService.getAll();
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to get global scripts');
+      logger.error(errorInfo(result.error), 'Failed to get global scripts');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }
@@ -23,7 +24,7 @@ export class GlobalScriptController {
     const result = await GlobalScriptService.update(input, context);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to update global scripts');
+      logger.error(errorInfo(result.error), 'Failed to update global scripts');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }

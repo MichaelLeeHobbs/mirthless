@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { CreateChannelGroupInput, UpdateChannelGroupInput, SetChannelGroupsInput } from '@galvanigraph/core-models';
 import { ChannelGroupService } from '../services/channel-group.service.js';
@@ -20,7 +21,7 @@ export class ChannelGroupController {
     const result = await ChannelGroupService.listGroups();
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list channel groups');
+      logger.error(errorInfo(result.error), 'Failed to list channel groups');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }
@@ -33,7 +34,7 @@ export class ChannelGroupController {
     const scope = await channelScopeOf(req, 'channels:read');
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list group memberships');
+      logger.error(errorInfo(result.error), 'Failed to list group memberships');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

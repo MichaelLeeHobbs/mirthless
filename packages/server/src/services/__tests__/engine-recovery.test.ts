@@ -282,7 +282,7 @@ describe('EngineManager recovery', () => {
       expect(mockSend).toHaveBeenCalledOnce();
       expect(ms.updateConnectorMessageStatus).toHaveBeenCalledWith(CHANNEL_ID, 7, 1, 'SENT', undefined);
       expect(logger.error).toHaveBeenCalledExactlyOnceWith(
-        { channelId: CHANNEL_ID, messageId: 7, metaDataId: 1, errMsg: 'cannot decrypt' }, expect.stringContaining('its hops are counted from the start'),
+        expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, metaDataId: 1, errMsg: 'cannot decrypt' }), expect.stringContaining('its hops are counted from the start'),
       );
       await engine.dispose();
     });
@@ -399,7 +399,7 @@ describe('EngineManager recovery', () => {
       expect(statuses).toEqual(new Map([[0, 'TRANSFORMED'], [1, 'RECEIVED']]));
       expect(ms.markProcessed).not.toHaveBeenCalled();
       expect(logger.error).toHaveBeenCalledExactlyOnceWith(
-        { channelId: CHANNEL_ID, messageId: 7, metaDataId: 1, errMsg: 'db busy' }, expect.stringContaining('the next deployment recovers it'),
+        expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, metaDataId: 1, errMsg: 'db busy' }), expect.stringContaining('the next deployment recovers it'),
       );
 
       ms.enqueue.mockImplementation(async () => { statuses.set(1, 'QUEUED'); return OK; });
@@ -696,7 +696,7 @@ describe('EngineManager recovery', () => {
 
       expect(ms.resetToReceived).not.toHaveBeenCalled();
       expect(mockSend).not.toHaveBeenCalled();
-      expect(logger.error).toHaveBeenCalledExactlyOnceWith({ channelId: CHANNEL_ID, messageId: 7, errMsg: expect.stringContaining(errMsg) }, expect.stringContaining('could not run a message again'));
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: expect.stringContaining(errMsg) }), expect.stringContaining('could not run a message again'));
       expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain('DOE');
       await engine.dispose();
     });
@@ -765,7 +765,7 @@ describe('EngineManager recovery', () => {
         expect(storedFor(0)).toEqual([]);
         expect(ms.incrementStats).not.toHaveBeenCalled();
         expect(alerts).not.toHaveBeenCalled();
-        expect(logger.error).toHaveBeenCalledExactlyOnceWith({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'db down' }, expect.stringContaining('left it as it was'));
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'db down' }), expect.stringContaining('left it as it was'));
         await engine.dispose();
       });
 
@@ -820,7 +820,7 @@ describe('EngineManager recovery', () => {
 
       expect(mockSend).not.toHaveBeenCalled();
       expect(ms.markProcessed).not.toHaveBeenCalled();
-      expect(logger.error).toHaveBeenCalledExactlyOnceWith({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'it has been routed' }, expect.stringContaining('could not run a message again'));
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'it has been routed' }), expect.stringContaining('could not run a message again'));
       await engine.dispose();
     });
 
@@ -1328,7 +1328,7 @@ describe('EngineManager recovery', () => {
 
     const engine = await deployAndRecover();
 
-    expect(logger.error).toHaveBeenCalledWith({ channelId: CHANNEL_ID, errMsg: 'db busy' }, 'Could not read whether messages wait on a queue that nothing is sent from');
+    expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ channelId: CHANNEL_ID, errMsg: 'db busy' }), 'Could not read whether messages wait on a queue that nothing is sent from');
     expect(ms.getUnprocessedMessages).toHaveBeenCalledOnce();
 
     ms.waitingByDestination.mockResolvedValue(ok([{ metaDataId: 1, waiting: 1, notKnown: 0 }]));

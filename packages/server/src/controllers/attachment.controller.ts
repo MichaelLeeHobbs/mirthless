@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { AUDIT_ACTION } from '@galvanigraph/core-models';
 import { AttachmentService } from '../services/attachment.service.js';
@@ -12,7 +13,7 @@ export class AttachmentController {
     const result = await AttachmentService.listByMessage(channelId, messageId);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack, channelId, messageId }, 'Failed to list attachments');
+      logger.error({ ...errorInfo(result.error), channelId, messageId }, 'Failed to list attachments');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }

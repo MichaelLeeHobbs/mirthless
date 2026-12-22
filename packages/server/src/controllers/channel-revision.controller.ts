@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { AUDIT_ACTION } from '@galvanigraph/core-models';
 import { recordReadBestEffort } from '../lib/audited-read.js';
@@ -13,7 +14,7 @@ export class ChannelRevisionController {
     const result = await ChannelRevisionService.listRevisions(channelId);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack, channelId }, 'Failed to list revisions');
+      logger.error({ ...errorInfo(result.error), channelId }, 'Failed to list revisions');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }

@@ -9,6 +9,7 @@ import { Writable } from 'node:stream';
 import { pino } from 'pino';
 import { requestLogger, urlWithoutQueryValues } from '../request-log.middleware.js';
 import { errorResponse, mapErrorToStatus } from '../../lib/controller-helpers.js';
+import { QueryError } from '../../lib/query-error.js';
 import { ServiceError } from '../../lib/service-error.js';
 
 const MRN = 'MRN-4471-SECRET';
@@ -104,8 +105,8 @@ describe('requestLogger: an INTERNAL answer carries its cause', () => {
   let arrived: () => void = () => undefined;
 
   function failingRead(): Error {
-    // As a QueryError: its message names the statement, its cause can quote a value (D-347).
-    return new Error('select "messages" failed: connection timeout', { cause: new Error(`value ${MRN} not found`) });
+    // Its cause can quote a value (D-347).
+    return new QueryError('select from "messages"', Object.assign(new Error(`value ${MRN} not found`), { code: '57014' }));
   }
 
   beforeAll(async () => {
@@ -154,7 +155,7 @@ describe('requestLogger: an INTERNAL answer carries its cause', () => {
     await call('/unexpected', 500);
     const lines = await linesAfter(before);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ level: 50, requestId: 'req-473', res: { statusCode: 500 }, err: { errMsg: 'select "messages" failed: connection timeout', name: 'Error' } });
+    expect(lines[0]).toMatchObject({ level: 50, requestId: 'req-473', res: { statusCode: 500 }, err: { errMsg: 'Failed query (57014)', name: 'QueryError', statement: 'select from "messages"' } });
     expect(h.lines.slice(before).join('')).not.toContain(MRN);
   });
 
@@ -187,7 +188,7 @@ describe('requestLogger: an INTERNAL answer carries its cause', () => {
 
     const lines = await linesAfter(before);
     expect(lines).toEqual([expect.objectContaining({
-      level: 50, requestId: 'req-473', url: '/abandoned?q', err: expect.objectContaining({ errMsg: 'select "messages" failed: connection timeout' }),
+      level: 50, requestId: 'req-473', url: '/abandoned?q', err: expect.objectContaining({ errMsg: 'Failed query (57014)', statement: 'select from "messages"' }),
     })]);
     expect(h.lines.slice(before).join('')).not.toContain(MRN);
   });

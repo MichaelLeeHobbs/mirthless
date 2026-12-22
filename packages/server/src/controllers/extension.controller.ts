@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { SetExtensionEnabledInput } from '@galvanigraph/core-models';
 import { ExtensionService } from '../services/extension.service.js';
@@ -9,7 +10,7 @@ export class ExtensionController {
     const result = await ExtensionService.list();
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list extensions');
+      logger.error(errorInfo(result.error), 'Failed to list extensions');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

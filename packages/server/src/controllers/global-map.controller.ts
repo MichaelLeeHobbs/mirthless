@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { AUDIT_ACTION, type UpsertGlobalMapEntryInput } from '@galvanigraph/core-models';
 import { GlobalMapService } from '../services/global-map.service.js';
@@ -10,7 +11,7 @@ export class GlobalMapController {
     const result = await GlobalMapService.list();
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list global map entries');
+      logger.error(errorInfo(result.error), 'Failed to list global map entries');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }
@@ -49,7 +50,7 @@ export class GlobalMapController {
     const result = await GlobalMapService.upsert(key, input.value, context);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack, key }, 'Failed to upsert global map entry');
+      logger.error({ ...errorInfo(result.error), key }, 'Failed to upsert global map entry');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }
@@ -63,7 +64,7 @@ export class GlobalMapController {
     const result = await GlobalMapService.clear(context);
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to clear global map');
+      logger.error(errorInfo(result.error), 'Failed to clear global map');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

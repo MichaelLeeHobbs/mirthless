@@ -1,3 +1,4 @@
+import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import type { CreateTagInput, UpdateTagInput, AssignTagInput } from '@galvanigraph/core-models';
 import { TagService } from '../services/tag.service.js';
@@ -10,7 +11,7 @@ export class TagController {
     const result = await TagService.listTags(await channelScopeOf(req, 'settings:read'));
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list tags');
+      logger.error(errorInfo(result.error), 'Failed to list tags');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }
@@ -23,7 +24,7 @@ export class TagController {
     const scope = await channelScopeOf(req, 'channels:read');
 
     if (!result.ok) {
-      logger.error({ errMsg: result.error.message, stack: result.error.stack }, 'Failed to list tag assignments');
+      logger.error(errorInfo(result.error), 'Failed to list tag assignments');
       res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
       return;
     }

@@ -63,7 +63,7 @@ describe('a queue that cannot be read', () => {
     expect(failures).toHaveLength(3);
     expect(failures[0]).toEqual({
       channelId: CHANNEL, metaDataId: 1, messageId: undefined,
-      errorMessage: 'Queued destination 1 could not read its queue: db down',
+      errorMessage: 'Queued destination 1 could not read its queue: db down', error: new Error('db down'),
     });
   });
 
@@ -100,7 +100,7 @@ describe('a queued message that cannot be read', () => {
 
     await consumer.poll();
 
-    expect(failures).toEqual([expect.objectContaining({ messageId: 10, errorMessage: expect.stringContaining(text) as string })]);
+    expect(failures).toEqual([expect.objectContaining({ messageId: 10, errorMessage: expect.stringContaining(text) as string, error: new Error('db down') })]);
   });
 
   it('is reported although another message was within the last minute', async () => {
