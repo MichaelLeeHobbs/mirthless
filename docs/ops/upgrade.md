@@ -875,7 +875,7 @@ A message in which a script left half of a character, by cutting text in the mid
 
 ## An object that a JavaScript destination returns is stored as JSON (#441)
 
-An object or an array that the script of a JAVASCRIPT destination returned was stored as the response `[object Object]`, or as its items with commas between them. It is now JSON, as from a JavaScript source. A response transformer, a later destination or a postprocessor that reads such a response gets the JSON.
+An object or an array that the script of a JAVASCRIPT destination returned was stored as the response `[object Object]`, or as its items with commas between them. It is now JSON. A response transformer, a later destination or a postprocessor that reads such a response gets the JSON, and so does the sender when the source answers with this destination's response.
 
 ## Standard upgrade (Docker)
 
