@@ -168,6 +168,7 @@ describe('the IMAP client\'s fetch', () => {
     ['no flags', { ...ROW, flags: undefined }],
     ['no source', { ...ROW, source: undefined }],
     ['an empty source', { ...ROW, source: Buffer.alloc(0) }],
+    ['NIL for its source', { ...ROW, source: false }],
   ] as ReadonlyArray<readonly [string, ImapFlowFetchMessage]>)('takes a row with %s for no email', async (_what, row) => {
     const { flow } = fakeFlow([], [row]);
     expect(await wrapImapFlow(flow).read(4)).toBeNull();
@@ -183,6 +184,7 @@ describe('the IMAP client\'s fetch', () => {
   it.each([
     ['no header', { uid: 4, flags: new Set(['\\Seen']) }],
     ['an empty header', { ...ROW, headers: Buffer.alloc(0) }],
+    ['NIL for its header', { ...ROW, headers: false }],
     ['no flags', { ...ROW, flags: undefined }],
   ] as ReadonlyArray<readonly [string, ImapFlowFetchMessage]>)('takes a row with %s for no answer about the subject', async (_what, row) => {
     expect(await wrapImapFlow(fakeFlow([], [row]).flow).readHead(4)).toBeNull();

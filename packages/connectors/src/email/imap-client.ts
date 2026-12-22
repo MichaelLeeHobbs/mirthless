@@ -95,8 +95,10 @@ export interface ImapConnectionOptions {
 
 export interface ImapFlowFetchMessage {
   readonly uid?: number;
-  readonly source?: Buffer;
-  readonly headers?: Buffer;
+  /** False for NIL. */
+  readonly source?: Buffer | false;
+  /** False for NIL. */
+  readonly headers?: Buffer | false;
   readonly flags?: ReadonlySet<string>;
 }
 
@@ -164,12 +166,12 @@ function keepsKeyword({ mailbox }: ImapFlowInstance, keyword: string): boolean {
 
 /** Null for a row without all of the email: the server may add one at any time that says only that its flags changed. */
 function toEmail({ uid, source, flags }: ImapFlowFetchMessage): EmailMessage | null {
-  if (uid === undefined || source === undefined || source.length === 0 || flags === undefined) return null;
+  if (uid === undefined || !source || source.length === 0 || flags === undefined) return null;
   return { ...toUnread(uid, flags), ...envelopeOf(source), source };
 }
 
 function toHead({ uid, headers, flags }: ImapFlowFetchMessage): EmailHead | null {
-  if (uid === undefined || headers === undefined || headers.length === 0 || flags === undefined) return null;
+  if (uid === undefined || !headers || headers.length === 0 || flags === undefined) return null;
   return { ...toUnread(uid, flags), subject: envelopeOf(headers).subject };
 }
 

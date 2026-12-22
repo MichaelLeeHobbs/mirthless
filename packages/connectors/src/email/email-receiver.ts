@@ -102,7 +102,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
   private readonly reportedUnreadable = new Set<string>();
   /** Emails that could not be read, or that ended a poll, longest ago first: a poll tries them after all others. */
   private readonly failed = new Set<string>();
-  /** By the subject filter. An email does not change, so it is not downloaded again. */
+  /** By the subject filter. An email does not change, so its subject is not asked for again. */
   private readonly filteredOut = new Set<string>();
   private warnedNoKeywords = false;
 
@@ -271,20 +271,22 @@ export class EmailReceiver implements SourceConnectorRuntime {
    */
   private async readAsNeeded(session: Session, client: ImapClient, key: string, listed: UnreadEmail, left: LeftEmails): Promise<UnreadEmail | EmailMessage | null> {
     const { uid } = listed;
-    if (this.recorded.has(key) || this.heldAfterError.has(key)) return listed;
+    if (this.heldAfterError.has(key)) return listed;
+    const recorded = this.recorded.has(key);
     let email = listed;
-    // Its keyword may be gone since the listing, and then it is to be dispatched and not only post-processed.
-    if (this.config.subjectFilter !== '' || listed.dispatched) {
+    // Its marks may be others since the listing: without its keyword it is to be dispatched, and one
+    // that another channel has recorded with an error since then stays in the folder.
+    if (this.config.subjectFilter !== '' || recorded || listed.dispatched) {
       const head = await this.read(session, key, uid, left, () => client.readHead(uid));
       if (head === null || !session.live) return null;
-      if (!this.matchesSubjectFilter(head)) {
+      if (!recorded && !this.matchesSubjectFilter(head)) {
         this.failed.delete(key);
         this.filteredOut.add(key);
         return null;
       }
       email = head;
     }
-    return email.held || email.dispatched ? email : this.read(session, key, uid, left, () => client.read(uid));
+    return recorded || email.held || email.dispatched ? email : this.read(session, key, uid, left, () => client.read(uid));
   }
 
   /** Null for one that costs only itself. Rejects when the connection is lost or in doubt. */

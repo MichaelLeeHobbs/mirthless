@@ -1453,7 +1453,7 @@ describe('EmailReceiver and what a poll lists (#413)', () => {
     expect(client.deleteMessage).not.toHaveBeenCalled();
   });
 
-  it('downloads no email that it only marks, moves or leaves (#484)', async () => {
+  it('downloads no email that it only marks or leaves (#484)', async () => {
     const client = makeMockClient([
       makeMessage({ uid: 1, held: true }),
       makeMessage({ uid: 2, dispatched: true }),
@@ -1491,6 +1491,37 @@ describe('EmailReceiver and what a poll lists (#413)', () => {
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(dispatched).toHaveLength(1);
+  });
+
+  it.each([EMAIL_POST_ACTION.DELETE, EMAIL_POST_ACTION.MOVE])('does not retry %s for an email that another channel recorded with an error after the listing', async (postAction) => {
+    const client = makeMockClient([makeMessage({ uid: 1 })]);
+    const action = vi.mocked(postAction === EMAIL_POST_ACTION.DELETE ? client.deleteMessage : client.moveMessage);
+    action.mockRejectedValue(new ImapRefusal('refused'));
+    const { dispatched } = await startWith(client, { postAction, moveToFolder: 'Done' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(action).toHaveBeenCalledOnce();
+    client.readHead.mockResolvedValue({ uid: 1, subject: 'ORU', dispatched: true, held: true });
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(client.readHead).toHaveBeenCalledExactlyOnceWith(1);
+    expect(action).toHaveBeenCalledOnce();
+    expect(dispatched).toHaveLength(1);
+  });
+
+  it('does not download an email once it is stopped while it asks for the subject', async () => {
+    const client = makeMockClient([makeMessage({ uid: 1, subject: 'ORU' })]);
+    let answer!: (head: Awaited<ReturnType<ImapClient['readHead']>>) => void;
+    client.readHead.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await startWith(client, { subjectFilter: 'ORU' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(client.readHead).toHaveBeenCalledOnce();
+
+    await receiver!.onStop();
+    answer({ uid: 1, subject: 'ORU', dispatched: false, held: false });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(client.read).not.toHaveBeenCalled();
   });
 
   it('does not dispatch an email that another channel dispatched after the listing', async () => {
@@ -1666,7 +1697,7 @@ describe('EmailReceiver and an email that cannot be read', () => {
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(health.at(-1)).toBe('The IMAP server lists UID 2 and does not send it');
-    expect(asked).toEqual([1, 1, 2, 3, 3, 2]);
+    expect(asked).toEqual([1, 1, 2, 3, 3, 1, 3, 2]);
   });
 
   it('is failing the source when the server sends its subject and never its content', async () => {
