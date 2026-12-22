@@ -1,5 +1,5 @@
 import { useBeforeUnload } from '../hooks/use-beforeunload.js';
-import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { useNavigate, useBlocker } from 'react-router';
 import { useForm, Controller } from 'react-hook-form';
 import Box from '@mui/material/Box';
@@ -27,6 +27,7 @@ import { ChannelsSection } from '../components/alerts/ChannelsSection.js';
 import { ActionsSection, type ActionFormValues } from '../components/alerts/ActionsSection.js';
 import { TemplatesSection, type TemplateFormValues } from '../components/alerts/TemplatesSection.js';
 import { PageHeader } from '../components/common/PageHeader.js';
+import { ErrorState } from '../components/common/states/ErrorState.js';
 
 interface AlertFormData {
   name: string;
@@ -65,9 +66,8 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
 
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const formInitializedRef = useRef(false);
 
-  /** Of the alert the form was filled from. A later one, which a refetch brings, would let a save undo someone else's change unseen. */
+  /** Of the alert the form was filled from. */
   const [revision, setRevision] = useState(0);
   const [trigger, setTrigger] = useState<TriggerFormValues>(DEFAULT_TRIGGER);
   // null: every channel. The API says that with an empty list, which here means that none is chosen yet.
@@ -76,7 +76,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const [templates, setTemplates] = useState<TemplateFormValues>(DEFAULT_TEMPLATES);
   const [extraDirty, setExtraDirty] = useState(false);
 
-  const { data: alert, isLoading, isError, error: loadError } = useAlert(isEditMode ? id : null);
+  const { data: alert, isLoading, error: loadError, refetch } = useAlert(isEditMode ? id : null);
   const createAlert = useCreateAlert();
   const updateAlert = useUpdateAlert();
   const isSaving = createAlert.isPending || updateAlert.isPending;
@@ -92,11 +92,10 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const isDirty = formDirty || extraDirty;
   const nameValue = watch('name');
 
-  // Only on first load: a refetch must not overwrite unsaved edits.
+  // Unsaved edits stay, with the revision they were made on: their save then gets the server's conflict instead of undoing
+  // someone else's change unseen (D-441).
   useEffect(() => {
-    if (alert && isEditMode && !formInitializedRef.current) {
-      formInitializedRef.current = true;
-
+    if (alert && !isDirty && alert.revision >= revision) {
       reset({
         name: alert.name,
         description: alert.description ?? '',
@@ -130,7 +129,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
 
       setExtraDirty(false);
     }
-  }, [alert, isEditMode, reset]);
+  }, [alert, isDirty, revision, reset]);
 
   const blocker = useBlocker(isDirty && !isSaving);
   useBeforeUnload(isDirty && !isSaving);
@@ -239,12 +238,14 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
     );
   }
 
-  if (isEditMode && isError) {
+  const failedRead = loadError
+    ? <ErrorState title="Couldn't load the alert" error={loadError} onRetry={() => void refetch()} sx={{ mb: 2 }} />
+    : null;
+
+  if (isEditMode && !alert) {
     return (
       <Box>
-        <Alert severity="error" sx={{ mb: 2 }}>
-          Failed to load alert: {loadError instanceof Error ? loadError.message : 'Unknown error'}
-        </Alert>
+        {failedRead}
         <Button startIcon={<ArrowBackIcon />} onClick={() => { navigate('/alerts'); }}>
           Back to Alerts
         </Button>
@@ -271,6 +272,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
         }
       />
 
+      {failedRead}
       {saveError ? (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => { setSaveError(null); }}>
           {saveError}

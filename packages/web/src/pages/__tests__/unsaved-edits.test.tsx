@@ -1,4 +1,4 @@
-// What someone typed stays until they save it or let it go, whatever a save or a new read of the same thing brings (#619, D-441).
+// What someone typed stays until they save it or let it go, whatever a save or a new read of the same thing brings (#619, #633, D-441).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -10,11 +10,15 @@ import { PERMISSIONS } from '@galvanigraph/core-models';
 import { lightTheme } from '../../styles/theme.js';
 import { getDestDefaultProperties } from '../../components/channels/destinations/connector-defaults.js';
 import { useAuthStore } from '../../stores/auth.store.js';
+import { AlertEditorPage } from '../AlertEditorPage.js';
 import { ChannelEditorPage } from '../ChannelEditorPage.js';
 import { CodeTemplatePage } from '../CodeTemplatePage.js';
 import { CollectionRecordsPage } from '../CollectionRecordsPage.js';
 import { CollectionsPage } from '../CollectionsPage.js';
 import { GlobalScriptsPage } from '../GlobalScriptsPage.js';
+import { ResourcesPage } from '../ResourcesPage.js';
+import { RoleEditorPage } from '../RoleEditorPage.js';
+import { SettingsPage } from '../SettingsPage.js';
 import { storedChannel } from './support/stored-channel.js';
 
 vi.mock('../../lib/socket.js', () => ({ getSocket: () => ({ emit: vi.fn(), on: vi.fn(), off: vi.fn() }) }));
@@ -426,13 +430,215 @@ describe('the code templates', () => {
   });
 });
 
-describe('the collections', () => {
-  const COLLECTION = { id: A, name: 'orders', description: '', indexedFields: ['accession'], defaultTtlSeconds: null, createdAt: AT, updatedAt: AT };
+describe('the alert editor', () => {
+  const NAME = 'Name';
+  const ALERT = {
+    id: A, name: 'Lab down', description: '', enabled: true, revision: 3, channelIds: [], actions: [], subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
+    trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null }, createdAt: AT, updatedAt: AT,
+  };
+  const READ = `GET /alerts/${A}`;
+  const SAVE = `PUT /alerts/${A}`;
+  const store = (changes: Json): void => { answers[READ] = () => ok({ ...ALERT, ...changes }); };
+
+  async function openAlert(cached: ReadonlyArray<readonly [readonly string[], unknown]> = []): Promise<void> {
+    open('/alerts/:id', `/alerts/${A}`, <AlertEditorPage />, cached);
+    await waitFor(() => { expect(field(NAME).value).not.toBe(''); });
+  }
+
+  it('keeps what was typed, on the version it was typed on, when a newer one is read', async () => {
+    store({});
+    await openAlert();
+    answers[SAVE] = () => refused(409, 'Alert has been modified by another user');
+    type(NAME, 'Lab is down');
+    store({ name: 'Theirs', revision: 9 });
+
+    await readAgain();
+
+    expect(field(NAME).value).toBe('Lab is down');
+    press('Save');
+    expect(await sends(1)).toMatchObject({ name: 'Lab is down', revision: 3 });
+    expect(await screen.findByText('Alert has been modified by another user')).toBeTruthy();
+    expect(field(NAME).value).toBe('Lab is down');
+  });
+
+  it('shows the newest version while nothing is unsaved, and saves on it', async () => {
+    store({ name: 'Theirs', revision: 9 });
+    await openAlert([[['alerts', 'detail', A], ALERT]]);
+    await readAgain();
+
+    expect(field(NAME).value).toBe('Theirs');
+    answers[SAVE] = () => ok({ ...ALERT, revision: 10 });
+    type(NAME, 'Mine');
+    press('Save');
+    expect(await sends(1)).toMatchObject({ name: 'Mine', revision: 9 });
+  });
+
+  it('keeps the form with what was typed when the alert cannot be read again, and says so', async () => {
+    store({});
+    await openAlert();
+    type(NAME, 'Lab is down');
+    answers[READ] = () => refused(503, 'Server is starting');
+
+    await readAgain();
+
+    expect(screen.getByText('Server is starting')).toBeTruthy();
+    expect(field(NAME).value).toBe('Lab is down');
+  });
+
+  it('takes no input while a save runs, and keeps what was saved when it cannot be read again', async () => {
+    store({});
+    await openAlert();
+    const end = heldSave(SAVE, () => { answers[READ] = () => refused(503, 'Server is starting'); return ok({ ...ALERT, name: 'Lab is down', revision: 4 }); });
+    type(NAME, 'Lab is down');
+    press('Save');
+    await sends(1);
+    await waitFor(() => { expect(takesInput(NAME)).toBe(false); });
+
+    await end();
+
+    await waitFor(() => { expect(takesInput(NAME)).toBe(true); });
+    expect(field(NAME).value).toBe('Lab is down');
+    answers[SAVE] = () => ok({ ...ALERT, revision: 5 });
+    type(NAME, 'Lab is up');
+    press('Save');
+    expect(await sends(2)).toMatchObject({ revision: 4 });
+  });
+});
+
+describe('the role editor', () => {
+  const NAME = /^Name/;
+  const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0 };
+  const SAVE = `PUT /roles/${A}`;
+  const store = (...roles: Json[]): void => { answers['GET /roles'] = () => ok(roles); };
+
+  async function openRole(): Promise<void> {
+    store(ROLE);
+    open('/roles/:id', `/roles/${A}`, <RoleEditorPage />);
+    await waitFor(() => { expect(field(NAME).value).toBe('Night shift'); });
+  }
+
+  it('keeps what was typed when the role was changed elsewhere, and sends nothing else', async () => {
+    await openRole();
+    type(NAME, 'Night team');
+    store({ ...ROLE, description: 'Theirs', permissions: [] });
+
+    await readAgain();
+
+    expect(field(NAME).value).toBe('Night team');
+    answers[SAVE] = () => ok(ROLE);
+    press('Save changes');
+    expect(await sends(1)).toEqual({ name: 'Night team' });
+  });
 
   it.each([
+    ['cannot be read again, and says so', (): void => { answers['GET /roles'] = () => refused(503, 'Server is starting'); }, 'Server is starting'],
+    ['is deleted elsewhere', (): void => { store(); }, null],
+  ])('keeps the form with what was typed when the role %s', async (_what, change, says) => {
+    await openRole();
+    type(NAME, 'Night team');
+    change();
+
+    await readAgain();
+
+    expect(field(NAME).value).toBe('Night team');
+    if (says !== null) expect(screen.getByText(says)).toBeTruthy();
+  });
+
+  it('shows the newest version while nothing is unsaved', async () => {
+    await openRole();
+    store({ ...ROLE, name: 'Theirs' });
+
+    await readAgain();
+
+    expect(field(NAME).value).toBe('Theirs');
+  });
+
+  it('takes no input while a save runs', async () => {
+    await openRole();
+    const end = heldSave(SAVE, () => refused(503, 'Server is starting'));
+    type(NAME, 'Night team');
+    press('Save changes');
+    await sends(1);
+    await waitFor(() => { expect(takesInput(NAME)).toBe(false); });
+
+    await end();
+
+    await waitFor(() => { expect(takesInput(NAME)).toBe(true); });
+    expect(field(NAME).value).toBe('Night team');
+  });
+});
+
+describe('the settings', () => {
+  const NAME = 'Server name';
+  const setting = (key: string, value: string, type = 'string'): Json => ({ id: key, key, value, type, description: null, category: 'general', createdAt: AT, updatedAt: AT });
+  const store = (name: string): void => {
+    answers['GET /settings'] = () => ok([setting('general.server_name', name), setting('pruner.enabled', 'false', 'boolean'), setting('pruner.cron_expression', '0 3 * * *')]);
+  };
+
+  async function openSettings(): Promise<void> {
+    store('Lab');
+    open('/settings', '/settings', <SettingsPage />);
+    await screen.findByLabelText(NAME);
+  }
+
+  it('show what was saved when it cannot be read again, and save on it', async () => {
+    await openSettings();
+    answers['PUT /settings/bulk'] = () => ok([setting('general.server_name', 'Lab 2')]);
+    answers['PUT /admin/prune/schedule'] = (body) => ok({ ...body, lastRunAt: null, lastRunResult: null });
+    answers['GET /settings'] = () => refused(503, 'Server is starting');
+    type(NAME, 'Lab 2');
+    type('Schedule', '30 1 * * *');
+    press('Save changes');
+    await sends(2);
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull(); });
+
+    expect(field(NAME).value).toBe('Lab 2');
+    expect(field('Schedule').value).toBe('30 1 * * *');
+    expect(await screen.findByText('Server is starting')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Prune on a schedule' }));
+    press('Save changes');
+    await sends(3);
+    expect(sent[2]).toEqual({ enabled: true, cronExpression: '30 1 * * *' });
+  });
+
+  it('show the newest value of one that was typed and then put back', async () => {
+    await openSettings();
+    type(NAME, 'Lab 3');
+    type(NAME, 'Lab');
+    store('Theirs');
+
+    await readAgain();
+
+    expect(field(NAME).value).toBe('Theirs');
+  });
+
+  it('take no input while a save runs', async () => {
+    await openSettings();
+    const end = heldSave('PUT /settings/bulk', () => { store('Lab 2'); return ok([setting('general.server_name', 'Lab 2')]); });
+    type(NAME, 'Lab 2');
+    press('Save changes');
+    await sends(1);
+    await waitFor(() => { expect(takesInput(NAME)).toBe(false); });
+
+    await end();
+
+    await waitFor(() => { expect(takesInput(NAME)).toBe(true); });
+    expect(field(NAME).value).toBe('Lab 2');
+  });
+});
+
+describe('the dialogs of collections and resources', () => {
+  const COLLECTION = { id: A, name: 'orders', description: '', indexedFields: ['accession'], defaultTtlSeconds: null, createdAt: AT, updatedAt: AT };
+  const RESOURCE = { id: A, name: 'units.txt', description: '', mimeType: 'text/plain', sizeBytes: 2, createdAt: AT, updatedAt: AT };
+
+  it.each([
+    ['a resource', '/resources', <ResourcesPage key="s" />, `PUT /resources/${A}`, 'Edit resource', 'Description', 'Update'],
     ['a collection', '/collections', <CollectionsPage key="c" />, `PUT /collections/${A}`, 'Edit collection', 'Description', 'Update'],
     ['a record', `/collections/${A}/records`, <CollectionRecordsPage key="r" />, `PUT /collections/${A}/records/r1`, 'Edit record', 'Payload', 'Save'],
   ])('keeps the dialog of %s open and closed to input while its save runs', async (_what, address, element, route, edit, label, save) => {
+    answers['GET /resources'] = () => ok([RESOURCE]);
+    answers[`GET /resources/${A}`] = () => ok({ ...RESOURCE, content: 'mg' });
     answers['GET /collections'] = () => ok([COLLECTION]);
     answers[`GET /collections/${A}`] = () => ok(COLLECTION);
     answers[`GET /collections/${A}/records`] = () => ok({ items: [{ id: 'r1', fields: { accession: 'A1' }, payload: 'p', expireAt: null, createdAt: AT }], total: 1 });

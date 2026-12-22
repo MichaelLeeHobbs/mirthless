@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { UpsertSettingInput, BulkUpsertSettingsInput } from '@galvanigraph/core-models';
 import { api, type SettingDetail } from '../api/client.js';
 
@@ -7,6 +7,14 @@ const SETTING_KEYS = {
   list: (category?: string) => [...SETTING_KEYS.all, 'list', { category }] as const,
   detail: (key: string) => [...SETTING_KEYS.all, 'detail', key] as const,
 } as const;
+
+/** What was saved is shown until the settings are read again, which can fail. */
+export function showSavedSettings(queryClient: QueryClient, saved: ReadonlyArray<Pick<SettingDetail, 'key' | 'value'>>): void {
+  const byKey = new Map(saved.map((s) => [s.key, s]));
+  queryClient.setQueriesData<readonly SettingDetail[]>({ queryKey: [...SETTING_KEYS.all, 'list'] }, (list) => (
+    list?.map((s) => ({ ...s, ...byKey.get(s.key) }))
+  ));
+}
 
 export function useSettings(
   category?: string,
@@ -60,7 +68,8 @@ export function useBulkUpsertSettings(): ReturnType<typeof useMutation<readonly 
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
+      showSavedSettings(queryClient, saved);
       await queryClient.invalidateQueries({ queryKey: SETTING_KEYS.all });
     },
   });

@@ -132,7 +132,11 @@ export function SettingsPage(): ReactNode {
   const blocker = useBlocker(dirty);
 
   const handleChange = (key: string, value: string): void => {
-    setEdits((prev) => ({ ...prev, [key]: value }));
+    const stored = all.find((s) => s.key === key);
+    setEdits(({ [key]: _before, ...others }) => (
+      // Held as an edit, a value put back would hide a newer one and be saved over it.
+      stored !== undefined && value === savedValue(stored) ? others : { ...others, [key]: value }
+    ));
   };
 
   const save = async (): Promise<void> => {
@@ -204,18 +208,21 @@ export function SettingsPage(): ReactNode {
       ) : settings && settings.length === 0 && !error ? (
         <EmptyState icon={<TuneIcon />} title="No settings yet" description="The server seeds its settings on first start. Run the seed, then reload." />
       ) : (
-        groupSettings(all).map((group) => (
-          <SettingsSection
-            key={group.section.id}
-            group={group}
-            valueOf={valueOf}
-            isEdited={isEdited}
-            errorOf={errorOf}
-            placeholderOf={placeholderOf}
-            canWrite={canWrite}
-            onChange={handleChange}
-          />
-        ))
+        // A value typed during a save would be cleared with the saved ones.
+        <Box inert={saving}>
+          {groupSettings(all).map((group) => (
+            <SettingsSection
+              key={group.section.id}
+              group={group}
+              valueOf={valueOf}
+              isEdited={isEdited}
+              errorOf={errorOf}
+              placeholderOf={placeholderOf}
+              canWrite={canWrite}
+              onChange={handleChange}
+            />
+          ))}
+        </Box>
       )}
 
       {dirty && canWrite ? (
