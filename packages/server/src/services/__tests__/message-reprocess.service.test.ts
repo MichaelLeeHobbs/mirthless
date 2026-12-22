@@ -32,7 +32,7 @@ const mockDelete = vi.mocked(db.delete);
 
 function mockSelectSequence(...results: unknown[]): void {
   for (const r of results) {
-    mockSelect.mockReturnValueOnce({ from: () => ({ where: () => Promise.resolve(r) }) } as never);
+    mockSelect.mockReturnValueOnce({ from: () => ({ where: () => Promise.resolve(r), rightJoin: () => ({ where: () => Promise.resolve(r) }) }) } as never);
   }
 }
 
