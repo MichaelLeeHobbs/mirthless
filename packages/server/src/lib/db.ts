@@ -25,6 +25,9 @@ export function buildPoolConfig(): pg.PoolConfig {
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: config.DATABASE_CONNECT_TIMEOUT_MS,
     ssl: buildDbSslConfig(),
+    // JIT goes by the estimated cost, which grows with the number of channel partitions, and compiling
+    // took longer than the statement (D-435).
+    options: '-c jit=off',
     ...(config.DATABASE_STATEMENT_TIMEOUT_MS > 0 ? { statement_timeout: config.DATABASE_STATEMENT_TIMEOUT_MS } : {}),
   };
 }

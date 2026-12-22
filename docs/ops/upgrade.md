@@ -957,6 +957,10 @@ A TCP/MLLP destination with a `tls` object now sends its `host` in the TLS hands
 
 To see before the upgrade what a partner answers, compare `openssl s_client -connect host:port -servername host </dev/null` with the same command and `-noservername` in place of `-servername host`.
 
+## The server's connections turn JIT off (#603)
+
+The server now sends `options=-c jit=off` when it connects to Postgres. A connection pooler between the two can refuse that, as it can the `statement_timeout` the server already sends: PgBouncer takes it once `options` is in its `ignore_startup_parameters`, and then leaves it out, so turn JIT off on the database instead (`ALTER DATABASE <name> SET jit = off`). If `DATABASE_URL` has an `options` parameter of its own, that one counts, so add `-c jit=off` to it.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

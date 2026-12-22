@@ -1,6 +1,6 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { eq, and, gte, lte, inArray, desc, sql, type SQL } from 'drizzle-orm';
-import { db } from '../lib/db.js';
+import { db, type DbTransaction } from '../lib/db.js';
 import { messages, connectorMessages, channels } from '../db/schema/index.js';
 import { ALL_CHANNELS } from '@galvanigraph/core-models';
 import { channelIdIn, type ChannelScope } from '../lib/channel-scope.js';
@@ -31,6 +31,24 @@ export interface SearchFilters {
   readonly channelIds?: string;
   readonly limit: number;
   readonly offset: number;
+}
+
+interface ShownConnector {
+  readonly channelId: string;
+  readonly messageId: number;
+  readonly status: string;
+  readonly connectorName: string | null;
+}
+
+/** For each message its connector with `status`, else one that failed, else the source. */
+async function shownConnectors(tx: DbTransaction, page: ReadonlyArray<{ readonly channelId: string; readonly messageId: number }>, status: string): Promise<readonly ShownConnector[]> {
+  if (page.length === 0) return [];
+  const cm = connectorMessages;
+  return tx
+    .selectDistinctOn([cm.channelId, cm.messageId], { channelId: cm.channelId, messageId: cm.messageId, status: cm.status, connectorName: cm.connectorName })
+    .from(cm)
+    .where(and(inArray(cm.channelId, [...new Set(page.map((m) => m.channelId))]), inArray(cm.messageId, page.map((m) => m.messageId))))
+    .orderBy(cm.channelId, cm.messageId, desc(sql`${cm.status} = ${status}`), desc(sql`${cm.status} = 'ERROR'`), cm.metaDataId);
 }
 
 export class CrossChannelSearchService {
@@ -79,53 +97,36 @@ export class CrossChannelSearchService {
 
       const total = countResult[0]?.total ?? 0;
 
-      // Display the most relevant connector for the message: the one matching the
-      // status filter (so a QUEUED search shows the queued connector, an ERROR
-      // search shows the failed destination), else the errored one, else the
-      // source (lowest metaDataId). Scalar subqueries keep one row per message.
-      const displayStatus = filters.status ?? 'ERROR';
-      const pickStatus = sql<string | null>`(
-        select cm.status from ${connectorMessages} cm
-        where cm.channel_id = ${messages.channelId} and cm.message_id = ${messages.id}
-        order by (cm.status = ${displayStatus}) desc, (cm.status = 'ERROR') desc, cm.meta_data_id asc limit 1
-      )`;
-      const pickConnector = sql<string | null>`(
-        select cm.connector_name from ${connectorMessages} cm
-        where cm.channel_id = ${messages.channelId} and cm.message_id = ${messages.id}
-        order by (cm.status = ${displayStatus}) desc, (cm.status = 'ERROR') desc, cm.meta_data_id asc limit 1
-      )`;
+      // In two statements: in one, Postgres plans every channel's partition of the connectors for each
+      // of the two values. In one snapshot, so that a message still has the status it was found by.
+      const { rows, shown } = await db.transaction(async (tx) => {
+        const page = await tx
+          .select({
+            messageId: messages.id,
+            channelId: messages.channelId,
+            channelName: sql<string>`coalesce(${channels.name}, 'Unknown')`,
+            channelDeleted: sql<boolean>`${channels.id} is null or ${channels.deletedAt} is not null`,
+            receivedAt: messages.receivedAt,
+            processed: messages.processed,
+          })
+          .from(messages)
+          .leftJoin(channels, eq(channels.id, messages.channelId))
+          .where(whereClause)
+          .orderBy(desc(messages.receivedAt))
+          .limit(filters.limit)
+          .offset(filters.offset);
+        return { rows: page, shown: await shownConnectors(tx, page, filters.status ?? 'ERROR') };
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 
-      const dataQuery = db
-        .select({
-          messageId: messages.id,
-          channelId: messages.channelId,
-          channelName: sql<string>`coalesce(${channels.name}, 'Unknown')`,
-          channelDeleted: sql<boolean>`${channels.id} is null or ${channels.deletedAt} is not null`,
-          receivedAt: messages.receivedAt,
-          processed: messages.processed,
-          status: pickStatus,
-          connectorName: pickConnector,
-        })
-        .from(messages)
-        .leftJoin(channels, eq(channels.id, messages.channelId))
-        .orderBy(desc(messages.receivedAt))
-        .limit(filters.limit)
-        .offset(filters.offset);
-
-      const rows = whereClause
-        ? await dataQuery.where(whereClause)
-        : await dataQuery;
-
-      const items: SearchItem[] = rows.map((row) => ({
-        messageId: row.messageId,
-        channelId: row.channelId,
-        channelName: row.channelName,
-        channelDeleted: row.channelDeleted,
-        receivedAt: row.receivedAt.toISOString(),
-        processed: row.processed,
-        status: row.status ?? null,
-        connectorName: row.connectorName ?? null,
-      }));
+      const items: SearchItem[] = rows.map((row) => {
+        const connector = shown.find((c) => c.channelId === row.channelId && c.messageId === row.messageId);
+        return {
+          ...row,
+          receivedAt: row.receivedAt.toISOString(),
+          status: connector?.status ?? null,
+          connectorName: connector?.connectorName ?? null,
+        };
+      });
 
       return {
         items,

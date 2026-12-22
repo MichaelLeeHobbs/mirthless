@@ -1,17 +1,19 @@
 import { beforeAll, afterAll, afterEach, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { MessageStatus } from '@galvanigraph/core-models';
-import { deleteTestChannel, describeIntegration, insertTestChannel, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { deleteTestChannel, describeIntegration, heldTransactions, insertTestChannel, loadServerModules, unwrap, waitForBlocked, type ServerModules } from './_setup.js';
 
 describeIntegration('CrossChannelSearchService (real Postgres)', () => {
   let mods: ServerModules;
   const channelIds: string[] = [];
+  const held = heldTransactions(() => mods.pool);
 
   beforeAll(async () => {
     mods = await loadServerModules();
   });
 
   afterEach(async () => {
+    await held.endAll();
     const { db, schema, eq } = mods;
     for (const id of channelIds.splice(0)) {
       await db.delete(schema.messages).where(eq(schema.messages.channelId, id));
@@ -81,6 +83,51 @@ describeIntegration('CrossChannelSearchService (real Postgres)', () => {
     }));
     expect(queued.total).toBe(1);
     expect(queued.items[0]!.status).toBe('QUEUED');
+  });
+
+  it('shows for each message the connector with the wanted status, else one that failed, else the source', async () => {
+    const channelId = randomUUID();
+    channelIds.push(channelId);
+    const source = { metaDataId: 0, name: 'Source', status: 'SENT' } as const;
+    const failed = await seedMessage(channelId, [source, { metaDataId: 1, name: 'Waits', status: 'QUEUED' }, { metaDataId: 2, name: 'Failed', status: 'ERROR' }]);
+    const waits = await seedMessage(channelId, [source, { metaDataId: 1, name: 'Waits', status: 'QUEUED' }]);
+    const none = await seedMessage(channelId, []);
+    const shown = async (status?: string): Promise<ReadonlyMap<number, unknown>> => {
+      const { items } = unwrap(await mods.CrossChannelSearchService.search({ channelIds: channelId, limit: 50, offset: 0, ...(status === undefined ? {} : { status }) }));
+      return new Map(items.map((i) => [i.messageId, [i.connectorName, i.status]]));
+    };
+
+    expect(await shown()).toEqual(new Map([[failed, ['Failed', 'ERROR']], [waits, ['Source', 'SENT']], [none, [null, null]]]));
+    expect(await shown('QUEUED')).toEqual(new Map([[failed, ['Waits', 'QUEUED']], [waits, ['Waits', 'QUEUED']]]));
+  });
+
+  it('shows a message its own channel\'s connector when another channel has one with the same id', async () => {
+    const [chA, chB] = [randomUUID(), randomUUID()];
+    channelIds.push(chA, chB);
+    const id = await seedMessage(chA, [{ metaDataId: 1, name: 'A dest', status: 'ERROR' }]);
+    await mods.pool.query(`INSERT INTO messages (id, channel_id, server_id) VALUES ($1, $2, 'itest')`, [id, chB]);
+    unwrap(await mods.MessageService.createConnectorMessage(chB, id, 1, 'B dest', 'ERROR'));
+
+    const { items } = unwrap(await mods.CrossChannelSearchService.search({ channelIds: `${chA},${chB}`, limit: 50, offset: 0 }));
+
+    expect(new Map(items.map((i) => [i.channelId, i.connectorName]))).toEqual(new Map([[chA, 'A dest'], [chB, 'B dest']]));
+  });
+
+  it('shows the connectors as they were when the messages were read', async () => {
+    const channelId = randomUUID();
+    channelIds.push(channelId);
+    await seedMessage(channelId, [{ metaDataId: 0, name: 'Source', status: 'SENT' }, { metaDataId: 1, name: 'dest', status: 'SENT' }]);
+    const change = await held.hold('LOCK TABLE ONLY connector_messages IN ACCESS EXCLUSIVE MODE');
+    const searching = mods.CrossChannelSearchService.search({ channelIds: channelId, limit: 50, offset: 0 });
+    await waitForBlocked(mods.pool, 'select distinct on');
+    await change.query(`UPDATE connector_messages SET status = 'ERROR' WHERE channel_id = $1 AND meta_data_id = 1`, [channelId]);
+    await held.end(change, 'COMMIT');
+
+    expect(unwrap(await searching).items.map((i) => [i.connectorName, i.status])).toEqual([['Source', 'SENT']]);
+  });
+
+  it('is read without JIT, which took longer than the statements (#603)', async () => {
+    expect((await mods.pool.query('SHOW jit')).rows).toEqual([{ jit: 'off' }]);
   });
 
   it('filters by channelIds (only the requested channel is returned)', async () => {
