@@ -151,7 +151,7 @@ test.describe.serial('Who can access a channel', () => {
     await expect(page.getByText('You cannot deploy every selected channel: that requires channels:deploy on each')).toBeVisible();
   });
 
-  test('the channel editor saves a channel only where the person may change it (#639)', async ({ page }) => {
+  test('the channel editor saves a channel, and test runs its scripts, only where the person may change it (#639, #660)', async ({ page }) => {
     const roles = await getData<RoleRow[]>(api, '/roles');
     const roleId = (name: string): string => roles.find((r) => r.name === name)!.id;
     const set = await api.put(`${API_BASE}/users/${userId}/assignments`, {
@@ -165,13 +165,22 @@ test.describe.serial('Who can access a channel', () => {
       await page.goto(`/channels/${id}`);
       await page.getByRole('textbox', { name: 'Description' }).fill(text);
     };
+    const testRun = page.getByRole('button', { name: 'Test run' });
+    const openScript = async (): Promise<void> => {
+      await page.getByRole('tab', { name: 'Scripts' }).click();
+      await page.getByRole('button', { name: 'Preprocessor' }).click();
+    };
     await describeAs(otherChannelId, 'not mine to change');
     await expect(page.getByLabel('Requires channels:write permission on this channel')).toBeVisible();
     await expect(save).toBeDisabled();
     await expect(page.getByRole('combobox', { name: 'Channel Group' })).toBeDisabled();
+    await openScript();
+    await expect(testRun).toBeDisabled();
 
     await describeAs(channelId, 'changed by someone of the group');
     await save.click();
     await expect(page.getByText('Channel saved successfully.')).toBeVisible();
+    await openScript();
+    await expect(testRun).toBeEnabled();
   });
 });

@@ -131,6 +131,9 @@ const PAGES = {
   'global-scripts': '/global-scripts',
   // Two editors with different declarations: the one not focused says types are checked when you click in.
   'channel-scripts': { url: '/channels/c1', click: ['Scripts', 'Deploy Script', 'Preprocessor'] },
+  // Someone who deploys the channels of another group than this one's, and changes none (#660).
+  'channel-source-other-group': { url: '/channels/c1', click: 'Source', scrollTo: 'Test Connection', user: DEPLOYS_IMAGING },
+  'channel-scripts-other-group': { url: '/channels/c1', click: ['Scripts', 'Deploy Script'], user: DEPLOYS_IMAGING },
   'channel-scripts-no-templates': { url: '/channels/c1', click: ['Scripts', 'Deploy Script', 'logger'], fail: '/code-templates', failText: 'Checked without templates' },
   resources: '/resources',
   'resource-edit': { url: '/resources', click: 'Edit resource' },
