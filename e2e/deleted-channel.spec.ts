@@ -4,6 +4,7 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 import { login } from './fixtures/auth.js';
 import { API_BASE, adminApi, createMllpChannel, deployAndStart, getData, removeChannel } from './fixtures/api.js';
 import { sendMllpMessage } from './fixtures/mllp.js';
+import { searchTrafficUpTo } from './fixtures/traffic.js';
 
 // Of this run: deleted channels of earlier runs stay in the lists.
 const CHANNEL_NAME = `E2E Deleted ${String(Date.now())}`;
@@ -17,13 +18,13 @@ const HL7_ADT = [
 let api: APIRequestContext;
 let channelId = '';
 let deleted = false;
+let receivedAt = '';
 const purgeButton = new RegExp(`^Delete messages of ${CHANNEL_NAME} \\(`);
 
 const total = async (): Promise<number> => (await getData<{ total: number }>(api, `/channels/${channelId}/messages`)).total;
 
 async function openMessages(page: Page): Promise<void> {
-  await page.goto('/messages');
-  await page.getByRole('tab', { name: 'Search' }).click();
+  await searchTrafficUpTo(page, receivedAt);
   await page.getByRole('row').filter({ has: page.getByRole('button', { name: CHANNEL_NAME, exact: true }) }).first()
     .getByRole('button', { name: CHANNEL_NAME, exact: true }).click();
 }
@@ -37,6 +38,7 @@ test.describe('The messages of a deleted channel', () => {
     await deployAndStart(api, channelId);
     expect(await sendMllpMessage(MLLP_PORT, HL7_ADT)).toContain('MSA|AA|E2E-DELETED-1');
     await expect.poll(total).toBe(1);
+    [{ receivedAt }] = (await getData<{ items: [{ receivedAt: string }] }>(api, `/messages?channelIds=${channelId}`)).items;
     await removeChannel(api, channelId);
     deleted = true;
   });
@@ -58,8 +60,7 @@ test.describe('The messages of a deleted channel', () => {
   });
 
   test('are found in Traffic, marked as a deleted channel\'s', async ({ page }) => {
-    await page.goto('/messages');
-    await page.getByRole('tab', { name: 'Search' }).click();
+    await searchTrafficUpTo(page, receivedAt);
 
     const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: CHANNEL_NAME, exact: true }) });
     await expect(row).toHaveCount(1);
@@ -94,7 +95,7 @@ test.describe('The messages of a deleted channel', () => {
   });
 
   test('and that is in the audit log, with the reason', async () => {
-    const audit = await getData<{ data: Array<{ channelId: string; outcome: string; attributes: Record<string, unknown> }> }>(api, '/audit?action=MESSAGES_PURGED');
+    const audit = await getData<{ data: Array<{ channelId: string; outcome: string; attributes: Record<string, unknown> }> }>(api, `/audit?action=MESSAGES_PURGED&channelId=${channelId}`);
     expect(audit.data.find((e) => e.channelId === channelId)).toMatchObject({
       outcome: 'SUCCESS', attributes: { channelName: CHANNEL_NAME, messages: 1, reason: 'end-to-end test' },
     });

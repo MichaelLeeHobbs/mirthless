@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { login } from './fixtures/auth.js';
 import { adminApi, deleteOk, getData } from './fixtures/api.js';
 import { TEST_ALERT } from './fixtures/test-data.js';
@@ -9,15 +9,29 @@ interface AlertRow { readonly id: string; readonly name: string; readonly descri
 
 let api: APIRequestContext;
 
-async function ownAlerts(): Promise<readonly AlertRow[]> {
-  const own: AlertRow[] = [];
+async function allAlerts(): Promise<readonly AlertRow[]> {
+  const all: AlertRow[] = [];
   let pages = 1;
   for (let page = 1; page <= pages; page++) {
     const list = await getData<{ data: AlertRow[]; pagination: { totalPages: number } }>(api, `/alerts?page=${String(page)}&pageSize=100`);
-    own.push(...list.data.filter((a) => a.name.startsWith(TEST_ALERT.name)));
+    all.push(...list.data);
     pages = list.pagination.totalPages;
   }
-  return own;
+  return all;
+}
+
+async function ownAlerts(): Promise<readonly AlertRow[]> {
+  return (await allAlerts()).filter((a) => a.name.startsWith(TEST_ALERT.name));
+}
+
+/** Opens the list at the page that has this alert: it shows 25, by name. */
+async function openAlertsAt(page: Page, name: string): Promise<void> {
+  const position = (await allAlerts()).findIndex((a) => a.name === name);
+  expect(position, `no alert is named ${name}`).toBeGreaterThanOrEqual(0);
+  await page.goto('/alerts');
+  for (let turned = 0; turned < Math.floor(position / 25); turned++) {
+    await page.getByRole('button', { name: 'Go to next page' }).click();
+  }
 }
 
 test.describe('Alerts', () => {
@@ -60,12 +74,12 @@ test.describe('Alerts', () => {
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({ name: TEST_ALERT.name, description: TEST_ALERT.description, enabled: true });
 
-    await page.goto('/alerts');
+    await openAlertsAt(page, TEST_ALERT.name);
     await expect(page.getByRole('row', { name: new RegExp(TEST_ALERT.name) })).toContainText(TEST_ALERT.description);
   });
 
   test('edit alert', async ({ page }) => {
-    await page.goto('/alerts');
+    await openAlertsAt(page, TEST_ALERT.name);
     await page.getByRole('row', { name: new RegExp(TEST_ALERT.name) }).getByRole('button', { name: 'Edit alert' }).click();
 
     const nameField = page.getByLabel('Name', { exact: true });
@@ -75,12 +89,12 @@ test.describe('Alerts', () => {
     await expect(page.getByText('Alert saved successfully.')).toBeVisible();
 
     await expect.poll(async () => (await ownAlerts()).map((a) => a.name)).toEqual([UPDATED_NAME]);
-    await page.goto('/alerts');
+    await openAlertsAt(page, UPDATED_NAME);
     await expect(page.getByRole('link', { name: UPDATED_NAME, exact: true })).toBeVisible();
   });
 
   test('toggle alert enabled', async ({ page }) => {
-    await page.goto('/alerts');
+    await openAlertsAt(page, UPDATED_NAME);
 
     const row = page.getByRole('row', { name: new RegExp(UPDATED_NAME) });
     const toggle = row.getByRole('switch', { name: `Disable ${UPDATED_NAME}` });
@@ -92,7 +106,7 @@ test.describe('Alerts', () => {
   });
 
   test('delete alert', async ({ page }) => {
-    await page.goto('/alerts');
+    await openAlertsAt(page, UPDATED_NAME);
 
     const row = page.getByRole('row', { name: new RegExp(UPDATED_NAME) });
     await row.getByRole('button', { name: 'Delete alert' }).click();
