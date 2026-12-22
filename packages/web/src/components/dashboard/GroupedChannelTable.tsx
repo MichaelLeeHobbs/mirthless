@@ -54,6 +54,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog.js';
 import { useContextMenu } from '../../hooks/use-context-menu.js';
 import { useNotification } from '../../stores/notification.store.js';
 import { errorMessage } from '../../lib/error-message.js';
+import { plural } from '../../lib/format.js';
 import Tooltip from '@mui/material/Tooltip';
 import { ChannelStateChip, StatusChip, StatusDot } from '../common/StatusChip.js';
 import { channelStateLevel, groupAccessLevel } from '../../lib/status.js';
@@ -65,6 +66,8 @@ interface GroupedChannelTableProps {
   readonly deploymentStatuses: readonly ChannelStatus[];
   /** Undefined while the groups are not known: every channel is then in one section, and none can be dragged. */
   readonly known: KnownGroups | undefined;
+  /** Called when a group's menu opens: nothing else tells this page that someone changed a group. */
+  readonly onRefreshGroups: () => void;
   readonly onSendMessage?: ((channelId: string, channelName: string) => void) | undefined;
   readonly onClone?: ((channelId: string, channelName: string) => void) | undefined;
   readonly onDelete?: ((channelId: string, channelName: string) => void) | undefined;
@@ -99,6 +102,18 @@ interface GroupSection {
   readonly givesAccess: boolean;
   readonly channels: readonly ChannelRow[];
   readonly totals: { received: number; filtered: number; sent: number; errored: number; queued: number };
+}
+
+function deleteGroupMessage(name: string, members: number | undefined): string {
+  const question = `Are you sure you want to delete the group "${name}"?`;
+  if (members === undefined) return `${question} This cannot be undone.`;
+  return `${question} ${members === 0 ? 'It has no channels.' : `${plural(members, 'channel')} will be taken out of it, and kept.`} This cannot be undone.`;
+}
+
+/** Why the menu does not offer to delete the group, if there is something to say. */
+function keepsGroup(name: string | undefined, members: number | undefined): string | undefined {
+  if (name === DEFAULT_GROUP_NAME) return 'This group always stays';
+  return members ? `It has ${plural(members, 'channel')}` : undefined;
 }
 
 function sumTotals(channels: readonly ChannelRow[]): { received: number; filtered: number; sent: number; errored: number; queued: number } {
@@ -160,7 +175,7 @@ function DroppableGroupRow({ groupId, onClick, onContextMenu, children }: {
   );
 }
 
-export function GroupedChannelTable({ statistics, deploymentStatuses, known, onSendMessage, onClone, onDelete, onExport, tagsByChannel, visibleColumns }: GroupedChannelTableProps): ReactNode {
+export function GroupedChannelTable({ statistics, deploymentStatuses, known, onRefreshGroups, onSendMessage, onClone, onDelete, onExport, tagsByChannel, visibleColumns }: GroupedChannelTableProps): ReactNode {
   const visible = visibleColumns ?? DEFAULT_VISIBLE;
   const shownColumns = DASHBOARD_COLUMNS.filter((c) => visible.has(c.id));
   const navigate = useNavigate();
@@ -193,7 +208,8 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onS
     e.stopPropagation();
     setGroupMenuPos({ top: e.clientY, left: e.clientX });
     setGroupMenuTarget(section);
-  }, []);
+    onRefreshGroups();
+  }, [onRefreshGroups]);
 
   // Only channels in a state the action applies to, so the rest raise no error toasts.
   const handleGroupBulk = useCallback((action: 'deploy' | 'start' | 'stop' | 'undeploy'): void => {
@@ -252,6 +268,10 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onS
       },
     );
   }, [renameTarget, renameName, known, updateGroup, notify]);
+
+  // The group's own count: a filter hides channels, and one in several groups is listed in one of them.
+  const memberCountOf = (section: GroupSection | null): number | undefined => known?.groups.find((g) => g.id === section?.groupId)?.memberCount;
+  const menuMemberCount = memberCountOf(groupMenuTarget);
 
   const handleDeleteOpen = useCallback((): void => {
     if (!groupMenuTarget) return;
@@ -571,13 +591,17 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onS
           onClick={handleDeleteOpen}
           disabled={
             (groupMenuTarget?.channels.length ?? 0) > 0 ||
+            menuMemberCount !== 0 ||
             groupMenuTarget?.groupName === DEFAULT_GROUP_NAME
           }
         >
           <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon>
-          <ListItemText slotProps={{
-            primary: { color: 'error' }
-          }}>Delete</ListItemText>
+          <ListItemText
+            slotProps={{ primary: { color: 'error' } }}
+            secondary={keepsGroup(groupMenuTarget?.groupName, menuMemberCount)}
+          >
+            Delete
+          </ListItemText>
         </MenuItem>
       </Menu>
       <Dialog open={renameTarget !== null} onClose={() => { setRenameTarget(null); }} maxWidth="xs" fullWidth>
@@ -610,7 +634,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onS
       <ConfirmDialog
         open={deleteTarget !== null}
         title="Delete Group"
-        message={`Are you sure you want to delete the group "${deleteTarget?.groupName ?? ''}"? This cannot be undone.`}
+        message={deleteGroupMessage(deleteTarget?.groupName ?? '', memberCountOf(deleteTarget))}
         confirmLabel="Delete"
         severity="error"
         isPending={deleteGroup.isPending}
