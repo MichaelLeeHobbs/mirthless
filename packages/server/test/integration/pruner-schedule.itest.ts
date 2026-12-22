@@ -234,5 +234,24 @@ describeIntegration('the schedule of the data pruner (real Postgres and job queu
       expect((await saveOne(ON)).status).toBe(400);
       expect(await saved()).toEqual(['false', 'at night']);
     });
+
+    it.each([
+      ['the schedule route', 'PUT', '/admin/prune/schedule', { enabled: true, cronExpression: MONTHLY }],
+      ['the settings', 'PUT', '/settings/bulk', { settings: [ON, TIME] }],
+      ['a restored backup', 'POST', '/system/backup', backupOf([TIME])],
+    ])('leaves two events that name who changed it through %s, and from where', async (_what, method, path, body) => {
+      const who = await userWithRole(mods.pool, 'admin', null);
+
+      expect((await call(method, path, body, who)).status).toBe(200);
+
+      const events = async (): Promise<unknown> => (await mods.pool.query(
+        'SELECT DISTINCT name, attributes FROM events WHERE user_id = $1 AND ip_address IS NOT NULL AND name = ANY($2)', [who.id, ['SETTINGS_CHANGED', 'DATA_PRUNER_SCHEDULE_UPDATED']],
+      )).rows;
+      await expect.poll(events, WAIT).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'DATA_PRUNER_SCHEDULE_UPDATED', attributes: { enabled: true, cronExpression: MONTHLY } }),
+        expect.objectContaining({ name: 'SETTINGS_CHANGED' }),
+      ]));
+      await mods.pool.query('DELETE FROM users WHERE id = $1', [who.id]);
+    });
   });
 });

@@ -20,7 +20,7 @@ export class PrunerSchedulerController {
 
   static async updateSchedule(req: Request, res: Response): Promise<void> {
     const input = req.body as PrunerSchedule;
-    const result = await PrunerSchedulerService.updateSchedule(input);
+    const result = await PrunerSchedulerService.updateSchedule(input, { userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);

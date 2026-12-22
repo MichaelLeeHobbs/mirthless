@@ -5,6 +5,7 @@ import { SettingsService } from './settings.service.js';
 import { DataPrunerService, type PruneAllResult } from './data-pruner.service.js';
 import { PRUNER_CRON, PRUNER_ENABLED, PRUNER_JOB, scheduleOf, type PrunerSchedule } from './pruner-schedule.js';
 import { inTurn } from '../lib/channel-turns.js';
+import type { AuditContext } from '../lib/event-emitter.js';
 import { foundOrThrow } from '../lib/service-error.js';
 import logger from '../lib/logger.js';
 
@@ -116,6 +117,7 @@ export class PrunerSchedulerService {
 
   static async updateSchedule(
     { enabled, cronExpression }: PrunerSchedule,
+    context?: AuditContext,
   ): Promise<Result<PrunerScheduleStatus>> {
     return tryCatch(async () => {
       const saved = await SettingsService.bulkUpsert([
@@ -133,7 +135,7 @@ export class PrunerSchedulerService {
           description: 'Cron expression for data pruner schedule',
           category: 'pruner',
         },
-      ]);
+      ], context);
       if (!saved.ok) throw saved.error;
       return { enabled, cronExpression, lastRunAt, lastRunResult };
     });

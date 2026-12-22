@@ -255,7 +255,7 @@ export class ServerBackupService {
       const sections: RestoreSectionResult[] = [];
 
       // Restore in dependency order
-      sections.push(await restoreSettings(backup.settings, collisionMode));
+      sections.push(await restoreSettings(backup.settings, collisionMode, context));
       sections.push(await restoreTags(backup.tags, collisionMode));
       sections.push(await restoreChannelGroups(backup.channelGroups, collisionMode));
       sections.push(await restoreResources(backup.resources, collisionMode));
@@ -328,6 +328,7 @@ function restoreRank({ key, value }: ServerBackup['settings'][number]): number {
 async function restoreSettings(
   items: ServerBackup['settings'],
   mode: BackupCollisionMode,
+  context: AuditContext | undefined,
 ): Promise<RestoreSectionResult> {
   let created = 0; let updated = 0; let skipped = 0;
   const errors: string[] = [];
@@ -342,11 +343,11 @@ async function restoreSettings(
       if (existing) {
         if (mode === 'SKIP') { skipped++; continue; }
         if (isRedacted) { skipped++; continue; }
-        const res = await SettingsService.upsert({ key: item.key, value: item.value ?? '', type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' });
+        const res = await SettingsService.upsert({ key: item.key, value: item.value ?? '', type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' }, context);
         if (!res.ok) throw res.error;
         updated++;
       } else {
-        const res = await SettingsService.upsert({ key: item.key, value: isRedacted ? '' : (item.value ?? ''), type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' });
+        const res = await SettingsService.upsert({ key: item.key, value: isRedacted ? '' : (item.value ?? ''), type: item.type as SettingType, description: item.description ?? '', category: item.category ?? '' }, context);
         if (!res.ok) throw res.error;
         created++;
       }
