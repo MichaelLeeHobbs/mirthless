@@ -172,4 +172,29 @@ test.describe('Collection records grid', () => {
     await expect(page.getByRole('cell', { name: 'Z901' })).toHaveCount(0);
     await expect(page.getByText('3 records')).toBeVisible();
   });
+
+  test('deleting the only record of the last page shows the page before it, and a new record brings the page back', async ({ page }) => {
+    const add = (accession: string): Promise<unknown> =>
+      postData(api, `/collections/${collectionId}/records`, { fields: { accession, facility: 'East' }, payload: 'paged' });
+    // 26 with the three above, 25 to a page: the oldest, B200, is alone on the second.
+    for (let n = 1; n <= 23; n++) await add(`P${String(n).padStart(2, '0')}`);
+    await page.reload();
+    await page.getByRole('button', { name: 'Go to next page' }).click();
+    await expect(page.getByText('26–26 of 26')).toBeVisible();
+    await expect.poll(() => accessions(page)).toEqual(['B200']);
+
+    await page.getByRole('button', { name: 'Delete record' }).click();
+    await page.getByRole('dialog', { name: 'Delete record' }).getByRole('button', { name: 'Delete', exact: true }).click();
+
+    await expect(page.getByText('1–25 of 25')).toBeVisible();
+    await expect.poll(() => accessions(page)).toHaveLength(25);
+
+    await page.getByRole('button', { name: 'Add Record' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add record' });
+    await dialog.getByLabel('accession').fill('P24');
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('1–25 of 26')).toBeVisible();
+    await page.getByRole('button', { name: 'Go to next page' }).click();
+    await expect.poll(() => accessions(page)).toEqual(['A100']);
+  });
 });

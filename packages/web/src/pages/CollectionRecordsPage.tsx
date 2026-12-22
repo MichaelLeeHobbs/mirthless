@@ -38,6 +38,7 @@ import {
   type RecordListParams,
 } from '../hooks/use-collections.js';
 import { useAddressId } from '../hooks/use-address-id.js';
+import { useExistingPage } from '../hooks/use-existing-page.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { fieldColumn, formatTtl, isExpired, nextSort, payloadPreview, type RecordColumn } from '../lib/collections.js';
@@ -109,6 +110,7 @@ function RecordsGrid({ collection }: { readonly collection: CollectionSummary })
 
   const params: RecordListParams = { page: page + 1, pageSize, sort: sort.sort, order: sort.order, q, in: searchIn };
   const { data, isLoading, isFetching, error, refetch } = useCollectionRecords(collection.id, params);
+  useExistingPage({ page, pageSize, total: data?.total, isFetching }, setPage);
   const createRecord = useCreateRecord(collection.id);
   const updateRecord = useUpdateRecord(collection.id);
   const deleteRecord = useDeleteRecord(collection.id);

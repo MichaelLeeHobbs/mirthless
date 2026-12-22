@@ -1,3 +1,4 @@
+import type { ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router';
@@ -32,7 +33,8 @@ vi.mock('../../hooks/use-collections.js', () => ({
   useCollection: () => ({ data: COLLECTION, error: null, refetch: vi.fn() }),
   useCollectionRecords: (_id: string, params: RecordListParams) => {
     listCalls.push(params);
-    return { data: { items, total }, isLoading: false, isFetching: false, error: null, refetch: vi.fn() };
+    const shown = (params.page - 1) * params.pageSize < total ? items : [];
+    return { data: { items: shown, total }, isLoading: false, isFetching: false, error: null, refetch: vi.fn() };
   },
   useCreateRecord: () => ({ mutate: createMutate, isPending: false }),
   useUpdateRecord: () => ({ mutate: updateMutate, isPending: false }),
@@ -41,15 +43,17 @@ vi.mock('../../hooks/use-collections.js', () => ({
 
 import { CollectionRecordsPage } from '../CollectionRecordsPage.js';
 
-function renderPage(permissions: readonly string[] = ALL): void {
+const page = (): ReactElement => (
+  <ThemeProvider theme={darkTheme}>
+    <MemoryRouter initialEntries={['/collections/k1/records']}>
+      <Routes><Route path="/collections/:id/records" element={<CollectionRecordsPage />} /></Routes>
+    </MemoryRouter>
+  </ThemeProvider>
+);
+
+function renderPage(permissions: readonly string[] = ALL): ReturnType<typeof render> {
   granted = permissions;
-  render(
-    <ThemeProvider theme={darkTheme}>
-      <MemoryRouter initialEntries={['/collections/k1/records']}>
-        <Routes><Route path="/collections/:id/records" element={<CollectionRecordsPage />} /></Routes>
-      </MemoryRouter>
-    </ThemeProvider>,
-  );
+  return render(page());
 }
 
 it('marks a record whose life is over, which no script finds, and no other', () => {
@@ -158,6 +162,22 @@ describe('CollectionRecordsPage', () => {
     const dialog = screen.getByRole('dialog', { name: 'Record' });
     expect(within(dialog).queryByRole('button', { name: 'Save' })).toBeNull();
     expect((within(dialog).getByLabelText('accession') as HTMLInputElement).readOnly).toBe(true);
+  });
+
+  it('goes to the page that is now the last when the last page empties', () => {
+    total = 51;
+    const { rerender } = renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(screen.getByText('51–51 of 51')).toBeTruthy();
+
+    total = 50;
+    rerender(page());
+
+    expect(screen.getByText('26–50 of 50')).toBeTruthy();
+    expect(screen.getByText('A100')).toBeTruthy();
+    expect(screen.queryByText('No records yet')).toBeNull();
+    expect(lastParams().page).toBe(2);
   });
 
   it('hides the pager for one page and shows it once there is a second', () => {
