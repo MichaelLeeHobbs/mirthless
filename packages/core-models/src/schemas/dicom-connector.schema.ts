@@ -22,12 +22,16 @@ const aeTitle = z.string().max(16);
 /** 0: dcmjs-dimse's own default (180 s connect, 60 s association). */
 const dicomTimeout = wholeNumberSchema(0, MAX_TIMER_DELAY_MS);
 
+/** 2 GB, and not 2 GiB: with its header the instance is a file that the DICOM Sender can read, and Node reads none of 2 GiB. */
+export const DEFAULT_MAX_INSTANCE_BYTES = 2_000_000_000;
+
 /** The source's keys; the docs guard compares them with the connector reference. */
 export const dicomSourceObjectSchema = z.strictObject({
   port: connectorPortSchema,
   storageDir: requiredTextSchema,
   aeTitle: aeTitle.default('GALVANIGRAPH'),
   connectionTimeoutMs: dicomTimeout.default(10_000),
+  maxInstanceBytes: wholeNumberSchema(1).default(DEFAULT_MAX_INSTANCE_BYTES),
   dispatchMode: z.enum(DICOM_DISPATCH_MODES).default('PER_FILE'),
   postAction: z.enum(DICOM_POST_ACTIONS).default('DELETE'),
   moveToDirectory: z.string().default(''),

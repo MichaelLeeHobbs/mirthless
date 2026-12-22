@@ -3,6 +3,11 @@
 
 const PLACEHOLDER = /\$\{([^}]*)\}/g;
 
+/** Where the last placeholder can end. PLACEHOLDER runs only on the text before it, so its time follows the length. */
+function closedEnd(text: string): number {
+  return text.lastIndexOf('}') + 1;
+}
+
 export type PlaceholderLookup = (name: string) => unknown;
 
 /** NaN and Infinity by name, where JSON would write a misleading "null". */
@@ -24,12 +29,14 @@ export function hasPlaceholderText(value: unknown): boolean {
  */
 export function fillPlaceholders(text: string, lookup: PlaceholderLookup): string {
   if (!text.includes('${')) return text;
-  return text.replace(PLACEHOLDER, (whole, raw: string) => {
+  const end = closedEnd(text);
+  const filled = text.slice(0, end).replace(PLACEHOLDER, (whole, raw: string) => {
     const name = raw.trim();
     if (name === '') return whole;
     const value = lookup(name);
     return hasPlaceholderText(value) ? placeholderText(value) : whole;
   });
+  return filled + text.slice(end);
 }
 
 /**
@@ -41,5 +48,5 @@ export function recordLookup(record: Readonly<Record<string, unknown>>): Placeho
 }
 
 export function placeholderNames(text: string): readonly string[] {
-  return [...new Set(Array.from(text.matchAll(PLACEHOLDER), (m) => (m[1] ?? '').trim()))];
+  return [...new Set(Array.from(text.slice(0, closedEnd(text)).matchAll(PLACEHOLDER), (m) => (m[1] ?? '').trim()))];
 }

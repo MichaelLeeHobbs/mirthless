@@ -860,6 +860,20 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       expect(databaseWarnings(convert(withWriter(writer('jdbc:postgresql://${DB_HOST}:${DB_PORT}/lab'))))).toEqual([]);
     });
 
+    it('names each reference of such a URL once, and nothing else of it', () => {
+      const [warning] = databaseWarnings(convert(withWriter(writer('jdbc:postgresql://${DB}${DB}?user=${DB_USER}&amp;password=s3cret'))));
+      expect(warning).toContain('URL uses ${DB}, ${DB_USER} where');
+      expect(warning).not.toContain('s3cret');
+    });
+
+    it('reads a URL of many unclosed references in time that follows its length', () => {
+      const xml = withWriter(writer(`jdbc:postgresql://${'${'.repeat(40_000)}`))(loadFixture('mirth-4x-channel.xml'));
+      const start = performance.now();
+      const result = MirthImportService.convertXml(xml);
+      expect(performance.now() - start).toBeLessThan(1_000);
+      expect(result.ok && result.value.warnings.join(' ')).toContain('URL uses a reference with no name or no closing brace where the import needs a host and a database');
+    });
+
     it('does not put the URL itself in a multi-host warning, which can carry credentials', () => {
       const warnings = databaseWarnings(convert(withWriter(writer('jdbc:mysql://h1,h2/lab?password=s3cret'))));
       expect(warnings.join(' ')).not.toContain('s3cret');

@@ -1,4 +1,4 @@
-import { it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { ConnectionPool } from '../../../index.js';
 import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeDb, requireDb } from './gates.js';
@@ -191,5 +191,49 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
     } finally {
       await limited.destroy();
     }
+  });
+
+  describe('when the server ends a connection', () => {
+    let lossy: ConnectionPool;
+
+    beforeEach(async () => {
+      lossy = new ConnectionPool();
+      expect((await lossy.create(requireDb())).ok).toBe(true);
+    });
+
+    afterEach(async () => {
+      await lossy.destroy();
+    });
+
+    const PID = 'SELECT pg_backend_pid() AS pid';
+
+    async function end(pid: unknown): Promise<void> {
+      await sql(`SELECT pg_terminate_backend(${String(pid)})`);
+      await expect.poll(() => sql(`SELECT 1 FROM pg_stat_activity WHERE pid = ${String(pid)}`)).toEqual([]);
+    }
+
+    it('opens another in place of an idle one', async () => {
+      const before = await lossy.query(PID, []);
+      if (!before.ok) throw before.error;
+      const pid = before.value.rows[0]?.['pid'];
+
+      await end(pid);
+
+      // The pool may hear of it after the server has ended it: a query until then fails.
+      const next = async (): Promise<unknown> => {
+        const after = await lossy.query(PID, []);
+        return after.ok ? after.value.rows[0]?.['pid'] : pid;
+      };
+      await expect.poll(next).not.toBe(pid);
+    });
+
+    it('fails the transaction that held it, and runs the next one', async () => {
+      const lost = await lossy.transaction(async (tx) => {
+        await end((await tx.query(PID, [])).rows[0]?.['pid']);
+      });
+
+      expect(lost.ok).toBe(false);
+      expect((await lossy.transaction((tx) => tx.query(PID, []))).ok).toBe(true);
+    });
   });
 });

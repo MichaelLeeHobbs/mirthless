@@ -322,8 +322,8 @@ A DICOM channel now fails to deploy when it has:
 ```sql
 SELECT id, name, k AS unknown_key FROM channels, jsonb_object_keys(source_connector_properties) k
 WHERE source_connector_type = 'DICOM'
-  AND k NOT IN ('port','storageDir','aeTitle','minPoolSize','maxPoolSize','connectionTimeoutMs','dispatchMode','postAction',
-                'moveToDirectory','processBatch');
+  AND k NOT IN ('port','storageDir','aeTitle','minPoolSize','maxPoolSize','connectionTimeoutMs','maxInstanceBytes','dispatchMode',
+                'postAction','moveToDirectory','processBatch');
 SELECT channel_id, name, k AS unknown_key FROM channel_connectors, jsonb_object_keys(properties) k
 WHERE connector_type = 'DICOM'
   AND k NOT IN ('host','port','calledAETitle','callingAETitle','mode','maxAssociations','maxRetries','retryDelayMs','timeoutMs','template');
@@ -762,6 +762,16 @@ A DATABASE source with an update mode now logs a WARN at deploy when its query, 
 ## An email refused for some recipients reads ERROR (#414)
 
 An SMTP destination read SENT when the mail server refused some of the recipients and took the others, and said only how many. It now reads ERROR and raises its alert, the response names the recipients accepted and refused, and the message is not sent again by a queue, which would mail the others twice (D-398). An address that a mail server has always refused, for a recipient nobody noticed was gone, now makes every such message an error: remove it from the destination's settings.
+
+## A DICOM Listener has a largest image
+
+A DICOM Listener now takes images of at most `maxInstanceBytes`, 2 GB unless you set it; every channel gets that default without a change. A larger image is refused with C-STORE status 0xA700 (out of resources), the log says so, and the other images of its association are taken (D-407). An image takes up to about four times its size in memory while it is read, so set the limit lower on a server that has less than that for the modalities that send at once ([DICOM limits](../user/connector-reference.md#dicom-limits)). Raise it only for images that no DICOM Sender has to send on: it cannot read a file of 2 GiB or more.
+
+A sender that sends more than 1 MiB in one PDU, or in commands and requests that are no image, has its connection closed, with `More than 1048576 bytes came in one PDU` in the log. The listener tells every sender that a PDU may be 262,144 bytes, also one that says it has no maximum itself, which was told 0 (no maximum) before. A sender that does not wait for the answer to one image before it sends the next is read more slowly: one image at a time.
+
+## A PostgreSQL connection that its server ends
+
+A DATABASE connector or data source on PostgreSQL logs `The database ended a connection` as a warning, with the host and the database, when the server ends a connection that no query is running on, and opens another for the next query. A restart or a failover of a partner's database no longer needs a restart here.
 
 ## HTTP metrics label requests by route only (D-406)
 

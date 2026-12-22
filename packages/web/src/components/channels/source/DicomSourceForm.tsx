@@ -3,6 +3,7 @@ import Grid from '@mui/material/Grid';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
 import Typography from '@mui/material/Typography';
+import { DEFAULT_MAX_INSTANCE_BYTES } from '@galvanigraph/core-models';
 import type { SourceConnectorFormProps } from './types.js';
 import { DICOM_SOURCE_DEFAULTS } from './connector-defaults.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
@@ -97,6 +98,17 @@ export function DicomSourceForm({ properties, onChange }: SourceConnectorFormPro
           fullWidth
           sx={{ mb: 2 }}
           slotProps={{ htmlInput: { min: 1000 } }}
+        />
+
+        <TextField
+          label="Max Instance Bytes"
+          type="number"
+          value={getNum(properties, 'maxInstanceBytes', DEFAULT_MAX_INSTANCE_BYTES)}
+          onChange={handleNumber('maxInstanceBytes')}
+          helperText={`Largest image taken; a larger one is refused (default ${String(DEFAULT_MAX_INSTANCE_BYTES)} = 2 GB)`}
+          fullWidth
+          sx={{ mb: 2 }}
+          slotProps={{ htmlInput: { min: 1 } }}
         />
 
         <TextField

@@ -54,7 +54,9 @@ const SOURCE_MUST_DECIDE: Readonly<Record<SourceConnectorType, readonly string[]
   DATABASE: ['vendor', 'host', 'port', 'database', 'username', 'tls'],
   JAVASCRIPT: ['script', 'scriptLanguage', 'pollingIntervalMs', 'processBatch'],
   CHANNEL: ['channelId', 'processBatch'],
-  DICOM: ['port', 'storageDir', 'aeTitle', 'connectionTimeoutMs', 'dispatchMode', 'postAction', 'moveToDirectory', 'processBatch'],
+  DICOM: [
+    'port', 'storageDir', 'aeTitle', 'connectionTimeoutMs', 'maxInstanceBytes', 'dispatchMode', 'postAction', 'moveToDirectory', 'processBatch',
+  ],
   EMAIL: ['host', 'port', 'secure', 'username', 'protocol'],
   SFTP: ['host', 'port', 'username', 'strictHostKey', 'hostKey'],
   KAFKA: ['brokers', 'clientId', 'useTls', 'tls', 'saslMechanism', 'saslUsername'],
