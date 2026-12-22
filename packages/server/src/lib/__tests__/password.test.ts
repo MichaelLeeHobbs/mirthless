@@ -10,7 +10,7 @@ const BCRYPTJS_2_COST_4 = '$2a$04$5yQc8fkR6RHf7esNyZNdw.hSCjScdwZohZA3aV33M6tO06
 const BCRYPTJS_3_COST_4 = '$2b$04$vQQjQc9Ft/MTleeDRZTc7eHKlFmkUpUbQjI2DigfqXEvSujCrp8Z2';
 const BCRYPTJS_3_COST_12 = '$2b$12$XD8OGfzFmzSwvFV//LwxV.ucd9s98PBt0dR8Us.7dxkinh.sFNsFS';
 
-/** The hash of 'a1' 64 times, in the format of a password of 72 bytes or more (D-416). */
+/** The hash of 'a1' 64 times, in the format of a password of 72 bytes or more (D-417). */
 const LONG_COST_4 = 'hmac-sha384$$2b$04$vJD6k6OXkMxscOHK5mVxW.HGugeuxCL1MpxJ7TjthRq3.3ml7DaLm';
 
 describe('password hashing', () => {

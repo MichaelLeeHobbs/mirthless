@@ -808,7 +808,7 @@ A FHIR destination with `method` PUT takes the id for the address from the resou
 
 An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
 
-## Every failed sign-in gets the same answer, and long passwords count in full (D-416)
+## Every failed sign-in gets the same answer, and long passwords count in full (D-417)
 
 `POST /api/v1/auth/login` now answers every refused sign-in 401 `INVALID_CREDENTIALS`, with a message that says the username or password is wrong or the account is locked or disabled.
 
