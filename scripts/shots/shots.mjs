@@ -21,6 +21,7 @@ const PAGES = {
   'dashboard-groups-failed': { url: '/', fail: '/channel-groups/memberships' },
   'change-group-failed': { url: '/', fail: '/channel-groups/memberships', click: [{ last: 'ADT Inbound - Epic', button: 'right' }, 'Change Group'] },
   'group-menu': { url: '/', click: 'Group actions for Imaging' },
+  'group-edit': { url: '/', click: ['Group actions for Clinical', 'Edit'] },
   'group-delete': { url: '/', click: ['Group actions for Retired', 'Delete'] },
   'channel-group-failed': { url: '/channels/c1', fail: '/channel-groups/memberships' },
   'channel-new': '/channels/new',

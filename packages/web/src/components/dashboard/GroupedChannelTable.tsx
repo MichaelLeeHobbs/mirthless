@@ -22,13 +22,6 @@ import MenuItem from '@mui/material/MenuItem';
 import Divider from '@mui/material/Divider';
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
-import Dialog from '@mui/material/Dialog';
-import DialogTitle from '@mui/material/DialogTitle';
-import DialogContent from '@mui/material/DialogContent';
-import DialogActions from '@mui/material/DialogActions';
-import TextField from '@mui/material/TextField';
-import Button from '@mui/material/Button';
-import Alert from '@mui/material/Alert';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
@@ -44,7 +37,7 @@ import type { ChannelStatus } from '../../hooks/use-deployment.js';
 import type { TagSummary } from '../../hooks/use-tags.js';
 import { TagChips } from '../common/TagChips.js';
 import { channelGroupIds, type KnownGroups } from '../../hooks/use-known-groups.js';
-import { useUpdateChannelGroup, useDeleteChannelGroup, useSetChannelGroups } from '../../hooks/use-channel-groups.js';
+import { useDeleteChannelGroup, useSetChannelGroups, type ChannelGroupSummary } from '../../hooks/use-channel-groups.js';
 import { useDeploymentAction } from '../../hooks/use-deployment.js';
 import { usePermissions } from '../../hooks/use-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
@@ -60,6 +53,7 @@ import { ChannelStateChip, StatusChip, StatusDot } from '../common/StatusChip.js
 import { channelStateLevel, groupAccessLevel } from '../../lib/status.js';
 import { DASHBOARD_COLUMNS, DEFAULT_VISIBLE_COLUMNS, type DashboardColumnId } from '../../lib/dashboard-columns.js';
 import { ChannelBodyCells, GroupTotalCells } from './ChannelColumnCells.js';
+import { EditGroupDialog } from './EditGroupDialog.js';
 
 interface GroupedChannelTableProps {
   readonly statistics: readonly ChannelStatisticsSummary[];
@@ -98,6 +92,7 @@ const DEFAULT_VISIBLE = new Set<DashboardColumnId>(DEFAULT_VISIBLE_COLUMNS);
 interface GroupSection {
   readonly groupId: string;
   readonly groupName: string;
+  readonly description: string | null;
   /** A live assignment is scoped to the group (D-310). */
   readonly givesAccess: boolean;
   readonly channels: readonly ChannelRow[];
@@ -187,16 +182,14 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
   const [groupMenuTarget, setGroupMenuTarget] = useState<GroupSection | null>(null);
   const deployAction = useDeploymentAction();
 
-  const mayChangeGroups = usePermissions().has(PERMISSION.CHANNELS_WRITE);
+  const { has, hasEverywhere } = usePermissions();
+  const mayChangeGroups = has(PERMISSION.CHANNELS_WRITE);
   const setChannelGroups = useSetChannelGroups();
   const [dragOverride, setDragOverride] = useState<ReadonlyMap<string, string | null>>(new Map());
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
-  const [renameTarget, setRenameTarget] = useState<GroupSection | null>(null);
-  const [renameName, setRenameName] = useState('');
-  const [renameError, setRenameError] = useState<string | null>(null);
-  const updateGroup = useUpdateChannelGroup();
+  const [editTarget, setEditTarget] = useState<ChannelGroupSummary | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<GroupSection | null>(null);
   const deleteGroup = useDeleteChannelGroup();
@@ -242,32 +235,10 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
     setGroupMenuTarget(null);
   }, []);
 
-  const handleRenameOpen = useCallback((): void => {
-    if (!groupMenuTarget) return;
-    setRenameTarget(groupMenuTarget);
-    setRenameName(groupMenuTarget.groupName);
-    setRenameError(null);
+  const handleEditOpen = useCallback((): void => {
+    setEditTarget(known?.groups.find((g) => g.id === groupMenuTarget?.groupId) ?? null);
     handleGroupMenuClose();
-  }, [groupMenuTarget, handleGroupMenuClose]);
-
-  const handleRenameConfirm = useCallback((): void => {
-    if (!renameTarget || !renameName.trim()) return;
-    setRenameError(null);
-    const group = known?.groups.find((g) => g.id === renameTarget.groupId);
-    if (!group) return;
-    updateGroup.mutate(
-      { id: renameTarget.groupId, input: { name: renameName.trim(), revision: group.revision } },
-      {
-        onSuccess: () => {
-          notify(`Group renamed to "${renameName.trim()}"`, 'success');
-          setRenameTarget(null);
-        },
-        onError: (err) => {
-          setRenameError(err.message);
-        },
-      },
-    );
-  }, [renameTarget, renameName, known, updateGroup, notify]);
+  }, [known, groupMenuTarget, handleGroupMenuClose]);
 
   // The group's own count: a filter hides channels, and one in several groups is listed in one of them.
   const memberCountOf = (section: GroupSection | null): number | undefined => known?.groups.find((g) => g.id === section?.groupId)?.memberCount;
@@ -408,6 +379,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
       result.push({
         groupId: group.id,
         groupName: group.name,
+        description: group.description,
         givesAccess: group.givesAccess === true,
         channels,
         totals: sumTotals(channels),
@@ -418,6 +390,7 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
       result.push({
         groupId: '__ungrouped__',
         groupName: known ? 'Ungrouped' : 'Channels',
+        description: null,
         givesAccess: false,
         channels: ungrouped,
         totals: sumTotals(ungrouped),
@@ -488,6 +461,11 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
                             </IconButton>
                           ) : null}
                         </Box>
+                        {section.description ? (
+                          <Typography variant="caption" component="p" sx={{ color: 'text.secondary', maxWidth: 480, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
+                            {section.description}
+                          </Typography>
+                        ) : null}
                       </TableCell>
                       <GroupTotalCells totals={section.totals} visible={visible} />
                     </DroppableGroupRow>
@@ -583,10 +561,12 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
           <ListItemText>Undeploy all</ListItemText>
         </MenuItem>
         <Divider />
-        <MenuItem onClick={handleRenameOpen}>
-          <ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>
-          <ListItemText>Rename</ListItemText>
-        </MenuItem>
+        {hasEverywhere(PERMISSION.CHANNELS_WRITE) ? (
+          <MenuItem onClick={handleEditOpen}>
+            <ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>Edit</ListItemText>
+          </MenuItem>
+        ) : null}
         <MenuItem
           onClick={handleDeleteOpen}
           disabled={
@@ -604,33 +584,9 @@ export function GroupedChannelTable({ statistics, deploymentStatuses, known, onR
           </ListItemText>
         </MenuItem>
       </Menu>
-      <Dialog open={renameTarget !== null} onClose={() => { setRenameTarget(null); }} maxWidth="xs" fullWidth>
-        <DialogTitle>Rename Group</DialogTitle>
-        <DialogContent>
-          {renameError ? (
-            <Alert severity="error" sx={{ mb: 2 }}>{renameError}</Alert>
-          ) : null}
-          <TextField
-            autoFocus
-            fullWidth
-            label="Name"
-            value={renameName}
-            onChange={(e) => { setRenameName(e.target.value); }}
-            slotProps={{ htmlInput: { maxLength: 255 } }}
-            sx={{ mt: 1 }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => { setRenameTarget(null); }} disabled={updateGroup.isPending}>Cancel</Button>
-          <Button
-            variant="contained"
-            onClick={handleRenameConfirm}
-            disabled={updateGroup.isPending || !renameName.trim()}
-          >
-            Rename
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {editTarget ? (
+        <EditGroupDialog group={editTarget} onClose={() => { setEditTarget(null); }} />
+      ) : null}
       <ConfirmDialog
         open={deleteTarget !== null}
         title="Delete Group"
