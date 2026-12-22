@@ -948,6 +948,15 @@ A CHANNEL destination refuses a message that has passed through 10 channels, whi
 
 A channel with a CHANNEL source now stores the source map of every message it takes when its storage mode stores raw content: the ids of the message it came from, and `channelHops`.
 
+## A TCP/MLLP destination with TLS names the partner in the handshake (#595)
+
+A TCP/MLLP destination with a `tls` object now sends its `host` in the TLS handshake (SNI), as the other connectors do. A destination whose `host` is an IP address sends none, as before. A partner that serves one certificate and does not look at the name answers as before. One that does look at it can answer differently:
+
+- it answers with the certificate for that name instead of its default one. Sends that failed because the certificate was for another name then work. If `tls.ca` holds only the issuer of the default certificate, sends that worked now fail: add the issuer of the other one.
+- it refuses a name that it does not know, which can be so when `host` is a name of your own for the partner. Sends then fail in the handshake. Set `host` to the name the partner uses, or to its IP address if its certificate has that.
+
+To see before the upgrade what a partner answers, compare `openssl s_client -connect host:port -servername host` with the same command and `-noservername` in place of `-servername host`.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

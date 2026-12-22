@@ -253,8 +253,11 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
   private openSocket(timeout: number, onConnect: () => void): net.Socket {
     if (this.config.tls) {
       const t = this.config.tls;
+      const { host } = this.config;
       return tls.connect({
-        host: this.config.host,
+        host,
+        // Node sends no name of its own accord, and refuses an address as one.
+        ...(net.isIP(host) === 0 ? { servername: host } : {}),
         port: this.config.port,
         timeout,
         rejectUnauthorized: t.rejectUnauthorized !== false,
