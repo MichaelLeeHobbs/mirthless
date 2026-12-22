@@ -146,7 +146,7 @@ export class CodeTemplateService {
     });
   }
 
-  /** Links outside `scope` (the reader's code_templates:read channels) show as a count only. */
+  /** Links outside `scope` show as a count only. */
   static async listLibraries(scope: ChannelScope = ALL_CHANNELS): Promise<Result<readonly LibrarySummary[]>> {
     return tryCatch(async () => {
       const libs = await db
