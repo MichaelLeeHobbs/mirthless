@@ -1,6 +1,8 @@
 // Serves MySQL and MariaDB.
 
 import { createPublicKey } from 'node:crypto';
+import * as net from 'node:net';
+import { checkServerIdentity, type PeerCertificate } from 'node:tls';
 import mysql from 'mysql2/promise';
 import { settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
 import { TimeoutError, withTimeout } from '../timeout.js';
@@ -81,6 +83,25 @@ function serverKey({ tls, serverPublicKey = '' }: PoolConfig): { readonly server
   throw new Error('serverPublicKey is not an RSA public key in PEM form (-----BEGIN PUBLIC KEY-----)');
 }
 
+/**
+ * A certificate must be for the host as well as from a trusted CA. mysql2 does not tell Node which
+ * address it connects to, and Node then checks for "localhost", unless the socket under the TLS
+ * one has the `_host` that Node gives it for a name.
+ */
+function tlsOptions({ host, port }: PoolConfig): mysql.ConnectionOptions {
+  const ssl = { rejectUnauthorized: true, verifyIdentity: true };
+  if (net.isIP(host) === 0) return { ssl };
+  return { ssl, stream: () => Object.assign(net.connect({ host, port, noDelay: true, keepAlive: true }), { _host: host }) };
+}
+
+/** Undefined when it failed for another reason. */
+function wrongNameText(err: unknown, host: string): string | undefined {
+  const cert = (err as { cert?: PeerCertificate } | null)?.cert;
+  if (!cert || checkServerIdentity(host, cert) === undefined) return undefined;
+  return `The certificate of the MySQL server is not for ${host}, but for ${cert.subjectaltname ?? cert.subject.CN ?? 'no name'}. `
+    + 'Set host to a name the certificate has, or give the server a certificate for this one';
+}
+
 export class MysqlPool implements DatabasePool {
   private pool: mysql.Pool | null = null;
   private options: mysql.ConnectionOptions = {};
@@ -100,7 +121,7 @@ export class MysqlPool implements DatabasePool {
         user: config.user,
         password: config.password,
         connectTimeout: config.connectionTimeoutMs,
-        ...(config.tls === true ? { ssl: { rejectUnauthorized: true } } : {}),
+        ...(config.tls === true ? tlsOptions(config) : {}),
         ...serverKey(config),
         // Values stay exact: big integers, decimals and dates come back as text.
         supportBigNumbers: true,
@@ -121,7 +142,8 @@ export class MysqlPool implements DatabasePool {
   private async connection(): Promise<Connection> {
     if (!this.pool) throw new Error('Pool not initialized — call create() first');
     const connection = await this.pool.getConnection().catch((err: unknown) => {
-      throw (err as { code?: unknown } | null)?.code === KEY_NEEDED ? new Error(KEY_NEEDED_TEXT, { cause: err }) : err;
+      const text = (err as { code?: unknown } | null)?.code === KEY_NEEDED ? KEY_NEEDED_TEXT : wrongNameText(err, String(this.options.host));
+      throw text === undefined ? err : new Error(text, { cause: err });
     });
     const underlying = (connection as unknown as { connection: object }).connection;
     const known = this.sessions.get(underlying);

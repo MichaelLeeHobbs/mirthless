@@ -49,7 +49,7 @@ How the product keeps secrets, encrypts traffic, limits what it can reach and wh
 | SEC-TLS-07 | The HTTP, Kafka, AMQP, Database, SMTP, Email and FHIR connectors shall be able to run over TLS, with a certificate on both sides for HTTP, Kafka and AMQP. | P1 | Test | Proposed |
 
 - SEC-TLS-01: source: docs/ops/tls-and-phi.md "Receivers (server side)" and "Dispatchers (client side)"; D-277.
-- SEC-TLS-02: source: docs/ops/tls-and-phi.md "Dispatchers (client side)", "Connectors with a TLS switch but no certificate options" and "PHI-in-Transit Checklist"; D-216 for databases.
+- SEC-TLS-02: source: docs/ops/tls-and-phi.md "Dispatchers (client side)", "Connectors with a TLS switch but no certificate options" and "PHI-in-Transit Checklist"; D-216 and D-424 for databases.
 - SEC-TLS-03: source: docs/ops/tls-and-phi.md "PHI-in-Transit Checklist" ("TLS 1.2+ only"). Written there as an operator's check; no test or setting in the product states it.
 - SEC-TLS-04: source: docs/ops/tls-and-phi.md "Edge TLS"; docs/ops/hipaa-security-checklist.md "Known gaps" 1 ("a code fix would ship nginx with TLS on"). Today the shipped port answers only on the host itself, and TLS needs an edited file.
 - SEC-TLS-05: source: docs/ops/hipaa-security-checklist.md "Known gaps" 1 ("refuse to start in production") and operator checklist (database TLS).

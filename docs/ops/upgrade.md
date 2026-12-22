@@ -859,7 +859,7 @@ Errors stored before the upgrade keep their text until the message is pruned.
 
 A DATABASE connector on MySQL 8 without `tls` used to ask the server for its public key when the server wanted the password encrypted, which it does for a user's first login after it restarts. Anyone on the network in between could answer with a key of their own and read the password, so the connector no longer asks (D-418). **Such a channel goes on working after the upgrade and then fails after the partner's MySQL restarts**, or at once if that server has not seen the user log in since it started. The error starts with `MySQL wants the password encrypted for this login`.
 
-Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls` off. Turn on `tls`, or set the new `serverPublicKey` (in the editor, **Server public key**) to the server's key, and deploy the channel again ([DATABASE security](../user/connector-reference.md#database-security)). A user with `sha256_password` needs one of them at every login. A user with `mysql_native_password` is not affected.
+Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls` off. Turn on `tls` (the certificate of the server must then [be for `host`](#a-mysql-connection-over-tls-checks-the-host-name-in-the-certificate-d-424)), or set the new `serverPublicKey` (in the editor, **Server public key**) to the server's key, and deploy the channel again ([DATABASE security](../user/connector-reference.md#database-security)). A user with `sha256_password` needs one of them at every login. A user with `mysql_native_password` is not affected.
 
 ## Importing a channel that was deleted brings it back (#489)
 
@@ -907,6 +907,14 @@ The answer to `httpFetch`, and to an HTTP destination with `scheme` HTTPS or a T
 ## A DICOM Sender refuses an image whose UID is too long (D-423, #482)
 
 An image whose SOP Instance UID or SOP Class UID has more than the 64 characters DICOM allows was sent under the first 64 of them, and could read SENT. It is now an ERROR that says which UID is too long, and nothing is sent. The message is not retried and does not hold its queue. Only broken software makes such UIDs, and the DICOM Listener already refuses an image with such a SOP Instance UID, so this is mostly about files from elsewhere: have the system that made one give it a valid UID.
+
+## A MySQL connection over TLS checks the host name in the certificate (D-424)
+
+A DATABASE connector on MySQL or MariaDB with `tls` on now connects only when the server's certificate is for the `host` it is set to, as one on PostgreSQL already did. Test Connection does the same.
+
+**A channel stops connecting when `host` is not in the certificate**: an address where the certificate has only names, a short name or an alias (CNAME) of the server, `localhost` for a tunnel to it, or a server that uses the certificate MySQL made for itself, which names no host. Its channel is deployed but does not start. The error contains `The certificate of the MySQL server is not for` and says what the certificate is for.
+
+Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls` on, and check each server: `openssl s_client -starttls mysql -connect <host>:<port> -verify_hostname <host> </dev/null` prints `hostname mismatch` when the name is wrong (for an address use `-verify_ip`, and it prints `IP address mismatch`). For each that does, set `host` to a name the certificate has, or give the server a certificate for the name you use. There is no setting to skip the check.
 
 ## Standard upgrade (Docker)
 
