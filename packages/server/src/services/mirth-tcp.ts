@@ -90,12 +90,14 @@ function counts(codes: readonly string[], answer: string): boolean {
 function validates({ dest, propsNode }: TcpSender): boolean {
   const transformer = getNestedRecord(dest, 'responseTransformer') ?? {};
   const settings = getNestedRecord(propsNode, 'destinationConnectorProperties') ?? {};
-  return getBoolean(settings, 'validateResponse', true) && (getString(transformer, 'inboundDataType') ?? 'HL7V2') === 'HL7V2';
+  // Mirth 3.0 kept the setting with the connector, under another name.
+  const validated = getBoolean(settings, 'validateResponse', getBoolean(propsNode, 'processHL7ACK', true));
+  return validated && (getString(transformer, 'inboundDataType') ?? 'HL7V2') === 'HL7V2';
 }
 
-/** An answer that Mirth takes and GalvaniGraph does not. */
+/** An answer that Mirth's validation takes and GalvaniGraph does not. */
 function takesMore(sender: TcpSender): string | null {
-  if (!validates(sender)) return 'takes any answer as delivered';
+  if (!validates(sender)) return null;
   const { dest } = sender;
   const refused = failureCodes(dest);
   const taken = REFUSALS.filter((code) => !counts(refused, code));
@@ -143,6 +145,14 @@ export function tcpSenderHold(sender: TcpSender, destination: string): string | 
   return changes.length === 0 ? null : `the TCP Sender "${destination}" ${changes.join('; it ')}`;
 }
 
+/** Unvalidated is a warning even with a queue: it says what Mirth skips, not that the partner refuses anything. */
+function unvalidatedAnswer(sender: TcpSender): string | null {
+  if (validates(sender) || getBoolean(sender.propsNode, 'ignoreResponse', false)) return null;
+  return sender.queued
+    ? 'takes any answer as delivered in Mirth; GalvaniGraph\'s queue sends a message again until the partner answers AA or CA'
+    : 'takes any answer as delivered in Mirth; a message the partner answers with anything but AA or CA is an ERROR here, though the partner got it';
+}
+
 function unqueuedAnswer(sender: TcpSender): string | null {
   if (sender.queued) return null;
   if (getBoolean(sender.propsNode, 'ignoreResponse', false)) return 'ignores the answer in Mirth; GalvaniGraph waits for an acknowledgement, and a message that gets none is an ERROR';
@@ -152,7 +162,7 @@ function unqueuedAnswer(sender: TcpSender): string | null {
 
 export function tcpSenderWarnings(sender: TcpSender, destination: string, channelName: string): string[] {
   const { propsNode, queued } = sender;
-  const other = [unqueuedAnswer(sender), senderWait(propsNode).warning];
+  const other = [unvalidatedAnswer(sender), unqueuedAnswer(sender), senderWait(propsNode).warning];
   const ignores = getBoolean(propsNode, 'ignoreResponse', false);
   if (queued && !ignores && !getBoolean(propsNode, 'queueOnResponseTimeout', true)) {
     other.push('does not queue a message again in Mirth when it gets no answer in time; GalvaniGraph\'s queue sends it again');
