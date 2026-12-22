@@ -30,8 +30,13 @@ const DEFAULT_ACTION: ActionFormValues = {
 };
 
 export function ActionsSection({ actions, onChange }: ActionsSectionProps): ReactNode {
-  const { data } = useChannels(1, 100);
-  const channels = data?.data ?? [];
+  const { data, error } = useChannels();
+  const channels = data ?? [];
+  const targetNote = (channelId: string): string | null => {
+    if (error) return `Couldn't load the channels: ${error.message}`;
+    if (data === undefined || channelId === '' || data.some((ch) => ch.id === channelId)) return null;
+    return 'This action has a channel that is not in your list: deleted, or outside your access. Saving keeps it unless you choose another.';
+  };
 
   const handleAdd = (): void => {
     onChange([...actions, DEFAULT_ACTION]);
@@ -119,6 +124,8 @@ export function ActionsSection({ actions, onChange }: ActionsSectionProps): Reac
                     {...params}
                     label="Target Channel"
                     size="small"
+                    error={error !== null}
+                    helperText={targetNote(action.channelId)}
                   />
                 );
               }}

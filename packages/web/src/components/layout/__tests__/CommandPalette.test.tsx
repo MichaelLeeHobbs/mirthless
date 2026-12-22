@@ -16,7 +16,7 @@ vi.mock('../../../hooks/use-permissions.js', () => ({
 }));
 
 vi.mock('../../../hooks/use-channels.js', () => ({
-  useChannels: () => ({ data: { data: [{ id: 'c1', name: 'ADT Inbound' }, { id: 'c2', name: 'Lab Results' }] } }),
+  useChannels: () => ({ data: [{ id: 'c1', name: 'ADT Inbound' }, { id: 'c2', name: 'Lab Results' }] }),
 }));
 
 // Like the real hook, returns nothing when the caller disables the query.
