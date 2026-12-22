@@ -40,7 +40,6 @@ export function socketOptions(config: AmqpConnectionConfig): SocketOptions {
     clientProperties: { connection_name: AMQP_CONNECTION_NAME },
     ...(tls
       ? {
-        servername: config.host,
         rejectUnauthorized: tls.rejectUnauthorized !== false,
         ...(tls.ca ? { ca: [tls.ca] } : {}),
         ...(tls.cert ? { cert: tls.cert } : {}),

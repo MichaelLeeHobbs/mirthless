@@ -178,7 +178,7 @@ describe('connection options', () => {
     const tls = { ca: 'CA-PEM', cert: 'CERT', key: 'KEY' };
     expect(connectOptions({ ...config, tls }).protocol).toBe('amqps');
     expect(socketOptions({ ...config, tls })).toMatchObject({
-      servername: 'rabbit', rejectUnauthorized: true, ca: ['CA-PEM'], cert: 'CERT', key: 'KEY',
+      rejectUnauthorized: true, ca: ['CA-PEM'], cert: 'CERT', key: 'KEY',
     });
     expect(socketOptions({ ...config, tls: { rejectUnauthorized: false } })).toMatchObject({ rejectUnauthorized: false });
     expect(socketOptions({ ...config, tls: { rejectUnauthorized: false } })).not.toHaveProperty('ca');
