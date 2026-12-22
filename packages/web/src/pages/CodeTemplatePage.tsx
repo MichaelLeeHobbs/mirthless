@@ -1,6 +1,5 @@
-import { useBeforeUnload } from '../hooks/use-beforeunload.js';
-import { useState, useCallback, useRef, type ReactNode } from 'react';
-import { useBlocker } from 'react-router';
+import { useLeaveQuestion } from '../hooks/use-leave-question.js';
+import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
@@ -120,28 +119,25 @@ export function CodeTemplatePage(): ReactNode {
     requestSelectTemplate(null);
   }, [requestSelectTemplate]);
 
-  const blocker = useBlocker(editorDirty);
-  useBeforeUnload(editorDirty);
+  const question = useLeaveQuestion(editorDirty);
+  const unsavedOpen = pendingSwitch !== undefined || question.asked;
 
-  const unsavedOpen = pendingSwitch !== undefined || blocker.state === 'blocked';
-
-  const handleUnsavedConfirm = useCallback((): void => {
-    handleDirtyChange(false);
-    if (blocker.state === 'blocked') {
-      blocker.proceed?.();
-    }
-    if (pendingSwitch !== undefined) {
-      setSelectedTemplate(pendingSwitch);
-      setPendingSwitch(undefined);
-    }
-  }, [blocker, pendingSwitch, handleDirtyChange]);
-
-  const handleUnsavedCancel = useCallback((): void => {
-    if (blocker.state === 'blocked') {
-      blocker.reset?.();
-    }
+  // Also when a save that was running has worked: then nothing is left to ask about.
+  useEffect(() => {
+    if (editorDirty || pendingSwitch === undefined) return;
+    setSelectedTemplate(pendingSwitch);
     setPendingSwitch(undefined);
-  }, [blocker]);
+  }, [editorDirty, pendingSwitch]);
+
+  const handleUnsavedConfirm = (): void => {
+    if (pendingSwitch !== undefined) handleDirtyChange(false);
+    question.leave();
+  };
+
+  const handleUnsavedCancel = (): void => {
+    question.stay();
+    setPendingSwitch(undefined);
+  };
 
   const handleCreateLibrary = async (): Promise<void> => {
     try {

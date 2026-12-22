@@ -21,6 +21,7 @@ import { ConfigMapPage } from '../ConfigMapPage.js';
 import { DataSourcesPage } from '../DataSourcesPage.js';
 import { EventsPage } from '../EventsPage.js';
 import { GlobalMapPage } from '../GlobalMapPage.js';
+import { BackupRestoreSection } from '../../components/system/BackupRestoreSection.js';
 import { ResourcesPage } from '../ResourcesPage.js';
 import { RoleEditorPage } from '../RoleEditorPage.js';
 import { SettingsPage } from '../SettingsPage.js';
@@ -825,6 +826,29 @@ describe('the dialogs', () => {
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
   });
 
+  it.each([
+    ['works', (): Response => ok({ sections: [], totalCreated: 0, totalUpdated: 2, totalSkipped: 0, totalErrors: 0 }), /^Restore complete/],
+    ['fails', (): Response => refused(503, 'Server is starting'), 'Restore failed: Server is starting'],
+  ])('keeps the dialog of a restore open and closed to input until it %s', async (_how, answer, outcome) => {
+    open('/', '/', <BackupRestoreSection />);
+    const file = new File(['{"version":1}'], 'backup.json', { type: 'application/json' });
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    const mode = await screen.findByRole('combobox', { name: 'Collision Mode' });
+    const end = heldSave('POST /system/backup', answer);
+    press('Restore');
+    await sends(1);
+
+    await waitFor(() => { expect(mode.closest('[inert]')).not.toBeNull(); });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await nextTask();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Restoring...' }).disabled).toBe(true);
+
+    await end();
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(screen.getByText(outcome)).toBeTruthy();
+  });
+
   it('keeps the dialog of your own password open and closed to input while its save runs', async () => {
     open('/', '/', <Shown dialog={(close) => <ChangePasswordDialog open onClose={close} />} />);
     const end = heldSave('POST /users/me/password', () => ok({}));
@@ -920,6 +944,79 @@ describe('leaving an editor while its save runs (#654)', () => {
     await slowPageArrives();
     expect(await screen.findByText('The slow page')).toBeTruthy();
     expect(router.state.location.pathname).toBe('/slow');
+  });
+
+  const TEMPLATE = { id: 'first', libraryId: 'lib', name: 'first', description: '', type: 'FUNCTION', language: 'JAVASCRIPT', code: 'a();', contexts: [], revision: 1, createdAt: AT, updatedAt: AT };
+  const SCRIPTS = { deploy: 'a();', undeploy: '', preprocessor: '', postprocessor: '', languages: {}, revisions: { deploy: 1, undeploy: 0, preprocessor: 0, postprocessor: 0 } };
+  const SERVER_NAME = { id: 'n', key: 'general.server_name', value: 'Lab', type: 'string', description: null, category: 'general', createdAt: AT, updatedAt: AT };
+  const PAGES = {
+    settings: {
+      element: <SettingsPage />, label: 'Server name', save: 'Save changes', route: 'PUT /settings/bulk', leave: 'Leave', stay: 'Stay',
+      saved: (): Response => ok([{ ...SERVER_NAME, value: 'typed' }]),
+    },
+    'global-scripts': {
+      element: <GlobalScriptsPage />, label: 'Global deploy script', save: 'Save', route: 'PUT /global-scripts', leave: 'Leave', stay: 'Stay',
+      saved: (): Response => ok({ ...SCRIPTS, deploy: 'typed' }),
+    },
+    'code-templates': {
+      element: <CodeTemplatePage />, label: 'Template code', save: 'Save', route: 'PUT /code-templates/first', leave: 'Discard', stay: 'Keep Editing',
+      saved: (): Response => ok({ ...TEMPLATE, code: 'typed', revision: 2 }),
+    },
+  };
+
+  async function savingPage(what: keyof typeof PAGES, answer: Answer): Promise<() => Promise<void>> {
+    const page = PAGES[what];
+    answers['GET /settings'] = () => ok([SERVER_NAME]);
+    answers['GET /global-scripts'] = () => ok(SCRIPTS);
+    answers['GET /code-templates'] = () => ok([TEMPLATE, { ...TEMPLATE, id: 'second', name: 'second', code: 'b();' }]);
+    answers['GET /code-templates/libraries'] = () => ok([{ id: 'lib', name: 'lib', description: '', channelIds: null, revision: 1, createdAt: AT, updatedAt: AT }]);
+    open(`/${what}`, `/${what}`, page.element);
+    if (what === 'code-templates') fireEvent.click(await screen.findByRole('button', { name: 'first' }));
+    await screen.findByLabelText(page.label);
+    type(page.label, 'typed');
+    const end = heldSave(page.route, answer);
+    press(page.save);
+    await sends(1);
+    return end;
+  }
+
+  it.each(['settings', 'global-scripts', 'code-templates'] as const)('of the %s asks, and answers that itself once the save has worked (#665)', async (what) => {
+    const end = await savingPage(what, PAGES[what].saved);
+    await leave('/slow');
+    expect(await screen.findByRole('button', { name: PAGES[what].leave })).toBeTruthy();
+
+    await end();
+
+    await waitFor(() => { expect(screen.queryByRole('button', { name: PAGES[what].leave })).toBeNull(); });
+    await slowPageArrives();
+    expect(await screen.findByText('The slow page')).toBeTruthy();
+  });
+
+  it.each(['settings', 'global-scripts', 'code-templates'] as const)('of the %s keeps asking when the save fails, and what was typed', async (what) => {
+    const end = await savingPage(what, () => refused(503, 'Server is starting'));
+    await leave();
+    await screen.findByRole('button', { name: PAGES[what].leave });
+
+    await end();
+    await nextTask();
+
+    press(PAGES[what].stay);
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(field(PAGES[what].label).value).toBe('typed');
+    await leave();
+    press(PAGES[what].leave);
+    expect(await screen.findByText('Another page')).toBeTruthy();
+  });
+
+  it('of a code template opens the other template that was asked for once the save has worked', async () => {
+    const end = await savingPage('code-templates', PAGES['code-templates'].saved);
+    press('second');
+    expect(await screen.findByText('You have unsaved template changes. Discard them?')).toBeTruthy();
+
+    await end();
+
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(field('Template code').value).toBe('b();');
   });
 
   it('of a new alert and answering with Leave stays on the other page when the alert is created', async () => {

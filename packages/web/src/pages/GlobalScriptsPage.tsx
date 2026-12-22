@@ -1,4 +1,4 @@
-import { useBeforeUnload } from '../hooks/use-beforeunload.js';
+import { useLeaveQuestion } from '../hooks/use-leave-question.js';
 import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Tab from '@mui/material/Tab';
@@ -10,7 +10,6 @@ import { ScriptEditor } from '../components/editors/ScriptEditor.js';
 import { NEW_CHANNEL_SCRIPT_LANGUAGES, loadedScriptLanguage } from '../lib/script-language.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
 import { useNotification } from '../stores/notification.store.js';
-import { useBlocker } from 'react-router';
 import { useGlobalScripts, useUpdateGlobalScripts } from '../hooks/use-global-scripts.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { ErrorState } from '../components/common/states/ErrorState.js';
@@ -79,7 +78,6 @@ export function GlobalScriptsPage(): ReactNode {
   const [loaded, setLoaded] = useState<ScriptsState>(EMPTY_SCRIPTS);
   const [activeTab, setActiveTab] = useState(0);
   const [dirty, setDirty] = useState(false);
-  const [blockerConfirmOpen, setBlockerConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!data || dirty) return;
@@ -88,24 +86,7 @@ export function GlobalScriptsPage(): ReactNode {
     setLoaded(stored);
   }, [data, dirty]);
 
-  const blocker = useBlocker(dirty);
-  useBeforeUnload(dirty);
-
-  useEffect(() => {
-    if (blocker.state === 'blocked') {
-      setBlockerConfirmOpen(true);
-    }
-  }, [blocker.state]);
-
-  const handleBlockerConfirm = (): void => {
-    setBlockerConfirmOpen(false);
-    blocker.proceed?.();
-  };
-
-  const handleBlockerCancel = (): void => {
-    setBlockerConfirmOpen(false);
-    blocker.reset?.();
-  };
+  const question = useLeaveQuestion(dirty);
 
   const handleScriptChange = useCallback((key: ScriptKey, value: string | undefined): void => {
     setScripts((prev) => ({ ...prev, [key]: value ?? '' }));
@@ -189,14 +170,14 @@ export function GlobalScriptsPage(): ReactNode {
       )}
 
       <ConfirmDialog
-        open={blockerConfirmOpen}
+        open={question.asked}
         title="Unsaved Changes"
         message="You have unsaved changes. Leave anyway?"
         confirmLabel="Leave"
         cancelLabel="Stay"
         severity="warning"
-        onConfirm={handleBlockerConfirm}
-        onCancel={handleBlockerCancel}
+        onConfirm={question.leave}
+        onCancel={question.stay}
       />
     </Box>
   );

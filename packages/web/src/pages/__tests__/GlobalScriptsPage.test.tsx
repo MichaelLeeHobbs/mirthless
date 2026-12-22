@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@mui/material/styles';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import type { ReactElement } from 'react';
 import { darkTheme } from '../../styles/theme.js';
 
@@ -16,14 +17,6 @@ const scriptsData = {
   postprocessor: 'postprocessor-src',
   revisions: { deploy: 1, undeploy: 1, preprocessor: 1, postprocessor: 1 },
 };
-
-vi.mock('react-router', () => ({
-  useBlocker: () => ({ state: 'unblocked', reset: vi.fn(), proceed: vi.fn() }),
-}));
-
-vi.mock('../../hooks/use-beforeunload.js', () => ({
-  useBeforeUnload: () => undefined,
-}));
 
 vi.mock('../../hooks/use-global-scripts.js', () => ({
   useGlobalScripts: () => ({
@@ -57,7 +50,7 @@ function renderPage(): void {
   const node: ReactElement = (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={darkTheme}>
-        <GlobalScriptsPage />
+        <RouterProvider router={createMemoryRouter([{ path: '/', element: <GlobalScriptsPage /> }])} />
       </ThemeProvider>
     </QueryClientProvider>
   );
