@@ -586,7 +586,7 @@ A stop or a pause waits for the email in hand, marks, deletes or moves it, and t
 | `protocol` | No | `IMAP`. `POP3` refuses to deploy. |
 | `folder` | No | Folder to read, `INBOX` by default. An empty folder refuses to deploy. |
 | `pollingIntervalMs` | No | Milliseconds between polls, a whole number from 1000 to 2147483647. Defaults to 60000. |
-| `postAction` | No | `MARK_READ` (default), `DELETE` or `MOVE`. `DELETE` needs a server that offers UIDPLUS, and `MOVE` one that offers MOVE or UIDPLUS, because without them a server can only remove every email in the folder that is flagged deleted, and both need UIDVALIDITY. Without it the email stays, and an error is logged at every poll, for `DELETE` until the channel is redeployed. |
+| `postAction` | No | `MARK_READ` (default), `DELETE` or `MOVE`. `DELETE` needs a server that offers UIDPLUS, and `MOVE` one that offers MOVE or UIDPLUS, because without them a server can only remove every email in the folder that is flagged deleted, and both need UIDVALIDITY. Without it the email stays, and an error is logged at every poll, for `DELETE` until the channel is redeployed. On a server without MOVE, `MOVE` copies the email and then removes it. When the server refuses the removal, or the connection is lost before it, later polls try only the removal again; a restart or a redeploy before it succeeds, or a copy that takes over 30 seconds or whose connection is lost, makes one more copy in the target folder. |
 | `moveToFolder` | No | Folder for `MOVE`. Required when `postAction` is `MOVE`. |
 | `subjectFilter` | No | Only read emails whose subject contains this text, ignoring case. |
 
