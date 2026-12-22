@@ -1,6 +1,6 @@
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
+import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib';
 import { afterEach, describe, it, expect } from 'vitest';
 import { fetchedAnswer, readAnswer } from '../answer.js';
 
@@ -66,10 +66,14 @@ describe('fetchedAnswer (#562)', () => {
       res.writeHead(200, { 'Content-Encoding': contentEncoding, ...(length === undefined ? {} : { 'Content-Length': length }) });
       answer(res);
     });
+    const { bytes, problem } = await fetchedFrom(created);
+    return { text: Buffer.from(bytes).toString(), problem };
+  }
+
+  async function fetchedFrom(created: http.Server): ReturnType<typeof fetchedAnswer> {
     server = created;
     await new Promise<void>((resolve) => { created.listen(0, '127.0.0.1', resolve); });
-    const { bytes, problem } = await fetchedAnswer(await fetch(`http://127.0.0.1:${String((created.address() as AddressInfo).port)}/`));
-    return { text: Buffer.from(bytes).toString(), problem };
+    return fetchedAnswer(await fetch(`http://127.0.0.1:${String((created.address() as AddressInfo).port)}/`));
   }
 
   const long = Array.from({ length: 60_000 }, (_, i) => `${String(i * 7919 % 10_007)},`).join('');
@@ -80,7 +84,7 @@ describe('fetchedAnswer (#562)', () => {
     expect(await fetched('gzip', (res) => { res.end(compressed); })).toEqual({ text: long, problem: undefined });
   });
 
-  it.each(['gzip', 'deflate', 'br'])('gives nothing for plain text that says it is %s, and says so', async (coding) => {
+  it.each(['gzip', 'deflate', 'br', 'zstd'])('gives nothing for plain text that says it is %s, and says so', async (coding) => {
     expect(await fetched(coding, (res) => { res.end('OK, stored'); }))
       .toEqual({ text: '', problem: `it is not valid ${coding}, so only what could be decompressed was kept` });
   });
@@ -103,5 +107,18 @@ describe('fetchedAnswer (#562)', () => {
     const cut = (res: http.ServerResponse): void => { res.write(half, () => { res.socket?.destroy(); }); };
 
     await expect(fetched('gzip', cut, length)).rejects.toThrow('terminated');
+  });
+
+  // Node 26 throws for it, and 24.13 ends it without an error.
+  it('does not call a zstd body invalid that the connection cut short, when only its close marks the end', async () => {
+    const body = zstdCompressSync(long);
+    const created = http.createServer((_req, res) => {
+      res.removeHeader('Transfer-Encoding');
+      res.writeHead(200, { 'Content-Encoding': 'zstd' });
+      res.end(body.subarray(0, body.length / 2));
+    });
+    const problem = await fetchedFrom(created).then((answer) => answer.problem, () => undefined);
+
+    expect(problem).toBeUndefined();
   });
 });

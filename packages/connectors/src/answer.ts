@@ -49,13 +49,16 @@ export interface HttpAnswer extends AnswerHeaders {
   readonly problem?: string | undefined;
 }
 
-/** The codes of Node's zlib, for gzip and deflate, brotli and zstd. A dropped connection has another. */
-const DECODING_ERROR = /^(Z_|ERR__ERROR_|ERR_BROTLI_|ZSTD_)/;
+/**
+ * The codes of Node's zlib for gzip and deflate, brotli and zstd, but for Z_BUF_ERROR: that is a body
+ * that ended too early, as one does that a dropped connection cut short.
+ */
+const DECODING_ERROR = /^(Z_(?!BUF_ERROR$)|ERR__ERROR_|ERR_BROTLI_|ZSTD_)/;
 
 /**
  * An answer that `fetch` got. `fetch` decompresses by itself and keeps no compressed bytes, so of one
  * that is not valid in its coding there is only what came out before the error. Throws when the
- * connection was dropped or the send was aborted.
+ * send was aborted or the connection dropped, unless only its close marks the end of the body.
  */
 export async function fetchedAnswer(response: Response): Promise<HttpAnswer> {
   const contentType = response.headers.get('content-type');
