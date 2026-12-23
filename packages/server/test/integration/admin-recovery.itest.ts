@@ -1,0 +1,112 @@
+// The way back in when no administrator can sign in (D-632).
+
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import bcrypt from 'bcrypt';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { describeIntegration, loadServerModules, userWithRole, type ServerModules } from './_setup.js';
+
+const SERVER_DIR = fileURLToPath(new URL('../../', import.meta.url));
+const PASSWORD = 'Correct-horse-1';
+const RUN_LIMIT_MS = 120_000;
+
+interface Account { readonly id: string; readonly username: string }
+interface Run { readonly code: number; readonly stdout: string; readonly stderr: string }
+
+describeIntegration('letting an administrator back in from the server (real Postgres)', () => {
+  let mods: ServerModules;
+  let AuthService: typeof import('../../src/services/auth.service.js').AuthService;
+  let recoverAdmin: typeof import('../../src/services/admin-recovery.service.js').recoverAdmin;
+  const users: string[] = [];
+
+  async function account(role: string, state = ''): Promise<Account> {
+    const { id } = await userWithRole(mods.pool, role, null);
+    users.push(id);
+    const { rows } = await mods.pool.query<{ username: string }>(
+      `UPDATE users SET password_hash = $2 ${state} WHERE id = $1 RETURNING username`, [id, await bcrypt.hash(PASSWORD, 4)]);
+    return { id, username: rows[0]!.username };
+  }
+
+  async function stored(who: Account): Promise<Record<string, unknown>> {
+    const { rows } = await mods.pool.query<Record<string, unknown>>(
+      `SELECT enabled, locked_until AS locked, failed_login_attempts AS attempts, must_change_password AS "mustChange", password_hash AS hash,
+              (SELECT count(*)::int FROM sessions s WHERE s.user_id = u.id) AS sessions FROM users u WHERE id = $1`, [who.id]);
+    return rows[0]!;
+  }
+
+  const recordsOf = async (who: Account): Promise<ReadonlyArray<{ action: string; user_id: string | null; attributes: Record<string, unknown> }>> => (await mods.pool.query<{ action: string; user_id: string | null; attributes: Record<string, unknown> }>(
+    `SELECT action, user_id, attributes FROM audit_log WHERE attributes->>'targetUserId' = $1 AND action IN ('ADMIN_RECOVERED', 'USER_ENABLED_CHANGED') ORDER BY id`, [who.id])).rows;
+
+  const command = (username: string, env: NodeJS.ProcessEnv = {}): Promise<Run> => new Promise((resolve) => {
+    execFile(process.execPath, ['--import', 'tsx', 'src/commands/recover-admin.ts', username], { cwd: SERVER_DIR, timeout: RUN_LIMIT_MS, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
+      resolve({ code: err === null ? 0 : Number(err.code ?? -1), stdout, stderr });
+    });
+  });
+
+  beforeAll(async () => {
+    mods = await loadServerModules();
+    ({ AuthService } = await import('../../src/services/auth.service.js'));
+    ({ recoverAdmin } = await import('../../src/services/admin-recovery.service.js'));
+  });
+
+  afterAll(async () => {
+    await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
+    await mods.pool.end();
+  });
+
+  it('enables and unlocks the named administrator, ends their sessions, and prints a password that must be changed', async () => {
+    const admin = await account('admin', `, enabled = false, failed_login_attempts = 5, locked_until = now() + interval '10 minutes'`);
+    const other = await account('admin', `, failed_login_attempts = 3`);
+    const untouched = await stored(other);
+
+    const run = await command(admin.username);
+
+    expect(run.code, run.stderr).toBe(0);
+    const password = /^ {4}(\S+)$/m.exec(run.stdout)?.[1] ?? '';
+    const signedIn = await AuthService.login(admin.username, password);
+    expect(signedIn.ok && signedIn.value.user.mustChangePassword).toBe(true);
+    expect((await AuthService.login(admin.username, PASSWORD)).ok).toBe(false);
+    expect(await stored(admin)).toMatchObject({ enabled: true, locked: null, mustChange: true, sessions: 1 });
+    expect(await recordsOf(admin)).toEqual([
+      { action: 'USER_ENABLED_CHANGED', user_id: null, attributes: { targetUserId: admin.id, enabled: true, why: 'admin recovery on the server' } },
+      { action: 'ADMIN_RECOVERED', user_id: null, attributes: { targetUserId: admin.id, username: admin.username, wasEnabled: false, wasLocked: true } },
+    ]);
+    expect(await stored(other)).toEqual(untouched);
+  }, RUN_LIMIT_MS);
+
+  it('changes nobody who is not an administrator, or does not exist', async () => {
+    const viewer = await account('viewer', ', enabled = false');
+    const before = await stored(viewer);
+
+    const run = await command(viewer.username);
+    const unknown = await recoverAdmin('itest-nobody-has-this-name');
+
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain('Nothing was changed.');
+    expect(run.stderr).toContain('does not hold the admin role');
+    expect(await stored(viewer)).toEqual(before);
+    expect(unknown.error).toHaveProperty('code', 'NOT_FOUND');
+  }, RUN_LIMIT_MS);
+
+  it('changes nothing when the audit log cannot record it', async () => {
+    const { AuditService } = await import('../../src/services/audit.service.js');
+    // An enabled account, so that the record of the recovery is the only one.
+    const admin = await account('admin', `, locked_until = now() + interval '10 minutes'`);
+    const before = await stored(admin);
+    const down = vi.spyOn(AuditService, 'recordInTx').mockRejectedValue(new Error('the audit log is full'));
+
+    const result = await recoverAdmin(admin.username);
+    down.mockRestore();
+
+    expect(result.ok).toBe(false);
+    expect(await stored(admin)).toEqual(before);
+  });
+
+  it('does not say that nothing was changed when the database failed', async () => {
+    const run = await command('admin', { DATABASE_URL: 'postgresql://nobody:nothing@127.0.0.1:1/none' });
+
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain('may have taken effect');
+    expect(run.stderr).not.toContain('Nothing was changed');
+  }, RUN_LIMIT_MS);
+});

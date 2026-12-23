@@ -465,6 +465,12 @@ export class GrantService {
     }
   }
 
+  /** Takes the access lock. What it returns says whether a user holds the admin role now. */
+  static async adminCheck(tx: AuditTransaction): Promise<(userId: string) => Promise<boolean>> {
+    const adminRoleId = await lockAccess(tx);
+    return (userId) => holdsAdmin(tx, adminRoleId, userId);
+  }
+
   static heldRoleNames(tx: AuditTransaction, userId: string): Promise<readonly string[]> {
     return heldRoleNames(tx, userId);
   }

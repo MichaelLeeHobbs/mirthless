@@ -18,7 +18,7 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 ## Signing in
 
-**Password rules.** 8 to 128 characters, with at least one letter and at least one digit. The same rule applies when an admin creates a user, when an admin resets a password, and when users change their own. Changing your own password always needs the current one; there is no way to reset it yourself, so an admin who forgot theirs needs another admin to reset it. Every character counts, except in a password of 72 bytes or more set before the version that brought this ([upgrade notes](../ops/upgrade.md#every-failed-sign-in-gets-the-same-answer-and-long-passwords-count-in-full-d-417)): it works as before, by its first 72 bytes, until it is set again.
+**Password rules.** 8 to 128 characters, with at least one letter and at least one digit. The same rule applies when an admin creates a user, when an admin resets a password, and when users change their own. Changing your own password always needs the current one; there is no way to reset it yourself, so an admin who forgot theirs needs another admin to reset it, or [the command on the server](#when-no-administrator-can-sign-in). Every character counts, except in a password of 72 bytes or more set before the version that brought this ([upgrade notes](../ops/upgrade.md#every-failed-sign-in-gets-the-same-answer-and-long-passwords-count-in-full-d-417)): it works as before, by its first 72 bytes, until it is set again.
 
 **A failed login always gets the same answer**, 401 `INVALID_CREDENTIALS`, which says that the username or password is wrong or that the account is locked or disabled. It does not say which, also when the password is right, and the same password check is done in each case. Whoever cannot sign in asks an admin, who finds the reason of each refusal in the audit log. The Users page shows whether an account is disabled; it does not show a lock, but Unlock can be used at any time. When the server cannot check the login it answers 503.
 
@@ -31,6 +31,22 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 **Every rejected login is audited** as `USER_LOGIN_FAILED`, with the reason (unknown user, wrong password, locked, disabled, or a password changed while it was being checked) and the client address. A refused change of one's own password is audited as `PASSWORD_CHANGE_FAILED`, in the same way.
 
 **A login already under way** when an admin resets the password or disables or deletes the user is refused once that change is saved, or its session is ended with the user's other sessions. The same holds for a token refresh. A change of one's own password that such a change overtakes is answered 409, and the password the admin set stays. A lock refuses a login or a change of one's own password that was still being checked (423 for the change), and leaves open sessions and their refreshes alone.
+
+## When no administrator can sign in
+
+Someone with access to the server's shell can let one administrator back in, by username. With the production Compose file, run this in the repository's folder on the host:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml exec server node packages/server/dist/commands/recover-admin.js <username>
+```
+
+It enables and unlocks that account, ends its sessions and prints a one-time password, which the person must change when they sign in. It works while the server runs, refuses a user who does not hold the admin role, and changes no other account. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in; when that cannot be written, nothing is changed. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover <username>`.
+
+If the sign-in page then says that there were too many attempts, the new password is still good: the wrong ones typed before count against the network address for up to 15 minutes, and the command cannot clear that count. Wait, or sign in from another address. If the command says that it failed and may have taken effect, run it again.
+
+API keys that the administrator made keep working. If the account was misused, and the password not just forgotten, look at those too.
+
+To be ready for it, a site needs to know beforehand who may open a shell on the server, and the username of an administrator. Write both down where they can be found when nobody can sign in. The seed makes one named `admin`.
 
 ## Confirming who you are
 

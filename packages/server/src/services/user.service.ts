@@ -20,7 +20,7 @@ type DbExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const DETAILS = ['email', 'firstName', 'lastName'] as const;
 type UserDetails = { readonly [K in (typeof DETAILS)[number]]: string | null };
 
-async function revokeSessions(tx: DbExecutor, userId: string): Promise<void> {
+export async function revokeSessions(tx: DbExecutor, userId: string): Promise<void> {
   await tx.delete(sessions).where(eq(sessions.userId, userId));
 }
 
