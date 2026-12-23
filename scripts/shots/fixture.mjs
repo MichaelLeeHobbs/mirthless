@@ -101,7 +101,7 @@ const queueChannelDetail = {
 /** A JavaScript source and destination, for their script editors (#200). */
 const scriptedDetail = {
   ...channelDetail,
-  id: 'c9', name: 'Bed Census Poll', sourceConnectorType: 'JAVASCRIPT',
+  id: 'c9', name: 'Bed Census Poll', sourceConnectorType: 'JAVASCRIPT', responseMode: 'DESTINATION', responseConnectorName: 'To Census API',
   sourceConnectorProperties: {
     script: "// Poll the bed board and send one message per changed bed\nconst beds = await getCollection('beds').find({ changed: true });\nreturn beds.map((b) => JSON.stringify(b));",
     scriptLanguage: 'TYPESCRIPT', pollingIntervalMs: 60000,
