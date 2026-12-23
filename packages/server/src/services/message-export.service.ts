@@ -3,11 +3,13 @@
 
 import { tryCatch, type Result } from 'stderr-lib';
 import { sql } from 'drizzle-orm';
-import { CONTENT_TYPE, type MessageExportQuery } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, MESSAGE_EXPORT_CONTENT_MAX_MB, type MessageExportQuery } from '@galvanigraph/core-models';
+import { plural } from '@galvanigraph/core-util';
 import { db, type DbTransaction } from '../lib/db.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { escapeCsvField } from '../lib/csv.js';
 import { findFirstLimit, matchedMessages, messageConditions } from '../lib/message-filter.js';
+import { ServiceError } from '../lib/service-error.js';
 import { attachmentText } from './attachment.service.js';
 
 export interface ExportedAttachment {
@@ -58,6 +60,25 @@ async function loadStatuses(tx: DbTransaction, channelId: string, ids: readonly 
     map.set(id, existing ? `${existing}; ${label}` : label);
   }
   return map;
+}
+
+const MB = 1024 * 1024;
+
+/** Before any of it is read: Postgres knows the length of a stored text without loading it. */
+async function refuseTooLarge(tx: DbTransaction, channelId: string, ids: readonly number[]): Promise<void> {
+  const idParams = sql.join(ids.map((id) => sql`${id}`), sql`, `);
+  const { rows } = await tx.execute<{ bytes: string }>(sql`
+    SELECT COALESCE(SUM(octet_length(content)), 0) AS bytes FROM (
+      SELECT content FROM message_content
+      WHERE channel_id = ${channelId} AND meta_data_id = 0 AND content_type = ${CONTENT_TYPE.RAW} AND message_id IN (${idParams})
+      UNION ALL
+      SELECT content FROM message_attachments WHERE channel_id = ${channelId} AND message_id IN (${idParams})
+    ) stored
+  `);
+  const size = Number(rows[0]!.bytes) / MB;
+  if (size <= MESSAGE_EXPORT_CONTENT_MAX_MB) return;
+  const advice = ids.length === 1 ? 'Read this message in the message browser, or export without content.' : 'Narrow the filters, lower the limit, or export without content.';
+  throw new ServiceError('INVALID_INPUT', `The content of ${plural(ids.length, 'message')} takes ${String(Math.ceil(size))} MB, and an export holds at most ${String(MESSAGE_EXPORT_CONTENT_MAX_MB)} MB of it. ${advice}`);
 }
 
 async function loadRawContent(tx: DbTransaction, channelId: string, ids: readonly number[]): Promise<Map<number, string>> {
@@ -118,6 +139,7 @@ export class MessageExportService {
       const ids = dataRes.rows.map((r) => Number(r.id));
       const statuses = ids.length > 0 ? await loadStatuses(tx, channelId, ids) : new Map<number, string>();
       const withContent = query.includeContent && ids.length > 0;
+      if (withContent) await refuseTooLarge(tx, channelId, ids);
       const contents = withContent ? await loadRawContent(tx, channelId, ids) : new Map<number, string>();
       const attachments = withContent ? await loadAttachments(tx, channelId, ids) : new Map<number, ExportedAttachment[]>();
 
