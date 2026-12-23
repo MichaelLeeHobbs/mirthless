@@ -84,7 +84,7 @@ export class ReceiptQueue implements RuntimeQueue {
       if (stop.aborted) break;
       const ran = await this.config.run(messageId, stop);
       if (!ran && stop.aborted) break;
-      if (!ran) throw new Error(`Message ${String(messageId)} could not be read or counted`);
+      if (!ran) throw new Error(`Message ${String(messageId)} could not be read, or how it went not be saved; the server log says why`);
       worked();
       this.ran.add(messageId);
     }

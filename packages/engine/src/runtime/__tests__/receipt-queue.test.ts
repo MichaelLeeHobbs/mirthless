@@ -179,7 +179,7 @@ describe('ReceiptQueue', () => {
     await vi.advanceTimersByTimeAsync(1_000);
 
     expect(tried).toEqual([1, 1, 1, 2]);
-    expect(h.held).toEqual(['Message 1 could not be read or counted']);
+    expect(h.held).toEqual(['Message 1 could not be read, or how it went not be saved; the server log says why']);
   });
 
   it('goes on after a read that failed or threw, and says so again only once it had worked', async () => {

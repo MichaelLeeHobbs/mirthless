@@ -60,11 +60,12 @@ function partner(overrides: Partial<DestinationConfig> = {}): DestinationConfig 
 function redispatch(
   queueMode: DestinationConfig['queueMode'] = 'NEVER',
   overrides: Partial<RedispatchConfig> = {},
+  refusal?: string,
 ): ReturnType<DestinationRedispatcher['redispatch']> {
   return new DestinationRedispatcher({
     channelId: CHANNEL_ID, serverId: 'server-01', store, send, destinations: [partner({ metaDataId: 1, name: 'Other' }), partner({ queueMode })], isForItsNumber, variablesUsed, transformResponse,
     runSignal: run.signal, haltSignal: halt.signal, onError, onFailed, onStoreFailure, ...overrides,
-  }).redispatch({ messageId: 7, metaDataId: DESTINATION, status: 'RECEIVED' });
+  }).redispatch({ messageId: 7, metaDataId: DESTINATION, status: 'RECEIVED' }, refusal);
 }
 
 const statuses = (): unknown[] => store.updateConnectorMessageStatus.mock.calls.map((c: unknown[]) => c.slice(1, 4));
@@ -349,6 +350,26 @@ describe('DestinationRedispatcher', () => {
 
       expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ what, error: new Error('db busy') }));
       expect(onError).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['a delivery', ok({ status: 'SENT', content: 'ACK' }), 'NEVER', 'SENT'],
+      ['a failed send', fail('timed out'), 'NEVER', 'ERROR'],
+      ['a failed send that goes to the queue', fail('timed out'), 'ON_FAILURE', 'QUEUED'],
+    ] as const)('to record %s: going on with the message records it, and does not send again', async (_what, answer, queueMode, outcome) => {
+      const answers = new Map();
+      send.mockResolvedValue(answer);
+      store.updateConnectorMessageStatus.mockResolvedValueOnce(fail('db busy'));
+      store.enqueue.mockResolvedValueOnce(fail('db busy'));
+      await redispatch(queueMode, { answers });
+      const scripts = transformResponse.mock.calls.length;
+
+      expect(await redispatch(queueMode, { answers }, 'interrupted too often')).toMatchObject({ ok: true, value: outcome });
+
+      expect(send).toHaveBeenCalledOnce();
+      expect(transformResponse).toHaveBeenCalledTimes(scripts);
+      if (outcome === 'QUEUED') expect(store.enqueue).toHaveBeenCalledTimes(2);
+      else expect(statuses()).toEqual([[7, DESTINATION, outcome], [7, DESTINATION, outcome]]);
     });
 
     it('to save the response of a refusal: it is reported', async () => {

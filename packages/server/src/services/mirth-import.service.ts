@@ -40,6 +40,7 @@ import { tcpListenerHold, tcpListenerProperties, tcpListenerWarnings, tcpSenderH
 import { destinationGroup, getBoolean, getNestedRecord, getNumber, getString, numberOrReference, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 import { withCopies } from '../lib/import-copies.js';
 import { batchRefusal } from '../lib/batch-source.js';
+import { storageRefusal } from '../lib/storage-mode.js';
 import { errorInfo, isPlainObject, placeholderNames, unescapeControlChars } from '@galvanigraph/core-util';
 import { DATABASE_VENDOR, unknownPlaceholders } from '@galvanigraph/connectors';
 
@@ -307,9 +308,16 @@ function convertChannel(
   const destinations = convertDestinations(mirthChannel, { channelName: name, inboundDataType, warnings });
   const response = mapResponseVariable(sourceConnector, destinations, name, warnings);
   const sourceConnectorProperties = withSourceResponseMode(sourceConnectorResult, response.responseMode);
+  const props = isPlainObject(mirthChannel['properties'])
+    ? mirthChannel['properties'] as Record<string, unknown>
+    : {};
+  const messageStorageMode = mapStorageMode(getString(props, 'messageStorageMode'));
   // The deploy would refuse it: imported enabled, it would fail at the next deploy instead.
-  const batchHold = batchRefusal({ inboundDataType, sourceConnectorType: sourceConnectorResult.type, sourceConnectorProperties });
-  const allHolds = [...disabling, ...(batchHold === null ? [] : [batchHold])];
+  const refusals = [
+    batchRefusal({ inboundDataType, sourceConnectorType: sourceConnectorResult.type, sourceConnectorProperties }),
+    storageRefusal({ messageStorageMode, responseMode: response.responseMode, destinations }),
+  ];
+  const allHolds = [...disabling, ...refusals.filter((why) => why !== null)];
   const holds = channelEnabled(mirthChannel) ? allHolds : [];
   const enabled = channelEnabled(mirthChannel) && holds.length === 0;
   const description = withHoldNote(getString(mirthChannel, 'description'), holds);
@@ -319,10 +327,6 @@ function convertChannel(
   const filters = convertFilters(mirthChannel, { channelName: name, warnings });
   const transformers = convertTransformers(mirthChannel).map((t) =>
     ((t.metaDataId ?? null) === null && t.inboundDataType !== inboundDataType ? { ...t, inboundDataType } : t));
-
-  const props = isPlainObject(mirthChannel['properties'])
-    ? mirthChannel['properties'] as Record<string, unknown>
-    : {};
 
   const entry: ChannelExportEntry = {
     id,
@@ -337,7 +341,7 @@ function convertChannel(
     responseMode: response.responseMode,
     responseConnectorName: response.responseConnectorName,
     initialState: mapInitialState(getString(props, 'initialState') ?? getString(mirthChannel, 'initialState')),
-    messageStorageMode: mapStorageMode(getString(props, 'messageStorageMode')),
+    messageStorageMode,
     ...storageSettings(props),
     removeAttachmentsOnCompletion: getBoolean(props, 'removeAttachmentsOnCompletion', false),
     ...convertPruning(mirthChannel, props, name, warnings),

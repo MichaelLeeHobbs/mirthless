@@ -5,7 +5,7 @@ import { INTERRUPTED_TOO_OFTEN, MAX_INTERRUPTIONS, type RunCounter } from './run
 export interface UnprocessedMessage {
   readonly messageId: number;
   readonly channelId: string;
-  /** Recoveries of it that a server stop interrupted. */
+  /** Recoveries of it that a server stop interrupted. Below 0 for one that was answered on receipt and has not run. */
   readonly interruptedRuns: number;
 }
 
@@ -73,11 +73,12 @@ const CONCURRENCY = 5;
 
 /**
  * One that a stop interrupted before goes alone: if it is what stops the server, no other
- * message of the channel is counted with it again.
+ * message of the channel is counted with it again. So does one that waits since the channel answered
+ * on receipt, whose messages are run in order.
  */
 function nextToRun(messages: readonly UnprocessedMessage[], from: number): readonly UnprocessedMessage[] {
   const next = messages.slice(from, from + CONCURRENCY);
-  const alone = next.findIndex((m) => m.interruptedRuns > 0);
+  const alone = next.findIndex((m) => m.interruptedRuns !== 0);
   if (alone === -1) return next;
   return next.slice(0, Math.max(alone, 1));
 }

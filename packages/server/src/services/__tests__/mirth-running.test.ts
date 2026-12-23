@@ -31,10 +31,10 @@ const listener = (changed: Changes): MirthConvertResult => convertChannel({
   properties: `<listenerConnectorProperties version="4.5.0"><host>0.0.0.0</host><port>6661</port></listenerConnectorProperties><sourceConnectorProperties version="4.5.0">${xml({ ...SOURCE, ...changed })}</sourceConnectorProperties>`,
 });
 
-const writer = (changed: Changes, own: Changes = {}, enabled = true): MirthConvertResult => convertChannel(CHANNEL_READER, {
+const writer = (changed: Changes, own: Changes = {}, enabled = true, channelSettings: Changes = {}): MirthConvertResult => convertChannel(CHANNEL_READER, {
   transport: 'Channel Writer', className: 'vm.VmDispatcherProperties', enabled,
   properties: `<destinationConnectorProperties version="4.5.0">${xml({ ...QUEUE, ...changed })}</destinationConnectorProperties>${xml({ channelId: '5c000455-0000-4000-8000-000000000002', channelTemplate: '${message.encodedData}', mapVariables: '', ...own })}`,
-});
+}, xml({ ...CHANNEL, ...channelSettings }));
 
 describe('a Channel Writer', () => {
   it('with Mirth\'s defaults imports without a warning', () => {
@@ -54,6 +54,12 @@ describe('a destination queue', () => {
 
   it('that fills its template again at each try is named', () => {
     expectWarned(writer({ regenerateTemplate: 'true' }), 'fills its settings again at each try');
+  });
+
+  it('is held when the channel does not store what is sent, since the deploy refuses it', () => {
+    const held = writer({}, {}, true, { messageStorageMode: 'RAW' });
+    expect(channelOf(held).enabled).toBe(false);
+    expect(Object.values(held.holds)).toEqual([[expect.stringContaining('it has a queued destination but message storage mode is RAW')]]);
   });
 
   it('that is off runs nothing again, whatever its other settings say', () => {
@@ -137,6 +143,17 @@ describe('a source', () => {
     const result = listener({ responseVariable: 'Auto-generate (Before processing)' });
     expect(channelOf(result).responseMode).toBe('AUTO_BEFORE');
     expectWarned(result, 'its sender waits in Mirth until the message is processed');
+  });
+
+  it.each(['METADATA', 'DISABLED'])('that answers on receipt is held when the channel stores no message (%s), since the deploy refuses it', (messageStorageMode) => {
+    const imported = (mode: string): MirthConvertResult => convertChannel({
+      ...CHANNEL_READER, properties: `<sourceConnectorProperties version="4.5.0">${xml({ ...SOURCE, responseVariable: 'Auto-generate (Before processing)' })}</sourceConnectorProperties>`,
+    }, undefined, xml({ ...CHANNEL, messageStorageMode: mode }));
+
+    const held = imported(messageStorageMode);
+    expect(channelOf(held).enabled).toBe(false);
+    expect(Object.values(held.holds)).toEqual([[expect.stringContaining(`storage mode ${messageStorageMode} stores no message`)]]);
+    expect(channelOf(imported('RAW')).enabled).toBe(true);
   });
 
   it('that answers on receipt works on one message at a time, and gives a batch no answer of its own', () => {

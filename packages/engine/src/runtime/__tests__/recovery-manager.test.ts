@@ -616,8 +616,11 @@ describe('RecoveryManager', () => {
       expect(store.markProcessed).toHaveBeenCalledOnce();
     });
 
-    it('runs alone, in its turn', async () => {
-      const msgs = Array.from({ length: 9 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: i === 3 || i === 4 ? 1 : 0 }));
+    it.each([
+      ['one that was interrupted', 1],
+      ['one that waited in a channel that answered on receipt', -1],
+    ])('%s runs alone, in its turn', async (_which, interruptedRuns) => {
+      const msgs = Array.from({ length: 9 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: i === 3 || i === 4 ? interruptedRuns : 0 }));
       const conns = new Map(msgs.map((m) => [m.messageId, [row(m.messageId, 0, 'RECEIVED')]]));
       const running = new Set<number>();
       const together: number[][] = [];

@@ -17,6 +17,7 @@ import {
   prependTemplates,
   AlertManager,
   DestinationRedispatcher,
+  type RedispatchConfig,
   RecoveryManager,
   type AlertEventHandler,
   type ContentRow,
@@ -93,6 +94,7 @@ import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { dataTypeOptionsFrom } from './lib/data-type-options.js';
 import { batchRefusal } from './lib/batch-source.js';
+import { ERROR_CONTENT_TYPES, shouldStoreContent, storageRefusal } from './lib/storage-mode.js';
 import { whyNotTaking } from './lib/taking-messages.js';
 import { handOffIn, pauseBeforeNextLook, sendOnce, type HandOffStore } from './lib/channel-hand-off.js';
 import { safeHttpFetch } from './lib/safe-http-fetch.js';
@@ -117,6 +119,7 @@ interface ChannelRecovery {
   readonly raiseAlert: AlertEventHandler;
   readonly runSignal: AbortSignal;
   readonly haltSignal: AbortSignal;
+  readonly answers?: RedispatchConfig['answers'];
 }
 
 /** The maps a channel's own scripts (deploy, undeploy, JavaScript connectors) share with its pipeline. */
@@ -191,7 +194,7 @@ const RESPOND_BEFORE_DESTINATIONS: ReadonlySet<string> = new Set(['AUTO_BEFORE',
  *   deliver a second copy to the destinations that worked).
  * - every other mode (AUTO_AFTER_DESTINATIONS is the default): yes.
  * An error before routing is reported (nothing was delivered), except under
- * AUTO_BEFORE, which answers once the message is recorded, before processing.
+ * AUTO_BEFORE, whose sender has its answer before the message runs.
  */
 export function toDispatchStatus(
   outcome: { readonly status: 'SENT' | 'FILTERED' | 'ERROR'; readonly errorStage?: 'SOURCE' | 'DESTINATION' | undefined },
@@ -199,8 +202,7 @@ export function toDispatchStatus(
 ): DispatchStatus {
   if (outcome.status === 'FILTERED') return DISPATCH_STATUS.FILTERED;
   if (outcome.status !== 'ERROR') return DISPATCH_STATUS.PROCESSED;
-  // Mirth's "Before processing" answers as soon as the message is recorded;
-  // the failure stays on the message and raises its alert.
+  // The failure stays on the message and raises its alert.
   if (responseMode === 'AUTO_BEFORE') return DISPATCH_STATUS.PROCESSED;
   if (outcome.errorStage === 'DESTINATION' && RESPOND_BEFORE_DESTINATIONS.has(responseMode)) {
     return DISPATCH_STATUS.PROCESSED;
@@ -308,25 +310,8 @@ function refuseUndeployable(channel: ChannelDetail): DataTypeOptions {
       'Set CONTENT_ENCRYPTION_KEY (64 hex chars) or disable encryptData on the channel.',
     );
   }
-  // A queued destination needs stored RAW+SENT content to deliver and to recover after a crash.
-  // Any other storage mode never writes SENT, so every queued message would error on delivery.
-  const storageMode = channel.messageStorageMode as MessageStorageMode;
-  if (channel.destinations.some((d) => d.queueMode !== 'NEVER') && !storageModeSupportsQueue(storageMode)) {
-    throw new ServiceError(
-      'INVALID_INPUT',
-      `Channel ${channel.id} has a queued destination but message storage mode is ${storageMode}, ` +
-      'which does not persist the RAW/SENT content required to deliver and recover queued messages. ' +
-      `Use ${Object.values(MESSAGE_STORAGE_MODE).filter(storageModeSupportsQueue).join(' or ')} storage, or set every destination queue mode to NEVER.`,
-    );
-  }
-  // Such a channel runs its messages from the store, after it has told the sender that it has them.
-  if (channel.responseMode === RESPONSE_MODE.AUTO_BEFORE && !shouldStoreContent(storageMode, CONTENT_TYPE.RAW)) {
-    throw new ServiceError(
-      'INVALID_INPUT',
-      `Channel ${channel.name}: it answers on receipt and processes the message afterwards, from what is stored, but message storage mode ${storageMode} stores no message. ` +
-      `Use ${Object.values(MESSAGE_STORAGE_MODE).filter((mode) => shouldStoreContent(mode, CONTENT_TYPE.RAW)).join(', ')} storage, or another response mode.`,
-    );
-  }
+  const unstorable = storageRefusal(channel);
+  if (unstorable !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unstorable}`);
   // A response from a destination that does not exist would leave every
   // sender without the answer it waits for, with nothing logged.
   if (channel.responseMode === 'DESTINATION' && !channel.destinations.some((d) => d.name === channel.responseConnectorName)) {
@@ -518,53 +503,10 @@ function fail<T>(error: Error): Result<T> {
   return { ok: false, value: null, error } as Result<T>;
 }
 
-const ERROR_CONTENT_TYPES: ReadonlySet<number> = new Set([
-  CONTENT_TYPE.ERROR, CONTENT_TYPE.RESPONSE_ERROR, CONTENT_TYPE.PROCESSING_ERROR,
-]);
-
 /** Kept for people to read. Nothing sends or runs it again, so it may differ from the original where the original cannot be stored. */
 const READ_ONLY_CONTENT_TYPES: ReadonlySet<number> = new Set([
   CONTENT_TYPE.RESPONSE, CONTENT_TYPE.RESPONSE_TRANSFORMED, ...ERROR_CONTENT_TYPES,
 ]);
-
-/**
- * PRODUCTION stores everything needed to deliver, view, recover, and reprocess a
- * message — RAW (reprocess), SENT (queued delivery + crash recovery), the
- * transformed/encoded/response bodies (message browser), and all errors. It omits
- * only the debug-only PROCESSED copy and the source map snapshot (Mirth's
- * "Production" semantics). RAW must be present or crash recovery and reprocess
- * break; SENT and a queued destination's variables (CHANNEL_MAP) must be present
- * or the queue cannot deliver what was routed; DESTINATION_MAPS must be present
- * or the response transformer of such a delivery fails.
- */
-const PRODUCTION_CONTENT_TYPES: ReadonlySet<number> = new Set([
-  CONTENT_TYPE.RAW, CONTENT_TYPE.TRANSFORMED, CONTENT_TYPE.ENCODED,
-  CONTENT_TYPE.SENT, CONTENT_TYPE.RESPONSE, CONTENT_TYPE.RESPONSE_TRANSFORMED,
-  CONTENT_TYPE.RESPONSE_SENT, CONTENT_TYPE.CHANNEL_MAP, CONTENT_TYPE.SCRIPT_LOG,
-  CONTENT_TYPE.DESTINATION_MAPS, ...ERROR_CONTENT_TYPES,
-]);
-
-/** RAW mode keeps only the raw inbound content (enough to reprocess), plus errors and what scripts logged. */
-const RAW_CONTENT_TYPES: ReadonlySet<number> = new Set([
-  CONTENT_TYPE.RAW, CONTENT_TYPE.SCRIPT_LOG, ...ERROR_CONTENT_TYPES,
-]);
-
-export function shouldStoreContent(mode: MessageStorageMode, contentType: number): boolean {
-  if (mode === MESSAGE_STORAGE_MODE.DEVELOPMENT) return true;
-  if (mode === MESSAGE_STORAGE_MODE.PRODUCTION) return PRODUCTION_CONTENT_TYPES.has(contentType);
-  if (mode === MESSAGE_STORAGE_MODE.RAW) return RAW_CONTENT_TYPES.has(contentType);
-  return false;
-}
-
-/**
- * A storage mode stores enough content to deliver a queued message and recover it
- * after a crash (needs RAW + SENT). RAW does not store SENT and METADATA/DISABLED
- * store neither, so a queued destination on such a channel would lose 100% of
- * messages. Used to reject the combination at deploy time.
- */
-export function storageModeSupportsQueue(mode: MessageStorageMode): boolean {
-  return shouldStoreContent(mode, CONTENT_TYPE.SENT) && shouldStoreContent(mode, CONTENT_TYPE.RAW);
-}
 
 /** Never for what is sent on, or run again, from the store (D-367). */
 function shownNul(text: string): string {
@@ -1195,7 +1137,12 @@ export class EngineManager {
       activity.lastAt = Date.now();
       // The store would keep U+FFFD in its place, and the message be run so.
       const half = parts.map((part) => loneSurrogate(part)).find((found) => found !== null);
-      if (half) return fail(new Error(`The message holds ${halfCharacter(half)}; it was not taken`));
+      if (half) {
+        const errorMessage = `A message was not taken: it holds ${halfCharacter(half)}`;
+        // Not every source offers it again. A batch that is not taken has its own alert.
+        if (!batched) await raiseAlert({ channelId: channel.id, errorTypes: ['SOURCE_CONNECTOR'], errorMessage, timestamp: Date.now() });
+        return fail(new Error(errorMessage));
+      }
       const correlationId = correlationIdIn(sourceMap);
       const stored = await store.receiveMessages(channel.id, this.serverId, parts.map((part) => ({
         contentRows: receivedContent(part, sourceMap, channel.inboundDataType), correlationId, handOff: hooks?.handOff,
@@ -1655,7 +1602,7 @@ export class EngineManager {
       const result = await redispatcher.redispatch(destination, refusal);
       if (!result.ok && !runSignal.aborted) {
         const { messageId, metaDataId } = destination;
-        logger.error({ channelId, messageId, metaDataId, ...errorInfo(result.error) }, 'Crash recovery left a destination as it was; the next deployment recovers it');
+        logger.error({ channelId, messageId, metaDataId, ...errorInfo(result.error) }, 'A destination of an unfinished message was left as it was; the next deployment recovers it, or the channel in a moment if it answers on receipt');
       }
       return result;
     };
@@ -1678,11 +1625,16 @@ export class EngineManager {
       logger.error({ channelId, messageId, ...errorInfo(told.error) }, 'The after-processing action of the source did not run for a message');
       await alert(`Message ${String(messageId)} was processed, but the source's after-processing action failed: ${told.error.message}`);
     };
+    /** Of messages whose end is not in the store yet. */
+    const answersOf = new Map<number, NonNullable<ChannelRecovery['answers']>>();
     const run = async (messageId: number, stop: AbortSignal): Promise<boolean> => {
       // Before the run, which may remove the content.
       const raw = onMessageDelivered ? await store.loadContent(channelId, messageId, 0, CONTENT_TYPE.RAW) : null;
       if (raw !== null && !raw.ok) return false;
-      const ended = await this.recoveryManager(recovery(stop)).finishMessage(channelId, messageId, stop);
+      const answers = answersOf.get(messageId) ?? new Map();
+      answersOf.set(messageId, answers);
+      const ended = await this.recoveryManager({ ...recovery(stop), answers }).finishMessage(channelId, messageId, stop);
+      if (ended || answers.size === 0) answersOf.delete(messageId);
       if (ended && raw?.value) await tellSource(messageId, raw.value);
       return ended;
     };
@@ -1749,8 +1701,9 @@ export class EngineManager {
   }
 
   private redispatcherFor(recovery: ChannelRecovery): DestinationRedispatcher {
-    const { channel, store, sendFn, destinations, variablesUsed, transformResponse, raiseAlert, runSignal, haltSignal } = recovery;
+    const { channel, store, sendFn, destinations, variablesUsed, transformResponse, raiseAlert, runSignal, haltSignal, answers } = recovery;
     return new DestinationRedispatcher({
+      answers,
       channelId: channel.id,
       serverId: this.serverId,
       store,

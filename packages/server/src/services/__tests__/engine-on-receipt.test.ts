@@ -27,7 +27,7 @@ const ms = vi.hoisted(() => ({
   getLatestMessageId: vi.fn(), getConnectorMessages: vi.fn(), loadContent: vi.fn(), unfinishedIds: vi.fn(), receiveMessages: vi.fn(),
   countRun: vi.fn(), giveBackRuns: vi.fn(), resetToReceived: vi.fn(), storeContent: vi.fn(), updateConnectorMessageStatus: vi.fn(),
   incrementStats: vi.fn(), markProcessed: vi.fn(), resetPending: vi.fn(), waitingByDestination: vi.fn(), finalizeMessage: vi.fn(),
-  createConnectorMessage: vi.fn(), enqueue: vi.fn(), isFullyDelivered: vi.fn(), storeScriptLog: vi.fn(),
+  createConnectorMessage: vi.fn(), enqueue: vi.fn(), isFullyDelivered: vi.fn(), storeScriptLog: vi.fn(), isForItsNumber: vi.fn(), removeContent: vi.fn(),
 }));
 vi.mock('../message.service.js', () => ({ MessageService: ms }));
 
@@ -85,7 +85,7 @@ beforeEach(() => {
   ms.getConnectorMessages.mockImplementation(async (_id: string, messageId: number) => ok([{ messageId, metaDataId: 0, status: 'RECEIVED', connectorName: 'Source' }]));
   ms.countRun.mockResolvedValue(ok(0));
   ms.resetToReceived.mockImplementation(async (_id: string, messageId: number) => ok({ messageId, correlationId: '00000000-0000-0000-0000-000000000099' }));
-  ms.loadContent.mockImplementation(async (_id: string, _message: number, _connector: number, type: number) => ok(type === CONTENT_TYPE.SOURCE_MAP ? '{}' : '/in/1.dcm'));
+  ms.loadContent.mockImplementation(async (_id: string, _message: number, _connector: number, type: number) => ok(type === CONTENT_TYPE.SOURCE_MAP ? '{}' : type === CONTENT_TYPE.CHANNEL_MAP ? null : '/in/1.dcm'));
   ms.finalizeMessage.mockImplementation(async (_id: string, messageId: number) => { waiting = waiting.filter((id) => id !== messageId); return ok(undefined); });
   ms.isFullyDelivered.mockResolvedValue(ok(true));
 });
@@ -120,8 +120,26 @@ describe('a source that keeps its input until every destination has delivered', 
   });
 });
 
+describe('a message that a crash left routed', () => {
+  it('is sent once when its end cannot be saved at first, and then ends', async () => {
+    const statuses = new Map([[0, 'TRANSFORMED'], [1, 'RECEIVED']]);
+    ms.getConnectorMessages.mockImplementation(async (_id: string, messageId: number) => ok([...statuses].map(([metaDataId, status]) => ({ messageId, metaDataId, status, connectorName: 'C' }))));
+    ms.isForItsNumber.mockResolvedValue(ok(true));
+    ms.updateConnectorMessageStatus.mockImplementation(async (_id: string, _message: number, metaDataId: number, status: string) => { statuses.set(metaDataId, status); return ok(undefined); });
+    ms.updateConnectorMessageStatus.mockResolvedValueOnce(failed('db down'));
+    ms.markProcessed.mockImplementation(async () => { waiting = []; return ok(undefined); });
+    ms.markProcessed.mockResolvedValueOnce(failed('db down'));
+    await started();
+
+    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'delivered /in/1.dcm 7']); }, { timeout: 5_000 });
+    expect(send).toHaveBeenCalledOnce();
+    expect(statuses).toEqual(new Map([[0, 'SENT'], [1, 'SENT']]));
+    expect(alerts()).toEqual([expect.stringContaining('Message 7 could not be read, or how it went not be saved')]);
+  });
+});
+
 describe('messages that cannot be read', () => {
-  it('hold the channel, with one alert, and nothing is sent', async () => {
+  it('hold the channel, with an alert, and nothing is sent', async () => {
     source.onMessageDelivered = undefined;
     ms.getConnectorMessages.mockResolvedValue(failed('db down'));
     await started();

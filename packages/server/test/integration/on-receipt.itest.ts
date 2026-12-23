@@ -264,7 +264,7 @@ describeIntegration('A channel that answers on receipt (real Postgres)', () => {
 
     const result = await deployment.deploy(id, actor);
 
-    expect(!result.ok && result.error.message).toMatch(/answers on receipt.*storage mode (METADATA|DISABLED) stores no message.*Use DEVELOPMENT, PRODUCTION, RAW storage/);
+    expect(!result.ok && result.error.message).toMatch(/answers on receipt.*storage mode (METADATA|DISABLED) stores no message.*Use DEVELOPMENT or PRODUCTION or RAW storage/);
   });
 
   it.each(['DEVELOPMENT', 'PRODUCTION', 'RAW'])('gives scripts the source map in storage mode %s', async (messageStorageMode) => {
@@ -319,7 +319,7 @@ describeIntegration('A channel that answers on receipt (real Postgres)', () => {
 
     const answer = await engineMod.getEngine().sendMessage(id, `Ren${String.fromCharCode(0xD83D)}`);
 
-    expect(answer.ok).toBe(false);
+    expect(!answer.ok && answer.error.message).toContain('A message was not taken: it holds half of a character');
     expect(await sources(id)).toEqual([]);
   });
 
