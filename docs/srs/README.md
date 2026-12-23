@@ -17,7 +17,7 @@ The product was named Mirthless and then GalvaniFlow before GalvaniGraph (D-309)
 - Watch channels, alert people when something is wrong, and expose health and metrics to other tools.
 - Run on one server with one PostgreSQL database, and later on more than one, with documented backup, upgrade and recovery.
 
-Systems it talks to: its PostgreSQL database; the partner systems behind each connector (electronic health records, lab and radiology systems, archives, brokers, databases, file and mail servers); an identity provider (planned); metrics and log collectors; browsers and API clients.
+Systems it talks to: its PostgreSQL database; the partner systems behind each connector (electronic health records, lab and radiology systems, archives, brokers, databases, file and mail servers); an OpenID Connect identity provider; metrics and log collectors; browsers and API clients.
 
 ## Out of scope
 

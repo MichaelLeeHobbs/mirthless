@@ -7,7 +7,7 @@ import { errorResponse, mapErrorToStatus } from '../lib/controller-helpers.js';
 import { isServiceError } from '../lib/service-error.js';
 import { deny, DENY_REASON } from '../middleware/permission.middleware.js';
 
-function sessionMetadata(req: Request): SessionMetadata {
+export function sessionMetadata(req: Request): SessionMetadata {
   const userAgent = req.headers['user-agent'];
   const ipAddress = req.ip;
   const metadata: SessionMetadata = {};

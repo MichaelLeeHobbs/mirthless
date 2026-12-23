@@ -44,6 +44,8 @@ vi.mock('../../hooks/use-certificates.js', () => ({
   useCertificates: (query: unknown) => ({ data: query !== undefined && JSON.stringify(query) === '{"type":"CA"}' ? [{ id: 'ca-1', name: 'Hospital CA', type: 'CA' }] : [], isLoading: false, error: null, refetch: vi.fn() }),
 }));
 
+vi.mock('../../components/settings/SingleSignOnSection.js', () => ({ SingleSignOnSection: () => null }));
+
 import { SettingsPage } from '../SettingsPage.js';
 
 function renderPage(permissions: readonly string[] = ['settings:read', 'settings:write']): void {
