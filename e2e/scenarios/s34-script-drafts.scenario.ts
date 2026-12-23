@@ -7,7 +7,7 @@ import { channelExport, httpSender, tcpListener, tcpSender } from './support/mir
 import { HttpSink, MllpSink, sendMllp } from './support/net.js';
 import { mirthId, scenario } from './support/scenario.js';
 
-const PORT = 16634;
+const PORT = 16644;
 const EHR_PORT = 16694;
 const API_PORT = 16695;
 const NAME = 'S34 Result Router';
