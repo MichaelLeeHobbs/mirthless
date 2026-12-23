@@ -1,8 +1,9 @@
 import { Router, type IRouter } from 'express';
 import { AuthController } from '../controllers/auth.controller.js';
+import { SingleSignOnController } from '../controllers/single-sign-on.controller.js';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
-import { authRateLimiter, refreshRateLimiter } from '../middleware/rate-limit.middleware.js';
+import { authRateLimiter, refreshRateLimiter, singleSignOnRateLimiter } from '../middleware/rate-limit.middleware.js';
 import { authJsonBody } from '../middleware/body-limit.middleware.js';
 import { z } from 'zod/v4';
 
@@ -26,5 +27,14 @@ router.post('/refresh', refreshRateLimiter, AuthController.refresh);
 router.post('/reauthenticate', authenticate, authJsonBody, validate({ body: reauthenticateSchema }), AuthController.reauthenticate);
 
 router.post('/logout', authenticate, AuthController.logout);
+
+router.get('/methods', SingleSignOnController.methods);
+
+// A POST, so that no link or image of another site starts one. A form there can, but cannot finish it.
+router.post('/oidc/start', singleSignOnRateLimiter, SingleSignOnController.start);
+
+router.get('/oidc/callback', singleSignOnRateLimiter, SingleSignOnController.callback);
+
+router.get('/oidc/identity', SingleSignOnController.identity);
 
 export default router;

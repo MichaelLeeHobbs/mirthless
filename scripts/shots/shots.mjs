@@ -17,9 +17,29 @@ const DEPLOYS_IMAGING = { permissions: ['channels:read', 'channels:deploy'], gra
 
 const REPROCESSES_IMAGING = { permissions: ['channels:read', 'messages:read', 'messages:reprocess'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'messages:read', scope: 'all' }, { permission: 'messages:reprocess', scope: ['g2'] }] };
 
+const mirthChannel = (id, name, more = {}) => ({ id, name, isHere: false, disabledInMirth: false, holds: [], warnings: [], drafts: [], outcome: null, ...more });
+const mirthAnswer = (reports, more = {}) => ({
+  convertResult: { reports, general: ['The channel group "Lab" is not made here: its channels join the group that new channels go to'] },
+  importResult: { created: 0, updated: 0, skipped: 0, errors: [], notices: [] }, codeTemplates: { created: 0, updated: 0, skipped: 0 }, ...more,
+});
+const MIRTH_HELD = {
+  holds: [
+    'the source polls at a time of day in Mirth (03:00); set a polling interval here, then enable the channel',
+    "scripts of it are drafts made from Mirth's, and someone has to check and accept each in the channel editor",
+  ],
+  warnings: ['its source reads text without a charset as UTF-8', 'the destination "Archive" keeps its connections open, where Mirth opens a new one for each message'],
+  drafts: [{ name: 'Destination "To EHR" transformer step "Units"', left: 3 }, { name: 'Channel preprocessor script', left: 0 }],
+};
+const MIRTH_FILE = { upload: 'Lab Results.xml', text: '<channelGroup/>' };
+
+// MUI puts a thin space before the asterisk.
+const REQUIRED = (label) => `${label}${String.fromCharCode(0x2009)}*`;
+
 // Add a page when it joins the visual language catalog; shoot() reads each target's fields.
 const PAGES = {
   login: '/login',
+  'login-unknown': '/login?sso=unknown',
+  'login-refused': '/login?sso=failed',
   dashboard: '/',
   // GET /channel-groups/memberships fails: nothing offers to change a group (#459).
   'dashboard-groups-failed': { url: '/', fail: '/channel-groups/memberships' },
@@ -51,9 +71,25 @@ const PAGES = {
       notices: ['Channel "ADT to EHR" was deleted here on 2026-12-20 09:14 UTC and is back under its ID, with the messages that were kept, in the channel groups it was in. Messages not delivered yet: 14. Once it is deployed and started, it goes on with those its destinations can still take, however old they are'],
     },
   },
+  'import-mirth': {
+    url: '/', click: ['Import', MIRTH_FILE, 'Details of ORU Results to Archive and EHR'],
+    posts: mirthAnswer([mirthChannel('c1', 'ADT Inbound', { isHere: true }), mirthChannel('c2', 'ORU Results to Archive and EHR', MIRTH_HELD), mirthChannel('c3', 'Old Orders', { disabledInMirth: true })]),
+  },
+  'import-mirth-result': {
+    url: '/', click: ['Import', MIRTH_FILE, { last: 'Import' }],
+    posts: mirthAnswer([
+      mirthChannel('c1', 'ADT Inbound', { outcome: 'skipped' }), mirthChannel('c2', 'ORU Results to Archive and EHR', { ...MIRTH_HELD, outcome: 'created' }),
+      mirthChannel('c3', 'Old Orders', { disabledInMirth: true, outcome: 'updated' }), mirthChannel('c4', 'Billing', { outcome: 'failed' }),
+    ], {
+      importResult: { created: 1, updated: 1, skipped: 1, errors: ['Channel "Billing": not imported; it would replace a channel you cannot change'], notices: [] },
+    }),
+  },
   'channel-editor': '/channels/c1',
   // Imported from Mirth and held, with the reasons in its description.
   'channel-held': '/channels/c6',
+  'channel-drafts': { url: '/channels/c12', click: ['Source', 'Source Transformer'] },
+  'channel-draft-notice': { url: '/channels/c12', click: ['Source', 'Source Transformer', 'Units'] },
+  'channel-draft-review': { url: '/channels/c12', click: ['Source', 'Source Transformer', 'Demographics', 'Review'] },
   'channel-storage': { url: '/channels/c1', click: 'Message Storage', scrollTo: 'Message Storage' },
   'channel-metadata-columns': { url: '/channels/c1', click: 'Metadata Columns (3)', scrollTo: 'Metadata Columns (3)' },
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
@@ -124,6 +160,7 @@ const PAGES = {
   'user-edit-self': { url: '/users', click: 'Edit user' },
   // The last row is a disabled account, whose email is locked.
   'user-edit-disabled': { url: '/users', click: { last: 'Edit user' } },
+  'user-edit-links': { url: '/users', click: 'Edit user', user: { id: 'u9' }, scrollTo: 'Single sign-on' },
   // Enabling an account when the last check of who you are is old (D-631).
   'confirm-identity': { url: '/users', click: 'Enable svc-monitor', refused: { status: 401, code: 'REAUTH_REQUIRED', message: 'Confirm that it is you before you change who has access.' } },
   // A scoped user whose temporary access ends in half an hour: the banner, and My access.
@@ -153,6 +190,9 @@ const PAGES = {
   settings: '/settings',
   'settings-email': { url: '/settings', fill: { 'SMTP server': 'mail.hospital.example' }, scrollTo: 'smtp.port' },
   'settings-alerts': { url: '/settings', scrollTo: 'smtp.auth_pass' },
+  'settings-single-sign-on': { url: '/settings', scrollTo: 'Single sign-on' },
+  'single-sign-on-edit': { url: '/settings', click: 'Edit' },
+  'single-sign-on-issuer': { url: '/settings', click: 'Edit', fill: { [REQUIRED('Issuer')]: 'https://id.hospital.example' } },
   'settings-edited': { url: '/settings', fill: { 'Server name': 'GalvaniGraph (prod)', Port: '70000' } },
   system: '/system',
   'system-logs': '/system/logs',
@@ -266,7 +306,7 @@ async function shoot(browser, name, target, variantName) {
     if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: posts ?? null } });
     return r.fulfill({ json: { success: true, data: route(u.pathname, u.search) ?? [] } });
   });
-  const signedIn = name !== 'login';
+  const signedIn = !url.startsWith('/login');
   await page.addInitScript(([auth, mode]) => {
     localStorage.setItem('galvanigraph_theme', mode);
     if (auth) localStorage.setItem('galvanigraph_auth', JSON.stringify(auth));
@@ -277,7 +317,7 @@ async function shoot(browser, name, target, variantName) {
   if (type) await page.keyboard.type(type);
   for (const step of [click ?? []].flat()) {
     if (step.upload) {
-      await page.locator('input[type="file"]').setInputFiles({ name: step.upload, mimeType: 'application/json', buffer: Buffer.from('{"channels":[{},{},{}]}') });
+      await page.locator('input[type="file"]').setInputFiles({ name: step.upload, mimeType: 'application/json', buffer: Buffer.from(step.text ?? '{"channels":[{},{},{}]}') });
       await page.waitForTimeout(200);
       continue;
     }

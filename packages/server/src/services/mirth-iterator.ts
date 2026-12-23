@@ -32,6 +32,15 @@ interface OpenLoop {
   readonly children: readonly Child[];
 }
 
+/** A script that someone wrote, and the step or rule it is of. */
+export interface OwnScript {
+  readonly node: Record<string, unknown>;
+  readonly script: string;
+}
+
+/** What runs here in its place. */
+export type ScriptOf = (own: OwnScript) => string;
+
 export const TYPE_NAMES: Readonly<Record<string, string>> = { MAPPER: 'Mapper', MESSAGE_BUILDER: 'Message Builder', ITERATOR: 'Iterator', JAVASCRIPT: 'JavaScript', RULE_BUILDER: 'Rule Builder' };
 
 function label({ className, node }: ScriptElement, type: string): string {
@@ -85,10 +94,10 @@ function mapperInLoop(node: Record<string, unknown>, views: MessageViews, { befo
   return null;
 }
 
-function stepInLoop({ element, views }: Child, type: string, context: BuilderContext, parts: StepParts): string | null {
+function stepInLoop({ element, views }: Child, type: string, context: BuilderContext & { readonly scriptOf: ScriptOf }, parts: StepParts): string | null {
   const { node } = element;
   if (type === 'MAPPER') return mapperInLoop(node, views, parts);
-  if (type === 'JAVASCRIPT') { parts.body.push(getString(node, 'script') ?? ''); return null; }
+  if (type === 'JAVASCRIPT') { parts.body.push(context.scriptOf({ node, script: getString(node, 'script') ?? '' })); return null; }
   if (type !== 'MESSAGE_BUILDER') return 'GalvaniGraph has no such step';
   const made = convertMessageBuilder(node, { ...context, views, name: getString(node, 'name') ?? '', asScript: true });
   if (typeof made === 'string') return made;
@@ -97,7 +106,7 @@ function stepInLoop({ element, views }: Child, type: string, context: BuilderCon
 }
 
 /** The script of an Iterator step, or why GalvaniGraph cannot run it. */
-export function iteratorStepScript(node: Record<string, unknown>, context: BuilderContext): { readonly script: string } | string {
+export function iteratorStepScript(node: Record<string, unknown>, context: BuilderContext, scriptOf: ScriptOf): { readonly script: string } | string {
   const parts: StepParts = { before: new Set(), body: [], after: new Set() };
   const outer = openLoop(node, context.views);
   if (typeof outer === 'string') return outer;
@@ -108,15 +117,15 @@ export function iteratorStepScript(node: Record<string, unknown>, context: Build
     const what = label(next.element, type);
     const loop = type === 'ITERATOR' ? openLoop(next.element.node, next.views) : null;
     parts.body.push(linesAfter('// ', what));
-    const why = typeof loop === 'string' ? loop : loop === null ? stepInLoop(next, type, context, parts) : null;
+    const why = typeof loop === 'string' ? loop : loop === null ? stepInLoop(next, type, { ...context, scriptOf }, parts) : null;
     if (why !== null) return `its step ${what}: ${why}`;
     if (loop !== null && typeof loop !== 'string') pending.push('}', ...reversed(loop.children), loop.start);
   }
   return { script: [...parts.before, ...parts.body, ...parts.after].join('\n') };
 }
 
-function ruleTest({ element: { node }, views }: Child, type: string): { readonly script: string } | string {
-  if (type === 'JAVASCRIPT') return { script: `(function () {\n${getString(node, 'script') ?? ''}\n})() == true` };
+function ruleTest({ element: { node }, views }: Child, type: string, scriptOf: ScriptOf): { readonly script: string } | string {
+  if (type === 'JAVASCRIPT') return { script: `(function () {\n${scriptOf({ node, script: getString(node, 'script') ?? '' })}\n})() == true` };
   if (type === 'RULE_BUILDER') return builderTest(builderSettings(node), views);
   return 'GalvaniGraph has no such rule';
 }
@@ -140,7 +149,7 @@ function ruleBody(node: Record<string, unknown>, views: MessageViews): Pending |
 }
 
 /** The script of an Iterator rule, or why GalvaniGraph cannot run it. */
-export function iteratorRuleScript(node: Record<string, unknown>, views: MessageViews): { readonly script: string } | string {
+export function iteratorRuleScript(node: Record<string, unknown>, views: MessageViews, scriptOf: ScriptOf): { readonly script: string } | string {
   const written: string[] = [];
   const outer = ruleBody(node, views);
   if (typeof outer === 'string') return outer;
@@ -149,7 +158,7 @@ export function iteratorRuleScript(node: Record<string, unknown>, views: Message
     if (typeof next === 'string') { written.push(next); continue; }
     const type = ruleType(next.element);
     const what = label(next.element, type);
-    const test = type === 'ITERATOR' ? ruleBody(next.element.node, next.views) : ruleTest(next, type);
+    const test = type === 'ITERATOR' ? ruleBody(next.element.node, next.views) : ruleTest(next, type, scriptOf);
     if (typeof test === 'string') return `its rule ${what}: ${test}`;
     written.push(linesAfter('// ', what));
     if ('script' in test) written.push(`(${test.script})`);
@@ -175,10 +184,16 @@ function elementsBelow(node: Record<string, unknown>, childrenOf = childElements
   return found;
 }
 
-/** The scripts someone wrote that run in it. */
-export function ownScripts(node: Record<string, unknown>): string {
-  return elementsBelow(node, (parent) => childElements(parent).filter(isEnabled))
-    .flatMap(({ element }) => (element.className?.startsWith('JavaScript') === true ? [getString(element.node, 'script') ?? ''] : [])).join('\n');
+/** The scripts someone wrote that run in it, in their order. */
+export function ownScripts(iterator: Record<string, unknown>): readonly OwnScript[] {
+  return elementsBelow(iterator, (parent) => childElements(parent).filter(isEnabled))
+    .flatMap(({ element: { className, node } }) => (className?.startsWith('JavaScript') === true ? [{ node, script: getString(node, 'script') ?? '' }] : []));
+}
+
+/** The variables that it and those in it count with. */
+export function indexVariables(iterator: Record<string, unknown>): readonly string[] {
+  return [iterator, ...elementsBelow(iterator).map(({ element }) => element.node)]
+    .flatMap((node) => getString(getNestedRecord(node, 'properties') ?? {}, 'indexVariable')?.trim() ?? []);
 }
 
 function iteratorSettings(node: Record<string, unknown>): string {

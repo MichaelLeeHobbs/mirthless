@@ -27,10 +27,10 @@ version you run is the commit you have checked out. Tag or pin that commit.
      connection URLs. See [Database roles](upgrade.md#database-roles).
    - `JWT_SECRET`: at least 32 random characters (`openssl rand -base64 48`).
    - `CONTENT_ENCRYPTION_KEY`: 64 hex characters (`openssl rand -hex 32`). Set it
-     before you create anything. Data source passwords and alert webhooks are stored encrypted with it,
+     before you create anything. Data source passwords, alert webhooks and the client secret of single sign-on are stored encrypted with it,
      and channels with **Encrypt stored data** refuse to deploy without it. Keep it with
      your backups: losing it makes that data unreadable.
-   - `FRONTEND_URL`: the URL users open, for CORS and the links in alert webhooks.
+   - `FRONTEND_URL`: the URL users open, for CORS, the links in alert webhooks and the way back from single sign-on.
    - `TRUST_PROXY`: the number of proxies in front of the app (1 for the bundled nginx).
    - `TZ`: the time zone of the server, for example `America/Chicago`. A script that names no
      zone reads and writes local times in it, and so does `new Date()`; the acknowledgements the
@@ -94,8 +94,7 @@ Source connectors (TCP/MLLP, DICOM, HTTP sources) open their own ports inside th
 
 - Upgrades: [Upgrade procedure](upgrade.md). Always back up first.
 - Health, metrics and logs: [Resource sizing & observability](resource-and-observability.md).
-- Keep a restart policy on the server: a script that hangs it ends in a restart
-  ([details](resource-and-observability.md#a-script-that-hangs-the-server)).
+- Keep a restart policy on the server: nothing else starts it again after a crash.
 - Give the server more than 30 seconds to stop: it uses up to 30 to let the messages under
   way end, and is killed in the middle of them if the container's grace period is shorter. The
   production compose file sets `stop_grace_period: 45s`; a Docker run of your own needs

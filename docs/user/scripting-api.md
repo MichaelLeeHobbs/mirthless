@@ -40,6 +40,8 @@ The `then`, `catch` and `finally` of a promise subclass give a plain promise, no
 
 The word `import` in a script shows up as `i\u006dport` where a script reads source text: `regex.source`, a function's `toString()`, and the raw strings of a tag function of its own. `String.raw` gives it back unchanged.
 
+`notConverted(mirth, why)` is in the drafts that the import makes of Mirth's scripts, for each piece that you have to write. It throws, and a script with one does not deploy. See [Scripts from Mirth](mirth-scripts.md).
+
 ### What a script returns
 
 - **Filter.** Return `true` to accept the message. Anything else rejects it: `false`,

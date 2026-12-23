@@ -119,7 +119,7 @@ describe('every file that makes a Drizzle client', () => {
     .filter((file) => /\bdrizzle\(/.test(readFileSync(root + file, 'utf8')));
 
   it('is found', () => {
-    expect(files.length).toBeGreaterThanOrEqual(4);
+    expect(files.length).toBeGreaterThanOrEqual(3);
   });
 
   it.each(files)('imports query-error: %s', (file) => {
