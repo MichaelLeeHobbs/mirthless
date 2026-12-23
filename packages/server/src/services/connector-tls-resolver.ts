@@ -89,7 +89,13 @@ export async function assertCertificatesInScope(grants: FoldedGrants | undefined
 export async function resolveHttpDestinationTls(
   props: Readonly<Record<string, unknown>>,
 ): Promise<Result<Record<string, unknown>>> {
-  return tryCatch(async () => (props['scheme'] === 'HTTPS' ? resolveClientTls(props) : { ...props }));
+  return tryCatch(async () => {
+    if (props['scheme'] === 'HTTPS') return resolveClientTls(props);
+    // Its OAuth2 server is an HTTPS one whatever the partner is, and takes this CA too.
+    const { auth } = props;
+    const caCertId = isPlainObject(auth) && auth['type'] === 'OAUTH2' ? optionalId(readTlsBag(props), 'caCertId') : undefined;
+    return caCertId === undefined ? { ...props } : { ...props, tls: { ...readTlsBag(props), ca: await loadCa(caCertId) } };
+  });
 }
 
 /** A Kafka or AMQP source and destination are both TLS clients of the broker. */

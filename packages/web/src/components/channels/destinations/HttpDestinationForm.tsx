@@ -18,6 +18,11 @@ import { DESTINATION_SIGN_IN, SignInFields } from '../common/SignInFields.js';
 import { getRecord, getStr, getNum, getBool, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
 import { DEFAULT_MAX_BODY_BYTES, HTTP_METHODS, HTTP_SCHEMES as SCHEMES, MAX_RESPONSE_BYTES_LIMIT, withHttpAuth } from '@galvanigraph/core-models';
 
+function caHelp(isHttps: boolean, hasOAuth2: boolean): string {
+  if (!hasOAuth2) return 'Trust this custom/internal CA when verifying the server certificate (optional)';
+  return `Trust this custom/internal CA when verifying ${isHttps ? 'the server and ' : ''}the OAuth2 server (optional)`;
+}
+
 export function HttpDestinationForm({ properties, onChange }: DestConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
 
@@ -34,6 +39,7 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
 
   const scheme = getStr(properties, 'scheme', 'HTTP');
   const isHttps = scheme === 'HTTPS';
+  const hasOAuth2 = getRecord(properties, 'auth')?.['type'] === 'OAUTH2';
   const accepted = properties['acceptedStatusCodes'];
   const formParts = readFormParts(properties['formParts']);
   const sendsForm = formParts.length > 0;
@@ -201,7 +207,7 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           ))}
         </TextField>
 
-        {isHttps && (
+        {(isHttps || hasOAuth2) && (
           <>
             <Typography
               variant="caption"
@@ -218,9 +224,13 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
               type="CA"
               value={getTlsStr(properties, 'caCertId') || undefined}
               onChange={(id) => { updateTls('caCertId', id ?? ''); }}
-              helperText="Trust this custom/internal CA when verifying the server certificate (optional)"
+              helperText={caHelp(isHttps, hasOAuth2)}
             />
+          </>
+        )}
 
+        {isHttps && (
+          <>
             <CertificateSelect
               label="Client certificate (mTLS)"
               requirePrivateKey

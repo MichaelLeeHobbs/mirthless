@@ -1,7 +1,7 @@
 // The client credentials grant of OAuth2 (RFC 6749, 4.4), for an HTTP destination (D-653).
 
 import { getCACertificates } from 'node:tls';
-import { isPlainObject } from '@galvanigraph/core-util';
+import { isPlainObject, settleUnlessAborted } from '@galvanigraph/core-util';
 import type { OutboundRequest, RawAnswer, Send, SignIn } from '../http-exchange.js';
 import type { TlsClientOptions } from '../tls.js';
 
@@ -12,6 +12,8 @@ export interface OAuth2Config {
   readonly clientSecret: string;
   readonly scope?: string | undefined;
   readonly clientAuth: 'HEADER' | 'BODY';
+  /** PEM. Counts for the OAuth2 server beside the public ones. */
+  readonly ca?: string | undefined;
 }
 
 interface Token {
@@ -24,7 +26,10 @@ interface Token {
 const RENEW_EARLY_S = 60;
 /** Not that of the destination, which may be less than a token. */
 const MAX_ANSWER_BYTES = 1_048_576;
-const TOKEN = /^[\w.~+/-]+=*$/;
+/** Any visible ASCII (RFC 6749, A.12). The token68 of RFC 6750 leaves out what some servers use, such as an exclamation mark. */
+const TOKEN = /^[!-~]+$/;
+/** The second is what some gateways write for the first. */
+const BEARER: ReadonlySet<string> = new Set(['bearer', 'bearertoken']);
 /** The characters of an error code (RFC 6749, 5.2) that no text of a server can hide something in. */
 const ERROR_CODE = /^[\w.:/-]{1,64}$/;
 
@@ -34,14 +39,14 @@ function formEncoded(text: string): string {
 
 /**
  * Another server than the partner is not shown the partner's certificate, and is verified even when the partner
- * is not. The CA of the partner counts for it beside the public ones, as both can be inside one hospital.
+ * is not. The CA counts beside the public ones, as both servers can be inside one hospital.
  */
-function tlsFor(url: URL, { url: partner, tls }: OutboundRequest): TlsClientOptions | undefined {
-  if (url.hostname === partner.hostname) return tls;
-  return tls?.ca === undefined ? undefined : { ca: [...getCACertificates('default'), tls.ca].join('\n') };
+function tlsFor(url: URL, { url: partner, tls }: OutboundRequest, ca: string | undefined): TlsClientOptions {
+  if (url.hostname === partner.hostname && partner.protocol === 'https:') return tls ?? {};
+  return ca === undefined ? {} : { ca: [...getCACertificates('default'), ca].join('\n') };
 }
 
-function tokenRequest({ endpoint, clientId, clientSecret, scope, clientAuth }: OAuth2Config, partner: OutboundRequest): OutboundRequest {
+function tokenRequest({ endpoint, clientId, clientSecret, scope, clientAuth, ca }: OAuth2Config, partner: OutboundRequest): OutboundRequest {
   const url = new URL(endpoint);
   const isInHeader = clientAuth === 'HEADER';
   const body = new URLSearchParams({
@@ -56,7 +61,7 @@ function tokenRequest({ endpoint, clientId, clientSecret, scope, clientAuth }: O
       'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'Accept-Encoding': 'identity',
       ...(isInHeader && { Authorization: `Basic ${login}` }),
     },
-    tls: tlsFor(url, partner),
+    tls: tlsFor(url, partner, ca),
   };
 }
 
@@ -74,46 +79,77 @@ function readJson(bytes: Buffer | string): Readonly<Record<string, unknown>> {
 function readToken({ res, bytes }: RawAnswer): Token {
   const status = res.statusCode ?? 0;
   const { access_token: value, token_type: type, expires_in: lifetime, error } = readJson(bytes);
-  if (status !== 200) {
-    const code = typeof error === 'string' && ERROR_CODE.test(error) ? ` (${error})` : '';
-    throw new Error(`The OAuth2 server gave no token: HTTP ${String(status)}${code}. The message was not sent.`);
-  }
-  if (typeof value !== 'string' || !TOKEN.test(value) || (typeof type === 'string' && type.toLowerCase() !== 'bearer')) {
-    throw new Error('The OAuth2 server answered HTTP 200 without a bearer token. The message was not sent.');
-  }
+  if (status !== 200) throw new Error(`HTTP ${String(status)}${typeof error === 'string' && ERROR_CODE.test(error) ? ` (${error})` : ''}`);
+  if (typeof value !== 'string' || value === '') throw new Error('its answer has no token');
+  if (!TOKEN.test(value)) throw new Error('its token has characters that a token cannot have');
+  if (typeof type === 'string' && !BEARER.has(type.toLowerCase())) throw new Error('its token is not a bearer token');
   const seconds = Number(lifetime ?? Infinity);
   const usable = Number.isNaN(seconds) ? Infinity : Math.max(seconds - RENEW_EARLY_S, seconds / 2);
   return { value, renewAt: performance.now() + usable * 1_000 };
 }
 
-async function askForToken(config: OAuth2Config, partner: OutboundRequest, send: Send): Promise<Token> {
-  let answer: RawAnswer;
-  try {
-    answer = await send(tokenRequest(config, partner), MAX_ANSWER_BYTES);
-  } catch (cause) {
-    throw new Error(`The OAuth2 server gave no token: ${cause instanceof Error ? cause.message : String(cause)}. The message was not sent.`, { cause });
+/** One token serves every send until shortly before it ends, or until the partner refuses it. */
+class KeptToken {
+  private kept: Token | undefined;
+  private asked: Promise<Token> | undefined;
+
+  constructor(private readonly config: OAuth2Config) {}
+
+  current(): Token | undefined {
+    return this.kept !== undefined && performance.now() < this.kept.renewAt ? this.kept : undefined;
   }
-  return readToken(answer);
+
+  /** Another send may have brought a newer one by now, which stays. */
+  drop(token: Token): void {
+    if (this.kept === token) this.kept = undefined;
+  }
+
+  /** One send asks at a time: some servers end a token when they give the next. When it fails, those that waited ask for themselves. */
+  async next(partner: OutboundRequest, send: Send, signal: AbortSignal): Promise<Token> {
+    while (this.asked !== undefined) {
+      if (!await settleUnlessAborted(this.asked, signal)) throw signal.reason;
+      const token = this.current();
+      if (token !== undefined) return token;
+    }
+    this.asked = this.ask(partner, send);
+    try {
+      this.kept = await this.asked;
+      return this.kept;
+    } finally {
+      this.asked = undefined;
+    }
+  }
+
+  private async ask(partner: OutboundRequest, send: Send): Promise<Token> {
+    return readToken(await send(tokenRequest(this.config, partner), MAX_ANSWER_BYTES));
+  }
 }
 
-/** One token serves every send until shortly before it ends, or until the partner refuses it. */
+function noToken(cause: unknown, wasRefused: boolean): Error {
+  const why = cause instanceof Error ? cause.message : String(cause);
+  const message = wasRefused ? 'The partner had refused the message with the token before (HTTP 401).' : 'The message was not sent.';
+  return new Error(`The OAuth2 server gave no token: ${why}. ${message}`, { cause });
+}
+
 export function oauth2SignIn(config: OAuth2Config): SignIn {
-  let kept: Token | undefined;
-  return async (request, send) => {
+  const tokens = new KeptToken(config);
+  return async (request, send, signal) => {
     const sendWith = async (token: Token): Promise<RawAnswer> => {
       const answer = await send({ ...request, headers: { ...request.headers, Authorization: `Bearer ${token.value}` } });
-      // Another send may have a newer one by now.
-      if (answer.res.statusCode === 401 && kept === token) kept = undefined;
+      if (answer.res.statusCode === 401) tokens.drop(token);
       return answer;
     };
-    const usable = (): Token | undefined => (kept !== undefined && performance.now() < kept.renewAt ? kept : undefined);
-    const first = usable();
+    const first = tokens.current();
     if (first !== undefined) {
       const answer = await sendWith(first);
       if (answer.res.statusCode !== 401) return answer;
     }
-    const token = usable() ?? await askForToken(config, request, send);
-    kept = token;
+    let token = tokens.current();
+    try {
+      token ??= await tokens.next(request, send, signal);
+    } catch (cause) {
+      throw noToken(cause, first !== undefined);
+    }
     return sendWith(token);
   };
 }
