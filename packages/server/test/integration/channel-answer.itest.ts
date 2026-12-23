@@ -119,6 +119,12 @@ describeIntegration('What a target channel answers to the channel that hands it 
     expect(await messagesIn(id)).toBe(1);
   });
 
+  it('still answers its own source with an error when it sends no response (#416)', async () => {
+    const { id } = await target('NONE');
+
+    expect(unwrap(await engineMod.getEngine().sendMessage(id, 'order')).status).toBe('ERROR');
+  });
+
   it('throws into a script when the target is stopped, and the queue delivers once it runs', async () => {
     const { id, name } = await target('AUTO_BEFORE');
     unwrap(await deployment.stop(id, actor));
