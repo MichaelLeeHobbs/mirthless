@@ -69,10 +69,15 @@ export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = D
 
 const LOCK_CLAUSE = /\bfor\s+(?:no\s+key\s+update|key\s+share|update|share)\b(?:\s+of\s+[\w$.]+(?:\s*,\s*[\w$.]+)*)?(?:\s+(?:nowait|skip\s+locked))?/gi;
 
+/** Whether the query leaves out the rows that another transaction holds. */
+export function skipsLockedRows(query: string, vendor: DatabaseVendor): boolean {
+  return /\bskip\s+locked\b/i.test(codeOnly(query, vendor));
+}
+
 /** The query without its locks, so with the rows that another transaction holds; the same query when its locks skip none. */
 export function withSkippedRows(lockingQuery: string, vendor: DatabaseVendor): string {
   const code = codeOnly(lockingQuery, vendor);
-  if (!/\bskip\s+locked\b/i.test(code)) return lockingQuery;
+  if (!skipsLockedRows(lockingQuery, vendor)) return lockingQuery;
   let all = '';
   let copied = 0;
   for (const found of code.matchAll(LOCK_CLAUSE)) {

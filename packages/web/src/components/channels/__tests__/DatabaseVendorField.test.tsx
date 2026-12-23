@@ -45,6 +45,17 @@ describe('withDatabaseVendor', () => {
   });
 });
 
+describe('Update Mode of the Database Reader', () => {
+  it('offers ONCE, and says there what it cannot do', () => {
+    renderForm({ host: 'db', database: 'd', selectQuery: 'SELECT 1', updateMode: 'ON_SUCCESS' }, true);
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Update Mode' }));
+    fireEvent.click(within(screen.getByRole('listbox')).getByText('ONCE'));
+
+    expect(lastProps).toMatchObject({ updateMode: 'ONCE' });
+    expect(screen.getByText(/once per poll.*cannot name a column.*never sent/)).toBeTruthy();
+  });
+});
+
 describe('Database type field', () => {
   it('shows PostgreSQL for a connector saved without a vendor, and saves MySQL with its port', () => {
     renderForm({ host: 'db', port: 5432, database: 'd', query: 'INSERT 1' });

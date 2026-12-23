@@ -57,7 +57,7 @@ describe('databaseSourcePropertiesSchema', () => {
   });
 
   it('needs an update query when the update mode runs one', () => {
-    for (const updateMode of ['ALWAYS', 'ON_SUCCESS']) {
+    for (const updateMode of ['ALWAYS', 'ON_SUCCESS', 'ONCE']) {
       const result = databaseSourcePropertiesSchema.safeParse({ ...SOURCE_REQUIRED, updateMode, updateQuery: ' ' });
       expect(result.success).toBe(false);
       if (result.success) return;

@@ -115,6 +115,17 @@ const scriptedDetail = {
   }],
 };
 
+/** A Database source that marks all rows of a poll at once (#775). */
+const databaseSourceDetail = {
+  ...channelDetail,
+  id: 'c10', name: 'Orders from the LIS', inboundDataType: 'JSON', sourceConnectorType: 'DATABASE',
+  sourceConnectorProperties: {
+    vendor: 'mysql', host: 'lis-db.example.test', port: 3306, database: 'lis', username: 'galvanigraph', password: '', tls: true, serverPublicKey: '',
+    selectQuery: 'SELECT id, mrn, code FROM orders WHERE sent = 0 ORDER BY id', updateQuery: 'UPDATE orders SET sent = 1 WHERE sent = 0', updateMode: 'ONCE',
+    pollingIntervalMs: 60000, rowFormat: 'JSON',
+  },
+};
+
 /** An HTTP source that keeps binary bodies (#335), to an HTTP and a FHIR destination (#561). */
 const httpDetail = {
   ...channelDetail,
@@ -396,6 +407,7 @@ export function route(pathname, search) {
   if (p === '/channels/c8') return queueChannelDetail;
   if (p === '/channels/c6') return billingDetail;
   if (p === '/channels/c9') return scriptedDetail;
+  if (p === '/channels/c10') return databaseSourceDetail;
   if (p === '/channels/c5') return dicomDetail;
   if (p === '/channels/c4') return httpDetail;
   if (p === '/channels/c7') return sftpDetail;
