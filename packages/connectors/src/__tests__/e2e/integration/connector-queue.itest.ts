@@ -288,19 +288,23 @@ describeKafka('Kafka connectors (real broker)', () => {
     const missing = `e2e-missing-${RUN}`;
     await expect(subscribeKafka({ ...connection(), topic: missing, groupId: `g-missing-${RUN}`, startFrom: 'EARLIEST' })).rejects.toThrow(missing);
 
-    const member = await subscribeKafka({ ...connection(), topic: topics.deleted, groupId: `g-deleted-${RUN}`, startFrom: 'EARLIEST' });
-    const reading = (async (): Promise<void> => { for await (const _record of member) { /* none is sent */ } })();
-    const ended = expect(reading).rejects.toThrow(topics.deleted);
-    const admin = new Admin({ clientId: 'galvanigraph-e2e-admin', bootstrapBrokers: [requireKafka().brokers] });
+    const health: (string | null)[] = [];
+    const receiver = new KafkaReceiver({ ...connection(), topic: topics.deleted, groupId: `g-deleted-${RUN}`, startFrom: 'EARLIEST' }, undefined, undefined, RETRY_MS);
+    receiver.setDispatcher(async () => { throw new Error('No record was sent'); });
+    receiver.setHealthHandler((error) => { health.push(error?.message ?? null); });
+    expect((await receiver.onStart()).ok).toBe(true);
     try {
-      await admin.deleteTopics({ topics: [topics.deleted] });
+      await vi.waitFor(() => { expect(health.at(-1)).toBeNull(); }, WAIT);
+      const admin = new Admin({ clientId: 'galvanigraph-e2e-admin', bootstrapBrokers: [requireKafka().brokers] });
+      try {
+        await admin.deleteTopics({ topics: [topics.deleted] });
+      } finally {
+        await admin.close();
+      }
+      await vi.waitFor(() => { expect(health.at(-1)).toContain(topics.deleted); }, WAIT);
     } finally {
-      await admin.close();
-    }
-    try {
-      await ended;
-    } finally {
-      await member.close(true).catch(() => undefined);
+      await receiver.onStop();
+      await receiver.onUndeploy();
     }
   }, TEST_TIMEOUT);
 
