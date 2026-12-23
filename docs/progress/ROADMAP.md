@@ -28,7 +28,7 @@ What is built, in this order:
 1. The transformer steps Mirth's own editor makes: Mapper, Message Builder and Iterator (#800, #801).
 2. Contain a bad script (#402, #348): done 2026-12-23.
 3. Script helpers (#343) and the draft conversion of Mirth scripts (#819): built (D-530 to D-534).
-4. Whole-channel tests and replay (#345). Cases saved with a channel and run over the API are in (D-603, D-604); the editor, the JUnit report and replay are not.
+4. Whole-channel tests and replay (#345). Cases saved with a channel, and run in the editor and over the API, are in (D-603, D-604, D-605); the JUnit report and replay are not.
 5. Alerts (#338, #336).
 6. SQL Server (#833): done 2026-12-23.
 7. HTTP (#861).
@@ -178,7 +178,7 @@ Make writing transformers and debugging channels a joy, not a chore.
 - [ ] **Visual pipeline builder** — React Flow drag-drop editor as alternative to tree-table
 - [ ] **In-browser script debugging** — V8 Inspector Protocol + Monaco breakpoints
 - [ ] **Hot reload for scripts** — edit transformer, see result on next message without redeploy
-- [ ] **Test harness in editor** — send test message and see pipeline trace inline. One script at a time is done (D-286); a whole channel over the API, with saved cases, is too (D-603, D-604); showing it in the editor, and the other tools ranked in `docs/design/19-script-editor-tools.md` are not
+- [ ] **Test harness in editor** — send test message and see pipeline trace inline. One script at a time is done (D-286); a whole channel, with saved cases, is too (D-603, D-604, D-605); the other tools ranked in `docs/design/19-script-editor-tools.md` are not
 - [ ] **Message generator** — create realistic HL7v2/FHIR/JSON test data from templates
 - [ ] **Channel diff viewer** — side-by-side revision comparison with Monaco diff editor
 
