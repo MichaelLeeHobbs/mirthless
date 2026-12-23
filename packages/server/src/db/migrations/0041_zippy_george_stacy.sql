@@ -1,0 +1,1 @@
+ALTER TABLE "data_sources" ADD COLUMN "server_public_key" text DEFAULT '' NOT NULL;

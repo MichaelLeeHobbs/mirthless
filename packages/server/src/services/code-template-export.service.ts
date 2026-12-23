@@ -1,24 +1,29 @@
-import { asc } from 'drizzle-orm';
+import { asc, inArray } from 'drizzle-orm';
 import { tryCatch, type Result } from 'stderr-lib';
 import { toScriptLanguage } from '@galvanigraph/core-models';
-import { codeTemplateLibraries, codeTemplates } from '../db/schema/index.js';
+import { codeTemplateLibraries, codeTemplates, type CodeTemplate, type CodeTemplateLibrary } from '../db/schema/index.js';
 import { gitArchive } from '../lib/channel-files/git-archive.js';
 import { libraryFiles, type LibraryToExport } from '../lib/channel-files/library-files.js';
 import { linksInScope, type ChannelScope } from '../lib/channel-scope.js';
-import { db } from '../lib/db.js';
+import { db, type DbReader } from '../lib/db.js';
 import { ServiceError } from '../lib/service-error.js';
 
-/** In one snapshot: a library deleted between two reads would be exported without its templates. */
-function readLibraries(): Promise<readonly LibraryToExport[]> {
-  return db.transaction(async (tx) => {
-    const libraries = await tx.select().from(codeTemplateLibraries).orderBy(asc(codeTemplateLibraries.id));
-    const templates = await tx.select().from(codeTemplates).orderBy(asc(codeTemplates.id));
-    return libraries.map((library) => ({
-      ...library,
-      channelIds: library.channelIds ?? null,
-      templates: templates.filter((t) => t.libraryId === library.id).map((t) => ({ ...t, language: toScriptLanguage(t.language) })),
-    }));
-  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+/** `templates`: in the order of their ids, and also those of other libraries. */
+export function libraryToExport(library: CodeTemplateLibrary, templates: readonly CodeTemplate[]): LibraryToExport {
+  return {
+    ...library,
+    channelIds: library.channelIds ?? null,
+    templates: templates.filter((t) => t.libraryId === library.id).map((t) => ({ ...t, language: toScriptLanguage(t.language) })),
+  };
+}
+
+/** Those of `ids`, or all. In one snapshot or under a lock: one deleted between the two reads would have no templates. */
+export async function librariesToExport(reader: DbReader, ids?: readonly string[]): Promise<readonly LibraryToExport[]> {
+  const libraries = await reader.select().from(codeTemplateLibraries)
+    .where(ids && inArray(codeTemplateLibraries.id, [...ids])).orderBy(asc(codeTemplateLibraries.id));
+  const templates = await reader.select().from(codeTemplates)
+    .where(ids && inArray(codeTemplates.libraryId, [...ids])).orderBy(asc(codeTemplates.id));
+  return libraries.map((library) => libraryToExport(library, templates));
 }
 
 /** A file with fewer links than the library has would take them away when it is imported. */
@@ -33,7 +38,7 @@ export class CodeTemplateExportService {
   /** A tar of files for Git (D-622). */
   static async exportFiles(scope: ChannelScope): Promise<Result<Buffer>> {
     return tryCatch(async () => {
-      const libraries = await readLibraries();
+      const libraries = await db.transaction((tx) => librariesToExport(tx), { isolationLevel: 'repeatable read', accessMode: 'read only' });
       refuseHiddenLinks(libraries, scope);
       return gitArchive('libraries', libraries.flatMap(libraryFiles));
     });

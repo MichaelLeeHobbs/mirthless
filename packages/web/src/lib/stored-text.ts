@@ -1,4 +1,5 @@
 import { codePointName } from '@galvanigraph/core-util';
+import { indentJson } from './indent-json.js';
 
 /** An ASCII control character has a picture in Unicode: U+2400 is that of NUL. */
 function pictureOf(char: string): string {
@@ -13,6 +14,12 @@ function pictureOf(char: string): string {
  */
 export function showControls(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => (char === '\t' || char === '\n' ? char : pictureOf(char)));
+}
+
+/** JSON with a line for each value, and any other text as it is. */
+export function laidOut(text: string): string {
+  const first = text.trimStart().charAt(0);
+  return (first === '{' || first === '[' ? indentJson(text) : null) ?? text;
 }
 
 export interface StoredLine {

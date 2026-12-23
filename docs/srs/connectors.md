@@ -211,6 +211,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DB-09 | A Database source that marks all rows with one statement per poll shall run it only after the messages of every row its query returned, however many, are recorded, and otherwise shall mark none and report the failure; a later poll shall not send a recorded row again as long as the channel stays deployed. | P1 | Test | Proposed |
 | CONN-DB-10 | When the text of a Database source's query shows that it only reads, the database has not refused to run it read-only, and its rows are not marked by one statement per poll, a poll shall process at most 1,000 rows and shall read no more than that, or than the query's own limit on MySQL and MariaDB, except to look for a row that it could not mark. | P1 | Test | Proposed |
 | CONN-DB-11 | When the text of a Database source's query does not show that it only reads, or the database has refused to run it read-only, a poll shall send every row the query returns, also when the channel is stopped meanwhile. | P1 | Test | Proposed |
+| CONN-DB-12 | On MySQL and MariaDB, a statement shall find nothing that an earlier statement set for its session, but for what a trigger set and a role that a procedure chose, and a statement outside a transaction of the system that begins one and does not end it shall fail with an error that says its writes are undone. | P1 | Test | Proposed |
 
 - CONN-DB-01: source: docs/user/capabilities.md "Read and write PostgreSQL", "Read and write MySQL/MariaDB" (Partial: no CI test against a real server); D-182 (JSON only), D-259. SQL Server and Oracle are CONN-NEW-05 (built, D-588) and CONN-NEW-06.
 - CONN-DB-02: source: D-259 ("MySQL values stay exact"), D-208 (values are never converted because of what they look like), D-182 (the same row shape for every vendor). PostgreSQL columns go through the driver's default conversion (`packages/connectors/src/database/connection-pool.ts`), which reads a date in the server's time zone.
@@ -223,6 +224,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DB-09: source: D-518, #775; Mirth's "Once" (`DatabaseReceiverQuery.afterPoll`), which also runs the statement after a poll that failed or was stopped. A row that is added or changed during a poll is safe on PostgreSQL and not on MySQL, and two such sources on one table each send every row: docs/user/connector-reference.md "DATABASE: what it does".
 - CONN-DB-10: source: D-563, #780; the limit of 1,000 rows is D-216's. A source that marks all its rows with one statement per poll (CONN-DB-09) has no such bound on MySQL and MariaDB (D-518).
 - CONN-DB-11: source: D-563, #780. A function which writes and is called only by a view, an operator or a cast is not noticed by a source that marks each row. A halt, and a server that shuts down with more than 30 seconds of rows left, cannot undo a statement that is committed: docs/user/connector-reference.md "DATABASE limits".
+- CONN-DB-12: source: D-660, #846.
 
 ## JavaScript (JS)
 

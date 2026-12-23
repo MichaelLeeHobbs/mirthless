@@ -15,6 +15,7 @@ export interface PooledDataSource {
   readonly password: string;
   readonly readOnly: boolean;
   readonly tls: boolean;
+  readonly serverPublicKey: string;
   readonly maxConnections: number;
   readonly statementTimeoutMs: number;
   readonly maxRows: number;
@@ -33,7 +34,7 @@ export class DataSourcePoolManager {
 
   /** Connection-affecting fields; a change rebuilds the pool. */
   private signatureOf(s: PooledDataSource): string {
-    return [s.driver, s.host, s.port, s.database, s.user, s.password, s.tls, s.maxConnections, s.statementTimeoutMs].join('\0');
+    return [s.driver, s.host, s.port, s.database, s.user, s.password, s.tls, s.serverPublicKey, s.maxConnections, s.statementTimeoutMs].join('\0');
   }
 
   private async getPool(s: PooledDataSource): Promise<DatabasePool> {
@@ -56,6 +57,7 @@ export class DataSourcePoolManager {
       connectionTimeoutMs: CONNECT_TIMEOUT_MS,
       statementTimeoutMs: s.statementTimeoutMs,
       tls: s.tls,
+      serverPublicKey: s.serverPublicKey,
     };
     const created = await pool.create(config);
     if (!created.ok) throw new Error(created.error.message);
