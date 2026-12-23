@@ -399,7 +399,7 @@ rawData    // Raw string content
 
 // Maps (scoped key-value stores)
 sourceMap       // Read-only, set by source connector
-channelMap      // Read-write, shared across destinations
+channelMap      // Read-write, from the source to every destination (D-511)
 connectorMap    // Read-write, per-connector
 responseMap     // Read-write, destination responses
 
