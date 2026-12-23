@@ -4,6 +4,7 @@ import { bundleOf } from '../../../test/deployment-bundle.js';
 const mockSend = vi.hoisted(() => vi.fn());
 
 vi.mock('@galvanigraph/connectors', () => ({
+  isHandedOn: () => false,
   createSourceConnector: vi.fn().mockReturnValue({
     setDispatcher: vi.fn(),
     onDeploy: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),

@@ -15,7 +15,7 @@ const handOffSchema = z.object({ channelId: idSchema, messageId: positiveWholeNu
 const handedToSchema = z.object({ channelId: idSchema, messageId: positiveWholeNumber });
 type HandedTo = z.infer<typeof handedToSchema>;
 
-/** A source status the pipeline writes only when it is done with the message; any failure in it, reported or hidden, is ERROR. */
+/** The source statuses the pipeline writes only when it is done with the message. */
 const FINISHED: ReadonlySet<string> = new Set(['SENT', 'FILTERED', 'ERROR']);
 const POLL_MS = 1_000;
 
@@ -31,7 +31,8 @@ export function handOffIn(sourceMap: Readonly<Record<string, unknown>>): HandOff
 export interface HandOffStore {
   readonly handedTo: (send: HandOff) => Promise<Result<string | null>>;
   readonly forget: (send: HandOff) => Promise<Result<void>>;
-  readonly sourceState: (channelId: string, messageId: number) => Promise<Result<{ readonly processed: boolean; readonly status: string | null } | null>>;
+  /** The source of a message; an ERROR that the channel's response mode does not report is SENT. */
+  readonly reported: (channelId: string, messageId: number) => Promise<Result<{ readonly processed: boolean; readonly status: string | null } | null>>;
   readonly isStarted: (channelId: string) => boolean;
   readonly onRepeat: (send: HandOff, to: HandedTo) => void;
   readonly onUnread: (send: HandOff, error: Error) => void;
@@ -62,7 +63,7 @@ interface Earlier {
 
 /**
  * Sends, unless the target finished the message an interrupted send of the same destination handed it:
- * then the send reads as that message did, as a send that returned would have (D-393). When unsure, it
+ * then the send reads what a send that returned would have (D-393, D-480). When unsure, it
  * sends: a target message that is gone, or is not finished once its channel stops, is sent again.
  */
 export async function sendOnce(channelSend: ChannelSend, store: HandOffStore): Promise<Result<DestinationResponse>> {
@@ -95,7 +96,7 @@ async function finishedBefore({ key, target, halt, waitUntil }: ChannelSend, sto
   // Sent to another channel now: a live send would go there.
   if (to === null || to.channelId !== target) return null;
   for (;;) {
-    const state = await store.sourceState(to.channelId, to.messageId);
+    const state = await store.reported(to.channelId, to.messageId);
     if (!state.ok) {
       store.onUnread(key, state.error);
       return null;

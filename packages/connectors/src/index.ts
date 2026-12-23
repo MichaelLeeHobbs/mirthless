@@ -110,6 +110,7 @@ export {
   hopRefusal,
   hopsIn,
   onNextHop,
+  isHandedOn,
   SCRIPT_HAND_OFF,
   withHopsOf,
   registerChannel,

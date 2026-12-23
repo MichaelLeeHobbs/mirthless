@@ -295,34 +295,19 @@ describe('ChannelDispatcher.send', () => {
     expect(result.value.final).toBe(true);
   });
 
-  it('returns a final ERROR when the target recorded an error that its response mode does not report (#414)', async () => {
+  it.each([
+    ['waiting for the response', true, 'ACK'],
+    ['not waiting for it', false, 'messageId=9'],
+  ])('is SENT when something failed in the target after it answered, %s (#582)', async (_how, waitForResponse, content) => {
     registerChannel('target-ch-001', async () => ({
       ok: true as const, value: { messageId: 9, status: 'PROCESSED' as const, response: 'ACK', destinationFailed: true }, error: null,
     }));
-    const dispatcher = new ChannelDispatcher(makeConfig({ waitForResponse: true }));
-    await dispatcher.onStart();
-
-    const result = await dispatcher.send(makeMessage(), makeSignal());
-
-    expect(result.ok && result.value).toEqual({
-      status: 'ERROR',
-      content: 'ACK',
-      errorMessage: 'Target channel target-ch-001 recorded message 9 with an error that its response mode does not report',
-      final: true,
-    });
-  });
-
-  it.each([
-    ['without waiting for the response', false, { messageId: 9, response: 'ACK', destinationFailed: true }],
-    ['waiting, when the target gave no response', true, { messageId: 9, destinationFailed: true }],
-  ])('returns the hidden failure with no content %s', async (_how, waitForResponse, value) => {
-    registerChannel('target-ch-001', async () => ({ ok: true as const, value, error: null }));
     const dispatcher = new ChannelDispatcher(makeConfig({ waitForResponse }));
     await dispatcher.onStart();
 
     const result = await dispatcher.send(makeMessage(), makeSignal());
 
-    expect(result.ok && result.value).toMatchObject({ status: 'ERROR', content: '', final: true });
+    expect(result.ok && result.value).toEqual({ status: 'SENT', content });
   });
 
   it('leaves an ERROR the target did not record open to a retry', async () => {
