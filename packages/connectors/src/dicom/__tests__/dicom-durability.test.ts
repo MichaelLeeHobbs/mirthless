@@ -385,11 +385,14 @@ describe('PER_ASSOCIATION', () => {
 
       broken.sync = true;
       expect(await store(['1.2.1'])).toEqual([Status.ProcessingFailure]);
+      const refused = (await fs.readdir(storageDir)).filter((name) => name.endsWith('.dcm'));
       broken.sync = false;
       expect(await store(['1.2.1'])).toEqual([Status.Success]);
 
       await waitFor(() => { expect(seen).toHaveLength(1); });
+      expect(refused).toHaveLength(1);
       expect(filesOf(seen[0]!)).toEqual(['1.2.1.dcm']);
+      expect(seen[0]!.content).not.toContain(refused[0]!);
       expect(await images()).toEqual(['1.2.1.dcm', '1.2.1.dcm']);
     });
 

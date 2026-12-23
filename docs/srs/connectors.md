@@ -291,7 +291,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DCM-11: source: srs-debate 2026-11-24, finding C32 (Customer 10, reduced by Scope; reading tags is DATA-OTH-03). Decision D-C9 asks whether DATA-OTH-03 becomes P1.
 - CONN-DCM-12: source: srs-debate 2026-11-24, finding C33 (Tester 7; Contractor, Customer and Scope agree). Replaces CONN-DCM-02: when this row is accepted, that row becomes Superseded by CONN-DCM-12.
 - CONN-DCM-13: source: D-423, #482, D-475, #565; DICOM PS3.5 9.1. The source's own row is CONN-DCM-14. CONN-DST-06 is the same rule for text.
-- CONN-DCM-14: source: D-326, D-475, #565; DICOM PS3.5 9.1. The UID names the stored file.
+- CONN-DCM-14: source: D-326, D-475, #565; DICOM PS3.5 9.1. The UID starts the stored file's name.
 - CONN-DCM-15: source: D-546, #741; D-547, #748. The path is all that a message has of its image.
 
 ## Kafka (KFK)

@@ -404,6 +404,26 @@ describe('DicomReceiver post-action', () => {
       expect(await exists(path.join(dir, '1.2.3.dcm'))).toBe(false);
     });
 
+    it('does nothing and throws nothing when the message is finished again after the move', async () => {
+      const filePath = await storedFile('1.2.3.dcm');
+      const receiver = new DicomReceiver(makeConfig({ storageDir: dir, postAction: 'MOVE', moveToDirectory: moveTo }));
+      await receiver.onMessageDelivered(filePath, 1);
+      const once = await moved();
+
+      await receiver.onMessageDelivered(filePath, 1);
+
+      expect(Object.keys(once)).toEqual(['1.2.3.dcm']);
+      expect(await moved()).toEqual(once);
+    });
+
+    it('makes no file of an image that is gone from both directories', async () => {
+      const receiver = new DicomReceiver(makeConfig({ storageDir: dir, postAction: 'MOVE', moveToDirectory: moveTo }));
+
+      await receiver.onMessageDelivered(path.join(dir, '1.2.3.dcm'), 1);
+
+      expect(await moved()).toEqual({});
+    });
+
     it('leaves an image where it is when the storage directory is also the target', async () => {
       const filePath = await storedFile('1.2.3.dcm');
 

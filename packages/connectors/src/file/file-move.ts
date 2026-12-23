@@ -50,6 +50,8 @@ export async function moveWithoutReplacing(from: string, to: string): Promise<vo
     if (isTaken(err)) {
       // Unless an earlier move got as far as the link, the name is another file's.
       if (from === to || !await areLinksOfOneFile(from, to)) throw nameTaken(from, to);
+    } else if (isMissing(err)) {
+      throw err;
     } else {
       await claimThenRename(from, to);
       return;
