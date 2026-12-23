@@ -739,7 +739,7 @@ WHERE c.inbound_data_type = 'DELIMITED' AND c.deleted_at IS NULL
 
 ## A database query that names a variable the message lacks is an error (#411)
 
-A DATABASE destination wrote NULL for a `${name}` that the message did not have, and read SENT. It now sends nothing and ends in ERROR, which names the variable (D-485). A field that a message may lack needs a null from a script: `$c('middleName', msg.get('PID.5.3') ?? null)`.
+A DATABASE destination wrote NULL for a `${name}` that the message did not have, and read SENT. It now sends nothing and ends in ERROR, which names the variable (D-485). A field that a message may lack needs a null from a script: `$c('middleName', msg.get('PID.5.3') || null)`.
 
 ## A refused redeploy keeps the channel running (#480)
 
