@@ -14,7 +14,8 @@ const { deleteMessagesByIds, DELETE_BATCH_SIZE, MESSAGE_CHILD_TABLES } = await i
 
 const CHANNEL_ID = '00000000-0000-0000-0000-000000000001';
 const FINISHED_ONLY = { unfinished: () => false, queued: true };
-const DELETES = MESSAGE_CHILD_TABLES.length + 1;
+/** With the record for the images of the deleted messages (D-559). */
+const DELETES = MESSAGE_CHILD_TABLES.length + 2;
 
 /** In order: the locked messages, their locked connectors, how many connectors each has. */
 function given(...answers: readonly Rows[]): void {

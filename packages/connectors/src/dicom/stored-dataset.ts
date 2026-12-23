@@ -26,7 +26,7 @@ export class StoredDataset extends Dataset {
 
   static async ofFile(filePath: string): Promise<StoredDataset> {
     const bytes = await fs.readFile(filePath).catch((err: unknown) => {
-      const gone = isMissing(err) ? '. It was removed, or its folder is out of reach. Put it back, or delete the message when it waits on a queue: it can hold up the messages behind it' : '';
+      const gone = isMissing(err) ? '. It was removed, or its folder is out of reach. Put it back, or delete the message when it waits on a queue: it can hold up the messages behind it. An image out of reach may be deleted with its message once its folder is back' : '';
       throw new Error(`DICOM file ${fileHash(filePath)} cannot be read: ${withoutPath(err, []).message}${gone}`);
     });
     const { dataset, transferSyntax } = readDicomFile(bytes);

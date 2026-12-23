@@ -83,7 +83,7 @@ describe('the removal', () => {
   it('says what goes, what does not, and that it cannot be undone', () => {
     show();
     const text = open('ADT Old').textContent ?? '';
-    for (const part of ['1200 messages', '"ADT Old" (11111111)', '3 of them were never delivered.', 'cannot be undone', 'Files on disk', 'the server log, events, alerts already sent', 'backups are not touched']) expect(text).toContain(part);
+    for (const part of ['1200 messages', '"ADT Old" (11111111)', '3 of them were never delivered.', 'DICOM images that the channel stored are deleted too', 'cannot be undone', 'Other files on disk', 'the server log, events, alerts already sent', 'backups are not touched']) expect(text).toContain(part);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(purge.mutate).not.toHaveBeenCalled();
   });
