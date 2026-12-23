@@ -62,7 +62,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 - MIG-CON-03: source: docs/user/capabilities.md "HTTP Sender"; D-252; D-421; scenario S17. Digest is under MIG-SAFE-03, and what of its other settings has no equivalent under MIG-SAFE-01 and 02.
 - MIG-CON-04: source: docs/user/capabilities.md "File Reader and Writer, file scheme" and "sftp scheme"; D-304; scenarios S16, S28.
 - MIG-CON-05: source: #178; D-301; D-304 ("reading a file meant for someone else is data loss"); D-554, #752.
-- MIG-CON-06: source: docs/user/capabilities.md "Database Reader and Writer on PostgreSQL, MySQL or MariaDB"; D-182; D-259; D-426 (the options of the URL), D-476; D-517 (a name in the update statement that nothing may fill is warned about, MIG-SAFE-01), D-561 (one update for all rows of a poll); scenarios S14, S15. docs/progress/ROADMAP.md 1 adds Oracle.
+- MIG-CON-06: source: docs/user/capabilities.md "Database Reader and Writer on PostgreSQL, MySQL or MariaDB"; D-182; D-259; D-426 (the options of the URL), D-476; D-517 (a name in the update statement that nothing may fill is warned about, MIG-SAFE-01), D-561 (one update for all rows of a poll); D-592 (SQL Server); scenarios S14, S15, S34. docs/progress/ROADMAP.md 1 adds Oracle.
 - MIG-CON-07: source: docs/user/capabilities.md "SMTP Sender" (server, credentials, addresses, subject, body); D-252; scenario S12. Headers, character set and attachments are added under MIG-SAFE-01; docs/progress/ROADMAP.md 9 says the connector sends attachments.
 - MIG-CON-08: source: docs/user/capabilities.md "Channel Reader and Writer"; docs/design/01-core-models.md ("create as new (with new ID)"); scenarios S02, S09. The reference rule is not written anywhere: it follows from making copies.
 - MIG-CON-09: source: docs/user/capabilities.md "DICOM Listener and Sender"; #171; D-301; scenario S29.
@@ -112,8 +112,8 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 
 - MIG-SCR-01: source: D-244, with the half that rejected rewriting at import reversed by D-519; D-245; docs/user/capabilities.md "Deploy, undeploy and postprocessor scripts" and "JavaScript Reader and Writer"; scenarios S08, S11.
 - MIG-SCR-02: source: D-245; docs/user/capabilities.md "Mirth migration" introduction and "JavaScript Reader and Writer"; D-532. Conflict: global scripts are named, but not what they use.
-- MIG-SCR-03: source: D-519, the developer's direction of 2026-12-22 ("The import may turn Mirth scripts into draft GalvaniGraph scripts, with the channel off until a person accepts them"). D-532; docs/user/mirth-scripts.md; scenario S34.
-- MIG-SCR-05: source: D-533; #819; docs/user/mirth-scripts.md "What is marked" and "Where a converted script can differ"; scenario S34.
+- MIG-SCR-03: source: D-519, the developer's direction of 2026-12-22 ("The import may turn Mirth scripts into draft GalvaniGraph scripts, with the channel off until a person accepts them"). D-532; docs/user/mirth-scripts.md; scenario S36.
+- MIG-SCR-05: source: D-533; #819; docs/user/mirth-scripts.md "What is marked" and "Where a converted script can differ"; scenario S36.
 - MIG-SCR-06: source: D-532; #819.
 - MIG-SCR-07: source: D-532; #819.
 - MIG-SCR-04: source: D-531; #343.

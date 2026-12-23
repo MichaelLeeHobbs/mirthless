@@ -1,7 +1,17 @@
 // The options after the `?` of a Mirth database URL (D-426, D-476), read as the drivers Mirth brings read them
 // (PostgreSQL 42.6.0, MySQL Connector/J 8.3.0). A value can be a credential, so no text here quotes one.
+// The URLs of SQL Server have another form (mirth-sqlserver-url.ts).
 
+import { sqlServerUrl, type SqlServerUrl } from './mirth-sqlserver-url.js';
 import { getBoolean, getString } from './mirth-xml.js';
+
+/** The database of a JDBC URL as the connector names it: MariaDB speaks MySQL's protocol, and jTDS is a driver for two. */
+export function urlVendor(url: string): string | null {
+  const scheme = /^jdbc:(?:jtds:)?(\w+):/i.exec(url)?.[1]?.toLowerCase() ?? null;
+  return scheme === 'mariadb' ? 'mysql' : scheme;
+}
+
+const usesScript = (propsNode: Record<string, unknown>): boolean => getBoolean(propsNode, 'useScript', false);
 
 /** UNKNOWN: the URL's type is a `${...}`, so it is read as each driver would. */
 type Vendor = 'postgresql' | 'mysql' | 'mariadb' | 'UNKNOWN';
@@ -40,7 +50,7 @@ function urlOptions(propsNode: Record<string, unknown>): UrlOptions | null {
   const url = getString(propsNode, 'url') ?? '';
   const start = url.indexOf('?');
   const known = RUNS_HERE.exec(url)?.[1]?.toLowerCase() as Vendor | undefined;
-  if (getBoolean(propsNode, 'useScript', false)) return null;
+  if (usesScript(propsNode)) return null;
   if (known === undefined && (NAMES_ITS_TYPE.test(url) || !/[?]|\$\{/.test(url))) return null;
   const vendor = known ?? 'UNKNOWN';
   const values = new Map<string, string | null>();
@@ -111,7 +121,13 @@ function tlsOn(options: UrlOptions): 'ASKED' | 'OFFERED' | null {
   return tls;
 }
 
+/** Null for another database, and for a script, which connects by itself. */
+function sqlServerOf(propsNode: Record<string, unknown>): SqlServerUrl | null {
+  return usesScript(propsNode) ? null : sqlServerUrl(getString(propsNode, 'url') ?? '');
+}
+
 export function databaseUrlProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
+  if (sqlServerOf(propsNode)?.tls === true) return { tls: true };
   const options = urlOptions(propsNode);
   return options !== null && tlsOn(options) !== null ? { tls: true } : {};
 }
@@ -134,6 +150,8 @@ export function databaseUrlHolds(propsNode: Record<string, unknown>, connector: 
   ];
 }
 
+const tlsAsked = (prefix: string): string => `${prefix} asks for TLS in its URL and is imported with TLS on, which refuses a server certificate that Node does not trust or that is for another host name. For one of a private CA, set NODE_EXTRA_CA_CERTS for the GalvaniGraph server`;
+
 function tlsWarnings(options: UrlOptions, prefix: string): string[] {
   const { vendor, values } = options;
   const tls = tlsOn(options);
@@ -141,7 +159,7 @@ function tlsWarnings(options: UrlOptions, prefix: string): string[] {
     return [`${prefix} ${vendor === 'UNKNOWN' ? 'may use' : 'uses'} TLS in Mirth when the database server offers it, and is imported with TLS on, so it cannot connect when the database server has no TLS, or has a certificate that Node does not trust or that is for another host name. Without TLS, set it up on the database server, or turn TLS off for the connector to send in the clear. For a certificate of a private CA, set NODE_EXTRA_CA_CERTS for the GalvaniGraph server. For one of another name, set Host to a name it has, or give the database server a certificate for its host name`];
   }
   if (tls === 'ASKED') {
-    return [`${prefix} asks for TLS in its URL and is imported with TLS on, which refuses a server certificate that Node does not trust or that is for another host name. For one of a private CA, set NODE_EXTRA_CA_CERTS for the GalvaniGraph server`];
+    return [tlsAsked(prefix)];
   }
   const value = (name: string): string | null | undefined => values.get(vendor === 'mariadb' ? name.toLowerCase() : name);
   const publicKey = vendor !== 'postgresql' && (isOn(value('allowPublicKeyRetrieval')) || value('serverRSAPublicKeyFile') !== undefined);
@@ -159,16 +177,43 @@ function otherOptions({ vendor, values }: UrlOptions): string[] {
   return [...new Set(others.map(([name, value]) => nameOf(name, value)))];
 }
 
+/** Of what every driver has: a login in the URL, and options that nothing here reads. */
+function optionWarnings(prefix: string, login: readonly string[], others: readonly string[]): string[] {
+  return [
+    ...(login.length === 0 ? [] : [`${prefix} has the ${login.join(' and ')} of its login in its URL, which the import does not read: set them on the connector`]),
+    ...(others.length === 0 ? [] : [`${prefix} has options in its URL that GalvaniGraph does not have (${others.join(', ')}): check what they change`]),
+  ];
+}
+
+function sqlServerTlsWarnings({ host, tls, anyCertificate, loginEncrypted }: SqlServerUrl, prefix: string): string[] {
+  if (tls) {
+    return [`${tlsAsked(prefix)}${anyCertificate ? '. In Mirth it takes any certificate, also the one that SQL Server makes for itself, which is refused here: give the server a certificate first' : ''}`];
+  }
+  const here = /^(?:localhost|127\.[\d.]+|\.|\(local\))?(?:\\|$)/i.test(host);
+  return here || !loginEncrypted ? []
+    : [`${prefix} sends its password encrypted in Mirth, although nothing after it. Here everyone on the network can read it until you turn TLS on for the connector, which needs a certificate on the server that Node trusts`];
+}
+
+function sqlServerWarnings(url: SqlServerUrl, username: string, prefix: string): string[] {
+  const windows = url.windowsLogin || username.includes('\\') || (url.jtds && username === '' && !url.login.includes('user'));
+  return [
+    ...sqlServerTlsWarnings(url, prefix),
+    ...(windows ? [`${prefix} signs in to SQL Server as a Windows user, which GalvaniGraph cannot do, so it will not connect: give it a SQL Server login`] : []),
+    ...(url.host === '' || url.database === '' ? [`${prefix} has no ${url.host === '' ? 'host' : 'database'} in its URL${url.host === '' ? '' : ', and in Mirth uses the default database of its login'}: fill it in, or the channel does not deploy`] : []),
+    ...(url.portLeftOut ? [`${prefix} names an instance and a port, and is imported with the instance, which its driver in Mirth asks for first. If a firewall blocks that question (UDP port 1434), take the instance out of Host and set Port`] : []),
+    ...optionWarnings(prefix, url.login, url.others),
+  ];
+}
+
 export function databaseUrlWarnings(propsNode: Record<string, unknown>, connector: string, channelName: string): string[] {
+  const prefix = `Channel "${channelName}": the ${connector}`;
+  const sqlServer = sqlServerOf(propsNode);
+  if (sqlServer !== null) return sqlServerWarnings(sqlServer, getString(propsNode, 'username') ?? '', prefix);
   const options = urlOptions(propsNode);
   if (options === null) return [];
-  const prefix = `Channel "${channelName}": the ${connector}`;
-  const login = options.vendor === 'mysql' ? [] : ['user', 'password'].filter((name) => options.values.has(name));
-  const others = otherOptions(options);
   return [
     ...tlsWarnings(options, prefix),
     ...databaseUrlHolds(propsNode, connector).map((hold) => `Channel "${channelName}": ${hold}`),
-    ...(login.length === 0 ? [] : [`${prefix} has the ${login.join(' and ')} of its login in its URL, which the import does not read: set them on the connector`]),
-    ...(others.length === 0 ? [] : [`${prefix} has options in its URL that GalvaniGraph does not have (${others.join(', ')}): check what they change`]),
+    ...optionWarnings(prefix, options.vendor === 'mysql' ? [] : ['user', 'password'].filter((name) => options.values.has(name)), otherOptions(options)),
   ];
 }

@@ -31,13 +31,12 @@
 
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
-| 14 | Empty state | Go to Advanced tab | "No custom metadata columns" message, + button | |
-| 15 | Add column | Click + | New row with empty name, STRING type, empty mapping | |
-| 16 | Set column name | Type "PatientId" | Value updates in table | |
-| 17 | Change data type | Select TIMESTAMP | Dropdown updates | |
-| 18 | All data types | Open dropdown | STRING, NUMBER, BOOLEAN, TIMESTAMP shown | |
-| 19 | Set mapping expression | Type `msg['PID']['PID.3']` | Value updates | |
-| 20 | Add second column | Click + | Second row appears | |
-| 21 | Remove column | Click delete on first row | Row removed | |
-| 22 | Save metadata columns | Add 2 columns, fill names, save | Columns persist after reload | |
-| 23 | Empty name filtered | Add column with empty name, save | Empty-name columns not sent to server | |
+| 14 | Empty state | Open the Settings tab, then Metadata Columns | The text about what they are, and Add column | |
+| 15 | Add column | Click Add column | New row with an empty name, type Text, no variable, and what is missing said below the fields | |
+| 16 | Set column name | Type "MRN" | The remark below the name goes away | |
+| 17 | All types | Open Type | Text, Number, True or false, Timestamp | |
+| 18 | Variable written as `${mrn}` | Type it as the variable | "Write the name alone: mrn" below the field | |
+| 19 | Remove column | Click delete on the first row | That row is gone, the others stay | |
+| 20 | Save metadata columns | Add 2 columns with names, save, reload | Both are there, in the order of their names | |
+| 21 | A name missing or used twice | Leave a name empty, save | Not saved, and the Settings tab shows which column | |
+| 22 | Encrypted channel | Turn on Encrypt data, add a column | A warning that the values are stored as readable text | |

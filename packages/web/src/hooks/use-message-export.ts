@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/auth.store.js';
 import { messageFilterParts, type MessageFilters } from '../lib/message-filter-query.js';
 import { downloadFailure } from '../lib/audit-unavailable.js';
 import { saveBlob } from '../lib/download.js';
+import { cutExport } from '../lib/export-cut.js';
 import { signInSignal } from '../lib/sign-in-signal.js';
 
 export type ExportFormat = 'csv' | 'json';
@@ -30,15 +31,20 @@ interface UseMessageExportResult {
   readonly exportMessages: (args: ExportArgs) => Promise<void>;
   readonly isExporting: boolean;
   readonly error: string | null;
+  /** Of the last export, when its file does not hold all that matched. */
+  readonly cut: string | null;
+  readonly clearCut: () => void;
 }
 
 export function useMessageExport(): UseMessageExportResult {
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cut, setCut] = useState<string | null>(null);
 
   const exportMessages = useCallback(async ({ channelId, channelName, format, filters, reason }: ExportArgs): Promise<void> => {
     setIsExporting(true);
     setError(null);
+    setCut(null);
     try {
       const token = useAuthStore.getState().accessToken;
       const query = buildExportQuery(format, filters, reason);
@@ -54,6 +60,7 @@ export function useMessageExport(): UseMessageExportResult {
       const safeName = channelName.replace(/[^a-z0-9_-]+/gi, '_') || 'channel';
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
       saveBlob(`${safeName}-messages-${stamp}.${format}`, blob);
+      setCut(cutExport(response.headers, 'messages', 'Narrow the filters to export the others.'));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Export failed');
       throw err;
@@ -62,5 +69,7 @@ export function useMessageExport(): UseMessageExportResult {
     }
   }, []);
 
-  return { exportMessages, isExporting, error };
+  const clearCut = useCallback(() => { setCut(null); }, []);
+
+  return { exportMessages, isExporting, error, cut, clearCut };
 }
