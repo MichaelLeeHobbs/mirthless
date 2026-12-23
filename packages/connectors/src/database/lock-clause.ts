@@ -12,8 +12,6 @@ const NOT_CODE: Readonly<Record<DatabaseVendor, RegExp>> = {
 const OPENS_A_SOURCE = /(?:^|\(|\b(?:join|lateral|as|materialized|union|intersect|except)|\b(?:union|intersect|except)\s+all|(?<!\bdistinct\s+)\bfrom)$/i;
 export const SELECTS = /^[\s(]*(?:select|with|table|values)\b/i;
 
-const ADDED_LOCK = ' FOR UPDATE SKIP LOCKED';
-
 /** The query, of the same length, with comments blank and quoted text as `x`. */
 export function codeOnly(sql: string, vendor: DatabaseVendor): string {
   return sql.replace(NOT_CODE[vendor], (found) => (/^(?:--|#|\/\*)/.test(found) ? ' ' : 'x').repeat(found.length));
@@ -66,33 +64,7 @@ export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = D
     claims ||= !selects || open.every((before) => /^[\s(]*$/.test(before));
     return 'FOR UPDATE';
   });
-  return claims ? locked : `${locked}${ADDED_LOCK}`;
-}
-
-/** `code` with what is in parentheses blank. */
-function outsideParentheses(code: string): string {
-  let depth = 0;
-  return code.replace(/[^]/g, (char) => {
-    if (char === ')') depth = Math.max(0, depth - 1);
-    const kept = depth === 0 ? char : ' ';
-    if (char === '(') depth += 1;
-    return kept;
-  });
-}
-
-/** What follows the last WITH query. A word before it is the name of one. */
-const AFTER_WITH = /\)\s*(select|table|values|insert|update|delete|merge)\b/i;
-
-/**
- * The first word of a statement that the database refuses with the lock that {@link appendLockClause} adds, so that every
- * poll would fail (D-565). Null for a query, for a statement that gets no lock added because it has its own, and in doubt.
- */
-export function takesNoLock(selectQuery: string, vendor: DatabaseVendor): string | null {
-  const code = codeOnly(selectQuery, vendor);
-  if (/\bfor\s+update\b/i.test(code) || !appendLockClause(selectQuery, vendor).endsWith(ADDED_LOCK)) return null;
-  const word = /^[\s(]*([a-z]+)\b/i.exec(code)?.[1];
-  const main = word?.toLowerCase() === 'with' ? AFTER_WITH.exec(outsideParentheses(code))?.[1] : word;
-  return main === undefined || SELECTS.test(main) ? null : main.toUpperCase();
+  return claims ? locked : `${locked} FOR UPDATE SKIP LOCKED`;
 }
 
 const LOCK_CLAUSE = /\bfor\s+(?:no\s+key\s+update|key\s+share|update|share)\b(?:\s+of\s+[\w$.]+(?:\s*,\s*[\w$.]+)*)?(?:\s+(?:nowait|skip\s+locked))?/gi;

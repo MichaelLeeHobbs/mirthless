@@ -117,13 +117,17 @@ describe('DatabaseReceiver', () => {
       expect(!result.ok && result.error.message).toContain('selectQuery has more than one statement');
     });
 
-    it.each([UPDATE_MODE.ALWAYS, UPDATE_MODE.ON_SUCCESS])('refuses a CALL with %s, which adds a lock to it, and names the modes that work (#795)', async (updateMode) => {
-      const result = await new DatabaseReceiver(makeConfig({ selectQuery: 'CALL due()', updateMode, updateQuery: 'UPDATE t SET done = 1' })).onDeploy();
-      expect(!result.ok && result.error.message).toMatch(new RegExp(`begins with CALL, and updateMode ${updateMode} adds a lock.*every poll would fail. Use NEVER .* or ONCE`));
+    it.each([
+      ['postgresql', UPDATE_MODE.ALWAYS, /^selectQuery is a statement \(CALL\) and not a query. updateMode ALWAYS adds a lock to it.*every poll would fail. Use NEVER .*, or write a SELECT/],
+      ['postgresql', UPDATE_MODE.ONCE, /updateMode ONCE reads the rows through a cursor.*every poll would fail. Use NEVER .*, or write a SELECT/],
+      ['mysql', UPDATE_MODE.ON_SUCCESS, /updateMode ON_SUCCESS adds a lock to it.*every poll would fail. Use NEVER .*, or ONCE/],
+    ] as const)('refuses a CALL on %s with %s, and names only what works there (#795)', async (vendor, updateMode, why) => {
+      const result = await new DatabaseReceiver(makeConfig({ vendor, selectQuery: 'CALL due()', updateMode, updateQuery: 'UPDATE t SET done = 1' })).onDeploy();
+      expect(!result.ok && result.error.message).toMatch(why);
     });
 
-    it.each([UPDATE_MODE.NEVER, UPDATE_MODE.ONCE])('takes a CALL with %s (#795)', async (updateMode) => {
-      expect((await new DatabaseReceiver(makeConfig({ selectQuery: 'CALL due()', updateMode, updateQuery: 'UPDATE t SET done = 1' })).onDeploy()).ok).toBe(true);
+    it.each([['postgresql', UPDATE_MODE.NEVER], ['mysql', UPDATE_MODE.NEVER], ['mysql', UPDATE_MODE.ONCE]] as const)('takes a CALL on %s with %s (#795)', async (vendor, updateMode) => {
+      expect((await new DatabaseReceiver(makeConfig({ vendor, selectQuery: 'CALL due()', updateMode, updateQuery: 'UPDATE t SET done = 1' })).onDeploy()).ok).toBe(true);
     });
 
     it('validates host is required', async () => {

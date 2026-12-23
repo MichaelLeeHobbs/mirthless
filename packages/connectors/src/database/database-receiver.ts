@@ -2,10 +2,10 @@ import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure, variableNames } from '../base.js';
 import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
-import { appendLockClause, skipsLockedRows, takesNoLock, unheldRowsReason, withoutLocks } from './lock-clause.js';
+import { appendLockClause, skipsLockedRows, unheldRowsReason, withoutLocks } from './lock-clause.js';
 import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
-import { hasSecondStatement, readsOnly } from './reads-only.js';
+import { hasSecondStatement, readsOnly, refusedStatement } from './reads-only.js';
 import { isRefusedStatement } from './refused-statement.js';
 import { SentRows } from './sent-rows.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
@@ -161,18 +161,21 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       if (hasSecondStatement(this.config.selectQuery, this.vendor)) {
         throw new Error('selectQuery has more than one statement, and a poll can read the rows of only one. Leave one, or call a function that does the rest');
       }
-      this.refuseLockless();
+      this.refuseNoQuery();
       this.refuseLostRows();
       this.warnIfRowsUnheld();
     });
   }
 
-  private refuseLockless(): void {
+  private refuseNoQuery(): void {
     const { updateMode, selectQuery } = this.config;
-    if (updateMode === UPDATE_MODE.NEVER || updateMode === UPDATE_MODE.ONCE) return;
-    const word = takesNoLock(selectQuery, this.vendor);
+    if (updateMode === UPDATE_MODE.NEVER) return;
+    const once = updateMode === UPDATE_MODE.ONCE;
+    const word = refusedStatement(selectQuery, this.vendor, once ? 'ONCE' : 'EACH_ROW');
     if (word === null) return;
-    throw new Error(`selectQuery is a statement that begins with ${word}, and updateMode ${updateMode} adds a lock to it which the database refuses there, so every poll would fail. Use NEVER when the statement marks its rows itself, or ONCE to mark all rows of a poll with one updateQuery`);
+    const does = once ? 'reads the rows through a cursor' : 'adds a lock to it';
+    const other = this.vendor === DATABASE_VENDOR.MYSQL ? 'ONCE to mark all rows of a poll with one updateQuery' : 'write a SELECT whose rows updateQuery marks';
+    throw new Error(`selectQuery is a statement (${word}) and not a query. updateMode ${updateMode} ${does}, which the database refuses for a statement, so every poll would fail. Use NEVER when the statement marks its rows itself, or ${other}`);
   }
 
   private refuseLostRows(): void {

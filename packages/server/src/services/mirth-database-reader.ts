@@ -1,7 +1,7 @@
 // The settings of a Mirth Database Reader that GalvaniGraph has nothing for (D-421), and the names in its
 // update statement that nothing may fill (D-517), or a statement for all rows at once (D-561).
 
-import { DATABASE_VENDOR, resultColumns, skipsLockedRows, takesNoLock, type DatabaseVendor } from '@galvanigraph/connectors';
+import { DATABASE_VENDOR, refusedStatement, resultColumns, skipsLockedRows, type DatabaseVendor } from '@galvanigraph/connectors';
 import { isVariableName, referenceNames } from './mirth-references.js';
 import { RESPONDS_ON_RECEIPT } from './mirth-running.js';
 import { getBoolean, getString, sourceGroup } from './mirth-xml.js';
@@ -45,12 +45,14 @@ function onceWarnings(propsNode: Record<string, unknown>, prefix: string): strin
 /** Mirth binds the text of a name that nothing fills, so there the row is marked all the same. */
 function updateWarnings(propsNode: Record<string, unknown>, prefix: string): string[] {
   if ((getString(propsNode, 'updateMode') ?? '1') === '1' || getBoolean(propsNode, 'useScript', false)) return [];
-  if (marksOnce(propsNode)) return onceWarnings(propsNode, prefix);
   const select = getString(propsNode, 'select') ?? '';
-  const lockless = takesNoLock(select, vendorOf(propsNode));
-  if (lockless !== null) {
-    return [`${prefix} runs a statement that begins with ${lockless} and marks each row by itself. GalvaniGraph locks the rows for that, and the database refuses a lock on such a statement, so the deploy refuses it: set the update mode ONCE with an update statement that marks all rows of a poll, or NEVER when the statement marks its rows itself`];
+  const once = marksOnce(propsNode);
+  const word = refusedStatement(select, vendorOf(propsNode), once ? 'ONCE' : 'EACH_ROW');
+  if (word !== null) {
+    const other = vendorOf(propsNode) === DATABASE_VENDOR.MYSQL ? 'set it to ONCE with an update statement that names no row' : 'write a SELECT whose rows the update statement marks';
+    return [`${prefix} reads with a statement (${word}) that is not a query, and has an update statement that runs ${once ? 'once per poll' : 'after each row'}. The database cannot run the two together here, so the deploy refuses it: set the update mode to NEVER when the first statement marks its rows itself, or ${other}`];
   }
+  if (once) return onceWarnings(propsNode, prefix);
   const columns = resultColumns(select, vendorOf(propsNode));
   const others = [...new Set(referenceNames(getString(propsNode, 'update') ?? ''))].filter((name) => columns?.includes(name.toLowerCase()) !== true);
   const never = others.filter((name) => !isVariableName(name));

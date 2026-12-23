@@ -257,9 +257,17 @@ describe('a Database Reader', () => {
       expect(marking(select, update)).toEqual([]);
     });
 
-    it.each([['CALL due()', 'CALL'], ['UPDATE t SET taken = 1 RETURNING id', 'UPDATE']])('after %s says that the deploy refuses it, and which modes work (#795)', (select, word) => {
-      expect(marking(select, NOTE)).toEqual([expect.stringMatching(new RegExp(`begins with ${word} and marks each row by itself.*the deploy refuses it: set the update mode ONCE.*NEVER`))]);
-      expect(databaseReader({ select, updateMode: '1' }).warnings).toEqual([]);
+    it.each([
+      ['PostgreSQL', '3', {}, /reads with a statement \(CALL\) that is not a query, and has an update statement that runs after each row.*the deploy refuses it: set the update mode to NEVER .*, or write a SELECT/],
+      ['PostgreSQL', '2', {}, /runs once per poll.*the deploy refuses it: set the update mode to NEVER .*, or write a SELECT/],
+      ['MySQL', '3', { url: 'jdbc:mysql://localhost/d' }, /runs after each row.*the deploy refuses it: set the update mode to NEVER .*, or set it to ONCE/],
+    ] as const)('and reads with a CALL on %s says that the deploy refuses it, and what works there (update mode %s, #795)', (_database, updateMode, changed, text) => {
+      expect(databaseReader({ select: 'CALL due()', update: 'UPDATE t SET done = 1', updateMode, ...changed }).warnings).toEqual([expect.stringMatching(text)]);
+    });
+
+    it('and reads with a CALL is not refused where the two run together', () => {
+      expect(databaseReader({ select: 'CALL due()', updateMode: '1' }).warnings).toEqual([]);
+      expect(databaseReader({ select: 'CALL due()', update: 'UPDATE t SET done = 1', updateMode: '2', url: 'jdbc:mysql://localhost/d' }).warnings.join(' ')).not.toContain('the deploy refuses it');
     });
 
     it('by a name that is no column names it, and says what the row needs to be marked', () => {

@@ -43,6 +43,43 @@ function mayCallAWriter(code: string, vendor: DatabaseVendor): boolean {
   return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) => qualified !== undefined || !HARMLESS[vendor].has(word.toLowerCase()));
 }
 
+/** The first word of what is surely no query. Any other first word may be a query that codeOnly garbled. */
+const NO_QUERY = /^[\s(]*(call|insert|update|delete|merge|replace|execute|show|fetch)\b/i;
+/** What follows the last WITH query. A word before it is the name of one. */
+const AFTER_WITH = /\)\s*(?:select|table|values|(insert|update|delete|merge)\b)/i;
+/** These stand between a recursive WITH query and what follows it. */
+const AFTER_RECURSION = /\b(?:search|cycle)\b/i;
+const HAS_OWN_LOCK = /\bfor\s+(?:update|share)\b/i;
+
+/** `code` with what is in parentheses blank. */
+function outsideParentheses(code: string): string {
+  let depth = 0;
+  return code.replace(/[^]/g, (char) => {
+    if (char === ')') depth = Math.max(0, depth - 1);
+    const kept = depth === 0 ? char : ' ';
+    if (char === '(') depth += 1;
+    return kept;
+  });
+}
+
+/** The word that makes a statement surely no query, such as CALL. Null for a query, and in doubt. */
+function statementWord(query: string, vendor: DatabaseVendor): string | null {
+  const code = codeOnly(query, vendor);
+  if (UNREAD.test(code) || (vendor === DATABASE_VENDOR.MYSQL && RUN_COMMENT.test(query))) return null;
+  if (!/^[\s(]*with\b/i.test(code)) return NO_QUERY.exec(code)?.[1]?.toUpperCase() ?? null;
+  const outside = outsideParentheses(code);
+  return AFTER_RECURSION.test(outside) ? null : AFTER_WITH.exec(outside)?.[1]?.toUpperCase() ?? null;
+}
+
+/**
+ * The word of a statement on which every poll of a source that marks its rows surely fails (D-565), or null. Marking each
+ * row adds a lock, unless the text has one. Marking all rows once reads through a cursor on PostgreSQL.
+ */
+export function refusedStatement(query: string, vendor: DatabaseVendor, marks: 'EACH_ROW' | 'ONCE'): string | null {
+  const runs = marks === 'ONCE' ? vendor === DATABASE_VENDOR.MYSQL : HAS_OWN_LOCK.test(codeOnly(query, vendor));
+  return runs ? null : statementWord(query, vendor);
+}
+
 /** Whether there is surely a second statement. */
 export function hasSecondStatement(query: string, vendor: DatabaseVendor): boolean {
   const code = codeOnly(query, vendor);

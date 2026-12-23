@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hasSecondStatement, readsOnly } from '../reads-only.js';
+import { hasSecondStatement, readsOnly, refusedStatement } from '../reads-only.js';
 
 const BOTH = ['postgresql', 'mysql'] as const;
 
@@ -88,6 +88,69 @@ describe('readsOnly', () => {
     readsOnly(`SELECT 1 ${'; '.repeat(50_000)}`, 'postgresql');
     readsOnly(`SELECT ${'from a '.repeat(20_000)}`, 'postgresql');
     readsOnly(`SELECT '${'a'.repeat(200_000)}'`, 'postgresql');
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe('refusedStatement', () => {
+  it.each(BOTH.flatMap((vendor) => ([
+    ['CALL due()', 'CALL'],
+    ['/* orders */ (call due(1));', 'CALL'],
+    ['UPDATE t SET done = true WHERE NOT done RETURNING *', 'UPDATE'],
+    ["DELETE FROM t WHERE note = 'for update' RETURNING *;", 'DELETE'],
+    ['INSERT INTO log (id) SELECT id FROM t RETURNING *', 'INSERT'],
+    ['UPDATE t SET done = true WHERE id IN (SELECT id FROM t FOR NO KEY UPDATE) RETURNING *', 'UPDATE'],
+    ['WITH due AS (SELECT id FROM t) UPDATE t SET done = true FROM due WHERE t.id = due.id RETURNING t.*', 'UPDATE'],
+    ['WITH a AS MATERIALIZED (SELECT 1), b (id) AS (SELECT (2)) DELETE FROM t USING b RETURNING *', 'DELETE'],
+    ['SHOW TABLES', 'SHOW'],
+  ] as const).map(([query, word]) => [vendor, query, word] as const)))('names what gets no lock (%s): %s', (vendor, query, word) => {
+    expect(refusedStatement(query, vendor, 'EACH_ROW')).toBe(word);
+    expect(refusedStatement(query, vendor, 'ONCE')).toBe(vendor === 'postgresql' ? word : null);
+  });
+
+  it.each(BOTH.flatMap((vendor) => [
+    'SELECT id, update FROM t',
+    ' (SELECT id FROM t)',
+    'TABLE t',
+    'VALUES (1)',
+    'WITH done AS (UPDATE t SET done = true RETURNING *) SELECT * FROM done',
+    'WITH a AS (SELECT 1) SELECT count(*) update FROM a',
+    'WITH a AS (SELECT 1) SELECT"id", count(*) update FROM a',
+    'WITH update AS (SELECT 1) SELECT * FROM update',
+    'WITH RECURSIVE r AS (SELECT 1 AS id) SEARCH DEPTH FIRST BY id SET o SELECT count(*) update FROM r',
+    'WITH a AS (SELECT 1',
+    'SELECT"id" FROM t',
+    "SELECT'ORU' AS type, id FROM t",
+    'WITH"a" AS (SELECT 1) SELECT * FROM a',
+    'SET STATEMENT max_statement_time=60 FOR SELECT id FROM t',
+    'EXPLAIN SELECT * FROM t',
+    "CALL due('",
+    '',
+  ].map((query) => [vendor, query] as const)))('is null for a query, and in doubt (%s): %s', (vendor, query) => {
+    expect([refusedStatement(query, vendor, 'EACH_ROW'), refusedStatement(query, vendor, 'ONCE')]).toEqual([null, null]);
+  });
+
+  it.each(['SELECT`id`,`name` FROM `orders`', '/*!50000 SELECT */ id FROM t', '/*!50000 SELECT */ replace (a, b, c) FROM t'])('is null for what only MySQL reads as a query: %s', (query) => {
+    expect(refusedStatement(query, 'mysql', 'EACH_ROW')).toBeNull();
+  });
+
+  it('is null for a query after a comment in a comment, which PostgreSQL allows', () => {
+    expect(refusedStatement('/* a /* b */ call it */ SELECT id FROM t', 'postgresql', 'EACH_ROW')).toBeNull();
+    expect(refusedStatement('/* /* */ call */ SELECT id FROM t', 'postgresql', 'ONCE')).toBeNull();
+  });
+
+  it.each(['UPDATE', 'SHARE'])('is null for a statement with a FOR %s of its own, which gets no lock added, but not for a cursor', (strength) => {
+    const query = `UPDATE t SET done = true WHERE id IN (SELECT id FROM t FOR ${strength} SKIP LOCKED) RETURNING *`;
+    expect(refusedStatement(query, 'postgresql', 'EACH_ROW')).toBeNull();
+    expect(refusedStatement(query, 'postgresql', 'ONCE')).toBe('UPDATE');
+  });
+
+  it('reads a long text in little time, also one with a lock in each parenthesis', () => {
+    const started = performance.now();
+    for (const text of [`SELECT 1 ${'from (for share '.repeat(20_000)}`, `WITH a AS ${'('.repeat(100_000)}`, `WITH a ${') '.repeat(100_000)}`, `WITH a AS ()${' '.repeat(200_000)}`]) {
+      refusedStatement(text, 'postgresql', 'EACH_ROW');
+      refusedStatement(text, 'mysql', 'ONCE');
+    }
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
