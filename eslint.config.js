@@ -57,6 +57,11 @@ const fixedPortSelectors = [
   { selector: 'CallExpression[callee.name=/^(mllpSource|mllpDestination|sendMllp)$/] > Literal[raw=/^[1-9][0-9_]*$/]:first-child', message: FIXED_PORT },
   { selector: ':matches(FunctionDeclaration, VariableDeclarator[init.type=/FunctionExpression$/])[id.name=/^(freePort|closedPort|getFreePort)$/]', message: FIXED_PORT },
 ];
+// A connector's files stay inside FILE_CONNECTOR_ROOTS (D-564).
+const localWriteSelectors = [
+  { selector: 'CallExpression[callee.object.name="fs"][callee.property.name=/^(writeFile|appendFile|copyFile|cp|createWriteStream|truncate)(Sync)?$/]', message: 'Write a local file with writeWithinRoots or openWithinRoots (packages/connectors/src/file/file-write.ts), which check the file that was opened.' },
+  { selector: 'CallExpression[callee.object.name="fs"][callee.property.name="open"] > Literal[value=/^[wa]\\+?$/]', message: 'Open a local file to write with openWithinRoots (packages/connectors/src/file/file-write.ts), which checks the file that was opened.' },
+];
 // A permission check goes through holdsPermission or can (@galvanigraph/core-models
 // authz, D-310), so the move to scoped grants changes one place, not every caller.
 const permissionCheckSelectors = [
@@ -103,6 +108,11 @@ export default tseslint.config(
       'no-console': 'warn',
       'no-restricted-syntax': ['error', ...sharedHelperSelectors],
     },
+  },
+  {
+    files: ['packages/connectors/src/**/*.ts'],
+    ignores: ['**/__tests__/**', '**/__fixtures__/**'],
+    rules: { 'no-restricted-syntax': ['error', ...sharedHelperSelectors, ...localWriteSelectors] },
   },
   {
     files: ['packages/connectors/src/**/__tests__/**/*.ts'],

@@ -43,6 +43,8 @@ e2e is the longest job whenever it runs. Since #182 every spec checks its result
 
 The specs run with `prefers-reduced-motion`, under which the theme opens menus and dialogs at once, so no step meets one that still moves (D-562). A check of an animation itself has to ask for `reducedMotion: 'no-preference'`.
 
+Playwright is held at 1.65.x, because the Chrome that comes with 1.66 and later now and then stops answering in the script editor (D-566). Dependabot offers no later one; #797 says how to tell when a newer one is safe. After a change of version, run `npx playwright install chromium` once on your own machine.
+
 ## When a browser test fails
 
 The `e2e` job uploads `test-results/` as the artifact `e2e-test-results`, kept for 14 days. For each failed test it has `error-context.md`, with the error and what was on the page at the end, and `trace.zip`, every step with the page as it was, the console and the requests. A failed test is not run again (`retries: 0`), so besides the job's log this is all there is to read (#773):

@@ -43,7 +43,8 @@ async function run(target: Queryable, sql: string, params: readonly unknown[], t
   // mysql2's own timeout does not cover preparing the statement.
   const [result] = await withTimeout(values.length > 0 ? target.execute(sql, values) : target.query(sql), timeoutMs, 'MySQL statement');
   if (Array.isArray(result)) {
-    const rows = result as Record<string, unknown>[];
+    // A CALL gives a list: every result of the procedure, and its status at the end. Mirth reads the first result too.
+    const rows = (Array.isArray(result[0]) ? result[0] : result) as Record<string, unknown>[];
     return { rows, rowCount: rows.length };
   }
   const header = result as mysql.ResultSetHeader;

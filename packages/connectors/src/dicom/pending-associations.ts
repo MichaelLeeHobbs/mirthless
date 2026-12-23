@@ -6,6 +6,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
+import { writeWithinRoots } from '../file/file-write.js';
 import { retryWhileInUse } from '../file-in-use.js';
 import { errorInfo, type ConnectorLogger } from '../logger.js';
 import { makeDirectory, syncDirectory, syncFile } from './durable-file.js';
@@ -78,7 +79,7 @@ export class PendingAssociations {
   async append(list: string, association: Omit<PendingAssociation, 'files'>, filePath: string): Promise<void> {
     const line: PendingLine = { file: path.basename(filePath), callingAE: association.callingAE, calledAE: association.calledAE };
     // The newline comes first, so a line cut short by a full disk does not spoil the next one.
-    await fs.appendFile(list, `\n${JSON.stringify(line)}`);
+    await writeWithinRoots(list, `\n${JSON.stringify(line)}`, 'append', this.options.roots);
     await syncFile(list);
     await syncDirectory(path.dirname(list));
   }

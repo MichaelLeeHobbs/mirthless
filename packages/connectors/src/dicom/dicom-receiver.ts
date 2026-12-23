@@ -14,6 +14,7 @@ import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, Ra
 import { dispatchFailure, INPUT_STATE } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
+import { folderWithinRoots } from '../file/file-write.js';
 import { moveWithoutReplacing } from '../file/file-move.js';
 import { retryWhileInUse } from '../file-in-use.js';
 import { createDimseReceiver, DIMSE_SOURCE } from './dcmjs-dimse-adapter.js';
@@ -659,8 +660,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
       await retryWhileInUse(() => fs.unlink(file));
       return;
     }
-    const target = await resolveWithinRoots(this.config.moveToDirectory, this.config.roots);
-    await fs.mkdir(target, { recursive: true });
+    const target = await folderWithinRoots(this.config.moveToDirectory, this.config.roots);
     if (target === path.dirname(file)) return;
     await retryWhileInUse(() => moveWithoutReplacing(file, path.join(target, path.basename(file))));
   }

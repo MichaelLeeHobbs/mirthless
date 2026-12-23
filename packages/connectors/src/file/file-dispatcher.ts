@@ -7,6 +7,7 @@ import { retryWhileInUse } from '../file-in-use.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { tempFileName } from '../temp-file.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from './file-roots.js';
+import { folderWithinRoots, openWithinRoots, writeWithinRoots } from './file-write.js';
 import { retryUnlessWritten } from './file-version.js';
 
 export interface FileDispatcherConfig {
@@ -101,8 +102,7 @@ export class FileDispatcher implements DestinationConnectorRuntime {
 
       // Checked on every write, not only at deploy: the directory or the file may
       // have been replaced by a symlink, and the name pattern may hold `..`.
-      const directory = await resolveWithinRoots(this.config.directory, this.config.roots);
-      await fs.mkdir(directory, { recursive: true });
+      const directory = await folderWithinRoots(this.config.directory, this.config.roots);
 
       const context: Record<string, string> = {
         messageId: String(message.messageId),
@@ -112,12 +112,10 @@ export class FileDispatcher implements DestinationConnectorRuntime {
       const filename = resolveOutputFilename(this.config.outputPattern, context);
       const outputPath = await resolveWithinRoots(path.join(directory, filename), this.config.roots);
 
-      if (this.config.appendMode) {
-        await this.naming(outputPath, fs.appendFile(outputPath, bytes));
-      } else if (this.config.tempFileEnabled) {
+      if (this.config.tempFileEnabled && !this.config.appendMode) {
         await this.writeViaTempFile(outputPath, bytes, signal);
       } else {
-        await this.naming(outputPath, fs.writeFile(outputPath, bytes));
+        await this.writeInPlace(outputPath, bytes);
       }
 
       return { status: 'SENT' as const, content: outputPath };
@@ -142,21 +140,20 @@ export class FileDispatcher implements DestinationConnectorRuntime {
     });
   }
 
-  /** Node's error for a write that stops part-way (a full disk) does not name the file. */
-  private async naming(outputPath: string, written: Promise<void>): Promise<void> {
+  private async writeInPlace(outputPath: string, bytes: Buffer): Promise<void> {
+    const file = await openWithinRoots(outputPath, this.config.appendMode ? 'append' : 'replace', this.config.roots);
     try {
-      await written;
+      await file.writeFile(bytes).finally(() => file.close());
     } catch (err) {
-      // Not opened, so nothing is in it.
-      if (!(err instanceof Error) || ('syscall' in err && err.syscall === 'open')) throw err;
-      throw new Error(`${err.message}; ${outputPath} may hold part of this message`, { cause: err });
+      // Node's error for a write that stops part-way (a full disk) does not name the file.
+      throw err instanceof Error ? new Error(`${err.message}; ${outputPath} may hold part of this message`, { cause: err }) : err;
     }
   }
 
   private async writeViaTempFile(outputPath: string, bytes: Buffer, signal: AbortSignal): Promise<void> {
     const tmpPath = path.join(path.dirname(outputPath), tempFileName());
     try {
-      await fs.writeFile(tmpPath, bytes);
+      await writeWithinRoots(tmpPath, bytes, 'new', this.config.roots);
       // A later message may have written the same file while this one waited.
       await retryUnlessWritten(outputPath, () => fs.rename(tmpPath, outputPath), signal);
     } catch (err) {
