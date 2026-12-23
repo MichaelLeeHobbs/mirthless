@@ -57,6 +57,8 @@ interface Hl7Segment {
   readonly name: string;
   /** Get the first value at a path, as encoded. */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Get everything at a path as encoded: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
   /** Get the decoded text at a path (escape sequences resolved, a line break as "\n"). */
@@ -82,6 +84,7 @@ interface Hl7Segment {
 /** One repetition of a field. Its paths are those of the field: repetition.get("PID.3.5"). */
 interface Hl7Repetition {
   get(path: string): string | undefined;
+  find(path: string): string | undefined;
   getRaw(path: string): string | undefined;
   getText(path: string): string | undefined;
   isNull(path: string): boolean;
@@ -349,3 +352,9 @@ declare var Hash: HashHelpers;
 
 /** Make a new random UUID. */
 declare function newUUID(): string;
+
+/**
+ * Stands where the Mirth import could not convert a piece of a script, and stops the script. The
+ * channel cannot be deployed while there is one: put what it should do in its place.
+ */
+declare function notConverted(mirth: string, why: string): any;

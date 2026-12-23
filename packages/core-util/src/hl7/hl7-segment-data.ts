@@ -27,6 +27,29 @@ export function readFirst(segment: SegmentData, p: Hl7Path): string | undefined 
   return asString(value);
 }
 
+/**
+ * The value in each repetition of a field; a component is whole, with its subcomponents. A field that is
+ * there but empty has one repetition, and one past the end of its segment none.
+ */
+export function valuesOf(segment: SegmentData, p: Hl7Path, enc: Hl7Encoding): ReadonlyArray<string | undefined> {
+  const field = p.field ?? 0;
+  if (field > highestKey(segment)) return [];
+  const repetitions = (segment[String(field)] ?? {}) as Record<string, Record<string, Record<string, string>>>;
+  if (p.segment === 'MSH' && field <= 2) return [asString(repetitions)];
+  const count = Math.max(1, highestKey(repetitions));
+  return Array.from({ length: count }, (_, at) => at + 1).map((key) => {
+    const component = repetitions[String(key)]?.[String(p.component ?? 1)];
+    if (!component) return undefined;
+    return p.subComponent === undefined ? serializeSubComponents(component, enc) : component[String(p.subComponent)];
+  });
+}
+
+/** The first of them that is not blank, or the one repetition the path names if that is not. */
+export function firstText(values: ReadonlyArray<string | undefined>, p: Hl7Path, oneRepetition: boolean): string | undefined {
+  const named = oneRepetition ? values.slice(p.fieldRepetition! - 1, p.fieldRepetition) : values;
+  return named.find((text) => text !== undefined && text.trim() !== '');
+}
+
 /** Everything at the depth the path names, as encoded. */
 export function readRaw(segment: SegmentData, p: Hl7Path, enc: Hl7Encoding): string | undefined {
   if (p.field === undefined) return serializeSegment(segment, enc);
