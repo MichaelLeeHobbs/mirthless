@@ -9,6 +9,7 @@ import type { SourceConnectorRuntime, SourceFatalHandler, SourceHealthHandler, M
 import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { withTimeout } from '../timeout.js';
+import { retryWaitMs } from '../retry-wait.js';
 import { closeQuietly, HALT_CLOSE_MS, STOP_CLOSE_MS } from '../client-lifecycle.js';
 import { charsetFlag, decodePayload, warnOfCharset } from '../encoding.js';
 import { DEFAULT_MAX_STORE_ATTEMPTS, type QueueCharset } from '@galvanigraph/core-models';
@@ -118,7 +119,6 @@ export class KafkaReceiver implements SourceConnectorRuntime {
     });
   }
 
-  /** Join the group; a broker that cannot be reached fails the start. */
   async onStart(): Promise<Result<void>> {
     return tryCatch(async () => {
       if (!this.dispatcher) throw new Error('Dispatcher not set — call setDispatcher before start');
@@ -127,11 +127,7 @@ export class KafkaReceiver implements SourceConnectorRuntime {
       this.earlier = this.run;
       this.run = run;
       await this.earlierEnds();
-      if (run.live) run.subscription = await this.subscribe(this.config);
-      if (!run.live) {
-        await this.closeSubscription(run, true, HALT_CLOSE_MS);
-        throw new Error('The source was stopped before it had started');
-      }
+      if (!run.live) throw new Error('The source was stopped before it had started');
       this.failures.clear();
       run.loop = this.consumeWhileLive(run);
     });
@@ -179,23 +175,26 @@ export class KafkaReceiver implements SourceConnectorRuntime {
   }
 
   private async consumeWhileLive(run: Run): Promise<void> {
+    let failures = 0;
     while (run.live) {
       try {
         run.subscription ??= await this.subscribe(this.config);
         // A stop or halt during the subscribe above must not leave it open.
         if (run.live) {
           this.health(null);
+          failures = 0;
           await this.consume(run, run.subscription);
         }
       } catch (err) {
         if (run.live) {
-          this.logger.error({ ...errorInfo(err), topic: this.config.topic }, 'Kafka consumer failed; rejoining from the last committed offset');
+          this.logger.error({ ...errorInfo(err), topic: this.config.topic }, 'Kafka consumer failed or could not join; trying again from the last committed offset');
           if (run.subscription) this.health(null);
           this.health(stderr(err));
         }
       }
       await this.closeSubscription(run, run.live || run.halted.signal.aborted, STOP_CLOSE_MS);
-      if (run.live) await this.pause(run);
+      failures += 1;
+      if (run.live) await this.pause(run, retryWaitMs(failures, this.retryDelayMs));
     }
   }
 
@@ -293,9 +292,9 @@ export class KafkaReceiver implements SourceConnectorRuntime {
     });
   }
 
-  private async pause(run: Run): Promise<void> {
+  private async pause(run: Run, waitMs: number): Promise<void> {
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, this.retryDelayMs);
+      const timer = setTimeout(resolve, waitMs);
       run.wake = (): void => { clearTimeout(timer); resolve(); };
     });
     run.wake = null;

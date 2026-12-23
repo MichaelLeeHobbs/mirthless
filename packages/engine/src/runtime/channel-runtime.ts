@@ -128,6 +128,9 @@ export class ChannelRuntime {
       const { config } = this;
       if (!config) throw new Error('Channel not deployed');
 
+      // Before the source starts: one whose partner is away reports it, and goes on trying.
+      const running = new AbortController();
+      this.runController = running;
       const started: RuntimeConnector[] = [];
       const connectors: ReadonlyArray<readonly [string, RuntimeConnector]> = [
         ...[...config.destinations].map(([id, dest]) => [`Destination ${String(id)}`, dest] as const),
@@ -136,13 +139,13 @@ export class ChannelRuntime {
       for (const [name, connector] of connectors) {
         const result = await connector.onStart();
         if (!result.ok) {
+          running.abort();
           await Promise.all(started.map((c) => c.onStop()));
           throw new Error(`${name} start failed: ${result.error.message}`);
         }
         started.push(connector);
       }
 
-      this.runController = new AbortController();
       this.state = 'STARTED';
     });
   }
