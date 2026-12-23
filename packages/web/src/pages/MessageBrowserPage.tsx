@@ -321,7 +321,7 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
       )}
 
       {selectedMessageId !== null && (
-        <MessageDetailPanel channelId={channelId} messageId={selectedMessageId} channelDeleted={channelDeleted} codePoints={hexCodePoints(channel)} />
+        <MessageDetailPanel channelId={channelId} messageId={selectedMessageId} channelDeleted={channelDeleted} codePoints={hexCodePoints(channel)} onOpenMessage={setSelectedMessageId} />
       )}
 
       <BulkMessageActionsToolbar

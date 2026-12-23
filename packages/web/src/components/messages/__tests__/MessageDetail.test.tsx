@@ -7,14 +7,18 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@mui/material/styles';
 import { withScriptLogRun } from '@galvanigraph/core-models';
 import { lightTheme } from '../../../styles/theme.js';
+import type { MessageLineage } from '../../../hooks/use-messages.js';
 
 const idle = (): Record<string, unknown> => ({ mutate: vi.fn(), isPending: false });
 let content: Readonly<Record<string, string>> = {};
 let destinations: readonly Record<string, unknown>[] = [];
+const FIRST = { original: null, later: [], moreLater: false };
+let lineage: MessageLineage = FIRST;
+const openMessage = vi.fn();
 vi.mock('../../../hooks/use-messages.js', () => ({
   useMessageDetail: () => ({
     data: {
-      messageId: 7, receivedAt: '2026-11-25T10:00:00Z', processedAt: null, processed: true,
+      messageId: 7, receivedAt: '2026-11-25T10:00:00Z', processedAt: null, processed: true, lineage,
       connectors: [{ metaDataId: 0, connectorName: 'Source', status: 'TRANSFORMED', sendAttempts: 0, content }, ...destinations],
     },
     isLoading: false, error: null,
@@ -31,7 +35,7 @@ const { MessageDetailPanel } = await import('../MessageDetail.js');
 const client = new QueryClient();
 const panel = (channelDeleted: boolean, codePoints = false): ReactElement => (
   <QueryClientProvider client={client}>
-    <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={channelDeleted} codePoints={codePoints} /></ThemeProvider>
+    <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={channelDeleted} codePoints={codePoints} onOpenMessage={openMessage} /></ThemeProvider>
   </QueryClientProvider>
 );
 
@@ -46,7 +50,42 @@ function open(stored: Readonly<Record<string, string>>): void {
 
 const LOG = withScriptLogRun(null, { script: 'Source filter', lines: [{ level: 'WARN', time: '2026-11-25T10:00:00.000Z', text: 'no MRN' }], leftOut: 2 });
 
-afterEach(() => { cleanup(); destinations = []; });
+afterEach(() => { cleanup(); destinations = []; lineage = FIRST; openMessage.mockReset(); });
+
+describe('MSG-REP-02: a message that was reprocessed', () => {
+  it('leads to the messages made of it', () => {
+    lineage = { original: null, later: [9, 12], moreLater: false };
+    open({ raw: 'a' });
+
+    fireEvent.click(screen.getByRole('button', { name: '#12' }));
+
+    expect(screen.getByText(/^Reprocessed as/).textContent).toBe('Reprocessed as #9, #12');
+    expect(openMessage).toHaveBeenCalledExactlyOnceWith(12);
+  });
+
+  it('leads to the one it was made of, and says that there are more', () => {
+    lineage = { original: { messageId: 3, stored: true }, later: [9], moreLater: true };
+    open({ raw: 'a' });
+
+    fireEvent.click(screen.getByRole('button', { name: '#3' }));
+
+    expect(openMessage).toHaveBeenCalledExactlyOnceWith(3);
+    expect(screen.getByText(/reprocessed again as/).textContent).toBe('The same message was reprocessed again as #9 and more');
+  });
+
+  it('names one that is deleted without a link to it', () => {
+    lineage = { original: { messageId: 3, stored: false }, later: [], moreLater: false };
+    open({ raw: 'a' });
+
+    expect(screen.getByText('Reprocessed from #3, which is deleted')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '#3' })).toBeNull();
+  });
+
+  it('says nothing of a message that never was', () => {
+    open({ raw: 'a' });
+    expect(screen.queryByText(/reprocessed/i)).toBeNull();
+  });
+});
 
 // A deleted channel's messages cannot be sent again: nothing would deliver them (#202).
 describe('the resend of a destination', () => {

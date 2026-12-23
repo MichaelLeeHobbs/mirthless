@@ -472,7 +472,7 @@ export function route(pathname, search) {
   if (p === '/channels/c7') return sftpDetail;
   if (p === '/channels/c1/messages' || p === '/channels/c5/messages') return { items: messages, total: 48211, limit: 25, offset: 0 };
   const opened = messages.find((m) => p === `/channels/c1/messages/${String(m.messageId)}` || p === `/channels/c5/messages/${String(m.messageId)}`);
-  if (opened) return { ...opened, serverId: 'server-01', connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? (opened.messageId === 48211 ? { raw: HL7_RAW, scriptLog: SCRIPT_LOG } : { scriptLog: SCRIPT_LOG }) : STORED_ANSWER })) };
+  if (opened) return { ...opened, serverId: 'server-01', lineage: { original: opened.messageId === 48211 ? { messageId: 48102, stored: true } : null, later: [], moreLater: false }, connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? (opened.messageId === 48211 ? { raw: HL7_RAW, scriptLog: SCRIPT_LOG } : { scriptLog: SCRIPT_LOG }) : STORED_ANSWER })) };
   if (p === '/messages') {
     const items = search.includes('status=ERROR') ? traffic.filter((t) => t.status === 'ERROR') : traffic;
     return { items, total: items.length, limit: 25, offset: 0 };

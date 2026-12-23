@@ -40,7 +40,7 @@ function answer(path: string): unknown {
     return { items, channelDeleted: false, total: rows.length, limit, offset };
   }
   if (url.pathname.startsWith('/channels/c1/messages/')) {
-    return { messageId: 1025, correlationId: 'x', receivedAt: AT, processed: true, processedAt: AT, serverId: null, connectors: [] };
+    return { messageId: 1025, correlationId: 'x', receivedAt: AT, processed: true, processedAt: AT, serverId: null, lineage: { original: null, later: [], moreLater: false }, connectors: [] };
   }
   const [page, pageSize] = [number('page'), number('pageSize')];
   const shown = rows.slice((page - 1) * pageSize, page * pageSize);

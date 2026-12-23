@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { pgTable, uuid, varchar, timestamp, boolean, bigint, bigserial, primaryKey, index } from 'drizzle-orm/pg-core';
 
 export const messages = pgTable('messages', {
@@ -16,6 +17,7 @@ export const messages = pgTable('messages', {
   index('messages_received_idx').on(table.channelId, table.receivedAt),
   index('messages_processed_idx').on(table.channelId, table.processed),
   index('messages_correlation_idx').on(table.correlationId),
+  index('messages_original_idx').on(table.channelId, table.originalMessageId).where(sql`original_message_id IS NOT NULL`),
 ]);
 
 export type Message = typeof messages.$inferSelect;
