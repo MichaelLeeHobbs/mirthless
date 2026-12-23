@@ -62,6 +62,17 @@ describeIntegration('a list read page by page, of rows that nothing but their id
     expect(read.map((m) => m.messageId)).toEqual(expected);
   });
 
+  it.each([['desc', DESCENDING], ['asc', [...DESCENDING].reverse()]] as const)('the message browser shows each message once by a metadata column that has one value, %s', async (sortDir, expected) => {
+    const { MessageQueryService } = await import('../../src/services/message-query.service.js');
+    const channelId = newChannelId();
+    await messagesOfOneTime(channelId);
+    await mods.db.insert(mods.schema.messageCustomMetadata).values(STORED.map((messageId) => ({ channelId, messageId, metaDataId: 0, metadata: { SITE: 'NORTH' } })));
+
+    const read = await pages(async (offset) => unwrap(await MessageQueryService.searchMessages(channelId, { status: undefined, limit: PAGE, offset, sort: 'receivedAt', sortMetaDataColumn: 'SITE', sortDir })).items, COUNT);
+
+    expect(read.map((m) => m.messageId)).toEqual(expected);
+  });
+
   it('a message export that is cut short has the messages with the highest ids', async () => {
     const { MessageExportService } = await import('../../src/services/message-export.service.js');
     const channelId = newChannelId();

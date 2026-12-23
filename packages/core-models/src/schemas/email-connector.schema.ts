@@ -3,6 +3,7 @@
 import { z } from 'zod/v4';
 import {
   connectorPortSchema,
+  mailTlsSchema,
   requiredTextSchema,
   trimmedTextSchema,
   pollingIntervalSchema,
@@ -20,6 +21,9 @@ export const emailSourceObjectSchema = z.strictObject({
   port: connectorPortSchema.default(993),
   /** Implicit TLS. */
   secure: z.boolean().default(true),
+  /** Refuse to sign in unless the server offers STARTTLS. Means nothing with `secure`. */
+  requireTLS: z.boolean().default(false),
+  tls: mailTlsSchema,
   username: requiredTextSchema,
   password: requiredTextSchema,
   protocol: z.enum(EMAIL_PROTOCOLS).default('IMAP'),

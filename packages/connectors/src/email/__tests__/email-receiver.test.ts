@@ -25,6 +25,7 @@ function makeConfig(overrides?: Partial<EmailReceiverConfig>): EmailReceiverConf
     host: 'mail.example.com',
     port: 993,
     secure: true,
+    requireTLS: false,
     username: 'user@example.com',
     password: 'secret',
     protocol: EMAIL_PROTOCOL.IMAP,

@@ -39,7 +39,9 @@ const VALUE_HAS_COLUMN = { path: ['metaDataColumn'], message: 'Say which metadat
 export const messageSearchQuerySchema = messageFilterSchema.extend({
   limit: z.coerce.number().int().positive().max(MESSAGE_PAGE_MAX).default(MESSAGE_PAGE_DEFAULT),
   offset: z.coerce.number().int().nonnegative().default(0),
-  sort: z.enum(['receivedAt', 'messageId', 'status']).default('receivedAt'),
+  sort: z.enum(['receivedAt', 'messageId']).default('receivedAt'),
+  /** A custom metadata column, in the place of `sort`. */
+  sortMetaDataColumn: z.string().min(1).max(METADATA_COLUMN_NAME_MAX).optional(),
   sortDir: z.enum(['asc', 'desc']).default('desc'),
 }).refine(valueHasColumn, VALUE_HAS_COLUMN);
 

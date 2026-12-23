@@ -19,6 +19,7 @@ import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogContent from '@mui/material/DialogContent';
 import DialogActions from '@mui/material/DialogActions';
+import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Switch from '@mui/material/Switch';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -27,7 +28,7 @@ import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import StorageIcon from '@mui/icons-material/Storage';
-import { changedLoginFields } from '@galvanigraph/core-models';
+import { changedLoginFields, DB_DRIVER, defaultDatabasePort, DRIVER_VENDOR, type DbDriver } from '@galvanigraph/core-models';
 import {
   useDataSources,
   useCreateDataSource,
@@ -36,6 +37,7 @@ import {
   useTestDataSource,
   type DataSourceSummary,
 } from '../hooks/use-datasources.js';
+import { DATABASE_VENDOR_OPTIONS, databaseHostHelp } from '../components/channels/common/DatabaseVendorField.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { EmptyState } from '../components/common/states/EmptyState.js';
@@ -47,6 +49,7 @@ import { PERMISSION } from '../lib/permissions.js';
 interface FormState {
   name: string;
   description: string;
+  driver: DbDriver;
   host: string;
   port: string;
   database: string;
@@ -60,14 +63,23 @@ interface FormState {
 }
 
 const EMPTY_FORM: FormState = {
-  name: '', description: '', host: '', port: '5432', database: '', user: '', password: '',
+  name: '', description: '', driver: DB_DRIVER.POSTGRES, host: '', port: '5432', database: '', user: '', password: '',
   readOnly: true, tls: false, maxConnections: '5', statementTimeoutMs: '30000', maxRows: '10000',
 };
 
+const driverLabel = (driver: DbDriver): string => DATABASE_VENDOR_OPTIONS.find(({ value }) => value === DRIVER_VENDOR[driver])?.label ?? driver;
+
+const defaultPort = (driver: DbDriver): string => String(defaultDatabasePort(DRIVER_VENDOR[driver]));
+
+/** A port that somebody typed stays. */
+function withDriver(form: FormState, driver: DbDriver): FormState {
+  return { ...form, driver, ...(form.port === defaultPort(form.driver) ? { port: defaultPort(driver) } : {}) };
+}
+
 /** The server refuses such an update without a password. */
 function changesConnection(form: FormState, stored: DataSourceSummary): boolean {
-  const { host, database, user, tls } = form;
-  return changedLoginFields(stored, { host, port: Number(form.port), database, user, tls }).length > 0;
+  const { driver, host, database, user, tls } = form;
+  return changedLoginFields(stored, { driver, host, port: Number(form.port), database, user, tls }).length > 0;
 }
 
 export function DataSourcesPage(): ReactNode {
@@ -104,7 +116,7 @@ export function DataSourcesPage(): ReactNode {
   const handleOpenEdit = (s: DataSourceSummary): void => {
     setEditing(s);
     setForm({
-      name: s.name, description: s.description, host: s.host, port: String(s.port),
+      name: s.name, description: s.description, driver: s.driver, host: s.host, port: String(s.port),
       database: s.database, user: s.user, password: '', readOnly: s.readOnly, tls: s.tls,
       maxConnections: String(s.maxConnections), statementTimeoutMs: String(s.statementTimeoutMs), maxRows: String(s.maxRows),
     });
@@ -122,7 +134,7 @@ export function DataSourcesPage(): ReactNode {
   const handleTest = (): void => {
     setTestResult(null);
     testSource.mutate(
-      { host: form.host, port: Number(form.port), database: form.database, user: form.user, password: form.password, tls: form.tls },
+      { driver: form.driver, host: form.host, port: Number(form.port), database: form.database, user: form.user, password: form.password, tls: form.tls },
       {
         onSuccess: (r) => { setTestResult({ ok: r.connected, message: r.connected ? 'Connected successfully.' : (r.error ?? 'Connection failed.') }); },
         onError: (e) => { setTestResult({ ok: false, message: e.message }); },
@@ -138,7 +150,7 @@ export function DataSourcesPage(): ReactNode {
     if (editing) {
       // Omit password when left blank so the stored credential is kept.
       const input = {
-        name: form.name, description: form.description, host: form.host, port: Number(form.port),
+        name: form.name, description: form.description, driver: form.driver, host: form.host, port: Number(form.port),
         database: form.database, user: form.user, readOnly: form.readOnly, tls: form.tls,
         maxConnections: Number(form.maxConnections), statementTimeoutMs: Number(form.statementTimeoutMs), maxRows: Number(form.maxRows),
         ...(form.password ? { password: form.password } : {}),
@@ -146,7 +158,7 @@ export function DataSourcesPage(): ReactNode {
       updateSource.mutate({ id: editing.id, input }, { onSuccess, onError });
     } else {
       createSource.mutate({
-        name: form.name, description: form.description, driver: 'postgres', host: form.host, port: Number(form.port),
+        name: form.name, description: form.description, driver: form.driver, host: form.host, port: Number(form.port),
         database: form.database, user: form.user, password: form.password, readOnly: form.readOnly, tls: form.tls,
         maxConnections: Number(form.maxConnections), statementTimeoutMs: Number(form.statementTimeoutMs), maxRows: Number(form.maxRows),
       }, { onSuccess, onError });
@@ -169,7 +181,7 @@ export function DataSourcesPage(): ReactNode {
     <Box>
       <PageHeader
         title="Data Sources"
-        description="Database connection profiles that channel scripts query via getResource-style dbQuery(). Credentials are encrypted at rest."
+        description="Database connection profiles that channel scripts query with dbQuery(). Credentials are encrypted at rest."
         isFetching={isFetching && !isLoading}
         actions={
           <Tooltip title={canWrite ? '' : 'Requires datasources:write permission'}>
@@ -189,6 +201,7 @@ export function DataSourcesPage(): ReactNode {
           <TableHead>
             <TableRow>
               <TableCell>Name</TableCell>
+              <TableCell>Type</TableCell>
               <TableCell>Connection</TableCell>
               <TableCell>User</TableCell>
               <TableCell>Mode</TableCell>
@@ -197,11 +210,12 @@ export function DataSourcesPage(): ReactNode {
           </TableHead>
           <TableBody>
             {isLoading ? (
-              <TableSkeleton rows={5} columns={5} />
+              <TableSkeleton rows={5} columns={6} />
             ) : sources && sources.length > 0 ? (
               sources.map((s) => (
                 <TableRow key={s.id} hover>
                   <TableCell><Typography variant="body2" sx={{ fontWeight: 500 }}>{s.name}</Typography></TableCell>
+                  <TableCell>{driverLabel(s.driver)}</TableCell>
                   <TableCell><Typography variant="caption">{s.host}:{s.port}/{s.database}</Typography></TableCell>
                   <TableCell>{s.user}</TableCell>
                   <TableCell>
@@ -232,7 +246,7 @@ export function DataSourcesPage(): ReactNode {
               ))
             ) : error ? null : (
               <TableRow>
-                <TableCell colSpan={5}>
+                <TableCell colSpan={6}>
                   <EmptyState
                     dense
                     icon={<StorageIcon />}
@@ -253,8 +267,21 @@ export function DataSourcesPage(): ReactNode {
           {testResult && <Alert severity={testResult.ok ? 'success' : 'error'} sx={{ mb: 2 }}>{testResult.message}</Alert>}
           <TextField autoFocus margin="dense" label="Name" fullWidth value={form.name} onChange={(e) => { setField('name', e.target.value); }} />
           <TextField margin="dense" label="Description" fullWidth value={form.description} onChange={(e) => { setField('description', e.target.value); }} />
+          <TextField
+            margin="dense"
+            label="Database type"
+            select
+            fullWidth
+            value={form.driver}
+            onChange={(e) => {
+              setForm((prev) => withDriver(prev, e.target.value as DbDriver));
+              setTestResult(null);
+            }}
+          >
+            {Object.values(DB_DRIVER).map((driver) => <MenuItem key={driver} value={driver}>{driverLabel(driver)}</MenuItem>)}
+          </TextField>
           <Stack direction="row" spacing={1}>
-            <TextField margin="dense" label="Host" fullWidth value={form.host} onChange={(e) => { setField('host', e.target.value); }} />
+            <TextField margin="dense" label="Host" fullWidth helperText={databaseHostHelp({ vendor: DRIVER_VENDOR[form.driver] })} value={form.host} onChange={(e) => { setField('host', e.target.value); }} />
             <TextField margin="dense" label="Port" type="number" sx={{ width: 120 }} value={form.port} onChange={(e) => { setField('port', e.target.value); }} />
           </Stack>
           <TextField margin="dense" label="Database" fullWidth value={form.database} onChange={(e) => { setField('database', e.target.value); }} />

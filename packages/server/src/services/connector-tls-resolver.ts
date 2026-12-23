@@ -94,6 +94,13 @@ export async function resolveQueueTls(
   return tryCatch(async () => (props['useTls'] === true ? resolveClientTls(props) : { ...props }));
 }
 
+/** Whether or not `secure` is on: an EMAIL source and an SMTP destination take STARTTLS wherever it is offered. */
+export async function resolveMailTls(
+  props: Readonly<Record<string, unknown>>,
+): Promise<Result<Record<string, unknown>>> {
+  return tryCatch(() => resolveClientTls(props));
+}
+
 async function resolveClientTls(props: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
   const bag = readTlsBag(props);
   const caCertId = optionalId(bag, 'caCertId');
@@ -146,5 +153,5 @@ export async function resolveHttpSourceTls(
 type TlsResolver = (properties: Readonly<Record<string, unknown>>) => Promise<Result<Record<string, unknown>>>;
 
 /** By connector type: the types that take certificates from the store. */
-export const SOURCE_TLS_RESOLVERS: Readonly<Record<string, TlsResolver>> = { HTTP: resolveHttpSourceTls, KAFKA: resolveQueueTls, AMQP: resolveQueueTls };
-export const DESTINATION_TLS_RESOLVERS: Readonly<Record<string, TlsResolver>> = { HTTP: resolveHttpDestinationTls, KAFKA: resolveQueueTls, AMQP: resolveQueueTls };
+export const SOURCE_TLS_RESOLVERS: Readonly<Record<string, TlsResolver>> = { HTTP: resolveHttpSourceTls, EMAIL: resolveMailTls, KAFKA: resolveQueueTls, AMQP: resolveQueueTls };
+export const DESTINATION_TLS_RESOLVERS: Readonly<Record<string, TlsResolver>> = { HTTP: resolveHttpDestinationTls, SMTP: resolveMailTls, KAFKA: resolveQueueTls, AMQP: resolveQueueTls };
