@@ -136,4 +136,4 @@ How message content in each format is read, shown to scripts, changed, written, 
 
 - DATA-CHR-01: source: #391, #427 (D-484); docs/user/connector-reference.md `charset` and `bodyCharset` rows; D-219 (a character set that cannot be decoded refuses to deploy).
 - DATA-CHR-02: source: D-334 (HTTP refuses), D-270 and D-483 (Kafka, AMQP, TCP/MLLP, File and SFTP flag), D-514 (so do the answers of TCP/MLLP, HTTP and FHIR partners), #369; AGENTS.md "Messages must never be silently lost, duplicated, or corrupted". The outgoing half: D-358, D-419. Conflict: D-334 refuses and D-270 stores with a flag; both kept, as each decision gives its reason.
-- DATA-CHR-03: source: docs/user/capabilities.md "Binary messages over TCP and HTTP" (Partial); docs/progress/ROADMAP.md 10; #342 item 4. Which connectors accept and write binary belongs to the Connectors area.
+- DATA-CHR-03: source: docs/user/capabilities.md "Binary messages over TCP and HTTP" (Partial); docs/progress/ROADMAP.md 10; D-585 for HTTP. Which connectors accept and write binary belongs to the Connectors area.

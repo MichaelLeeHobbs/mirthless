@@ -102,6 +102,7 @@ export const channels = pgTable('channels', {
   // Source connector (always exactly one — inline rather than separate join)
   sourceConnectorType: varchar('source_connector_type', { length: 50 }).notNull(),
   sourceConnectorProperties: jsonb('source_connector_properties').notNull().$type<Record<string, unknown>>(),
+  sourcePendingCredentials: jsonb('source_pending_credentials').$type<PendingCredentials>(), // masks of an imported file (D-623)
 
   // Response handling
   responseMode: varchar('response_mode', { length: 30 }).notNull().default('AUTO_AFTER_DESTINATIONS'),
@@ -131,6 +132,7 @@ export const channelConnectors = pgTable('channel_connectors', {
   enabled: boolean('enabled').notNull().default(true),
   connectorType: varchar('connector_type', { length: 50 }).notNull(),
   properties: jsonb('properties').notNull().$type<Record<string, unknown>>(),
+  pendingCredentials: jsonb('pending_credentials').$type<PendingCredentials>(), // As for the source
 
   // Queue settings
   queueMode: varchar('queue_mode', { length: 20 }).notNull().default('NEVER'), // 'NEVER' | 'ON_FAILURE' | 'ALWAYS'

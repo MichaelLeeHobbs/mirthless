@@ -139,7 +139,7 @@ A step that cannot set its field fails the message. It never leaves the field ou
 | `tmp` | object/string | In a filter or transformer with an [outbound template](#outbound-templates), the message made from it. Everywhere else it is `msg`. |
 | `rawData` | string | The original raw content string. |
 
-A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
+A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement. For an HTTP source any script can also choose [the status and the headers of the answer](connector-reference.md#a-status-and-headers-of-your-own).
 
 ### Outbound templates
 
@@ -200,10 +200,10 @@ down the list decides.
 
 | Global | Access | Scope |
 |---|---|---|
-| `sourceMap` | read-only (frozen) | Changing an entry or replacing the map throws, `$s(key, value)` too; put a value of your own in `channelMap`. (A change inside an object that an entry holds does not throw, and is gone when the script ends.) Set by the source connector for this message. For one that a script of another channel sent with `routeMessage`, it is `{ connectorType: 'SCRIPT', channelHops }`, whatever the source of this channel is (but always empty in the script of a JavaScript destination); `channelHops` is how many times the message has gone from channel to channel. |
+| `sourceMap` | read-only (frozen) | Changing an entry or replacing the map throws, `$s(key, value)` too; put a value of your own in `channelMap`. (A change inside an object that an entry holds does not throw, and is gone when the script ends.) Set by the source connector for this message; [an HTTP source](connector-reference.md#http-what-it-does) has the method, path, headers and query parameters there. For one that a script of another channel sent with `routeMessage`, it is `{ connectorType: 'SCRIPT', channelHops }`, whatever the source of this channel is (but always empty in the script of a JavaScript destination); `channelHops` is how many times the message has gone from channel to channel. |
 | `channelMap` | read/write | Per message: from the source to every destination and the postprocessor. |
 | `connectorMap` | read/write | Per-destination scope. |
-| `responseMap` | read/write | Response values (available in the postprocessor). A destination that delivered has an entry under its name, `{ status, content }`, with `charsetError` when [bytes of the answer could not be read](connector-reference.md#answers-that-could-not-be-read-as-they-were-sent). |
+| `responseMap` | read/write | Response values (available in the postprocessor). A destination that delivered has an entry under its name, `{ status, content }`, with `charsetError` when [bytes of the answer could not be read](connector-reference.md#answers-that-could-not-be-read-as-they-were-sent), and with `statusCode` and `headers` for [an answer over HTTP](connector-reference.md#the-status-and-headers-of-an-answer). |
 | `globalChannelMap` | read/write | Per-channel, persists across messages within a deployment. |
 | `globalMap` | read/write | Global across all channels; flushed to the database. |
 | `configMap` | read-only (frozen) | Configuration values loaded at deploy time. Writing throws (strict mode). |
