@@ -9,13 +9,15 @@
 
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
-| 1 | Email section visible in Settings | Navigate to Settings page | An Email section after General, with SMTP server, Port, Use TLS, Require STARTTLS, From address, Username and Password | |
+| 1 | Email section visible in Settings | Navigate to Settings page | An Email section after General, with SMTP server, Port, Use TLS, Require STARTTLS, Trust CA, From address, Username and Password | |
 | 2 | SMTP host setting editable | Enter a host name as the SMTP server | Field accepts text input, and a bar with Save changes appears | |
 | 3 | SMTP port setting editable | Enter port number (e.g. 587) | Field accepts numeric input | |
 | 4 | SMTP secure toggle works | Toggle Use TLS | Switch goes on and off | |
 | 5 | SMTP from address editable | Enter sender email address | Field accepts text input | |
 | 6 | SMTP auth_user editable | Enter authentication username | Field accepts text input | |
 | 7 | SMTP auth_pass masked | Type into Password | Dots, not plain text, until the eye button is used. A stored password is never shown: the field is empty and says "Saved. Type to replace." | |
+| 7a | A mail server with a private CA | Store its CA under Certificates, pick it as Trust CA, type the password again, save, trigger an alert | The Password field says that it is cleared as soon as Trust CA changes. The email arrives | |
+| 7b | The CA is deleted | Delete that certificate, trigger an alert | No email sent. The warnings name "The CA certificate in the email settings (smtp.ca_cert_id)" | |
 | 8 | Save SMTP settings | Configure all fields, click Save changes | Success message, settings persisted | |
 
 ## Email Service

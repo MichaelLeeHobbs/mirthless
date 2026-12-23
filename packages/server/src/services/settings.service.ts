@@ -1,7 +1,7 @@
 import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
-import { isQueueCheckSeconds, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, type UpsertSettingInput } from '@galvanigraph/core-models';
+import { idSchema, isQueueCheckSeconds, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, type UpsertSettingInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
@@ -41,7 +41,9 @@ function toReadDetail(row: typeof systemSettings.$inferSelect): SettingDetail {
   return { ...detail, value: redactSettingValue(detail.key, detail.type, detail.value) };
 }
 
-const SMTP_HOST = 'smtp.host';
+/** They say which server gets the password: the CA is who may vouch for the host. */
+const SMTP_CA = 'smtp.ca_cert_id';
+const SMTP_SERVER: readonly string[] = ['smtp.host', SMTP_CA];
 const SMTP_PASSWORD = 'smtp.auth_pass';
 
 /**
@@ -49,7 +51,7 @@ const SMTP_PASSWORD = 'smtp.auth_pass';
  * a host saved beside a password being saved would keep it (D-332).
  */
 async function lockSmtp(tx: DbTransaction, keys: readonly string[]): Promise<void> {
-  if (!keys.includes(SMTP_HOST) && !keys.includes(SMTP_PASSWORD)) return;
+  if (!keys.some((key) => key === SMTP_PASSWORD || SMTP_SERVER.includes(key))) return;
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('settings.smtp_password'))`);
 }
 
@@ -62,15 +64,29 @@ async function clearPassword(tx: DbTransaction): Promise<boolean> {
 }
 
 /**
- * The password was typed for the host that was there: kept, a settings writer who never sees it
+ * The password was typed for the server that was there: kept, a settings writer who never sees it
  * could have it sent to a server of theirs (D-332). A save that sets the password too keeps that one.
  */
-async function clearPasswordOfChangedHost(tx: DbTransaction, inputs: readonly UpsertSettingInput[]): Promise<boolean> {
-  const hosts = inputs.filter((i) => i.key === SMTP_HOST);
-  if (hosts.length === 0 || inputs.some((i) => i.key === SMTP_PASSWORD)) return false;
-  const [stored] = await tx.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SMTP_HOST));
-  if (hosts.every((h) => (h.value ?? '') === (stored?.value ?? ''))) return false;
+async function clearPasswordOfChangedServer(tx: DbTransaction, inputs: readonly Pick<UpsertSettingInput, 'key' | 'value'>[]): Promise<boolean> {
+  const server = inputs.filter(({ key }) => SMTP_SERVER.includes(key));
+  if (server.length === 0 || inputs.some((i) => i.key === SMTP_PASSWORD)) return false;
+  const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [...SMTP_SERVER]));
+  const stored = new Map(rows.map((row) => [row.key, row.value]));
+  if (server.every(({ key, value }) => (value ?? '') === (stored.get(key) ?? ''))) return false;
   return clearPassword(tx);
+}
+
+/**
+ * For a change of a stored certificate: another one under the id that the setting names changes who may vouch for the
+ * mail server, and leaves the setting as it is (D-598). Refused and not cleared, or a renewed CA would end alert email
+ * without a word.
+ */
+export async function refuseForAlertEmail(tx: DbTransaction, certificateId: string): Promise<void> {
+  await lockSmtp(tx, [SMTP_CA]);
+  const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [SMTP_CA, SMTP_PASSWORD]));
+  const stored = new Map(rows.map((row) => [row.key, row.value]));
+  if (!stored.get(SMTP_PASSWORD) || stored.get(SMTP_CA)?.toLowerCase() !== certificateId.toLowerCase()) return;
+  throw new ServiceError('CONFLICT', 'Alert email signs in to the mail server that this CA vouches for. Add the new CA as a certificate of its own, then pick it as Trust CA on the Settings page and type the password again');
 }
 
 /** Drizzle skips what is undefined: a stored setting keeps it, a new one takes the column's default. */
@@ -96,13 +112,20 @@ function refuseBadQueueCheck(inputs: readonly UpsertSettingInput[]): void {
   throw new ServiceError('INVALID_INPUT', `${QUEUE_CHECK_SETTING} must be whole seconds from ${String(QUEUE_CHECK_SECONDS.min)} to ${String(QUEUE_CHECK_SECONDS.max)}`);
 }
 
+/** The text would be repeated in the error of each alert email, where a pasted key would be shown. */
+function refuseBadCa(inputs: readonly UpsertSettingInput[]): void {
+  if (inputs.every(({ key, value }) => key !== SMTP_CA || !value || idSchema.safeParse(value).success)) return;
+  throw new ServiceError('INVALID_INPUT', `${SMTP_CA} must be the id of a stored certificate`);
+}
+
 async function saveAll(inputs: readonly UpsertSettingInput[]): Promise<{ readonly detail: readonly SettingDetail[]; readonly cleared: boolean; readonly schedule: PrunerSchedule | null }> {
   refuseMasked(inputs);
   refuseBadQueueCheck(inputs);
+  refuseBadCa(inputs);
   const keys = inputs.map((i) => i.key);
   const { value, schedule } = await changeSettings(keys, async (tx) => {
     await lockSmtp(tx, keys);
-    const cleared = await clearPasswordOfChangedHost(tx, inputs);
+    const cleared = await clearPasswordOfChangedServer(tx, inputs);
     const detail: SettingDetail[] = [];
     for (const input of inputs) detail.push(await upsertRow(tx, input));
     return { detail, cleared };
@@ -211,7 +234,7 @@ export class SettingsService {
 
       const { value: cleared, schedule } = await changeSettings([key], async (tx) => {
         await lockSmtp(tx, [key]);
-        const clears = key === SMTP_HOST && await clearPassword(tx);
+        const clears = await clearPasswordOfChangedServer(tx, [{ key, value: '' }]);
         await tx.delete(systemSettings).where(eq(systemSettings.key, key));
         return clears;
       });

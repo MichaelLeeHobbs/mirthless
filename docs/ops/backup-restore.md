@@ -202,7 +202,8 @@ A backup is complete or it fails: if a channel or a resource cannot be read, or 
   newly-created users have no usable password and must have one set (or the user
   re-created) out of band. This is intentional: config backups should be safe to store
   and diff without leaking secrets.
-- **Secret settings** (the alert email password) — exported as `__REDACTED__`. A restore keeps the value the server has, except that restoring another `smtp.host` clears the alert email password (the section counts it as skipped): type it again on the Settings page.
+- **Secret settings** (the alert email password) — exported as `__REDACTED__`. A restore keeps the value the server has, except that restoring another `smtp.host` or `smtp.ca_cert_id` clears the alert email password (the section counts it as skipped): type it again on the Settings page.
+- **Certificates**: the backup has only their ids, in the connectors and in `smtp.ca_cert_id` for alert email. On another server, store each certificate again and pick it: until then a channel that needs one does not deploy, and alert email fails.
 - **Channel connector credentials** — exported as `__REDACTED__`. A restore that overwrites keeps the stored one only while the connector is the same one and still goes to the same place as the same user, and clears it otherwise; a channel created by a restore has none. See [credentials](api-automation.md#credentials).
 - **The URL and secrets of alert webhooks**: left out; the backup has only the host, the names of the headers and the body. A restore that overwrites keeps the webhook of an alert that still has the same one. Otherwise the alert is restored without it, and the section's errors name the host: add the webhook again.
 - **JWT secret, database credentials, and other environment secrets** — these live in
