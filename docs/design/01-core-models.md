@@ -86,7 +86,8 @@ type MessageStorageMode = typeof MESSAGE_STORAGE_MODE[keyof typeof MESSAGE_STORA
 // | Sent              |      ✓      |     ✓      |  ✗  |    ✗     |    ✗     |
 // | Response          |      ✓      |     ✓      |  ✗  |    ✗     |    ✗     |
 // | Response Xformed  |      ✓      |     ✗      |  ✗  |    ✗     |    ✗     |
-// | Maps              |      ✓      |     ✓      |  ✗  |    ✗     |    ✗     |
+// | Source map        |      ✓      |     ✓      |  ✓  |    ✗     |    ✗     |
+// | Other maps        |      ✓      |     ✓      |  ✗  |    ✗     |    ✗     |
 // | Errors            |      ✓      |     ✓      |  ✓  |    ✓     |    ✗     |
 // | Custom Metadata   |      ✓      |     ✓      |  ✓  |    ✓     |    ✗     |
 // | Connector Status  |      ✓      |     ✓      |  ✓  |    ✓     |    ✗     |

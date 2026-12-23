@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Logger } from 'pino';
 import { StdError, type Result } from 'stderr-lib';
 import { runStartupSteps, rerunStep, StartupStatus, STARTUP_STEP, STARTUP_STEP_TIMEOUT_MS, type StartupDeps } from '../startup-steps.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const OK: Result<void> = { ok: true, value: undefined, error: null };
 
@@ -238,7 +239,7 @@ describe('runStartupSteps', () => {
     const h = harness({ startQueue: vi.fn(() => queueStarted) });
 
     const run = runStartupSteps(h.deps);
-    await vi.waitFor(() => expect(h.deps.redeployChannels).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(h.deps.redeployChannels).toHaveBeenCalledOnce(), UNIT_WAIT);
     releaseQueue();
     await run;
 

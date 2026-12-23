@@ -37,7 +37,7 @@ const CHANNEL = {
 };
 const ALERT = {
   id: ID, name: 'Errors', description: '', enabled: true, revision: 1, channelIds: [], actions: [],
-  trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null },
+  trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null },
   subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
 };
 const ROLE = { id: ID, name: 'Night shift', description: '', builtIn: false, admin: false, permissions: ['channels:read'], holders: 0, createdAt: AT, updatedAt: AT };

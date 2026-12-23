@@ -29,6 +29,8 @@ async function removeClaim(from: string, to: string): Promise<void> {
 
 /** Where there are no hard links (FAT, some network shares, another user's file). A rename would replace a name taken since a check, so an empty file claims it. */
 async function claimThenRename(from: string, to: string): Promise<void> {
+  // On Windows the exclusive open can follow a link, and make the file it leads to.
+  if (await fs.lstat(to).then(() => true, () => false)) throw nameTaken(from, to);
   try {
     await (await fs.open(to, 'wx')).close();
   } catch (err) {

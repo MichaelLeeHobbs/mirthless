@@ -289,7 +289,7 @@ const roles = [
 
 const alerts = [
   ['a1', 'Channel errors', 'Any errored message on a production channel', true, 'CHANNEL_ERROR', 4, 2],
-  ['a2', 'Queue backlog', null, true, 'QUEUE_THRESHOLD', 2, 1],
+  ['a2', 'Queue backlog', null, true, 'QUEUE_DEPTH', 2, 1],
   ['a3', 'No traffic for 30 minutes', 'ADT should never go quiet', false, 'NO_MESSAGES', 1, 1],
 ].map(([id, name, description, enabled, triggerType, channelCount, actionCount]) => ({
   id, name, description, enabled, triggerType, revision: 1, channelCount, actionCount, createdAt: ago(50000), updatedAt: ago(3000),
@@ -326,6 +326,7 @@ const settings = [
   ['s11', 'features.maintenance_mode', 'false', 'boolean', null, 'features'],
   ['s12', 'audit.retention_years', '6', 'number', null, 'audit'],
   ['s14', 'logging.script_output', 'false', 'boolean', null, 'logging'],
+  ['s15', 'alerts.queue_check_seconds', '30', 'number', null, 'alerts'],
 ].map(([id, key, value, type, description, category]) => ({ id, key, value, type, description, category, createdAt: ago(90000), updatedAt: ago(500) }));
 
 const deletedChannels = [
@@ -376,6 +377,13 @@ const alertDetail = {
   subjectTemplate: 'GalvaniGraph: ${channelName} errored', bodyTemplate: '${error}', reAlertIntervalMs: 900000, maxAlerts: 5,
 };
 
+const alertOn = (id, name, trigger) => ({ ...alertDetail, id, name, description: null, triggerType: trigger.type, trigger, channelIds: ['c1'] });
+const alertsOnOtherThings = [
+  alertOn('a2', 'Queue backlog', { type: 'QUEUE_DEPTH', depth: { moreThan: 100, forMinutes: 5 }, oldestMinutes: 30, destination: null }),
+  alertOn('a3', 'No traffic for 30 minutes', { type: 'NO_MESSAGES', windowMinutes: 30, activeHours: { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], start: '07:00', end: '19:00', timeZone: 'America/Chicago' } }),
+  alertOn('a4', 'Failures of the lab feed', { type: 'ERROR_RATE', windowMinutes: 15, moreThan: 10, percent: { moreThan: 5, ofAtLeast: 20 } }),
+];
+
 const collection = { id: 'k1', name: 'pending-orders', description: 'Orders waiting for a result, by accession', indexedFields: ['accession', 'facility'], defaultTtlSeconds: 2592000, revision: 1, createdAt: ago(90000), updatedAt: ago(100) };
 
 const FACILITIES = ['North Campus', 'South Clinic', 'Main Hospital'];
@@ -396,7 +404,7 @@ const page = (data) => ({ data, pagination: { page: 1, pageSize: 25, total: data
 /** The `data` to answer a GET with; `undefined` answers an empty list. */
 export function route(pathname, search) {
   const p = pathname.replace(/^\/api\/v1/, '');
-  if (p === '/channels') return { data: CHANNELS.map(([id, name]) => ({ id, name })), pagination: { page: 1, pageSize: 100, total: CHANNELS.length, totalPages: 1 } };
+  if (p === '/channels') return { data: CHANNELS.map(([id, name, sourceConnectorType]) => ({ id, name, sourceConnectorType })), pagination: { page: 1, pageSize: 100, total: CHANNELS.length, totalPages: 1 } };
   if (p === '/channels/statistics') return stats;
   if (p === '/channels/status') return status;
   if (p === '/channels/c1') return channelDetail;
@@ -411,8 +419,8 @@ export function route(pathname, search) {
   if (p === '/channels/c5') return dicomDetail;
   if (p === '/channels/c4') return httpDetail;
   if (p === '/channels/c7') return sftpDetail;
-  if (p === '/channels/c1/messages') return { items: messages, total: 48211, limit: 25, offset: 0 };
-  const opened = messages.find((m) => p === `/channels/c1/messages/${String(m.messageId)}`);
+  if (p === '/channels/c1/messages' || p === '/channels/c5/messages') return { items: messages, total: 48211, limit: 25, offset: 0 };
+  const opened = messages.find((m) => p === `/channels/c1/messages/${String(m.messageId)}` || p === `/channels/c5/messages/${String(m.messageId)}`);
   if (opened) return { ...opened, serverId: 'server-01', connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? { scriptLog: SCRIPT_LOG } : STORED_ANSWER })) };
   if (p === '/messages') {
     const items = search.includes('status=ERROR') ? traffic.filter((t) => t.status === 'ERROR') : traffic;
@@ -472,5 +480,7 @@ export function route(pathname, search) {
     { id: 'x2', name: 'DICOM connector', version: '0.1.0', type: 'CONNECTOR', description: 'C-STORE SCP and SCU', enabled: true, capabilities: ['source', 'destination'] },
   ];
   if (p === '/alerts/a1') return alertDetail;
+  const otherAlert = alertsOnOtherThings.find((a) => p === `/alerts/${a.id}`);
+  if (otherAlert) return otherAlert;
   return undefined;
 }

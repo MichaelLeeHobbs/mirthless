@@ -5,6 +5,7 @@ import { EARLIER_ANSWER } from '../../pipeline/answer-fault.js';
 import { QueueConsumer } from '../queue-consumer.js';
 import type { QueueConsumerConfig } from '../queue-consumer.js';
 import type { MessageStore, SendToDestination, DestinationResponse } from '../../pipeline/message-processor.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 function ok<T>(value: T): Result<T> {
   return { ok: true, value, error: null } as Result<T>;
@@ -196,6 +197,21 @@ describe('QueueConsumer', () => {
         errorTypes: ['DESTINATION_CONNECTOR'],
         errorMessage: expect.stringContaining('Connection refused') as unknown as string,
       }));
+    });
+
+    it('says that a message has failed when it gives up on it, and not while it tries again (MON-ALT-07)', async () => {
+      const store = makeStore();
+      const onGaveUp = vi.fn();
+      const attempt = async (sendAttempts: number): Promise<void> => {
+        (store.dequeue as ReturnType<typeof vi.fn>).mockResolvedValue(ok([{ channelId: '00000000-0000-0000-0000-000000000001', messageId: 11, metaDataId: 1, sendAttempts }]));
+        consumer = new QueueConsumer(makeConfig({ retryCount: 3, onGaveUp }), store, vi.fn().mockResolvedValue(fail('Connection refused')) as SendToDestination);
+        await consumer.poll();
+      };
+
+      await attempt(1);
+      expect(onGaveUp).not.toHaveBeenCalled();
+      await attempt(3);
+      expect(onGaveUp).toHaveBeenCalledTimes(1);
     });
 
     describe('when a persistence write fails', () => {
@@ -981,7 +997,7 @@ describe('QueueConsumer', () => {
       const onError = vi.fn().mockResolvedValue(undefined);
       consumer = new QueueConsumer(makeConfig({ pollIntervalMs: 1, onError }), store, sendFn);
       consumer.start();
-      await vi.waitFor(() => { expect(sendFn).toHaveBeenCalledOnce(); });
+      await vi.waitFor(() => { expect(sendFn).toHaveBeenCalledOnce(); }, UNIT_WAIT);
 
       const ended = consumer[action]();
       answer();
@@ -1001,12 +1017,12 @@ describe('QueueConsumer', () => {
       }));
       consumer = new QueueConsumer(makeConfig({ pollIntervalMs: 1, retryIntervalMs: 60_000 }), store, sendFn);
       consumer.start();
-      await vi.waitFor(() => { expect(sendFn).toHaveBeenCalledOnce(); });
+      await vi.waitFor(() => { expect(sendFn).toHaveBeenCalledOnce(); }, UNIT_WAIT);
       await consumer.halt();
 
       consumer.start();
 
-      await vi.waitFor(() => { expect(sendFn).toHaveBeenCalledTimes(2); });
+      await vi.waitFor(() => { expect(sendFn).toHaveBeenCalledTimes(2); }, UNIT_WAIT);
       await consumer.halt();
     });
 
@@ -1057,7 +1073,7 @@ describe('QueueConsumer', () => {
       }));
       consumer = new QueueConsumer(makeConfig({ pollIntervalMs: 1 }), store, sendFn);
       consumer.start();
-      await vi.waitFor(() => { expect(signals).toHaveLength(1); });
+      await vi.waitFor(() => { expect(signals).toHaveLength(1); }, UNIT_WAIT);
       const stopped = consumer.stop();
       expect(signals[0]?.aborted).toBe(false);
       answer();
@@ -1065,7 +1081,7 @@ describe('QueueConsumer', () => {
 
       await consumer.halt();
       consumer.start();
-      await vi.waitFor(() => { expect(signals).toHaveLength(2); });
+      await vi.waitFor(() => { expect(signals).toHaveLength(2); }, UNIT_WAIT);
       expect(signals[1]?.aborted).toBe(false);
       answer();
     });
