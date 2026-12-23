@@ -12,6 +12,7 @@ vi.mock('@galvanigraph/engine', () => ({
   compileTransformerStepsToScript: vi.fn(),
   prependTemplates: vi.fn(),
   AlertManager: vi.fn(),
+  AlertDeliveries: vi.fn(),
   QueueConsumer: vi.fn(),
   RecoveryManager: vi.fn().mockImplementation(function () {
     return {

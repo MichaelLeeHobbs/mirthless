@@ -46,6 +46,8 @@ vi.mock('../config-map.service.js', () => ({ ConfigMapService: { list: vi.fn().m
 const alerts = vi.hoisted(() => ({ listEnabled: vi.fn(), onChange: vi.fn(), sendMail: vi.fn() }));
 vi.mock('../alert.service.js', () => ({ AlertService: { listEnabled: alerts.listEnabled, onChange: alerts.onChange } }));
 vi.mock('../email.service.js', () => ({ EmailService: { sendMail: alerts.sendMail } }));
+/** Each alert is on record before it is sent. */
+vi.mock('../alert-delivery.service.js', () => ({ AlertDeliveryService: { report: vi.fn(), opened: async () => undefined, delivered: async () => undefined } }));
 
 const events = vi.hoisted(() => ({ emitEvent: vi.fn(), emitToAll: vi.fn() }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: events.emitEvent }));
@@ -174,7 +176,7 @@ describe('a source that cannot poll, or has lost its partner (#417)', () => {
     sourceMock.onStart.mockImplementation(async () => { source.health?.(DOWN); return OK_RESULT; });
 
     await running();
-    await polls();
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(alerts.sendMail).toHaveBeenCalledTimes(1);
   });
