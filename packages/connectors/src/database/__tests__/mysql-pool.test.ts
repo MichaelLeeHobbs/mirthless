@@ -12,6 +12,7 @@ const LOST = Object.assign(new Error('Connection lost'), { fatal: true });
 /** The bits of the server's status after a statement. */
 const IN_TRANSACTION = 1;
 const AUTOCOMMIT = 2;
+const settings = (): string[] => statements().filter((sql) => /^(?:USE|SET NAMES|SET SESSION)\b/.test(sql));
 
 /** Answers as a server of this name does; everything else is OK. */
 function answer(server: string): (sql: string) => Promise<unknown> {
@@ -136,8 +137,9 @@ describe('MysqlPool', () => {
     await p.query('SELECT 1 WHERE ? = 1', [1]);
     await p.query('SELECT 1 WHERE ? = 1', [1]);
 
-    expect(statements().filter((sql) => sql.startsWith('SET SESSION'))).toEqual([
-      'SET SESSION autocommit = 1, SESSION innodb_lock_wait_timeout = 25, SESSION lock_wait_timeout = 25',
+    expect(settings()).toEqual([
+      'USE `partner`',
+      'SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci, SESSION autocommit = 1, SESSION innodb_lock_wait_timeout = 25, SESSION lock_wait_timeout = 25',
       'SET SESSION max_execution_time = 25000',
     ]);
   });
@@ -145,8 +147,9 @@ describe('MysqlPool', () => {
   it('gives the server the whole of a limit that is set', async () => {
     await created({ statementTimeoutMs: 1_500 });
 
-    expect(statements().filter((sql) => sql.startsWith('SET SESSION'))).toEqual([
-      'SET SESSION autocommit = 1, SESSION innodb_lock_wait_timeout = 2, SESSION lock_wait_timeout = 2',
+    expect(settings()).toEqual([
+      'USE `partner`',
+      'SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci, SESSION autocommit = 1, SESSION innodb_lock_wait_timeout = 2, SESSION lock_wait_timeout = 2',
       'SET SESSION max_execution_time = 1500',
     ]);
   });
@@ -314,7 +317,7 @@ describe('MysqlPool', () => {
   describe('what a statement leaves behind', () => {
     it.each([
       ['a transaction it began', AUTOCOMMIT | IN_TRANSACTION],
-      ['autocommit switched off', 0],
+      ['the one that a write begins once autocommit is off', IN_TRANSACTION],
     ])('undoes %s, and says so', async (_what, serverStatus) => {
       const p = await created();
       connection.release.mockClear();
@@ -330,17 +333,31 @@ describe('MysqlPool', () => {
       expect(connection.release).not.toHaveBeenCalled();
     });
 
-    it.each(['SET SESSION sql_mode = ""', 'LOCK TABLES t WRITE', 'CALL p()', "SELECT GET_LOCK('a', 0)", 'SELECT @last := id FROM t'])('is gone after %j, and the limits are set again', async (sql) => {
+    it('is no failure of a write whose answer does not say whether autocommit is on, as through a proxy', async () => {
       const p = await created();
+      connection.connection.serverStatus = 0;
+      expect((await p.query('INSERT INTO t VALUES (1)', [])).ok).toBe(true);
+    });
+
+    it.each([
+      'SET SESSION sql_mode = ""', 'USE other', 'LOCK TABLES t WRITE', 'CALL p()', "SELECT GET_LOCK('a', 0)", 'SELECT @last := id FROM t', "SELECT take_lock('a')",
+      'INSERT INTO t (a) VALUES (lab.next_id())',
+    ])('is gone after %j, and the connection is made ready again', async (sql) => {
+      const p = await created();
+      const ready = settings();
       await p.query(sql, []);
       expect(connection.reset).toHaveBeenCalledTimes(1);
       expect(connection.reset.mock.invocationCallOrder[0]).toBeLessThan(connection.release.mock.invocationCallOrder[1]!);
 
+      connection.query.mockClear();
       await p.query('SELECT 1', []);
-      expect(statements().filter((text) => text.startsWith('SET SESSION max_execution_time'))).toHaveLength(2);
+      expect(settings()).toEqual(ready);
     });
 
-    it.each(['SELECT 1', 'INSERT INTO t VALUES (1)', 'update t set a = 1', 'DELETE FROM t'])('is nothing after %j', async (sql) => {
+    it.each([
+      'SELECT 1', 'INSERT INTO t VALUES (1)', 'INSERT INTO lab.t (a, b) VALUES (?, NOW())', 'INSERT INTO `my table` (a) VALUES (1) ON DUPLICATE KEY UPDATE a = VALUES(a)',
+      'update t set a = 1', "DELETE FROM t WHERE note = 'f(x)'",
+    ])('is nothing after %j', async (sql) => {
       const p = await created();
       await p.query(sql, []);
       expect(connection.reset).not.toHaveBeenCalled();

@@ -68,6 +68,13 @@ function mayCallAWriter(code: string, vendor: keyof typeof HARMLESS): boolean {
   return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) => qualified !== undefined || !HARMLESS[vendor].has(word.toLowerCase()));
 }
 
+const COLUMN_LIST = /\binto\s+[^\s(]+\s*\(/gi;
+
+/** Whether a statement for MySQL calls a function that may be a stored one. A trigger that a write starts is not seen. */
+export function mayCallStoredFunction(sql: string): boolean {
+  return mayCallAWriter(codeOnly(sql, DATABASE_VENDOR.MYSQL).replace(COLUMN_LIST, ' '), DATABASE_VENDOR.MYSQL);
+}
+
 /** The first word of what is surely no query. Any other first word may be a query that codeOnly garbled. */
 const NO_QUERY = /^[\s(]*(call|insert|update|delete|merge|execute|show|fetch)\b/i;
 /** What follows the last WITH query. A word before it is the name of one. */

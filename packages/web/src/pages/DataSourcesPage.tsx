@@ -78,10 +78,13 @@ function withDriver(form: FormState, driver: DbDriver): FormState {
   return { ...form, driver, ...(form.port === defaultPort(form.driver) ? { port: defaultPort(driver) } : {}) };
 }
 
+/** A key that the form does not show is not sent. */
+const sentKey = ({ driver, tls, serverPublicKey }: FormState): string => (driver === DB_DRIVER.MYSQL && !tls ? serverPublicKey : '');
+
 /** The server refuses such an update without a password. */
 function changesConnection(form: FormState, stored: DataSourceSummary): boolean {
-  const { driver, host, database, user, tls, serverPublicKey } = form;
-  return changedLoginFields(stored, { driver, host, port: Number(form.port), database, user, tls, serverPublicKey }).length > 0;
+  const { driver, host, database, user, tls } = form;
+  return changedLoginFields(stored, { driver, host, port: Number(form.port), database, user, tls, serverPublicKey: sentKey(form) }).length > 0;
 }
 
 export function DataSourcesPage(): ReactNode {
@@ -136,7 +139,7 @@ export function DataSourcesPage(): ReactNode {
   const handleTest = (): void => {
     setTestResult(null);
     testSource.mutate(
-      { driver: form.driver, host: form.host, port: Number(form.port), database: form.database, user: form.user, password: form.password, tls: form.tls, serverPublicKey: form.serverPublicKey },
+      { driver: form.driver, host: form.host, port: Number(form.port), database: form.database, user: form.user, password: form.password, tls: form.tls, serverPublicKey: sentKey(form) },
       {
         onSuccess: (r) => { setTestResult({ ok: r.connected, message: r.connected ? 'Connected successfully.' : (r.error ?? 'Connection failed.') }); },
         onError: (e) => { setTestResult({ ok: false, message: e.message }); },
@@ -153,7 +156,7 @@ export function DataSourcesPage(): ReactNode {
       // Omit password when left blank so the stored credential is kept.
       const input = {
         name: form.name, description: form.description, driver: form.driver, host: form.host, port: Number(form.port),
-        database: form.database, user: form.user, readOnly: form.readOnly, tls: form.tls, serverPublicKey: form.serverPublicKey,
+        database: form.database, user: form.user, readOnly: form.readOnly, tls: form.tls, serverPublicKey: sentKey(form),
         maxConnections: Number(form.maxConnections), statementTimeoutMs: Number(form.statementTimeoutMs), maxRows: Number(form.maxRows),
         ...(form.password ? { password: form.password } : {}),
       };
@@ -161,7 +164,7 @@ export function DataSourcesPage(): ReactNode {
     } else {
       createSource.mutate({
         name: form.name, description: form.description, driver: form.driver, host: form.host, port: Number(form.port),
-        database: form.database, user: form.user, password: form.password, readOnly: form.readOnly, tls: form.tls, serverPublicKey: form.serverPublicKey,
+        database: form.database, user: form.user, password: form.password, readOnly: form.readOnly, tls: form.tls, serverPublicKey: sentKey(form),
         maxConnections: Number(form.maxConnections), statementTimeoutMs: Number(form.statementTimeoutMs), maxRows: Number(form.maxRows),
       }, { onSuccess, onError });
     }

@@ -126,7 +126,7 @@ Every user had one of the first four roles before roles were stored in the datab
 | `collections:write` | Yes | Yes | Yes | No | No | No | No | Adds and edits records that running channels read. The answer to an edit holds the record's id and revision, not the record: reading it takes `collections:read`. |
 | `collections:delete` | Yes | Yes | No | No | No | No | No | |
 | `datasources:read` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Shows each data source's host, port, database and user name. The password is never returned. |
-| `datasources:write` | Yes | Yes | No | No | No | No | No | Channel scripts query data sources with `dbQuery`, using the stored credentials. Changing a data source's database type, host, port, database, user or TLS setting needs its password typed again. Also runs a data source connection test from the server. |
+| `datasources:write` | Yes | Yes | No | No | No | No | No | Channel scripts query data sources with `dbQuery`, using the stored credentials. Changing a data source's database type, host, port, database, user, TLS setting or server public key needs its password typed again. Also runs a data source connection test from the server. |
 | `datasources:delete` | Yes | Yes | No | No | No | No | No | |
 | `global_scripts:read` | Yes | Yes | Yes | No | No | Yes | Yes | |
 | `global_scripts:write` | Yes | No | No | No | No | No | No | Runs code on the server: global deploy and undeploy scripts run with every channel, and the global preprocessor and postprocessor run on every message. |

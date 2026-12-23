@@ -70,6 +70,8 @@ describe('creating a data source', () => {
 
     fireEvent.click(field('Encrypt the connection (TLS)'));
     expect(screen.queryByLabelText('Server public key')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(createMutate.mock.calls[1]![0]).toMatchObject({ driver: 'mysql', tls: true, serverPublicKey: '' });
   });
 });
 

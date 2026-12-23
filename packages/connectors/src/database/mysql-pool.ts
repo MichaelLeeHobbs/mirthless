@@ -6,22 +6,20 @@ import { checkServerIdentity, type PeerCertificate } from 'node:tls';
 import mysql from 'mysql2/promise';
 import { plural, settleWithin, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import { TimeoutError, withTimeout } from '../timeout.js';
-import type { DatabasePool, PoolConfig, QueryResult, ReadingTx, TakingTx, TxQuery } from './connection-pool.js';
-import { isMysqlQuery } from './reads-only.js';
+import { STOPPED_STATEMENT_TIMEOUT_MS, type DatabasePool, type PoolConfig, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
+import { isMysqlQuery, mayCallStoredFunction } from './reads-only.js';
 
-/** A destination has 30 s for a message, in which the server must also confirm that it stopped a statement. */
-const DEFAULT_STATEMENT_TIMEOUT_MS = 25_000;
 /** How much sooner the server gives up than the client, so the server's error is the one that arrives. */
 const SERVER_MARGIN_MS = 5_000;
 /** The server's name for itself, so a stop meant for one server behind a proxy never reaches another. */
 const SERVER_NAME_SQL = "SELECT CONCAT_WS(':', @@hostname, @@port, @@server_id) AS name, CONNECTION_ID() AS id";
 const UNKNOWN_VARIABLE = 1193;
-/** The bits of the status that the server sends with each answer. */
+/** The bit of the status that the server sends with each answer. */
 const IN_TRANSACTION = 1;
-const AUTOCOMMIT = 2;
-/** What sets nothing for the statements after it. A variable (@a) and a named lock outlive the statement. */
+/** What sets nothing for the statements after it, unless it sets a variable (@a) or a function takes a lock. */
 const LEAVES_NOTHING = /^\s*(?:select|with|insert|update|delete|replace)\b/i;
-const MAY_LEAVE = /@|\bget_lock\b/i;
+/** What mysql2 asks for when it connects, which a reset does not bring back. */
+const CHARSET = 'utf8mb4 COLLATE utf8mb4_unicode_ci';
 const ONE_QUERY = 'A read-only data source on MySQL takes one query: a SELECT, which may start with WITH, or TABLE, VALUES, SHOW, DESCRIBE or EXPLAIN, '
   + 'with no INTO OUTFILE or DUMPFILE and no comment that the server runs (/*! */). Mark the data source read-write for anything else';
 
@@ -131,7 +129,7 @@ export class MysqlPool implements DatabasePool {
   private pool: mysql.Pool | null = null;
   private options: mysql.ConnectionOptions = {};
   /** When the server stops a statement. */
-  private serverMs = DEFAULT_STATEMENT_TIMEOUT_MS;
+  private serverMs = STOPPED_STATEMENT_TIMEOUT_MS;
   private connectMs = 0;
   /** Connections whose session limits are set, by their underlying connection. */
   private readonly sessions = new WeakMap<object, Session>();
@@ -140,7 +138,7 @@ export class MysqlPool implements DatabasePool {
 
   async create(config: PoolConfig): Promise<Result<void>> {
     return tryCatch(async () => {
-      this.serverMs = config.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS;
+      this.serverMs = config.statementTimeoutMs ?? STOPPED_STATEMENT_TIMEOUT_MS;
       this.connectMs = config.connectionTimeoutMs;
       this.options = {
         host: config.host,
@@ -190,7 +188,7 @@ export class MysqlPool implements DatabasePool {
     const known = this.sessions.get(underlying);
     if (known) return { connection, session: known, lost: false, stopped: false, marked: false };
     try {
-      await this.limit(connection);
+      await this.prepare(connection);
       const session = await serverSession(connection, this.connectMs);
       this.sessions.set(underlying, session);
       return { connection, session, lost: false, stopped: false, marked: false };
@@ -203,11 +201,13 @@ export class MysqlPool implements DatabasePool {
   /**
    * What the server stops by itself: waiting for a row, waiting for a table, and a long SELECT (on MariaDB any long
    * statement). A server can be set to begin with autocommit off, and then a write is undone when the connection closes.
+   * A reset leaves the database of the last USE, and takes the charset of the server, which can be latin1.
    */
-  private async limit(connection: mysql.PoolConnection): Promise<void> {
+  private async prepare(connection: mysql.PoolConnection): Promise<void> {
     const seconds = Math.ceil(this.serverMs / 1_000);
     const set = (sql: string): Promise<QueryResult> => run(connection, sql, [], this.connectMs);
-    await set(`SET SESSION autocommit = 1, SESSION innodb_lock_wait_timeout = ${String(seconds)}, SESSION lock_wait_timeout = ${String(seconds)}`);
+    await set(`USE \`${String(this.options.database).replaceAll('`', '``')}\``);
+    await set(`SET NAMES ${CHARSET}, SESSION autocommit = 1, SESSION innodb_lock_wait_timeout = ${String(seconds)}, SESSION lock_wait_timeout = ${String(seconds)}`);
     try {
       await set(`SET SESSION max_execution_time = ${String(this.serverMs)}`);
     } catch (err) {
@@ -224,7 +224,10 @@ export class MysqlPool implements DatabasePool {
     else on.connection.release();
   }
 
-  /** As a new connection, whose limits are then set again. */
+  /**
+   * As a new connection, once `prepare` has run again. Not `changeUser`, which would do it at once: when the server then
+   * wants the password encrypted and no key is set, mysql2 throws where nothing can catch it, and the process ends.
+   */
   private async reset(on: Connection): Promise<void> {
     this.sessions.delete(underlyingOf(on.connection));
     await withTimeout(on.connection.reset(), SERVER_MARGIN_MS, 'MySQL reset').catch(() => { on.lost = true; });
@@ -248,7 +251,7 @@ export class MysqlPool implements DatabasePool {
    * answer, stopped or done, is the result. Without an answer the error says so.
    */
   private async statement(on: Connection, sql: string, params: readonly unknown[]): Promise<QueryResult> {
-    if (!LEAVES_NOTHING.test(sql) || MAY_LEAVE.test(sql)) on.marked = true;
+    if (!LEAVES_NOTHING.test(sql) || sql.includes('@') || mayCallStoredFunction(sql)) on.marked = true;
     let ended = false;
     let stopping: Promise<void> = Promise.resolve();
     const timer = setTimeout(() => {
@@ -303,10 +306,9 @@ export class MysqlPool implements DatabasePool {
     const on = await this.connection();
     try {
       const result = await this.statement(on, sql, params);
-      const { serverStatus } = underlyingOf(on.connection);
-      if ((serverStatus & IN_TRANSACTION) === 0 && (serverStatus & AUTOCOMMIT) !== 0) return result;
+      if ((underlyingOf(on.connection).serverStatus & IN_TRANSACTION) === 0) return result;
       on.lost = true;
-      throw new Error('The statement began a transaction, or switched autocommit off, and did not end it, so what it wrote is undone. Add a COMMIT');
+      throw new Error('The statement began a transaction and did not end it, so what it wrote is undone. Add a COMMIT');
     } finally {
       await this.finish(on);
     }

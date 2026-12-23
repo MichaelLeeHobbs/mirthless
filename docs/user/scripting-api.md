@@ -420,9 +420,10 @@ const [slot] = await dbQuery('ris-schedule',
 - A read-only data source takes one query: `SELECT`, which may start with `WITH`, or `TABLE`, `VALUES`, `SHOW`, `DESCRIBE` or `EXPLAIN`.
   It refuses a `CALL`, also of a procedure that only reads, the words `OUTFILE` and `DUMPFILE`, also in quoted text (pass that text as a parameter),
   and comments that the server runs (`/*! */`). Mark the data source read-write for those, and give it a login that may do no more than it needs.
-- A read-write data source runs one statement at a time. What it sets for its session (`SET`, `LOCK TABLES`, a temporary table) is gone
-  for the next one. A statement or procedure that begins a transaction must end it, or it fails and what it wrote is undone.
+- A read-write data source runs one statement at a time. What it sets for its session (`SET`, `USE`, `LOCK TABLES`, a temporary table) is gone
+  for the next one, but for what a trigger of a table sets. A statement or procedure that begins a transaction must end it, or it fails and what it wrote is undone.
 - What the server works out, such as `COUNT(*)`, `SUM(...)` or a comparison, is a large number to MySQL, so it is text: `Number(row.n)`.
+- Pass a date or time as text in MySQL's own form, such as `'2026-01-15 08:30:00'`. An ISO text that ends in `Z` is refused for a `DATETIME`.
 - A write returns `[{ insertId }]` when it made a new id, and otherwise `[]`. A `CALL` returns the rows of its first result.
 - Without TLS, MySQL 8 needs its public key in the data source to log in after it restarts
   ([connector reference](connector-reference.md#database-security)).
