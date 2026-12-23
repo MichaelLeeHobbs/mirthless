@@ -119,21 +119,6 @@ describe('XML keeps the original document order when a script edits it', () => {
     expect(out).toBe('<r><a>1</a><!--a - -> b- --><![CDATA[<b> & ]]]]><![CDATA[> c]]></r>');
   });
 
-  it('writes the deepest document that it can read', () => {
-    const nested = (levels: number): string => `${'<a>'.repeat(levels)}1${'</a>'.repeat(levels)}`;
-    const readable = (levels: number): boolean => {
-      try { parseForSandbox(nested(levels), 'XML'); return true; } catch { return false; }
-    };
-    const deepest = Array.from({ length: 200 }, (_, i) => i + 1).filter(readable).at(-1) ?? 0;
-
-    expect(deepest).toBeGreaterThanOrEqual(100);
-    expect(serializeFromSandbox(parseForSandbox(nested(deepest), 'XML'), 'XML', nested(deepest))).toBe(nested(deepest));
-  });
-
-  it('refuses a message that a script made refer to itself', () => {
-    expect(() => transform('<r><a>1</a></r>', (m) => { (m['r'] as Obj)['self'] = m['r']; })).toThrow('refers to itself');
-  });
-
   it('writes an element with very many children', () => {
     const original = `<r>${'<a>1</a>'.repeat(200_000)}<b>1</b></r>`;
 

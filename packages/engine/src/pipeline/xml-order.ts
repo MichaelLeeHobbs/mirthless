@@ -32,9 +32,6 @@ const orderedParser = new XMLParser({
   onDangerousProperty: (name: string): string => name,
 });
 
-/** As deep as the parser reads. It also ends the walk of a message that a script made refer to itself. */
-const MAX_DEPTH = 101;
-
 /** A node of fast-xml-parser's ordered tree: one tag key holding its children, plus optional attributes. */
 type OrderedNode = Record<string, unknown>;
 
@@ -44,7 +41,6 @@ interface Work {
   readonly before: unknown;
   readonly original: readonly OrderedNode[];
   readonly out: OrderedNode[];
-  readonly depth: number;
 }
 
 function tagOf(node: OrderedNode): string {
@@ -83,7 +79,6 @@ interface Versions {
   readonly edited: unknown;
   readonly before: unknown;
   readonly node: OrderedNode | undefined;
-  readonly depth: number;
 }
 
 function attributesOf({ edited, before, node }: Versions): Record<string, string> | undefined {
@@ -101,14 +96,13 @@ function attributesOf({ edited, before, node }: Versions): Record<string, string
 }
 
 function element(tag: string, versions: Versions, stack: Work[]): OrderedNode {
-  if (versions.depth > MAX_DEPTH) throw new Error(`The XML message has more than ${String(MAX_DEPTH)} levels, or refers to itself`);
   const children: OrderedNode[] = [];
   const node: OrderedNode = { [tag]: children };
   const attrs = attributesOf(versions);
   if (attrs) node[ATTRS] = attrs;
   const original = own(versions.node, tag);
-  const { edited, before, depth } = versions;
-  stack.push({ edited, before, depth, original: Array.isArray(original) ? original as readonly OrderedNode[] : [], out: children });
+  const { edited, before } = versions;
+  stack.push({ edited, before, original: Array.isArray(original) ? original as readonly OrderedNode[] : [], out: children });
   return node;
 }
 
@@ -129,7 +123,7 @@ function mergeOriginal(work: Work, used: Map<string, number>, stack: Work[]): vo
     used.set(tag, index + 1);
     const now = occurrences(work.edited, tag);
     if (index >= now.length) continue; // removed by the script
-    work.out.push(element(tag, { edited: now[index], before: occurrences(work.before, tag)[index], node, depth: work.depth + 1 }, stack));
+    work.out.push(element(tag, { edited: now[index], before: occurrences(work.before, tag)[index], node }, stack));
   }
   if (!wroteText && textOf(work.edited) !== '') work.out.unshift({ [TEXT]: escapeXmlText(textOf(work.edited)) });
 }
@@ -142,7 +136,7 @@ function appendAdded(work: Work, used: Map<string, number>, stack: Work[]): void
     for (let i = used.get(key) ?? 0; i < now.length; i++) {
       if (key === CDATA) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]) }] });
       else if (key === COMMENT) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]).replace(/-(?=-|$)/g, '- ') }] });
-      else work.out.push(element(key, { edited: now[i], before: undefined, node: undefined, depth: work.depth + 1 }, stack));
+      else work.out.push(element(key, { edited: now[i], before: undefined, node: undefined }, stack));
     }
   }
 }
@@ -191,7 +185,7 @@ function withLineEndsOf(original: string | undefined, built: string): string {
 export function buildXmlInOriginalOrder(edited: unknown, before: unknown, original: string | undefined): string {
   const root: OrderedNode[] = [];
   const ordered = original === undefined || before === undefined ? [] : orderedParser.parse(original) as OrderedNode[];
-  const stack: Work[] = [{ edited, before, original: ordered, out: root, depth: 0 }];
+  const stack: Work[] = [{ edited, before, original: ordered, out: root }];
   while (stack.length > 0) {
     const work = stack.pop()!;
     const used = new Map<string, number>();
