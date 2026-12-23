@@ -212,7 +212,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DB-08: source: D-516, #725; Mirth's `JdbcUtils.getParameters` (the row first, then the maps, of which a later one replaces an earlier one's value). Mirth binds the name's own text when nothing has it; D-485 refuses that here. In a channel that answers on receipt the message has not run, so only columns can be named.
 - CONN-DB-09: source: D-518, #775; Mirth's "Once" (`DatabaseReceiverQuery.afterPoll`), which also runs the statement after a poll that failed or was stopped. A row that is added or changed during a poll is safe on PostgreSQL and not on MySQL, and two such sources on one table each send every row: docs/user/connector-reference.md "DATABASE: what it does".
 - CONN-DB-10: source: D-563, #780; the limit of 1,000 rows is D-216's. A source that marks all its rows with one statement per poll (CONN-DB-09) has no such bound on MySQL and MariaDB (D-518).
-- CONN-DB-11: source: D-563, #780. A view that calls a function which writes is not seen. A halt, and a server that shuts down with more than 30 seconds of rows left, cannot undo a statement that is committed: docs/user/connector-reference.md "DATABASE limits".
+- CONN-DB-11: source: D-563, #780. A view that calls a function which writes is not noticed by a source that marks each row. A halt, and a server that shuts down with more than 30 seconds of rows left, cannot undo a statement that is committed: docs/user/connector-reference.md "DATABASE limits".
 
 ## JavaScript (JS)
 

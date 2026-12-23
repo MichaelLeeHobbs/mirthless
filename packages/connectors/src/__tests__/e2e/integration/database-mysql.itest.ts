@@ -251,7 +251,7 @@ describeMysql('DATABASE on a real MySQL', () => {
       await sql(`INSERT INTO ${TABLE} (id) SELECT id + 900 FROM ${TABLE} WHERE id <= 600`);
     });
 
-    it('reads and locks only the rows it sends, and leaves the rest to the next poll', async () => {
+    it('reads and locks only the rows it sends', async () => {
       const first = gate();
       const source = await start({ selectQuery: waiting, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}` }, () => first.opened);
       await expect.poll(() => source.rows.length).toBe(1);
@@ -259,10 +259,16 @@ describeMysql('DATABASE on a real MySQL', () => {
       const free = await sql(`SELECT id FROM ${TABLE} FORCE INDEX (PRIMARY) WHERE done = 0 ORDER BY id FOR UPDATE SKIP LOCKED`);
       expect(free.map((row) => row['id'])).toEqual(Array.from({ length: 500 }, (_, i) => i + 1001));
 
+      const stopped = source.receiver.onStop();
       first.open();
-      await expect.poll(async () => (await doneIds()).length).toBe(1500);
-      expect(source.rows).toHaveLength(1500);
+      await stopped;
+      expect(await doneIds()).toEqual([1]);
       expect(source.log.errors).toEqual([]);
+    });
+
+    it('is told by the database when a query writes or locks, before it does', async () => {
+      expect(await limited.firstReadOnly(waiting, 10)).toMatchObject({ ok: true, value: Array.from({ length: 10 }, (_, i) => ({ id: i + 1 })) });
+      expect(await limited.firstReadOnly(`${waiting} FOR UPDATE`, 10)).toMatchObject({ ok: false, error: { code: 'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION' } });
     });
 
     it('gives the connection back without the limit', async () => {

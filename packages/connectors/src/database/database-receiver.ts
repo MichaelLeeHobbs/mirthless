@@ -114,8 +114,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private readonly unmarked = new UnmarkedRows();
   private readonly sent = new SentRows();
   private readonly claimQuery: string;
-  /** Rows it returns that no poll takes are there again at the next. */
-  private readonly readsOnly: boolean;
+  /** Rows it returns that no poll takes are there again at the next. By its text, until the database says otherwise. */
+  private readsOnly: boolean;
   /** What marking a row needs, from the row or its message. */
   private readonly updateNames: readonly string[];
 
@@ -293,10 +293,16 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   }
 
   /** Not in a transaction when it may write: a procedure that commits is refused in one. */
-  private readUnclaimed(session: Session): Promise<Result<QueryResult['rows']>> {
+  private async readUnclaimed(session: Session): Promise<Result<QueryResult['rows']>> {
     const { selectQuery } = this.config;
-    if (this.readsOnly) return session.pool.transaction((tx) => tx.first(selectQuery, MAX_ROWS_PER_POLL));
-    return session.pool.query(selectQuery, []).then((result) => (result.ok ? { ...result, value: result.value.rows } : result));
+    if (this.readsOnly) {
+      const first = await session.pool.firstReadOnly(selectQuery, MAX_ROWS_PER_POLL);
+      if (first.ok || !isWriteRefused(first.error)) return first;
+      // A view that writes, say. Nothing is marked yet, so the query can run again.
+      this.readsOnly = false;
+    }
+    const all = await session.pool.query(selectQuery, []);
+    return all.ok ? { ...all, value: all.value.rows } : all;
   }
 
   /** Nothing to lock or ack: the query's own WHERE must exclude processed rows. */

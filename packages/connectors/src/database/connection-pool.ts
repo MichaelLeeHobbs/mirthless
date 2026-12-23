@@ -86,6 +86,8 @@ export interface DatabasePool {
   query(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>>;
   /** One statement in a transaction that cannot write. */
   queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>>;
+  /** {@link TakingTx.first} in a transaction that cannot write: the database refuses a query that writes, or locks rows. */
+  firstReadOnly(sql: string, limit: number): Promise<Result<QueryResult['rows']>>;
   /** Reads the query in a transaction that cannot write; `fn` gets its rows as {@link ReadingTx.batches} gives them. */
   scanReadOnly<T>(sql: string, fn: (batches: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>>;
   /** Run `fn` in one transaction: committed when it resolves, rolled back when it throws. */
@@ -157,6 +159,10 @@ export class ConnectionPool implements DatabasePool {
   /** The receiver holds row locks (FOR UPDATE SKIP LOCKED) across a batch's dispatch and ack, so a concurrent poller cannot claim the same rows. */
   async transaction<T>(fn: (tx: TakingTx) => Promise<T>): Promise<Result<T>> {
     return this.runInTransaction('BEGIN', false, (tx, client) => fn({ ...tx, first: (sql, limit) => fetchFirst(client, tx, sql, limit) }));
+  }
+
+  async firstReadOnly(sql: string, limit: number): Promise<Result<QueryResult['rows']>> {
+    return this.runInTransaction('BEGIN READ ONLY', true, (tx, client) => fetchFirst(client, tx, sql, limit));
   }
 
   async scanReadOnly<T>(sql: string, fn: (batches: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>> {

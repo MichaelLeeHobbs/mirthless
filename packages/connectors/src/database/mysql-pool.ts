@@ -279,6 +279,10 @@ export class MysqlPool implements DatabasePool {
     }
   }
 
+  async firstReadOnly(sql: string, limit: number): Promise<Result<QueryResult['rows']>> {
+    return tryCatch(() => this.track(this.runTransaction('START TRANSACTION READ ONLY', (_tx, on) => this.first(on, sql, limit))));
+  }
+
   async scanReadOnly<T>(sql: string, fn: (batches: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>> {
     return tryCatch(() => this.track(this.runTransaction('START TRANSACTION READ ONLY', (tx) => fn(readWhole(tx, sql)))));
   }

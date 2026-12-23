@@ -201,7 +201,7 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
       await sql(`INSERT INTO ${TABLE} (id) SELECT n FROM generate_series(1, 1500) AS n`);
     });
 
-    it('reads and locks only the rows it sends, and leaves the rest to the next poll', async () => {
+    it('reads and locks only the rows it sends', async () => {
       const first = gate();
       const source = await start({ selectQuery: waiting, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, () => first.opened);
       await expect.poll(() => source.rows.length).toBe(1);
@@ -209,9 +209,10 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
       const free = await sql(`${waiting} FOR UPDATE SKIP LOCKED`);
       expect(free.map((row) => row['id'])).toEqual(Array.from({ length: 500 }, (_, i) => i + 1001));
 
+      const stopped = source.receiver.onStop();
       first.open();
-      await expect.poll(async () => (await doneIds()).length).toBe(1500);
-      expect(source.rows).toHaveLength(1500);
+      await stopped;
+      expect(await doneIds()).toEqual([1]);
       expect(source.log.errors).toEqual([]);
     });
 
@@ -231,6 +232,19 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
         const source = await start({ selectQuery: `SELECT * FROM ${TABLE}_take() AS id`, updateMode: 'NEVER' });
         await expect.poll(() => source.rows.length).toBe(1500);
       } finally {
+        await sql(`DROP FUNCTION ${TABLE}_take()`);
+      }
+    });
+
+    it('sends every row of a view that marks them, which its text does not say', async () => {
+      await sql(`CREATE OR REPLACE FUNCTION ${TABLE}_take() RETURNS SETOF int LANGUAGE sql AS 'UPDATE ${TABLE} SET done = true WHERE NOT done RETURNING id'`);
+      await sql(`CREATE OR REPLACE VIEW ${TABLE}_view AS SELECT ${TABLE}_take() AS id`);
+      try {
+        const source = await start({ selectQuery: `SELECT * FROM ${TABLE}_view`, updateMode: 'NEVER' });
+        await expect.poll(() => source.rows.length).toBe(1500);
+        expect(await doneIds()).toHaveLength(1500);
+      } finally {
+        await sql(`DROP VIEW ${TABLE}_view`);
         await sql(`DROP FUNCTION ${TABLE}_take()`);
       }
     });
@@ -261,16 +275,21 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
     it('does not send an unmarked row again that comes after the rows of the next poll', async () => {
       await sql(`DELETE FROM ${TABLE} WHERE id > 1`);
       await sql(`ALTER TABLE ${TABLE} ADD CONSTRAINT unmarkable CHECK (NOT (done AND id = 1))`);
-      const source = await start({ selectQuery: `SELECT id FROM ${TABLE} WHERE NOT done ORDER BY id DESC`, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` });
+      const release = gate();
+      const source = await start({ selectQuery: `SELECT id FROM ${TABLE} WHERE NOT done ORDER BY id DESC`, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, async (row) => { if (row['id'] !== 1) await release.opened; });
       await expect.poll(() => source.log.errors.length).toBeGreaterThan(0);
 
       await sql(`INSERT INTO ${TABLE} (id) SELECT n FROM generate_series(2, 1100) AS n`);
-      await expect.poll(async () => (await doneIds()).length).toBe(1099);
+      await expect.poll(() => source.rows.map((row) => row['id'])).toEqual([1, 1100]);
+      const stopped = source.receiver.onStop();
+      release.open();
+      await stopped;
+      await sql(`DELETE FROM ${TABLE} WHERE id BETWEEN 2 AND 1099`);
       await sql(`ALTER TABLE ${TABLE} DROP CONSTRAINT unmarkable`);
-      await expect.poll(async () => (await doneIds()).length).toBe(1100);
+      await source.receiver.onStart();
+      await expect.poll(doneIds).toEqual([1, 1100]);
 
-      expect(source.rows.filter((row) => row['id'] === 1)).toHaveLength(1);
-      expect(source.rows).toHaveLength(1100);
+      expect(source.rows.map((row) => row['id'])).toEqual([1, 1100]);
     });
   });
 

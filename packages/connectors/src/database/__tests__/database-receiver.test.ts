@@ -82,6 +82,10 @@ function makeMockPool(): {
   const pool = {
     create: createFn,
     query: queryFn,
+    firstReadOnly: async (sql: string, limit: number) => {
+      const result = await (queryFn as (sql: string) => Promise<Result<{ rows: unknown[] }>>)(sql);
+      return result.ok ? { ...result, value: result.value.rows.slice(0, limit) } : result;
+    },
     destroy: destroyFn,
     acquireClient: vi.fn(),
     transaction: transactionFn,
@@ -900,6 +904,30 @@ describe('DatabaseReceiver row limit', () => {
     expect(dispatched).toBe(3_003);
     const told = warn.mock.calls.filter(([, text]) => String(text).includes('Put a limit inside the statement'));
     expect(told).toEqual([[expect.objectContaining({ rows: 1_001 }), expect.any(String)]]);
+  });
+
+  it.each(['25006', 'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION'])('sends every row when only the database can tell that the query writes, and asks it once (%s)', async (code) => {
+    const { pool, queryFn } = makeMockPool();
+    queryFn.mockResolvedValue({ ok: true, value: { rows: Array.from({ length: 1_001 }, (_, id) => ({ id })), rowCount: 1_001 }, error: null });
+    const asked = vi.fn(async () => ({ ok: false, value: null, error: Object.assign(new Error('read-only transaction'), { code }) }));
+    let dispatched = 0;
+    receiver = new DatabaseReceiver(makeConfig({ selectQuery: 'SELECT * FROM a_view' }), Object.assign(pool, { firstReadOnly: asked }), makeMockLogger().logger);
+    receiver.setDispatcher(makeDispatcher(() => { dispatched += 1; return { messageId: 1 }; }));
+    await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(dispatched).toBe(2_002);
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not run a query again that failed for another reason', async () => {
+    const { pool, queryFn } = makeMockPool();
+    const asked = vi.fn(async () => ({ ok: false, value: null, error: Object.assign(new Error('no such table'), { code: '42P01' }) }));
+    receiver = new DatabaseReceiver(makeConfig(), Object.assign(pool, { firstReadOnly: asked }), makeMockLogger().logger);
+    receiver.setDispatcher(makeDispatcher());
+    await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(queryFn).not.toHaveBeenCalled();
   });
 
   it('says nothing of 1,000 rows of such a query', async () => {

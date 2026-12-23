@@ -165,6 +165,13 @@ describe('ConnectionPool', () => {
       expect(texts()).toEqual(['BEGIN', 'DECLARE galvanigraph_rows NO SCROLL CURSOR FOR SELECT id FROM t', 'FETCH 7 FROM galvanigraph_rows', 'CLOSE galvanigraph_rows', 'COMMIT']);
     });
 
+    it('takes them in a transaction that cannot write', async () => {
+      pool = new ConnectionPool();
+      await pool.create(makePoolConfig());
+      expect((await pool.firstReadOnly('SELECT id FROM t', 7)).ok).toBe(true);
+      expect(texts()).toEqual(['BEGIN READ ONLY', 'DECLARE galvanigraph_rows NO SCROLL CURSOR FOR SELECT id FROM t', 'FETCH 7 FROM galvanigraph_rows', 'CLOSE galvanigraph_rows', 'COMMIT']);
+    });
+
     it('scans in parts, in a transaction that cannot write, and reads no further than it is asked to', async () => {
       pool = new ConnectionPool();
       await pool.create(makePoolConfig());
