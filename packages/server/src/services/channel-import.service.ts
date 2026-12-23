@@ -33,6 +33,7 @@ import { overwriteProperties, type ConnectorDirection, type ConnectorSettings } 
 import { withCopies } from '../lib/import-copies.js';
 import { endPurge } from '../lib/image-removals.js';
 import type { ChannelScope } from '../lib/channel-scope.js';
+import { ChannelService } from './channel.service.js';
 import { ChannelDryRun } from './import-preview.js';
 import { MessageService } from './message.service.js';
 import {
@@ -165,6 +166,10 @@ type ImportTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 function writeChannel<T>(channelId: string, run: ImportRun, work: (tx: ImportTx) => Promise<T>): Promise<T> {
   return run.dryRun ? run.dryRun.run(channelId, run.notices, work) : db.transaction(work);
+}
+
+async function keepRevision(tx: ImportTx, channelId: string, run: ImportRun): Promise<void> {
+  await ChannelService.keepRevision(tx, channelId, run.placement === 'restore' ? 'Restored from a backup' : 'Imported', run.context);
 }
 
 async function importSingleChannel(
@@ -303,6 +308,7 @@ async function createChannel(
       await GrantService.placeNewChannel(tx, entry.id, run.placement.groupId, { userId: run.context?.userId ?? null, ipAddress: run.context?.ipAddress ?? null });
     }
 
+    await keepRevision(tx, entry.id, run);
     await createPartitions(tx, entry.id, run);
     return filled;
   });
@@ -497,6 +503,7 @@ async function replaceChannel(entry: ChannelExportEntry, run: ImportRun, deleted
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
     await insertRelations(tx, entry, plan.rows, connectors.destinations);
+    await keepRevision(tx, entry.id, run);
     const broughtBack = deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept, run) };
     return { enabled: overwritten.enabled, connectors, broughtBack };
   });

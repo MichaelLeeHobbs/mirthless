@@ -1,8 +1,10 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { eq, and, desc } from 'drizzle-orm';
 import { ServiceError } from '../lib/service-error.js';
-import { db } from '../lib/db.js';
+import { db, type DbTransaction } from '../lib/db.js';
+import type { AuditContext } from '../lib/event-emitter.js';
 import { channelRevisions } from '../db/schema/index.js';
+import type { ChannelDetail } from './channel.service.js';
 
 export interface RevisionSummary {
   readonly id: string;
@@ -18,33 +20,17 @@ export interface RevisionDetail extends RevisionSummary {
 }
 
 export class ChannelRevisionService {
-  static async saveRevision(
-    channelId: string,
-    revision: number,
-    snapshot: Record<string, unknown>,
-    userId?: string | null,
-    comment?: string | null,
-  ): Promise<Result<RevisionSummary>> {
-    return tryCatch(async () => {
-      const [row] = await db
-        .insert(channelRevisions)
-        .values({
-          channelId,
-          revision,
-          snapshot,
-          userId: userId ?? null,
-          comment: comment ?? null,
-        })
-        .returning();
-
-      return {
-        id: row!.id,
-        channelId: row!.channelId,
-        revision: row!.revision,
-        userId: row!.userId,
-        comment: row!.comment,
-        createdAt: row!.createdAt,
-      };
+  /**
+   * Keeps what a transaction made of a channel. It throws, so that no change is saved without its revision.
+   * `channel`: read in `tx`, after the last write to it.
+   */
+  static async keep(tx: DbTransaction, channel: ChannelDetail, comment: string | null, context?: AuditContext): Promise<void> {
+    await tx.insert(channelRevisions).values({
+      channelId: channel.id,
+      revision: channel.revision,
+      snapshot: { ...channel },
+      userId: context?.userId ?? null,
+      comment,
     });
   }
 

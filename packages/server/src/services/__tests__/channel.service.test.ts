@@ -32,7 +32,7 @@ const mockSelectWhere = vi.fn().mockImplementation(() => {
   const fn = selectResponses[selectCallIndex];
   selectCallIndex++;
   if (fn) return fn();
-  return [];
+  return Object.assign(Promise.resolve([]), { orderBy: () => Promise.resolve([]) });
 });
 
 const mockInnerJoin = vi.fn().mockImplementation(() => ({
@@ -341,6 +341,7 @@ describe('ChannelService', () => {
       mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         let insertCallCount = 0;
         const tx = {
+          select: mockSelect,
           insert: vi.fn().mockImplementation(() => {
             insertCallCount++;
             if (insertCallCount === 1) {
@@ -366,9 +367,10 @@ describe('ChannelService', () => {
     });
 
     /** A transaction whose channel insert returns `channel`; `rejected` says whether its callback threw. */
-    function channelTx(channel: Record<string, unknown>): { readonly tx: { insert: ReturnType<typeof vi.fn> }; readonly rejected: () => boolean } {
+    function channelTx(channel: Record<string, unknown>): { readonly tx: { select: ReturnType<typeof vi.fn>; insert: ReturnType<typeof vi.fn> }; readonly rejected: () => boolean } {
       let threw = false;
       const tx = {
+        select: mockSelect,
         insert: vi.fn().mockImplementation(() => (
           { values: vi.fn().mockReturnValue(Object.assign(Promise.resolve(undefined), { returning: vi.fn().mockResolvedValue([channel]) })) }
         )),
@@ -713,6 +715,7 @@ describe('ChannelService', () => {
       mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         let insertCallCount = 0;
         const tx = {
+          select: mockSelect,
           insert: vi.fn().mockImplementation(() => {
             insertCallCount++;
             if (insertCallCount === 1) {
@@ -872,6 +875,7 @@ describe('ChannelService', () => {
       mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         let insertCallCount = 0;
         const tx = {
+          select: mockSelect,
           insert: vi.fn().mockImplementation(() => {
             insertCallCount++;
             const rows = insertCallCount === 1 ? [channel] : [];
