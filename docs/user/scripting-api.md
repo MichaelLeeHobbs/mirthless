@@ -110,7 +110,9 @@ A step that cannot set its field fails the message. It never leaves the field ou
 - **XML with a DOCTYPE** is read, but an entity that the DOCTYPE declares is never
   expanded: a message that uses one is stored as ERROR. Your script does not see the
   DOCTYPE, and a message it changes keeps it. It is left out when your script replaces the
-  root element with one of another name, because it describes the old one.
+  root element with one of another name, because it describes the old one. A message whose
+  DOCTYPE is not before the root element, or does not end clearly, passes unchanged, and is
+  an ERROR when your script changes it.
 - **XML element names** `constructor`, `prototype` and `__proto__` are not supported: a
   message with an element of that name is stored as ERROR. Attributes may have them.
 - **JSON** numbers you leave alone are written exactly as they arrived (`1.50` stays `1.50`).

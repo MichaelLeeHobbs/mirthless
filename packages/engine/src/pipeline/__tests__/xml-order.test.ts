@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseForSandbox, serializeFromSandbox, serializeTransformed } from '../data-type-handler.js';
+import { DOCTYPE_NOT_FOUND } from '../xml-doctype.js';
 
 type Obj = Record<string, unknown>;
 
@@ -160,11 +161,48 @@ describe('XML keeps the original document order when a script edits it', () => {
       expect(parseForSandbox(out, 'XML')).toEqual({ o: { id: '&co;' } });
     });
 
-    it('keeps a DOCTYPE of several megabytes', () => {
-      const long = `<!DOCTYPE o [${'<!ELEMENT o (a, b)>\n'.repeat(250_000)}]><o><id>1</id></o>`;
-
-      expect(transform(long, edit) === long.replace('<id>1</id>', '<id>2</id>')).toBe(true);
+    it('keeps the byte order mark first when the script adds a declaration', () => {
+      expect(transform(`${BOM}\n<o/>`, (m) => { m['?xml'] = { '@_version': '1.0' }; })).toBe(`${BOM}<?xml version="1.0"?>\n<o></o>`);
     });
+
+    it('keeps text that has no place beside the root element', () => {
+      const junk = 'a <!-- 1 --> b <!-- 2 --> c <o><id>1</id></o> d <!-- 3 -->';
+
+      expect(transform(junk, edit)).toBe(junk.replace('<id>1</id>', '<id>2</id>'));
+    });
+
+    it.each([
+      ['whose brackets never close', '<!DOCTYPE o [ <!ELEMENT o ANY> >\n<o><id>1</id></o>'],
+      ['whose brackets seem to close in the content', '<!DOCTYPE o [ <!ELEMENT o ANY> >\n<o><id>1</id><t>PATIENT]> x</t></o>'],
+      ['with a quote that never closes', `<!DOCTYPE o [<!ELEMENT o ANY '> ]><o><id>1</id></o>`],
+      ['after the root element', '<o><id>1</id></o><!DOCTYPE o>'],
+      ['inside the root element', '<o><!DOCTYPE o><id>1</id></o>'],
+      ['after text', 'a<!DOCTYPE o><o><id>1</id></o>'],
+    ])('refuses to change a message with a DOCTYPE %s, and passes it on unchanged', (_name, malformed) => {
+      expect(() => transform(malformed, edit)).toThrow(DOCTYPE_NOT_FOUND);
+      expect(transform(malformed, () => undefined)).toBe(malformed);
+    });
+
+    it.each([
+      ['comments in a DOCTYPE that never closes', `<!DOCTYPE o [${'<!-- c -->'.repeat(50_000)}<!ELEMENT o ANY '> ]><o><id>1</id></o>`],
+      ['comments in a DOCTYPE', `<!DOCTYPE o [${'<!-- c -->'.repeat(50_000)}]><o><id>1</id></o>`],
+      ['comments before the root element', `${'<!-- c -->'.repeat(50_000)}<!DOCTYPE o><o><id>1</id></o>`],
+      ['white space before the root element', `${' '.repeat(500_000)}<o><id>1</id></o>`],
+    ])('takes time that follows the length of the message: %s', { timeout: 5_000 }, (_name, long) => {
+      const msg = parseForSandbox(long, 'XML') as Obj;
+      edit(msg);
+      const started = performance.now();
+      try { serializeTransformed(msg, long, 'XML'); } catch (e) { expect((e as Error).message).toBe(DOCTYPE_NOT_FOUND); }
+
+      expect(performance.now() - started).toBeLessThan(2_000);
+    });
+  });
+
+  it('writes the deepest document that it reads', () => {
+    const nested = (levels: number): string => `${'<a>'.repeat(levels)}1${'</a>'.repeat(levels)}`;
+
+    expect(transform(nested(101), (m) => { m['b'] = '2'; })).toBe(`${nested(101)}<b>2</b>`);
+    expect(() => parseForSandbox(nested(102), 'XML')).toThrow('Maximum nested tags exceeded');
   });
 
   it('writes an element with very many children', () => {

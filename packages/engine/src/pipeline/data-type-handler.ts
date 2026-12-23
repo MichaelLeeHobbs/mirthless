@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Hl7Message, X12Message, parseDelimited, serializeDelimited, trimEndOf, xmlDecoder, type Hl7Segment, type SegmentPlace } from '@galvanigraph/core-util';
 import { delimitedOptionsSchema, type DelimitedOptions, type Hl7Options } from '@galvanigraph/core-models';
 import { XMLParser } from 'fast-xml-parser';
@@ -256,6 +257,8 @@ export function serializeFromSandbox(value: unknown, dataType: string, original?
  * message must not rewrite it.
  */
 export function serializeTransformed(value: unknown, original: string, dataType: string, options?: DataTypeOptions): string {
+  // Before it is written, because a message whose DOCTYPE cannot be kept can still pass unchanged.
+  if (dataType === 'XML' && typeof value === 'object' && value !== null && isDeepStrictEqual(value, parseXmlOrUndefined(original))) return original;
   const serialized = serializeFromSandbox(value, dataType, original, options);
   if (typeof value === 'string') return serialized;
   try {

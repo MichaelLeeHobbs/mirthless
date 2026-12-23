@@ -4,8 +4,9 @@
 // document's order: removed elements are dropped, added ones appended to their
 // parent, and comments, CDATA and whitespace the script cannot see stay put.
 
-import { XMLParser } from 'fast-xml-parser';
+import { XMLParser, type X2jOptions } from 'fast-xml-parser';
 import { escapeXmlAttribute, escapeXmlText, isPlainObject, xmlDecoder } from '@galvanigraph/core-util';
+import { DOCTYPE_NOT_FOUND, splitAtDoctype } from './xml-doctype.js';
 
 const ATTR_PREFIX = '@_';
 const TEXT = '#text';
@@ -13,15 +14,19 @@ const COMMENT = '#comment';
 const CDATA = '#cdata';
 const ATTRS = ':@';
 const DECLARATION = '?xml';
-/** Text of the original that goes out as it stands. No element can have this name. */
-const AS_IT_STANDS = '#raw';
+/** Its node holds the text itself, where a node of the library holds a list. */
+const DOCTYPE = '!DOCTYPE';
+const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
+/** The library drops text beside the root element, but not inside an element, so the document is read inside this one. */
+const WRAPPER = 'w';
+const MAX_NESTED_TAGS = 100;
 
 /** For reading a DOCTYPE. No entity that it declares is expanded (D-571). */
 export const DOCTYPE_LIMITS = { enabled: true, maxEntityCount: 100, maxEntitySize: 10_000 } as const;
 
 // Text and attributes stay as they are written in the original, references and all, so that what
 // the script left alone goes out as it came (D-570). What the script wrote is escaped here.
-const orderedParser = new XMLParser({
+const orderedOptions: X2jOptions = {
   preserveOrder: true,
   ignoreAttributes: false,
   attributeNamePrefix: ATTR_PREFIX,
@@ -32,7 +37,14 @@ const orderedParser = new XMLParser({
   commentPropName: COMMENT,
   cdataPropName: CDATA,
   processEntities: { ...DOCTYPE_LIMITS, enabled: false },
+  maxNestedTags: MAX_NESTED_TAGS + 1,
   onDangerousProperty: (name: string): string => name,
+};
+const doctypeParser = new XMLParser(orderedOptions);
+// A DOCTYPE is cut out before this one reads. The library reads any other and leaves it out without a word.
+const orderedParser = new XMLParser({
+  ...orderedOptions,
+  entityDecoder: { ...xmlDecoder(), addInputEntities: (): void => { throw new Error(DOCTYPE_NOT_FOUND); } },
 });
 
 /** A node of fast-xml-parser's ordered tree: one tag key holding its children, plus optional attributes. */
@@ -51,6 +63,10 @@ function tagOf(node: OrderedNode): string {
     if (key !== ATTRS) return key;
   }
   return TEXT;
+}
+
+function isDoctype(node: OrderedNode): boolean {
+  return typeof node[DOCTYPE] === 'string';
 }
 
 function occurrences(parent: unknown, tag: string): readonly unknown[] {
@@ -114,7 +130,7 @@ function mergeOriginal(work: Work, used: Map<string, number>, stack: Work[]): vo
   let wroteText = !textChanged;
   for (const node of work.original) {
     const tag = tagOf(node);
-    if (tag === COMMENT || tag === AS_IT_STANDS) { work.out.push(node); continue; }
+    if (tag === COMMENT || isDoctype(node)) { work.out.push(node); continue; }
     if (tag === TEXT || tag === CDATA) {
       // Whitespace between elements is formatting the script never saw: keep it.
       if (!textChanged || (tag === TEXT && isBlankText(node) && work.original.length > 1)) { work.out.push(node); continue; }
@@ -166,7 +182,7 @@ function write(root: readonly OrderedNode[]): string {
     if (typeof node === 'string') { parts.push(node); continue; }
     const tag = tagOf(node);
     if (tag === TEXT) parts.push(textOf(node));
-    else if (tag === AS_IT_STANDS) parts.push(String(node[tag]));
+    else if (isDoctype(node)) parts.push(String(node[DOCTYPE]));
     else if (tag === COMMENT) parts.push(`<!--${contentOf(node, tag)}-->`);
     else if (tag === CDATA) parts.push(`<![CDATA[${contentOf(node, tag).replaceAll(']]>', ']]]]><![CDATA[>')}]]>`);
     else if (tag.startsWith('?')) parts.push(openTag(tag, node, '?>'));
@@ -186,35 +202,28 @@ function withLineEndsOf(original: string | undefined, built: string): string {
   return onlyWindows ? built.replaceAll('\n', '\r\n') : built;
 }
 
-const DOCTYPE = /<!DOCTYPE(?:[^"'<>[]|"[^"]*"|'[^']*')*(?:\[(?:[^"'<\]]|"[^"]*"|'[^']*'|<!--[\s\S]*?-->|<(?!!--))*\]\s*)?>/y;
-const BEFORE_ROOT = /\s+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>/y;
-
-function matchAt(pattern: RegExp, text: string, position: number): string {
-  pattern.lastIndex = position;
-  return pattern.exec(text)?.[0] ?? '';
+function readNodes(text: string): OrderedNode[] {
+  const [wrapper, ...rest] = orderedParser.parse(`<${WRAPPER}>${text}`) as OrderedNode[];
+  return [...wrapper?.[WRAPPER] as OrderedNode[], ...rest];
 }
 
 /**
- * The library leaves a DOCTYPE out of its tree, and white space beside one, before the root element
- * and at the end of the document. They are put back from the text. A DOCTYPE names the root element,
- * so it goes when the script has replaced that.
+ * A DOCTYPE names the root element, so it goes when the script has replaced that. It is kept only when
+ * the library, which gave the script the message, takes the same text for it.
  */
-function withWhatStandsAround(ordered: readonly OrderedNode[], text: string, edited: unknown): OrderedNode[] {
-  const original = text.replace(/\r\n?/g, '\n');
-  const rest = [...ordered];
-  const nodes: OrderedNode[] = [];
-  const root = ordered.map(tagOf).find((tag) => !/^[?#]/.test(tag));
-  const keepsRoot = root !== undefined && occurrences(edited, root).length > 0;
-  for (let position = 0; ;) {
-    const doctype = matchAt(DOCTYPE, original, position);
-    const found = doctype === '' ? matchAt(BEFORE_ROOT, original, position) : doctype;
-    if (found === '') break;
-    position += found.length;
-    while (rest[0] !== undefined && tagOf(rest[0]) === TEXT) rest.shift();
-    if (found.startsWith('<?') || found.startsWith('<!--')) nodes.push(...rest.splice(0, 1));
-    else if (doctype === '' || keepsRoot) nodes.push({ [AS_IT_STANDS]: found });
-  }
-  return [...nodes, ...rest, { [AS_IT_STANDS]: original.slice(original.trimEnd().length) }];
+function doctypeNodes(doctype: string, content: readonly OrderedNode[], edited: unknown): OrderedNode[] {
+  if (doctype === '') return [];
+  if ((doctypeParser.parse(doctype) as OrderedNode[]).some((node) => !tagOf(node).startsWith('#'))) throw new Error(DOCTYPE_NOT_FOUND);
+  const root = content.map(tagOf).find((tag) => !/^[?#]/.test(tag));
+  return root !== undefined && occurrences(edited, root).length > 0 ? [{ [DOCTYPE]: doctype }] : [];
+}
+
+function readOrdered(original: string, edited: unknown): OrderedNode[] {
+  const text = original.replace(/\r\n?/g, '\n');
+  const { before, doctype, after } = splitAtDoctype(text);
+  const content = readNodes(after);
+  const end = after.slice(after.trimEnd().length);
+  return [...readNodes(`${before}</${WRAPPER}>`), ...doctypeNodes(doctype, content, edited), ...content, { [TEXT]: end }];
 }
 
 /**
@@ -223,7 +232,9 @@ function withWhatStandsAround(ordered: readonly OrderedNode[], text: string, edi
  */
 export function buildXmlInOriginalOrder(edited: unknown, before: unknown, original: string | undefined): string {
   const root: OrderedNode[] = [];
-  const ordered = original === undefined || before === undefined ? [] : withWhatStandsAround(orderedParser.parse(original) as OrderedNode[], original, edited);
+  // Nothing may stand before the mark, a declaration that the script adds included.
+  const mark = original?.startsWith(BYTE_ORDER_MARK) === true ? BYTE_ORDER_MARK : '';
+  const ordered = original === undefined || before === undefined ? [] : readOrdered(original.slice(mark.length), edited);
   const stack: Work[] = [{ edited, before, original: ordered, out: root }];
   while (stack.length > 0) {
     const work = stack.pop()!;
@@ -231,5 +242,5 @@ export function buildXmlInOriginalOrder(edited: unknown, before: unknown, origin
     mergeOriginal(work, used, stack);
     appendAdded(work, used, stack);
   }
-  return withLineEndsOf(original, write(root));
+  return mark + withLineEndsOf(original, write(root));
 }
