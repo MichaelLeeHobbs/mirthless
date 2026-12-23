@@ -23,6 +23,9 @@ interface MirthConnector {
   readonly enabled?: boolean;
 }
 
+/** A text inside an element, whose line ends XML would otherwise change. */
+export const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;').replace(/\r/g, '&#xd;');
+
 export const xml = (settings: Settings): string => Object.entries(settings).map(([key, value]) => (value === null ? '' : `<${key}>${value}</${key}>`)).join('');
 
 /** One without steps. */

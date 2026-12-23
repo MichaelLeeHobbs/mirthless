@@ -78,8 +78,8 @@ export function builderTest(settings: BuilderSettings, views: MessageViews): { r
   return { script: converted.join(` ${join} `) };
 }
 
-/** Not one that HL7 lets repeat, of which a rule with fields reads one value, nor a subcomponent, which it finds in a component without any. */
-const ONE_VALUE = /^MSH\.(?!18\b|21\b)\d+(?:\.\d+)?$/;
+/** The header fields that HL7 lets have one value only, without subcomponents: a rule with fields reads one value, and a component whole. */
+const ONE_VALUE = /^MSH\.(?:[12]|(?:[3-9]|1[013-7])\.\d+|12\.1)$/;
 
 /** Null when it is not a header field compared with quoted text. */
 function headerRule({ field, condition, values }: BuilderSettings, views: MessageViews): RuleFields | null {
@@ -87,7 +87,8 @@ function headerRule({ field, condition, values }: BuilderSettings, views: Messag
   if (read.kind !== 'field' || views.msg.kind !== 'hl7' || !ONE_VALUE.test(read.path)) return null;
   const texts = values.flatMap((value) => {
     const converted = convertExpression(value, views);
-    return converted.kind === 'text' ? [converted.text] : [];
+    // Mirth compares with nothing at all then, which finds nothing.
+    return converted.kind === 'text' && value.trim() !== '' ? [converted.text] : [];
   });
   if (texts.length < values.length) return null;
   const compared = texts.length > 0 ? texts : [''];

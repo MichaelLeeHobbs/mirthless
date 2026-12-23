@@ -9,7 +9,7 @@ import {
 vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
-import { CHANNEL_READER, channelOf, convertChannel, transformer } from '../../../test/mirth-channel.js';
+import { CHANNEL_READER, channelOf, convertChannel, esc, transformer } from '../../../test/mirth-channel.js';
 import type { MirthConvertResult } from '../mirth-import.service.js';
 
 const MSH = 'MSH|^~\\&|LAB |SITE|||20261223||ORU^R01|7|P|2.5|||||||||A~B';
@@ -18,8 +18,6 @@ const TWO = `${ONE}\rOBX|2|NM|GLU||5||||||P`;
 
 const at = (...names: readonly string[]): string => `msg${names.map((name) => `['${name}']`).join('')}.toString()`;
 const CODE = at('OBX', 'OBX.3', 'OBX.3.1');
-
-const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 interface Rule {
   readonly field: string;
@@ -35,8 +33,8 @@ function ruleXml({ field, condition, values = [], enabled = true, operator = 'NO
     + `<field>${esc(field)}</field><condition>${condition}</condition><values>${values.map((value) => `<string>${esc(value)}</string>`).join('')}</values></${tag}>`;
 }
 
-function convert(rules: readonly Rule[], type = 'HL7V2'): MirthConvertResult {
-  return convertChannel({ ...CHANNEL_READER, transformer: transformer(type), rules: rules.map(ruleXml).join('') });
+function convert(rules: readonly Rule[], type = 'HL7V2', settings = ''): MirthConvertResult {
+  return convertChannel({ ...CHANNEL_READER, transformer: transformer(type, settings), rules: rules.map(ruleXml).join('') });
 }
 
 const imported = (result: MirthConvertResult): ReturnType<typeof channelOf>['filters'][number]['rules'] => channelOf(result).filters[0]!.rules;
@@ -122,6 +120,8 @@ describe('a Mirth Rule Builder rule on a field that has several values', () => {
     ['of a part of a component', at('PID', 'PID.3', 'PID.3.1', 'PID.3.1.1'), '<PID.3.1.1>A</PID.3.1.1><PID.3.1.1>D</PID.3.1.1>', `${MSH}\rPID|1||A&B~C~D&E`],
     ['of a field of the header', at('MSH', 'MSH.18', 'MSH.18.1'), '', ONE],
     ['of a segment by its number', "msg['OBX'][1]['OBX.5']['OBX.5.1'].toString()", '<OBX.5.1>6</OBX.5.1><OBX.5.1>7</OBX.5.1>', `${ONE}\rOBX|2|NM|GLU||6~7`],
+    ['of a part under a header without the escape character', at('PID', 'PID.3', 'PID.3.4', 'PID.3.4.1'), 'HOSP', 'MSH|^~&|LAB\rPID|1||123^^^HOSP&1.2&ISO'],
+    ['of a component in parts of the header', at('MSH', 'MSH.12', 'MSH.12.2'), '<MSH.12.2><MSH.12.2.1>USA</MSH.12.2.1><MSH.12.2.2>United States</MSH.12.2.2></MSH.12.2>', `${MSH.split('|2.5|')[0]}|2.5^USA&United States`],
     ['of a repetition by its number', "msg['PID']['PID.3'][1]['PID.3.1'].toString()", '99', ONE],
     ['of a repetition by its number, after an empty one', "msg['OBX']['OBX.5'][1]['OBX.5.1'].toString()", '5', `${MSH}\rOBX|1|NM|A||\rOBX|2|NM|B||5`],
   ])('has the text Mirth has: %s', async (_what, field, text, message) => {
@@ -138,6 +138,22 @@ describe('a Mirth Rule Builder rule on a field that has several values', () => {
     ['a row by its number', 'DELIMITED', "msg['row'][1]['column1'].toString()", 'c', 'a,b\nc,d'],
   ])('has the text Mirth has: %s', async (_what, type, field, text, message) => {
     expect(await isText(field, text.replace(/'/g, "\\'"), message, type)).toBe(true);
+  });
+
+  const UNDIVIDED = '<serializationProperties><handleSubcomponents>false</handleSubcomponents></serializationProperties>';
+
+  it.each<[string, string, string]>([
+    ['one', 'H&P', 'OBX|1|TX|N||H&P'],
+    ['several', '<OBX.5.1>H&amp;P</OBX.5.1><OBX.5.1>X</OBX.5.1>', 'OBX|1|TX|N||H&P~X'],
+  ])('leaves the parts of a component together when Mirth does: %s', async (_what, text, segment) => {
+    const rule = { field: at('OBX', 'OBX.5', 'OBX.5.1'), condition: 'EQUALS', values: [`'${text}'`] };
+    expect(await answer(convert([rule], 'HL7V2', UNDIVIDED), `${MSH}\r${segment}`, 'HL7V2')).toBe(true);
+    expect(await answer(convert([rule]), `${MSH}\r${segment}`, 'HL7V2')).toBe(false);
+  });
+
+  it('holds the channel for a part of a component that Mirth leaves together', () => {
+    const result = convert([{ field: at('OBX', 'OBX.3', 'OBX.3.2', 'OBX.3.2.1'), condition: 'EXISTS' }], 'HL7V2', UNDIVIDED);
+    expect(Object.values(result.holds).flat().join()).toContain('a part of a component, which this Mirth channel does not take apart');
   });
 
   it('fails the message for an XML element with elements in it, whose XML Mirth would compare', async () => {
@@ -177,6 +193,13 @@ describe('the Rule Builder rules of a Mirth filter', () => {
   ])('of the header are scripts for %s', async (_what, field, value) => {
     expect(imported(convert([{ field, condition: 'EQUALS', values: [value] }]))[0]).toMatchObject({ type: 'JAVASCRIPT', field: null });
     expect(await accepts(field, 'EQUALS', [value], ONE)).toBe(false);
+  });
+
+  it.each<[string, readonly string[], boolean]>([
+    ['CONTAINS', ["'ADT'", ' '], false],
+    ['NOT_CONTAIN', [' '], true],
+  ])('of the header compare with nothing for a blank value: %s %j', async (condition, values, expected) => {
+    expect(await accepts(at('MSH', 'MSH.9', 'MSH.9.1'), condition, values, ONE)).toBe(expected);
   });
 
   it.each<[string, Rule, string]>([
