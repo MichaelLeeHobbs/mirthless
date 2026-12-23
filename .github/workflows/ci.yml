@@ -288,7 +288,7 @@ jobs:
       # The trace and the page's state of each failed test. They hold only what the
       # specs and the seed made, on this job's own database and test-only secrets.
       - name: Upload what the failed tests left
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-test-results

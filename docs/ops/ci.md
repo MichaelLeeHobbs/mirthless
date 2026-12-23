@@ -43,7 +43,7 @@ e2e is the longest job whenever it runs. Since #182 every spec checks its result
 
 ## When a browser test fails
 
-The `e2e` job uploads `test-results/` as the artifact `e2e-test-results`, kept for 14 days. For each failed test it has `error-context.md`, what was on the page at the end, and `trace.zip`, every step with the page, the console and the requests. A failed test is not run again (`retries: 0`), so this is all there is to read (#773):
+The `e2e` job uploads `test-results/` as the artifact `e2e-test-results`, kept for 14 days. For each failed test it has `error-context.md`, with the error and what was on the page at the end, and `trace.zip`, every step with the page as it was, the console and the requests. A failed test is not run again (`retries: 0`), so besides the job's log this is all there is to read (#773):
 
 ```bash
 gh run download <run id> -n e2e-test-results -D tmp/e2e
@@ -51,6 +51,8 @@ pnpm exec playwright show-trace tmp/e2e/<test folder>/trace.zip
 ```
 
 The repository is public, and so is the artifact. A trace holds what the specs type and what the server answers, passwords and tokens included. All of it is made by the job itself on a database that goes with it, so a spec must never use a real secret.
+
+The trace has no screenshots, only the page's own content at each step. Playwright records every test and throws the trace away when it passes, and with screenshots its step took 267 s rather than 179 s on average, over three jobs each ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/51305968794)). Without them there was no measurable cost.
 
 ## The required check
 
