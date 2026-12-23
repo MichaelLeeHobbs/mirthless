@@ -13,6 +13,7 @@ class MemoryStorage implements LedgerStorage {
   readonly files = new Map<string, string | Error>();
   readonly writes: string[] = [];
   writeError: Error | null = null;
+  createsFiles = true;
   replaces: boolean | Error = true;
   removeError: Error | null = null;
 
@@ -26,6 +27,12 @@ class MemoryStorage implements LedgerStorage {
     this.writes.push(path);
     if (this.writeError) throw this.writeError;
     this.files.set(path, text);
+  }
+
+  async writeNew(path: string, text: string): Promise<boolean> {
+    if (!this.createsFiles) return false;
+    await this.write(path, text);
+    return true;
   }
 
   async replace(from: string, to: string): Promise<boolean> {
@@ -164,6 +171,34 @@ describe('QuarantineLedger.add', () => {
     await ledger.add('b.hl7:2');
     expect([...storage.files.entries()]).toEqual([[LEDGER, '["a.hl7:1","b.hl7:2"]']]);
     expect(log.errors).toEqual([]);
+  });
+
+  it('writes the ledger itself where the folder takes no new file', async () => {
+    const { storage, log, ledger } = setup();
+    storage.files.set(LEDGER, '[]');
+    storage.createsFiles = false;
+    storage.removeError = new Error('No such file');
+    await ledger.add('a.hl7:1');
+    expect([...storage.files.entries()]).toEqual([[LEDGER, '["a.hl7:1"]']]);
+    expect([...log.errors, ...log.warnings]).toEqual([]);
+  });
+
+  it('writes no temporary file again once the storage has said that it cannot replace one', async () => {
+    const { storage, ledger } = setup();
+    storage.replaces = false;
+    await ledger.add('a.hl7:1');
+    await ledger.add('b.hl7:2');
+    expect(storage.writes.filter((p) => p !== LEDGER)).toHaveLength(1);
+  });
+
+  it('goes back to the one step after a rename that failed once', async () => {
+    const { storage, ledger } = setup();
+    storage.replaces = new Error('in use');
+    await ledger.add('a.hl7:1');
+    storage.replaces = true;
+    await ledger.add('b.hl7:2');
+    expect(storage.writes.filter((p) => p === LEDGER)).toHaveLength(1);
+    expect(storage.files.get(LEDGER)).toBe('["a.hl7:1","b.hl7:2"]');
   });
 
   it('leaves no more than one temporary file where nothing can be renamed or deleted', async () => {

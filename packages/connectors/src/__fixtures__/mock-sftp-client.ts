@@ -22,7 +22,7 @@ export interface MockFailures {
   put?: boolean;
   delete?: boolean;
   rename?: boolean;
-  /** Paths ending in this cannot be looked at. */
+  /** The name of a file that cannot be looked at. */
   statOf?: string;
   /** File names whose download fails while every other file works. */
   getNames?: readonly string[];

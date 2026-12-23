@@ -26,6 +26,8 @@ export interface LedgerStorage {
   /** `null` only when the storage says that there is no such file; any other failure rejects. */
   read(path: string): Promise<string | null>;
   write(path: string, text: string): Promise<void>;
+  /** The same for a file that is not there yet; false when it was refused before anything was in it. */
+  writeNew(path: string, text: string): Promise<boolean>;
   /** Puts `from` in the place of `to` in one step; false where the storage has no such step. */
   replace(from: string, to: string): Promise<boolean>;
   remove(path: string): Promise<void>;
@@ -50,7 +52,7 @@ export class QuarantineLedger {
   private readonly quarantined = new Set<string>();
   /** Quarantined keys already reported in this run, so each is logged once, not every poll. */
   private readonly reported = new Set<string>();
-  /** False once a temporary file could not be removed: a folder that allows no delete would fill up with them. */
+  /** False once the storage had no such step, or a temporary file could not be removed: a folder that allows no delete would fill up with them. */
   private viaTempFile = true;
 
   /** `ledgerPath` is the one ledger {@link add} writes. */
@@ -110,18 +112,24 @@ export class QuarantineLedger {
 
   /** A ledger that is cut short holds the source at its next start, so it is written in place only where it cannot be replaced. */
   private async save(text: string): Promise<void> {
-    if (this.viaTempFile) {
-      const tempPath = this.ledgerPath.slice(0, -QUARANTINE_LEDGER_NAME.length) + tempFileName();
-      const written = await tryCatch(() => this.storage.write(tempPath, text));
-      if (!written.ok) {
-        await this.removeTemp(tempPath);
-        throw written.error;
-      }
-      const replaced = await tryCatch(() => this.storage.replace(tempPath, this.ledgerPath));
-      if (replaced.ok && replaced.value) return;
-      this.viaTempFile = await this.removeTemp(tempPath);
-    }
+    if (this.viaTempFile && await this.replaceWith(text)) return;
     await this.storage.write(this.ledgerPath, text);
+  }
+
+  /** False where the folder does not allow it. Rejects when the write stopped part-way, as on a full disk: in place that would cut the ledger short. */
+  private async replaceWith(text: string): Promise<boolean> {
+    const tempPath = this.ledgerPath.slice(0, -QUARANTINE_LEDGER_NAME.length) + tempFileName();
+    const written = await tryCatch(() => this.storage.writeNew(tempPath, text));
+    if (!written.ok) {
+      await this.removeTemp(tempPath);
+      throw written.error;
+    }
+    if (!written.value) return false;
+    const replaced = await tryCatch(() => this.storage.replace(tempPath, this.ledgerPath));
+    if (replaced.ok && replaced.value) return true;
+    const removed = await this.removeTemp(tempPath);
+    this.viaTempFile = removed && !replaced.ok;
+    return false;
   }
 
   private async removeTemp(tempPath: string): Promise<boolean> {

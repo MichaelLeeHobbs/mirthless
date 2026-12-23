@@ -267,7 +267,7 @@ export class SftpReceiver implements SourceConnectorRuntime {
       const listed = await tryCatch(() => this.listOn(session, kept));
       if (listed.ok) return { client: kept, entries: listed.value };
       if (!session.live) throw listed.error;
-      this.logger.warn({ ...errorInfo(listed.error), remoteDirectory: this.config.remoteDirectory }, 'SFTP listing failed on the connection kept from the last poll; trying a new one');
+      this.logger.warn({ ...errorInfo(listed.error), remoteDirectory: this.config.remoteDirectory }, 'SFTP folder could not be read on the connection kept from the last poll; trying a new one');
       await this.disconnect(session);
       if (!session.live) throw listed.error;
     }
@@ -382,6 +382,16 @@ export class SftpReceiver implements SourceConnectorRuntime {
         return buf.toString('utf8');
       },
       write: (ledgerPath, text) => withTimeout(connected().put(Buffer.from(text, 'utf8'), ledgerPath), SFTP_OP_TIMEOUT_MS, 'SFTP put ledger'),
+      writeNew: async (filePath: string, text: string): Promise<boolean> => {
+        let opened = false;
+        try {
+          await withTimeout(connected().put(Buffer.from(text, 'utf8'), filePath, () => { opened = true; }), SFTP_OP_TIMEOUT_MS, 'SFTP put ledger');
+          return true;
+        } catch (err) {
+          if (!opened) return false;
+          throw err;
+        }
+      },
       replace: (from, to) => withTimeout(connected().replace(from, to), SFTP_OP_TIMEOUT_MS, 'SFTP rename ledger'),
       remove: (filePath) => withTimeout(connected().delete(filePath), SFTP_OP_TIMEOUT_MS, 'SFTP delete ledger'),
     };

@@ -13,7 +13,7 @@ import { makeMockLogger, type MockLogger } from '../../__fixtures__/mock-logger.
 
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>();
-  return { ...real, link: vi.fn(real.link), unlink: vi.fn(real.unlink) };
+  return { ...real, link: vi.fn(real.link), unlink: vi.fn(real.unlink), rename: vi.fn(real.rename), writeFile: vi.fn(real.writeFile) };
 });
 
 const realFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -38,6 +38,8 @@ afterEach(async () => {
   receiver = null;
   vi.mocked(fs.link).mockReset().mockImplementation(realFs.link);
   vi.mocked(fs.unlink).mockReset().mockImplementation(realFs.unlink);
+  vi.mocked(fs.rename).mockReset().mockImplementation(realFs.rename);
+  vi.mocked(fs.writeFile).mockReset().mockImplementation(realFs.writeFile);
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -110,6 +112,25 @@ describe('the ledger of files that were sent already', () => {
 
     await fs.rm(path.join(inbound, LEDGER));
     await soon(() => { expect(seen).toEqual(['A']); });
+  });
+
+  it('is still replaced in one step when another program has it open for a moment', async () => {
+    await drop('a.hl7', 'A');
+    const inUse = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    vi.mocked(fs.rename).mockRejectedValueOnce(inUse).mockRejectedValueOnce(inUse);
+    await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(async () => { expect((await fs.readdir(inbound)).sort()).toEqual([LEDGER, 'a.hl7']); });
+    expect(vi.mocked(fs.rename)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(fs.writeFile).mock.calls.map(([file]) => path.basename(String(file)))).not.toContain(LEDGER);
+  });
+
+  it('is written in place where the folder takes no new file', async () => {
+    await drop('a.hl7', 'A');
+    await fs.writeFile(path.join(inbound, LEDGER), '[]');
+    vi.mocked(fs.writeFile).mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES', syscall: 'open' }));
+    const { log } = await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(async () => { expect(JSON.parse(await fs.readFile(path.join(inbound, LEDGER), 'utf8'))).toHaveLength(1); });
+    expect(log.errors.some((e) => e.msg.includes('persist'))).toBe(false);
   });
 
   it('is replaced in one step, and nothing else is left in the folder', async () => {

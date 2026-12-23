@@ -118,8 +118,10 @@ describe('the ledger of files that were sent already', () => {
     ['cannot replace a file in one step', {}],
     ['allows no rename', { denyRename: true }],
     ['replaces a file on a plain rename', { renameReplaces: true }],
+    ['lets files be written, and none be made', { denyNewFiles: true }],
   ])('is whole after each file on a server that %s, with nothing left beside it', async (_what, rules) => {
     Object.assign(server.rules, rules);
+    server.put(LEDGER, '[]');
     server.put('/in/a.hl7', 'A', aged());
     server.put('/in/b.hl7', 'B', aged());
     const { seen, log } = await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
@@ -128,6 +130,7 @@ describe('the ledger of files that were sent already', () => {
     expect(seen).toEqual(['A', 'B']);
     expect(server.list('/in').sort()).toEqual([LEDGER.slice('/in/'.length), 'a.hl7', 'b.hl7']);
     expect(log.errors.some((e) => e.msg.includes('persist'))).toBe(false);
+    expect(log.warnings).toEqual([]);
   });
 });
 

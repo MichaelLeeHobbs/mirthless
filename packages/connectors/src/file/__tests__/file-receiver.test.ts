@@ -990,10 +990,33 @@ describe('FileReceiver', () => {
       expect(health.at(-1)).toBeNull();
     });
 
-    it('looks for the ledger until the folder shows a file: a share that is not mounted yet is an empty folder', async () => {
+    it('takes no file when the folder lists a ledger that is gone as it is read', async () => {
+      const mtime = Date.now() - 5_000;
+      mockReaddir.mockResolvedValue([QUARANTINE_LEDGER, 'a.hl7'].map((name) => makeDirent(name)) as never);
+      mockStat.mockResolvedValue(makeStatResult(mtime, 100) as never);
+      everyFileHolds('X');
+      const { logger, errors } = makeMockLogger();
+      let dispatchCount = 0;
+      receiver = new FileReceiver(makeConfig(), logger);
+      receiver.setDispatcher(makeDispatcher(() => { dispatchCount++; return { messageId: 1 }; }));
+      await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(dispatchCount).toBe(0);
+      expect(errors.map((e) => String(e.obj['errMsg']))).toEqual([expect.stringContaining(QUARANTINE_LEDGER)]);
+    });
+
+    it.each([
+      ['between two polls', false],
+      ['as the folder is listed', true],
+    ])('looks for the ledger until the folder shows a file: a share that is mounted %s was an empty folder', async (_when, inPoll) => {
       const mtime = Date.now() - 5_000;
       let mounted = false;
-      mockReaddir.mockImplementation((async () => (mounted ? [makeDirent('a.hl7'), makeDirent('b.hl7')] : [])) as never);
+      let polls = 0;
+      mockReaddir.mockImplementation((async () => {
+        mounted ||= inPoll && ++polls === 2;
+        return mounted ? [QUARANTINE_LEDGER, 'a.hl7', 'b.hl7'].map((name) => makeDirent(name)) : [];
+      }) as never);
       mockStat.mockResolvedValue(makeStatResult(mtime, 100) as never);
       mockUnlink.mockResolvedValue(undefined as never);
       mockReadFile.mockImplementation((async (p: unknown) => {
@@ -1005,9 +1028,8 @@ describe('FileReceiver', () => {
       receiver = new FileReceiver(makeConfig(), makeMockLogger().logger);
       receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw.content); return { messageId: 1 }; }));
       await receiver.onStart();
-      await vi.advanceTimersByTimeAsync(10_000);
-
-      mounted = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      mounted ||= !inPoll;
       await vi.advanceTimersByTimeAsync(5_000);
 
       expect(seen).toEqual(['b.hl7']);
