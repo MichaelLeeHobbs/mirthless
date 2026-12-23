@@ -232,11 +232,12 @@ channelMap.orderId = '7';
 channelMap.replyHeaders = { 'Cache-Control': 'no-store', 'Set-Cookie': ['a=1', 'b=2'] };
 ```
 
-- A name is looked up in the response, channel and connector map, then in the global maps and the configuration map, as they are after the message's last script, and then in the source map. So `${path}` works too.
+- A name is looked up in the response map, the channel map and the source's connector map, then in the global maps and the configuration map, as they are after the message's last script, and then in the source map. So `${path}` works too.
 - Without a value, `responseStatusCode` is 200 and a header is left out.
 - A message that failed gets the status only when it is from 400 up, with the headers and the response that go with it. With any other, and with a fixed `responseStatusCode`, its caller gets `errorStatusCode`: nobody is told that a failed message was taken. A script that throws takes what it had put in the maps with it, so set the status in an earlier script, or end without throwing.
 - A status that is not 200 to 599, and a header that holds a line break or another character no header may have, are never written: the caller gets `errorStatusCode`, and the log names the header, not its value. So nothing in a message can add a header or a second answer.
-- The server sets `Content-Length`, `Content-Encoding`, `Transfer-Encoding`, `Connection` and the like itself. `responseHeaders` refuses to deploy with one, and one in the variable is left out, so the `headers` of a partner's answer can be handed on as they are.
+- `Content-Length`, `Content-Encoding`, `Transfer-Encoding`, `Connection` and the like say how the answer is written, which is the server's to decide. `responseHeaders` refuses to deploy with one, and one in the variable is left out. So a script can hand on the `headers` of a partner's answer: its cookies, which scripts read as `[redacted]`, are left out too. Its `content-type` takes the place of `responseContentType`, so delete it unless it says UTF-8, which text is answered in.
+- The variable holds a plain object. Maps keep what JSON can hold, so a JavaScript `Map` arrives in them empty and sets no header, and a `Date` as an ISO text, which `Last-Modified` does not take.
 
 | Response mode | What the caller gets |
 |---|---|

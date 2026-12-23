@@ -179,7 +179,15 @@ describe('an HTTP Listener', () => {
     expect(validateConnectorProperties('HTTP', 'source', answered(result)).ok).toBe(true);
   });
 
-  it.each(["${maps.get('status')}", '$status.code', '#if($failed)500#end'])('whose status Mirth works out holds the channel: a caller told of a failure would be told 200: %s', (status) => {
+  it.each([['$http-status', '${http-status}'], ['${http-status}', '${http-status}'], ['${codes}[0]', '${codes}[0]']])('reads a hyphen as part of a name, as Mirth does: %s', (status, filled) => {
+    expect(answered(listener({ responseStatusCode: status }))).toMatchObject({ responseStatusCode: filled });
+  });
+
+  it('says that a message that failed never gets a status below 400', () => {
+    expectWarned(listener({ responseStatusCode: '${status}' }), 'For a message that failed, one below 400 is answered in Mirth, and GalvaniGraph answers 500');
+  });
+
+  it.each(["${maps.get('status')}", '$status.code', '$codes[0]', '#if($failed)500#end'])('whose status Mirth works out holds the channel: a caller told of a failure would be told 200: %s', (status) => {
     const result = listener({ responseStatusCode: status });
     expectHeld(result, `answers with the status ${status}`);
     expect(answered(result)).not.toHaveProperty('responseStatusCode');
@@ -191,11 +199,21 @@ describe('an HTTP Listener', () => {
     expectWarned(result, 'answers 202 in Mirth also when the message failed');
   });
 
+  it('with a status of its own says nothing of that when it answers on receipt, before a message can fail', () => {
+    const result = listener({ responseStatusCode: '202' }, 'Auto-generate (Before processing)');
+    expect(answered(result)).toMatchObject({ responseStatusCode: 202 });
+    expect(result.warnings.join()).not.toContain('answers 202');
+  });
+
   it('answers with its headers, and fills them', () => {
     const result = listener({ responseHeaders: table(['X-Key', 'secret'], ['Location', '/orders/$id'], ['X-Cost', '$5']), responseContentType: '${type}' });
-    expect(result).toMatchObject({ holds: {}, warnings: [expect.stringContaining('415')] });
+    expect(result).toMatchObject({ holds: {}, warnings: [expect.stringContaining('415'), expect.stringContaining('let it say charset=UTF-8')] });
     expect(answered(result)).toMatchObject({ responseHeaders: { 'Content-Type': '${type}', 'X-Key': 'secret', Location: '/orders/${id}', 'X-Cost': '$5' } });
     expect(validateConnectorProperties('HTTP', 'source', answered(result)).ok).toBe(true);
+  });
+
+  it.each([['application/${type}', 'false', 2], ['text/${type}; charset=UTF-8', 'false', 1], ['application/${type}', 'true', 1]])('asks for the charset only in a Content-Type that has none: %s, binary %s', (responseContentType, responseDataTypeBinary, warnings) => {
+    expect(listener({ responseContentType, responseDataTypeBinary }, 'None').warnings).toHaveLength(warnings);
   });
 
   it('takes its headers from a map variable, and none of those Mirth ignores then', () => {

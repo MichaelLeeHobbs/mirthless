@@ -6,6 +6,7 @@ import { DEFAULT_MAX_BODY_BYTES, HTTP_SOURCE_METHODS, type QueueCharset } from '
 import type { DispatchResult, SourceConnectorRuntime, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure } from '../base.js';
 import type { TlsServerOptions } from '../tls.js';
+import { REDACTED } from '../http-headers.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { Decompressor } from './decompression.js';
 import { HttpListener, type Exchange } from './http-listener.js';
@@ -67,7 +68,7 @@ const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set(['authorization', 'proxy
 function withoutCredentials(headers: http.IncomingHttpHeaders): Record<string, string | string[] | undefined> {
   const safe: Record<string, string | string[] | undefined> = {};
   for (const [name, value] of Object.entries(headers)) {
-    safe[name] = CREDENTIAL_HEADERS.has(name) ? '[redacted]' : value;
+    safe[name] = CREDENTIAL_HEADERS.has(name) ? REDACTED : value;
   }
   return safe;
 }
