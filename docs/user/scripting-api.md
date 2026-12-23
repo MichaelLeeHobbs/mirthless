@@ -71,6 +71,16 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
 - **XML** keeps the original document's element order, comments, CDATA sections and
   whitespace. Elements you add are appended to their parent; elements you remove are
   dropped. Values are always text, never converted to numbers.
+- **XML references** reach your script as their characters: `Jos&#233;`, `Jos&#xE9;` and
+  `José` are all `José`, and `&amp;` is `&`. Text and attributes you leave alone go out as
+  they were written, `&#233;` included. Those you change are written as characters, with
+  `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` where XML needs them, so give the text
+  itself and not a reference: `&#233;` in your text is sent as those six characters. A
+  message with a reference to a character that XML does not allow, such as `&#0;` or
+  `&#1;`, cannot be read and is stored as ERROR, as in Mirth.
+- **XML with a DOCTYPE** is read, but an entity that the DOCTYPE declares is never
+  expanded: a message that uses one is stored as ERROR. The DOCTYPE itself is left out of a
+  message that your script changes.
 - **JSON** numbers you leave alone are written exactly as they arrived (`1.50` stays `1.50`).
   A number a double cannot hold exactly, such as an integer above 2^53, reaches your script
   as a string so no digit is lost, and goes back out as a number if you leave it at the same

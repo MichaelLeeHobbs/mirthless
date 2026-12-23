@@ -4,8 +4,8 @@
 // document's order: removed elements are dropped, added ones appended to their
 // parent, and comments, CDATA and whitespace the script cannot see stay put.
 
-import { XMLParser, XMLBuilder } from 'fast-xml-parser';
-import { isPlainObject } from '@galvanigraph/core-util';
+import { XMLParser } from 'fast-xml-parser';
+import { escapeXmlAttribute, escapeXmlText, isPlainObject } from '@galvanigraph/core-util';
 
 const ATTR_PREFIX = '@_';
 const TEXT = '#text';
@@ -13,15 +13,11 @@ const COMMENT = '#comment';
 const CDATA = '#cdata';
 const ATTRS = ':@';
 
-const ENTITY_LIMITS = {
-  enabled: true,
-  maxEntityCount: 100,
-  maxEntitySize: 10_000,
-  maxExpansionDepth: 10,
-  maxTotalExpansions: 10_000,
-  maxExpandedLength: 1_000_000,
-} as const;
+/** For reading a DOCTYPE. No entity that it declares is expanded (D-571). */
+export const DOCTYPE_LIMITS = { enabled: true, maxEntityCount: 100, maxEntitySize: 10_000 } as const;
 
+// Text and attributes stay as they are written in the original, references and all, so that what
+// the script left alone goes out as it came (D-570). What the script wrote is escaped here.
 const orderedParser = new XMLParser({
   preserveOrder: true,
   ignoreAttributes: false,
@@ -32,18 +28,12 @@ const orderedParser = new XMLParser({
   trimValues: false,
   commentPropName: COMMENT,
   cdataPropName: CDATA,
-  processEntities: ENTITY_LIMITS,
+  processEntities: { ...DOCTYPE_LIMITS, enabled: false },
+  onDangerousProperty: (name: string): string => name,
 });
 
-const orderedBuilder = new XMLBuilder({
-  preserveOrder: true,
-  ignoreAttributes: false,
-  attributeNamePrefix: ATTR_PREFIX,
-  commentPropName: COMMENT,
-  cdataPropName: CDATA,
-  format: false,
-  suppressEmptyNode: false,
-});
+/** As deep as the parser reads. It also ends the walk of a message that a script made refer to itself. */
+const MAX_DEPTH = 101;
 
 /** A node of fast-xml-parser's ordered tree: one tag key holding its children, plus optional attributes. */
 type OrderedNode = Record<string, unknown>;
@@ -54,6 +44,7 @@ interface Work {
   readonly before: unknown;
   readonly original: readonly OrderedNode[];
   readonly out: OrderedNode[];
+  readonly depth: number;
 }
 
 function tagOf(node: OrderedNode): string {
@@ -80,24 +71,40 @@ function isBlankText(node: OrderedNode): boolean {
   return typeof node[TEXT] === 'string' && node[TEXT].trim() === '';
 }
 
-function attributesOf(value: unknown): Record<string, string> | undefined {
-  if (!isPlainObject(value)) return undefined;
+function own(holder: unknown, key: string): unknown {
+  return isPlainObject(holder) && Object.hasOwn(holder, key) ? holder[key] : undefined;
+}
+
+interface Versions {
+  readonly edited: unknown;
+  readonly before: unknown;
+  readonly node: OrderedNode | undefined;
+  readonly depth: number;
+}
+
+function attributesOf({ edited, before, node }: Versions): Record<string, string> | undefined {
+  if (!isPlainObject(edited)) return undefined;
   const attrs: Record<string, string> = {};
   let any = false;
-  for (const [key, attr] of Object.entries(value)) {
+  for (const [key, attr] of Object.entries(edited)) {
     if (!key.startsWith(ATTR_PREFIX) || attr === undefined || attr === null) continue;
-    attrs[key] = String(attr);
+    const written = own(node?.[ATTRS], key);
+    // Every value is written in double quotes, so one that was inside single quotes needs its name.
+    attrs[key] = typeof written === 'string' && attr === own(before, key) ? written.replaceAll('"', '&quot;') : escapeXmlAttribute(String(attr));
     any = true;
   }
   return any ? attrs : undefined;
 }
 
-function element(tag: string, edited: unknown, before: unknown, original: readonly OrderedNode[], stack: Work[]): OrderedNode {
+function element(tag: string, versions: Versions, stack: Work[]): OrderedNode {
+  if (versions.depth > MAX_DEPTH) throw new Error(`The XML message has more than ${String(MAX_DEPTH)} levels, or refers to itself`);
   const children: OrderedNode[] = [];
   const node: OrderedNode = { [tag]: children };
-  const attrs = attributesOf(edited);
+  const attrs = attributesOf(versions);
   if (attrs) node[ATTRS] = attrs;
-  stack.push({ edited, before, original, out: children });
+  const original = own(versions.node, tag);
+  const { edited, before, depth } = versions;
+  stack.push({ edited, before, depth, original: Array.isArray(original) ? original as readonly OrderedNode[] : [], out: children });
   return node;
 }
 
@@ -110,7 +117,7 @@ function mergeOriginal(work: Work, used: Map<string, number>, stack: Work[]): vo
     if (tag === TEXT || tag === CDATA) {
       // Whitespace between elements is formatting the script never saw: keep it.
       if (!textChanged || (tag === TEXT && isBlankText(node) && work.original.length > 1)) { work.out.push(node); continue; }
-      if (!wroteText && textOf(work.edited) !== '') work.out.push({ [TEXT]: textOf(work.edited) });
+      if (!wroteText && textOf(work.edited) !== '') work.out.push({ [TEXT]: escapeXmlText(textOf(work.edited)) });
       wroteText = true;
       continue;
     }
@@ -118,10 +125,9 @@ function mergeOriginal(work: Work, used: Map<string, number>, stack: Work[]): vo
     used.set(tag, index + 1);
     const now = occurrences(work.edited, tag);
     if (index >= now.length) continue; // removed by the script
-    const kids = Array.isArray(node[tag]) ? node[tag] as readonly OrderedNode[] : [];
-    work.out.push(element(tag, now[index], occurrences(work.before, tag)[index], kids, stack));
+    work.out.push(element(tag, { edited: now[index], before: occurrences(work.before, tag)[index], node, depth: work.depth + 1 }, stack));
   }
-  if (!wroteText && textOf(work.edited) !== '') work.out.unshift({ [TEXT]: textOf(work.edited) });
+  if (!wroteText && textOf(work.edited) !== '') work.out.unshift({ [TEXT]: escapeXmlText(textOf(work.edited)) });
 }
 
 function appendAdded(work: Work, used: Map<string, number>, stack: Work[]): void {
@@ -130,7 +136,9 @@ function appendAdded(work: Work, used: Map<string, number>, stack: Work[]): void
     if (key === TEXT || key.startsWith(ATTR_PREFIX)) continue;
     const now = occurrences(work.edited, key);
     for (let i = used.get(key) ?? 0; i < now.length; i++) {
-      work.out.push(element(key, now[i], undefined, [], stack));
+      if (key === CDATA) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]) }] });
+      else if (key === COMMENT) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]).replace(/-(?=-|$)/g, '- ') }] });
+      else work.out.push(element(key, { edited: now[i], before: undefined, node: undefined, depth: work.depth + 1 }, stack));
     }
   }
 }
@@ -145,15 +153,52 @@ function parseOrdered(original: string | undefined): readonly OrderedNode[] {
   }
 }
 
+function contentOf(node: OrderedNode, tag: string): string {
+  return (node[tag] as readonly OrderedNode[]).map(textOf).join('');
+}
+
+function openTag(tag: string, node: OrderedNode, end: string): string {
+  const attrs = Object.entries((node[ATTRS] ?? {}) as Record<string, string>);
+  return `<${tag}${attrs.map(([key, value]) => ` ${key.slice(ATTR_PREFIX.length)}="${value}"`).join('')}${end}`;
+}
+
+/** The library's builder writes `'` in an attribute as a reference whatever it is told. */
+function write(root: readonly OrderedNode[]): string {
+  const parts: string[] = [];
+  const stack: Array<OrderedNode | string> = [...root].reverse();
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (typeof node === 'string') { parts.push(node); continue; }
+    const tag = tagOf(node);
+    if (tag === TEXT) parts.push(textOf(node));
+    else if (tag === COMMENT) parts.push(`<!--${contentOf(node, tag)}-->`);
+    else if (tag === CDATA) parts.push(`<![CDATA[${contentOf(node, tag).replaceAll(']]>', ']]]]><![CDATA[>')}]]>`);
+    else if (tag.startsWith('?')) parts.push(openTag(tag, node, '?>'));
+    else {
+      parts.push(openTag(tag, node, '>'));
+      stack.push(`</${tag}>`);
+      const children = node[tag] as readonly OrderedNode[];
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!);
+    }
+  }
+  return parts.join('');
+}
+
+/** The parser reads every line end as a line feed. A document that mixes them keeps that. */
+function withLineEndsOf(original: string | undefined, built: string): string {
+  const onlyWindows = original !== undefined && original.includes('\r\n') && !/\r(?!\n)|(?<!\r)\n/.test(original);
+  return onlyWindows ? built.replaceAll('\n', '\r\n') : built;
+}
+
 /** `before` is the object form of `original` before the script ran. */
 export function buildXmlInOriginalOrder(edited: unknown, before: unknown, original: string | undefined): string {
   const root: OrderedNode[] = [];
-  const stack: Work[] = [{ edited, before, original: parseOrdered(original), out: root }];
+  const stack: Work[] = [{ edited, before, original: parseOrdered(original), out: root, depth: 0 }];
   while (stack.length > 0) {
     const work = stack.pop()!;
     const used = new Map<string, number>();
     mergeOriginal(work, used, stack);
     appendAdded(work, used, stack);
   }
-  return orderedBuilder.build(root) as string;
+  return withLineEndsOf(original, write(root));
 }

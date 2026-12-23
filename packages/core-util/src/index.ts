@@ -18,3 +18,4 @@ export * from './single-byte.js';
 export * from './trim-end-of.js';
 export * from './charset-flag.js';
 export * from './lone-surrogate.js';
+export * from './xml-references.js';
