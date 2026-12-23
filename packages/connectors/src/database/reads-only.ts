@@ -12,9 +12,10 @@ const NEXT_STATEMENT = /;\s*[^\s;]/;
 
 /**
  * The whole word: a name can start with a digit on MySQL, and end in any character that is not ASCII. From its start
- * only, or a long text without a parenthesis takes time that grows with its square.
+ * only, and with no space after it that a name can hold too (U+00A0), or a long text without a parenthesis takes time that
+ * grows with its square.
  */
-const BEFORE_PARENTHESIS = /(\.\s*)?(?<![\w$\u0080-\uffff])([\w$\u0080-\uffff]+)\s*\(/g;
+const BEFORE_PARENTHESIS = /(\.\s*)?(?<![\w$\u0080-\uffff])([\w$\u0080-\uffff]+)[\t-\r ]*\(/g;
 const words = (text: string): readonly string[] => text.split(/\s+/);
 const EVERYWHERE: readonly string[] = [
   ...words('select from join on using where having and or not in exists any some all as with recursive lateral table values'),

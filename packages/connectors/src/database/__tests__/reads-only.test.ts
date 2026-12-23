@@ -87,6 +87,7 @@ describe('readsOnly', () => {
     const started = performance.now();
     readsOnly(`SELECT * FROM ${'a.'.repeat(50_000)}`, 'postgresql');
     readsOnly(`SELECT 1 ${'; '.repeat(50_000)}`, 'postgresql');
+    readsOnly(`SELECT 1 ${String.fromCharCode(0xa0).repeat(50_000)}`, 'postgresql');
     readsOnly(`SELECT ${'from a '.repeat(20_000)}`, 'postgresql');
     readsOnly(`SELECT '${'a'.repeat(200_000)}'`, 'postgresql');
     expect(performance.now() - started).toBeLessThan(1_000);

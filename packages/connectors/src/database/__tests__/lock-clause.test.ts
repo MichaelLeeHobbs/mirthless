@@ -124,8 +124,14 @@ describe('appendLockClause', () => {
     });
   });
 
-  it('claims the rows with a lock that touches a quote', () => {
-    expect(appendLockClause("SELECT * FROM t WHERE a = 'x'FOR SHARE")).toBe("SELECT * FROM t WHERE a = 'x'FOR UPDATE");
+  it.each([
+    ["SELECT * FROM t WHERE a = 'x'FOR SHARE", "SELECT * FROM t WHERE a = 'x'FOR UPDATE"],
+    ["SELECT * FROM t WHERE a = 'x'FOR UPDATE", "SELECT * FROM t WHERE a = 'x'FOR UPDATE"],
+    ['SELECT * FROM t FOR /* c */ SHARE', 'SELECT * FROM t FOR UPDATE'],
+    ['SELECT * FROM t FOR -- c\nUPDATE', 'SELECT * FROM t FOR -- c\nUPDATE'],
+    ['SELECT"id" FROM t WHERE id IN (SELECT id FROM r FOR SHARE)', `SELECT"id" FROM t WHERE id IN (SELECT id FROM r FOR SHARE)${LOCK}`],
+  ])('reads a lock that touches a quote or has a comment in it as any other: %j', (query, claimed) => {
+    expect(appendLockClause(query)).toBe(claimed);
   });
 
   it.each([
@@ -168,6 +174,11 @@ describe('appendLockClause', () => {
 });
 
 describe('withoutLocks', () => {
+  it('takes out a lock that touches a quote or has a comment in it', () => {
+    expect(withoutLocks("SELECT * FROM t WHERE a = 'x'FOR UPDATE SKIP LOCKED", 'postgresql')).toBe("SELECT * FROM t WHERE a = 'x'");
+    expect(withoutLocks('SELECT * FROM t FOR /* c */ UPDATE OF"t", "u v" NOWAIT', 'postgresql')).toBe('SELECT * FROM t ');
+  });
+
   it.each([
     ['SELECT * FROM t FOR UPDATE SKIP LOCKED', 'SELECT * FROM t '],
     ['SELECT * FROM t for update OF t, u skip locked LIMIT 5', 'SELECT * FROM t  LIMIT 5'],
@@ -227,8 +238,15 @@ describe('unheldRowsReason', () => {
     expect(unheldRowsReason('SELECT o.* FROM o JOIN i ON i.o_id = o.id FOR UPDATE OF i SKIP LOCKED LIMIT 1', vendor)).toMatch(/OF/);
   });
 
-  it.each(BOTH)('takes a lock that touches a quote (%s)', (vendor) => {
+  it.each(BOTH)('takes a lock that touches a quote or has a comment in it (%s)', (vendor) => {
     expect(unheldRowsReason("SELECT * FROM t WHERE a = 'x'FOR SHARE", vendor)).toBeNull();
+    expect(unheldRowsReason('SELECT * FROM t FOR /* the rows */ UPDATE', vendor)).toBeNull();
+    expect(unheldRowsReason('WITH w AS (SELECT * FROM t FOR -- c\nUPDATE) SELECT * FROM w', vendor)).toBeNull();
+  });
+
+  it.each(BOTH)('names what a lock leaves out when words touch a quote (%s)', (vendor) => {
+    expect(unheldRowsReason("SELECT * FROM t JOIN u ON u.id = t.u_id WHERE t.a = 'x'FOR SHARE OF u", vendor)).toMatch(/OF/);
+    expect(unheldRowsReason("SELECT id FROM a WHERE x = 'y'UNION SELECT id FROM b", vendor)).toMatch(/UNION/);
   });
 
   it.each(['from (for update ', '(', '(select ', 'with a as (select 1 for update), ', 'union all (', '(for update)', 'distinct    '])('is quick on a long query of %j', (part) => {

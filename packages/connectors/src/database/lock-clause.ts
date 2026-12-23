@@ -48,10 +48,10 @@ function endOf(sql: string, at: number, opener: string, vendor: DatabaseVendor, 
 }
 
 /**
- * The query, of the same length, with comments blank and quoted text as `x`. What has no end stays as it is, and then
- * nothing after it that starts the same way has one: looking again from each takes the square of the length.
+ * The query, of the same length, with comments blank and quoted text as `quoted`. What has no end stays as it is, and
+ * then nothing after it that starts the same way has one: looking again from each takes the square of the length.
  */
-export function codeOnly(sql: string, vendor: DatabaseVendor): string {
+function masked(sql: string, vendor: DatabaseVendor, quoted: 'x' | '"'): string {
   const openers = new RegExp(OPENERS[vendor]);
   const dollars = lastDollarQuotes(vendor === DATABASE_VENDOR.POSTGRESQL ? sql : '');
   const endless = new Set<string>();
@@ -62,7 +62,7 @@ export function codeOnly(sql: string, vendor: DatabaseVendor): string {
     const end = endless.has(opener) ? null : endOf(sql, found.index, opener, vendor, dollars);
     if (end === null) endless.add(opener);
     else {
-      code += sql.slice(copied, found.index) + (/^(?:--|#|\/\*)/.test(opener) ? ' ' : 'x').repeat(end - found.index);
+      code += sql.slice(copied, found.index) + (/^(?:--|#|\/\*)/.test(opener) ? ' ' : quoted).repeat(end - found.index);
       copied = end;
     }
     openers.lastIndex = end ?? found.index + 1;
@@ -70,7 +70,15 @@ export function codeOnly(sql: string, vendor: DatabaseVendor): string {
   return code + sql.slice(copied);
 }
 
-/** Without what can stand after a query: space, semicolons, and the comments that codeOnly blanked. */
+/** The query, of the same length, with comments blank and quoted text as `x`. */
+export function codeOnly(sql: string, vendor: DatabaseVendor): string {
+  return masked(sql, vendor, 'x');
+}
+
+/** The same with quoted text as a sign, so that a word that touches a quote is still a word: `'x'FOR UPDATE`. */
+const wordsOnly = (sql: string, vendor: DatabaseVendor): string => masked(sql, vendor, '"');
+
+/** Without what can stand after a query: space, semicolons, and the comments that are blank. */
 function codeLength(code: string): number {
   let end = code.length;
   while (end > 0 && /[\s;]/.test(code[end - 1] ?? '')) end -= 1;
@@ -95,8 +103,9 @@ interface Lock {
   readonly within: Parenthesis | null;
 }
 
-const LOCK = /\bfor\s+(?:(?:no\s+key\s+)?update|share)\b/gi;
-const WORD_OR_SIGN = /[\w$]+|[^\s\w$]/g;
+/** A lock, a word, a quoted text or a sign. */
+const TOKEN = /\bfor\s+(?:(?:no\s+key\s+)?update|share)\b|[\w$]+|"+|[^\s\w$]/gi;
+const LOCK = /^for\s/i;
 const STARTS_A_QUERY = /^(?:select|with|table|values)$/i;
 
 function parenthesis(open: number, parent: Parenthesis | null, before: string): Parenthesis {
@@ -104,20 +113,15 @@ function parenthesis(open: number, parent: Parenthesis | null, before: string): 
   return { open, parent, before, opensASource, ofTheQuery: opensASource && (parent?.ofTheQuery ?? true), holdsAQuery: false };
 }
 
-/**
- * The parentheses and the locks of a query, whose `code` codeOnly made. One pass: a walk back from each lock takes the
- * cube of the length (#805). A lock is looked for in the query itself, since it may touch a quote that `code` has as a letter.
- */
-function structureOf(sql: string, code: string): { readonly parentheses: readonly Parenthesis[]; readonly locks: readonly Lock[] } {
+/** The parentheses and the locks of a masked query. One pass: a walk back from each lock takes the cube of the length (#805). */
+function structureOf(code: string): { readonly parentheses: readonly Parenthesis[]; readonly locks: readonly Lock[] } {
   const parentheses: Parenthesis[] = [];
   const locks: Lock[] = [];
-  const found = Array.from(sql.matchAll(LOCK), ({ 0: text, index }) => ({ text, index })).filter(({ text, index }) => code.startsWith(text, index));
   const around: Parenthesis[] = [];
   let justOpened: Parenthesis[] = [];
   let before: readonly [string, string] = ['', ''];
-  for (const { 0: text, index } of code.matchAll(WORD_OR_SIGN)) {
+  for (const { 0: text, index } of code.matchAll(TOKEN)) {
     const within = around.at(-1) ?? null;
-    for (let lock = found[locks.length]; lock !== undefined && lock.index < index; lock = found[locks.length]) locks.push({ ...lock, within });
     if (text === '(') {
       const opened = parenthesis(index, within, before.join(' ').trim());
       for (const list of [parentheses, around, justOpened]) list.push(opened);
@@ -125,6 +129,7 @@ function structureOf(sql: string, code: string): { readonly parentheses: readonl
       if (STARTS_A_QUERY.test(text)) for (const opened of justOpened) opened.holdsAQuery = true;
       justOpened = [];
       if (text === ')') around.pop();
+      if (LOCK.test(text)) locks.push({ index, text, within });
     }
     before = [before[1], text];
   }
@@ -144,7 +149,7 @@ function structureOf(sql: string, code: string): { readonly parentheses: readonl
  */
 export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = DATABASE_VENDOR.POSTGRESQL): string {
   const trimmed = selectQuery.trim();
-  const code = codeOnly(trimmed, vendor);
+  const code = wordsOnly(trimmed, vendor);
   // A comment at the end would hide a clause put after it.
   const sql = trimmed.slice(0, codeLength(code));
   if (/\bfor\s+update\b/i.test(code)) return sql;
@@ -154,7 +159,7 @@ export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = D
   let claims = false;
   let locked = '';
   let copied = 0;
-  for (const { index, text, within } of structureOf(trimmed, code).locks) {
+  for (const { index, text, within } of structureOf(code).locks) {
     if (!/share$/i.test(text) || (selects && within?.ofTheQuery === false)) continue;
     claims ||= !selects || within === null || within.open < start;
     locked += `${sql.slice(copied, index)}FOR UPDATE`;
@@ -164,16 +169,16 @@ export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = D
   return claims ? locked : `${locked} FOR UPDATE SKIP LOCKED`;
 }
 
-const LOCK_CLAUSE = /\bfor\s+(?:no\s+key\s+update|key\s+share|update|share)\b(?:\s+of\s+[\w$.]+(?:\s*,\s*[\w$.]+)*)?(?:\s+(?:nowait|skip\s+locked))?/gi;
+const LOCK_CLAUSE = /\bfor\s+(?:no\s+key\s+update|key\s+share|update|share)\b(?:\s+of\b\s*[\w$."]+(?:\s*,\s*[\w$."]+)*)?(?:\s+(?:nowait|skip\s+locked))?/gi;
 
 /** Whether the query leaves out the rows that another transaction holds. */
 export function skipsLockedRows(query: string, vendor: DatabaseVendor): boolean {
-  return /\bskip\s+locked\b/i.test(codeOnly(query, vendor));
+  return /\bskip\s+locked\b/i.test(wordsOnly(query, vendor));
 }
 
 /** The query without its locks: also the rows that another transaction holds, and a read-only transaction takes it. */
 export function withoutLocks(lockingQuery: string, vendor: DatabaseVendor): string {
-  const code = codeOnly(lockingQuery, vendor);
+  const code = wordsOnly(lockingQuery, vendor);
   let all = '';
   let copied = 0;
   for (const found of code.matchAll(LOCK_CLAUSE)) {
@@ -213,10 +218,9 @@ const COMBINES = /\b(?:union|intersect|except)\b/i;
  * FROM is not seen.
  */
 export function unheldRowsReason(selectQuery: string, vendor: DatabaseVendor = DATABASE_VENDOR.POSTGRESQL): string | null {
-  const sql = appendLockClause(selectQuery, vendor);
-  const code = codeOnly(sql, vendor);
+  const code = wordsOnly(appendLockClause(selectQuery, vendor), vendor);
   if (!SELECTS.test(code)) return null;
-  const { parentheses, locks } = structureOf(sql, code);
+  const { parentheses, locks } = structureOf(code);
   const held = heldBy(locks.filter((lock) => CLAIMS.test(lock.text)));
   const unheld = parentheses.filter((p) => p.holdsAQuery && !held.has(p));
 
