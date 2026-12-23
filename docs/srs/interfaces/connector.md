@@ -85,7 +85,6 @@ interface DispatchResult {
   readonly status?: 'PROCESSED' | 'FILTERED' | 'ERROR';   // absent means PROCESSED
   readonly queued?: boolean; readonly destinationFailed?: boolean;
   readonly variables?: Readonly<Record<string, unknown>>; // see CPI-SRC-22
-  readonly metadata?: Readonly<Record<string, unknown>>;  // planned (CPI-DST-17)
 }
 type MessageDispatcher = (raw: RawMessage) => Promise<Result<DispatchResult>>;
 type SourceFatalHandler = (error: Error) => void;
@@ -122,7 +121,7 @@ type InputLookup = (correlationIds: readonly string[]) => Promise<Result<Readonl
 | CPI-SRC-18 | On `{ ok: false }` a source shall not acknowledge, commit, delete, move or mark its input, and shall offer it again, tell the waiting sender it failed (MLLP `AE`, the HTTP `errorStatusCode`, a C-STORE failure), or, for a JAVASCRIPT source, call `reportError`. | P1 | Test | Proposed |
 | CPI-SRC-19 | A source that decodes bytes to text shall, on a byte it cannot decode, refuse the input when it is an HTTP source, unless CONN-SRC-12 applies, and otherwise dispatch it with `sourceMap.charsetError` set to the reason. | P1 | Test | Proposed |
 | CPI-SRC-20 | A source shall give the acceptance CONN-SRC-01 names only after the dispatcher resolved ok, except as CONN-DCM-12 says. | P1 | Test | Proposed |
-| CPI-SRC-21 | A source set to binary shall give `content` as base64 of the exact bytes with `sourceMap.contentEncoding` `base64`, and a destination set to binary shall write the decoded bytes and fail the send on invalid base64. | P2 | Test | Proposed |
+| CPI-SRC-21 | A source set to binary shall give `content` as base64 of the exact bytes, and a destination set to binary shall write the decoded bytes and fail the send on invalid base64. | P2 | Test | Proposed |
 | CPI-SRC-22 | For a source that gives `RawMessage.variablesWanted`, `DispatchResult.variables` shall hold those of the names, and no others, that the message's response, channel or connector map, or else the global channel, global or configuration map, has after the message's last script, also for a filtered message and one with status `ERROR`; it shall be absent when the message has yet to run. | P2 | Test | Proposed |
 
 - CPI-SRC-01: source: `dispatchFailure` in `packages/connectors/src/base.ts` ("Nothing was recorded"), `processMessage` in `message-processor.ts` ("refuse it: the sender gets an error and resends"), D-211. Conflict: `processBatch` in `packages/server/src/engine.ts` (D-254) returns the first part's failure, so `{ ok: false }` can follow parts that were recorded, and the source then offers them again; D-254 accepts that for an MLLP sender, and the row keeps the rule in `base.ts`.
@@ -145,7 +144,7 @@ type InputLookup = (correlationIds: readonly string[]) => Promise<Result<Readonl
 - CPI-SRC-18: source: srs-debate 2026-11-24, finding C11 (Tester 2). Replaces CPI-SRC-02: when this row is accepted, that row becomes Superseded by CPI-SRC-18.
 - CPI-SRC-19: source: srs-debate 2026-11-24, finding C15 (Contractor 14, Customer 4). Replaces CPI-SRC-11: when this row is accepted, that row becomes Superseded by CPI-SRC-19.
 - CPI-SRC-20: source: srs-debate 2026-11-24, finding C16 (Scope 1). Replaces CPI-SRC-04: when this row is accepted, that row becomes Superseded by CPI-SRC-20.
-- CPI-SRC-21: source: srs-debate 2026-11-24, finding C31 (Tester 10, Domain 13). D-419 says what a File destination takes as base64.
+- CPI-SRC-21: source: srs-debate 2026-11-24, finding C31 (Tester 10, Domain 13). D-419 says what a File destination takes as base64. D-585: no mark in the source map says that content is base64, because the channel has the setting and the script has the content type.
 
 ## Polling sources (POL)
 
@@ -181,8 +180,9 @@ interface ConnectorResponse {
   readonly charsetError?: string;                         // why `content` could not be read as it was sent
   readonly answered?: true;                               // of an ERROR without content: the partner did answer (CPI-DST-22)
   readonly mapChanges?: MessageMapChanges;                 // what its script changed in the maps
+  readonly statusCode?: number;                            // of a partner that answers over HTTP (CPI-DST-17)
+  readonly headers?: Readonly<Record<string, string | readonly string[]>>; // the same, names in lower case
   readonly retryable?: boolean;                           // planned (CPI-DST-14)
-  readonly metadata?: Readonly<Record<string, unknown>>;  // planned (CPI-DST-17)
 }
 interface DestinationConnectorRuntime extends ConnectorLifecycle {
   send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>>;
@@ -209,7 +209,7 @@ interface DestinationConnectorRuntime extends ConnectorLifecycle {
 | CPI-DST-14 | `ConnectorResponse` shall have an optional `retryable: boolean`, set to `false` for an HL7 refusal (unless CONN-DST-08's setting is on), for a message accepted in part, for an append CONN-FILE-10 could not undo, and for an error of a target channel or a script, and absent or `true` otherwise. | P1 | Test | Proposed |
 | CPI-DST-15 | `send` shall resolve with status `SENT` only when CONN-DST-10 and the protocol's CONN rows count the message as confirmed. | P1 | Test | Proposed |
 | CPI-DST-16 | `send` shall fill `${name}` from `message.variables` once, without scanning filled text, and when a URL, recipient, topic, routing key, target channel or bound statement value names a variable the message lacks, shall resolve `{ ok: false }` with code `CONFIG_INVALID`, `delivery: 'NOT_SENT'` and the name, sending nothing. | P1 | Test | Proposed |
-| CPI-DST-17 | `ConnectorResponse` and `DispatchResult` shall carry an optional `metadata` of JSON values: the partner's status and headers, and those a script set for the answer. | P2 | Test | Proposed |
+| CPI-DST-17 | A destination that sends over HTTP shall give the status and headers of an answer that counts as sent in `statusCode` and `headers` of its response, without the cookies that the partner sets. | P2 | Test | Proposed |
 | CPI-DST-18 | `deliveryId` shall be the same for the first send, queue retries, crash recovery and a resend of a message not shown as SENT, and different for a resend of one that is; a protocol with a place for a message ID outside the payload shall carry it there. | P2 | Test | Proposed |
 | CPI-DST-19 | No two messages shall have the same `deliveryId`, also after a database restore or on another server. | P2 | Test | Proposed |
 | CPI-DST-20 | `send` shall settle within the CONN-DST-12 limit, and the engine shall not abort it sooner unless the channel is halted, whether the send is direct, from the queue or by crash recovery. | P1 | Test | Proposed |
@@ -232,7 +232,7 @@ interface DestinationConnectorRuntime extends ConnectorLifecycle {
 - CPI-DST-14: source: srs-debate 2026-11-24, finding C1 (Contractor). A target channel's error must not queue, because each retry would record another message there.
 - CPI-DST-15: source: srs-debate 2026-11-24, finding C7 (Scope 4, Contractor 6, Domain 12, Tester 4). Replaces CPI-DST-01: when this row is accepted, that row becomes Superseded by CPI-DST-15.
 - CPI-DST-16: source: srs-debate 2026-11-24, finding C12 (Contractor 11). The old row answered ok where CPI-DST-04 demands not-ok, and left out bound values (CONN-DST-05, D-482, D-485). Replaces CPI-DST-09: when this row is accepted, that row becomes Superseded by CPI-DST-16.
-- CPI-DST-17: source: srs-debate 2026-11-24, finding C13 (Contractor 12).
+- CPI-DST-17: source: srs-debate 2026-11-24, finding C13 (Contractor 12); D-582. What a script sets for the source's answer reaches the source as a variable (CPI-SRC-22), so `DispatchResult` needs nothing more.
 - CPI-DST-18: source: srs-debate 2026-11-24, finding C14 (Domain over Contractor 13). Decision D-C5. Replaces CPI-DST-08: when this row is accepted, that row becomes Superseded by CPI-DST-18.
 - CPI-DST-19: source: srs-debate 2026-11-24, finding C14 (Domain).
 - CPI-DST-20: source: srs-debate 2026-11-24, finding C18 (Scope 3). Replaces CPI-DST-07: when this row is accepted, that row becomes Superseded by CPI-DST-20.
@@ -344,7 +344,7 @@ type ReportStatus = (status: { readonly state: ConnectionState; readonly connect
 | CPI-HLT-05 | No output of a connector, errors and `sourceMap` included, shall hold a credential. | P1 | Test | Proposed |
 
 - CPI-HLT-01: source: ROADMAP N10, docs/user/capabilities.md "Connection status per connector" (No), docs/design/13-non-connector-gap-analysis.md "Per-connector connection state" (Mirth's IDLE, READING, WRITING, POLLING, CONNECTED, WAITING, DISCONNECTED); D-336 for the single outage record. Not built, except the once-per-outage log in TCP_MLLP.
-- CPI-HLT-02: source: AGENTS.md "No credential logging", docs/standards/LoggingStandard.md, `withoutCredentials` in `http/http-receiver.ts`, `RecordPosition` in `kafka/kafka-receiver.ts`. A known open case is #321. The kit proves it by sending marked content and credentials and searching every output for the marks.
+- CPI-HLT-02: source: AGENTS.md "No credential logging", docs/standards/LoggingStandard.md, `requestHeaders` in `http-headers.ts`, `RecordPosition` in `kafka/kafka-receiver.ts`. A known open case is #321. The kit proves it by sending marked content and credentials and searching every output for the marks.
 - CPI-HLT-03: source: docs/design/03-connectors.md "Deploy Context" (a logger scoped to the connector), docs/standards/LoggingStandard.md "Child Loggers and Context". Today `createConnectorLogger` in `logger.ts` tags the connector type only, so a record does not say which channel it came from.
 - CPI-HLT-04: source: srs-debate 2026-11-24, finding C6 (Tester 5, Contractor 5, Domain, Scope). Replaces CPI-HLT-02: when this row is accepted, that row becomes Superseded by CPI-HLT-04.
 - CPI-HLT-05: source: srs-debate 2026-11-24, finding C6 (Contractor 5). The credential half of CPI-HLT-02.

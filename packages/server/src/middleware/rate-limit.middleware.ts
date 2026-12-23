@@ -72,8 +72,8 @@ export const refreshRateLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-// A test run starts a worker and runs user code for up to 5 seconds, one at a
-// time per server, so a burst of Run clicks should slow down rather than queue.
+// Test runs wait in one short line per server (see test-turn.ts), which one user
+// clicking Run must not fill for the others.
 
 export const testRunRateLimiter = rateLimit({
   windowMs: 60 * 1000,

@@ -162,6 +162,7 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
     const channel = unwrap(await mods.ChannelService.getById(id));
     const [step] = channel.transformers[0]!.steps;
     expect(channel.enabled).toBe(false);
+    expect(step!.key).toMatch(/^[a-z0-9]{8}$/);
     expect(readMirthDraft(step!.script!)).toMatchObject({ script: "$c('a', 'b');", original: "channelMap.put('a', 'b');" });
     expect((await mods.ChannelService.setEnabled(id, true)).error?.message).toContain('Source transformer step "Map" is a draft made from a Mirth script');
 
@@ -175,6 +176,7 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
     expect(await accepted(id)).toEqual([]);
 
     unwrap(await mods.ChannelService.update(id, save, actor));
+    expect(unwrap(await mods.ChannelService.getById(id)).transformers[0]!.steps[0]!.key).toBe(step!.key);
     expect(await accepted(id)).toMatchObject([{ userId: actor.userId, script: 'Source transformer step "Map"', revision: channel.revision + 1 }]);
     unwrap(await mods.ChannelService.setEnabled(id, true));
 

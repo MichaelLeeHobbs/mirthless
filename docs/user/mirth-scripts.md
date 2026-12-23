@@ -60,6 +60,7 @@ A variable that holds a segment or a field (`var pid = msg['PID'];`) is written 
 These are left for you, each with what to use instead:
 
 - Java classes (`Packages`, `java`, `SimpleDateFormat`), Mirth's response objects (`ResponseFactory`, `responseStatus`), attachments, `router`, `DatabaseConnectionFactory`, `FileUtil`, `createSegment`, `channelName` and the other objects of Mirth's script API.
+- What Mirth's connectors put in a map and GalvaniGraph's do not, or in another form: `headers` and `parameters` of an HTTP request, `responseStatusLine` and `responseHeaders` of an HTTP answer, and names such as `uri` and `fileDirectory`.
 - XML in a script: `<a/>`, `new XML(...)`, and searches such as `msg..PID` and `msg.OBX.(...)`.
 - A comparison that has another result in Mirth than it seems to: a missing field `== ''` is never true there, and a value of a map is never `===` to a text.
 - A whole segment or field used as text, a field whose name is computed, and a segment that is replaced.

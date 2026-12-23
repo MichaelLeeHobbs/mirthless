@@ -10,7 +10,8 @@ import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
 import { applyMapChanges, makeChanges, type MapChanges } from '../runtime/map-diff.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
 import { runWithSharedMaps } from '../runtime/shared-maps.js';
-import { DestinationSet, createDestinationSetProxy } from './destination-set.js';
+import { MessageText } from '../sandbox/script-input.js';
+import { DestinationSet } from './destination-set.js';
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, serializeTransformed, type DataTypeOptions, type TypedText } from './data-type-handler.js';
 import { parseFailureReason } from './parse-failure.js';
 import { mergeVariables, renderDestinationTemplate } from './destination-template.js';
@@ -102,6 +103,9 @@ export interface DestinationResponse {
   readonly errorMessage?: string;
   /** Why `content` may not be what the partner answered. Holds none of the content (D-514). */
   readonly charsetError?: string;
+  /** Of a SENT over HTTP: the status and the headers of the answer (D-582). */
+  readonly statusCode?: number;
+  readonly headers?: Readonly<Record<string, string | readonly string[]>>;
   /** Sending it again would do harm or cannot help: no queue sends it again (D-393, D-401). */
   readonly final?: true;
   /** Of an ERROR without content: the partner did answer, so its earlier answer is no longer the latest (D-557). */
@@ -536,7 +540,7 @@ export class MessageProcessor {
 
       const destSet = new DestinationSet(this.config.destinations);
       const { outboundTemplate } = this.config;
-      const sourceWith: RunWith = { extras: { destinationSet: createDestinationSetProxy(destSet) }, outboundTemplate };
+      const sourceWith: RunWith = { extras: { destinationSet: destSet }, outboundTemplate };
 
       if (this.config.scripts.sourceFilter) {
         const filterResult = await this.runScript(
@@ -1185,15 +1189,8 @@ export class MessageProcessor {
     mapState: PipelineMapState,
     { extras, outboundTemplate }: RunWith = {},
   ): Promise<Result<ExecutionResult>> {
-    // Content a transformer turned into another format no longer parses: pass the raw string.
-    let parsedMsg: unknown;
-    try {
-      parsedMsg = parseForSandbox(message.content, message.dataType, message.options);
-    } catch {
-      parsedMsg = message.content;
-    }
-    const tmp = outboundTemplate ? parseForSandbox(outboundTemplate.content, outboundTemplate.dataType, outboundTemplate.options) : parsedMsg;
-    const base = createSandboxContext(parsedMsg, input.rawContent, tmp);
+    const asText = ({ content, dataType, options }: TypedText): MessageText => new MessageText(content, dataType, options);
+    const base = createSandboxContext(asText(message), input.rawContent, outboundTemplate && asText(outboundTemplate));
     const context: SandboxContext = {
       ...base,
       channelMap: { ...mapState.channelMap },

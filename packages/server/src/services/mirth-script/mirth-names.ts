@@ -1,7 +1,7 @@
 // The names Mirth gives its scripts beside JavaScript's own, and what there is instead.
 
 const JAVA = 'a Java class: use JavaScript, or Dates, Base64, Hex, Hash and newUUID';
-const RESPONSE = 'Mirth\'s response object: in GalvaniGraph a script does not decide whether a message counts as delivered, and $r(name) has the status and content of an answer';
+const RESPONSE = 'Mirth\'s response object: in GalvaniGraph a script does not decide whether a message counts as delivered (an HTTP destination\'s acceptedStatusCodes names refusals that do), and $r(name) has the status and content of an answer';
 const E4X = 'XML in the script: read and write HL7 with msg.find, msg.set and msg.segments, or build text';
 const ATTACHMENT = 'attachments stay in the message in GalvaniGraph: read them there';
 const NEW_SEGMENT = 'a new segment: use msg.insertSegment(name, { after: segment }), and mind that Mirth\'s createSegment overwrites a segment that is there';

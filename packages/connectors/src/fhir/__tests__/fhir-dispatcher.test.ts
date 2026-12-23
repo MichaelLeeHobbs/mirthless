@@ -504,7 +504,7 @@ describe('FhirDispatcher.send', () => {
 
     const result = await dispatcher.send(makeMessage(), makeSignal());
 
-    expect(result.value).toEqual({ status: 'SENT', content: 'M\u00fcl' });
+    expect(result.value).toMatchObject({ status: 'SENT', content: 'M\u00fcl', statusCode: 201, headers: { 'content-type': 'application/fhir+xml; charset=ISO-8859-1' } });
     expect(warnings).toEqual([]);
   });
 
@@ -516,7 +516,7 @@ describe('FhirDispatcher.send', () => {
 
     const result = await dispatcher.send(makeMessage(), makeSignal());
 
-    expect(result.value).toEqual({ status: 'SENT', content: 'M\ufffdl', charsetError: 'The answer could not be read as it was sent: it is not valid utf-8. Bytes that could not be read are U+FFFD.' });
+    expect(result.value).toMatchObject({ status: 'SENT', content: 'M\ufffdl', charsetError: 'The answer could not be read as it was sent: it is not valid utf-8. Bytes that could not be read are U+FFFD.' });
     expect(warnings).toEqual([{
       obj: { channelId: 'ch-1', messageId: 1, metaDataId: 1, status: 201, contentType: null, problem: 'it is not valid utf-8' },
       msg: expect.stringContaining('U+FFFD') as string,

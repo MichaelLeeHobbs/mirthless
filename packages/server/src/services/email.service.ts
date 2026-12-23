@@ -1,5 +1,6 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { createNodemailerTransport, readRecipients, RefusedError, refusedMail, type SmtpTransport as ConnectorSmtpTransport } from '@galvanigraph/connectors';
+import { createNodemailerTransport, readRecipients, readSender, RefusedError, refusedMail, type SmtpTransport as ConnectorSmtpTransport } from '@galvanigraph/connectors';
+import { loadCa } from './connector-tls-resolver.js';
 import { SettingsService } from './settings.service.js';
 import logger from '../lib/logger.js';
 
@@ -8,6 +9,8 @@ export interface SmtpConfig {
   readonly port: number;
   readonly secure: boolean;
   readonly requireTls: boolean;
+  /** PEM of the CA to trust in place of those that come with Node. */
+  readonly ca?: string;
   readonly from: string;
   readonly authUser: string;
   readonly authPass: string;
@@ -24,6 +27,7 @@ function defaultTransportFactory(config: SmtpConfig): SmtpTransport {
     port: config.port,
     secure: config.secure,
     requireTLS: config.requireTls || (config.authUser !== '' && !config.secure),
+    ca: config.ca,
     auth: { user: config.authUser, pass: config.authPass },
   });
 }
@@ -40,7 +44,7 @@ export function resetTransportFactory(): void {
   transportFactory = defaultTransportFactory;
 }
 
-const SMTP_KEYS = ['smtp.host', 'smtp.port', 'smtp.secure', 'smtp.require_tls', 'smtp.from', 'smtp.auth_user', 'smtp.auth_pass'] as const;
+const SMTP_KEYS = ['smtp.host', 'smtp.port', 'smtp.secure', 'smtp.require_tls', 'smtp.ca_cert_id', 'smtp.from', 'smtp.auth_user', 'smtp.auth_pass'] as const;
 
 type SmtpKey = (typeof SMTP_KEYS)[number];
 
@@ -55,6 +59,14 @@ async function readSmtpSettings(): Promise<(key: SmtpKey) => string> {
 function asSwitch(key: SmtpKey, value: string): boolean {
   if (value !== '' && value !== 'true' && value !== 'false') throw new Error(`${key} must be true or false`);
   return value === 'true';
+}
+
+/** A certificate that is gone fails the email: without it, a server of any public CA would do. */
+async function trustedCa(id: string): Promise<{ readonly ca?: string }> {
+  if (id === '') return {};
+  const ca = await tryCatch(loadCa(id));
+  if (!ca.ok) throw new Error(`The CA certificate in the email settings (smtp.ca_cert_id): ${ca.error.message}`, { cause: ca.error });
+  return { ca: ca.value };
 }
 
 /** Why some recipients got nothing, or null when all of them got the email. */
@@ -72,6 +84,8 @@ export class EmailService {
       const read = await readSmtpSettings();
       const host = read('smtp.host');
       if (!host) throw new Error('SMTP host is not configured');
+      const from = readSender(read('smtp.from'));
+      if (from === null) throw new Error('The From address in the email settings (smtp.from) must be one email address');
       const port = read('smtp.port');
 
       return {
@@ -79,7 +93,8 @@ export class EmailService {
         port: port ? Number(port) : 587,
         secure: asSwitch('smtp.secure', read('smtp.secure')),
         requireTls: asSwitch('smtp.require_tls', read('smtp.require_tls')),
-        from: read('smtp.from'),
+        ...(await trustedCa(read('smtp.ca_cert_id'))),
+        from,
         authUser: read('smtp.auth_user'),
         authPass: read('smtp.auth_pass'),
       };

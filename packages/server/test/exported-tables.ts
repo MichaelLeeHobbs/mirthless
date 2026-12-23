@@ -14,6 +14,7 @@ const transformer = entry.transformers.element.shape;
 const NEW_ROW = 'the importing server makes its own';
 const PARENT = 'the entry it is listed in';
 const ORDER = 'its place in the list';
+const MASKS = 'the masks in the connector\'s settings';
 
 export interface ExportedTable {
   readonly table: PgTable;
@@ -31,8 +32,8 @@ export const EXPORTED_TABLES = {
       updatedAt: NEW_ROW,
       deletedAt: 'a deleted channel is not exported',
       lastDeployedAt: 'an import does not deploy',
-      nextMetaDataId: 'past each number of the file and of the channel it replaces',
       oldNumbers: 'about the messages stored on one server',
+      sourcePendingCredentials: MASKS,
     },
   },
   channelConnectors: {
@@ -41,6 +42,7 @@ export const EXPORTED_TABLES = {
     notExported: {
       channelId: PARENT,
       position: ORDER,
+      pendingCredentials: MASKS,
       chainId: 'nothing sets or reads it',
       orderInChain: 'nothing sets or reads it',
       createdAt: NEW_ROW,

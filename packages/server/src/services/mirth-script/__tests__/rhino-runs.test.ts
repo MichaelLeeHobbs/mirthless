@@ -3,7 +3,7 @@
 // `fixtures/rhino-runs.json` has what Mirth's own engine made of them: Rhino 1.7.13, with a message that
 // Mirth 4.5's HL7 v2 reader and writer turned into XML and back.
 
-import { parseForSandbox, createSandboxContext, VmSandboxExecutor } from '@galvanigraph/engine';
+import { createSandboxContext, MessageText, VmSandboxExecutor } from '@galvanigraph/engine';
 import { readMirthDraft } from '@galvanigraph/core-models';
 import { describe, expect, it } from 'vitest';
 import { convertScripts, type ScriptContext } from '../convert-script.js';
@@ -88,7 +88,7 @@ const CONTEXT: ScriptContext = {
 };
 
 async function runHere(script: string, received: string): Promise<Run> {
-  const context = createSandboxContext(parseForSandbox(received, 'HL7V2'), received);
+  const context = createSandboxContext(new MessageText(received, 'HL7V2'), received);
   const run = await new VmSandboxExecutor().execute({ code: `${script}\nreturn msg.toString();` }, context, { timeout: 10_000 });
   if (!run.ok) return { fails: run.error.message };
   const map = Object.entries(run.value.mapUpdates.channelMap).map(([key, value]) => [key, value === null ? null : String(value)]);

@@ -33,6 +33,7 @@ import {
   channels,
   channelScripts,
   channelConnectors,
+  type PendingCredentials,
   channelMetadataColumns,
   channelTagAssignments,
   channelTags,
@@ -101,6 +102,7 @@ export interface ChannelTagInfo {
 
 export interface ChannelFilterRuleDetail {
   readonly id: string;
+  readonly key: string;
   readonly sequenceNumber: number;
   readonly enabled: boolean;
   readonly name: string | null;
@@ -121,6 +123,7 @@ export interface ChannelFilterDetail {
 
 export interface ChannelTransformerStepDetail {
   readonly id: string;
+  readonly key: string;
   readonly sequenceNumber: number;
   readonly enabled: boolean;
   readonly name: string | null;
@@ -165,6 +168,16 @@ export interface ChannelDetail extends ChannelSummary {
   readonly tags: readonly ChannelTagInfo[];
   readonly filters: readonly ChannelFilterDetail[];
   readonly transformers: readonly ChannelTransformerDetail[];
+}
+
+/** What an import needs of a channel and nothing else reads. */
+export interface ChannelImportState {
+  readonly nextMetaDataId: number;
+  readonly pending: {
+    readonly source: PendingCredentials | null;
+    /** By the destination's id. */
+    readonly destinations: ReadonlyMap<string, PendingCredentials | null>;
+  };
 }
 
 export interface ChannelListResult {
@@ -289,6 +302,7 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
     reader
       .select({
         id: filterRules.id,
+        key: filterRules.key,
         filterId: filterRules.filterId,
         sequenceNumber: filterRules.sequenceNumber,
         enabled: filterRules.enabled,
@@ -320,6 +334,7 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
     reader
       .select({
         id: transformerSteps.id,
+        key: transformerSteps.key,
         transformerId: transformerSteps.transformerId,
         sequenceNumber: transformerSteps.sequenceNumber,
         enabled: transformerSteps.enabled,
@@ -343,6 +358,7 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
     const arr = rulesByFilterId.get(r.filterId) ?? [];
     arr.push({
       id: r.id,
+      key: r.key,
       sequenceNumber: r.sequenceNumber,
       enabled: r.enabled,
       name: r.name,
@@ -368,6 +384,7 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
     const arr = stepsByTransformerId.get(s.transformerId) ?? [];
     arr.push({
       id: s.id,
+      key: s.key,
       sequenceNumber: s.sequenceNumber,
       enabled: s.enabled,
       name: s.name,
@@ -658,6 +675,7 @@ async function syncFilters(
     if (inserted && filter.rules.length > 0) {
       const ruleValues = filter.rules.map((rule, idx) => ({
         filterId: inserted.id,
+        key: rule.key,
         sequenceNumber: idx,
         enabled: rule.enabled,
         name: rule.name ?? null,
@@ -700,6 +718,7 @@ async function syncTransformers(
     if (inserted && transformer.steps.length > 0) {
       const stepValues = transformer.steps.map((step, idx) => ({
         transformerId: inserted.id,
+        key: step.key,
         sequenceNumber: idx,
         enabled: step.enabled,
         name: step.name ?? null,
@@ -791,6 +810,16 @@ export class ChannelService {
       .from(channels)
       .where(isNull(channels.deletedAt))
       .orderBy(asc(channels.id)));
+  }
+
+  /** For an export. Not part of a channel's detail, which a deployment records. */
+  static async getImportState(id: string, reader: DbReader = db): Promise<Result<ChannelImportState>> {
+    return tryCatch(async () => {
+      const { nextMetaDataId, sourcePendingCredentials: source } = await findChannel(id, reader);
+      const rows = await reader.select({ id: channelConnectors.id, pending: channelConnectors.pendingCredentials })
+        .from(channelConnectors).where(eq(channelConnectors.channelId, id));
+      return { nextMetaDataId, pending: { source, destinations: new Map(rows.map((r) => [r.id, r.pending])) } };
+    });
   }
 
   /** A deploy passes its transaction, so the parts are read from one snapshot. */

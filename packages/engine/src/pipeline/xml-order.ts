@@ -4,9 +4,10 @@
 // document's order: removed elements are dropped, added ones appended to their
 // parent, and comments, CDATA and whitespace the script cannot see stay put.
 
-import { XMLParser, type X2jOptions } from 'fast-xml-parser';
+import { XMLParser, type X2jOptions, type XMLMetaData } from 'fast-xml-parser';
 import { escapeXmlAttribute, escapeXmlText, isPlainObject, xmlDecoder } from '@galvanigraph/core-util';
-import { DOCTYPE_NOT_FOUND, splitAtDoctype } from './xml-doctype.js';
+import { DOCTYPE_NOT_FOUND, splitAtDoctype, type AroundDoctype } from './xml-doctype.js';
+import { readableInstructions } from './xml-instructions.js';
 
 const ATTR_PREFIX = '@_';
 const TEXT = '#text';
@@ -46,11 +47,19 @@ const doctypeParser = new XMLParser(orderedOptions);
 // A DOCTYPE is cut out before this one reads. The library reads any other and leaves it out without a word.
 const orderedParser = new XMLParser({
   ...orderedOptions,
+  captureMetaData: true,
   entityDecoder: { ...xmlDecoder(), addInputEntities: (): void => { throw new Error(DOCTYPE_NOT_FOUND); } },
 });
 
 /** A node of fast-xml-parser's ordered tree: one tag key holding its children, plus optional attributes. */
 type OrderedNode = Record<string, unknown>;
+
+const PLACE = XMLParser.getMetaDataSymbol() as unknown as symbol;
+/**
+ * The text of each processing instruction, by what a script sees of it. The library reads its data as
+ * attributes, but it may be any text. Not by its place, which changes when a script removes something before it.
+ */
+type Instructions = Map<string, Map<OrderedNode, string>>;
 
 interface Work {
   readonly edited: unknown;
@@ -58,6 +67,11 @@ interface Work {
   readonly before: unknown;
   readonly original: readonly OrderedNode[];
   readonly out: OrderedNode[];
+}
+
+interface Original {
+  readonly nodes: readonly OrderedNode[];
+  readonly instructions: Instructions;
 }
 
 function tagOf(node: OrderedNode): string {
@@ -127,7 +141,25 @@ function element(tag: string, versions: Versions, stack: Work[]): OrderedNode {
   return node;
 }
 
-function mergeOriginal(work: Work, used: Map<string, number>, stack: Work[]): void {
+/** With the order of the attributes, because in an instruction that is content. */
+function viewOf(tag: string, value: unknown): string {
+  return tag + JSON.stringify(value);
+}
+
+function instructionView(tag: string, node: OrderedNode): string {
+  const attrs = node[ATTRS] as Record<string, unknown> | undefined;
+  if (attrs === undefined) return viewOf(tag, '');
+  return viewOf(tag, Object.fromEntries(Object.entries(attrs).map(([key, attr]) => [key, typeof attr === 'string' ? asRead.decode(attr) : attr])));
+}
+
+/** Two that a script sees alike can have other texts, so the one in this place comes first. */
+function writtenInstruction(tag: string, edited: unknown, node: OrderedNode | undefined, instructions: Instructions): OrderedNode | undefined {
+  const texts = tag.startsWith('?') ? instructions.get(viewOf(tag, edited)) : undefined;
+  if (texts === undefined) return undefined;
+  return { [TEXT]: (node && texts.get(node)) ?? texts.values().next().value };
+}
+
+function mergeOriginal(work: Work, instructions: Instructions, used: Map<string, number>, stack: Work[]): void {
   const textChanged = textOf(work.edited) !== textOf(work.before);
   let wroteText = !textChanged;
   for (const node of work.original) {
@@ -144,12 +176,13 @@ function mergeOriginal(work: Work, used: Map<string, number>, stack: Work[]): vo
     used.set(tag, index + 1);
     const now = occurrences(work.edited, tag);
     if (index >= now.length) continue; // removed by the script
-    work.out.push(element(tag, { edited: now[index], before: occurrences(work.before, tag)[index], node }, stack));
+    const versions = { edited: now[index], before: occurrences(work.before, tag)[index], node };
+    work.out.push(writtenInstruction(tag, versions.edited, node, instructions) ?? element(tag, versions, stack));
   }
   if (!wroteText && textOf(work.edited) !== '') work.out.unshift({ [TEXT]: escapeXmlText(textOf(work.edited)) });
 }
 
-function appendAdded(work: Work, used: Map<string, number>, stack: Work[]): void {
+function appendAdded(work: Work, instructions: Instructions, used: Map<string, number>, stack: Work[]): void {
   if (!isPlainObject(work.edited)) return;
   for (const key of Object.keys(work.edited)) {
     if (key === TEXT || key.startsWith(ATTR_PREFIX)) continue;
@@ -158,7 +191,7 @@ function appendAdded(work: Work, used: Map<string, number>, stack: Work[]): void
       if (key === CDATA) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]) }] });
       else if (key === COMMENT) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]).replace(/-(?=-|$)/g, '- ') }] });
       else {
-        const added = element(key, { edited: now[i], before: undefined, node: undefined }, stack);
+        const added = writtenInstruction(key, now[i], undefined, instructions) ?? element(key, { edited: now[i], before: undefined, node: undefined }, stack);
         if (key === DECLARATION) work.out.unshift(added);
         else work.out.push(added);
       }
@@ -216,8 +249,27 @@ function parseNodes(parser: XMLParser, text: string): OrderedNode[] {
   }
 }
 
-function readNodes(text: string): OrderedNode[] {
-  const [wrapper, ...rest] = parseNodes(orderedParser, `<${WRAPPER}>${text}</${WRAPPER}>`);
+function findInstructions(nodes: readonly OrderedNode[], text: string, instructions: Instructions): void {
+  if (!text.includes('<?')) return;
+  const stack = [nodes];
+  while (stack.length > 0) {
+    for (const node of stack.pop()!) {
+      const tag = tagOf(node);
+      const { startIndex, endIndex } = (node as Record<symbol, XMLMetaData | undefined>)[PLACE] ?? {};
+      if (tag.startsWith('?')) {
+        if (startIndex === undefined || endIndex === undefined) continue;
+        const view = instructionView(tag, node);
+        instructions.set(view, (instructions.get(view) ?? new Map<OrderedNode, string>()).set(node, text.slice(startIndex, endIndex)));
+      } else if (Array.isArray(node[tag])) stack.push(node[tag] as readonly OrderedNode[]);
+    }
+  }
+}
+
+function readNodes(content: string, instructions: Instructions): OrderedNode[] {
+  const text = `<${WRAPPER}>${content}</${WRAPPER}>`;
+  const parsed = parseNodes(orderedParser, readableInstructions(text));
+  findInstructions(parsed, text, instructions);
+  const [wrapper, ...rest] = parsed;
   // A stray closing tag has closed the wrapper, and the library drops text again from there on.
   if (rest.some((node) => tagOf(node) !== TEXT || !isBlankText(node))) throw new Error(STRAY_CLOSING_TAG);
   return [...wrapper?.[WRAPPER] as OrderedNode[], ...rest];
@@ -227,19 +279,20 @@ function readNodes(text: string): OrderedNode[] {
  * A DOCTYPE names the root element, so it goes when the script has replaced that. It is kept only when
  * the library, which gave the script the message, takes the same text for it.
  */
-function doctypeNodes(doctype: string, root: string | undefined, edited: unknown): OrderedNode[] {
+function doctypeNodes({ doctype, readable }: AroundDoctype, root: string | undefined, edited: unknown): OrderedNode[] {
   if (doctype === '') return [];
-  if (parseNodes(doctypeParser, doctype).some((node) => !tagOf(node).startsWith('#'))) throw new Error(DOCTYPE_NOT_FOUND);
+  if (parseNodes(doctypeParser, readable).some((node) => !tagOf(node).startsWith('#'))) throw new Error(DOCTYPE_NOT_FOUND);
   return root === undefined || occurrences(edited, root).length > 0 ? [{ [DOCTYPE]: doctype }] : [];
 }
 
-function readOrdered(original: string, edited: unknown): OrderedNode[] {
-  const { before, doctype, after } = splitAtDoctype(original.replace(/\r\n?/g, '\n'));
-  const content = readNodes(after);
+function readOrdered(original: string, edited: unknown): Original {
+  const around = splitAtDoctype(original.replace(/\r\n?/g, '\n'));
+  const instructions: Instructions = new Map();
+  const content = readNodes(around.after, instructions);
   const root = content.map(tagOf).find((tag) => !/^[?#]/.test(tag));
   // Text without any element was no XML, so nothing in it belongs to what the script built.
   const kept = root === undefined ? content.filter((node) => tagOf(node) !== TEXT || isBlankText(node)) : content;
-  return [...readNodes(before), ...doctypeNodes(doctype, root, edited), ...kept];
+  return { nodes: [...readNodes(around.before, instructions), ...doctypeNodes(around, root, edited), ...kept], instructions };
 }
 
 /**
@@ -251,13 +304,13 @@ export function buildXmlInOriginalOrder(edited: unknown, before: unknown, origin
   const source = before === undefined ? '' : original ?? '';
   // Nothing may stand before the mark, a declaration that the script adds included.
   const mark = source.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : '';
-  const ordered = source === '' ? [] : readOrdered(source.slice(mark.length), edited);
-  const stack: Work[] = [{ edited, before, original: ordered, out: root }];
+  const { nodes, instructions }: Original = source === '' ? { nodes: [], instructions: new Map() } : readOrdered(source.slice(mark.length), edited);
+  const stack: Work[] = [{ edited, before, original: nodes, out: root }];
   while (stack.length > 0) {
     const work = stack.pop()!;
     const used = new Map<string, number>();
-    mergeOriginal(work, used, stack);
-    appendAdded(work, used, stack);
+    mergeOriginal(work, instructions, used, stack);
+    appendAdded(work, instructions, used, stack);
   }
   return mark + withLineEndsOf(original, write(root));
 }

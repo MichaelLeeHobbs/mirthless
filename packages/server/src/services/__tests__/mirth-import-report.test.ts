@@ -97,10 +97,10 @@ describe('the preview of a Mirth import', () => {
   });
 
   it('does not repeat a reason of a connector that has several among what differs', () => {
-    const { reports: [report] } = convertChannel({ transport: 'HTTP Listener', className: 'http.HttpReceiverProperties', properties: '<sourceConnectorProperties version="4.5.0"><responseVariable>Auto-generate (After source transformer)</responseVariable></sourceConnectorProperties><xmlBody>true</xmlBody><responseDataTypeBinary>true</responseDataTypeBinary>' });
-    expect(report?.holds).toEqual([expect.stringMatching(/^its HTTP Listener gives the channel an XML document .*; it decodes its answer from base64/)]);
-    expect(report?.warnings.filter((w) => /XML document|base64/.test(w))).toEqual([]);
-    expect(report?.warnings).toEqual(expect.arrayContaining([expect.stringContaining('takes only POST')]));
+    const { reports: [report] } = convertChannel({ transport: 'HTTP Listener', className: 'http.HttpReceiverProperties', properties: '<sourceConnectorProperties version="4.5.0"><responseVariable>Auto-generate (After source transformer)</responseVariable></sourceConnectorProperties><xmlBody>true</xmlBody><responseStatusCode>$code.trim()</responseStatusCode>' });
+    expect(report?.holds).toEqual([expect.stringMatching(/^its HTTP Listener gives the channel an XML document .*; it answers with the status /)]);
+    expect(report?.warnings.filter((w) => /XML document|answers with the status/.test(w))).toEqual([]);
+    expect(report?.warnings).toEqual(expect.arrayContaining([expect.stringContaining('refuses (415) text that is not UTF-8')]));
   });
 
   it('says which channels are here already, unless only the file is looked at', async () => {

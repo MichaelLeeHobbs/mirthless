@@ -103,6 +103,13 @@ describe("what is Mirth's or Java's", () => {
     ["$c('k', $cfg('url'));", 'has its category before it'],
     ["$c('m', connectorMessage.getRawData());", 'use rawData'],
     ["$s('x', 'y');", 'cannot be written to'],
+    ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", "use $r('<destination>').statusCode"],
+    ["$c('where', connectorMap.get('responseHeaders').get('Location').get(0));", "use $r('<destination>').statusCode"],
+    ["var where = $co('responseHeaders').get('Location');", "use $r('<destination>').statusCode"],
+    ["var ids = $s('parameters').getParameterList('id');", 'sourceMap.queryString'],
+    ["var key = sourceMap.get('headers').getHeader('X-Key');", 'sourceMap.queryString'],
+    ["var host = $('headers').get('Host');", 'sourceMap.queryString'],
+    ["$c('u', sourceMap.get('uri'));", 'means something else by it'],
     ["tmp['PID']['PID.3']['PID.3.1'] = 'x';", 'there is no outbound template'],
     ["eval('1');", 'GalvaniGraph does not run'],
     ["with (msg) { a = 1; }", 'strict mode does not have'],
@@ -110,6 +117,10 @@ describe("what is Mirth's or Java's", () => {
     const result = convert('transformer', script);
     expect(result.marks).toBeGreaterThan(0);
     expect(result.script).toContain(why);
+  });
+
+  it.each(["$c('responseHeaders', { Location: '/orders/7' });", "$c('parameters', { id: 7 });"])('is not marked for a map variable of the channel: %s', (script) => {
+    expect(convert('transformer', script).marks).toBe(0);
   });
 
   it('is marked when a response transformer sets the status, of which nothing would come here', () => {

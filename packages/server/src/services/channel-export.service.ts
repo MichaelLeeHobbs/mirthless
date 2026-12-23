@@ -1,11 +1,15 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { ALL_CHANNELS, toScriptLanguage, type ChannelExport, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
+import { db } from '../lib/db.js';
+import { nextNumber } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { foundOrThrow, ServiceError } from '../lib/service-error.js';
-import { redactConnectorProperties } from '../lib/secret-redaction.js';
-import { ChannelService, type ChannelDetail } from './channel.service.js';
+import { maskedProperties } from '../lib/pending-credentials.js';
+import { channelFiles } from '../lib/channel-files/channel-files.js';
+import { gitArchive } from '../lib/channel-files/git-archive.js';
+import { ChannelService, type ChannelDetail, type ChannelImportState } from './channel.service.js';
 import type { ChannelScope } from '../lib/channel-scope.js';
 
 /** A null connectorId is the source. */
@@ -14,7 +18,7 @@ function destinationMetaDataId(detail: ChannelDetail, connectorId: string | null
   return detail.destinations.find((d) => d.id === connectorId)?.metaDataId ?? null;
 }
 
-function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
+function channelToExportEntry(detail: ChannelDetail, { nextMetaDataId, pending }: ChannelImportState): ChannelExportEntry {
   return {
     id: detail.id,
     name: detail.name,
@@ -26,7 +30,7 @@ function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
     sourceConnectorType: detail.sourceConnectorType,
     // Masked so an export or a backup file cannot leak a credential. An import
     // keeps the stored ones where it can (D-335).
-    sourceConnectorProperties: redactConnectorProperties(detail.sourceConnectorProperties),
+    sourceConnectorProperties: maskedProperties({ connectorType: detail.sourceConnectorType, properties: detail.sourceConnectorProperties }, pending.source),
     responseMode: detail.responseMode,
     responseConnectorName: detail.responseConnectorName,
     initialState: detail.initialState,
@@ -38,6 +42,7 @@ function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
     pruningMaxAgeDays: detail.pruningMaxAgeDays,
     pruningArchiveEnabled: detail.pruningArchiveEnabled,
     scriptTimeoutSeconds: detail.scriptTimeoutSeconds,
+    nextMetaDataId: nextNumber(nextMetaDataId, detail.destinations),
     scripts: detail.scripts.map((s) => ({
       scriptType: s.scriptType,
       script: s.script,
@@ -49,7 +54,7 @@ function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
       name: d.name,
       enabled: d.enabled,
       connectorType: d.connectorType,
-      properties: redactConnectorProperties(d.properties),
+      properties: maskedProperties(d, pending.destinations.get(d.id) ?? null),
       queueMode: d.queueMode,
       retryCount: d.retryCount,
       retryIntervalMs: d.retryIntervalMs,
@@ -68,6 +73,7 @@ function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
       connectorId: f.connectorId,
       metaDataId: destinationMetaDataId(detail, f.connectorId),
       rules: f.rules.map((r) => ({
+        key: r.key,
         enabled: r.enabled,
         name: r.name,
         operator: r.operator,
@@ -89,6 +95,7 @@ function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
       inboundTemplate: t.inboundTemplate,
       outboundTemplate: t.outboundTemplate,
       steps: t.steps.map((s) => ({
+        key: s.key,
         enabled: s.enabled,
         name: s.name,
         type: s.type,
@@ -106,65 +113,97 @@ function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
 
 const MAX_CHANNELS = 10000;
 
+/** Null: there is no such channel. In one snapshot, or a save meanwhile could give a mixture of two revisions. */
+function entryOf(id: string): Promise<ChannelExportEntry | null> {
+  return db.transaction(async (tx) => {
+    const detail = foundOrThrow(await ChannelService.getById(id, tx));
+    const state = foundOrThrow(await ChannelService.getImportState(id, tx));
+    return detail === null || state === null ? null : channelToExportEntry(detail, state);
+  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+}
+
 /** Null: deleted after the list was read, so not missing from the export. */
 async function readEntry(summary: { readonly id: string; readonly name: string }): Promise<ChannelExportEntry | null> {
   try {
-    const detail = foundOrThrow(await ChannelService.getById(summary.id));
-    return detail && channelToExportEntry(detail);
+    return await entryOf(summary.id);
   } catch (err) {
     logger.error({ ...errorInfo(err), channelId: summary.id }, 'Export failed: channel could not be read');
     throw new ServiceError('INTERNAL', `Channel "${summary.name}" (${summary.id}) could not be read, so nothing was exported`);
   }
 }
 
+async function readOne(id: string): Promise<ChannelExportEntry> {
+  const entry = await entryOf(id);
+  if (entry === null) throw new ServiceError('NOT_FOUND', `Channel ${id} not found`);
+  return entry;
+}
+
+async function readAll(scope: ChannelScope): Promise<readonly ChannelExportEntry[]> {
+  const listResult = await ChannelService.list({ page: 1, pageSize: MAX_CHANNELS }, scope);
+  if (!listResult.ok) throw listResult.error;
+  const { total } = listResult.value.pagination;
+  if (total > MAX_CHANNELS) {
+    throw new ServiceError('INTERNAL', `One export reads at most ${String(MAX_CHANNELS)} channels and there are ${String(total)}, so nothing was exported`);
+  }
+
+  const entries: ChannelExportEntry[] = [];
+  for (const summary of listResult.value.data) {
+    const entry = await readEntry(summary);
+    if (entry) entries.push(entry);
+  }
+  return entries;
+}
+
+function jsonExport(entries: readonly ChannelExportEntry[]): ChannelExport {
+  return { version: 1, exportedAt: new Date().toISOString(), channels: [...entries] };
+}
+
+function archiveOf(entries: readonly ChannelExportEntry[]): Promise<Buffer> {
+  return gitArchive('channels', entries.flatMap(channelFiles));
+}
+
+/** Once there is something to send: an export that was refused is not one. */
+function recordExport(context: AuditContext | undefined, channelId: string | null, attributes: Readonly<Record<string, unknown>>): void {
+  emitEvent({
+    level: 'INFO', name: 'CHANNEL_EXPORTED', outcome: 'SUCCESS',
+    userId: context?.userId ?? null, channelId,
+    serverId: null, ipAddress: context?.ipAddress ?? null,
+    attributes: { scope: channelId === null ? 'all' : 'single', ...attributes },
+  });
+}
+
 export class ChannelExportService {
   static async exportChannel(id: string, context?: AuditContext): Promise<Result<ChannelExport>> {
     return tryCatch(async () => {
-      const detailResult = await ChannelService.getById(id);
-      if (!detailResult.ok) throw detailResult.error;
+      const exported = jsonExport([await readOne(id)]);
+      recordExport(context, id, { format: 'json' });
+      return exported;
+    });
+  }
 
-      emitEvent({
-        level: 'INFO', name: 'CHANNEL_EXPORTED', outcome: 'SUCCESS',
-        userId: context?.userId ?? null, channelId: id,
-        serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { scope: 'single' },
-      });
-
-      return {
-        version: 1 as const,
-        exportedAt: new Date().toISOString(),
-        channels: [channelToExportEntry(detailResult.value)],
-      };
+  /** A tar of files for Git (D-622). */
+  static async exportChannelFiles(id: string, context?: AuditContext): Promise<Result<Buffer>> {
+    return tryCatch(async () => {
+      const archive = await archiveOf([await readOne(id)]);
+      recordExport(context, id, { format: 'files' });
+      return archive;
     });
   }
 
   static async exportAll(context?: AuditContext, scope: ChannelScope = ALL_CHANNELS): Promise<Result<ChannelExport>> {
     return tryCatch(async () => {
-      const listResult = await ChannelService.list({ page: 1, pageSize: MAX_CHANNELS }, scope);
-      if (!listResult.ok) throw listResult.error;
-      const { total } = listResult.value.pagination;
-      if (total > MAX_CHANNELS) {
-        throw new ServiceError('INTERNAL', `One export reads at most ${String(MAX_CHANNELS)} channels and there are ${String(total)}, so nothing was exported`);
-      }
+      const exported = jsonExport(await readAll(scope));
+      recordExport(context, null, { count: exported.channels.length, format: 'json' });
+      return exported;
+    });
+  }
 
-      const entries: ChannelExportEntry[] = [];
-      for (const summary of listResult.value.data) {
-        const entry = await readEntry(summary);
-        if (entry) entries.push(entry);
-      }
-
-      emitEvent({
-        level: 'INFO', name: 'CHANNEL_EXPORTED', outcome: 'SUCCESS',
-        userId: context?.userId ?? null, channelId: null,
-        serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { scope: 'all', count: entries.length },
-      });
-
-      return {
-        version: 1 as const,
-        exportedAt: new Date().toISOString(),
-        channels: entries,
-      };
+  static async exportAllFiles(context?: AuditContext, scope: ChannelScope = ALL_CHANNELS): Promise<Result<Buffer>> {
+    return tryCatch(async () => {
+      const entries = await readAll(scope);
+      const archive = await archiveOf(entries);
+      recordExport(context, null, { count: entries.length, format: 'files' });
+      return archive;
     });
   }
 }

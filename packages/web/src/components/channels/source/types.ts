@@ -10,6 +10,8 @@ export interface SourceConnectorFormProps {
 }
 
 export interface FilterRuleFormValues {
+  /** The server's, which a save must send back; none yet for a new one. */
+  readonly key?: string;
   readonly enabled: boolean;
   readonly name: string;
   readonly operator: 'AND' | 'OR';
@@ -26,6 +28,8 @@ export interface FilterFormValues {
 }
 
 export interface TransformerStepFormValues {
+  /** As a rule's. */
+  readonly key?: string;
   readonly enabled: boolean;
   readonly name: string;
   readonly type: 'JAVASCRIPT' | 'MAPPER' | 'MESSAGE_BUILDER';

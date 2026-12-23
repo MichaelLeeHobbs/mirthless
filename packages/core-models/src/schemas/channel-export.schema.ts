@@ -1,6 +1,7 @@
 import { z } from 'zod/v4';
 import { exportedLanguageSchema as exportLanguage } from './script-language.schema.js';
 import { channelPropertiesSchema, sourceConnectorTypeSchema, destinationConnectorTypeSchema, repeatedColumnIndex } from './channel.schema.js';
+import { partKeySchema } from './filter.schema.js';
 import { idSchema } from './id.schema.js';
 import { textReplacementSchema } from './transformer.schema.js';
 
@@ -8,6 +9,7 @@ import { textReplacementSchema } from './transformer.schema.js';
 // before they were included still import (as JavaScript, with no response transformer).
 
 const channelExportFilterRuleSchema = z.object({
+  key: partKeySchema.optional(),
   enabled: z.boolean(),
   name: z.string().nullable(),
   operator: z.string(),
@@ -36,6 +38,7 @@ const channelExportFilterSchema = z.object({
 });
 
 const channelExportTransformerStepSchema = z.object({
+  key: partKeySchema.optional(),
   enabled: z.boolean(),
   name: z.string().nullable(),
   type: z.string(),
@@ -114,6 +117,8 @@ export const channelExportEntrySchema = z.object({
   pruningArchiveEnabled: z.boolean(),
   /** The channel API's bound without its default. Absent in files exported before #334. */
   scriptTimeoutSeconds: channelPropertiesSchema.shape.scriptTimeoutSeconds.unwrap().optional(),
+  /** The number the next destination gets, so that a server made from the file gives out none that was retired (D-348). */
+  nextMetaDataId: z.number().optional(),
   scripts: z.array(channelExportScriptSchema),
   destinations: z.array(channelExportDestinationSchema),
   metadataColumns: z.array(channelExportMetadataColumnSchema),
@@ -190,6 +195,6 @@ export interface ImportResult {
   readonly updated: number;
   readonly skipped: number;
   readonly errors: readonly string[];
-  /** What the importer has to know of channels that were imported: each one that had been deleted and is back. */
+  /** What the importer has to know of channels that were imported. One can have several. */
   readonly notices: readonly string[];
 }

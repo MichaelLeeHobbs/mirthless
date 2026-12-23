@@ -5,6 +5,7 @@ import { tokenize, type Token } from './mirth-expression-tokens.js';
 import {
   fieldRead, fieldTarget, isLoopIndex, listRead, type FieldRead, type FieldTarget, type MessageView, type Part, type ValueKind,
 } from './mirth-fields.js';
+import { HTTP_ANSWER, HTTP_REQUEST } from './mirth-only-constructs.js';
 import { wholeText } from './mirth-whole-text.js';
 
 /** An Iterator around the expression. */
@@ -88,6 +89,10 @@ const MIRTH_SOURCE_NAMES: ReadonlySet<string> = new Set([
   'contextPath', 'fileDirectory', 'fileLastModified', 'headers', 'localAddress', 'parameters', 'pollComplete', 'pollId', 'pollSequenceId', 'protocol', 'query', 'uri', 'url',
 ]);
 
+const HTTP_REQUEST_NAMES: ReadonlySet<string> = new Set(['headers', 'parameters']);
+/** What an HTTP Sender puts in the connector map. */
+const HTTP_ANSWER_NAMES: ReadonlySet<string> = new Set(['responseHeaders', 'responseStatusLine']);
+
 function isLookup(name: string): boolean {
   return Object.hasOwn(MAP_SHORTCUTS, name) || Object.hasOwn(MAP_OBJECTS, name);
 }
@@ -97,8 +102,12 @@ export function isKnownName(name: string): boolean {
   return isLookup(name) || Object.hasOwn(FUNCTIONS, name) || CONSTANTS.has(name);
 }
 
-export function isMirthSource(shortcut: string, variable: string): boolean {
-  return shortcut === '$s' ? !SHARED_SOURCE_NAMES.has(variable) : shortcut === '$' && MIRTH_SOURCE_NAMES.has(variable);
+/** Why a map does not have here what Mirth's connectors put in it under the name, or null. */
+export function whyNotInMap(shortcut: string, variable: string): string | null {
+  if ((shortcut === '$' || shortcut === '$co') && HTTP_ANSWER_NAMES.has(variable)) return HTTP_ANSWER;
+  const isMirths = shortcut === '$s' ? !SHARED_SOURCE_NAMES.has(variable) : shortcut === '$' && MIRTH_SOURCE_NAMES.has(variable);
+  if (!isMirths) return null;
+  return HTTP_REQUEST_NAMES.has(variable) ? HTTP_REQUEST : "GalvaniGraph's source map does not have it, or means something else by it";
 }
 
 /** Whether the operator beside an E4X element and quoted text makes text of the element. A missing one is not `==` to empty text. */
@@ -264,7 +273,8 @@ class ExpressionReader {
     if (key === null) { this.why = `does not look up one name with ${name}`; return; }
     const shortcut = isObject ? MAP_OBJECTS[name]! : MAP_SHORTCUTS[name]!;
     const variable = key.value ?? '';
-    if (isMirthSource(shortcut, variable)) { this.why = `reads "${variable}", which GalvaniGraph's source map does not have or means something else by`; return; }
+    const missing = whyNotInMap(shortcut, variable);
+    if (missing !== null) { this.why = `reads "${variable}": ${missing}`; return; }
     this.emit(open + 3, `(${shortcut}(${key.text}) ?? ${shortcut === '$' ? "''" : 'null'})`);
     this.after('java');
   }
