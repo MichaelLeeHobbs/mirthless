@@ -71,12 +71,16 @@ describeIntegration('The response transformer of a later delivery (real Postgres
 
   const rows = async (): Promise<number> => (await mods.pool.query(`SELECT 1 FROM ${TABLE}`)).rows.length;
 
-  async function delivered(messageId: number, times: number): Promise<void> {
+  async function sent(messageId: number, times: number): Promise<void> {
     await vi.waitFor(async () => {
-      const sent = unwrap(await mods.MessageService.getConnectorMessages(channelId!, messageId)).find((c) => c.metaDataId === 1);
-      expect(sent?.status).toBe('SENT');
+      const partner = unwrap(await mods.MessageService.getConnectorMessages(channelId!, messageId)).find((c) => c.metaDataId === 1);
+      expect(partner?.status).toBe('SENT');
       expect(await rows()).toBe(times);
     }, WAIT);
+  }
+
+  async function delivered(messageId: number, times: number): Promise<void> {
+    await sent(messageId, times);
     expect(await content(messageId, CONTENT_TYPE.PROCESSING_ERROR)).toBeNull();
     expect(await content(messageId, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('1 row for MRN of a patient');
   }
@@ -92,6 +96,22 @@ describeIntegration('The response transformer of a later delivery (real Postgres
     await forget(messageId);
     unwrap(await reprocess.resendDestination(channelId!, messageId, 1));
     await delivered(messageId, 2);
+  });
+
+  it('CONN-DST-18: takes its answer to an earlier delivery with it when it is gone from the channel (#759)', async () => {
+    const messageId = await deliver('ALWAYS');
+    await delivered(messageId, 1);
+
+    unwrap(await deployment.stop(channelId!, actor));
+    unwrap(await deployment.undeploy(channelId!, actor));
+    await mods.pool.query('UPDATE channel_connectors SET response_transformer = NULL WHERE channel_id = $1', [channelId]);
+    await start();
+    expect(await content(messageId, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('1 row for MRN of a patient');
+    unwrap(await reprocess.resendDestination(channelId!, messageId, 1));
+
+    await sent(messageId, 2);
+    expect(await content(messageId, CONTENT_TYPE.RESPONSE)).toBe('1');
+    expect(await content(messageId, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBeNull();
   });
 
   it('after a server stop, for a destination that never queues', async () => {

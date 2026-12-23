@@ -18,6 +18,17 @@ describeIntegration('MessageService.removeContent (real Postgres)', () => {
     await mods?.pool.end();
   });
 
+  it('removes each content type it names, and no other', async () => {
+    const { MessageService } = mods;
+    const { messageId } = unwrap(await MessageService.createMessage(channelId, 'itest'));
+    for (const contentType of [6, 7, 12] as const) unwrap(await MessageService.storeContent(channelId, messageId, 1, contentType, 'an answer', 'TEXT', false));
+
+    unwrap(await MessageService.removeContent(channelId, messageId, 1, 7, 12));
+
+    const left = await Promise.all(([6, 7, 12] as const).map(async (contentType) => unwrap(await MessageService.loadContent(channelId, messageId, 1, contentType))));
+    expect(left).toEqual(['an answer', null, null]);
+  });
+
   it('removes only the content type it names, on the connector it names', async () => {
     const { MessageService } = mods;
     const { messageId } = unwrap(await MessageService.createMessage(channelId, 'itest'));

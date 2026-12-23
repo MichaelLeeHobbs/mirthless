@@ -297,7 +297,7 @@ Search and inspect messages processed by a channel.
 - **Search filters** — Date range picker, status multi-select, connector filter, free-text content search, metadata column filters
 - **Message table** — Paginated (server-side), sortable. Columns: ID, status (icon + text), connector, received date, send attempts, errors
 - **Message detail panel** — Bottom panel (collapsible) showing selected message:
-  - Content tabs: Raw, Transformed, Encoded, Sent, Response, Response Transformed
+  - Content tabs: Raw, Transformed, Encoded, Sent, Response, Transformed Response
   - Syntax highlighting based on data type (HL7, XML, JSON)
   - Maps viewer: expandable JSON tree for sourceMap, channelMap, connectorMap, responseMap
   - Errors: stack trace with line numbers
