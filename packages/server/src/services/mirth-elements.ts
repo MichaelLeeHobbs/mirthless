@@ -1,5 +1,6 @@
 // The filter rules and transformer steps of a Mirth export, as they are listed there.
 
+import { scriptLines } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { getNestedRecord, getString, toRecordList } from './mirth-xml.js';
 
@@ -46,12 +47,17 @@ function mirthType({ className, node }: ScriptElement): string {
   return (className ?? (getString(node, 'type') || 'JAVASCRIPT')).toUpperCase().replace(/\s+/g, '_');
 }
 
+/** Mirth 3.x and plugins keep a step of any type as the script that Mirth runs, as an `XSLT Step`. */
+function typeOfOther({ node }: ScriptElement, type: string): string {
+  return (getString(node, 'script') ?? '').trim() !== '' ? 'JAVASCRIPT' : type;
+}
+
 export function stepType(element: ScriptElement): string {
   const type = mirthType(element);
   if (type.includes('JAVASCRIPT') || type === 'STEP_BUILDER') return 'JAVASCRIPT';
   if (type.includes('MAPPER')) return 'MAPPER';
   if (type.includes('MESSAGE_BUILDER') || type === 'MESSAGEBUILDERSTEP') return 'MESSAGE_BUILDER';
-  return type === 'ITERATORSTEP' ? 'ITERATOR' : type;
+  return type === 'ITERATORSTEP' ? 'ITERATOR' : typeOfOther(element, type);
 }
 
 /** Mirth 4.x `RuleBuilderRule` and older `Rule Builder` rules are RULE_BUILDER. */
@@ -59,12 +65,12 @@ export function ruleType(element: ScriptElement): string {
   const type = mirthType(element);
   if (type.includes('JAVASCRIPT')) return 'JAVASCRIPT';
   if (type === 'RULEBUILDERRULE' || type === 'RULE_BUILDER') return 'RULE_BUILDER';
-  return type === 'ITERATORRULE' ? 'ITERATOR' : type;
+  return type === 'ITERATORRULE' ? 'ITERATOR' : typeOfOther(element, type);
 }
 
 /** Each line after `start`. A name or a script from outside may have any of the characters that end a line of JavaScript. */
 export function linesAfter(start: string, text: string): string {
-  return text.split(/\r\n|[\n\r\u2028\u2029]/).map((line) => start + line).join('\n');
+  return scriptLines(text).map((line) => start + line).join('\n');
 }
 
 /** For a step or a rule with no equivalent, so that it fails every message instead of being skipped (D-207). `settings` is what someone needs to rewrite it. */

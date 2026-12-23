@@ -3,8 +3,6 @@ export { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from './sandbox-executor
 export { ProcessSandboxExecutor, type ScriptProcessLogger } from './process-sandbox-executor.js';
 export { isScriptEnded } from './script-process-handle.js';
 export { isHostValue, isMessageObject, scriptReturnText, thrownText, UNREADABLE_ERROR } from './sandbox-value.js';
-export type { ScriptWatch, StuckLimits } from './script-watch.js';
-export { beatScriptWatch, readScriptWatch, scriptWatchBuffer, StuckDetector } from './script-watch.js';
 export { workerEntry } from './worker-entry.js';
 export { uuidFrom, type FixedRun } from './run-clock.js';
 export type { SandboxContext, SandboxLogger } from './sandbox-context.js';
@@ -12,7 +10,7 @@ export { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from './script-run
 export { createSandboxContext } from './sandbox-context.js';
 export { MessageText } from './script-input.js';
 export type { CompileOptions, FilterRuleInput, TransformerStepInput } from './script-compiler.js';
-export { compileScript, globalsNamed, compileErrorMessages, clearScriptCache, scriptCacheSize, compileFilterRulesToScript, compileTransformerStepsToScript } from './script-compiler.js';
+export { compileScript, globalsNamed, compileErrorMessages, clearScriptCache, scriptCacheSize, compileFilterRulesToScript, compileTransformerStepsToScript, runsOwnScript } from './script-compiler.js';
 export { mappedValueScript, putInMap, xmlElements, xmlText, type MappedValue, type XmlKey } from './field-steps.js';
 export { pathProblem } from './field-paths.js';
 export { failWhen, fieldWrite, xmlAssignment, type WriteTarget, type XmlLevel } from './field-writes.js';

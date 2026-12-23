@@ -340,6 +340,8 @@ describe('a Mapper step with no equivalent holds the channel, with the reason, a
     ["$c('a').toString().length", 'uses .length'],
     ["sourceMap.get('uri')", 'source map'],
     ["$('fileDirectory')", 'source map'],
+    ["$('responseStatusLine')", "use $r('<destination>').statusCode"],
+    ["$('headers')", 'sourceMap.queryString'],
     ["$c('a', 'b')", 'does not look up one name'],
     ["msg['PID']['PID.5']['PID.5.1'].text()", 'as XML'],
     ["msg..['PID.5.1']", 'uses the whole message'],
