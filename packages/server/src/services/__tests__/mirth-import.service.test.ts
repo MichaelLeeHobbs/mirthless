@@ -359,7 +359,7 @@ describe('MirthImportService.convertXml', () => {
     expect(result.value.channels[0]?.description).toBeNull();
   });
 
-  it('reads Mirth Delimited settings into delimited options, warning only about fixed widths and Mirth-style row access', () => {
+  it('reads Mirth Delimited settings into delimited options, warning only about fixed widths, and converts how Mirth reads a row', () => {
     const ser = (widths: string): string => `<serializationProperties class="com.mirth.connect.plugins.datatypes.delimited.DelimitedSerializationProperties">
       <columnDelimiter>\\t</columnDelimiter><recordDelimiter>\\r\\n</recordDelimiter><columnWidths>${widths}</columnWidths>
       <quoteToken>'</quoteToken><escapeWithDoubleQuote>false</escapeWithDoubleQuote><quoteEscapeToken>\\\\</quoteEscapeToken>
@@ -390,10 +390,9 @@ describe('MirthImportService.convertXml', () => {
 
     const fixed = MirthImportService.convertXml(xml('5,10'));
     expect(fixed.ok && fixed.value.warnings.join('\n')).toContain('fixed-width columns are not supported');
-    expect(fixed.ok && fixed.value.warnings.join('\n')).not.toContain('read msg[0].column');
 
     const rowAccess = MirthImportService.convertXml(xml('', "var mrn = msg[&apos;row&apos;][&apos;mrn&apos;].toString();"));
-    expect(rowAccess.ok && rowAccess.value.warnings.join('\n')).toContain('read msg[0].column');
+    expect(rowAccess.ok && rowAccess.value.channels[0]?.transformers[0]?.steps[0]?.script).toContain("var mrn = (msg[0]?.['mrn'] ?? '').trim();");
   });
 
   it('imports Mirth EDI/X12 as the X12 data type, on the channel and its transformers', () => {

@@ -10,7 +10,7 @@ import { mirthId, scenario } from './support/scenario.js';
 const PORT = 16633;
 const EHR_PORT = 16688;
 const API_PORT = 16689;
-const NAME = 'S33 Result Router';
+const NAME = 'S34 Result Router';
 
 const message = (trigger: string, control: string): string => [
   `MSH|^~\\&|LAB|SITE33|HUB|V|20261223120000||ORU^${trigger}|${control}|P|2.5`,
@@ -37,7 +37,7 @@ for each (obx in msg['OBX']) {
 }
 channelMap.put('high', String(high));`;
 
-scenario('S33 Scripts as Mirth has them run once their drafts are accepted, and not before', async (api) => {
+scenario('S34 Scripts as Mirth has them run once their drafts are accepted, and not before', async (api) => {
   const ehr = new MllpSink(EHR_PORT);
   const portal = new HttpSink(API_PORT);
   await ehr.listen();
@@ -68,12 +68,12 @@ scenario('S33 Scripts as Mirth has them run once their drafts are accepted, and 
     await api.acceptDrafts(id, convertResult.holds[id] ?? []);
     await api.deployAndStart(id);
 
-    expect(await sendMllp(PORT, message('R01', 'S33A'))).toContain('MSA|AA|S33A');
-    expect(await sendMllp(PORT, message('A08', 'S33B'))).toContain('S33B');
-    expect(await sendMllp(PORT, message('R01', 'S33C'))).toContain('MSA|AA|S33C');
+    expect(await sendMllp(PORT, message('R01', 'S34A'))).toContain('MSA|AA|S34A');
+    expect(await sendMllp(PORT, message('A08', 'S34B'))).toContain('S34B');
+    expect(await sendMllp(PORT, message('R01', 'S34C'))).toContain('MSA|AA|S34C');
 
     await expect.poll(() => [ehr.received.length, portal.requests.length]).toEqual([2, 2]);
-    expect(ehr.received.map((text) => text.replace(/\r$/, '').split('\r'))).toEqual(['S33A', 'S33C'].map((control) => [
+    expect(ehr.received.map((text) => text.replace(/\r$/, '').split('\r'))).toEqual(['S34A', 'S34C'].map((control) => [
       `MSH|^~\\&|LAB|SITE33|HUB|V|20261223120000||ORU^R01|${control}|P|2.5`,
       'PID|1||9933^^^MRN||DOE^JANE||19800102|F',
       'OBR|1|ACC-033||CBC',

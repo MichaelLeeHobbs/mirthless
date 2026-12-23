@@ -172,7 +172,7 @@ export function convertScripts(sources: readonly string[], given: ScriptContext)
   const variables = new Variables(trees);
   const context = { ...given, elsewhere: new Map([...given.elsewhere].filter(([name]) => readsBeforeSetting(name, trees, variables))) };
   const converted = convertAll(readable, variables, context);
-  const open = new Set(variables.undeclared.filter((name) => !NEVER_DECLARED.has(name) && !context.elsewhere.has(name) && whyNotHere(name) === null));
+  const open = new Set(variables.undeclared.filter((name) => !NEVER_DECLARED.has(name) && context.counters?.has(name) !== true && !context.elsewhere.has(name) && whyNotHere(name) === null));
   return sources.map((source, at) => {
     const script = scripts[at];
     const value = script && converted?.[readable.indexOf(script)];

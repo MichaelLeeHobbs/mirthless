@@ -1,43 +1,18 @@
 // Mirth filter rules and transformer steps, response transformers included.
 
 import { builtDataType, readMirthDraft, withoutMirthScript, type ChannelExportEntry } from '@galvanigraph/core-models';
-import { isPlainObject, type Result } from '@galvanigraph/core-util';
+import type { Result } from '@galvanigraph/core-util';
 import { compileTransformerStepsToScript } from '@galvanigraph/engine';
-import { convertMapper, messageViews, settingsText, type StepFields, type StepReading } from './mirth-mapper.js';
-import { convertMessageBuilder } from './mirth-message-builder.js';
+import { failingScript, ruleType, scriptElements, stepType, type ScriptElement } from './mirth-elements.js';
+import { TYPE_NAMES, indexVariables, iteratorRuleScript, iteratorSettingsText, iteratorStepScript, ownScripts, type OwnScript, type ScriptOf } from './mirth-iterator.js';
+import type { MessageViews } from './mirth-expression.js';
+import { convertMapper, messageViews, noFields, settingsText, type StepFields, type StepReading } from './mirth-mapper.js';
+import { convertMessageBuilder, type BuilderContext } from './mirth-message-builder.js';
 import { dataTypes, hasOutboundTemplate, responseTemplate, templateText } from './mirth-outbound.js';
-import { convertedSteps, joinedDraft, type NamesElsewhere } from './mirth-scripts.js';
-import { getBoolean, getNestedRecord, getNumber, getString, toRecordList } from './mirth-xml.js';
+import { convertedRules, convertedSteps, draftWhenAny, joinedDraft, namesFromFilter, type NamesElsewhere } from './mirth-scripts.js';
+import { getBoolean, getNestedRecord, getString } from './mirth-xml.js';
 
 type TransformerStep = ChannelExportEntry['transformers'][number]['steps'][number];
-
-interface ScriptElement {
-  /** Mirth 3.4+ element class without its package (`JavaScriptStep`); null for the 3.x `<step>` form. */
-  readonly className: string | null;
-  readonly node: Record<string, unknown>;
-}
-
-/**
- * Filter rules and transformer steps. Mirth 3.4+ lists them under `<elements>`,
- * one child per element named by its class
- * (`com.mirth.connect.plugins.javascriptstep.JavaScriptStep`). Earlier versions
- * use `<steps><step>` and `<rules><rule>` with a `<type>` child.
- */
-export function scriptElements(container: Record<string, unknown>, legacyKey: 'steps' | 'rules', legacyChild: 'step' | 'rule'): readonly ScriptElement[] {
-  const elements = container['elements'];
-  if (isPlainObject(elements)) {
-    const result: ScriptElement[] = [];
-    for (const [key, value] of Object.entries(elements)) {
-      if (key.startsWith('@_')) continue;
-      const className = key.slice(key.lastIndexOf('.') + 1);
-      for (const node of toRecordList(value)) result.push({ className, node });
-    }
-    return result.sort((a, b) => getNumber(a.node, 'sequenceNumber', 0) - getNumber(b.node, 'sequenceNumber', 0));
-  }
-  const legacy = container[legacyKey] ?? container[legacyChild];
-  const list = isPlainObject(legacy) ? toRecordList(legacy[legacyChild]) : toRecordList(legacy);
-  return list.map((node) => ({ className: null, node }));
-}
 
 /** Mirth 3.x/4.x: <filter> is a sibling of <transformer>. Older exports nest it. */
 export function filterOf(connector: Record<string, unknown>): Record<string, unknown> | null {
@@ -51,21 +26,12 @@ export function transforms(destination: Record<string, unknown>): boolean {
   return inbound !== outbound || hasOutboundTemplate(destination) || scriptElements(transformer, 'steps', 'step').some(({ node }) => getBoolean(node, 'enabled', true));
 }
 
-function mapTransformerStepType(type: string | null): string {
-  if (!type) return 'JAVASCRIPT';
-  const upper = type.toUpperCase().replace(/\s+/g, '_');
-  if (upper.includes('JAVASCRIPT') || upper === 'STEP_BUILDER') return 'JAVASCRIPT';
-  if (upper.includes('MAPPER') || upper === 'MAPPER') return 'MAPPER';
-  if (upper.includes('MESSAGE_BUILDER') || upper === 'MESSAGEBUILDERSTEP') return 'MESSAGE_BUILDER';
-  return upper;
-}
-
-function plainStep({ className, node }: ScriptElement): TransformerStep {
-  const type = mapTransformerStepType(className ?? getString(node, 'type'));
+function plainStep(element: ScriptElement): TransformerStep {
+  const { node } = element;
   return {
     enabled: getBoolean(node, 'enabled', true),
     name: getString(node, 'name'),
-    type,
+    type: stepType(element),
     script: getString(node, 'script'),
     sourceField: null,
     targetField: null,
@@ -75,56 +41,136 @@ function plainStep({ className, node }: ScriptElement): TransformerStep {
   };
 }
 
-/** In the place of a step with no equivalent, so that it fails on every message instead of being skipped (D-207). `settings` is what someone needs to rewrite it. */
-function failing(step: TransformerStep, what: string, settings = ''): TransformerStep {
-  const comment = settings === '' ? '' : `\n// In Mirth:\n${settings.split(/\r\n|[\n\r\u2028\u2029]/).map((line) => `//   ${line}`).join('\n')}`;
-  return { ...step, type: 'JAVASCRIPT', script: `throw new Error(${JSON.stringify(`Not imported from Mirth: ${what}. Rewrite it here.`)});${comment}` };
+function failing(step: TransformerStep, what: string, settings?: string): TransformerStep {
+  return { ...step, type: 'JAVASCRIPT', script: failingScript(what, settings) };
 }
 
 export interface ConvertedSteps {
   readonly steps: readonly TransformerStep[];
   /** The enabled ones with no equivalent, and why: `the step "Id" (Mapper), which ...`. */
   readonly refused: ReadonlyMap<TransformerStep, string>;
-  /** Those whose script the import wrote. */
-  readonly generated: ReadonlySet<TransformerStep>;
+  /** Those whose script the import wrote, each with what in it someone wrote, as in Mirth. */
+  readonly generated: ReadonlyMap<TransformerStep, string>;
 }
 
-const FIELD_STEPS = { MAPPER: 'Mapper', MESSAGE_BUILDER: 'Message Builder' } as const;
+interface ScriptAt extends OwnScript {
+  readonly enabled: boolean;
+  readonly type: string;
+}
 
-function isFieldStep(type: string): type is keyof typeof FIELD_STEPS {
-  return Object.hasOwn(FIELD_STEPS, type);
+/** Every script that someone wrote for the steps or rules, those in an Iterator too, in the order they run. */
+function scriptsAt(elements: readonly ScriptElement[], typeOf: (element: ScriptElement) => string): readonly ScriptAt[] {
+  return elements.flatMap((element) => {
+    const { node } = element;
+    const enabled = getBoolean(node, 'enabled', true);
+    const type = typeOf(element);
+    if (type === 'ITERATOR') return ownScripts(node).map((own) => ({ ...own, enabled, type: 'JAVASCRIPT' }));
+    return [{ node, script: getString(node, 'script') ?? '', enabled, type }];
+  });
+}
+
+function countersOf(elements: readonly ScriptElement[], typeOf: (element: ScriptElement) => string): ReadonlySet<string> {
+  return new Set(elements.filter((element) => typeOf(element) === 'ITERATOR').flatMap(({ node }) => indexVariables(node)));
+}
+
+/** What a filter leaves behind in Mirth for the transformer after it. */
+export function namesBeforeTransformer(filter: Record<string, unknown> | null): NamesElsewhere {
+  return namesFromFilter(scriptsAt(scriptElements(filter ?? {}, 'rules', 'rule'), ruleType));
+}
+
+/** An Iterator's script, which is a draft when one in it is. */
+function iteratorDraft(node: Record<string, unknown>, typeOf: (element: ScriptElement) => string, made: string, converted: ReadonlyMap<unknown, string>): string {
+  return draftWhenAny(ownScripts(node).map((own) => converted.get(own.node) ?? own.script), made, () => iteratorSettingsText(node, typeOf));
+}
+
+function running(converted: ReadonlyMap<unknown, string>): ScriptOf {
+  return ({ node, script }) => withoutMirthScript(converted.get(node) ?? script);
+}
+
+type ConvertedType = 'MAPPER' | 'MESSAGE_BUILDER' | 'ITERATOR';
+
+function isConverted(type: string): type is ConvertedType {
+  return type === 'MAPPER' || type === 'MESSAGE_BUILDER' || type === 'ITERATOR';
+}
+
+function cannotRun(kind: 'step' | 'rule', name: string, type: ConvertedType, why: string): string {
+  return `the ${kind} "${name}" (${TYPE_NAMES[type] ?? type}), which GalvaniGraph cannot run: ${why}`;
+}
+
+function iteratorStep(node: Record<string, unknown>, context: BuilderContext, converted: ReadonlyMap<unknown, string>): StepFields | string {
+  const made = iteratorStepScript(node, context, running(converted));
+  return typeof made === 'string' ? made : { ...noFields, type: 'JAVASCRIPT', script: iteratorDraft(node, stepType, made.script, converted) };
 }
 
 /** The steps as GalvaniGraph runs them. `elsewhere`: what the filter leaves behind for them in Mirth. */
 export function transformerSteps(transformer: Record<string, unknown>, reading: StepReading, elsewhere?: NamesElsewhere): ConvertedSteps {
   const views = messageViews(transformer, reading);
   const asScript = reading.of === 'response';
-  const convert = (type: keyof typeof FIELD_STEPS, node: Record<string, unknown>, name: string): StepFields | string => (type === 'MAPPER'
-    ? convertMapper(node, views, asScript)
-    : convertMessageBuilder(node, { transformer, views, dataType: reading.dataType, name, asScript }));
+  const elements = scriptElements(transformer, 'steps', 'step');
+  const scripts = new Map<unknown, string>([...convertedSteps(scriptsAt(elements, stepType), {
+    role: asScript ? 'response' : 'transformer', views, counters: countersOf(elements, stepType), ...(elsewhere === undefined ? {} : { elsewhere }),
+  })].map(([{ node }, script]) => [node, script]));
+  const convert = (type: ConvertedType, node: Record<string, unknown>, name: string): StepFields | string => {
+    if (type === 'MAPPER') return convertMapper(node, views, asScript);
+    const context = { transformer, views, dataType: reading.dataType, name, asScript };
+    return type === 'ITERATOR' ? iteratorStep(node, context, scripts) : convertMessageBuilder(node, context);
+  };
   const refused = new Map<TransformerStep, string>();
-  const generated = new Set<TransformerStep>();
-  const steps = scriptElements(transformer, 'steps', 'step').map((element) => {
+  const generated = new Map<TransformerStep, string>();
+  const steps = elements.map((element) => {
     const step = plainStep(element);
     const { type } = step;
-    if (!isFieldStep(type)) return step;
+    if (!isConverted(type)) return { ...step, script: scripts.get(element.node) ?? step.script };
     const name = step.name ?? '';
+    const own = type === 'ITERATOR' ? ownScripts(element.node).map(({ script }) => script).join('\n') : '';
     const converted = convert(type, element.node, name);
     if (typeof converted !== 'string') {
       const made = { ...step, ...converted };
-      generated.add(made);
+      generated.set(made, own);
       return made;
     }
-    const what = `the step "${name}" (${FIELD_STEPS[type]}), which GalvaniGraph cannot run: ${converted}`;
-    const replaced = failing(step, what, settingsText(element.node, type));
-    generated.add(replaced);
+    const what = cannotRun('step', name, type, converted);
+    const replaced = failing(step, what, type === 'ITERATOR' ? iteratorSettingsText(element.node, stepType) : settingsText(element.node, type));
+    generated.set(replaced, own);
     if (step.enabled) refused.set(replaced, what);
     return replaced;
   });
-  const scripts = convertedSteps(steps.filter((step) => !generated.has(step)), {
-    role: asScript ? 'response' : 'transformer', views, ...(elsewhere === undefined ? {} : { elsewhere }),
+  return { steps, refused, generated };
+}
+
+/** The script of an Iterator rule; with `refused`, why it only fails. */
+function iteratorRule(node: Record<string, unknown>, { msg }: MessageViews, converted: ReadonlyMap<unknown, string>): { readonly script: string; readonly refused: string | null } {
+  const made = iteratorRuleScript(node, { msg, tmp: { kind: 'unreadable', why: 'reads tmp, which a filter does not have here' } }, running(converted));
+  if (typeof made !== 'string') return { script: iteratorDraft(node, ruleType, made.script, converted), refused: null };
+  const refused = cannotRun('rule', getString(node, 'name') ?? '', 'ITERATOR', made);
+  return { script: failingScript(refused, iteratorSettingsText(node, ruleType)), refused };
+}
+
+type FilterRule = ChannelExportEntry['filters'][number]['rules'][number];
+
+export interface ConvertedRules {
+  readonly rules: FilterRule[];
+  /** Why each enabled one that cannot run here cannot. */
+  readonly refused: readonly string[];
+}
+
+/** The rules as GalvaniGraph runs them. `plain` makes a rule of what is no Iterator. The filter is of the connector whose `transformer` it is. */
+export function filterRules(
+  filter: Record<string, unknown>, transformer: Record<string, unknown>, { reading, plain }: { readonly reading: StepReading; readonly plain: (element: ScriptElement) => FilterRule },
+): ConvertedRules {
+  const views = messageViews(transformer, reading);
+  const elements = scriptElements(filter, 'rules', 'rule');
+  const made = elements.map((element) => ({ element, rule: plain(element) }));
+  const written = made.flatMap(({ element, rule }) => (rule.type === 'ITERATOR' ? scriptsAt([element], ruleType) : [{ node: element.node, script: rule.script ?? '', enabled: rule.enabled, type: rule.type }]));
+  const converted = new Map<unknown, string>([...convertedRules(written, views, countersOf(elements, ruleType))].map(([{ node }, script]) => [node, script]));
+  const refused: string[] = [];
+  const rules = made.map(({ element: { node }, rule }) => {
+    if (rule.type !== 'ITERATOR') return { ...rule, script: converted.get(node) ?? rule.script };
+    const { script, refused: why } = iteratorRule(node, views, converted);
+    if (why !== null && rule.enabled) refused.push(why);
+    return { ...rule, type: 'JAVASCRIPT', script };
   });
-  return { steps: steps.map((step) => (scripts.has(step) ? { ...step, script: scripts.get(step)! } : step)), refused, generated };
+  return { rules, refused };
 }
 
 function runnable(step: TransformerStep, dataType: string, builtType: string | null = null): boolean {
@@ -180,7 +226,8 @@ function answerSteps(converted: ConvertedSteps, dataType: string, of: string): {
     holds.push(`${of} has ${what}, which GalvaniGraph cannot run`);
     return failing(step, what);
   });
-  const decides = DECIDES_DELIVERY.filter((word) => enabled.some((step) => !converted.generated.has(step) && new RegExp(`\\b${word}\\b`).test(mirthScript(step))));
+  const own = enabled.map((step) => converted.generated.get(step) ?? mirthScript(step)).join('\n');
+  const decides = DECIDES_DELIVERY.filter((word) => new RegExp(`\\b${word}\\b`).test(own));
   if (decides.length > 0) holds.push(`${of} uses ${decides.join(' and ')}, which decides in Mirth whether the message was delivered and cannot here`);
   return { parts, holds };
 }

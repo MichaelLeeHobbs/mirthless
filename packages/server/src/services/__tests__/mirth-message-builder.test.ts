@@ -138,6 +138,12 @@ describe('a Mirth Message Builder step of one field', () => {
     expect(await sent({ segment: "tmp['v']", mapping: LAST_NAME }, xml)).toEqual({ o: { v: 'DOE' } });
   });
 
+  it('reads an XML element by its number, and fails for one that is not there', async () => {
+    const xml = { types: ['XML', 'XML'] as const, message: '<o><a>0</a><b>1</b><b>2</b></o>' };
+    expect(await sent({ segment: "msg['a']", mapping: "msg['b'][1].toString()" }, xml)).toEqual({ o: { a: '2', b: ['1', '2'] } });
+    await expect(sent({ segment: "msg['a']", mapping: "msg['b'][2].toString()" }, xml)).rejects.toThrow('The message has not all that');
+  });
+
   it('empties a field that the template fills', async () => {
     expect(await sent({ segment: TO_NAME }, { template: `${MSH}\rPID|1||||DOE` })).toBe(`${TEMPLATE}||||`);
   });
@@ -195,7 +201,6 @@ describe('a Mirth Message Builder step that GalvaniGraph cannot run', () => {
     ['sets a field by a variable', { segment: "msg['OBX'][i]['OBX.5']", mapping: "'x'" }, {}, 'which is not only a field'],
     ['calls a function', { segment: "msg['PID']['PID.7']['PID.7.1']", mapping: "DateUtil.getCurrentDate('yyyyMMdd')" }, {}, 'its mapping uses DateUtil'],
     ['sets a field of X12', { segment: "tmp['ST']['ST.01']", mapping: "'x'" }, { types: ['HL7V2', 'EDI/X12'], template: 'x' }, 'its target reads a field of a X12 message, whose fields have other names here'],
-    ['reads an XML element by its number', { segment: "msg['a']", mapping: "msg['b'][1].toString()" }, { types: ['XML', 'XML'] }, 'its mapping reads an XML element by its number'],
   ] as const)('holds the channel when it %s, and keeps its settings', (_what, step, spec, why) => {
     const result = convert({ ...spec, steps: stepXml(step) });
     expect(reasons(result)).toContainEqual(expect.stringContaining('its source transformer has the step "Set it" (Message Builder), which GalvaniGraph cannot run'));

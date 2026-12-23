@@ -31,27 +31,28 @@ export function namesFromFilter(rules: readonly Scripted[]): NamesElsewhere {
   return namesOf(rules, (name) => `the filter sets ${name}, and a transformer here does not see the variables of the filter: put the value into $co there and read it here`);
 }
 
-/** Each rule is a function of its own, in Mirth too. */
-export function convertedRules<T extends Scripted>(rules: readonly T[], views: MessageViews): readonly T[] {
-  return rules.map((rule) => {
-    if (!isScript(rule)) return rule;
+/** Each rule is a function of its own, in Mirth too. `counters`: the names that the Iterators of the filter count with. */
+export function convertedRules<T extends Scripted>(rules: readonly T[], views: MessageViews, counters: ReadonlySet<string>): ReadonlyMap<T, string> {
+  return new Map(rules.filter(isScript).map((rule) => {
     const elsewhere = namesOf(rules.filter((other) => other !== rule), (name) => `another rule of the filter sets ${name}, and a rule here sees only its own variables: work it out in this rule`);
-    return { ...rule, script: convertScripts([rule.script ?? ''], { role: 'filter', views: { ...views, tmp: NOT_THERE }, elsewhere })[0]!.script };
-  });
+    return [rule, convertScripts([rule.script ?? ''], { role: 'filter', views: { ...views, tmp: NOT_THERE }, elsewhere, counters })[0]!.script];
+  }));
 }
 
 export interface StepContext {
   readonly role: 'transformer' | 'response';
   readonly views: MessageViews;
+  /** The names that the Iterators of the transformer count with. */
+  readonly counters: ReadonlySet<string>;
   readonly elsewhere?: NamesElsewhere;
 }
 
 /** Scripts of steps that share their variables. A step that is off is read among them all, and changes nothing of the others. */
-export function convertedSteps<T extends Scripted>(steps: readonly T[], { role, views, elsewhere = NONE }: StepContext): ReadonlyMap<T, string> {
+export function convertedSteps<T extends Scripted>(steps: readonly T[], { elsewhere = NONE, ...context }: StepContext): ReadonlyMap<T, string> {
   const all = steps.filter(isScript);
   const enabled = all.filter((step) => step.enabled);
   const converted = (these: readonly T[]): ReadonlyArray<readonly [T, string]> => {
-    const scripts = convertScripts(these.map(({ script }) => script ?? ''), { role, views, elsewhere });
+    const scripts = convertScripts(these.map(({ script }) => script ?? ''), { ...context, elsewhere });
     return these.map((step, at) => [step, scripts[at]!.script] as const);
   };
   return new Map([...(enabled.length === all.length ? [] : converted(all)), ...converted(enabled)]);
@@ -62,13 +63,16 @@ export function convertedScript(script: string, role: Exclude<ScriptRole, 'filte
   return convertScripts([script], { role, views: { msg: NOT_THERE, tmp: NOT_THERE }, elsewhere: NONE })[0]!.script;
 }
 
-/** One script made of several, `made` out of what is in them, as one draft when any of them is. */
+/** `made` out of several scripts, as one draft when any of them is. */
+export function draftWhenAny(scripts: readonly string[], made: string, original: () => string): string {
+  const drafts = scripts.map(readMirthDraft).filter((draft) => draft !== null);
+  return drafts.length === 0 ? made : mirthDraftText({ script: made, notes: [...new Set(drafts.flatMap(({ notes }) => notes))], original: original() });
+}
+
+/** The steps of a response transformer as the one script that a destination has. */
 export function joinedDraft(parts: ReadonlyArray<{ readonly name: string | null; readonly script: string | null }>, made: string): string {
-  const drafts = parts.map(({ name, script }) => ({ name, text: script ?? '', draft: readMirthDraft(script ?? '') }));
-  if (drafts.every(({ draft }) => draft === null)) return made;
-  return mirthDraftText({
-    script: made,
-    notes: [...new Set(drafts.flatMap(({ draft }) => draft?.notes ?? []))],
-    original: drafts.map(({ name, text, draft }) => `// Step "${name ?? ''}"${draft === null ? ', made by the import' : ''}\n${draft?.original ?? text}`).join('\n'),
-  });
+  return draftWhenAny(parts.map(({ script }) => script ?? ''), made, () => parts.map(({ name, script }) => {
+    const draft = readMirthDraft(script ?? '');
+    return `// Step "${name ?? ''}"${draft === null ? ', made by the import' : ''}\n${draft?.original ?? script ?? ''}`;
+  }).join('\n'));
 }

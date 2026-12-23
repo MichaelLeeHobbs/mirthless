@@ -2,7 +2,7 @@
 
 GalvaniGraph does not run Mirth's scripts: it has no E4X (`msg['PID']['PID.5']`), no Java classes and none of Mirth's script objects. The import turns each script into one in GalvaniGraph's own API, as a **draft**. A person reads the draft beside the Mirth script and accepts it. Until every draft that would run is accepted, the channel can be neither enabled nor deployed.
 
-This covers filter rules, transformer steps, response transformers, the deploy, undeploy, preprocessor and postprocessor scripts, and the scripts of JavaScript Readers and Writers, also those that are off in Mirth. A script in which everything means the same here is imported as it is and is no draft. [Mapper](scripting-api.md#mapper-steps) and [Message Builder](scripting-api.md#message-builder-steps) steps come in as steps of their own and need no draft. Code templates are not converted: they are imported as written, and the preview names what in them has to be rewritten.
+This covers filter rules, transformer steps, response transformers, the deploy, undeploy, preprocessor and postprocessor scripts, and the scripts of JavaScript Readers and Writers, also those that are off in Mirth. A script in which everything means the same here is imported as it is and is no draft. [Mapper](scripting-api.md#mapper-steps) and [Message Builder](scripting-api.md#message-builder-steps) steps come in as steps of their own and need no draft. An Iterator is one script here, and a draft when a script in it had to be converted; what it was made from is then below it as a comment. Code templates are not converted: they are imported as written, and the preview names what in them has to be rewritten.
 
 ## From the import to a running channel
 
@@ -75,7 +75,7 @@ These are left for you, each with what to use instead:
 The draft lists those that apply to it. They matter for messages that are unusual for the script:
 
 - **A field that is there more than once.** Mirth's `toString()` gives the XML of all of them. The draft reads the first that is not blank. Writing to such a field fails the message in Mirth, and here it changes the first.
-- **A field that is not there.** Some calls fail the message in Mirth, and here they go on with empty text.
+- **A field that is not there.** Some calls fail the message in Mirth, and here they go on with empty text. So does reading a repetition by a number past the last.
 - **Numbers in a map.** Mirth's `${count}` writes `1.0`, and GalvaniGraph `1`.
 - **A value that is not set.** Written to a field, it is the word `null` in Mirth. Here it empties the field.
 

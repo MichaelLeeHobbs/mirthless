@@ -44,6 +44,7 @@ function freeName(name: string, c: Conversion): Value {
   if (name === 'connectorMessage') return mirths(MESSAGE_WHY);
   if (name === 'undefined') return plain('null', name);
   if (Object.hasOwn(MAP_OBJECTS, name)) return mirths(`a map of Mirth's used in a way that GalvaniGraph's has not: use ${MAP_OBJECTS[name]!}(key)`);
+  if (c.context.counters?.has(name)) return plain('number', name);
   const elsewhere = c.context.elsewhere.get(name) ?? whyNotHere(name);
   if (elsewhere !== null) return mirths(elsewhere);
   return isSameHere(name) ? plain('js', name) : { ...plain('js', name), notes: [{ id: 'template', about: name }] };

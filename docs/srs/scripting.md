@@ -38,7 +38,7 @@ What people can write inside a channel and what the system promises about it: la
 - SCR-KND-05: source: docs/user/capabilities.md "Rule Builder filter rules" (Yes); D-207; the condition list is from code.
 - SCR-KND-06: source: D-520; #800; docs/user/capabilities.md "Mapper transformer steps". Writing to a field of the message is SCR-KND-07, as in Mirth.
 - SCR-KND-07: source: D-522; #800; docs/user/capabilities.md "Message Builder transformer steps".
-- SCR-KND-08: source: docs/user/capabilities.md "Iterator, XSLT and External Script steps" (No); ROADMAP N11.
+- SCR-KND-08: source: docs/user/capabilities.md "Iterator, XSLT and External Script steps" (No); ROADMAP N11. An Iterator from Mirth imports as a script with a loop (D-523, MIG-SET-12), which is not this.
 - SCR-KND-09: source: the same capability row; ROADMAP N11. XSLT 1.0 is the drafter's assumption.
 - SCR-KND-10: source: the same capability row; ROADMAP N11. It would run code that no deployment recorded, against D-328.
 

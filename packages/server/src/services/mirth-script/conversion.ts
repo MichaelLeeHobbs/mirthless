@@ -1,9 +1,8 @@
 // What the rules of the conversion share: the value of each node, and how a value is used.
 
-import { fieldRead, type MessageView } from '../mirth-fields.js';
+import { fieldRead, type MessageView, type Part } from '../mirth-fields.js';
 import type { MessageViews } from '../mirth-expression.js';
 import type { Node } from './e4x-parser.js';
-import { isStaticSteps } from './values.js';
 import { countNotes, isAnySegment, objectAt, placeNotes, placeOf, type Place } from './place.js';
 import { childNodes, type Tree } from './tree.js';
 import { markedAs, type Note, type Reference, type Value } from './values.js';
@@ -17,6 +16,8 @@ export interface ScriptContext {
   readonly views: MessageViews;
   /** Names that another script of the connector sets, and why this one does not see them. */
   readonly elsewhere: ReadonlyMap<string, string>;
+  /** Names of the numbers that Mirth's Iterators around the scripts count with. */
+  readonly counters?: ReadonlySet<string>;
 }
 
 /**
@@ -109,15 +110,29 @@ export class Conversion {
     const place = placeOf(reference);
     if (place === null) return this.mark(node, reference.steps.length === 0 ? WHOLE_MESSAGE : NO_PLACE);
     if (!place.isText) return this.mark(node, WHOLE);
-    return { kind: 'read', text: `(${place.object}.find('${place.path}') ?? '').trim()`, notes: placeNotes(place, 'several') };
+    // An empty field has one repetition in Mirth, whose text is empty, and none here.
+    const isCounted = place.held === 2 && reference.root.length < 2;
+    return {
+      kind: 'read', text: `(${place.object}${isCounted ? '?.' : '.'}find('${place.path}') ?? '').trim()`,
+      notes: [...placeNotes(place, 'several'), ...(isCounted ? [{ id: 'absent' as const, about: place.shown }] : [])],
+    };
   }
 
   private readOther(node: Node, { base, steps }: Reference, view: MessageView): Value {
-    const parts = steps.filter((step) => typeof step !== 'object');
-    if (!isStaticSteps(steps)) return this.mark(node, 'a field that the script counts is read in another way in a message of this type');
+    const parts = this.partsOf(steps);
+    if (parts === null) return this.mark(node, 'a field that the script counts is read in another way in a message of this type');
     const read = fieldRead(base, view, parts, this.slice(node));
     if (typeof read === 'string' || read.script === null) return this.mark(node, typeof read === 'string' ? read : 'a field of this message has another name in a script here');
-    return { kind: 'read', text: read.script, notes: [] };
+    return { kind: 'read', text: read.script, notes: (read.requires ?? []).length > 0 ? [{ id: 'absent', about: this.slice(node) }] : [] };
+  }
+
+  /** Null for steps that count with anything but an Iterator's number. */
+  private partsOf(steps: Reference['steps']): readonly Part[] | null {
+    const parts = steps.map((step) => {
+      if (typeof step !== 'object') return step;
+      return this.context.counters?.has(step.index) === true ? { variable: step.index } : null;
+    });
+    return parts.includes(null) ? null : parts.filter((part) => part !== null);
   }
 
   private useField(node: Node, reference: Reference, use: Use): Value {
