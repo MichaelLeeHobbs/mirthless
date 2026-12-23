@@ -108,9 +108,14 @@ export class Hl7Message {
    * there but empty has one, and one past the end of its segment none.
    */
   getRepetitionCount(path: string): number {
+    const p = this.parseField(path);
+    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + this.valuesOf(segment, p.field!, p).length, 0);
+  }
+
+  private parseField(path: string): Hl7Path {
     const p = parsePath(path, false);
     if (p.field === undefined) throw new Error(`"${path}" names no field`);
-    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + this.valuesOf(segment, p.field!, p).length, 0);
+    return p;
   }
 
   private segmentsAt(p: Hl7Path, one: boolean): readonly SegmentData[] {
@@ -155,12 +160,12 @@ export class Hl7Message {
 
   /** Whether everything at the path is the explicit null `""`. A null field is not null at a component after its first. */
   isNull(path: string): boolean {
-    if (parsePath(path, false).field === undefined) throw new Error(`"${path}" names no field`);
+    this.parseField(path);
     return this.getRaw(path) === EXPLICIT_NULL;
   }
 
   setNull(path: string): void {
-    if (parsePath(path, false).field === undefined) throw new Error(`"${path}" names no field`);
+    this.parseField(path);
     this.set(path, EXPLICIT_NULL);
   }
 

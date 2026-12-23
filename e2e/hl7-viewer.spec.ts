@@ -47,7 +47,8 @@ test('MSG-SRCH-09: a field is found by path or name, its path and value are copi
   await fields.getByRole('button', { name: 'Copy path OBX[2].5' }).click();
   await expect.poll(copied).toBe('OBX[2].5');
   await fields.getByRole('button', { name: 'Copy value of OBX[2].5' }).click();
-  await expect.poll(copied).toBe('Low since last visit.\\.br\\Repeat & confirm');
+  // Windows makes CRLF of a line feed on its clipboard.
+  await expect.poll(async () => (await copied()).replaceAll('\r\n', '\n')).toBe('Low since last visit.\nRepeat & confirm');
 
   await find.fill('date/time of birth');
   await expect(fields.getByRole('row')).toHaveCount(1);

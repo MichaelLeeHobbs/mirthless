@@ -307,8 +307,8 @@ The returned object exposes:
 A null field is null as a whole. Only its first component is null too, and the ones after it are absent: with `PID|1||||""`, `isNull('PID.5')` and `isNull('PID.5.1')` are true and `isNull('PID.5.2')` is not. So ask for the field before you ask for one of its components:
 
 ```js
-if (msg.isNull('PID.13')) channelMap.phone = 'clear';
-else if (msg.getRaw('PID.13')) channelMap.phone = msg.getText('PID.13.1');
+if (msg.isNull('PID.13') || msg.isNull('PID.13.1')) channelMap.phone = 'clear';
+else if (msg.get('PID.13.1')) channelMap.phone = msg.getText('PID.13.1');
 // Otherwise the sender says nothing about the phone number.
 ```
 
@@ -319,12 +319,13 @@ Senders write a line break in report text in several ways. `getText` reads them 
 | `\.br\`, `\X0A\` | a line feed (`\n`) |
 | `\X0D\`, `\X0D\\X0A\`, `\X0D0A\` | a carriage return (`\r`), or both (`\r\n`) |
 | a line feed in the text itself | a line feed; one before what looks like a segment ends the field |
+| a carriage return in the text itself, alone or before a line feed | only the text before it: a carriage return always ends the segment, and no path reads the rest |
 | `\\.br\\`, `\\X0A\\` (escaped twice) | a line feed between two backslashes |
 | `\.br` without its end, RTF such as `\par` | as written |
 
 To have one kind of line end, use `msg.getText('OBX.5').replace(/\r\n?/g, '\n')`. The other formatting (`\H\`, `\N\`, `\.sp\`, `\.in\`, `\.ti\`, `\.fi\`, `\.nf\`, `\.ce\`) stays as written, because it says how to lay the text out and stands for no character.
 
-`setText` writes a line feed as `\X0A\` and a carriage return as `\X0D\`, which every text field may hold. For a receiver that wants `\.br\`, which HL7 allows only in fields of the type FT:
+`setText` writes a line feed as `\X0A\` and a carriage return as `\X0D\`, which every text field may hold. For a receiver that wants `\.br\`, which HL7 allows only in fields of the type FT, in a message whose escape character is `\`:
 
 ```js
 const lines = report.split(/\r\n?|\n/).map((line) => {
