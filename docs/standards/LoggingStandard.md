@@ -116,7 +116,7 @@ dispatcher.send({ content, correlationId, sourceMap });
 - Propagated through: pipeline stages, destination sends, channel-to-channel routing
 - Stored on the `messages` table (`correlation_id UUID`)
 - When Channel A routes to Channel B, both messages share the same `correlationId`
-- On **reprocess**: generate a new `correlationId`, but the `sourceMap` retains `originalCorrelationId` for linkage
+- On **reprocess**: the new message keeps the `correlationId`, and `reprocessedFrom` in its `sourceMap` has the ID of the original (D-552)
 - One `correlationId` → one grep → full message journey across all channels
 
 ### 5.3 Protocol-Specific Identifiers

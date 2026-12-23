@@ -28,6 +28,7 @@ export type {
   AlertEventHandler,
   ContentRow,
   HandOff,
+  MessageOrigin,
   StageTiming,
   TimingCallback,
   StoreFailure,

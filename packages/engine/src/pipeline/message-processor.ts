@@ -146,11 +146,11 @@ export interface MessageStore {
 
   /**
    * Message, source connector, content rows and stats in one round-trip; without it the pipeline makes individual calls.
-   * With `handOff`, the same statement records the new message on the sending channel's message.
+   * With a `handOff`, the same statement records the new message on the sending channel's message.
    */
   initializeMessage?(
     channelId: string, serverId: string, connectorName: string,
-    contentRows: readonly ContentRow[], correlationId?: string, handOff?: HandOff,
+    contentRows: readonly ContentRow[], correlationId?: string, origin?: MessageOrigin,
   ): Promise<Result<{ messageId: number; correlationId: string }>>;
 
   /** Source status SENT, the sent stat and the processed mark in one round-trip. */
@@ -185,7 +185,7 @@ export interface MessageStore {
 export interface NewMessage {
   readonly contentRows: readonly ContentRow[];
   readonly correlationId?: string | undefined;
-  readonly handOff?: HandOff | undefined;
+  readonly origin?: MessageOrigin | undefined;
 }
 
 export interface ReceiptStore {
@@ -210,10 +210,16 @@ export interface PipelineInput {
   readonly received?: ReceivedMessage | undefined;
   /** Called once a new message is in the store, before any script or destination runs. */
   readonly onStored?: ((messageId: number) => void) | undefined;
-  /** The Channel Writer send this message comes from (D-403). */
-  readonly handOff?: HandOff | undefined;
+  readonly origin?: MessageOrigin | undefined;
   /** The names `ProcessedMessage.variables` is to have. */
   readonly variablesWanted?: readonly string[] | undefined;
+}
+
+export interface MessageOrigin {
+  /** The Channel Writer send the message comes from (D-403). */
+  readonly handOff?: HandOff | undefined;
+  /** The message of this channel that it runs again: the first of them, when it runs one that was a reprocess itself. */
+  readonly originalMessageId?: number | undefined;
 }
 
 /** A destination of another channel's message that hands this message on. */
@@ -245,8 +251,7 @@ export interface ProcessedMessage {
   readonly destinationResults: readonly DestinationResult[];
   /**
    * True when a queued destination had not delivered the message by the time
-   * the pipeline finished. The queue consumer reports the delivery later
-   * (`QueueConsumerConfig.onMessageDelivered`). Absent otherwise.
+   * the pipeline finished. Absent otherwise.
    */
   readonly queued?: true;
   /** What the script maps hold in the end of the names its source asked for. Absent when it asked for none. */
@@ -684,7 +689,7 @@ export class MessageProcessor {
     const { channelId, serverId, dataType } = this.config;
     const contentRows = receivedContent(input.rawContent, input.sourceMap, dataType);
     if (this.store.initializeMessage) {
-      const initResult = await this.store.initializeMessage(channelId, serverId, 'Source', contentRows, input.correlationId, input.handOff);
+      const initResult = await this.store.initializeMessage(channelId, serverId, 'Source', contentRows, input.correlationId, input.origin);
       if (!initResult.ok) throw new Error(`Failed to initialize message: ${initResult.error.message}`, { cause: initResult.error });
       return initResult.value;
     }
@@ -713,10 +718,10 @@ export class MessageProcessor {
     const delivered = await this.store.isFullyDelivered(this.config.channelId, messageId);
     if (delivered.ok) return delivered.value;
     // If the queue already delivered and saw the message unfinished, nobody
-    // finishes it: its source keeps its input and its content stays. Say so.
+    // finishes it, and its content stays. Say so.
     const { channelId } = this.config;
     const errorMessage = `Message ${String(messageId)} has a queued destination, and whether it has delivered could not be read: ` +
-      `${delivered.error.message}. If it has, the source's after-processing action and content removal will not run.`;
+      `${delivered.error.message}. If it has, its content is not removed.`;
     this.config.onReadFailure?.({ channelId, messageId, errorMessage, error: delivered.error });
     if (this.config.onError) {
       await this.config.onError({ channelId, errorTypes: ['DESTINATION_CONNECTOR'], errorMessage, timestamp: Date.now() });

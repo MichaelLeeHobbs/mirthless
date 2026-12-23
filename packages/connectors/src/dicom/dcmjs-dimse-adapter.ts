@@ -9,7 +9,7 @@
 // abstract syntax (SOP class) and a transfer syntax it supports, otherwise the
 // association is rejected ("Source: Service User"). It accepts every standard storage SOP class (D-355).
 
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Socket } from 'node:net';
@@ -18,10 +18,11 @@ import { settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
 import pkg from 'dcmjs-dimse';
 import { resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
 import { retryWhileInUse } from '../file-in-use.js';
-import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData } from './dicom-receiver.js';
+import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData, DicomDispatchMode } from './dicom-receiver.js';
 import { DatasetStream } from './dataset-stream.js';
 import { fileHeader, imageUids, MAX_UID_LENGTH, readableDataset, startsWithFileMeta } from './dicom-file.js';
 import { makeDirectory, syncDirectory } from './durable-file.js';
+import { ASSOCIATION_PREFIX, imageFileName } from './image-name.js';
 import './library-setup.js';
 
 const { Server, Scp, Dataset, Implementation, constants, responses } = pkg;
@@ -107,6 +108,9 @@ interface ReceiverOptions {
   readonly aeTitle: string;
   readonly connectionTimeoutMs: number;
   readonly maxInstanceBytes: number;
+  readonly dispatchMode: DicomDispatchMode;
+  readonly keepsImages: boolean;
+  readonly channelId: string;
   readonly roots: FileRoots;
 }
 
@@ -169,13 +173,8 @@ const ANSWERS_END_MS = 5_000;
 /** What the source map of a message from this SCP names as its source. */
 export const DIMSE_SOURCE = 'dcmjs-dimse';
 
-/**
- * A name that no other file gets, not even once this one is gone: a message names its image by the
- * path alone, and can be sent and finished again long after (#748). A UID holds no underscore, so
- * what is before it is the UID.
- */
-async function claimFileName(dir: string, uid: string): Promise<string> {
-  const filePath = path.join(dir, `${uid}_${randomBytes(8).toString('hex')}.dcm`);
+async function claimFile(dir: string, name: string): Promise<string> {
+  const filePath = path.join(dir, name);
   await (await fs.open(filePath, 'wx')).close();
   return filePath;
 }
@@ -207,7 +206,9 @@ class DimseReceiver implements DcmtkReceiver {
       const sopInstanceUid = checkedUid('SOP Instance UID', dataset.sopInstance);
       const dir = await resolveWithinRoots(this.options.storageDir, this.options.roots);
       await makeDirectory(dir);
-      filePath = await claimFileName(dir, sopInstanceUid);
+      const { channelId, dispatchMode, keepsImages } = this.options;
+      const correlationId = dispatchMode === 'PER_ASSOCIATION' ? association.associationId.slice(ASSOCIATION_PREFIX.length) : randomUUID();
+      filePath = await claimFile(dir, imageFileName({ uid: sopInstanceUid, channelId, correlationId, keep: keepsImages }));
       await this.write(dataset, filePath);
       await this.fileListener?.({
         ...association,
@@ -252,7 +253,7 @@ class DimseReceiver implements DcmtkReceiver {
       private readonly connection: Socket;
       private callingAe = '';
       private calledAe = '';
-      private readonly assocId = `assoc-${randomUUID()}`;
+      private readonly assocId = `${ASSOCIATION_PREFIX}${randomUUID()}`;
       private readonly files: string[] = [];
       private readonly storing = new Set<Promise<void>>();
       private readonly startedAt = Date.now();
@@ -427,20 +428,6 @@ class DimseReceiver implements DcmtkReceiver {
   }
 }
 
-export function createDimseReceiver(options: {
-  readonly port: number;
-  readonly storageDir: string;
-  readonly aeTitle: string;
-  readonly connectionTimeoutMs: number;
-  readonly maxInstanceBytes: number;
-  readonly roots: FileRoots;
-}): Result<DcmtkReceiver> {
-  return ok(new DimseReceiver({
-    port: options.port,
-    storageDir: options.storageDir,
-    aeTitle: options.aeTitle,
-    connectionTimeoutMs: options.connectionTimeoutMs,
-    maxInstanceBytes: options.maxInstanceBytes,
-    roots: options.roots,
-  }));
+export function createDimseReceiver(options: ReceiverOptions): Result<DcmtkReceiver> {
+  return ok(new DimseReceiver(options));
 }
