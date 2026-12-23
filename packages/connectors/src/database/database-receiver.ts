@@ -55,7 +55,7 @@ export interface DatabaseReceiverConfig {
 export { UPDATE_MODE, ROW_FORMAT };
 export type { UpdateMode, RowFormat };
 
-/** How many rows a poll may find that end their transaction. Each costs two more, and they are logged one by one. */
+/** How many rows a poll may find that end their transaction. Each costs up to two more, and is logged by itself. */
 const MAX_ENDED_PER_POLL = 10;
 
 const STATEMENT_TIMEOUT_MS = 30_000;
@@ -126,8 +126,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private cycle: { readonly session: Session; readonly ended: Promise<void> } | null = null;
   private readonly unmarked = new UnmarkedRows();
   private readonly sent = new SentRows();
-  /** The keys of rows whose mark ended a transaction. */
-  private enders: ReadonlySet<string> = new Set();
+  /** The keys of rows whose mark ended a transaction, the one tried last at the end. */
+  private readonly enders = new Set<string>();
   private readonly claimQuery: string;
   /** Rows it returns that no poll takes are there again at the next. By its text, until the database says otherwise. */
   private readsOnly: boolean;
@@ -428,29 +428,52 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
    * double-process. At-least-once: a crash after dispatch but before COMMIT delivers the row again.
    */
   private async pollWithClaim(session: Session): Promise<void> {
+    let failure = await this.takeAndMark(session, true);
+    for (let left = MAX_ENDED_PER_POLL; failure !== null && left > 0; left -= 1) {
+      if (!hasCode(failure, TRANSACTION_ENDED)) left = 1;
+      failure = await this.takeAndMark(session, false);
+    }
+    for (const key of this.enders) if (!this.unmarked.has(key)) this.enders.delete(key);
+  }
+
+  /**
+   * The error that undid the marks of rows that were sent. To be followed by another poll at once: whoever waited for the
+   * lock to correct such a row has it now, and only a poll reads under its lock whether the row is still what was sent
+   * (D-613).
+   */
+  private async takeAndMark(session: Session, first: boolean): Promise<Error | null> {
     const taken: TakenRow[] = [];
     const alone: TakenRow[] = [];
     const txResult = await session.pool.transaction(async (tx) => {
       const rows = await this.claim(tx);
       this.tellOfMany(session, rows.length);
-      await this.forgetGone(session, rows);
+      // Not at once: the transaction that failed can hold its rows a moment longer.
+      if (first) await this.forgetGone(session, rows);
       await this.takeRows(session, tx, rows, taken, alone);
     });
-    if (!txResult.ok) {
-      // SELECT/lock failure, a broken connection, or (MySQL) a deadlock, which
-      // rolls back the whole transaction and with it every ack of this poll.
-      this.logger.error(
-        { ...errorInfo(txResult.error), database: this.config.database, dispatched: taken.length },
-        'Database poll transaction failed',
-      );
-      // One row's update ended it: the database is not away, and the rows after it must not wait longer.
-      this.reportHealth(session, hasCode(txResult.error, TRANSACTION_ENDED) ? null : txResult.error);
-      await this.markLater(session, taken, txResult.error);
-    } else {
+    if (txResult.ok) {
       this.reportHealth(session, null);
+      await this.markAlone(session, alone);
+    } else {
+      this.takeFailed(session, txResult.error, taken);
+      // No poll follows, and rows that stay unmarked are sent again at the next start.
+      if (!session.live) await this.markAlone(session, [...taken, ...alone]);
     }
-    await this.markAlone(session, alone);
     this.unmarked.settle([...taken, ...alone]);
+    return !txResult.ok && session.live && taken.length + alone.length > 0 ? txResult.error : null;
+  }
+
+  private takeFailed(session: Session, error: Error, taken: readonly TakenRow[]): void {
+    this.logger.error(
+      { ...errorInfo(error), database: this.config.database, dispatched: taken.length },
+      'Database poll transaction failed',
+    );
+    for (const entry of taken) entry.marked = false;
+    const last = taken.at(-1);
+    const byRow = hasCode(error, TRANSACTION_ENDED);
+    if (byRow && last !== undefined) this.enders.add(last.key);
+    // The database is not away then, and the rows after it must not wait longer.
+    this.reportHealth(session, byRow ? null : error);
   }
 
   private async claim(tx: TakingTx): Promise<readonly Row[]> {
@@ -465,7 +488,9 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     const claimed = this.unmarked.countIn(rows);
     if (!this.unmarked.hasMoreThan(claimed)) return;
     const cut = this.readsOnly && rows.length >= MAX_ROWS_PER_POLL;
-    if (!cut && !skipsLockedRows(this.claimQuery, this.vendor)) {
+    // A statement that writes is no query, which is what a scan reads.
+    const scans = unpollable(this.config.selectQuery, this.vendor, 'ONCE') === null;
+    if (!cut && !(scans && skipsLockedRows(this.claimQuery, this.vendor))) {
       this.unmarked.keepOnly(claimed);
       return;
     }
@@ -493,26 +518,22 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     return found;
   }
 
-  /** Of a query that may write, the others are marked under the lock of the poll, because they cannot be compared after it (D-613). */
-  private mayEnd(key: string): boolean {
-    return this.vendor === DATABASE_VENDOR.SQLSERVER && (this.readsOnly || this.enders.has(key));
-  }
-
   /** `alone` gets the rows to mark after this, each in a transaction of its own. */
   private async takeRows(session: Session, tx: TxQuery, rows: readonly Row[], taken: TakenRow[], alone: TakenRow[]): Promise<void> {
     const unmarked = this.unmarked.remaining();
     for (const row of rows) {
-      if (!this.goesOn(session)) {
-        if (this.readsOnly) return;
-        throw new Error(`${HALTED_AMONG_ROWS}, so what it wrote is undone and the rest is read again`);
-      }
       const content = JSON.stringify(row);
       const key = rowKey(content);
       const earlier = unmarked.get(key) ?? [];
       const known = earlier.length > 0;
+      // One that was sent is still marked, or the next start sends it again.
+      if (!known && !this.goesOn(session)) {
+        if (this.readsOnly) continue;
+        throw new Error(`${HALTED_AMONG_ROWS}, so what it wrote is undone and the rest is read again`);
+      }
       const dispatched = known ? { recorded: true, variables: earlier.shift() } : await this.dispatchRow(session, { row, content });
       const entry: TakenRow = { row, key, ...dispatched, known, marked: false };
-      if (known && this.mayEnd(key)) {
+      if (known && this.enders.has(key)) {
         alone.push(entry);
         continue;
       }
@@ -523,8 +544,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
 
   /**
    * An error in the update of one row can make SQL Server end the whole transaction (a value that does not convert, a
-   * trigger that raises an error), and no savepoint stops that. So a row that failed once does not go with the others. When
-   * one ends the transaction, those before it are marked without it, and then those after it.
+   * trigger that raises an error), and no savepoint stops that. So a row that did so once does not go with the others.
+   * When one ends this transaction too, those before it are marked without it, and then those after it.
    */
   private async markAlone(session: Session, rows: readonly TakenRow[]): Promise<void> {
     const groups = [this.endersLast(rows)];
@@ -541,7 +562,10 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
         return;
       }
       // The update's own error is in the log.
-      this.enders = new Set([...this.enders, ...group.slice(at, at + 1).map(({ key }) => key)]);
+      for (const { key } of group.slice(at, at + 1)) {
+        this.enders.delete(key);
+        this.enders.add(key);
+      }
       ended += 1;
       if (ended === MAX_ENDED_PER_POLL) groups.length = 0;
       else groups.unshift(group.slice(at + 1));
@@ -549,11 +573,11 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     }
   }
 
-  /** Those not known to end a transaction first, so that a poll that gives up has marked them. Once all are, from the start. */
+  /** Those that ended a transaction come last, the longest untried first, so that each has its turn in polls that give up. */
   private endersLast(rows: readonly TakenRow[]): readonly TakenRow[] {
-    const known = rows.filter(({ key }) => this.enders.has(key));
-    this.enders = new Set(known.length === rows.length ? [] : known.map(({ key }) => key));
-    return [...rows.filter((row) => !known.includes(row)), ...known];
+    const turns = new Map([...this.enders].map((key, turn) => [key, turn]));
+    const turn = ({ key }: TakenRow): number => turns.get(key) ?? -1;
+    return [...rows].sort((a, b) => turn(a) - turn(b));
   }
 
   /**
@@ -574,17 +598,6 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     if (result.ok) return { error: null, at: null };
     for (const entry of group) entry.marked = false;
     return { error: result.error, at };
-  }
-
-  /**
-   * The rows of a poll whose transaction failed, without dispatching them again. What a query that may write returns cannot
-   * be compared first, so its rows wait for the next poll, which marks them under its lock. Not when no poll follows, or
-   * they would be sent twice for sure, nor for an error of one row, which each poll would meet again (D-613).
-   */
-  private async markLater(session: Session, taken: readonly TakenRow[], error: Error): Promise<void> {
-    for (const entry of taken) entry.marked = false;
-    if (!this.readsOnly && session.live && !hasCode(error, TRANSACTION_ENDED)) return;
-    await this.markAlone(session, taken);
   }
 
   /**

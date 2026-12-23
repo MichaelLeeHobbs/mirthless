@@ -45,7 +45,8 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
 
   afterAll(async () => {
     await sql(`DROP TABLE IF EXISTS ${TABLE}`);
-    await sql('DROP FUNCTION IF EXISTS itest_db_due(int)');
+    await sql('DROP VIEW IF EXISTS itest_db_claimed');
+    await sql('DROP FUNCTION IF EXISTS itest_db_due(int), itest_db_claim()');
     await pool.destroy();
   });
 
@@ -413,6 +414,41 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
 
       await expect.poll(doneIds).toEqual([1, 2]);
       expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
+    });
+
+    it('sends the rows of a query that writes what it returns twice rather than not at all, and then forgets them (#849)', async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, taken timestamptz, done boolean NOT NULL DEFAULT false)`);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const selectQuery = `UPDATE ${TABLE} SET taken = clock_timestamp() WHERE id IN (SELECT id FROM ${TABLE} WHERE NOT done ORDER BY id FOR UPDATE SKIP LOCKED) RETURNING id, taken`;
+      const source = await start({ selectQuery, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      second.open();
+      await expect.poll(doneIds).toEqual([1, 2]);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (3)`);
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+
+      expect(source.rows.map((row) => row['id'])).toEqual([1, 2, 1, 2, 3]);
+      expect(source.log.errors.map(({ msg }) => msg)).toEqual(['Database poll transaction failed']);
+    });
+
+    it('sends a row that came meanwhile, though the query is a view that marks its rows itself (#849)', async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, done boolean NOT NULL DEFAULT false)`);
+      await sql(`CREATE OR REPLACE FUNCTION itest_db_claim() RETURNS TABLE (id int) LANGUAGE sql AS $$ UPDATE ${TABLE} SET done = true WHERE NOT done RETURNING id $$`);
+      await sql('CREATE OR REPLACE VIEW itest_db_claimed AS SELECT * FROM itest_db_claim()');
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const source = await start({ selectQuery: 'SELECT id FROM itest_db_claimed', updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (3)`);
+      second.open();
+
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+      expect(source.rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
     });
 
     it('fails the transaction that held it, and runs the next one', async () => {

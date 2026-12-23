@@ -398,18 +398,18 @@ describeMysql('DATABASE on a real MySQL', () => {
       await sql(`DELETE FROM ${TABLE} WHERE id = 3`);
       const { host, port } = requireMysql();
       const root = await mysql.createConnection({ host, port, user: 'root', password: mysqlRootPassword, allowPublicKeyRetrieval: true });
-      const transactions = async (state: string): Promise<readonly unknown[]> => {
-        const [rows] = await root.query<mysql.RowDataPacket[]>('SELECT trx_mysql_thread_id AS id FROM information_schema.innodb_trx WHERE trx_state = ?', [state]);
+      // Not innodb_trx: it is a copy that stays as it is while it is read more than ten times a second.
+      const holders = async (): Promise<readonly unknown[]> => {
+        const [rows] = await root.query<mysql.RowDataPacket[]>('SELECT t.PROCESSLIST_ID AS id FROM performance_schema.data_lock_waits w JOIN performance_schema.threads t ON t.THREAD_ID = w.BLOCKING_THREAD_ID');
         return rows.map((row) => row['id'] as unknown);
       };
       try {
         const second = gate();
         const source = await start({ selectQuery, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}` }, async (row) => { if (row['id'] === 2) await second.opened; });
         await expect.poll(() => source.rows.length).toBe(2);
-        const [holder] = await transactions('RUNNING');
         const corrected = sql(`UPDATE ${TABLE} SET note = 'right' WHERE id = 1`);
-        await expect.poll(() => transactions('LOCK WAIT')).toHaveLength(1);
-        await end(holder);
+        await expect.poll(holders).toHaveLength(1);
+        await end((await holders())[0]);
         second.open();
         await corrected;
 
@@ -417,6 +417,35 @@ describeMysql('DATABASE on a real MySQL', () => {
         expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
       } finally {
         await root.end();
+      }
+    });
+
+    it('sends a correction that won a deadlock against the poll, and the other row once (#849)', async () => {
+      await sql(`ALTER TABLE ${TABLE} ADD note VARCHAR(20)`);
+      await sql(`DELETE FROM ${TABLE} WHERE id = 3`);
+      await sql(`DROP TABLE IF EXISTS ${TABLE}_log`);
+      await sql(`CREATE TABLE ${TABLE}_log (id INT PRIMARY KEY, n INT NOT NULL DEFAULT 0)`);
+      // MySQL gives up the transaction that changed fewer rows.
+      await sql(`INSERT INTO ${TABLE}_log (id) VALUES ${Array.from({ length: 100 }, (_, i) => `(${String(i + 2)})`).join()}`);
+      const { host, port, database } = requireMysql();
+      const person = await mysql.createConnection({ host, port, database, user: 'root', password: mysqlRootPassword, allowPublicKeyRetrieval: true });
+      try {
+        const second = gate();
+        const updateQuery = `UPDATE ${TABLE} q LEFT JOIN ${TABLE}_log l ON l.id = q.id SET q.done = 1, l.n = l.n + 1 WHERE q.id = \${id}`;
+        const source = await start({ selectQuery: `SELECT id, note FROM ${TABLE} WHERE done = 0 ORDER BY id`, updateQuery }, async (row) => { if (row['id'] === 2) await second.opened; });
+        await expect.poll(() => source.rows.length).toBe(2);
+        await person.beginTransaction();
+        await person.query(`UPDATE ${TABLE}_log SET n = 10`);
+        const corrected = person.query(`UPDATE ${TABLE} SET note = 'right' WHERE id = 1`);
+        second.open();
+        await corrected;
+        await person.commit();
+
+        await expect.poll(doneIds).toEqual([1, 2]);
+        expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
+      } finally {
+        await person.end();
+        await sql(`DROP TABLE ${TABLE}_log`);
       }
     });
 
