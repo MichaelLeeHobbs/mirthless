@@ -114,6 +114,8 @@ describe('tcpMllpDestinationPropertiesSchema', () => {
     [{ host: '', port: 6661 }],
     [{ host: 'lis' }],
     [{ host: 'lis', port: 6661, responseTimeout: '30s' }],
+    [{ host: 'lis', port: 6661, responseTimeout: 2_147_483_648 }],
+    [{ host: 'lis', port: 6661, acquireTimeoutMs: 2_147_483_648 }],
     [{ host: 'lis', port: 6661, tls: { rejectUnauthorized: 'no' } }],
     [{ host: 'lis', port: 6661, remotePort: 6661 }],
   ])('rejects %j', (props) => {

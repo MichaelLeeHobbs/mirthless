@@ -529,6 +529,17 @@ describe('FhirDispatcher.send', () => {
     expect(result.ok).toBe(false);
   });
 
+  it('ends a send to a server that does not answer within its timeout', async () => {
+    await partner.close();
+    partner = await startPartner(() => undefined);
+    const dispatcher = new FhirDispatcher(makeConfig({ timeout: 100 }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), new AbortController().signal);
+
+    expect(result.error?.message).toMatch(/timeout/);
+  });
+
   it('fails when signal is aborted', async () => {
     const dispatcher = new FhirDispatcher(makeConfig());
     await dispatcher.onStart();

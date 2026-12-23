@@ -1,8 +1,10 @@
 // The one way HTTP and FHIR destinations send. Not fetch: it hides that a compressed answer
-// ended early, so part of it would be stored as if it were all (#577), and it takes no TLS options.
+// ended early, so part of it would be stored as if it were all (#577), it gives up after 5 minutes
+// whatever the timeout of the destination (D-492), and it takes no TLS options.
 
 import * as http from 'node:http';
 import * as https from 'node:https';
+import type { Duplex } from 'node:stream';
 import { trimEndOf } from '@galvanigraph/core-util';
 import { readAnswer } from './answer.js';
 import type { ConnectorMessage, ConnectorResponse } from './base.js';
@@ -18,10 +20,18 @@ const IDLE_CONNECTION_MS = 4_000;
 
 /** The options of Node's own agents hold the proxy that NODE_USE_ENV_PROXY sets. The types leave them out for http. */
 const { options: httpDefaults } = http.globalAgent as http.Agent & { readonly options: http.AgentOptions };
+
+interface ConnectingOptions {
+  /** Gets each connection as it is begun. Node ends a request by its socket, and gives it none while a proxy opens a tunnel. */
+  readonly onConnecting?: (connection: Duplex) => void;
+}
+
 /** An agent's timeout also ends a proxy tunnel that is still being opened, which only the send's own timeout should. */
 class HttpsAgent extends https.Agent {
   override createConnection(...[options, callback]: Parameters<https.Agent['createConnection']>): ReturnType<https.Agent['createConnection']> {
-    return super.createConnection({ ...options, timeout: undefined }, callback);
+    const connection = super.createConnection({ ...options, timeout: undefined }, callback);
+    if (connection) (options as ConnectingOptions).onConnecting?.(connection);
+    return connection;
   }
 }
 
@@ -100,13 +110,20 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
       if (answer !== undefined && isParseError(err)) resolve({ res: answer, bytes: `is not valid HTTP (${err.message})` });
       else reject(failureOf(err, signal));
     };
-    const req = (secure ? https : http).request(url, {
+    let connecting: Duplex | undefined;
+    const endConnecting = (): void => { if (signal.aborted) connecting?.destroy(new Error('The send was ended')); };
+    const options: https.RequestOptions & ConnectingOptions = {
       method,
       headers: headersOf(request),
       signal,
       agent: secure ? httpsAgent : httpAgent,
       ...(tls && { ca: tls.ca, cert: tls.cert, key: tls.key, rejectUnauthorized: tls.rejectUnauthorized !== false }),
-    }, (res) => {
+      onConnecting: (connection) => {
+        connecting = connection;
+        endConnecting();
+      },
+    };
+    const req = (secure ? https : http).request(url, options, (res) => {
       answer = res;
       const chunks: Buffer[] = [];
       let size = 0;
@@ -123,6 +140,9 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
       res.on('error', fail);
     });
     req.on('error', fail);
+    signal.addEventListener('abort', endConnecting, { once: true });
+    // Its connection may serve another send after this one.
+    req.once('socket', () => { signal.removeEventListener('abort', endConnecting); });
     // Without a listener, Node drops an answer that switches protocols and nothing ends the send.
     req.on('upgrade', (res, socket) => {
       socket.destroy();

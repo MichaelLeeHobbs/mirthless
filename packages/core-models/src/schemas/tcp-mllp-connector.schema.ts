@@ -10,6 +10,7 @@ import {
   connectorPortSchema,
   trimmedTextSchema,
   wholeNumberSchema,
+  MAX_TIMER_DELAY_MS,
   sourceCommonProperties,
   destinationCommonProperties,
   optionalTlsSchema,
@@ -67,8 +68,8 @@ export const tcpMllpDestinationObjectSchema = z.strictObject({
   port: connectorPortSchema,
   maxConnections: wholeNumberSchema(1).default(5),
   /** Milliseconds to wait for the response. */
-  responseTimeout: wholeNumberSchema(1).default(30_000),
-  acquireTimeoutMs: wholeNumberSchema(1).default(30_000),
+  responseTimeout: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
+  acquireTimeoutMs: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
   charset,
   ...framing,
   /** Client TLS; the certificate is optional, but `cert` and `key` come as a pair. */
