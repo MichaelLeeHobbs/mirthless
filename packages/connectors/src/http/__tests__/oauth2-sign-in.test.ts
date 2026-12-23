@@ -1,7 +1,7 @@
 // How an HTTP destination signs in with OAuth2 client credentials (D-653, #861).
 
 import type * as http from 'node:http';
-import type { TLSSocket } from 'node:tls';
+import { getCACertificates, rootCertificates, setDefaultCACertificates, type TLSSocket } from 'node:tls';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startPartner, type HttpPartner, type PartnerAnswer } from '../../__fixtures__/http-partner.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
@@ -22,6 +22,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await Promise.all(servers.splice(0).map((server) => server.close()));
 });
 
@@ -52,7 +53,7 @@ async function dispatcherTo(partner: HttpPartner, endpoint: string, auth: Partia
   return dispatcher;
 }
 
-const send = (dispatcher: HttpDispatcher): ReturnType<HttpDispatcher['send']> => dispatcher.send(MESSAGE, new AbortController().signal);
+const send = (dispatcher: HttpDispatcher, signal = new AbortController().signal): ReturnType<HttpDispatcher['send']> => dispatcher.send(MESSAGE, signal);
 const tokensAt = ({ requests }: HttpPartner): readonly unknown[] => requests.map(({ headers }) => headers.authorization);
 const SENT = { ok: true, value: { status: 'SENT', content: 'ok' } };
 
@@ -110,23 +111,83 @@ describe('CONN-OAU-01: an HTTP destination that signs in with OAuth2', () => {
   });
 
   it.each<[string, PartnerAnswer | ((res: http.ServerResponse) => void), string]>([
-    ['refuses', { status: 401, body: '{"error":"invalid_client","error_description":"s3cret"}' }, 'gave no token: HTTP 401 (invalid_client)'],
-    ['refuses with a code that is none', { status: 400, body: '{"error":"a b<c>"}' }, 'gave no token: HTTP 400.'],
-    ['fails', { status: 503, body: 'down' }, 'gave no token: HTTP 503.'],
-    ['redirects', { status: 302, headers: { Location: 'http://127.0.0.1:1/' } }, 'gave no token: HTTP 302.'],
-    ['answers with a page', { body: '<html>s3cret' }, 'answered HTTP 200 without a bearer token.'],
-    ['answers with no token', { body: '{"token_type":"bearer"}' }, 'answered HTTP 200 without a bearer token.'],
-    ['answers with one that no header can hold', token('a\r\nX-Evil: 1'), 'answered HTTP 200 without a bearer token.'],
-    ['answers with one of another kind', token('t', { token_type: 'mac' }), 'answered HTTP 200 without a bearer token.'],
-    ['hangs up', (res) => { res.destroy(); }, 'gave no token: socket hang up.'],
+    ['refuses', { status: 401, body: '{"error":"invalid_client","error_description":"s3cret"}' }, 'HTTP 401 (invalid_client)'],
+    ['refuses with a code that is none', { status: 400, body: '{"error":"a b<c>"}' }, 'HTTP 400'],
+    ['fails', { status: 503, body: 'down' }, 'HTTP 503'],
+    ['redirects', { status: 302, headers: { Location: 'http://127.0.0.1:1/' } }, 'HTTP 302'],
+    ['answers with a page', { body: '<html>s3cret' }, 'its answer has no token'],
+    ['answers with no token', { body: '{"token_type":"bearer"}' }, 'its answer has no token'],
+    ['answers with one that no header can hold', token('a\r\nX-Evil: 1'), 'its token has characters that a token cannot have'],
+    ['answers with one of another kind', token('t', { token_type: 'mac' }), 'its token is not a bearer token'],
+    ['hangs up', (res) => { res.destroy(); }, 'socket hang up'],
   ])('sends nothing when the server %s, says so, and asks again for the next message', async (_what, answer, said) => {
     const [issuer, partner] = [await serverThat([answer, token('t1')]), await serverThat([{}])];
     const dispatcher = await dispatcherTo(partner, issuer.url);
     const result = await send(dispatcher);
-    expect(result).toMatchObject({ ok: false, error: { message: `The OAuth2 server ${said}${said.endsWith('.') ? '' : '.'} The message was not sent.` } });
+    expect(result).toMatchObject({ ok: false, error: { message: `The OAuth2 server gave no token: ${said}. The message was not sent.` } });
     expect(JSON.stringify(result)).not.toContain('s3cret');
     expect(partner.requests).toEqual([]);
     expect(await send(dispatcher)).toMatchObject(SENT);
+  });
+
+  it.each([
+    ['00D!AR8A.x|y:z', {}], ['t1', { token_type: 'BearerToken' }], ['t1', { token_type: undefined }],
+  ])('sends the token %j of a server that says %j of it', async (value, more) => {
+    const [issuer, partner] = [await serverThat([token(value, more)]), await serverThat([{}])];
+    expect(await send(await dispatcherTo(partner, issuer.url))).toMatchObject(SENT);
+    expect(tokensAt(partner)).toEqual([`Bearer ${value}`]);
+  });
+
+  it('says that the partner got a message whose token it refused, when no other can be had', async () => {
+    const [issuer, partner] = [await serverThat([token('t1'), { status: 503 }]), await serverThat([{}, { status: 401 }])];
+    const dispatcher = await dispatcherTo(partner, issuer.url);
+    await send(dispatcher);
+    expect(await send(dispatcher)).toMatchObject({ ok: false, error: {
+      message: 'The OAuth2 server gave no token: HTTP 503. The partner had refused the message with the token before (HTTP 401).',
+    } });
+    expect(partner.requests).toHaveLength(2);
+  });
+
+  it('asks once for sends that need a token at the same time', async () => {
+    const [issuer, partner] = [await serverThat([token('t1'), token('t2')]), await serverThat([{}])];
+    const dispatcher = await dispatcherTo(partner, issuer.url);
+    for (const result of await Promise.all([1, 2, 3, 4, 5].map(() => send(dispatcher)))) expect(result).toMatchObject(SENT);
+    expect(tokensAt(partner)).toEqual(Array(5).fill('Bearer t1'));
+    expect(issuer.requests).toHaveLength(1);
+  });
+
+  it('ends a send that is halted while it waits for the server, and another one asks for itself', async () => {
+    const [issuer, partner] = [await serverThat([() => undefined, token('t1')]), await serverThat([{}])];
+    const dispatcher = await dispatcherTo(partner, issuer.url);
+    const halt = new AbortController();
+    const halted = send(dispatcher, halt.signal);
+    await vi.waitFor(() => { expect(issuer.requests).toHaveLength(1); }, UNIT_WAIT);
+    const waiting = send(dispatcher);
+    halt.abort();
+    expect(await halted).toMatchObject({ ok: false, error: { message: 'The OAuth2 server gave no token: This operation was aborted. The message was not sent.' } });
+    expect(await waiting).toMatchObject(SENT);
+    expect(issuer.requests).toHaveLength(2);
+  });
+
+  it('counts the wait for the server into the time of the send', async () => {
+    const [issuer, partner] = [await serverThat([() => undefined]), await serverThat([{}])];
+    expect(await send(await dispatcherTo(partner, issuer.url, {}, { responseTimeout: 100 }))).toMatchObject({ ok: false, error: {
+      message: 'The OAuth2 server gave no token: The operation was aborted due to timeout. The message was not sent.',
+    } });
+    expect(partner.requests).toEqual([]);
+  });
+
+  it('ends a send that waits for the token of another one when it is halted', async () => {
+    let give = (): void => undefined;
+    const [issuer, partner] = [await serverThat([(res) => { give = (): void => { res.end(token('t1').body); }; }]), await serverThat([{}])];
+    const dispatcher = await dispatcherTo(partner, issuer.url);
+    const [first, halt] = [send(dispatcher), new AbortController()];
+    await vi.waitFor(() => { expect(issuer.requests).toHaveLength(1); }, UNIT_WAIT);
+    const second = send(dispatcher, halt.signal);
+    halt.abort();
+    expect(await second).toMatchObject({ ok: false, error: { message: 'The OAuth2 server gave no token: This operation was aborted. The message was not sent.' } });
+    give();
+    expect(await first).toMatchObject(SENT);
   });
 
   it('takes a token longer than the answers of the partner may be', async () => {
@@ -155,6 +216,9 @@ describe('CONN-OAU-01: an HTTP destination that signs in with OAuth2', () => {
   describe('over TLS', () => {
     const shown: unknown[] = [];
     const tls = { ca: TEST_CERT_PEM, cert: TEST_CERT_PEM, key: TEST_KEY_PEM };
+    const scheme = 'HTTPS';
+    const UNVERIFIED = { ok: false, error: { message: expect.stringMatching(/^The OAuth2 server gave no token: self-signed certificate/) as string } };
+    const elsewhere = ({ url }: HttpPartner): string => url.replace('127.0.0.1', 'localhost');
     beforeEach(() => { shown.length = 0; });
 
     async function issuerAndPartner(): Promise<readonly [HttpPartner, HttpPartner]> {
@@ -168,18 +232,48 @@ describe('CONN-OAU-01: an HTTP destination that signs in with OAuth2', () => {
 
     it('trusts a server on another host by the CA of the partner too, and shows it no certificate', async () => {
       const [issuer, partner] = await issuerAndPartner();
-      expect(await send(await dispatcherTo(partner, issuer.url, {}, { tls }))).toMatchObject(SENT);
-      expect(await send(await dispatcherTo(partner, issuer.url.replace('127.0.0.1', 'localhost'), {}, { tls }))).toMatchObject(SENT);
+      expect(await send(await dispatcherTo(partner, issuer.url, {}, { scheme, tls }))).toMatchObject(SENT);
+      expect(await send(await dispatcherTo(partner, elsewhere(issuer), {}, { scheme, tls }))).toMatchObject(SENT);
       expect(shown).toEqual([true, false]);
     });
 
     it('verifies a server on another host also when the partner is not verified', async () => {
       const [issuer, partner] = await issuerAndPartner();
       const unverified = { rejectUnauthorized: false };
-      expect(await send(await dispatcherTo(partner, issuer.url, {}, { tls: unverified }))).toMatchObject(SENT);
-      const refused = await send(await dispatcherTo(partner, issuer.url.replace('127.0.0.1', 'localhost'), {}, { tls: unverified }));
-      expect(refused).toMatchObject({ ok: false, error: { message: expect.stringMatching(/^The OAuth2 server gave no token: self-signed certificate/) } });
+      expect(await send(await dispatcherTo(partner, issuer.url, {}, { scheme, tls: unverified }))).toMatchObject(SENT);
+      expect(await send(await dispatcherTo(partner, elsewhere(issuer), {}, { scheme, tls: unverified }))).toMatchObject(UNVERIFIED);
       expect(shown).toEqual([false]);
+    });
+
+    it('trusts a server with a public certificate while the partner has a CA of its own', async () => {
+      const [issuer, partner] = [(await issuerAndPartner())[0], await serverThat([{}])];
+      const before = getCACertificates('default');
+      try {
+        setDefaultCACertificates([TEST_CERT_PEM]);
+        expect(await send(await dispatcherTo(partner, elsewhere(issuer), {}, { tls: { ca: rootCertificates[0] } }))).toMatchObject(SENT);
+      } finally {
+        setDefaultCACertificates(before);
+      }
+    });
+
+    it('trusts a server by the CA for a partner without TLS, and shows it no certificate', async () => {
+      const [issuer, partner] = [(await issuerAndPartner())[0], await serverThat([{}])];
+      expect(await send(await dispatcherTo(partner, issuer.url, {}, { tls }))).toMatchObject(SENT);
+      expect(shown).toEqual([false]);
+    });
+
+    it('gives a partner in no HTTPS mode the public CAs alone', async () => {
+      const [issuer, partner] = await issuerAndPartner();
+      expect(await send(await dispatcherTo(partner, elsewhere(issuer), {}, { tls }))).toMatchObject({ ok: false, error: { message: expect.stringMatching(/^self-signed certificate/) as string } });
+    });
+
+    it.each(['http', 'https'])('verifies the server of an %s partner when the environment turns verification off', async (protocol) => {
+      const [issuer, secure] = await issuerAndPartner();
+      const partner = protocol === 'https' ? secure : await serverThat([{}]);
+      vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0');
+      expect(await send(await dispatcherTo(partner, elsewhere(issuer)))).toMatchObject(UNVERIFIED);
+      expect(await send(await dispatcherTo(partner, issuer.url, {}, protocol === 'https' ? { scheme } : {}))).toMatchObject(UNVERIFIED);
+      expect(issuer.requests).toEqual([]);
     });
   });
 

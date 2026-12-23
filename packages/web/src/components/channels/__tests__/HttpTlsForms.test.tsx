@@ -77,6 +77,14 @@ describe('HttpDestinationForm — HTTPS mode', () => {
     expect(screen.queryByLabelText('Client certificate (mTLS)')).toBeNull();
   });
 
+  it('offers the CA alone in HTTP mode when it signs in with OAuth2, for that server', () => {
+    renderForm(HttpDestinationForm as unknown as FormLike, { scheme: 'HTTP', auth: { type: 'OAUTH2' } });
+    pickCert('Trust CA', /Internal CA/);
+    expect(tls()).toEqual({ caCertId: 'ca-1' });
+    expect(screen.queryByLabelText('Client certificate (mTLS)')).toBeNull();
+    expect(screen.queryByLabelText('Reject unauthorized certificates')).toBeNull();
+  });
+
   it('shows pickers and sets scheme=HTTPS when Mode switches to HTTPS', () => {
     renderForm(HttpDestinationForm as unknown as FormLike, { scheme: 'HTTP', tls: { rejectUnauthorized: true } });
 

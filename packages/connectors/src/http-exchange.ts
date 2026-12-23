@@ -71,7 +71,7 @@ export interface RawAnswer {
 export type Send = (request: OutboundRequest, maxResponseBytes?: number) => Promise<RawAnswer>;
 
 /** Sends a request with what lets it in, and asks for that first where it has to. */
-export type SignIn = (request: OutboundRequest, send: Send) => Promise<RawAnswer>;
+export type SignIn = (request: OutboundRequest, send: Send, signal: AbortSignal) => Promise<RawAnswer>;
 
 export interface SendContext {
   /** For the log. */
@@ -209,7 +209,7 @@ export async function exchange(request: OutboundRequest, context: SendContext, o
 async function answerTo(request: OutboundRequest, context: SendContext, outcome: Outcome): Promise<ConnectorResponse> {
   const { maxResponseBytes, message, logger, binaryTypes, signIn } = context;
   const send: Send = (toSend, limit = maxResponseBytes) => roundTrip(toSend, { ...context, maxResponseBytes: limit });
-  const { res, bytes } = await (signIn ? signIn(request, send) : send(request));
+  const { res, bytes } = await (signIn ? signIn(request, send, context.signal) : send(request));
   const answer = { status: res.statusCode ?? 0, location: res.headers.location ?? null };
   if (typeof bytes === 'string') return notStored(answer, bytes, outcome);
 

@@ -351,8 +351,9 @@ With Digest (RFC 7616) the password itself is never sent, only a hash of it with
 
 A destination with `auth.type` `OAUTH2` gets a token from an OAuth2 server with the client credentials grant, and sends each message with it. It keeps the token, asks for another before it ends, and when the partner refuses one that it kept (401), it sends that message once more with a new one.
 
-- When the OAuth2 server gives no token, the message is not sent. The error names the status and the OAuth2 error code, and a queue tries again. `responseTimeout` is for the token and the message together.
-- An OAuth2 server on another host than the partner is always verified, by the public CAs and by `tls.caCertId`. It does not get the client certificate. One on the same host is reached with the `tls` settings of the partner.
+- When the OAuth2 server gives no token, the message is not sent. The error names the status and the OAuth2 error code, and a queue tries again. When the partner refused the message with an earlier token, it did get the message, and the error says so. `responseTimeout` is for the token and the message together.
+- An OAuth2 server on another host than the partner is always verified, by the public CAs and by `tls.caCertId`, which counts for it without `scheme` HTTPS too. It does not get the client certificate. One on the same host as an HTTPS partner is reached with the `tls` settings of the partner.
+- Whoever reads a token can use it until it ends, so send to an `https://` URL. An `http://` one is not refused.
 - To share a client between channels, put the secret in the configuration map and set `auth.clientSecret` to `${name}`.
 - A signed assertion in place of the secret (SMART backend services) and other parameters in the token request are not there. The [FHIR](#fhir) destination has no OAuth2; an HTTP destination can post a resource with it.
 
@@ -379,8 +380,8 @@ A destination with `auth.type` `OAUTH2` gets a token from an OAuth2 server with 
 | `binary` | No | `true` decodes the content from base64 and sends the bytes: see [binary bodies](#binary-bodies). |
 | `formParts` | No | List of parts, each with `name` and `content` and optional `filename`, `contentType` and `base64`; its texts may use `${name}`. With any, the body is a [multipart form](#multipart-forms) of them. |
 | `responseBinaryContentTypes` | No | A regular expression for the content types whose answer is stored as base64. None by default. |
-| `scheme` | No | `HTTPS` uses the certificates below, and a send to a URL that is not `https://` is an ERROR. Without it the URL decides, and the certificates are not used. |
-| `tls.caCertId` | No | CA used to verify the server. The Node trust store when empty. |
+| `scheme` | No | `HTTPS` uses the certificates below, and a send to a URL that is not `https://` is an ERROR. Without it the URL decides, and the certificates are not used, but for the CA with [OAuth2](#oauth2-sign-in). |
+| `tls.caCertId` | No | CA used to verify the server, and an [OAuth2](#oauth2-sign-in) server beside the public CAs. The Node trust store when empty. |
 | `tls.clientCertId` | No | Client certificate with a private key, for mutual TLS. |
 | `tls.rejectUnauthorized` | No | Verification is on unless this is `false`. |
 

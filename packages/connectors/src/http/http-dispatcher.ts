@@ -41,8 +41,8 @@ function outcomeOf({ status, location, content }: Answer, accepted: readonly num
 }
 
 /** Of a sign-in that the server's answers have a part in. */
-function signInOf(auth: HttpDispatcherConfig['auth']): SignIn | undefined {
-  if (auth?.type === 'OAUTH2') return oauth2SignIn(auth);
+function signInOf({ auth, tls }: HttpDispatcherConfig): SignIn | undefined {
+  if (auth?.type === 'OAUTH2') return oauth2SignIn({ ...auth, ca: tls?.ca });
   return auth?.type === 'DIGEST' ? digestSignIn(auth) : undefined;
 }
 
@@ -54,7 +54,7 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
 
   constructor(config: HttpDispatcherConfig, logger?: ConnectorLogger) {
     this.config = config;
-    this.signIn = signInOf(config.auth);
+    this.signIn = signInOf(config);
     this.logger = logger ?? createConnectorLogger('HTTP');
   }
 
@@ -114,8 +114,15 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
       method: this.config.method.toUpperCase(),
       headers,
       body,
-      tls: isHttps ? (this.config.tls ?? {}) : this.config.tls,
+      tls: this.partnerTls(isHttps),
     };
+  }
+
+  private partnerTls(isHttps: boolean): TlsClientOptions | undefined {
+    const { tls, auth } = this.config;
+    if (isHttps) return tls ?? {};
+    // Its CA is for the OAuth2 server alone then.
+    return tls !== undefined && auth?.type === 'OAUTH2' ? { rejectUnauthorized: tls.rejectUnauthorized } : tls;
   }
 
   async send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>> {
