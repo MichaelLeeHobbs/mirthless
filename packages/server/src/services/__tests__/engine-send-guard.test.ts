@@ -18,6 +18,7 @@ vi.mock('@galvanigraph/connectors', () => {
     }),
     JavaScriptReceiver: vi.fn(),
     JavaScriptDispatcher: vi.fn(),
+    isHandedOn: () => false,
     DISPATCH_STATUS: { PROCESSED: 'PROCESSED', FILTERED: 'FILTERED', ERROR: 'ERROR' },
   };
 });

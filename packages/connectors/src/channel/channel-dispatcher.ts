@@ -15,8 +15,7 @@ export function resolveTarget(target: string, variables: Readonly<Record<string,
 }
 
 /**
- * The target's response mode decides what this channel is told, as it does for every sender (D-480):
- * `destinationFailed` is not read. A reported error is final, since the target keeps the message,
+ * The target's response mode decides what this channel is told (D-480): `destinationFailed` is not read. A reported error is final, since the target keeps the message,
  * where it can be reprocessed, and a resend would be a second one there (D-393).
  */
 function handedOff(target: string, result: DispatchResult, waitForResponse: boolean): ConnectorResponse {
