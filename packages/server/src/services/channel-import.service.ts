@@ -219,19 +219,22 @@ interface FilledConnectors {
   readonly destinations: readonly FilledSettings[];
 }
 
-function fillSettings(direction: ConnectorDirection, file: Connector, stored: ConnectorSettings | undefined): FilledSettings {
+type StoredConnector = ConnectorSettings & { readonly pending: PendingCredentials | null };
+
+function fillSettings(direction: ConnectorDirection, file: Connector, stored: StoredConnector | undefined): FilledSettings {
   const properties = overwriteProperties(direction, file, stored);
   const pending = pendingCredentials(file, properties);
-  const before = stored?.connectorType === file.connectorType && isPlainObject(stored.properties) ? stored.properties : null;
-  const lost = before === null ? [] : lostCredentials(before, properties);
+  if (stored?.connectorType !== file.connectorType || !isPlainObject(stored.properties)) return { properties, pending, lost: [], changed: [] };
+  const before = { connectorType: stored.connectorType, properties: stored.properties };
   return {
-    properties, pending, lost: lost.filter((key) => !Object.hasOwn(pending?.settings ?? {}, key)),
-    changed: before === null ? [] : changedCredentials(before, properties),
+    properties, pending,
+    lost: lostCredentials(before.properties, properties).filter((key) => !Object.hasOwn(pending?.settings ?? {}, key)),
+    changed: changedCredentials(before, stored.pending, { connectorType: file.connectorType, properties }),
   };
 }
 
 /** The settings to store, with the credentials that stay (D-335). `source`: the one that the file's replaces. */
-function fillConnectors(entry: ChannelExportEntry, rows: readonly ImportedRow[], source?: ConnectorSettings): FilledConnectors {
+function fillConnectors(entry: ChannelExportEntry, rows: readonly ImportedRow[], source?: StoredConnector): FilledConnectors {
   return {
     source: fillSettings('source', { connectorType: entry.sourceConnectorType, properties: entry.sourceConnectorProperties }, source),
     destinations: entry.destinations.map((d, i) => fillSettings('destination', d, rows[i]?.stored)),
@@ -247,7 +250,7 @@ function tellMissingCredentials(entry: ChannelExportEntry, run: ImportRun, { sou
   const changed = run.dryRun ? named((c) => c.changed) : '';
   if (missing !== '') run.notices.push(`Channel "${entry.name}" has no value for credentials that the file does not show: ${missing}. Enter them before you deploy it: some connectors send without one`);
   if (lost !== '') run.notices.push(`Channel "${entry.name}" no longer has credentials that it had here, because the file has none in their place: ${lost}`);
-  if (changed !== '') run.notices.push(`Channel "${entry.name}" would get other credentials than it has, which its files do not show: ${changed}`);
+  if (changed !== '') run.notices.push(`Channel "${entry.name}" would get credentials that it does not have now, which its files do not show: ${changed}`);
 }
 
 type ImportedColumns = Omit<typeof channels.$inferInsert, 'id' | 'enabled' | 'revision' | 'createdAt' | 'updatedAt'>;
@@ -373,7 +376,7 @@ function importPlan(entry: ChannelExportEntry, target: ImportTarget): ImportPlan
 interface Overwritten {
   readonly name: string;
   readonly enabled: boolean;
-  readonly source: { readonly connectorType: string; readonly properties: Record<string, unknown> };
+  readonly source: StoredConnector;
   readonly destinations: readonly StoredDestination[];
   readonly next: number;
 }
@@ -381,13 +384,13 @@ interface Overwritten {
 /** Needs the lock replaceRefusal takes, or a save under way would be undone. */
 async function readOverwritten(tx: ImportTx, channelId: string): Promise<Overwritten> {
   const [channel] = await tx
-    .select({ name: channels.name, enabled: channels.enabled, connectorType: channels.sourceConnectorType, properties: channels.sourceConnectorProperties, next: channels.nextMetaDataId })
+    .select({ name: channels.name, enabled: channels.enabled, connectorType: channels.sourceConnectorType, properties: channels.sourceConnectorProperties, pending: channels.sourcePendingCredentials, next: channels.nextMetaDataId })
     .from(channels).where(eq(channels.id, channelId));
   if (!channel) throw new Error('the channel to overwrite could not be read');
   const destinations = await tx
     .select({
       id: channelConnectors.id, metaDataId: channelConnectors.metaDataId, name: channelConnectors.name,
-      connectorType: channelConnectors.connectorType, properties: channelConnectors.properties,
+      connectorType: channelConnectors.connectorType, properties: channelConnectors.properties, pending: channelConnectors.pendingCredentials,
     })
     .from(channelConnectors).where(eq(channelConnectors.channelId, channelId));
   const { name, enabled, next, ...source } = channel;

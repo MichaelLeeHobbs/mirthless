@@ -103,9 +103,23 @@ describe('credentials that an import took away', () => {
   it.each<[string, Properties, Properties, readonly string[]]>([
     ['a password', { host: 'db', password: 'x' }, { host: 'db', password: 'y' }, ['password']],
     ['one in a header', { headers: { Authorization: 'x', Accept: 'a' } }, { headers: { Authorization: 'y', Accept: 'a' } }, ['headers']],
+    ['one of the headers, of which another is new', { headers: { Authorization: 'x' } }, { headers: { Authorization: 'y', 'X-Site': 'lab' } }, ['headers']],
+    ['one in header lines', { headers: 'Accept: a\nAuthorization: x' }, { headers: 'Authorization: y' }, ['headers']],
+    ['the user info of a URL whose path differs too', { url: 'https://u:p@a.example.org/a' }, { url: 'https://u:q@a.example.org/b' }, ['url']],
+    ['a parameter of a URL', { url: 'https://a.example.org/a?token=x&n=1' }, { url: 'https://a.example.org/a?token=y&n=2' }, ['url']],
+    ['one in an object whose other settings differ too', { tls: { key: 'x', ca: 'a' } }, { tls: { key: 'y', ca: 'b' } }, ['tls']],
+    ['one in a list', { hosts: [{ name: 'a' }, { name: 'b', password: 'x' }] }, { hosts: [{ name: 'c' }, { name: 'b', password: 'y' }] }, ['hosts']],
     ['none, where an export shows the difference', { host: 'a', password: 'x' }, { host: 'b', password: 'x' }, []],
+    ['none, where the rest of a URL differs', { url: 'https://u:p@a.example.org/a' }, { url: 'https://u:p@b.example.org/b' }, []],
+    ['none, where the headers came as text and are a map now', { headers: 'Authorization: x' }, { headers: { authorization: 'x' } }, []],
     ['none, where one is new or gone', { password: 'x' }, { apiKey: 'y' }, []],
-  ])('names the setting where only a credential differs: %s', (_what, before, after, changed) => {
-    expect(changedCredentials(before, after)).toEqual(changed);
+  ])('names the setting with another credential behind the same mask: %s', (_what, before, after, changed) => {
+    expect(changedCredentials(http(before), null, http(after))).toEqual(changed);
+  });
+
+  it('names a credential that was missing and is no longer, since an export has its mask before and after', () => {
+    const pending = pendingCredentials(http({ host: 'a', password: REDACTED }), { host: 'a' });
+    expect(changedCredentials(http({ host: 'a' }), pending, http({ host: 'a', password: 'x' }))).toEqual(['password']);
+    expect(changedCredentials(http({ host: 'a' }), pending, http({ host: 'a' }))).toEqual([]);
   });
 });

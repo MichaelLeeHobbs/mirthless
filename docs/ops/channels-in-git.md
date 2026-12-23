@@ -80,7 +80,7 @@ For one channel, name its folder: `git archive --format=tar HEAD channels/adt-in
 
 ### See what an import would change
 
-Add `dryRun=true` to the query of either import. The server does the import, takes it back, and answers what it did:
+Add `dryRun=true` to the query of `import/files`, for channels or for libraries. (The JSON import has it in its body, and refuses it in the query.) The server does the import, takes it back, and answers what it did:
 
 ```bash
 git archive --format=tar HEAD channels | \
@@ -90,10 +90,10 @@ git archive --format=tar HEAD channels | \
   jq '.data | {created, updated, errors, notices, files: [.preview.changes[] | {name, files: [.files[].path]}], onlyHere: .preview.onlyHere}'
 ```
 
-- `created`, `updated`, `errors` and `notices` are those that the import would give.
+- `created`, `updated`, `errors` and `notices` are those that the import would give, and `notices` also says what `preview` cannot show: a credential that would change, and a change to a channel that you may not read.
 - `preview.changes` has each channel or library that would be different afterwards, with the files that differ, each with its text `before` and `after`. `null` means that there is no such file on that side. One that is replaced by the same is counted in `updated` and not listed here.
 - `preview.onlyHere` lists what is on the server and not in the archive. An import leaves it alone.
-- A credential that would change is named in `notices`, because the files do not show it.
+- With `CREATE_NEW`, the ids of the copies are made up for the dry run. The import makes others.
 
 A dry run does not say whether a channel would deploy. It shows only channels that the key may read, so give it `channels:read` too; for libraries it needs `code_templates:read`. It is not in the event log.
 

@@ -55,7 +55,7 @@ jq '. + {collisionMode: "OVERWRITE"}' channels/my-channel.json | \
     -H 'Content-Type: application/json' --data-binary @-
 ```
 
-With `"dryRun": true` in the body the server writes nothing, and answers what the import would do: the same counts, `errors` and `notices`, and in `preview` what would be different in each channel ([how to read it](channels-in-git.md#see-what-an-import-would-change)). The body is refused when it has a field that the server does not know.
+With `"dryRun": true` in the body the server writes nothing, and answers what the import would do: the same counts, `errors` and `notices`, with a notice more for each credential that would change, and in `preview` what would be different in each channel ([how to read it](channels-in-git.md#see-what-an-import-would-change)). The body is refused when it has a field that the server does not know.
 
 ### A channel that was deleted
 
