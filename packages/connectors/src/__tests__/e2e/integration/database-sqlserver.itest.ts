@@ -201,12 +201,13 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
   });
 
   describe('time limits and lost connections', () => {
+    // WAITFOR counts the server's own ticks (sys.dm_os_sys_info), which can run too fast in CI: 8 seconds were once over in half a second (#929).
     it.each([
-      ['a statement', "WAITFOR DELAY '00:00:08'; UPDATE q SET done = 1"],
-      ['a statement with a parameter', "WAITFOR DELAY '00:00:08'; UPDATE q SET done = 1 WHERE id <> @p1"],
+      ['a statement', "WAITFOR DELAY '01:00:00'; UPDATE q SET done = 1"],
+      ['a statement with a parameter', "WAITFOR DELAY '01:00:00'; UPDATE q SET done = 1 WHERE id <> @p1"],
     ])('stops %s over its limit, and it does not take effect', async (_what, statement) => {
       const result = await limited.query(statement, statement.includes('@p1') ? [9] : []);
-      expect(!result.ok && result.error.message).toContain('stopped after 1.5 seconds');
+      expect(result.ok ? 'done' : result.error.message).toContain('stopped after 1.5 seconds');
       expect(await sql("SELECT session_id FROM sys.dm_exec_requests WHERE wait_type = 'WAITFOR'")).toEqual([]);
       expect(await doneIds()).toEqual([]);
       expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
