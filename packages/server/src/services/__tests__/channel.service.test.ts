@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { acceptMirthDraft, mirthDraftText } from '@galvanigraph/core-models';
 import { StdError } from 'stderr-lib';
 import { PartitionManagerService } from '../partition-manager.service.js';
 
@@ -445,7 +446,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2, name: 'Updated Channel' });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel);
 
@@ -538,7 +539,7 @@ describe('ChannelService', () => {
       const channel = makeChannel({ enabled: false });
       const updatedChannel = makeChannel({ enabled: true });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       setupGetByIdMocks(updatedChannel);
 
       const result = await ChannelService.setEnabled(CHANNEL_ID, true);
@@ -550,7 +551,7 @@ describe('ChannelService', () => {
     });
 
     it('raises the revision, so an editor opened before the change cannot save the old flag back', async () => {
-      pushResponse([makeChannel({ enabled: false })]);
+      setupGetByIdMocks(makeChannel({ enabled: false }));
       setupGetByIdMocks(makeChannel({ enabled: true }));
 
       await ChannelService.setEnabled(CHANNEL_ID, true);
@@ -578,6 +579,52 @@ describe('ChannelService', () => {
     });
   });
 
+  describe('drafts of a Mirth import', () => {
+    const DRAFT = mirthDraftText({ script: "$c('a', 1);", notes: [], original: "channelMap.put('a', 1);" });
+    const withStep = (script: string): Parameters<typeof setupGetByIdMocks>[1] => ({
+      transformers: [{ id: 't1', connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null }],
+      transformerStepsData: [{ id: 's1', transformerId: 't1', sequenceNumber: 0, enabled: true, name: 'Map', type: 'JAVASCRIPT', script, language: 'JAVASCRIPT' }],
+    });
+    const REFUSED = 'Channel Test Channel cannot be enabled: Source transformer step "Map" is a draft made from a Mirth script, which nobody has accepted. Read each in the channel editor, and accept it there';
+
+    it('keep the channel from being enabled', async () => {
+      setupGetByIdMocks(makeChannel({ enabled: false }), withStep(DRAFT));
+      const result = await ChannelService.setEnabled(CHANNEL_ID, true);
+      expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message: REFUSED });
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it('do not keep it from being disabled', async () => {
+      pushResponse([makeChannel({ enabled: true })]);
+      setupGetByIdMocks(makeChannel({ enabled: false }), withStep(DRAFT));
+      expect((await ChannelService.setEnabled(CHANNEL_ID, false)).ok).toBe(true);
+    });
+
+    it('keep a save from enabling the channel, as it stands after the save', async () => {
+      setupGetByIdMocks(makeChannel({ enabled: false }), withStep(DRAFT));
+      setupGetByIdMocks(makeChannel({ enabled: true }), withStep(DRAFT));
+      const result = await ChannelService.update(CHANNEL_ID, { revision: 1, enabled: true });
+      expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message: REFUSED });
+    });
+
+    it('are recorded with who accepted them when a save takes the mark away', async () => {
+      setupGetByIdMocks(makeChannel(), withStep(DRAFT));
+      setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(acceptMirthDraft(DRAFT)));
+      await ChannelService.update(CHANNEL_ID, { revision: 1 }, { userId: 'user-1', ipAddress: '10.0.0.1' });
+      expect(mockEmitEvent).toHaveBeenCalledWith(expect.objectContaining({
+        name: 'MIRTH_DRAFT_ACCEPTED', userId: 'user-1', channelId: CHANNEL_ID, ipAddress: '10.0.0.1',
+        attributes: { channelName: 'Test Channel', script: 'Source transformer step "Map"', revision: 2 },
+      }));
+    });
+
+    it('are not recorded by a save that leaves them as they were', async () => {
+      setupGetByIdMocks(makeChannel(), withStep(DRAFT));
+      setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(DRAFT));
+      await ChannelService.update(CHANNEL_ID, { revision: 1 });
+      expect(mockEmitEvent).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'MIRTH_DRAFT_ACCEPTED' }));
+    });
+  });
+
   describe('update — destinations sync', () => {
     const DEST_ROWS = [
       {
@@ -600,7 +647,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([{ id: 'd1', metaDataId: 1 }, { id: 'd2', metaDataId: 2 }]);
       setupGetByIdMocks(updatedChannel, { destinations: DEST_ROWS });
 
@@ -649,7 +696,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([{ id: 'd1', metaDataId: 1 }]);
       setupGetByIdMocks(updatedChannel);
 
@@ -668,7 +715,7 @@ describe('ChannelService', () => {
   describe('update — transaction & atomic optimistic lock', () => {
     it('returns CONFLICT when the atomic UPDATE affects 0 rows (concurrent writer won)', async () => {
       const channel = makeChannel({ revision: 1 });
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       mockUpdateWhere.mockImplementationOnce(() =>
         Object.assign(Promise.resolve(undefined), {
           returning: vi.fn().mockResolvedValue([]),
@@ -684,7 +731,7 @@ describe('ChannelService', () => {
 
     it('wraps mutations in a transaction and fails the whole update if one step throws (rollback)', async () => {
       const channel = makeChannel({ revision: 1 });
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       mockTransaction.mockImplementationOnce(async () => {
         throw new Error('insert failed mid-update');
       });
@@ -754,7 +801,7 @@ describe('ChannelService', () => {
 
     it('accepts update with encryptData enabled and writes the flag', async () => {
       const channel = makeChannel();
-      pushResponse([{ ...channel, revision: 1 }]);
+      setupGetByIdMocks(channel);
       setupGetByIdMocks({ ...channel, encryptData: true });
 
       const result = await ChannelService.update(CHANNEL_ID, {
@@ -783,7 +830,7 @@ describe('ChannelService', () => {
     async function written(scripts: NonNullable<Parameters<typeof ChannelService.update>[1]['scripts']>): Promise<Record<string, unknown>> {
       mockInsertValues.mockClear();
       mockOnConflictDoUpdate.mockClear();
-      pushResponse([makeChannel()]);
+      setupGetByIdMocks(makeChannel());
       setupGetByIdMocks(makeChannel({ revision: 2 }));
       const result = await ChannelService.update(CHANNEL_ID, { revision: 1, scripts });
       expect(result.ok).toBe(true);
@@ -1086,7 +1133,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel, {
         filters: [{ id: 'f1', connectorId: null }],
@@ -1133,7 +1180,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel, {
         transformers: [{
@@ -1191,7 +1238,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel);
 
@@ -1210,7 +1257,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel);
 
@@ -1229,7 +1276,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel, {
         filters: [{ id: 'f1', connectorId: null }],
@@ -1257,7 +1304,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel, {
         transformers: [{

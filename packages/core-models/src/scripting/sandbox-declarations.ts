@@ -271,6 +271,12 @@ declare var Hash: HashHelpers;
 /** Make a new random UUID. */
 declare function newUUID(): string;
 
+/**
+ * Stands where the Mirth import could not convert a piece of a script, and stops the script. The
+ * channel cannot be deployed while there is one: put what it should do in its place.
+ */
+declare function notConverted(mirth: string, why: string): any;
+
 /** A record stored in / returned from a collection. */
 interface CollectionRecord {
   /** Unique record id. */

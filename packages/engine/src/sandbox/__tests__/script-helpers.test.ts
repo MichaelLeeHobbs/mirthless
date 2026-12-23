@@ -259,3 +259,10 @@ describe('SCR-API-07: segments of an HL7 message in a script', () => {
     expect(await failure(`return ${code};`)).toBe(message);
   });
 });
+
+describe('notConverted in a script', () => {
+  it('stops the script and says what was not converted and why', async () => {
+    expect(await failure("var a = notConverted('java.util.UUID.randomUUID()', 'It uses Java'); return a;"))
+      .toBe('The import did not convert this piece of the Mirth script: java.util.UUID.randomUUID() (It uses Java)');
+  });
+});

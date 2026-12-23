@@ -98,6 +98,7 @@ export const SCRIPT_HELPERS_SRC = `
     }
   });
   globalThis.newUUID = function () { return dispatch('help.uuid'); };
+  globalThis.notConverted = function (mirth, why) { throw new Error('The import did not convert this piece of the Mirth script: ' + S(mirth) + ' (' + S(why) + ')'); };
 
   function idOf(v) { return v !== null && typeof v === 'object' && typeof v.__segment === 'number' ? v.__segment : undefined; }
   function makeSegment(id, name) {

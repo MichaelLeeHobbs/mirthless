@@ -22,6 +22,7 @@ import { holdsRedacted, REDACTED } from '../lib/secret-redaction.js';
 import { ServiceError } from '../lib/service-error.js';
 import { connectorLookup, nextNumber, planDestinations, type ConnectorLookup, type DestinationRow } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
+import { acceptedDrafts, draftRefusal } from '../lib/mirth-drafts.js';
 import { db, type DbReader } from '../lib/db.js';
 import { PartitionManagerService } from './partition-manager.service.js';
 import { ChannelRevisionService } from './channel-revision.service.js';
@@ -188,6 +189,24 @@ async function findChannel(id: string, reader: DbReader = db): Promise<typeof ch
     throw new ServiceError('NOT_FOUND', `Channel not found: ${id}`);
   }
   return channel;
+}
+
+/** A restart deploys what is enabled, and it may not deploy a draft. */
+function refuseDrafts(channel: ChannelDetail): void {
+  const why = draftRefusal(channel);
+  if (why !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name} cannot be enabled: ${why}`);
+}
+
+/** Who made which scripts of a Mirth import their own, for the audit (D-519). */
+function recordAccepted(scripts: readonly string[], channel: ChannelDetail, context: AuditContext | undefined): void {
+  for (const script of scripts) {
+    emitEvent({
+      level: 'INFO', name: EVENT_NAME.MIRTH_DRAFT_ACCEPTED, outcome: 'SUCCESS',
+      userId: context?.userId ?? null, channelId: channel.id,
+      serverId: null, ipAddress: context?.ipAddress ?? null,
+      attributes: { channelName: channel.name, script, revision: channel.revision },
+    });
+  }
 }
 
 interface ChannelRelations {
@@ -905,6 +924,8 @@ export class ChannelService {
         });
       }
 
+      const before = assembleDetail(existing, await fetchChannelRelations(id));
+
       const now = new Date();
       const updateValues: Record<string, unknown> = {
         revision: existing.revision + 1,
@@ -988,11 +1009,13 @@ export class ChannelService {
 
         if (input.filters && lookup) await syncFilters(tx, id, input.filters, lookup);
         if (input.transformers && lookup) await syncTransformers(tx, id, input.transformers, lookup);
+        if (input.enabled === true && !existing.enabled) refuseDrafts(assembleDetail(await findChannel(id, tx), await fetchChannelRelations(id, tx)));
       });
 
       const channel = await findChannel(id);
       const relations = await fetchChannelRelations(id);
       const detail = assembleDetail(channel, relations);
+      recordAccepted(acceptedDrafts(before, detail), detail, context);
 
       emitEvent({
         level: 'INFO', name: 'CHANNEL_UPDATED', outcome: 'SUCCESS',
@@ -1074,7 +1097,8 @@ export class ChannelService {
    */
   static async setEnabled(id: string, enabled: boolean, context?: AuditContext): Promise<Result<ChannelDetail>> {
     return tryCatch(async () => {
-      await findChannel(id);
+      const existing = await findChannel(id);
+      if (enabled) refuseDrafts(assembleDetail(existing, await fetchChannelRelations(id)));
 
       await db
         .update(channels)

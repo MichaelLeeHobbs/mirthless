@@ -10,6 +10,8 @@
 interface Hl7MessageProxy {
   /** Get field value by HL7 path (e.g., "MSH.9.1", "PID.3"). */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the segments and repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Set field value by HL7 path. */
   set(path: string, value: string): void;
   /** Delete a field by HL7 path. */
@@ -334,3 +336,9 @@ declare var Hash: HashHelpers;
 
 /** Make a new random UUID. */
 declare function newUUID(): string;
+
+/**
+ * Stands where the Mirth import could not convert a piece of a script, and stops the script. The
+ * channel cannot be deployed while there is one: put what it should do in its place.
+ */
+declare function notConverted(mirth: string, why: string): any;
