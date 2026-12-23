@@ -78,6 +78,16 @@ A channel with the response mode "On receipt" answers a sender once its message 
 - **Before you change the response mode**, pause the channel and wait until its Queued number no longer falls. What still waits when it is deployed with another mode is processed one at a time and in order, but new messages are processed at once and overtake it.
 - The alert `The messages that the source has taken are not processed` (`SOURCE_CONNECTOR`), with an ERROR line in the log, means that the database failed a read or a write, or that a stored message cannot be read, as when it cannot be decrypted. The log names the cause. The channel tries the same message again, at most a minute apart, and none behind it runs meanwhile; it does not send again what it sent. If one message cannot be read for good, stop the channel, delete it and start the channel again. Senders are still answered while the database takes their messages.
 
+## Alerts on queues, failures and silence
+
+An alert on errors tells of the first failure of a destination, not of the 5,000 messages that wait an hour later. For a feed that matters, add these on the Alerts page (D-525, D-526):
+
+- **Messages pile up in a queue.** Set how many may wait and for how many minutes, how long the oldest may wait, or both, for a channel or one destination. The queues are read every 30 seconds; the setting **Check queues every (seconds)** changes that. With 200 channels and 100,000 waiting messages one read took about 0.1 seconds, and nothing is read while no alert watches a queue. An ERROR line, `The message queues could not be read for the alerts on them`, means that these alerts are blind until a later check succeeds.
+- **Too many messages fail.** Set a number, a percentage of at least so many messages, or both, over up to a day. It is counted in memory: a restart or a deploy starts it again.
+- **A started channel receives no messages.** With active hours, only time inside them counts, in the time zone you choose.
+
+Each is sent once until things are back to normal, or again at each re-alert interval if you set one. A stopped channel has no alert on its queues or its silence.
+
 ## A send to another channel that a server stop interrupts
 
 A CHANNEL destination waits for its target channel's whole pipeline, unless the target answers on receipt. A stop in between leaves the sender's destination RECEIVED (or PENDING on its queue) and the target's message open. At the next start the target's crash recovery runs its message, and the sender's send finds what the target recorded and does not make a second message (D-403):

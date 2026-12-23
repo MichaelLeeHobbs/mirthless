@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Result } from 'stderr-lib';
 import { ServiceError } from '../../lib/service-error.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const mockRuntime = {
   getState: vi.fn().mockReturnValue('STOPPED'),
@@ -220,7 +221,7 @@ describe('DeploymentService', () => {
 
       const deploying = DeploymentService.deploy(CHANNEL_ID);
       const undeploying = DeploymentService.undeploy(CHANNEL_ID);
-      await vi.waitFor(() => { expect(finishDeploy).toBeDefined(); });
+      await vi.waitFor(() => { expect(finishDeploy).toBeDefined(); }, UNIT_WAIT);
       expect(mockRecords.markUndeployed).not.toHaveBeenCalled();
       finishDeploy?.();
 

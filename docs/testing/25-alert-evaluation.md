@@ -50,6 +50,15 @@
 | 27 | Default alert body format | No bodyTemplate configured | Content includes "Alert: name", "Channel: id", "Error Type: type", "Error: message", "Time: ISO timestamp" | |
 | 28 | Subject template substitution | subjectTemplate="${alertName} - ${errorType}" | Template variables substituted correctly | |
 
+## Queues, Error Rate and Active Hours
+
+Tests cover when these fire (`alert-conditions.test.ts`, `alert-manager.test.ts`, `active-hours.test.ts`, `queue-depth-alert.itest.ts`). By hand, look only at what a real partner does.
+
+| # | Scenario | Steps | Expected | Pass? |
+|---|---|---|---|---|
+| 33 | A partner that is down fills its queue | Alert on more than 5 queued for 2 minutes; stop the partner of a destination with queue Always; send 10 messages | One alert within 3 minutes that names the destination and how many wait; no second while the partner stays down | |
+| 34 | The queue recovers and fills again | Start the partner until the queue is empty, then stop it and send 10 more | A second alert | |
+
 ## Alert Manager Lifecycle
 
 | # | Scenario | Steps | Expected | Pass? |

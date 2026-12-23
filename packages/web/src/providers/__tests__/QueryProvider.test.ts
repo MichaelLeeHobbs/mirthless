@@ -3,6 +3,7 @@ import { MutationObserver, QueryObserver, onlineManager } from '@tanstack/react-
 import { queryClient } from '../QueryProvider.js';
 import { useNotificationStore } from '../../stores/notification.store.js';
 import { useAuthStore } from '../../stores/auth.store.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 async function toastTextFor(rejection: unknown): Promise<ReadonlyArray<string>> {
   const observer = new MutationObserver(queryClient, {
@@ -48,10 +49,10 @@ describe('a read while the browser is offline', () => {
     const read = vi.fn(() => Promise.reject<string>(new Error('unreachable')));
     const observer = new QueryObserver(queryClient, { queryKey: ['offline'], queryFn: read, retry: false });
     const stop = observer.subscribe(() => undefined);
-    await vi.waitFor(() => { expect(observer.getCurrentResult().error?.message).toBe('unreachable'); });
+    await vi.waitFor(() => { expect(observer.getCurrentResult().error?.message).toBe('unreachable'); }, UNIT_WAIT);
     read.mockImplementation(() => Promise.resolve('answer'));
     onlineManager.setOnline(true);
-    await vi.waitFor(() => { expect(observer.getCurrentResult().data).toBe('answer'); });
+    await vi.waitFor(() => { expect(observer.getCurrentResult().data).toBe('answer'); }, UNIT_WAIT);
     stop();
   });
 });

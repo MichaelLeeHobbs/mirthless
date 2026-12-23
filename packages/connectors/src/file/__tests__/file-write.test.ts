@@ -13,6 +13,7 @@ import { FileReceiver, FILE_POST_ACTION, FILE_SORT_BY } from '../file-receiver.j
 import type { FileRoots } from '../file-roots.js';
 import { moveWithoutReplacing } from '../file-move.js';
 import { folderWithinRoots, openWithinRoots } from '../file-write.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 type Step = () => Promise<void>;
 
@@ -215,7 +216,7 @@ describe('a folder to put files in', () => {
     source.setDispatcher(async () => ({ ok: true, value: { messageId: 1, status: 'PROCESSED' }, error: null }));
     expect((await source.onDeploy()).error?.message).toMatch(OUTSIDE);
     await source.onStart();
-    await vi.waitFor(() => { expect(errors.map((e) => String(e.obj['errMsg'])).join()).toMatch(OUTSIDE); }, { timeout: 30_000 });
+    await vi.waitFor(() => { expect(errors.map((e) => String(e.obj['errMsg'])).join()).toMatch(OUTSIDE); }, UNIT_WAIT);
     await source.onStop();
 
     expect(await fs.readdir(outside)).toEqual([]);
