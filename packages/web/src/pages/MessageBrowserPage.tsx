@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useState, useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -14,7 +14,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAddressId } from '../hooks/use-address-id.js';
 import { useChannel, type ChannelDetail } from '../hooks/use-channels.js';
 import { hl7OptionsSchema, SOCKET_EVENT } from '@galvanigraph/core-models';
-import { useMessageSearch, MESSAGE_KEYS, type MessageSearchParams } from '../hooks/use-messages.js';
+import { useMessageSearch, MESSAGE_KEYS, type MessageSearchParams, type MessageSort } from '../hooks/use-messages.js';
+import { useSettled } from '../hooks/use-settled.js';
+import type { MessageFilters } from '../lib/message-filter-query.js';
 import { useExistingPage } from '../hooks/use-existing-page.js';
 import { useThrottledSocketEvent, useSocketRoom } from '../hooks/use-socket.js';
 import { MessageSearchBar } from '../components/messages/MessageSearchBar.js';
@@ -32,6 +34,9 @@ import { missingOnChannel, UNKNOWN_MESSAGE_ACTIONS, useChannelPermissions } from
 import { sentDateTimeLocal } from '../lib/datetime-local.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { useDeleteWarning } from '../hooks/use-delete-warning.js';
+
+const SEARCH_DELAY_MS = 500;
+const NEWEST_FIRST: MessageSort = { by: 'receivedAt', dir: 'desc' };
 
 /** As a deploy reads it: only for an HL7 v2 channel. */
 function hexCodePoints(channel: ChannelDetail | undefined): boolean {
@@ -60,7 +65,14 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
   const [metaDataId, setMetaDataId] = useState('');
   const [messageIdSearch, setMessageIdSearch] = useState('');
   const [contentSearch, setContentSearch] = useState('');
-  const [debouncedContentSearch, setDebouncedContentSearch] = useState('');
+  const settledContentSearch = useSettled(contentSearch, SEARCH_DELAY_MS);
+  const [metaData, setMetaData] = useState({ column: '', value: '' });
+  const settledMetaData = useSettled(metaData, SEARCH_DELAY_MS);
+  const [chosenSort, setSort] = useState<MessageSort>(NEWEST_FIRST);
+  // A column can leave the channel while the page is open: then nothing on screen would show that it still filters or orders.
+  const metaDataColumns = channel?.metadataColumns.map((c) => c.name) ?? [];
+  const filterColumn = metaDataColumns.includes(metaData.column) ? metaData.column : '';
+  const sort = typeof chosenSort.by === 'string' || metaDataColumns.includes(chosenSort.by.column) ? chosenSort : NEWEST_FIRST;
   const [limit, setLimit] = useState(25);
   const [offset, setOffset] = useState(0);
   const [selectedMessageId, setSelectedMessageId] = useState<number | null>(null);
@@ -90,14 +102,6 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
     bulkDeleteMutation.mutate({ channelId, messageIds: [selectedMessageId] }, { onSuccess: () => { setSelectedMessageId(null); } });
   }, [channelId, selectedMessageId, bulkDeleteMutation]);
 
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => {
-    debounceRef.current = setTimeout(() => {
-      setDebouncedContentSearch(contentSearch);
-    }, 500);
-    return () => clearTimeout(debounceRef.current);
-  }, [contentSearch]);
-
   useSocketRoom('join:channel', 'leave:channel', channelId);
 
   // The list only (#231, D-306): refetching an open message's detail on every
@@ -111,19 +115,16 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
 
   const fromIso = sentDateTimeLocal(receivedFrom);
   const toIso = sentDateTimeLocal(receivedTo);
-  const searchParams: MessageSearchParams = {
-    channelId,
+  const filters: MessageFilters = {
     ...(statuses.length > 0 ? { status: statuses } : {}),
     ...(fromIso ? { receivedFrom: fromIso } : {}),
     ...(toIso ? { receivedTo: toIso } : {}),
     ...(metaDataId.length > 0 ? { metaDataId: Number(metaDataId) } : {}),
     ...(messageIdSearch.length > 0 ? { messageId: Number(messageIdSearch) } : {}),
-    ...(debouncedContentSearch.length > 0 ? { contentSearch: debouncedContentSearch } : {}),
-    limit,
-    offset,
-    sort: 'receivedAt',
-    sortDir: 'desc',
+    ...(settledContentSearch.length > 0 ? { contentSearch: settledContentSearch } : {}),
+    ...(metaDataColumns.includes(settledMetaData.column) ? { metaDataColumn: settledMetaData.column, metaDataValue: settledMetaData.value } : {}),
   };
+  const searchParams: MessageSearchParams = { ...filters, channelId, limit, offset, sort };
 
   const { data: searchResult, isLoading, error, refetch } = useMessageSearch(searchParams);
   useExistingPage(
@@ -175,28 +176,21 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
     setPendingExport(format);
   }, []);
 
-  const handleExport = useCallback((format: ExportFormat, reason: string) => {
+  const handleExport = (format: ExportFormat, reason: string): void => {
     setPendingExport(null);
     void exportMessages({
       channelId,
       channelName: channel?.name ?? 'channel',
       format,
       reason,
-      filters: {
-        ...(statuses.length > 0 ? { status: statuses } : {}),
-        ...(fromIso ? { receivedFrom: fromIso } : {}),
-        ...(toIso ? { receivedTo: toIso } : {}),
-        ...(metaDataId.length > 0 ? { metaDataId: Number(metaDataId) } : {}),
-        ...(messageIdSearch.length > 0 ? { messageId: Number(messageIdSearch) } : {}),
-        ...(debouncedContentSearch.length > 0 ? { contentSearch: debouncedContentSearch } : {}),
-      },
+      filters,
     }).catch(() => { notify('Failed to export messages', 'error'); });
-  }, [exportMessages, channelId, channel?.name, statuses, fromIso, toIso, metaDataId, messageIdSearch, debouncedContentSearch, notify]);
+  };
 
   useEffect(() => {
     setOffset(0);
     setCheckedIds(new Set());
-  }, [statuses, receivedFrom, receivedTo, metaDataId, messageIdSearch, debouncedContentSearch]);
+  }, [statuses, receivedFrom, receivedTo, metaDataId, messageIdSearch, settledContentSearch, settledMetaData, chosenSort]);
 
   return (
     <Box>
@@ -287,6 +281,11 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
         onMetaDataIdChange={setMetaDataId}
         onMessageIdChange={setMessageIdSearch}
         onContentSearchChange={setContentSearch}
+        metaDataColumns={metaDataColumns}
+        metaDataColumn={filterColumn}
+        metaDataValue={metaData.value}
+        onMetaDataColumnChange={(column) => { setMetaData({ column, value: '' }); }}
+        onMetaDataValueChange={(value) => { setMetaData((now) => ({ ...now, value })); }}
       />
 
       {error && (
@@ -303,6 +302,9 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
       ) : error && !searchResult?.items.length ? null : (
         <MessageTable
           items={searchResult?.items ?? []}
+          metaDataColumns={metaDataColumns}
+          sort={sort}
+          onSortChange={setSort}
           total={searchResult?.total ?? 0}
           limit={searchResult?.limit ?? limit}
           offset={searchResult?.offset ?? offset}

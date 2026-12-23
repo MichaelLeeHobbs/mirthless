@@ -544,6 +544,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             { name: 'limit', in: 'query', schema: { type: 'integer', default: MESSAGE_PAGE_DEFAULT, maximum: MESSAGE_PAGE_MAX }, description: 'Page size' },
             { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 }, description: 'Page offset' },
             { name: 'sort', in: 'query', schema: { type: 'string', enum: ['receivedAt', 'messageId'], default: 'receivedAt' }, description: 'What the list is ordered by' },
+            { name: 'sortMetaDataColumn', in: 'query', schema: { type: 'string', maxLength: METADATA_COLUMN_NAME_MAX }, description: 'A custom metadata column to order by, in the place of sort; messages without a value come last' },
             { name: 'sortDir', in: 'query', schema: { type: 'string', enum: ['asc', 'desc'], default: 'desc' }, description: 'The direction of the order' },
           ],
           responses: {
