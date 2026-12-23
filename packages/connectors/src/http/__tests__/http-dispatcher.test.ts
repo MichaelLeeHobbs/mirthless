@@ -335,10 +335,10 @@ describe('HttpDispatcher', () => {
   });
 
   it.each([
-    ['an answer over maxResponseBytes', {}, 'is larger than the limit of 10 bytes'],
-    ['an answer that is not valid in its coding', { 'Content-Encoding': 'gzip' }, 'is damaged or ends too early'],
-  ])('CONN-DST-15: ends in an ERROR that no queue retries for %s, and stores none of it', async (_what, headers, why) => {
-    const partner = await startPartner({ status: 201, headers, body: 'x'.repeat(headers['Content-Encoding'] ? 5 : 11) });
+    ['an answer over maxResponseBytes', {}, 'x'.repeat(11), 'is larger than the limit of 10 bytes'],
+    ['an answer that is not valid in its coding', { 'Content-Encoding': 'gzip' }, 'plain', 'is damaged or ends too early'],
+  ])('CONN-DST-15: ends in an ERROR that no queue retries for %s, and stores none of it', async (_what, headers, body, why) => {
+    const partner = await startPartner({ status: 201, headers, body });
     dispatcher = new HttpDispatcher(makeConfig({ url: partner.url, maxResponseBytes: 10 }));
     await dispatcher.onStart();
 
@@ -347,6 +347,21 @@ describe('HttpDispatcher', () => {
 
     expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringContaining(why) });
     expect(result.ok && result.value.errorMessage).toMatch(/^HTTP 201: the partner received the message/);
+  });
+
+  it.each([
+    ['503', {}, 'x'.repeat(11), 'HTTP 503. The answer is larger than the limit of 10 bytes (maxResponseBytes), and none of it was stored.'],
+    ['503', { 'Content-Encoding': 'gzip' }, 'plain', 'HTTP 503. The answer is compressed (gzip) and is damaged or ends too early, and none of it was stored.'],
+    ['302', {}, 'x'.repeat(11), 'HTTP 302: the server redirected to /login. Redirects are not followed; set the destination URL to the final address. The answer is larger than the limit of 10 bytes (maxResponseBytes), and none of it was stored.'],
+  ])('CONN-DST-15: leaves a message refused with %s to the queue when its answer is not stored', async (status, headers, body, errorMessage) => {
+    const partner = await startPartner({ status: Number(status), headers: { Location: '/login', ...headers }, body });
+    dispatcher = new HttpDispatcher(makeConfig({ url: partner.url, maxResponseBytes: 10 }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+    await partner.close();
+
+    expect(result.value).toEqual({ status: 'ERROR', content: '', errorMessage });
   });
 
   it.each(['HTTP', 'HTTPS'] as const)('CONN-DST-14: does not count a message as sent when the connection drops in an answer of success, over %s (#562)', async (scheme) => {

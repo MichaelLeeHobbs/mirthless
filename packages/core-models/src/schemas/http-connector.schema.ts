@@ -30,7 +30,7 @@ export const DEFAULT_MAX_BODY_BYTES = 50 * 1024 * 1024;
 /** An answer near 512 MB is no longer one string in Node, least of all encrypted, and it would be lost after the partner took the message. */
 export const MAX_RESPONSE_BYTES_LIMIT = 256 * 1024 * 1024;
 
-/** A larger answer to a message, as received or once decompressed, is an ERROR that is not sent again (D-474). */
+/** A larger answer to a message, as received or once decompressed, is not stored, and makes the message an ERROR (D-474). */
 export const maxResponseBytesSchema = wholeNumberSchema(1, MAX_RESPONSE_BYTES_LIMIT).default(DEFAULT_MAX_BODY_BYTES);
 
 export function parseHeaderLines(text: string): Record<string, string> {

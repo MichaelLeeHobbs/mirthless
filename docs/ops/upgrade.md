@@ -1069,7 +1069,7 @@ A message that cannot be recorded in Events as deleted or resent is now not dele
 
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 
-An answer had no limit, or was stored compressed when it was larger than 50 MiB decompressed, and of a compressed answer that was damaged or ended too early a part could be stored, with the message SENT. Such a message is now an ERROR that no queue sends again, and none of the answer is stored. The error starts with `HTTP <status>: the partner received the message, but its answer` and gives the reason.
+An answer had no limit, or was stored compressed when it was larger than 50 MiB decompressed, and of a compressed answer that was damaged or ended too early a part could be stored, with the message SENT. None of such an answer is stored now, and the message is an ERROR. After a status of success (2xx) no queue sends it again, and the error starts with `HTTP <status>: the partner received the message, but its answer` and gives the reason. After any other status it is retried as before, and the error gives the reason after the status.
 
 **A destination that worked can start to show this** when its partner:
 

@@ -65,17 +65,18 @@ describe('CONN-DST-15: an answer that is not stored', () => {
   });
 
   it('is not read to its end once it is over the limit', async () => {
-    const closed = Promise.withResolvers<boolean>();
+    let closing: (finished: boolean) => void = () => undefined;
+    const closed = new Promise<boolean>((resolve) => { closing = resolve; });
     const endless = (res: http.ServerResponse): void => {
       res.writeHead(200);
       const write = (): void => { while (!res.destroyed && res.write(Buffer.alloc(16_384))); };
       res.on('drain', write);
-      res.on('close', () => { closed.resolve(res.writableFinished); });
+      res.on('close', () => { closing(res.writableFinished); });
       write();
     };
 
     expect(await answered(endless)).toEqual(refusal(200, TOO_LARGE));
-    expect(await closed.promise).toBe(false);
+    expect(await closed).toBe(false);
   });
 
   it.each([
@@ -223,17 +224,18 @@ describe('a send that fails', () => {
 });
 
 it('closes an idle connection before a server that keeps one for 5 seconds does', async () => {
-  const closed = Promise.withResolvers<number>();
+  let closing: (idleFor: number) => void = () => undefined;
+  const closed = new Promise<number>((resolve) => { closing = resolve; });
   const server = net.createServer((socket) => {
     let answeredAt = 0;
     socket.on('error', () => undefined);
     socket.on('data', () => { answeredAt = performance.now(); socket.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'); });
-    socket.on('close', () => { closed.resolve(performance.now() - answeredAt); });
+    socket.on('close', () => { closing(performance.now() - answeredAt); });
   });
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   await send({ url: new URL(`http://127.0.0.1:${String((server.address() as net.AddressInfo).port)}/`) });
 
-  const idleFor = await closed.promise;
+  const idleFor = await closed;
   server.close();
 
   expect(idleFor).toBeGreaterThan(3_000);

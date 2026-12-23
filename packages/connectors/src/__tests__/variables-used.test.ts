@@ -2,7 +2,7 @@
 // were not kept for, so a name missing from `variablesUsed` is data sent wrong and read as SENT (#390).
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { variableNames, type ConnectorMessage, type DestinationConnectorRuntime } from '../base.js';
 import { AmqpDispatcher } from '../amqp/amqp-dispatcher.js';
 import { ChannelDispatcher } from '../channel/channel-dispatcher.js';

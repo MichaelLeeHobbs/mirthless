@@ -112,7 +112,7 @@ export function FhirDestinationForm({ properties, onChange }: DestConnectorFormP
           type="number"
           value={getNum(properties, 'maxResponseBytes', DEFAULT_MAX_BODY_BYTES)}
           onChange={handleNumber('maxResponseBytes')}
-          helperText="Largest answer in bytes, received and decompressed (default 52428800 = 50 MiB). A larger one is an ERROR that is not sent again."
+          helperText="Largest answer in bytes, received and decompressed (default 52428800 = 50 MiB). A larger one is not stored, and the message is an ERROR."
           fullWidth
           sx={{ mb: 2 }}
           slotProps={{ htmlInput: { min: 1, max: MAX_RESPONSE_BYTES_LIMIT } }}

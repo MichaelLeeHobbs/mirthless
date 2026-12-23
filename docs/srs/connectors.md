@@ -62,7 +62,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DST-12 | Every destination shall have a send time limit, 30 seconds unless set otherwise and at most 5 minutes, enforced as PIPE-RTE-05 says. | P1 | Test | Proposed |
 | CONN-DST-13 | An HTTP or FHIR destination shall store a gzip, deflate or br answer decompressed, and an answer in a coding or charset it does not know, or not valid in its charset, shall not change whether the message counts as sent: it shall be stored as far as it could be read, with a warning in the log. | P1 | Test | Proposed |
 | CONN-DST-14 | An HTTP or FHIR destination shall record a message as an error, whatever the status of the answer, when the connection ends before the end of an answer whose length or chunks say where it ends. | P1 | Test | Proposed |
-| CONN-DST-15 | An HTTP or FHIR destination shall store no part of an answer that is larger than a limit, 50 MiB unless set otherwise, as received or once decompressed, or whose compressed data is damaged or ends too early; it shall then record the message as an error that gives the status of the answer and the reason, and that no queue sends again. | P1 | Test | Proposed |
+| CONN-DST-15 | An HTTP or FHIR destination shall store no part of an answer that is larger than a limit, 50 MiB unless set otherwise, as received or once decompressed, or whose compressed data is damaged or ends too early; it shall then record the message as an error that gives the status of the answer and the reason, and that no queue sends again when that status is a success. | P1 | Test | Proposed |
 
 - CONN-DST-01: source: docs/user/connector-reference.md "what it does" of each type; D-136, D-227, D-231, D-266. From reading `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`, the DICOM Sender does not read the C-STORE status (CONN-DCM-04).
 - CONN-DST-02: source: D-212 (a five-minute limit behind each connector's own); docs/user/connector-reference.md `responseTimeout`, `timeout`, "A send that takes over 30 seconds is an ERROR"; docs/standards/CodingStandard.md as summarised in AGENTS.md "All async operations need timeouts". A file write and a send to another channel have no limit of their own.
@@ -78,7 +78,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DST-12: source: srs-debate 2026-11-24, finding C18 (Scope 3). Replaces CONN-DST-02: when this row is accepted, that row becomes Superseded by CONN-DST-12.
 - CONN-DST-13: source: D-358, D-422, D-474, #441. What becomes of an answer that is not valid in its coding is CONN-DST-15.
 - CONN-DST-14: source: #562, D-473. PIPE-QUE-09 says that a queue then sends the message again, which the partner can get twice. An answer with neither a length nor chunks cannot be told from one cut short.
-- CONN-DST-15: source: D-474, #561, #577. The error does not say what the partner did with the message: a partner that refused it with such an answer needs it reprocessed.
+- CONN-DST-15: source: D-474, #561, #577. A message refused with such an answer is retried as any refused one.
 
 ## Configuration and Test Connection (CFG)
 

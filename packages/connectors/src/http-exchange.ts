@@ -3,6 +3,7 @@
 
 import * as http from 'node:http';
 import * as https from 'node:https';
+import { trimEndOf } from '@galvanigraph/core-util';
 import { readAnswer } from './answer.js';
 import type { ConnectorMessage, ConnectorResponse } from './base.js';
 import type { ConnectorLogger } from './logger.js';
@@ -105,8 +106,19 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
   });
 }
 
-/** The partner has the message, so a queue that sent it again would give it a second copy (D-474). */
-function notStored(status: number, why: string): ConnectorResponse {
+type Outcome = (answer: Answer) => ConnectorResponse;
+
+/**
+ * After a 2xx the partner has the message, so a queue that sent it again would give it a second
+ * copy. With any other status it was refused, and the status alone says what comes of it (D-474).
+ */
+function notStored(answer: Omit<Answer, 'content'>, why: string, outcome: Outcome): ConnectorResponse {
+  const { status } = answer;
+  if (status < 200 || status >= 300) {
+    const refused = outcome({ ...answer, content: '' });
+    const said = trimEndOf(refused.errorMessage ?? `HTTP ${String(status)}`, '.');
+    return { ...refused, errorMessage: `${said}. The answer ${why}, and none of it was stored.` };
+  }
   return {
     status: 'ERROR',
     content: '',
@@ -116,24 +128,24 @@ function notStored(status: number, why: string): ConnectorResponse {
 }
 
 /** Sends the message and gives what `outcome` makes of the answer. Of an answer that is not whole, nothing is stored. */
-export async function exchange(request: OutboundRequest, context: SendContext, outcome: (answer: Answer) => ConnectorResponse): Promise<ConnectorResponse> {
+export async function exchange(request: OutboundRequest, context: SendContext, outcome: Outcome): Promise<ConnectorResponse> {
   const { maxResponseBytes, message, logger } = context;
   const { res, bytes } = await roundTrip(request, context);
-  const status = res.statusCode ?? 0;
+  const answer = { status: res.statusCode ?? 0, location: res.headers.location ?? null };
   const tooLarge = `is larger than the limit of ${String(maxResponseBytes)} bytes (maxResponseBytes)`;
-  if (bytes === null) return notStored(status, tooLarge);
+  if (bytes === null) return notStored(answer, tooLarge, outcome);
 
   const contentType = res.headers['content-type'] ?? null;
   const contentEncoding = res.headers['content-encoding'];
   const { text, problem, lost } = await readAnswer(bytes, { contentType, contentEncoding }, maxResponseBytes);
-  if (lost === 'tooLarge') return notStored(status, tooLarge);
-  if (lost === 'damaged') return notStored(status, `is compressed (${contentEncoding ?? ''}) and is damaged or ends too early`);
+  if (lost === 'tooLarge') return notStored(answer, tooLarge, outcome);
+  if (lost === 'damaged') return notStored(answer, `is compressed (${contentEncoding ?? ''}) and is damaged or ends too early`, outcome);
   if (problem !== null) {
     const { channelId, messageId, metaDataId } = message;
     logger.warn(
-      { channelId, messageId, metaDataId, status, contentType, problem },
+      { channelId, messageId, metaDataId, status: answer.status, contentType, problem },
       'The answer to a message could not be read as it was sent; bytes that could not be read are stored as U+FFFD',
     );
   }
-  return outcome({ status, location: res.headers.location ?? null, content: text });
+  return outcome({ ...answer, content: text });
 }

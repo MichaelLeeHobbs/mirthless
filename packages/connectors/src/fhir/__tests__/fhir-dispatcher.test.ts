@@ -598,10 +598,10 @@ describe('FhirDispatcher redirects', () => {
   });
 
   it.each([
-    ['an answer over maxResponseBytes', {}, 'is larger than the limit of 10 bytes'],
-    ['an answer that is not valid in its coding', { 'Content-Encoding': 'gzip' }, 'is damaged or ends too early'],
-  ])('CONN-DST-15: ends in an ERROR that no queue retries for %s, and stores none of it', async (_what, headers, why) => {
-    await answers({ status: 201, headers, body: headers['Content-Encoding'] ? '{}' : '{"id":"p1"}' });
+    ['an answer over maxResponseBytes', {}, 'x'.repeat(11), 'is larger than the limit of 10 bytes'],
+    ['an answer that is not valid in its coding', { 'Content-Encoding': 'gzip' }, 'plain', 'is damaged or ends too early'],
+  ])('CONN-DST-15: ends in an ERROR that no queue retries for %s, and stores none of it', async (_what, headers, body, why) => {
+    await answers({ status: 201, headers, body });
     const dispatcher = new FhirDispatcher(makeConfig({ maxResponseBytes: 10 }));
     await dispatcher.onStart();
 
@@ -609,6 +609,20 @@ describe('FhirDispatcher redirects', () => {
 
     expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringContaining(why) });
     expect(result.ok && result.value.errorMessage).toMatch(/^HTTP 201: the partner received the message/);
+  });
+
+  it('CONN-DST-15: leaves a message refused with 503 to the queue when its answer is over maxResponseBytes', async () => {
+    await answers({ status: 503, body: '{"resourceType":"OperationOutcome"}' });
+    const dispatcher = new FhirDispatcher(makeConfig({ maxResponseBytes: 10 }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+    expect(result.value).toEqual({
+      status: 'ERROR',
+      content: '',
+      errorMessage: 'FHIR 503: Service Unavailable. The answer is larger than the limit of 10 bytes (maxResponseBytes), and none of it was stored.',
+    });
   });
 
   it('CONN-DST-14: does not count a message as sent when the connection drops in an answer of success (#562)', async () => {
