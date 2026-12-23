@@ -137,7 +137,8 @@ const httpDetail = {
   ...channelDetail,
   id: 'c4', name: 'FHIR Patient Sync', inboundDataType: 'JSON', outboundDataType: 'FHIR', sourceConnectorType: 'HTTP', responseMode: 'NONE',
   sourceConnectorProperties: {
-    host: '0.0.0.0', port: 8080, path: '/fhir/patient', method: 'POST', responseStatusCode: 200, responseContentType: 'application/json',
+    host: '0.0.0.0', port: 8080, path: '/fhir/patient', matchSubpaths: true, method: ['GET', 'POST', 'DELETE'], responseStatusCode: '${status}', responseContentType: 'application/json',
+    responseHeaders: { Location: '/fhir/patient/${id}' }, responseHeadersVariable: 'replyHeaders',
     errorStatusCode: 500, maxBodyBytes: 52428800, bodyCharset: 'base64', scheme: 'HTTP', tls: { serverCertId: '', caCertId: '', requireClientCert: false },
   },
   destinations: [

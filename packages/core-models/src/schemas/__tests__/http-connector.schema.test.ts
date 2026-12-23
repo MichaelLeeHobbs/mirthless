@@ -29,6 +29,7 @@ describe('httpSourcePropertiesSchema', () => {
       responseContentType: 'application/json', responseStatusCode: 202, errorStatusCode: 503, maxBodyBytes: 1024, bodyCharset: 'base64',
       auth: { type: 'BASIC', username: 'u', password: 'p' }, scheme: 'HTTPS',
       tls: { serverCertId: 'srv', caCertId: 'ca', requireClientCert: true }, processBatch: true,
+      responseHeaders: { Location: '/orders/${orderId}', ETag: '"1"' }, responseHeadersVariable: 'replyHeaders',
     };
     expect(httpSourcePropertiesSchema.parse(all)).toEqual({ ...all, port: 8080 });
   });
@@ -49,9 +50,18 @@ describe('httpSourcePropertiesSchema', () => {
   it.each([
     ['path', 'api'],
     ['matchSubpaths', 'yes'],
-    ['method', 'HEAD'],
+    ['method', 'TRACE'],
+    ['method', []],
+    ['method', ['GET', 'TRACE']],
     ['responseStatusCode', 99],
     ['responseStatusCode', 600],
+    ['responseStatusCode', 'created'],
+    ['responseHeaders', { 'X Y': 'a' }],
+    ['responseHeaders', { 'X-A': 'a\r\nX-B: b' }],
+    ['responseHeaders', { 'X-A': '\u2192' }],
+    ['responseHeaders', { 'Content-Length': '5' }],
+    ['responseHeaders', { 'transfer-encoding': 'chunked' }],
+    ['responseHeadersVariable', 7],
     ['errorStatusCode', '5xx'],
     ['maxBodyBytes', 0],
     ['bodyCharset', 'shift_jis'],
@@ -81,6 +91,18 @@ describe('httpSourcePropertiesSchema', () => {
 
   it('reads a method in any case, as the connector does', () => {
     expect(httpSourcePropertiesSchema.parse({ port: 8080, method: ' put ' }).method).toBe('PUT');
+  });
+
+  it('takes several methods, HEAD and OPTIONS among them, and a status that a message fills (#342)', () => {
+    const parsed = httpSourcePropertiesSchema.parse({ port: 8080, method: ['get', 'HEAD', 'OPTIONS'], responseStatusCode: '${status}' });
+    expect(parsed.method).toEqual(['GET', 'HEAD', 'OPTIONS']);
+    expect(parsed.responseStatusCode).toBe('${status}');
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, responseStatusCode: '202' }).responseStatusCode).toBe(202);
+  });
+
+  it('leaves out the row of response headers that nobody has named yet, and reads header text', () => {
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, responseHeaders: { '': '', 'X-A': 'a' } }).responseHeaders).toEqual({ 'X-A': 'a' });
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, responseHeaders: 'X-A: a' }).responseHeaders).toEqual({ 'X-A': 'a' });
   });
 
   it('accepts tls switched off as false or null', () => {

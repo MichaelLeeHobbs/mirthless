@@ -116,7 +116,7 @@ A step that cannot set its field fails the message. It never leaves the field ou
 | `tmp` | object/string | In a filter or transformer with an [outbound template](#outbound-templates), the message made from it. Everywhere else it is `msg`. |
 | `rawData` | string | The original raw content string. |
 
-A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
+A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement. For an HTTP source any script can also choose [the status and the headers of the answer](connector-reference.md#a-status-and-headers-of-your-own).
 
 ### Outbound templates
 

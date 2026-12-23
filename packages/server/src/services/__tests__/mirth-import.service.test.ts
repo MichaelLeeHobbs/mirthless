@@ -688,7 +688,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, listener(contextPath, status));
 
     expect(convert4x(swap('', '')).sourceConnectorProperties).toEqual({
-      host: '0.0.0.0', port: 8081, path: '/', matchSubpaths: true, responseContentType: 'application/json; charset=UTF-8',
+      host: '0.0.0.0', port: 8081, path: '/', matchSubpaths: true, method: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'], responseContentType: 'application/json; charset=UTF-8',
     });
     expect(convert4x(swap('api', '202')).sourceConnectorProperties).toMatchObject({ path: '/api', responseStatusCode: 202 });
     // Every key the importer writes is one the HTTP schema accepts, so the channel deploys.
@@ -1308,7 +1308,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       // Mirth encodes responses in it; a latin1 bodyCharset would garble the UTF-8 JSON Mirth reads correctly.
       it.each(['ISO-8859-1', 'windows-1252', 'US-ASCII', 'DEFAULT_ENCODING'])('takes no bodyCharset from the response charset %s', (charset) => {
         const properties = listener(charset, MIRTH_BINARY_TYPES).channels[0]?.sourceConnectorProperties ?? {};
-        expect(properties).toEqual({ host: '0.0.0.0', port: 8081, path: '/', matchSubpaths: true });
+        expect(properties).toEqual({ host: '0.0.0.0', port: 8081, path: '/', matchSubpaths: true, method: expect.any(Array) as unknown });
         expect(validateConnectorProperties('HTTP', 'source', properties)).toMatchObject({ ok: true });
       });
 

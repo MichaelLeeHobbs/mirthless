@@ -108,6 +108,7 @@ import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { dataTypeOptionsFrom } from './lib/data-type-options.js';
 import { outboundTemplatesOf, routedDataType } from './lib/outbound-template.js';
 import { batchRefusal } from './lib/batch-source.js';
+import { replyRefusal } from './lib/reply-refusal.js';
 import { ERROR_CONTENT_TYPES, shouldStoreContent, storageRefusal } from './lib/storage-mode.js';
 import { whyNotTaking } from './lib/taking-messages.js';
 import { handOffIn, pauseBeforeNextLook, sendOnce, type HandOffStore } from './lib/channel-hand-off.js';
@@ -352,6 +353,8 @@ function refuseUndeployable(channel: ChannelDetail): DataTypeOptions {
   // anything else refuses to deploy rather than treat a whole batch as one message or record none of it.
   const unbatchable = batchRefusal(channel);
   if (unbatchable !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unbatchable}`);
+  const unanswerable = replyRefusal(channel);
+  if (unanswerable !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unanswerable}`);
   outboundTemplatesOf(channel);
   return dataTypeOptionsFor(channel);
 }
@@ -1192,13 +1195,13 @@ export class EngineManager {
     const processMessage = (rawContent: string, sourceMap?: Record<string, unknown>, originalMessageId?: number): Promise<Result<SourceDispatchOutcome>> =>
       take(rawContent, sourceMap, { origin: { originalMessageId } });
 
-    const processHl7Batch = async (raw: { readonly content: string; readonly sourceMap: Record<string, unknown> }): Promise<Result<SourceDispatchOutcome>> => {
+    const processHl7Batch = async (raw: { readonly content: string; readonly sourceMap: Record<string, unknown>; readonly variablesWanted?: readonly string[] | undefined }): Promise<Result<SourceDispatchOutcome>> => {
       // Read once: a halt issues a new signal, which the messages after it must not take.
       const { haltSignal } = runtime;
       const rules = { ...batchRulesFor(channel), split: splitHl7Batch };
       const parts = answersOnReceipt && !rules.offeredOnce ? tryCatch(() => splitBatch(raw.content, rules)) : null;
       const result = parts === null
-        ? await processBatch(raw.content, { ...rules, haltSignal, processOne: (part) => take(part, raw.sourceMap, { haltSignal }) })
+        ? await processBatch(raw.content, { ...rules, haltSignal, processOne: (part) => take(part, raw.sourceMap, { haltSignal, variablesWanted: raw.variablesWanted }) })
         : parts.ok ? await this.track(channel.id, receive(parts.value, raw.sourceMap)) : fail<SourceDispatchOutcome>(parts.error);
       if (result.ok) return result;
       // Someone halted the channel; nothing failed, and the source offers the batch again.

@@ -130,7 +130,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| CONN-HTTP-01 | The HTTP source shall make a message only of a request that has its method and its path, or, when so set, a path below it, and shall refuse every other request and store nothing of it. | P1 | Test | Proposed |
+| CONN-HTTP-01 | The HTTP source shall make a message only of a request that has one of its methods and its path, or, when so set, a path below it, and shall refuse every other request and store nothing of it. | P1 | Test | Proposed |
 | CONN-HTTP-02 | The HTTP source shall decompress a `gzip`, `deflate` or `br` body, and shall refuse, storing nothing, any other content coding, two codings on one body, a body that does not decompress, or one with bytes after the compressed data. | P1 | Test | Proposed |
 | CONN-HTTP-03 | An HTTP source with Basic or bearer-token sign-in set shall refuse a request without the matching credentials and store nothing of it. | P1 | Test | Proposed |
 | CONN-HTTP-04 | The HTTP source shall keep no credential a sender presented: the values of the Authorization, Proxy-Authorization, Cookie and X-API-Key headers shall be replaced by a marker before the request's headers are stored with the message. | P1 | Test | Proposed |
@@ -138,17 +138,17 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-HTTP-06 | The HTTP destination shall give the response transformer, and the postprocessor of a message that is sent at once, the status and headers of a response that counts as sent as well as its body, each value of a header that comes more than once included, but not the cookies that the partner sets. | P2 | Test | Proposed |
 | CONN-HTTP-07 | An HTTP destination shall let a channel name further status codes, other than redirects, that count as sent, for example the one its partner answers when it already has the message. | P2 | Test | Proposed |
 | CONN-HTTP-08 | One HTTP source shall accept a chosen set of methods on its port, and tell the channel which one each request used. | P2 | Test | Proposed |
-| CONN-HTTP-09 | A channel script shall be able to set the status code and headers of the HTTP source's answer to the request it is processing. | P2 | Test | Proposed |
+| CONN-HTTP-09 | A channel script shall be able to set the status code and headers of the HTTP source's answer to the request it is processing, but no value it sets shall start another header or another answer, and no request whose message failed, as the response mode counts it, shall be answered with a status below 400. | P2 | Test | Proposed |
 
-- CONN-HTTP-01: source: docs/user/connector-reference.md "HTTP: what it does", `matchSubpaths`; D-243.
+- CONN-HTTP-01: source: docs/user/connector-reference.md "HTTP: what it does", `matchSubpaths`; D-243, D-583.
 - CONN-HTTP-02: source: D-334, #335; docs/user/connector-reference.md "HTTP: what it does". That page also limits what decompression may use across requests; CONN-SRC-11 holds the size limit.
 - CONN-HTTP-03: source: docs/user/connector-reference.md `auth.type`; D-274; #207 (a guard missing a credential refuses to deploy).
 - CONN-HTTP-04: source: D-221.
 - CONN-HTTP-05: source: docs/user/capabilities.md "Receive and send over HTTP", "HTTP Sender Digest authentication" (No); D-252; ROADMAP connector gap 5.
 - CONN-HTTP-06: source: D-582, #342 step 1; ROADMAP V11. A FHIR destination does the same.
 - CONN-HTTP-07: source: D-582, #342 step 1; ROADMAP V11. D-227 keeps redirects out of the list.
-- CONN-HTTP-08: source: #342 step 2; docs/user/connector-reference.md "HTTP limits".
-- CONN-HTTP-09: source: #342 step 2.
+- CONN-HTTP-08: source: #342 step 2, D-583; docs/user/connector-reference.md `method`.
+- CONN-HTTP-09: source: #342 step 2, D-583. A channel that answers on receipt has run no script by then, and refuses to deploy when its answer needs one.
 
 ## Files, local and shared rules (FILE)
 

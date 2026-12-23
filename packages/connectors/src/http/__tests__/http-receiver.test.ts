@@ -329,6 +329,25 @@ describe('HttpReceiver', () => {
     const response = await sendRequest(TEST_PORT, { method: 'GET' });
 
     expect(response.status).toBe(405);
+    expect(response.headers['allow']).toBe('POST');
+  });
+
+  it('takes each of several methods, tells the channel which, and says which when it refuses one (#342)', async () => {
+    const methods: unknown[] = [];
+    receiver = new HttpReceiver(makeConfig({ method: ['GET', 'put', 'HEAD', 'OPTIONS'] }));
+    receiver.setDispatcher(makeDispatcher((raw) => { methods.push(raw.sourceMap['method']); return { messageId: 1, response: 'OK' }; }));
+    expect((await receiver.onDeploy()).ok).toBe(true);
+    await receiver.onStart();
+
+    const answers: unknown[] = [];
+    for (const method of ['GET', 'PUT', 'HEAD', 'OPTIONS', 'POST']) {
+      const { status, body } = await sendRequest(TEST_PORT, { method });
+      answers.push([method, status, body]);
+    }
+
+    expect(answers).toEqual([['GET', 200, 'OK'], ['PUT', 200, 'OK'], ['HEAD', 200, ''], ['OPTIONS', 200, 'OK'], ['POST', 405, 'Method Not Allowed']]);
+    expect(methods).toEqual(['GET', 'PUT', 'HEAD', 'OPTIONS']);
+    expect((await sendRequest(TEST_PORT, { method: 'POST' })).headers['allow']).toBe('GET, PUT, HEAD, OPTIONS');
   });
 
   it('only matches configured path', async () => {

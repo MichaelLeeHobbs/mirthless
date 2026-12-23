@@ -143,6 +143,37 @@ describe('HttpSourceForm — error/body-size options', () => {
     expect(lastProps['maxBodyBytes']).toBe(1024);
   });
 
+  it('takes several methods, shows the one an older channel was saved with, and never writes none', () => {
+    renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {}, method: 'post' });
+    expect(screen.getByLabelText('Allowed Methods').textContent).toBe('POST');
+    selectOption('Allowed Methods', 'GET');
+    expect(lastProps['method']).toEqual(['GET', 'POST']);
+    fireEvent.click(screen.getByRole('option', { name: 'POST' }));
+    fireEvent.click(screen.getByRole('option', { name: 'GET' }));
+    expect(lastProps['method']).toEqual(['GET']);
+  });
+
+  it('writes what the answer is made of: a status as a number or a ${name}, headers, and a map variable', () => {
+    renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {}, responseHeaders: { Location: '/x' } });
+    const status = screen.getByLabelText('Response Status Code') as HTMLInputElement;
+    expect(status.value).toBe('200');
+    fireEvent.change(status, { target: { value: '201' } });
+    expect(lastProps['responseStatusCode']).toBe(201);
+    fireEvent.change(status, { target: { value: '${status}' } });
+    expect(lastProps['responseStatusCode']).toBe('${status}');
+    expect(status.value).toBe('${status}');
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '/orders/${id}' } });
+    expect(lastProps['responseHeaders']).toEqual({ Location: '/orders/${id}' });
+    fireEvent.change(screen.getByLabelText('Response Headers Variable'), { target: { value: 'replyHeaders' } });
+    expect(lastProps['responseHeadersVariable']).toBe('replyHeaders');
+  });
+
+  it('writes whether paths below the path are accepted', () => {
+    renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {} });
+    fireEvent.click(screen.getByLabelText('Accept paths below it too'));
+    expect(lastProps['matchSubpaths']).toBe(true);
+  });
+
   it('shows UTF-8 for a channel saved without a body charset, and writes the one chosen', () => {
     renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {} });
     expect(screen.getByLabelText('Body Charset').textContent).toBe('UTF-8');

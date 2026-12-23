@@ -142,12 +142,11 @@ describe('an HTTP Sender', () => {
 });
 
 describe('an HTTP Listener', () => {
-  it('with Mirth\'s defaults says in its answer\'s Content-Type that it is UTF-8, and that it takes one method', () => {
+  it('with Mirth\'s defaults says in its answer\'s Content-Type that it is UTF-8, and takes every method', () => {
     const result = listener();
     expect(result.holds).toEqual({});
-    expect(result.warnings).toHaveLength(2);
-    expect(answered(result)).toMatchObject({ responseContentType: 'text/plain; charset=UTF-8' });
-    expectWarned(result, 'takes only POST');
+    expect(result.warnings).toHaveLength(1);
+    expect(answered(result)).toMatchObject({ responseContentType: 'text/plain; charset=UTF-8', method: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] });
   });
 
   it('that gives the channel an XML document of the request holds it', () => {
@@ -163,7 +162,7 @@ describe('an HTTP Listener', () => {
   });
 
   it('says nothing of the XML settings while they are off', () => {
-    expect(listener({ includeMetadata: 'true' }).warnings).toHaveLength(2);
+    expect(listener({ includeMetadata: 'true' }).warnings).toHaveLength(1);
   });
 
   it('whose answer is decoded from base64 holds the channel, unless it answers nothing', () => {
@@ -172,20 +171,66 @@ describe('an HTTP Listener', () => {
     expect(listener({ responseDataTypeBinary: 'true' }, 'None').holds).toEqual({});
   });
 
-  it('whose status a message fills holds the channel: a caller told of a failure would be told 200', () => {
-    const result = listener({ responseStatusCode: '${status}' });
-    expectHeld(result, 'answers with the status ${status}');
+  it.each(['${status}', '$status', '$!{status}'])('whose status a message fills has it filled here: %s', (status) => {
+    const result = listener({ responseStatusCode: status });
+    expect(result.holds).toEqual({});
+    expectWarned(result, 'lost here when that script then throws');
+    expect(answered(result)).toMatchObject({ responseStatusCode: '${status}' });
+    expect(validateConnectorProperties('HTTP', 'source', answered(result)).ok).toBe(true);
+  });
+
+  it.each(["${maps.get('status')}", '$status.code', '#if($failed)500#end'])('whose status Mirth works out holds the channel: a caller told of a failure would be told 200: %s', (status) => {
+    const result = listener({ responseStatusCode: status });
+    expectHeld(result, `answers with the status ${status}`);
     expect(answered(result)).not.toHaveProperty('responseStatusCode');
   });
 
-  it('names the headers of its answer, never their values', () => {
-    const result = listener({ responseHeaders: table(['X-Key', 'secret'], ['Location', '/x']) });
-    expectWarned(result, 'the headers X-Key, Location');
-    expect(result.warnings.join()).not.toContain('secret');
+  it('with a status of its own says that Mirth gives it for a message that failed too', () => {
+    const result = listener({ responseStatusCode: '202' });
+    expect(answered(result)).toMatchObject({ responseStatusCode: 202 });
+    expectWarned(result, 'answers 202 in Mirth also when the message failed');
+  });
+
+  it('answers with its headers, and fills them', () => {
+    const result = listener({ responseHeaders: table(['X-Key', 'secret'], ['Location', '/orders/$id'], ['X-Cost', '$5']), responseContentType: '${type}' });
+    expect(result).toMatchObject({ holds: {}, warnings: [expect.stringContaining('415')] });
+    expect(answered(result)).toMatchObject({ responseHeaders: { 'Content-Type': '${type}', 'X-Key': 'secret', Location: '/orders/${id}', 'X-Cost': '$5' } });
+    expect(validateConnectorProperties('HTTP', 'source', answered(result)).ok).toBe(true);
+  });
+
+  it('takes its headers from a map variable, and none of those Mirth ignores then', () => {
+    const result = listener({ useResponseHeadersVariable: 'true', responseHeadersVariable: 'hdrs', responseHeaders: table(['X-Old', 'unused']) });
+    expect(result.warnings).toHaveLength(1);
+    expect(answered(result)).toMatchObject({ responseHeadersVariable: 'hdrs' });
+    expect(answered(result)).not.toHaveProperty('responseHeaders');
   });
 
   it.each([
-    ['answer headers of a map variable', { useResponseHeadersVariable: 'true', responseHeadersVariable: 'hdrs', responseHeaders: table(['X-Old', 'unused']) }, 'the headers in the map variable "hdrs"'],
+    ['the server sets itself', table(['Content-Length', '7']), 'Content-Length'],
+    ['has a name that a message fills', table(['X-${name}', 'secret']), 'X-${name}'],
+    ['Mirth works out', table(['X-Date', "${date.get('yyyy')}secret"]), 'X-Date'],
+    ['cannot be joined into one', '<entry><string>Set-Cookie</string><list><string>a=secret</string><string>b=2</string></list></entry>', 'Set-Cookie'],
+  ])('leaves out a header that %s and names it, never its value', (_what, responseHeaders, name) => {
+    const result = listener({ responseHeaders });
+    expectWarned(result, `the header ${name}`);
+    expect(result.warnings.join()).not.toContain('secret');
+    expect(answered(result)).not.toHaveProperty('responseHeaders');
+  });
+
+  it('that answers on receipt leaves out what no script has set by then', () => {
+    const changed = { responseStatusCode: '${status}', responseContentType: '${type}', responseHeaders: table(['Location', '${id}'], ['X-Kept', 'yes']) };
+    const result = listener(changed, 'Auto-generate (Before processing)');
+    expect(result.holds).toEqual({});
+    expect(answered(result)).toMatchObject({ responseHeaders: { 'X-Kept': 'yes' } });
+    expect(answered(result)).not.toHaveProperty('responseStatusCode');
+    expectWarned(result, 'the status ${status}');
+    expectWarned(result, 'the header Location');
+    const byVariable = listener({ useResponseHeadersVariable: 'true', responseHeadersVariable: 'hdrs' }, 'Auto-generate (Before processing)');
+    expectWarned(byVariable, 'the headers in the map variable "hdrs"');
+    expect(answered(byVariable)).not.toHaveProperty('responseHeadersVariable');
+  });
+
+  it.each([
     ['another charset for its answer', { charset: 'windows-1252' }, 'answers in windows-1252'],
     ['the server\'s default charset for its answer', { charset: 'DEFAULT_ENCODING' }, 'answers in the Mirth server\'s default charset'],
     ['static resources', { staticResources: '<com.mirth.connect.connectors.http.HttpStaticResource><contextPath>/a</contextPath></com.mirth.connect.connectors.http.HttpStaticResource><com.mirth.connect.connectors.http.HttpStaticResource><contextPath>/b</contextPath></com.mirth.connect.connectors.http.HttpStaticResource>' }, 'serves static resources (/a, /b)'],

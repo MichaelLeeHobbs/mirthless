@@ -1,9 +1,12 @@
 // A Mirth HTTP Sender and HTTP Listener: what they become here, and what of them does not (D-301).
 // What would change a message, or an answer that says whether it was taken, holds the channel.
 
+import { HTTP_SOURCE_METHODS, isServerReplyHeader } from '@galvanigraph/core-models';
 import { isPlainObject, trimEndOf } from '@galvanigraph/core-util';
 import { answerWait, type AnswerWait } from './mirth-answer-wait.js';
 import { httpListenerAuth } from './mirth-not-carried.js';
+import { isVariableName } from './mirth-references.js';
+import { RESPONDS_ON_RECEIPT } from './mirth-running.js';
 import { getBoolean, getString, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -137,28 +140,101 @@ export function httpSenderWarnings(propsNode: Record<string, unknown>, destinati
   return warnings;
 }
 
-/** A status Mirth fills for each message; a script sets it to tell the caller that something failed. */
-function filledStatus(propsNode: Record<string, unknown>): string | null {
+/** Velocity also reads `$name` and `$!{name}`, but `$name.x` and `$name(` as code. */
+const VARIABLE_REFERENCE = /\$!?(?:\{([\w-]+)\}|([A-Za-z_]\w*)(?![\w(]|\.[A-Za-z_]))/g;
+/** What Velocity works out, unlike the dollar of a price. */
+const CODE = /\$!?[A-Za-z_{]|#[A-Za-z{]/;
+
+/** The same text with its variables as `${name}`; null when Mirth's template engine works out more than a variable. */
+function asPlaceholders(value: string): string | null {
+  const names: string[] = [];
+  const rest = value.replace(VARIABLE_REFERENCE, (whole: string, braced?: string, bare?: string) => {
+    const name = braced ?? bare ?? '';
+    if (!isVariableName(name)) return whole;
+    names.push(name);
+    return '';
+  });
+  if (names.length === 0 && !value.includes('$')) return value;
+  return CODE.test(rest) ? null : value.replace(VARIABLE_REFERENCE, (_whole: string, braced?: string, bare?: string) => `\${${braced ?? bare ?? ''}}`);
+}
+
+function answersOnReceipt(propsNode: Record<string, unknown>): boolean {
+  return getString(sourceGroup(propsNode) ?? {}, 'responseVariable') === RESPONDS_ON_RECEIPT;
+}
+
+/** Undefined for a status that is not carried, which is then 200, as for one Mirth cannot read. */
+function answerStatus(propsNode: Record<string, unknown>): number | string | undefined {
   const status = text(propsNode, 'responseStatusCode');
-  return status.includes('$') ? status : null;
+  if (status.includes('$')) return answersOnReceipt(propsNode) ? undefined : asPlaceholders(status) ?? undefined;
+  const code = Number(status);
+  return Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
+}
+
+interface AnswerHeader {
+  readonly name: string;
+  readonly value: string;
+  /** Why it is left out. */
+  readonly lost: string | null;
+}
+
+function lostHeader(propsNode: Record<string, unknown>, [name, value]: readonly [string, string]): string | null {
+  if (isServerReplyHeader(name)) return 'which GalvaniGraph sets itself';
+  if (name.includes('$')) return 'whose name GalvaniGraph does not fill: set it in a script, in the map that responseHeadersVariable names';
+  if (value.includes('$') && answersOnReceipt(propsNode)) return 'which is filled for each message, and here the answer goes out before any script has run';
+  return asPlaceholders(value) === null ? 'whose value Mirth\'s template engine works out: set it in a script, in the map that responseHeadersVariable names' : null;
+}
+
+/** A Set-Cookie that comes twice, which cannot be joined into one header as others can. */
+function cookieNames(propsNode: Record<string, unknown>): readonly string[] {
+  const list = propsNode['responseHeaders'];
+  if (!isPlainObject(list)) return [];
+  return toRecordList(list['entry']).filter((entry) => stringList(entry['list']).length > 1)
+    .flatMap((entry) => stringList(entry).slice(0, 1)).filter((name) => name.toLowerCase() === 'set-cookie');
+}
+
+/** A Content-Type that a message fills is a header like the others here. */
+function answerHeaders(propsNode: Record<string, unknown>): readonly AnswerHeader[] {
+  const contentType = text(propsNode, 'responseContentType');
+  const rows = getBoolean(propsNode, 'useResponseHeadersVariable', false) ? {} : linkedMap(propsNode['responseHeaders']);
+  const cookies = cookieNames(propsNode);
+  return Object.entries({ ...(contentType.includes('$') ? { 'Content-Type': contentType } : {}), ...rows }).map(([name, value]) => ({
+    name, value: asPlaceholders(value) ?? value,
+    lost: cookies.includes(name) ? 'which comes more than once: set it in a script as a list, in the map that responseHeadersVariable names' : lostHeader(propsNode, [name, value]),
+  }));
+}
+
+/** The map variable with the headers of the answer; null for none, or for one no script has set in time. */
+function answerHeadersVariable(propsNode: Record<string, unknown>): string | null {
+  const variable = getBoolean(propsNode, 'useResponseHeadersVariable', false) ? text(propsNode, 'responseHeadersVariable') : '';
+  return variable === '' ? null : variable;
+}
+
+function answerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
+  const headers = answerHeaders(propsNode).filter(({ lost }) => lost === null).map(({ name, value }) => [name, value] as const);
+  const contentType = text(propsNode, 'responseContentType');
+  const variable = answersOnReceipt(propsNode) ? null : answerHeadersVariable(propsNode);
+  const status = answerStatus(propsNode);
+  return {
+    ...(contentType === '' || contentType.includes('$') ? {} : { responseContentType: getBoolean(propsNode, 'responseDataTypeBinary', false) ? contentType : labelledUtf8(contentType) }),
+    ...(status === undefined ? {} : { responseStatusCode: status }),
+    ...(headers.length === 0 ? {} : { responseHeaders: Object.fromEntries(headers) }),
+    ...(variable === null ? {} : { responseHeadersVariable: variable }),
+  };
 }
 
 /**
- * Mirth's HTTP Listener serves every path under its context path (empty: all
- * paths) and answers with its configured content type and status.
+ * Mirth's HTTP Listener takes every method, serves every path under its context path (empty: all
+ * paths) and answers with its configured content type, status and headers.
  */
 export function httpListenerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const contextPath = getString(propsNode, 'contextPath') ?? '';
-  const result: Record<string, unknown> = {
+  return {
     path: contextPath.startsWith('/') ? contextPath : `/${contextPath}`,
     matchSubpaths: true,
+    method: [...HTTP_SOURCE_METHODS],
     ...httpListenerAuth(propsNode),
+    ...answerProperties(propsNode),
   };
-  const contentType = getString(propsNode, 'responseContentType');
-  if (contentType) result['responseContentType'] = getBoolean(propsNode, 'responseDataTypeBinary', false) ? contentType : labelledUtf8(contentType);
-  const status = Number(getString(propsNode, 'responseStatusCode') ?? '');
-  if (Number.isInteger(status) && status >= 100 && status <= 599) result['responseStatusCode'] = status;
-  return result;
 }
 
 function answersNothing(propsNode: Record<string, unknown>): boolean {
@@ -175,8 +251,8 @@ function listenerChanges(propsNode: Record<string, unknown>): readonly string[] 
     const metadata = wrapsAll || getBoolean(propsNode, 'includeMetadata', false) ? ', with its headers and parameters' : '';
     changes.push(`gives the channel an XML document of the request${parts}${metadata} in Mirth, and GalvaniGraph would give it the body (the rest is in the source map)`);
   }
-  const status = filledStatus(propsNode);
-  if (status !== null) changes.push(`answers with the status ${status} in Mirth, and GalvaniGraph would answer 200 to every message it takes, also where that is meant to say it failed`);
+  const status = text(propsNode, 'responseStatusCode');
+  if (!answersOnReceipt(propsNode) && asPlaceholders(status) === null) changes.push(`answers with the status ${status} in Mirth, and GalvaniGraph would answer 200 to every message it takes, also where that is meant to say it failed`);
   if (getBoolean(propsNode, 'responseDataTypeBinary', false) && !answersNothing(propsNode)) {
     changes.push('decodes its answer from base64 in Mirth, and GalvaniGraph would answer the base64 text');
   }
@@ -188,12 +264,6 @@ export function httpListenerHold(propsNode: Record<string, unknown>): string | n
   return changes.length === 0 ? null : `its HTTP Listener ${changes.join('; it ')}`;
 }
 
-function answerHeaders(propsNode: Record<string, unknown>): string | null {
-  if (getBoolean(propsNode, 'useResponseHeadersVariable', false)) return `the headers in the map variable "${text(propsNode, 'responseHeadersVariable')}"`;
-  const names = Object.keys(linkedMap(propsNode['responseHeaders']));
-  return names.length === 0 ? null : `the headers ${names.join(', ')}`;
-}
-
 function staticPaths(propsNode: Record<string, unknown>): readonly string[] {
   const list = propsNode['staticResources'];
   return isPlainObject(list) ? Object.values(list).flatMap(toRecordList).map((resource) => text(resource, 'contextPath').split('?')[0] ?? '') : [];
@@ -201,8 +271,20 @@ function staticPaths(propsNode: Record<string, unknown>): readonly string[] {
 
 function answerWarnings(propsNode: Record<string, unknown>, prefix: string): readonly string[] {
   const warnings: string[] = [];
-  const headers = answerHeaders(propsNode);
-  if (headers !== null) warnings.push(`${prefix} answers with ${headers} in Mirth; GalvaniGraph's answer has only its Content-Type`);
+  const status = text(propsNode, 'responseStatusCode');
+  if (typeof answerStatus(propsNode) === 'number') {
+    warnings.push(`${prefix} answers ${status} in Mirth also when the message failed; GalvaniGraph answers 500 then (errorStatusCode), so that the caller learns of it`);
+  } else if (answerStatus(propsNode) !== undefined) {
+    warnings.push(`${prefix} takes the status of its answer from a script. What a script puts in a map is lost here when that script then throws, so the caller gets 500 (errorStatusCode); set the status in an earlier script, or do not throw after setting it`);
+  }
+  for (const { name, lost } of answerHeaders(propsNode)) {
+    if (lost !== null) warnings.push(`${prefix} answers without the header ${name}, ${lost}`);
+  }
+  if (answersOnReceipt(propsNode)) {
+    const variable = answerHeadersVariable(propsNode);
+    const early = [...(status.includes('$') ? [`the status ${status}, but 200`] : []), ...(variable === null ? [] : [`the headers in the map variable "${variable}"`])];
+    warnings.push(...early.map((what) => `${prefix} answers without ${what}, because the answer goes out before any script has run`));
+  }
   const charset = getBoolean(propsNode, 'responseDataTypeBinary', false) ? null : otherCharset(getString(propsNode, 'charset')?.trim() ?? null);
   if (charset !== null) warnings.push(`${prefix} answers in ${charset === SERVER_DEFAULT ? 'the Mirth server\'s default charset' : charset}; GalvaniGraph answers in UTF-8 and says so`);
   const paths = staticPaths(propsNode);
@@ -219,7 +301,6 @@ export function httpListenerWarnings(propsNode: Record<string, unknown>, channel
   const prefix = `Channel "${channelName}": the HTTP Listener`;
   const warnings = [
     `${prefix} refuses (415) text that is not UTF-8 unless its charset is declared or bodyCharset is set; Mirth reads it as ISO-8859-1`,
-    `${prefix} takes only POST and refuses (405) any other method, which Mirth takes; set its method if callers use another`,
     ...listenerChanges(propsNode).map((change) => `${prefix} ${change}`),
     ...answerWarnings(propsNode, prefix),
   ];

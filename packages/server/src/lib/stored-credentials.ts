@@ -48,7 +48,10 @@ const SOURCE_KEYS: Readonly<Record<SourceConnectorType, ConnectorKeys>> = {
   },
   HTTP: {
     deciding: ['host', 'port', 'path', 'matchSubpaths', 'auth', 'scheme', 'tls'],
-    free: ['method', 'responseContentType', 'responseStatusCode', 'errorStatusCode', 'maxBodyBytes', 'bodyCharset', ...SOURCE_COMMON],
+    free: [
+      'method', 'responseContentType', 'responseStatusCode', 'responseHeaders', 'responseHeadersVariable', 'errorStatusCode', 'maxBodyBytes', 'bodyCharset',
+      ...SOURCE_COMMON,
+    ],
     credentials: [],
   },
   FILE: withoutCredentials(

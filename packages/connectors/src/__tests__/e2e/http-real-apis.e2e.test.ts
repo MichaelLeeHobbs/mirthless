@@ -6,7 +6,7 @@ import { freePort } from '../../__fixtures__/free-port.js';
 import { startPartner, type HttpPartner, type PartnerAnswer } from '../../__fixtures__/http-partner.js';
 import { HttpDispatcher, type HttpDispatcherConfig } from '../../http/http-dispatcher.js';
 import { HttpReceiver, type HttpReceiverConfig } from '../../http/http-receiver.js';
-import { deployChannel, type ChannelSpec, type DeployedChannel } from './support/e2e-harness.js';
+import { CaptureDestination, deployChannel, type ChannelSpec, type DeployedChannel } from './support/e2e-harness.js';
 
 const CHANNEL = '00000000-0000-0000-0000-connhttp0342';
 
@@ -50,5 +50,57 @@ describe('an HTTP destination', () => {
     await expect.poll(() => channel?.store.contentOf(1, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('409 /orders/7 late+partial duplicate');
     expect(channel?.store.connectorMessages.find((c) => c.metaDataId === 1)?.status).toBe('SENT');
     expect(partner.requests.map((r) => r.body)).toEqual(['order 7']);
+  });
+});
+
+describe('an HTTP source', () => {
+  const REPLY: Partial<HttpReceiverConfig> = { responseStatusCode: '${status}', responseHeaders: { 'X-Order': '${order}' }, responseHeadersVariable: 'replyHeaders' };
+
+  it('CONN-HTTP-09: answers with the status, the headers and the body that scripts made', async () => {
+    const url = await listen({
+      transformer: 'channelMap.order = msg;',
+      destinations: [],
+      postprocessor: "channelMap.status = 201; channelMap.replyHeaders = { Location: '/orders/' + channelMap.order, 'Set-Cookie': ['a=1', 'b=2'] }; return 'created';",
+    }, REPLY);
+
+    const answer = await fetch(url, { method: 'POST', body: '7' });
+    expect(answer.status).toBe(201);
+    expect(Object.fromEntries(answer.headers)).toMatchObject({ 'x-order': '7', location: '/orders/7' });
+    expect(answer.headers.getSetCookie()).toEqual(['a=1', 'b=2']);
+    expect(await answer.text()).toBe('created');
+  });
+
+  it('CONN-HTTP-09: tells a caller why its message failed, and never of a success', async () => {
+    const url = await listen({ filter: 'channelMap.status = msg; return true;', transformer: "throw new Error('no such order');", destinations: [] }, REPLY);
+
+    expect((await fetch(url, { method: 'POST', body: '404' })).status).toBe(404);
+    expect((await fetch(url, { method: 'POST', body: '200' })).status).toBe(500);
+  });
+
+  it('CONN-HTTP-09: answers the error status when the script that sets one then fails, because its maps go with it', async () => {
+    const url = await listen({ transformer: "channelMap.status = '404'; throw new Error('no such order');", destinations: [] }, REPLY);
+
+    expect((await fetch(url, { method: 'POST', body: '7' })).status).toBe(500);
+  });
+
+  it('CONN-HTTP-09: lets no value from a message start a header of its own', async () => {
+    const url = await listen({ transformer: 'channelMap.order = msg;', destinations: [] }, REPLY);
+
+    const answer = await fetch(url, { method: 'POST', body: '7\r\nSet-Cookie: session=stolen' });
+    expect(answer.status).toBe(500);
+    expect(answer.headers.getSetCookie()).toEqual([]);
+    expect(answer.headers.has('x-order')).toBe(false);
+  });
+
+  it('CONN-HTTP-08: takes the methods it is set to, tells the scripts which, and refuses the others', async () => {
+    const sink = new CaptureDestination();
+    const url = await listen({ transformer: "return sourceMap.method + ' ' + sourceMap.path;", destinations: [{ metaDataId: 1, name: 'Orders', connector: sink }] },
+      { method: ['GET', 'DELETE'], matchSubpaths: true });
+
+    expect((await fetch(`${url}/7`)).status).toBe(200);
+    expect((await fetch(`${url}/8`, { method: 'DELETE' })).status).toBe(200);
+    const refused = await fetch(url, { method: 'POST', body: 'x' });
+    expect([refused.status, refused.headers.get('allow')]).toEqual([405, 'GET, DELETE']);
+    expect(sink.received.map((m) => m.content)).toEqual(['GET /in/7', 'DELETE /in/8']);
   });
 });

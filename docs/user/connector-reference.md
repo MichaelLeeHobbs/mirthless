@@ -198,7 +198,7 @@ On the destination, any `tls` object turns TLS on, even an empty one, and the pa
 
 ### HTTP: what it does
 
-The source runs an HTTP or HTTPS server on its own port and accepts requests on one path and one method. A wrong method gets 405, a wrong path 404, failed authentication 401, a body over `maxBodyBytes` 413, and a request to a channel that has just been undeployed 503. An accepted request answers `responseStatusCode` (a filtered message counts as accepted); a pipeline failure, or any other error in handling it, answers `errorStatusCode`. With the channel's response mode "None" the answer is that status without a body.
+The source runs an HTTP or HTTPS server on its own port and accepts requests on one path, or with `matchSubpaths` on every path below it too, and with the methods in `method`. Another method gets 405, with the ones it takes in `Allow`, another path 404, failed authentication 401, a body over `maxBodyBytes` 413, and a request to a channel that has just been undeployed 503. An accepted request answers `responseStatusCode` (a filtered message counts as accepted); a pipeline failure, or any other error in handling it, answers `errorStatusCode`. With the channel's response mode "None" the answer is that status without a body. A script can choose [the status and the headers](#a-status-and-headers-of-your-own).
 
 A stop or a pause takes no new messages: one that comes on a connection still open gets 503, and the connection is closed. A message already in the pipeline is answered first, however long it takes, and its sender then has 15 seconds to read the answer. A body still arriving has 5 seconds, and then its sender gets 503 (413 if it is over `maxBodyBytes` by then). A halt closes every connection at once.
 
@@ -220,6 +220,34 @@ Part of an answer is never stored as if it were all of it (D-474). An answer lar
 
 Besides the headers you set, each request has `Accept: */*`, `Accept-Language: *`, `Sec-Fetch-Mode: cors`, `User-Agent: node`, an `Accept-Encoding` and its `Content-Length`. A header of your own with one of these names takes its place, except `Content-Length` and `Transfer-Encoding`, which are always the server's own. An idle connection is used again for up to 4 seconds. The server goes through the proxy in `HTTP_PROXY` and `HTTPS_PROXY` only when it runs with `NODE_USE_ENV_PROXY=1`.
 
+#### A status and headers of your own
+
+A script says in a map what the caller gets, and the source's settings say where to look (D-583):
+
+```js
+// Response Status Code: ${status}, response header Location: /orders/${orderId}
+channelMap.status = 201;
+channelMap.orderId = '7';
+// Response Headers Variable: replyHeaders
+channelMap.replyHeaders = { 'Cache-Control': 'no-store', 'Set-Cookie': ['a=1', 'b=2'] };
+```
+
+- A name is looked up in the response, channel and connector map, then in the global maps and the configuration map, as they are after the message's last script, and then in the source map. So `${path}` works too.
+- Without a value, `responseStatusCode` is 200 and a header is left out.
+- A message that failed gets the status only when it is from 400 up, with the headers and the response that go with it. With any other, and with a fixed `responseStatusCode`, its caller gets `errorStatusCode`: nobody is told that a failed message was taken. A script that throws takes what it had put in the maps with it, so set the status in an earlier script, or end without throwing.
+- A status that is not 200 to 599, and a header that holds a line break or another character no header may have, are never written: the caller gets `errorStatusCode`, and the log names the header, not its value. So nothing in a message can add a header or a second answer.
+- The server sets `Content-Length`, `Content-Encoding`, `Transfer-Encoding`, `Connection` and the like itself. `responseHeaders` refuses to deploy with one, and one in the variable is left out, so the `headers` of a partner's answer can be handed on as they are.
+
+| Response mode | What the caller gets |
+|---|---|
+| On receipt | The status and the headers that are fixed. No script has run yet, so a `${name}` or a `responseHeadersVariable` refuses to deploy. |
+| After source transformer | What the scripts set, the postprocessor and the scripts of a destination that was sent to at once included. The body is the first response of a destination. A destination that failed does not count: only a failure up to the source transformer gives a caller `errorStatusCode`. |
+| After destinations | The same, but a destination that failed counts. |
+| Postprocessor, Destination | The same, with the response of the postprocessor or the destination as the body. |
+| None | The same, without a body. |
+
+A batch (`processBatch`) is answered once: for its first message that failed, or else its last.
+
 ### HTTP security
 
 Set `scheme` to `HTTPS` and pick certificates from the certificate store. At deploy the server replaces the certificate IDs with PEM.
@@ -235,11 +263,13 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `port` | Yes | Port to listen on. |
 | `host` | No | Interface to bind. Defaults to `0.0.0.0`. |
 | `path` | No | Path to accept, `/` by default. Must start with `/`. |
-| `matchSubpaths` | No | `true` also accepts any path below `path` (`/api` takes `/api/report`, not `/apix`). API or Mirth import only. |
-| `method` | No | The one method accepted: `GET`, `POST` (default), `PUT`, `PATCH` or `DELETE`, in any case. |
+| `matchSubpaths` | No | `true` also accepts any path below `path` (`/api` takes `/api/report`, not `/apix`). Scripts find the path of a request in `sourceMap.path`. |
+| `method` | No | The method accepted, or a list of them: `GET`, `POST` (default), `PUT`, `PATCH`, `DELETE`, `HEAD` or `OPTIONS`, in any case. Scripts find the one of a request in `sourceMap.method`. |
 | `responseContentType` | No | Content-Type of the reply. |
-| `responseStatusCode` | No | Status for an accepted message, 100 to 599; `200` by default. |
-| `errorStatusCode` | No | Status when the pipeline fails or the request cannot be handled, 100 to 599; `500` by default. |
+| `responseStatusCode` | No | Status for an accepted message, 100 to 599; `200` by default. Or a text with `${name}`, for [one that a script sets](#a-status-and-headers-of-your-own). |
+| `responseHeaders` | No | More headers of the reply. Values may use `${name}`. A `Content-Type` here takes the place of `responseContentType`. |
+| `responseHeadersVariable` | No | The map variable in which a script puts headers, by name. They take the place of those in `responseHeaders`. |
+| `errorStatusCode` | No | Status when the pipeline fails and no script set one, or the request cannot be handled, 100 to 599; `500` by default. |
 | `maxBodyBytes` | No | Largest request body, both as received and once decompressed; a larger one gets 413. |
 | `bodyCharset` | No | How a body is read when its Content-Type declares no charset: `utf-8` (default), `latin1` (ISO-8859-1) or `windows-1252`. A declared charset wins over these. `base64` keeps the bytes of every body, text included, whatever its Content-Type says. The `charset` key older editors saved is still ignored. |
 | `auth.type` | No | `BASIC` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. API only. |
@@ -272,8 +302,7 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 ### HTTP limits
 
 - Redirects are not followed; set the final URL.
-- The source's `auth`, `matchSubpaths`, and the destination's `parameters` and `basicAuth` have no editor control.
-- The source accepts one method per connector.
+- The source's `auth`, and the destination's `parameters` and `basicAuth` have no editor control.
 - `bodyCharset` applies to the whole connector; the source cannot keep some content types as base64 and read the rest as text.
 
 ## FILE

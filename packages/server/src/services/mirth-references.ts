@@ -73,9 +73,12 @@ export interface ImportedConnector {
   readonly properties: Readonly<Record<string, unknown>>;
 }
 
+/** What a source answers its sender with, from the variables of the message. */
+const ANSWER_KEYS: ReadonlySet<string> = new Set(['responseStatusCode', 'responseHeaders']);
+
 /** The built-in names of a setting filled for each message; null for one read once, at deploy. */
 function perMessageValues(connector: ImportedConnector, key: string): readonly string[] | null {
-  if (connector.direction === 'source') return null;
+  if (connector.direction === 'source') return connector.type === 'HTTP' && ANSWER_KEYS.has(key) ? [] : null;
   if (key === 'template') return TEMPLATE_VALUES;
   return PER_MESSAGE[connector.type]?.[key] ?? null;
 }

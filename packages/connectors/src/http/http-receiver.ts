@@ -1,15 +1,16 @@
 import * as http from 'node:http';
 import * as https from 'node:https';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { tryCatch, type Result } from '@galvanigraph/core-util';
-import { DEFAULT_MAX_BODY_BYTES, type QueueCharset } from '@galvanigraph/core-models';
-import type { SourceConnectorRuntime, MessageDispatcher, RawMessage } from '../base.js';
+import { hasPlaceholderText, recordLookup, tryCatch, type PlaceholderLookup, type Result } from '@galvanigraph/core-util';
+import { DEFAULT_MAX_BODY_BYTES, HTTP_SOURCE_METHODS, type QueueCharset } from '@galvanigraph/core-models';
+import type { DispatchResult, SourceConnectorRuntime, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure } from '../base.js';
 import type { TlsServerOptions } from '../tls.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { Decompressor } from './decompression.js';
 import { HttpListener, type Exchange } from './http-listener.js';
 import { RefusedBodyError, stopping } from './refused-body.js';
+import { ReplyError, replyHeaders, replyStatus, replyVariables, type ReplyConfig, type ReplyHead } from './reply-head.js';
 import { readRequestBody, type RequestBody } from './request-body.js';
 
 /** Hashing first keeps the length from leaking and meets timingSafeEqual's equal-length rule. */
@@ -35,7 +36,7 @@ function missingCredential(auth: HttpAuthConfig | undefined): string | undefined
   return auth.username && auth.password ? undefined : 'auth type BASIC needs a username and a password';
 }
 
-export interface HttpReceiverConfig {
+export interface HttpReceiverConfig extends ReplyConfig {
   readonly host: string;
   readonly port: number;
   readonly path: string;
@@ -44,9 +45,7 @@ export interface HttpReceiverConfig {
    * source map carries the request path as `path` and, under Mirth's name, `contextPath`.
    */
   readonly matchSubpaths?: boolean | undefined;
-  readonly method: string;
-  readonly responseContentType: string;
-  readonly responseStatusCode: number;
+  readonly method: string | readonly string[];
   /** For a failed pipeline dispatch, or an error in handling the request. */
   readonly errorStatusCode: number;
   readonly maxBodyBytes: number;
@@ -73,8 +72,20 @@ function withoutCredentials(headers: http.IncomingHttpHeaders): Record<string, s
   return safe;
 }
 
+/** What the scripts of the message left in its maps comes before what the request said. */
+function replyLookup(result: DispatchResult, raw: RawMessage): PlaceholderLookup {
+  const variables = recordLookup(result.variables ?? {});
+  const request = recordLookup(raw.sourceMap);
+  return (name) => {
+    const value = variables(name);
+    return hasPlaceholderText(value) ? value : request(name);
+  };
+}
+
 export class HttpReceiver implements SourceConnectorRuntime {
   private readonly config: HttpReceiverConfig;
+  private readonly methods: readonly string[];
+  private readonly replyVariables: readonly string[];
   private readonly logger: ConnectorLogger;
   private readonly decompressor: Decompressor;
   private listener: HttpListener | null = null;
@@ -82,6 +93,8 @@ export class HttpReceiver implements SourceConnectorRuntime {
 
   constructor(config: HttpReceiverConfig, logger?: ConnectorLogger) {
     this.config = config;
+    this.methods = [config.method].flat().map((method) => method.toUpperCase());
+    this.replyVariables = replyVariables(config);
     this.logger = logger ?? createConnectorLogger('HTTP');
     this.decompressor = new Decompressor(config.maxBodyBytes);
   }
@@ -95,10 +108,9 @@ export class HttpReceiver implements SourceConnectorRuntime {
       if (!this.config.port || this.config.port < 1 || this.config.port > 65535) {
         throw new Error(`Invalid port: ${String(this.config.port)}`);
       }
-      const validMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-      if (!validMethods.includes(this.config.method.toUpperCase())) {
-        throw new Error(`Invalid method: ${this.config.method}`);
-      }
+      const known: readonly string[] = HTTP_SOURCE_METHODS;
+      const unknown = this.methods.find((method) => !known.includes(method));
+      if (unknown !== undefined || this.methods.length === 0) throw new Error(`Invalid method: ${unknown ?? 'none'}`);
       if (this.config.tls && (!this.config.tls.cert || !this.config.tls.key)) {
         throw new Error('TLS requires both cert and key');
       }
@@ -156,7 +168,8 @@ export class HttpReceiver implements SourceConnectorRuntime {
 
   private async handleRequest(exchange: Exchange): Promise<void> {
     const { req, res } = exchange;
-    if (req.method?.toUpperCase() !== this.config.method.toUpperCase()) {
+    if (!this.methods.includes(req.method?.toUpperCase() ?? '')) {
+      res.setHeader('Allow', this.methods.join(', '));
       this.writePlain(res, 405, 'Method Not Allowed');
       return;
     }
@@ -230,19 +243,42 @@ export class HttpReceiver implements SourceConnectorRuntime {
       return;
     }
 
-    const result = await dispatcher(raw);
+    const result = await dispatcher(this.replyVariables.length === 0 ? raw : { ...raw, variablesWanted: this.replyVariables });
 
     const failure = dispatchFailure(result);
-    if (result.ok && failure === null) {
-      res.writeHead(this.config.responseStatusCode, { 'Content-Type': this.config.responseContentType });
-      res.end(result.value.response ?? '');
-      return;
+    if (failure !== null) {
+      if (!result.ok && halted.aborted) this.logger.warn(errorInfo(failure), 'Pipeline did not take the request while the source was being halted');
+      else this.logger.error(errorInfo(failure), 'Pipeline dispatch failed');
     }
+    const head = result.ok ? this.replyHead(result.value, raw, failure !== null) : null;
+    if (result.ok && head !== null) this.writeReply(res, head, result.value.response);
+    else this.writeFailure(res);
+  }
 
-    // The pipeline failed, or took the message and recorded an error. Either
-    // way surface an error status so the sender never believes it succeeded.
-    if (!result.ok && halted.aborted) this.logger.warn(errorInfo(failure), 'Pipeline did not take the request while the source was being halted');
-    else this.logger.error(errorInfo(failure), 'Pipeline dispatch failed');
+  /**
+   * Null for the error status, so that the sender never believes in a success: the message failed and no
+   * script chose a status that says so, or what a script set cannot be written.
+   */
+  private replyHead(result: DispatchResult, raw: RawMessage, failed: boolean): ReplyHead | null {
+    const lookup = replyLookup(result, raw);
+    try {
+      const status = replyStatus(this.config, lookup);
+      if (failed && (typeof this.config.responseStatusCode === 'number' || status < 400)) return null;
+      return { status, headers: replyHeaders(this.config, lookup) };
+    } catch (err) {
+      if (!(err instanceof ReplyError)) throw err;
+      this.logger.error({ messageId: result.messageId, problem: err.message }, 'The answer that the channel made cannot be sent; its sender gets the error status');
+      return null;
+    }
+  }
+
+  private writeReply(res: http.ServerResponse, { status, headers }: ReplyHead, body = ''): void {
+    for (const [name, value] of headers) res.setHeader(name, value);
+    res.writeHead(status);
+    res.end(body);
+  }
+
+  private writeFailure(res: http.ServerResponse): void {
     res.writeHead(this.config.errorStatusCode, { 'Content-Type': this.config.responseContentType });
     res.end();
   }

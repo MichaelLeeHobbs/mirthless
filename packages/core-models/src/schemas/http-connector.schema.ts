@@ -21,6 +21,19 @@ import { clientTlsRefSchema, queueCharsetSchema } from './queue-connector.schema
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
 
+/** A source can answer a caller that asks with HEAD or OPTIONS; a destination has no use for either. */
+export const HTTP_SOURCE_METHODS = [...HTTP_METHODS, 'HEAD', 'OPTIONS'] as const;
+export type HttpSourceMethod = (typeof HTTP_SOURCE_METHODS)[number];
+
+/** They say how an answer is written on the connection, or how its body is coded, which is the server's to decide. */
+const SERVER_REPLY_HEADERS: ReadonlySet<string> = new Set([
+  'connection', 'content-encoding', 'content-length', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+]);
+
+export function isServerReplyHeader(name: string): boolean {
+  return SERVER_REPLY_HEADERS.has(name.toLowerCase());
+}
+
 /** HTTPS takes its certificates from the store; with no scheme the destination goes by the URL. */
 export const HTTP_SCHEMES = ['HTTP', 'HTTPS'] as const;
 export type HttpScheme = (typeof HTTP_SCHEMES)[number];
@@ -44,10 +57,11 @@ export function parseHeaderLines(text: string): Record<string, string> {
   return headers;
 }
 
-const method = z.preprocess(
-  (value) => (typeof value === 'string' ? value.trim().toUpperCase() : value),
-  z.enum(HTTP_METHODS),
-).default('POST');
+const inUpperCase = (value: unknown): unknown => (typeof value === 'string' ? value.trim().toUpperCase() : value);
+
+const method = z.preprocess(inUpperCase, z.enum(HTTP_METHODS)).default('POST');
+
+const sourceMethod = z.preprocess(inUpperCase, z.enum(HTTP_SOURCE_METHODS));
 
 /** Node refuses to write a status outside 100-999. */
 const statusCode = wholeNumberSchema(100, 599);
@@ -64,17 +78,42 @@ const textMap = z.record(z.string(), z.string());
 /** Old HTTP and FHIR forms saved headers as `Name: value` lines, read the way the editor shows them. */
 export const headerMapSchema = z.preprocess((value) => (typeof value === 'string' ? parseHeaderLines(value) : value), textMap);
 
+/** Filled for each message. */
+const statusText = z.string().refine((text) => text.includes('${'), { message: 'must be a status from 100 to 599, or a text with ${name}' });
+
+/** RFC 9110: a token, and what `http.validateHeaderValue` takes, so that no value ends the header it is in. */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
+
+function headerProblem([name, value]: readonly [string, string]): string | null {
+  if (!HEADER_NAME.test(name)) return `"${name}" is no name of a header`;
+  if (isServerReplyHeader(name)) return `${name} is set by the server`;
+  return HEADER_VALUE.test(value) ? null : `${name} holds a line break or another character that a header cannot`;
+}
+
+/** Without the row that the editor adds and nobody has named yet. */
+const replyHeaderMap = headerMapSchema
+  .transform((headers) => Object.fromEntries(Object.entries(headers).filter(([name]) => name !== '')))
+  .superRefine((headers, context) => {
+    for (const message of Object.entries(headers).map(headerProblem)) if (message !== null) context.addIssue({ code: 'custom', message });
+  });
+
 /** The source's keys; the docs guard compares them with the connector reference. */
 export const httpSourceObjectSchema = z.strictObject({
   host: z.string().default('0.0.0.0'),
   port: connectorPortSchema,
   /** A request path always starts with `/`, so a path without one would never match. */
   path: z.string().startsWith('/', { error: 'must start with /' }).default('/'),
-  /** Also accept any path below `path`; off when absent. The editor has no control for it. */
+  /** Also accept any path below `path`; off when absent. */
   matchSubpaths: z.boolean().optional(),
-  method,
+  /** One or several. */
+  method: z.union([sourceMethod, z.array(sourceMethod).min(1)]).default('POST'),
   responseContentType: z.string().default('text/plain'),
-  responseStatusCode: statusCode.default(200),
+  responseStatusCode: z.union([statusCode, statusText]).default(200),
+  /** Values may use `${name}`. */
+  responseHeaders: replyHeaderMap.optional(),
+  /** The map variable in which a script puts headers of its own; blank for none. */
+  responseHeadersVariable: z.string().trim().optional(),
   errorStatusCode: statusCode.default(500),
   maxBodyBytes: wholeNumberSchema(1).default(DEFAULT_MAX_BODY_BYTES),
   /**
