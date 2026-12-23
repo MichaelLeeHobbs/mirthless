@@ -454,6 +454,18 @@ describe('JavaScriptReceiver stop and halt (#413)', () => {
     expect(received).toEqual(['a']);
   });
 
+  it('tells the runner of a halt, so that a script that has not started does not', async () => {
+    let signal: AbortSignal | undefined;
+    receiver = new JavaScriptReceiver(makeConfig({ pollingIntervalMs: 1_000 }), makeMockLogger().logger);
+    receiver.setDispatcher(makeDispatcher());
+    receiver.setScriptRunner(async (_script, halted) => { signal = halted; return { ok: true as const, value: null, error: null }; });
+    await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(signal?.aborted).toBe(false);
+    await receiver.onHalt();
+    expect(signal?.aborted).toBe(true);
+  });
+
   it('sends what a halt kept at once when it starts again, however far off the next poll is', async () => {
     const { dispatch, received, letGo } = heldDispatcher();
     receiver = new JavaScriptReceiver(makeConfig({ pollingIntervalMs: 3_600_000 }), makeMockLogger().logger);

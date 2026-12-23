@@ -6,7 +6,7 @@ import { SNAPSHOT_CONFLICT } from './connection-pool.js';
 import { codeOnly } from './lock-clause.js';
 
 /** How long the server has to confirm a stop, after which the connection is closed. */
-const STOP_MS = 5_000;
+export const STOP_MS = 5_000;
 /** An update of a row that changed after the transaction's snapshot. */
 const SNAPSHOT_UPDATE_CONFLICT = 3_960;
 /** The code of the error for a statement after SQL Server ended the transaction, as it does for some errors. */
@@ -47,11 +47,19 @@ function bind(value: unknown): Bound {
   return text(String(value));
 }
 
+const PARAMETER = /@p(\d+)(?![\w$#@])/gi;
+
 /** SQL Server takes a parameter that the text does not use, and `'@p1'` in quotes would be stored as it stands. */
 export function refuseUnused(sql: string, count: number): void {
-  const used = new Set(Array.from(codeOnly(sql, 'sqlserver').matchAll(/@p(\d+)(?![\w$#@])/gi), ([, number]) => Number(number)));
+  const code = codeOnly(sql, 'sqlserver');
+  const used = new Set<number>();
+  const quoted = new Set<number>();
+  for (const { 1: number, index } of sql.matchAll(PARAMETER)) {
+    if (code[index] === '@') used.add(Number(number));
+    else if (code[index] !== ' ') quoted.add(Number(number));
+  }
   for (let number = 1; number <= count; number += 1) {
-    if (!used.has(number)) throw new Error(`The statement does not use its parameter @p${String(number)}. Between quotes, or in a comment, it is text to SQL Server and not the value: leave the quotes out`);
+    if (quoted.has(number) || !used.has(number)) throw new Error(`The statement does not use its parameter @p${String(number)} everywhere it names it. Between quotes, or in a comment, it is text to SQL Server and not the value: leave the quotes out`);
   }
 }
 

@@ -449,8 +449,10 @@ A statement that takes too long is stopped by the database, so a failed statemen
 
 **Parameters**
 
-- A `${name}` becomes `@p1`, `@p2` and so on. Do not put it in quotes: `'${mrn}'` would store the text `@p1`, so the deploy refuses it.
+- A `${name}` becomes `@p1`, `@p2` and so on. Do not put it in quotes: `'${mrn}'` or `'MRN ${mrn}'` would store the text `@p1`, so the deploy refuses it. Write `CONCAT('MRN ', ${mrn})`.
 - Text, numbers and times are sent as text (`nvarchar`), and SQL Server converts them to the type of the column. Where it wants a number and has no column to go by, convert it: `TOP (CAST(${n} AS int))`. A search in an indexed `varchar` column can miss the index unless you write `CAST(${mrn} AS varchar(20))`, with the length of the column.
+- For a column of bytes write `CAST(${photo} AS varbinary(max))` when the value can be null: SQL Server refuses a null text there.
+- A date is read as the language of the login says. With a British or French login, `2026-03-04` in a `datetime` or `smalldatetime` column is 3 April. Write `CAST(${born} AS date)`, or send `2026-03-04T00:00:00`, which every language reads the same. A `date` or `datetime2` column has no such trouble.
 
 **Values in a message**
 
@@ -470,7 +472,7 @@ A column without a name, such as `count(*)`, is `column1`, by its place in the q
 
 **What `selectQuery` can be**
 
-- One `SELECT`, also with `WITH` queries. With `NEVER`, `ALWAYS` and `ON_SUCCESS` a poll takes at most 1,000 rows of it. A function that it calls does not change that, because functions cannot write in SQL Server.
+- One `SELECT`, also with `WITH` queries. With `NEVER`, `ALWAYS` and `ON_SUCCESS` a poll takes at most 1,000 rows of it, also when it calls a function, because functions cannot write in SQL Server.
 - A procedure (`EXEC due_orders`) or several statements (`DECLARE @day date = GETDATE(); SELECT ... WHERE day = @day`), with any `updateMode`. All rows of the first result are sent, and read into memory. The deploy refuses a text in which two statements, parted by a `;`, each return rows.
 - `UPDATE TOP (100) orders SET sent = 1 OUTPUT inserted.* WHERE sent = 0`, with `NEVER`, takes and marks rows in one step. On a table with a trigger SQL Server wants `OUTPUT ... INTO`.
 
@@ -479,8 +481,8 @@ A column without a name, such as `count(*)`, is `column1`, by its place in the q
 - The source adds `WITH (UPDLOCK, ROWLOCK)` to each table whose rows the query returns, also in a `WITH` query, a subquery in `FROM` and each part of a `UNION`. It also holds the rows of a query with `GROUP BY` or `DISTINCT`. A query with `UPDLOCK`, `XLOCK` or `TABLOCKX` of its own is sent as written.
 - A second source on the table waits for the first, up to 25 seconds, and then takes the rows after it. It does not skip the locked rows, because SQL Server leaves them out of each table by itself, before it joins them: an order whose patient is locked would come without the patient. For sources that work side by side on one table, write `WITH (UPDLOCK, READPAST, ROWLOCK)` on it yourself.
 - Give the query an index for its `ORDER BY`. Without one, SQL Server reads and locks every row that the condition finds, or the whole table, so writers wait until the poll is done.
-- The deploy logs a WARN when the lock may hold none of the rows: for a query with `NOLOCK`, `READUNCOMMITTED` or `SNAPSHOT`, for one that reads only a function or a table of another server, and for a procedure or several statements.
-- When `updateQuery` fails for a row, SQL Server can end the transaction of the whole poll. The rows after it then wait for the next poll. From then on that row is marked by itself, and holds up no other.
+- The deploy logs a WARN when the lock may hold none of the rows: for a query with `NOLOCK`, `READUNCOMMITTED` or `SNAPSHOT`, for one that reads only a function or a table of another server, and for a procedure or several statements, unless it is one statement that writes.
+- When `updateQuery` fails for a row, SQL Server can end the transaction of the whole poll. The rows after it then wait for the next poll. From then on that row is marked after the others, and holds up none of them. If someone corrected it meanwhile it is not marked, and the next poll sends the correction.
 
 **`ONCE`**
 

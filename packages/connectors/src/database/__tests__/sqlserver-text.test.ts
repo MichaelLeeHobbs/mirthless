@@ -43,8 +43,10 @@ describe('the lock for SQL Server', () => {
     ['SELECT * FROM t CROSS APPLY (SELECT TOP 1 * FROM u WHERE u.id = t.id) x', `SELECT * FROM t ${HINT} CROSS APPLY (SELECT TOP 1 * FROM u ${HINT} WHERE u.id = t.id) x`],
     ['SELECT * FROM t WITH (INDEX(ix_sent))', 'SELECT * FROM t WITH (INDEX(ix_sent), UPDLOCK, ROWLOCK)'],
     ['SELECT * FROM t WITH (READPAST) WHERE sent = 0', 'SELECT * FROM t WITH (READPAST, UPDLOCK, ROWLOCK) WHERE sent = 0'],
-    ['SELECT * FROM t (TABLOCK)', 'SELECT * FROM t (TABLOCK, UPDLOCK)'],
-    ['SELECT * FROM t a (HOLDLOCK) WHERE 1 = 1', 'SELECT * FROM t a (HOLDLOCK, UPDLOCK, ROWLOCK) WHERE 1 = 1'],
+    ['SELECT * FROM t (TABLOCK)', 'SELECT * FROM t WITH (TABLOCK, UPDLOCK)'],
+    ['SELECT * FROM t a (HOLDLOCK) WHERE 1 = 1', 'SELECT * FROM t a WITH (HOLDLOCK, UPDLOCK, ROWLOCK) WHERE 1 = 1'],
+    ['SELECT sum(a) OVER w FROM t WINDOW w AS (ORDER BY id)', `SELECT sum(a) OVER w FROM t ${HINT} WINDOW w AS (ORDER BY id)`],
+    ['SELECT window.a FROM t window WHERE 1 = 1', `SELECT window.a FROM t window ${HINT} WHERE 1 = 1`],
     ['SELECT * FROM t JOIN u (NOLOCK) ON u.id = t.id', `SELECT * FROM t ${HINT} JOIN u (NOLOCK) ON u.id = t.id`],
     ['SELECT * FROM t WHERE a IS NOT DISTINCT FROM b', `SELECT * FROM t ${HINT} WHERE a IS NOT DISTINCT FROM b`],
   ])('goes on each table whose rows are the query\'s: %s', (query, locked) => {
@@ -58,6 +60,8 @@ describe('the lock for SQL Server', () => {
     ['a join condition', 'SELECT * FROM t JOIN v ON v.id = (SELECT max(id) FROM u)', `SELECT * FROM t ${HINT} JOIN v ${HINT} ON v.id = (SELECT max(id) FROM u)`],
     ['a function', "SELECT trim('x' FROM name) FROM t CROSS APPLY OPENJSON(t.doc) j", `SELECT trim('x' FROM name) FROM t ${HINT} CROSS APPLY OPENJSON(t.doc) j`],
     ['a function of a schema', 'SELECT * FROM t JOIN dbo.lines(1) l ON l.id = t.id', `SELECT * FROM t ${HINT} JOIN dbo.lines(1) l ON l.id = t.id`],
+    ['a function without arguments', 'SELECT * FROM t JOIN dbo.lines() l ON l.id = t.id', `SELECT * FROM t ${HINT} JOIN dbo.lines() l ON l.id = t.id`],
+    ['rows in the text', 'SELECT * FROM (VALUES (1), (2)) v (a) JOIN t ON t.a = v.a CROSS APPLY (VALUES (t.b), (t.c)) x (d)', `SELECT * FROM (VALUES (1), (2)) v (a) JOIN t ${HINT} ON t.a = v.a CROSS APPLY (VALUES (t.b), (t.c)) x (d)`],
     ['a table of another server', 'SELECT * FROM t JOIN srv.his.dbo.u u ON u.id = t.id', `SELECT * FROM t ${HINT} JOIN srv.his.dbo.u u ON u.id = t.id`],
     ['a time before', 'SELECT * FROM t JOIN u FOR SYSTEM_TIME AS OF \'2026-01-01\' AS h ON h.id = t.id', `SELECT * FROM t ${HINT} JOIN u FOR SYSTEM_TIME AS OF '2026-01-01' AS h ON h.id = t.id`],
   ])('leaves out %s', (_what, query, locked) => {
@@ -85,10 +89,12 @@ describe('the lock for SQL Server', () => {
     ['NOLOCK', 'WITH due AS (SELECT id FROM t (NOLOCK)) SELECT * FROM due'],
     ['NOLOCK', 'SELECT * FROM (SELECT id FROM t (NOLOCK)) x'],
     ['no table', 'SELECT * FROM dbo.due(10)'],
+    ['no table', 'SELECT * FROM dbo.due()'],
     ['no table', "SELECT * FROM OPENQUERY(srv, 'SELECT 1')"],
     ['no table', 'SELECT * FROM srv.his.dbo.orders'],
     ['not one SELECT', 'EXEC dbo.due'],
     ['not one SELECT', 'SET NOCOUNT ON; SELECT * FROM t'],
+    ['not one SELECT', 'INSERT INTO log (n) VALUES (1); SELECT * FROM t'],
   ])('says why no row is held, with %s: %s', (what, query) => {
     expect(unheldRowsReason(query, VENDOR)).toContain(what);
   });
@@ -164,6 +170,7 @@ describe('what a poll of SQL Server cannot do', () => {
 
   it.each([
     'SELECT 1 AS a;', 'SET NOCOUNT ON; SELECT 1 AS a', 'DECLARE @n int; SELECT @n = 1; SELECT @n AS n', 'SELECT * FROM t; DELETE FROM t', "SELECT '; SELECT' AS a", 'EXEC due',
+    'SELECT id INTO #due FROM t; SELECT * FROM #due', 'DECLARE @id int; SELECT TOP (1) @id = id FROM t; SELECT * FROM u WHERE id = @id', 'DECLARE @id int; SELECT DISTINCT TOP 1 @id = id FROM t; SELECT @id AS id',
   ])('takes %s', (query) => {
     expect(hasSecondStatement(query, VENDOR)).toBe(false);
   });

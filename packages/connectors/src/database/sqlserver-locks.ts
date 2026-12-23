@@ -15,7 +15,7 @@ const AFTER_A_TABLE: ReadonlySet<string> = new Set([
   ...words('on join inner left right full cross outer where group having order union except intersect option for with tablesample pivot unpivot'),
   ...words('select insert update delete merge exec execute declare set if while begin commit rollback return print create alter drop truncate waitfor'),
 ]);
-const ENDS_FROM: ReadonlySet<string> = new Set(words('where group having order option for union except intersect'));
+const ENDS_FROM: ReadonlySet<string> = new Set(words('where group having window order option for union except intersect'));
 const STARTS_A_QUERY: ReadonlySet<string> = new Set(words('select values with'));
 const COMBINES: ReadonlySet<string> = new Set(words('union except intersect'));
 
@@ -43,6 +43,7 @@ const tokensOf = (code: string): readonly Token[] => Array.from(code.matchAll(TO
 
 interface Hints {
   readonly words: readonly string[];
+  readonly afterWith: boolean;
   /** From its WITH, if it has one, to after its `)`. */
   readonly start: number;
   readonly end: number;
@@ -67,7 +68,9 @@ function hintsAt(tokens: readonly Token[], at: number): Hints | null {
     else if (depth === 1 && NAME.test(text)) names.push(text);
     if (!withWord && text !== ')' && text !== ',' && !LOCKS.has(text)) return null;
   }
-  return { words: names, start: tokens[at]?.start ?? 0, end: tokens[next - 1]?.end ?? 0, next };
+  // A function without arguments.
+  if (!withWord && names.length === 0) return null;
+  return { words: names, afterWith: withWord, start: tokens[at]?.start ?? 0, end: tokens[next - 1]?.end ?? 0, next };
 }
 
 /** One SELECT whose rows are the query's own. */
@@ -182,6 +185,7 @@ class Reader {
       if (text === 'with') top.naming = null;
       else if (top.naming === null && NAME.test(text)) top.naming = this.name(at, at);
     } else if (text === 'from') top.inFrom = top.expects = this.text(at - 1) !== 'distinct';
+    else if (text === 'values') top.inFrom = top.expects = false;
     else if (text === 'join' || text === 'apply') top.expects = true;
     else if (text === ',') top.expects = top.inFrom;
     else if (ENDS_FROM.has(text)) top.inFrom = false;
@@ -221,6 +225,8 @@ class Reader {
 
   private alias(at: number): number {
     if (this.text(at) === 'as') return at + 2;
+    // Not reserved before SQL Server 2022, so it can also be an alias: `FROM t WINDOW w AS (ORDER BY id)`.
+    if (this.text(at) === 'window' && this.text(at + 2) === 'as') return at;
     return NAME.test(this.text(at)) && !AFTER_A_TABLE.has(this.text(at)) ? at + 1 : at;
   }
 
@@ -251,7 +257,7 @@ class Reader {
 /**
  * The query with a lock on each table whose rows are its own, also those it reads through a WITH query or a query in FROM.
  * Not READPAST, the counterpart of SKIP LOCKED: SQL Server skips the locked rows of each table before it joins them, so an
- * order whose patient is locked would come without the patient. A second source waits instead (D-588).
+ * order whose patient is locked would come without the patient. A second source waits instead (D-589).
  * One with such a lock of its own, and what is more than one SELECT, is left as it is.
  */
 export function withClaims(sql: string, code: string): string {
@@ -264,16 +270,22 @@ export function withClaims(sql: string, code: string): string {
     const own = hints?.words ?? [];
     if (own.some((word) => READS_PAST_LOCKS.has(word))) continue;
     const added = own.some((word) => SIZES.has(word)) ? 'UPDLOCK' : 'UPDLOCK, ROWLOCK';
-    const at = hints === null ? end : hints.end - 1;
-    claimed += sql.slice(copied, at) + (hints === null ? ` WITH (${added})` : `, ${added}`);
-    copied = at;
+    if (hints === null) {
+      claimed += `${sql.slice(copied, end)} WITH (${added})`;
+      copied = end;
+      continue;
+    }
+    // Without WITH there can be one hint only.
+    claimed += `${sql.slice(copied, hints.start)}${hints.afterWith ? '' : 'WITH '}${sql.slice(hints.start, hints.end - 1)}, ${added}`;
+    copied = hints.end - 1;
   }
   return claimed + sql.slice(copied);
 }
 
 /** Why the query, as `withClaims` made it, may return rows that it does not hold. */
 export function unheldReason(sql: string, code: string): string | null {
-  if (WRITES.test(code)) return null;
+  // One that writes holds what it writes.
+  if (WRITES.test(code) && !NEXT_STATEMENT.test(code)) return null;
   if (!isOneSelect(code)) return 'it is not one SELECT, so no lock was added to it, and whatever it runs has to hold the rows itself';
   const unheld = new Reader(sql, code).blocks.filter((block) => block.reads && !block.held);
   if (unheld.length === 0) return null;

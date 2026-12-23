@@ -44,8 +44,8 @@ const HARMLESS: Readonly<Record<Exclude<DatabaseVendor, 'sqlserver'>, ReadonlySe
  * JSON make one value of all rows, which the limit of a poll would cut. A sign is what `codeOnly` did not recognise.
  */
 const SQLSERVER_DOUBTS = /\bnext\s+value\s+for\b|\bopen(?:query|rowset|datasource)\b|\bfor\s+(?:xml|json|browse)\b|['"[\]]|\/\*|\*\//i;
-/** A SELECT that gives no rows, because it sets variables, does not count. */
-const QUERY_STATEMENT = /^[\s(]*(?:with|select(?!\s+@[\w$#@]+\s*[-+*/%&|^]?=))\b/i;
+/** A SELECT that sets variables gives no rows. */
+const QUERY_STATEMENT = /^[\s(]*(?:with|select(?!\s+(?:(?:all|distinct)\s+)?(?:top\s*(?:\([^()]*\)|\d+)\s*(?:percent\s+)?)?@[\w$#@]+\s*[-+*/%&|^]?=))\b/i;
 
 function mayCallAWriter(code: string, vendor: keyof typeof HARMLESS): boolean {
   return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) => qualified !== undefined || !HARMLESS[vendor].has(word.toLowerCase()));
@@ -115,7 +115,7 @@ export function unpollable(query: string, vendor: DatabaseVendor, marks: 'EACH_R
 /** Whether there is surely a second statement; on SQL Server, where a poll can run several, a second one that returns rows. */
 export function hasSecondStatement(query: string, vendor: DatabaseVendor): boolean {
   const code = codeOnly(query, vendor);
-  if (vendor === DATABASE_VENDOR.SQLSERVER) return code.split(';').filter((statement) => QUERY_STATEMENT.test(statement)).length > 1;
+  if (vendor === DATABASE_VENDOR.SQLSERVER) return code.split(';').filter((statement) => QUERY_STATEMENT.test(statement) && !WRITES.test(statement)).length > 1;
   return NEXT_STATEMENT.test(code) && !UNREAD.test(code);
 }
 

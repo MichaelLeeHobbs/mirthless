@@ -91,6 +91,7 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       ['money', '922337203685477.5807', '922337203685477.5807'],
       ['smallmoney', '-0.0001', '-0.0001'],
       ['float', '0.1', 0.1],
+      ['real', '5.3', 5.3],
       ['date', "'0001-01-01'", '0001-01-01'],
       ['datetime', "'2026-01-15T00:30:00.997'", '2026-01-15T00:30:00.997'],
       ['datetime', "'1753-01-01T00:00:00.003'", '1753-01-01T00:00:00.003'],
@@ -124,6 +125,13 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       await sql('CREATE TABLE r (a varbinary(max), b nvarchar(max), c decimal(9, 2), d datetime2, e money)');
       await sql('INSERT r VALUES (@p1, @p2, @p3, @p3, @p3)', [Buffer.from([0, 1, 255]), long, null]);
       expect(await sql('SELECT * FROM r')).toEqual([{ a: Buffer.from([0, 1, 255]), b: long, c: null, d: null, e: null }]);
+      await sql('DELETE r; INSERT r (a) VALUES (CAST(@p1 AS varbinary(max)))', [null]);
+      expect(await sql('SELECT a FROM r')).toEqual([{ a: null }]);
+    });
+
+    it('reads a date as the language of the login says, unless it is cast', async () => {
+      const [read] = await sql("SET LANGUAGE British; SELECT CAST(@p1 AS datetime) AS bare, CAST(CAST(@p1 AS date) AS datetime) AS cast_first, CAST(@p2 AS datetime) AS with_time", ['2026-03-04', '2026-03-04T00:00:00']);
+      expect(read).toEqual({ bare: '2026-04-03T00:00:00.000', cast_first: '2026-03-04T00:00:00.000', with_time: '2026-03-04T00:00:00.000' });
     });
 
     it('binds a number so that a text column is not turned into numbers', async () => {
@@ -224,7 +232,6 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
 
     it('opens another connection in place of one that the server ended', async () => {
       const id = async (): Promise<unknown> => (await sql('SELECT @@SPID AS id', [], limited))[0]?.['id'];
-      const first = await id();
       const lost = await limited.transaction(async (tx) => {
         await sql(`KILL ${String((await tx.query('SELECT @@SPID AS id', [])).rows[0]?.['id'])}`);
         await tx.query('UPDATE q SET done = 1', []);
@@ -233,7 +240,7 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect(await doneIds()).toEqual([]);
 
       const idle = await id();
-      expect(typeof first).toBe('number');
+      expect(idle).toEqual(expect.any(Number));
       await sql(`KILL ${String(idle)}`);
       expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
     });
@@ -292,6 +299,12 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       ['a sample', 'SELECT * FROM q AS s TABLESAMPLE (100 PERCENT) REPEATABLE (1)', 'q=3'],
       ['an APPLY', "SELECT q.id FROM q CROSS APPLY STRING_SPLIT('a,b', ',') s", 'q=3'],
       ['an own hint', 'SELECT * FROM q WITH (INDEX(1), READPAST)', 'q=3'],
+      ['an own hint without WITH', 'SELECT * FROM q (REPEATABLEREAD)', 'q=3'],
+      ['a VALUES beside a table', 'SELECT q.id FROM (VALUES (1), (2)) w (id) JOIN q ON q.id = w.id CROSS APPLY (VALUES (q.id), (q.done)) x (v)', 'q=2'],
+      ['a function without arguments beside a table', 'SELECT q.id FROM q CROSS JOIN sys.fn_helpcollations() c WHERE q.id = 1', 'q=1'],
+      ['a WINDOW', 'SELECT sum(id) OVER w AS n FROM q WINDOW w AS (ORDER BY id)', 'q=3'],
+      ['a PIVOT', 'SELECT * FROM (SELECT id, done FROM q) s PIVOT (max(id) FOR done IN ([0], [1])) p', 'q=3'],
+      ['a join in parentheses', 'SELECT q.id FROM (q JOIN r ON r.qid = q.id)', 'q=2 r=2'],
     ])('holds the rows of %s, and only its own', async (_what, query, held) => {
       expect(unheldRowsReason(query, vendor)).toBeNull();
       const locked = await limited.transaction(async (tx) => {
@@ -339,6 +352,30 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       await stopped;
       expect(await doneIds()).toEqual([1]);
       expect(source.log.errors).toEqual([]);
+    });
+
+    it('sends all rows of a function that reads more than one poll takes', async () => {
+      await fill(3_000);
+      await sql(`CREATE OR ALTER FUNCTION all_due() RETURNS @due TABLE (id INT, urgent BIT) AS
+        BEGIN INSERT @due SELECT id, CASE WHEN id > 1500 THEN 1 ELSE 0 END FROM q WHERE done = 0; RETURN END`);
+      const source = await start({ selectQuery: 'SELECT id FROM dbo.all_due() WHERE urgent = 1 ORDER BY id', updateQuery: 'UPDATE q SET done = 1 WHERE id = ${id}' });
+      await expect.poll(async () => (await doneIds()).length).toBe(1_500);
+      expect(ids(source)).toEqual(Array.from({ length: 1_500 }, (_, i) => i + 1_501));
+    });
+
+    it('sends a correction that waited for the lock of the poll, of a row that could not be marked before', async () => {
+      await sql("ALTER TABLE q ADD CONSTRAINT two_waits CHECK (id <> 2 OR done = 0 OR ISNULL(note, '') = 'right')");
+      const four = gate();
+      const source = await start({ selectQuery: 'SELECT id, note FROM q WHERE done = 0 ORDER BY id', updateQuery: mark }, async (row) => { if (row['id'] === 4) await four.opened; });
+      await expect.poll(doneIds).toEqual([1, 3]);
+      await sql('INSERT q (id) VALUES (4)');
+      await expect.poll(() => source.rows.length).toBe(4);
+      const corrected = sql("UPDATE q SET note = 'right' WHERE id = 2");
+      await expect.poll(() => sql('SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0')).toHaveLength(1);
+      four.open();
+      await corrected;
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      expect(source.rows.slice(4)).toEqual([{ id: 2, note: 'right' }]);
     });
 
     it.each([
