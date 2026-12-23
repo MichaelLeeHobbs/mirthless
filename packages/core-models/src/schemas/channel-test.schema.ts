@@ -32,7 +32,7 @@ const RESULT_SCHEMAS = {
   httpFetch: z.strictObject({
     status: z.number().int(),
     statusText: z.string().default(''),
-    headers: z.record(z.string(), z.string()).default({}),
+    headers: z.record(z.string(), z.union([z.string(), z.array(z.string())])).default({}),
     body: z.string().default(''),
     charsetError: z.string().optional(),
   }),

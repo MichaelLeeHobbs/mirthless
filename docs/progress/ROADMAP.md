@@ -31,7 +31,7 @@ What is built, in this order:
 4. Whole-channel tests and replay (#345). A run of one case over the API is in (D-603); saved cases, the editor, CI and replay are not.
 5. Alerts (#338, #336).
 6. SQL Server (#833): done 2026-12-23.
-7. HTTP (#861).
+7. HTTP (#861): done 2026-12-23.
 8. Channels in Git (#337, #346).
 9. Hospital sign-in (#140, #148, #142).
 10. The HL7 viewer (#351) and metadata columns (#831): both done 2026-12-23.
@@ -109,7 +109,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[B7] FHIR-native transform + IG/US-Core validation (in-pipeline) + HL7v2→FHIR mapping templates** — 🟢 biggest strategic direction; engine work, not becoming a FHIR server.
 - [ ] **[B8] AI-assisted mapping + first-class LLM step** — 🟢 modern differentiator; PHI governance required for runtime use.
 - [ ] **[B9] EIP primitives**: aggregator (on Collections), wire-tap, dead-letter queue — 🟢 engine-native.
-- [ ] **[B10] OAuth2 credential vault** (handshake + auto token refresh) — 🟢 enables FHIR/SMART direction. Client credentials on an HTTP destination are in (D-653); open are one credential for several channels, a signed assertion (SMART backend services) and the FHIR destination.
+- [ ] **[B10] OAuth2 credential vault** (handshake + auto token refresh) — 🟢 enables FHIR/SMART direction. Client credentials on an HTTP destination are in (D-653); open are one credential for several channels, a signed assertion (SMART backend services), the FHIR destination, and a login at an HTTP proxy.
 - [ ] **[PARTNER] EMPI, terminology hosting, TEFCA/QHIN, Temporal, Debezium/CDC** — 🔗 integrate best-of-breed, don't rebuild. (Kafka moved to V15, D-261.)
 - [ ] **[NON-GOAL] FHIR datastore, API gateway, SaaS marketplace, dev portal, streaming internals** — ⛔ front/beside a real tool.
 - [ ] **[DECIDE] Multi-tenancy (SaaS vs on-prem), low-code visual canvas, how far up the FHIR-server stack** — business/identity calls, not engineering.

@@ -20,6 +20,9 @@ describe('A case of a channel test', () => {
     expect(channelTestCaseSchema.parse({ ...BASE, calls: [{ ...call, result: { status: 204 } }] }).calls)
       .toEqual([{ ...call, result: { status: 204, statusText: '', headers: {}, body: '' } }]);
     expect(problems({ calls: [{ ...call, result: { status: 'ok' } }] })).toEqual(['calls.0.result.status']);
+    const headers = { 'set-cookie': ['a=1', 'b=2'], etag: '"1"' };
+    expect(channelTestCaseSchema.parse({ ...BASE, calls: [{ ...call, result: { status: 200, headers } }] }).calls).toMatchObject([{ result: { headers } }]);
+    expect(problems({ calls: [{ ...call, result: { status: 200, headers: { etag: 1, link: [2] } } }] })).toEqual(['calls.0.result.headers.etag', 'calls.0.result.headers.link']);
     expect(channelTestCaseSchema.parse({ ...BASE, calls: [{ at: 'DEPLOY', kind: 'getResource', target: 'x', result: null }] }).calls)
       .toEqual([{ at: 'DEPLOY', kind: 'getResource', target: 'x', result: null }]);
   });
