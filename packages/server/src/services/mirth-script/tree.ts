@@ -21,6 +21,18 @@ export function nodesAt(node: Node, key: string): ReadonlyArray<Node> {
   return Array.isArray(value) ? value.filter(isNode) : [];
 }
 
+/** The quoted texts in a piece of a script. */
+export function quotedTexts(piece: Node): ReadonlySet<string> {
+  const texts = new Set<string>();
+  const open: Node[] = [piece];
+  while (open.length > 0) {
+    const node = open.pop()!;
+    if (node.type === 'Literal' && typeof node['value'] === 'string') texts.add(node['value']);
+    open.push(...childNodes(node));
+  }
+  return texts;
+}
+
 export function nameOf(node: Node | null): string | null {
   return node?.type === 'Identifier' ? String(node['name']) : null;
 }

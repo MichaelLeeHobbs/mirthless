@@ -18,6 +18,8 @@ export interface ScriptContext {
   readonly elsewhere: ReadonlyMap<string, string>;
   /** Names of the numbers that Mirth's Iterators around the script count with. */
   readonly counters?: ReadonlySet<string>;
+  /** The quoted texts of all the scripts that share their variables. */
+  readonly quoted?: ReadonlySet<string>;
 }
 
 /**

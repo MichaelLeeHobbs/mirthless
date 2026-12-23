@@ -78,6 +78,7 @@ const NOTES = {
   javaPart: (about: string) => `${about}: Mirth fails the message when the text is shorter than that, and this gives what there is`,
   subcomponent: (about: string) => `${about}: where the component has no subcomponents Mirth has nothing under it, and this gives its text`,
   subcomponentWrite: (about: string) => `${about}: where the component has no subcomponents yet Mirth sends its text with line ends in it, and this writes the subcomponent`,
+  lookedUp: (about: string) => `${about}: the script looks a map up by a name that is not written out there. If it is this one, nothing is found here: an HTTP answer has $r('<destination>').statusCode and .headers, an HTTP request sourceMap.headers and sourceMap.queryString, and the others do not exist or mean something else`,
   template: (about: string) => `${about}: a code template, or nothing of this script; the import does not convert code templates`,
   javaSplit: (about: string) => `${about}: Java leaves out empty parts at the end`,
   follows: (about: string) => `${about}: in Mirth the variable holds the field itself and shows what the script writes to it later, and here the text it had`,

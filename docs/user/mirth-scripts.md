@@ -13,7 +13,7 @@ This covers filter rules, transformer steps, response transformers, the deploy, 
 5. Choose **Accept** and save the channel. The save records who accepted which script, and when, in the [audit log](access-control.md): `MIRTH_DRAFT_ACCEPTED`, on the Events page under Access records. When that record cannot be written, nothing is saved. A draft that you replace by a script of your own is recorded in the same way.
 6. Enable and deploy the channel. If the import had other reasons to leave it off, they are in the channel's description.
 
-Each draft is accepted on its own. There is no button for all of them, because each has to be read. A draft that is off, or whose destination is off, does not stop the channel. A channel that is enabled already can still get a draft, from a GalvaniGraph export that holds one or a script pasted into it. It stays enabled, and its next deploy is refused.
+Each draft is accepted on its own. There is no button for all of them, because each has to be read. A draft that is off, or whose destination is off, does not stop the channel. A channel can still be enabled with a draft in it: a GalvaniGraph export or a Git repository can bring one, and someone can paste one. It stays enabled, and its next deploy is refused.
 
 An accepted script keeps Mirth's below it as a comment, and **Compare** shows the two again. Delete the comment when you no longer need it.
 
@@ -84,6 +84,7 @@ The draft lists those that apply to it. They matter for messages that are unusua
 - **Empty text in a map.** `if ($('x'))` is true in Mirth for an empty text that is in the map. Here it is false, as it is for a name that is not there.
 - **A text that is too short.** `substring` past the end of a value of a map fails the message in Mirth. Here it gives what there is.
 - **Subcomponents.** Where a component has none, Mirth finds nothing under it, and the draft reads its text as the first. Where the channel in Mirth leaves the parts of a component together (its data type has "Parse Subcomponents" off), a script that names one is marked for you to write.
+- **A map looked up by a variable.** When a script writes out a name such as `responseStatusLine` in one place and looks it up by a variable in another, the draft says that nothing may be found under it here.
 - **A value that is not set.** Written to a field, it is the word `null` in Mirth. Here it empties the field.
 
 These hold for every script and are not listed in the draft:

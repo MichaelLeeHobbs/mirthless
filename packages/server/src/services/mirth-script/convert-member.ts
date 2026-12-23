@@ -4,7 +4,7 @@ import type { Conversion } from './conversion.js';
 import type { Node } from './e4x-parser.js';
 import { isSameHere, whyNotHere } from './mirth-names.js';
 import { isOnlyName, nameOf, nodeAt } from './tree.js';
-import { MAP_OBJECTS } from '../mirth-expression.js';
+import { MAP_OBJECTS, whyNotInMap } from '../mirth-expression.js';
 import { valuePart, type Reference, type Step, type Value } from './values.js';
 import type { Variable } from './variables.js';
 
@@ -68,6 +68,16 @@ export function identifierValue(node: Node, c: Conversion): Value {
   return variable === undefined || isMirthsOwn(variable, c) ? freeName(name, c) : variableValue(variable);
 }
 
+/** Why `connectorMap['name']` or `.name` has nothing here, or null for what is no such name. */
+function whyNotOfMap(node: Node, c: Conversion): string | null {
+  const map = nameOf(nodeAt(node, 'object'));
+  if (map === null || !Object.hasOwn(MAP_OBJECTS, map) || c.parent(node)?.['callee'] === node) return null;
+  const property = nodeAt(node, 'property')!;
+  const name = node['computed'] === true ? c.of(property).literal : nameOf(property);
+  const why = typeof name === 'string' ? whyNotInMap(MAP_OBJECTS[map]!, name) : null;
+  return why === null ? null : `${name ?? ''}: ${why}`;
+}
+
 /** What `[...]` or `.name` after a field names, or why it is not known. */
 function stepOf(node: Node, c: Conversion): Step | string | null {
   const property = nodeAt(node, 'property')!;
@@ -103,7 +113,7 @@ export function memberValue(node: Node, c: Conversion): Value {
   const rebuilt = c.rebuild(node, (child) => (child === objectNode ? 'value' : 'text'));
   switch (object.kind) {
     case 'xml': case 'segment': return fieldValue(node, object, c);
-    case 'mirth': return mirths(object.why ?? '');
+    case 'mirth': return mirths(whyNotOfMap(node, c) ?? object.why ?? '');
     case 'read': case 'eitherField': return mirths(name === 'length' ? LENGTH : 'a part of a field that a variable holds: read it with msg.find');
     case 'java': return name === 'length' ? mirths(LENGTH) : rebuilt;
     case 'either': return name === 'length' ? mirths(LENGTH) : { ...rebuilt, kind: node['computed'] === true ? 'either' : 'js' };

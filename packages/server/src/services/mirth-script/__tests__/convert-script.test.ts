@@ -216,13 +216,45 @@ describe('what an HTTP connector of Mirth puts in a map (#342)', () => {
     ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", "$r('<destination>').statusCode"],
     ["$c('where', connectorMap.get('responseHeaders').get('Location').get(0));", "$r('<destination>').statusCode"],
     ["var where = $co('responseHeaders').get('Location');", "$r('<destination>').statusCode"],
-    ["var known = connectorMap.containsKey('responseStatusLine');", 'the names in this map are others here'],
+    ["var where = $('responseHeaders').get('Location');", "$r('<destination>').statusCode"],
+    ["channelMap.where = connectorMap.get('responseHeaders').get('Location').get(0);", "$r('<destination>').statusCode"],
+    ["var known = connectorMap.containsKey('responseStatusLine');", "$r('<destination>').statusCode"],
+    ["if (connectorMap['responseStatusLine'].indexOf('409') > -1) { return; }", "$r('<destination>').statusCode"],
+    ['var line = connectorMap.responseStatusLine;', "$r('<destination>').statusCode"],
+    ["var where = connectorMap['responseHeaders'].get('Location');", "$r('<destination>').statusCode"],
+    ["var id = sourceMap['parameters'].getParameter('id');", 'sourceMap.queryString'],
+    ["if ($s('headers').contains('X-Key')) return 1;", 'sourceMap.queryString'],
+    ["var names = sourceMap.get('parameters').getKeys();", 'sourceMap.queryString'],
+    ["if ($('parameters').contains('id')) return true;", 'sourceMap.queryString'],
     ["var ids = $s('parameters').getParameterList('id');", 'sourceMap.queryString'],
     ["var key = sourceMap.get('headers').getHeader('X-Key');", 'sourceMap.queryString'],
     ["var host = $('headers').get('Host');", 'sourceMap.queryString'],
   ])('is marked with where it is here: %s', (script, says) => {
     expect(converted('transformer', script)).toMatch(/notConverted\(/);
     expect(converted('transformer', script)).toContain(says);
+  });
+
+  it.each(["var to = $('responseHeaders').getHeader('Location');", "var all = connectorMap.get('responseHeaders').getHeaderList('Via');"])('is not marked as the headers of a request when it is of the answer: %s', (script) => {
+    expect(converted('transformer', script)).not.toContain('sourceMap.queryString');
+  });
+
+  it.each([
+    "var STATUS = 'responseStatusLine'; if (connectorMap.get(STATUS) != null) { $c('seen', connectorMap.get(STATUS).contains('409')); }",
+    "var STATUS = 'responseStatusLine'; $c('seen', connectorMap.containsKey(STATUS));",
+    "var names = ['responseStatusLine']; $c('seen', $(names[0]));",
+  ])('is told when the script looks a map up by a variable: %s', (script) => {
+    expect(convert('transformer', script).marks).toBe(0);
+    expect(notesOf('transformer', script)).toMatch(/^responseStatusLine: .*nothing is found here/m);
+  });
+
+  it('is told when the name is written out in an earlier step', () => {
+    const [, second] = convertScripts(["var STATUS = 'responseStatusLine';", "$c('seen', $co(STATUS));"], { role: 'transformer', views: HL7, elsewhere: new Map() });
+    expect(readMirthDraft(second!.script)?.notes.join('\n')).toContain('responseStatusLine: ');
+  });
+
+  it('is not told of a map that Mirth\'s connectors do not fill, or of another name', () => {
+    expect(notesOf('transformer', "var k = 'responseStatusLine'; $c('seen', $g(k));")).not.toContain('nothing is found here');
+    expect(notesOf('transformer', "var k = 'mine'; $c('seen', $co(k));")).not.toContain('nothing is found here');
   });
 
   it('is not what a script put in a map of its own under such a name', () => {

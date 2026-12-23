@@ -20,6 +20,14 @@ function call(name: string, parts: readonly Value[], more: Omit<Value, 'text' | 
 const RESULT = "what a Mirth response is: $r(name) has { status, content } here, and statusCode and headers of an HTTP answer, which is another object";
 const CATEGORY = 'the configuration map: a key has its category before it here, as in $cfg("category.key")';
 
+/** For a map that is looked up by what is not quoted text: the names that Mirth's connectors put in it and a script writes out somewhere. */
+function lookedUp(shortcut: string, key: Value, { context }: Conversion): readonly Note[] {
+  if (key.literal !== undefined) return [];
+  // Every name of $s but a few is Mirth's own, and '$' knows which of them its connectors set.
+  const map = shortcut === '$s' ? '$' : shortcut;
+  return [...context.quoted ?? []].filter((name) => whyNotInMap(map, name) !== null).map((about) => ({ id: 'lookedUp', about }));
+}
+
 function mapRead(shortcut: string, key: Value, node: Node, c: Conversion): Value {
   const name = key.literal;
   if (shortcut === '$r') return mirths(RESULT);
@@ -28,7 +36,7 @@ function mapRead(shortcut: string, key: Value, node: Node, c: Conversion): Value
   if (notHere !== null) return c.mark(node, `${name}: ${notHere}`);
   const bare = `${shortcut}(${key.text})`;
   const missing = shortcut === '$' ? "''" : 'null';
-  return { kind: 'java', text: `(${bare} ?? ${missing})`, bare, missing, notes: key.notes };
+  return { kind: 'java', text: `(${bare} ?? ${missing})`, bare, missing, notes: [...key.notes, ...lookedUp(shortcut, key, c)] };
 }
 
 function mapWrite(shortcut: string, key: Value, node: Node, c: Conversion): Value {
@@ -53,8 +61,10 @@ function mapMethod(node: Node, shortcut: string, method: string, args: readonly 
   if (method === 'get' && args.length === 1 || method === 'put' && args.length === 2) return mapCall(node, shortcut, args, c);
   if (method !== 'containsKey' || args.length !== 1) return c.mark(node, `${method} of a map: a map is an object here, read and written with ${shortcut}(key) and ${shortcut}(key, value)`);
   const key = c.use(args[0]!, 'text');
-  return shortcut === '$cfg' || (key.literal !== undefined && whyNotInMap(shortcut, key.literal) !== null)
-    ? c.mark(node, 'the names in this map are others here') : { kind: 'boolean', text: `(${shortcut}(${key.text}) !== undefined)`, notes: key.notes };
+  if (shortcut === '$cfg') return c.mark(node, 'the names in this map are others here');
+  const notHere = key.literal === undefined ? null : whyNotInMap(shortcut, key.literal);
+  if (notHere !== null) return c.mark(node, `${key.literal ?? ''}: ${notHere}`);
+  return { kind: 'boolean', text: `(${shortcut}(${key.text}) !== undefined)`, notes: [...key.notes, ...lookedUp(shortcut, key, c)] };
 }
 
 /** Why the helpers refuse a Java date pattern; null for one that says the same in both. */

@@ -13,7 +13,7 @@ import {
 import { isPlainScript, parseMirthScript, type Node } from './e4x-parser.js';
 import { whyNotHere } from './mirth-names.js';
 import { readsBeforeSetting } from './own-names.js';
-import { nodeAt, nodesAt, treeOf, type Tree } from './tree.js';
+import { nodeAt, nodesAt, quotedTexts, treeOf, type Tree } from './tree.js';
 import { markedAs, noteLines, type Note, type Value } from './values.js';
 import { Variables } from './variables.js';
 
@@ -171,12 +171,13 @@ const NEVER_DECLARED: ReadonlySet<string> = new Set(['msg', 'tmp', 'message']);
  * Converts scripts that Mirth runs one after the other with the same variables, as the steps of a transformer.
  * `counters`: for each, the names that the Iterator it is in counts with.
  */
-export function convertScripts(sources: readonly string[], given: Omit<ScriptContext, 'counters'>, counters: ReadonlyArray<ReadonlySet<string> | undefined> = []): readonly ConvertedScript[] {
+export function convertScripts(sources: readonly string[], given: Omit<ScriptContext, 'counters' | 'quoted'>, counters: ReadonlyArray<ReadonlySet<string> | undefined> = []): readonly ConvertedScript[] {
   const scripts = sources.map((source, at) => parsed(source, counters[at]));
   const readable = scripts.filter((script) => script !== null);
   const trees = readable.map(({ tree }) => tree);
   const variables = new Variables(trees);
-  const context = { ...given, elsewhere: new Map([...given.elsewhere].filter(([name]) => readsBeforeSetting(name, trees, variables))) };
+  const quoted = new Set(readable.flatMap(({ program }) => [...quotedTexts(program)]));
+  const context = { ...given, quoted, elsewhere: new Map([...given.elsewhere].filter(([name]) => readsBeforeSetting(name, trees, variables))) };
   const converted = convertAll(readable, variables, context);
   const open = new Set(variables.undeclared.filter((name) => !NEVER_DECLARED.has(name) && !context.elsewhere.has(name) && whyNotHere(name) === null));
   return sources.map((source, at) => {
