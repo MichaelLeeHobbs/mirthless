@@ -40,14 +40,14 @@ async function run(input: Partial<PipelineInput>, storing: Result<unknown> = ok(
   return { order, result, store };
 }
 
-describe('handOff', () => {
+describe('the origin of a message', () => {
   it('goes to the store with the new message, in the call that records it', async () => {
     const handOff = { channelId: '00000000-0000-0000-0000-000000000034', messageId: 8, metaDataId: 2 };
-    const { store } = await run({ handOff, correlationId: CORRELATION });
-    expect(store.initializeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL, 'server-01', 'Source', expect.any(Array), CORRELATION, handOff);
+    const { store } = await run({ origin: { handOff }, correlationId: CORRELATION });
+    expect(store.initializeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL, 'server-01', 'Source', expect.any(Array), CORRELATION, { handOff });
   });
 
-  it('is not given when the message comes from no other channel', async () => {
+  it('is not given when there is none', async () => {
     const { store } = await run({});
     expect(store.initializeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL, 'server-01', 'Source', expect.any(Array), undefined, undefined);
   });

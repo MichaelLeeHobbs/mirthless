@@ -175,7 +175,7 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
     await isGone();
   });
 
-  it('deletes the image of a failed message once its reprocess is delivered', async () => {
+  it('deletes the image of a failed message once a reprocess of its reprocess is delivered', async () => {
     answer = 400;
     const first = await listener(toPartner('NEVER'));
     await first.store();
@@ -184,9 +184,11 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
     await lookedTwice();
     expect(await images()).toHaveLength(1);
 
+    const { newMessageId } = unwrap(await reprocess.reprocessMessage(first.id, await firstMessage(first.id)));
+    await expect.poll(() => statuses(first.id)).toEqual(['ERROR', 'ERROR']);
     answer = 200;
-    unwrap(await reprocess.reprocessMessage(first.id, await firstMessage(first.id)));
-    await expect.poll(() => statuses(first.id)).toEqual(['ERROR', 'SENT']);
+    unwrap(await reprocess.reprocessMessage(first.id, newMessageId));
+    await expect.poll(() => statuses(first.id)).toEqual(['ERROR', 'ERROR', 'SENT']);
     await restart(first);
     await isGone();
   });

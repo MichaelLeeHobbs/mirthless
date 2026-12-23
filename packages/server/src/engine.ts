@@ -51,7 +51,7 @@ import {
   type ScriptLogSink,
   type DataTypeOptions,
   type DestinationResponse,
-  type HandOff,
+  type MessageOrigin,
   diffMap,
   type DestinationMaps,
 } from '@galvanigraph/engine';
@@ -140,7 +140,7 @@ export interface DeployedChannel {
   readonly alertManager: AlertManager;
   readonly queueConsumers: readonly QueueConsumer[];
   readonly scripts: ChannelScripts;
-  readonly processMessage: (rawContent: string, sourceMap?: Record<string, unknown>) => Promise<Result<SourceDispatchOutcome>>;
+  readonly processMessage: (rawContent: string, sourceMap?: Record<string, unknown>, originalMessageId?: number) => Promise<Result<SourceDispatchOutcome>>;
   readonly variablesUsed: VariablesUsed;
   /**
    * Recover messages a prior crash left unprocessed. Runs on the first start
@@ -404,8 +404,8 @@ interface MessageHooks {
   readonly onStored?: (() => void) | undefined;
   /** The halt signal the message takes, where it is not the channel's at the time (an HL7 batch's). */
   readonly haltSignal?: AbortSignal | undefined;
-  /** The Channel Writer send the message comes from, for a channel that records it (D-403). */
-  readonly handOff?: HandOff | undefined;
+  /** With the hand-off only for a channel that records it (D-403). */
+  readonly origin?: MessageOrigin | undefined;
 }
 
 export interface BatchRun extends BatchRules {
@@ -652,10 +652,10 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
       MessageService.removeContent(channelId, messageId, metaDataId, contentType as Parameters<typeof MessageService.removeContent>[3]),
     storeCustomMetadata: (channelId, messageId, metaDataId, metadata) =>
       MessageService.storeCustomMetadata(channelId, messageId, metaDataId, metadata),
-    initializeMessage: (channelId, serverId, connectorName, contentRows, correlationId, handOff) => {
+    initializeMessage: (channelId, serverId, connectorName, contentRows, correlationId, origin) => {
       const filtered = contentRows.filter((r) => shouldStoreContent(mode, r.contentType) || (r.contentType === CONTENT_TYPE.SOURCE_MAP && keepsSourceMap(r.content)));
       if (!encrypt) {
-        return MessageService.initializeMessage(channelId, serverId, connectorName, filtered, correlationId, { handOff });
+        return MessageService.initializeMessage(channelId, serverId, connectorName, filtered, correlationId, origin);
       }
       // Fail loud: the whole message init fails rather than storing PHI in
       // plaintext under an encryptData channel.
@@ -667,7 +667,7 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
         }
         encRows.push({ ...r, content: enc.value });
       }
-      return MessageService.initializeMessage(channelId, serverId, connectorName, encRows, correlationId, { encrypted: true, handOff });
+      return MessageService.initializeMessage(channelId, serverId, connectorName, encRows, correlationId, { encrypted: true, ...origin });
     },
     finalizeMessage: (channelId, messageId, serverId) =>
       MessageService.finalizeMessage(channelId, messageId, serverId),
@@ -693,11 +693,11 @@ async function onStoredHops<T>(
 ): Promise<T> {
   const [sourceMap, row] = await Promise.all([
     storedSourceMap(store, key.channelId, key.messageId),
-    MessageService.correlationIdOf(key.channelId, key.messageId),
+    MessageService.originOf(key.channelId, key.messageId),
   ]);
   // The source map of a message that names a stored input has the id too.
   const inSourceMap = sourceMap.ok ? sourceMap.value['correlationId'] : undefined;
-  const correlationId = row.ok ? row.value : inSourceMap;
+  const correlationId = row.ok ? row.value?.correlationId : inSourceMap;
   if (!row.ok && typeof inSourceMap !== 'string') {
     logger.error({ ...key, ...errorInfo(row.error) }, 'Could not read the correlation id of a message; what it hands on gets one of its own');
   }
@@ -1135,7 +1135,7 @@ export class EngineManager {
         hooks?.onStored?.();
       };
       const result = await withCorrelationId(correlationId, () => processor.processMessage(
-        { rawContent, sourceMap: sourceMap ?? {}, correlationId, received, onStored: received ? undefined : onStored, handOff: hooks?.handOff },
+        { rawContent, sourceMap: sourceMap ?? {}, correlationId, received, onStored: received ? undefined : onStored, origin: hooks?.origin },
         // Aborted by a halt, which cancels the scripts and sends in progress.
         // There is no deadline for the message as a whole: each script is
         // limited by the channel's script timeout and each send by its
@@ -1151,8 +1151,8 @@ export class EngineManager {
       const outcome = isHandedOn(sourceMap ?? {}) ? toHandOffOutcome : toSourceOutcome;
       return { ok: true, value: outcome(result.value, channel.responseMode), error: null };
     };
-    const processMessage = (rawContent: string, sourceMap?: Record<string, unknown>): Promise<Result<SourceDispatchOutcome>> =>
-      this.track(channel.id, processOne(rawContent, sourceMap));
+    const processMessage = (rawContent: string, sourceMap?: Record<string, unknown>, originalMessageId?: number): Promise<Result<SourceDispatchOutcome>> =>
+      this.track(channel.id, processOne(rawContent, sourceMap, undefined, { origin: { originalMessageId } }));
 
     const processHl7Batch = async (raw: { readonly content: string; readonly sourceMap: Record<string, unknown> }): Promise<Result<SourceDispatchOutcome>> => {
       // Read once: a halt issues a new signal, which the messages after it must not take.
@@ -1184,7 +1184,7 @@ export class EngineManager {
         ? processHl7Batch(raw)
         : this.track(channel.id, processOne(raw.content, raw.sourceMap, undefined, {
           onStored: () => raw.onStored?.({ recoverable: shouldStoreContent(storageMode, CONTENT_TYPE.RAW) }),
-          handOff: recordsHandOffs ? handOffIn(raw.sourceMap) ?? undefined : undefined,
+          origin: recordsHandOffs ? { handOff: handOffIn(raw.sourceMap) ?? undefined } : undefined,
         }))),
     };
 

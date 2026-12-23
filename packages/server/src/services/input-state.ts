@@ -18,8 +18,10 @@ interface Family extends Record<string, unknown> {
 
 /**
  * The messages with each of these ids in these channels. They are done when each has ended, nothing waits on a
- * queue, and every destination that failed one has delivered another. A failed source counts as a destination
- * does, unless a destination of its message is why: then a resend of that one is enough.
+ * queue, and every destination that failed one has delivered it since, by a resend or in a reprocess of that
+ * same message: a channel can be handed several messages with one id. A failed source counts as a destination
+ * does, unless a destination of its message is why: then a resend of that one is enough. What the source has
+ * stored tells which, so without its raw content it counts.
  *
  * It names `messages` first, as a new channel's partitions are made (D-434). `OFFSET 0` and `LIMIT 1` keep the
  * planner from reading whole partitions of the later tables: it does not know how few messages the first gives.
@@ -29,7 +31,7 @@ export function familiesQuery(correlationIds: readonly string[], channelIds: rea
   const named = sql.join(channelIds.map((id) => sql`${id}::uuid`), sql`, `);
   return sql`
     WITH found AS MATERIALIZED (
-      SELECT channel_id, id, correlation_id, processed FROM messages WHERE channel_id IN (${named}) AND correlation_id IN (${ids})
+      SELECT channel_id, id, coalesce(original_message_id, id) AS original_id, correlation_id, processed FROM messages WHERE channel_id IN (${named}) AND correlation_id IN (${ids})
     ), by_connector AS (
       SELECT found.correlation_id,
         bool_or(sent.waiting) OR (bool_or(sent.failed) AND NOT bool_or(sent.status = 'SENT')) AS open
@@ -38,8 +40,8 @@ export function familiesQuery(correlationIds: readonly string[], channelIds: rea
           CASE
             WHEN cm.status IN ('SENT', 'FILTERED', 'QUEUED', 'PENDING') THEN false
             WHEN cm.meta_data_id > 0 THEN true
-            ELSE (SELECT true FROM message_content c WHERE c.channel_id IN (${named}) AND c.channel_id = found.channel_id
-                AND c.message_id = found.id AND c.meta_data_id = 0 AND c.content_type = ${CONTENT_TYPE.PROCESSING_ERROR} LIMIT 1) IS NOT NULL
+            ELSE (SELECT array_agg(c.content_type) IS DISTINCT FROM ARRAY[${CONTENT_TYPE.RAW}::int] FROM message_content c WHERE c.channel_id IN (${named}) AND c.channel_id = found.channel_id
+                AND c.message_id = found.id AND c.meta_data_id = 0 AND c.content_type IN (${CONTENT_TYPE.RAW}, ${CONTENT_TYPE.PROCESSING_ERROR}))
               OR (SELECT true FROM connector_messages d WHERE d.channel_id IN (${named}) AND d.channel_id = found.channel_id
                 AND d.message_id = found.id AND d.meta_data_id > 0 LIMIT 1) IS NULL
           END AS failed
@@ -47,7 +49,7 @@ export function familiesQuery(correlationIds: readonly string[], channelIds: rea
         WHERE cm.channel_id IN (${named}) AND cm.channel_id = found.channel_id AND cm.message_id = found.id
         OFFSET 0
       ) AS sent
-      GROUP BY found.correlation_id, found.channel_id, sent.meta_data_id
+      GROUP BY found.correlation_id, found.channel_id, found.original_id, sent.meta_data_id
     )
     SELECT found.correlation_id AS "correlationId", count(*)::int AS messages, max(found.id)::text AS newest,
       bool_and(found.processed) AND NOT coalesce((SELECT bool_or(open) FROM by_connector b WHERE b.correlation_id = found.correlation_id), false) AS done

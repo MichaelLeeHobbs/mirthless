@@ -146,7 +146,7 @@ afterEach(async () => {
 });
 
 async function startListener(): Promise<void> {
-  const created = createDimseReceiver({ port, storageDir: path.join(dir, 'in'), aeTitle: 'SCP', connectionTimeoutMs: 10_000, maxInstanceBytes: 1_000_000, dispatchMode: 'PER_FILE', channelId: LISTENER_CHANNEL, roots: { allowed: [dir], denied: [] } });
+  const created = createDimseReceiver({ port, storageDir: path.join(dir, 'in'), aeTitle: 'SCP', connectionTimeoutMs: 10_000, maxInstanceBytes: 1_000_000, dispatchMode: 'PER_FILE', keepsImages: false, channelId: LISTENER_CHANNEL, roots: { allowed: [dir], denied: [] } });
   if (!created.ok) throw created.error;
   receiver = created.value;
   receiver.onFileReceived(async (data) => { received.push(data); });

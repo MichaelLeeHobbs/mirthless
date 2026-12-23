@@ -111,12 +111,13 @@ export class MessageReprocessService {
         throw new ServiceError('CONFLICT', `Channel is ${why}, must be STARTED to reprocess a message.`);
       }
 
-      const original = await MessageService.correlationIdOf(channelId, messageId);
+      const original = await MessageService.originOf(channelId, messageId);
       if (!original.ok) throw original.error;
       if (original.value === undefined) throw new ServiceError('NOT_FOUND', `Message ${String(messageId)} was deleted meanwhile.`);
 
       // The id of the original, by which a source keeps an input that both of them name (#753).
-      const injected = await deployed.processMessage(rawContent, { reprocessedFrom: messageId, correlationId: original.value });
+      const { correlationId, originalMessageId } = original.value;
+      const injected = await deployed.processMessage(rawContent, { reprocessedFrom: messageId, correlationId }, originalMessageId);
       if (!injected.ok) {
         logger.error({ ...errorInfo(injected.error), channelId, messageId }, 'Failed to store a reprocessed message');
         throw new ServiceError('INTERNAL', 'The server failed while storing the new message. Look for it in the channel before you reprocess this one again.');

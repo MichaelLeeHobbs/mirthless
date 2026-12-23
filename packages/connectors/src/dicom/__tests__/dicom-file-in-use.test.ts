@@ -47,7 +47,7 @@ beforeEach(async () => {
   inUse.deleting = false;
   inUse.afterTry = async (): Promise<void> => undefined;
   dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dicom-in-use-')));
-  image = path.join(dir, imageFileName({ uid: '1.2.3', channelId: LISTENER_CHANNEL, correlationId: '0a0b0c0d-0000-4000-8000-000000000001' }));
+  image = path.join(dir, imageFileName({ uid: '1.2.3', channelId: LISTENER_CHANNEL, correlationId: '0a0b0c0d-0000-4000-8000-000000000001', keep: false }));
   failures = [];
   lookups = 0;
   await fs.writeFile(image, 'DICM');
@@ -159,7 +159,8 @@ describe('a DICOM Listener whose stored image is in use', () => {
     /** The second has been told that the image is done with, and has gone on from there. */
     async function secondIsAtIt(): Promise<void> {
       await waitFor(() => { expect(lookups).toBe(2); });
-      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      // Between the answer and the delete it waits for nothing but promises.
+      await new Promise((resolve) => { setImmediate(resolve); });
     }
 
     it.each(['the same listener', 'the listener of a redeploy'])('raises no alert for an image that is being deleted (%s)', async (second) => {

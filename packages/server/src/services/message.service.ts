@@ -6,7 +6,7 @@ import { emitToRoomCoalesced } from '../lib/socket.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { ServiceError } from '../lib/service-error.js';
 import type { MessageRun } from '../lib/runs-under-way.js';
-import type { HandOff } from '@galvanigraph/engine';
+import type { MessageOrigin } from '@galvanigraph/engine';
 import {
   messages,
   connectorMessages,
@@ -668,12 +668,12 @@ export class MessageService {
     });
   }
 
-  /** Undefined for a message that is gone. */
-  static async correlationIdOf(channelId: string, messageId: number): Promise<Result<string | undefined>> {
+  /** What a reprocess of the message, and what the message hands on, takes from it. Undefined for one that is gone. */
+  static async originOf(channelId: string, messageId: number): Promise<Result<{ readonly correlationId: string; readonly originalMessageId: number } | undefined>> {
     return tryCatch(async () => {
-      const [row] = await db.select({ correlationId: messages.correlationId }).from(messages)
+      const [row] = await db.select({ correlationId: messages.correlationId, originalMessageId: messages.originalMessageId }).from(messages)
         .where(and(eq(messages.channelId, channelId), eq(messages.id, messageId)));
-      return row?.correlationId;
+      return row && { correlationId: row.correlationId, originalMessageId: row.originalMessageId ?? messageId };
     });
   }
 
@@ -769,7 +769,7 @@ export class MessageService {
    * content insert: an empty VALUES list is invalid SQL and would lose the whole message.
    *
    * `encrypted` only marks the rows; the caller must already have encrypted each row's content.
-   * `handOff` is the Channel Writer send the message comes from: the same statement records the
+   * Its `handOff` is the Channel Writer send the message comes from: the same statement records the
    * message on the sender's message, so a send a server stop interrupts can tell it was recorded (D-403).
    */
   static async initializeMessage(
@@ -778,12 +778,12 @@ export class MessageService {
     connectorName: string,
     contentRows: ReadonlyArray<{ metaDataId: number; contentType: number; content: string; dataType: string }>,
     correlationId?: string,
-    { encrypted = false, handOff }: { readonly encrypted?: boolean; readonly handOff?: HandOff | undefined } = {},
+    { encrypted = false, handOff, originalMessageId = null }: MessageOrigin & { readonly encrypted?: boolean } = {},
   ): Promise<Result<{ messageId: number; correlationId: string }>> {
     return tryCatch(async () => {
       const correlationInsert = correlationId
-        ? sql`INSERT INTO messages (channel_id, server_id, correlation_id) VALUES (${channelId}, ${serverId}, ${correlationId})`
-        : sql`INSERT INTO messages (channel_id, server_id) VALUES (${channelId}, ${serverId})`;
+        ? sql`INSERT INTO messages (channel_id, server_id, original_message_id, correlation_id) VALUES (${channelId}, ${serverId}, ${originalMessageId}, ${correlationId})`
+        : sql`INSERT INTO messages (channel_id, server_id, original_message_id) VALUES (${channelId}, ${serverId}, ${originalMessageId})`;
 
       // Content is inserted via a CTE that binds message_id to THIS message's id
       // (new_msg.id) rather than currval() — currval on a pooled connection can

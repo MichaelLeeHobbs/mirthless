@@ -49,11 +49,11 @@ function mockSelectSequence(...results: unknown[]): void {
 
 const mockVariablesUsed = vi.fn();
 const mockIsForItsNumber = vi.fn();
-const mockCorrelationIdOf = vi.fn();
+const mockOriginOf = vi.fn();
 vi.mock('../message.service.js', () => ({
   MessageService: {
     isForItsNumber: (...args: unknown[]): unknown => mockIsForItsNumber(...args),
-    correlationIdOf: (...args: unknown[]): unknown => mockCorrelationIdOf(...args),
+    originOf: (...args: unknown[]): unknown => mockOriginOf(...args),
   },
 }));
 function deployedWithDests(state: string, destinations: { metaDataId: number; queueMode: string; enabled?: boolean; connectorType?: string }[]) {
@@ -89,7 +89,7 @@ beforeEach(() => {
   vi.mocked(logger.warn).mockReset();
   mockVariablesUsed.mockReset().mockReturnValue([]);
   mockIsForItsNumber.mockReset().mockResolvedValue({ ok: true, value: true, error: null });
-  mockCorrelationIdOf.mockReset().mockResolvedValue({ ok: true, value: 'corr-1', error: null });
+  mockOriginOf.mockReset().mockResolvedValue({ ok: true, value: { correlationId: 'corr-1', originalMessageId: 1 }, error: null });
 });
 
 describe('MessageReprocessService.reprocessMessage', () => {
@@ -105,7 +105,7 @@ describe('MessageReprocessService.reprocessMessage', () => {
       expect(result.value.messageId).toBe(1);
       expect(result.value.newMessageId).toBe(42);
     }
-    expect(processMessage).toHaveBeenCalledWith('MSH|^~\\&|...', { reprocessedFrom: 1, correlationId: 'corr-1' });
+    expect(processMessage).toHaveBeenCalledWith('MSH|^~\\&|...', { reprocessedFrom: 1, correlationId: 'corr-1' }, 1);
   });
 
   it('returns NOT_FOUND when no raw content exists', async () => {
@@ -121,7 +121,7 @@ describe('MessageReprocessService.reprocessMessage', () => {
 
   it('reprocesses nothing when the original was deleted meanwhile', async () => {
     mockRawContent('MSH|...');
-    mockCorrelationIdOf.mockResolvedValue({ ok: true, value: undefined, error: null });
+    mockOriginOf.mockResolvedValue({ ok: true, value: undefined, error: null });
     const processMessage = vi.fn();
     mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
 

@@ -41,7 +41,7 @@ afterEach(async () => {
 });
 
 async function startScp(roots: FileRoots, dir = storageDir, dispatchMode: DicomDispatchMode = 'PER_FILE'): Promise<void> {
-  const created = createDimseReceiver({ port: PORT, storageDir: dir, aeTitle: 'SCP', connectionTimeoutMs: 5_000, maxInstanceBytes: 1_000_000, dispatchMode, channelId: LISTENER_CHANNEL, roots });
+  const created = createDimseReceiver({ port: PORT, storageDir: dir, aeTitle: 'SCP', connectionTimeoutMs: 5_000, maxInstanceBytes: 1_000_000, dispatchMode, keepsImages: false, channelId: LISTENER_CHANNEL, roots });
   if (!created.ok) throw created.error;
   receiver = created.value;
   receiver.onFileReceived(async (data) => { received.push(data); });

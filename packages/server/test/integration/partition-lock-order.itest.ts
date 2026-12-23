@@ -136,9 +136,9 @@ describeIntegration('A new channel and what reads or writes several message tabl
     const { inputStates } = await import('../../src/services/input-state.js');
     const messageId = await message('SENT', 'SENT');
     unwrap(await mods.MessageService.markProcessed(channelId, messageId));
-    const correlationId = unwrap(await mods.MessageService.correlationIdOf(channelId, messageId));
+    const { correlationId } = unwrap(await mods.MessageService.originOf(channelId, messageId))!;
 
-    const states = unwrap(await duringCreation('messages', () => inputStates(channelId, [correlationId!])));
+    const states = unwrap(await duringCreation('messages', () => inputStates(channelId, [correlationId])));
 
     expect(states).toEqual(new Map([[correlationId, 'DONE']]));
   });

@@ -109,6 +109,7 @@ interface ReceiverOptions {
   readonly connectionTimeoutMs: number;
   readonly maxInstanceBytes: number;
   readonly dispatchMode: DicomDispatchMode;
+  readonly keepsImages: boolean;
   readonly channelId: string;
   readonly roots: FileRoots;
 }
@@ -205,9 +206,9 @@ class DimseReceiver implements DcmtkReceiver {
       const sopInstanceUid = checkedUid('SOP Instance UID', dataset.sopInstance);
       const dir = await resolveWithinRoots(this.options.storageDir, this.options.roots);
       await makeDirectory(dir);
-      const { channelId, dispatchMode } = this.options;
+      const { channelId, dispatchMode, keepsImages } = this.options;
       const correlationId = dispatchMode === 'PER_ASSOCIATION' ? association.associationId.slice(ASSOCIATION_PREFIX.length) : randomUUID();
-      filePath = await claimFile(dir, imageFileName({ uid: sopInstanceUid, channelId, correlationId }));
+      filePath = await claimFile(dir, imageFileName({ uid: sopInstanceUid, channelId, correlationId, keep: keepsImages }));
       await this.write(dataset, filePath);
       await this.fileListener?.({
         ...association,

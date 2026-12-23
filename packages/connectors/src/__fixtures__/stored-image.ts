@@ -24,5 +24,5 @@ export function processedInputs(pipeline: (raw: RawMessage) => Promise<Result<Di
 
 /** `1.2.3.dcm` for a stored file of that UID, so a test can say which image it is. Any other name as it is. */
 export function imageName(fileName: string): string {
-  return fileName.replace(/_[0-9a-f]{8}_[0-9a-f-]{36}_[0-9a-f]{8}\.dcm$/, '.dcm');
+  return fileName.replace(/_[0-9a-f]{8}_[0-9a-f-]{36}_[0-9a-f]{8}(?:_keep)?\.dcm$/, '.dcm');
 }

@@ -48,7 +48,7 @@ const ms = vi.hoisted(() => ({
   resetPending: vi.fn(),
   waitingByDestination: vi.fn(),
   isForItsNumber: vi.fn(),
-  correlationIdOf: vi.fn(),
+  originOf: vi.fn(),
   initializeMessage: vi.fn(),
   resetToReceived: vi.fn(),
   failUnrouted: vi.fn(),
@@ -146,7 +146,7 @@ beforeEach(() => {
   ms.getLatestMessageId.mockResolvedValue(ok(40));
   ms.waitingByDestination.mockResolvedValue(ok([]));
   ms.isForItsNumber.mockResolvedValue(ok(true));
-  ms.correlationIdOf.mockResolvedValue(ok('corr-7'));
+  ms.originOf.mockResolvedValue(ok({ correlationId: 'corr-7', originalMessageId: 7 }));
   ms.getUnprocessedMessages.mockResolvedValue(ok([]));
   ms.getConnectorMessages.mockResolvedValue(ok([]));
   ms.countRun.mockResolvedValue(ok(1));
@@ -349,7 +349,7 @@ describe('EngineManager recovery', () => {
       const engine = await deployAndRecover(TO_CHANNEL);
 
       expect(mockWithHopsOf).toHaveBeenCalledExactlyOnceWith(FROM_CHANNEL, expect.any(Function));
-      expect(ms.correlationIdOf).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 7);
+      expect(ms.originOf).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 7);
       expect(mockWithCorrelationId).toHaveBeenCalledExactlyOnceWith('corr-7', expect.any(Function));
       expect(mockSend).toHaveBeenCalledOnce();
       await engine.dispose();
@@ -371,7 +371,7 @@ describe('EngineManager recovery', () => {
       const logger = (await import('../../lib/logger.js')).default;
       unfinished([0, 'TRANSFORMED'], [1, 'RECEIVED']);
       ms.loadContent.mockImplementation(stored({ [SENT]: 'payload', [SOURCE_MAP]: JSON.stringify({ correlationId: 'corr-stored' }) }));
-      ms.correlationIdOf.mockResolvedValue(FAILED);
+      ms.originOf.mockResolvedValue(FAILED);
 
       const engine = await deployAndRecover(TO_CHANNEL);
 
@@ -388,7 +388,7 @@ describe('EngineManager recovery', () => {
       unfinished([0, 'TRANSFORMED'], [1, 'RECEIVED']);
       const load = stored({ [SENT]: 'payload' });
       ms.loadContent.mockImplementation(async (c: string, m: number, d: number, contentType: number) => (what === 'source map' && contentType === SOURCE_MAP ? FAILED : load(c, m, d, contentType)));
-      if (what === 'correlation id') ms.correlationIdOf.mockResolvedValue(FAILED);
+      if (what === 'correlation id') ms.originOf.mockResolvedValue(FAILED);
 
       const engine = await deployAndRecover(TO_CHANNEL);
 

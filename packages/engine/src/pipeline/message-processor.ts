@@ -141,11 +141,11 @@ export interface MessageStore {
 
   /**
    * Message, source connector, content rows and stats in one round-trip; without it the pipeline makes individual calls.
-   * With `handOff`, the same statement records the new message on the sending channel's message.
+   * With a `handOff`, the same statement records the new message on the sending channel's message.
    */
   initializeMessage?(
     channelId: string, serverId: string, connectorName: string,
-    contentRows: readonly ContentRow[], correlationId?: string, handOff?: HandOff,
+    contentRows: readonly ContentRow[], correlationId?: string, origin?: MessageOrigin,
   ): Promise<Result<{ messageId: number; correlationId: string }>>;
 
   /** Source status SENT, the sent stat and the processed mark in one round-trip. */
@@ -185,8 +185,14 @@ export interface PipelineInput {
   readonly received?: ReceivedMessage | undefined;
   /** Called once a new message is in the store, before any script or destination runs. */
   readonly onStored?: ((messageId: number) => void) | undefined;
-  /** The Channel Writer send this message comes from (D-403). */
+  readonly origin?: MessageOrigin | undefined;
+}
+
+export interface MessageOrigin {
+  /** The Channel Writer send the message comes from (D-403). */
   readonly handOff?: HandOff | undefined;
+  /** The message of this channel that it runs again: the first of them, when it runs one that was a reprocess itself. */
+  readonly originalMessageId?: number | undefined;
 }
 
 /** A destination of another channel's message that hands this message on. */
@@ -641,7 +647,7 @@ export class MessageProcessor {
       const initResult = await this.store.initializeMessage(channelId, serverId, 'Source', [
         { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: input.rawContent, dataType },
         { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: JSON.stringify(input.sourceMap), dataType: 'JSON' },
-      ], input.correlationId, input.handOff);
+      ], input.correlationId, input.origin);
       if (!initResult.ok) throw new Error(`Failed to initialize message: ${initResult.error.message}`, { cause: initResult.error });
       return initResult.value;
     }

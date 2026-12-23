@@ -162,7 +162,10 @@ describe('the transfer syntaxes the listener takes', () => {
   ])('include %s', async (_name, transferSyntax) => {
     await start();
     expect(await store(CT, transferSyntax)).toEqual({ status: Status.Success });
-    expect((await fs.readdir(dir)).filter((name) => name.endsWith('.dcm')).map(imageName)).toEqual(['1.2.3.4.dcm']);
+    const stored = (await fs.readdir(dir)).filter((name) => name.endsWith('.dcm'));
+    expect(stored.map(imageName)).toEqual(['1.2.3.4.dcm']);
+    // The channel has no post-action, so none it gets later may take the image.
+    expect(stored[0]).toMatch(/_keep\.dcm$/);
   });
 
   // The image would be a URL at the sender's.

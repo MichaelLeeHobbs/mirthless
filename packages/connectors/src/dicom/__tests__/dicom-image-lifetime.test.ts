@@ -44,8 +44,10 @@ const passes = (): Promise<void> => new Promise((resolve) => { setTimeout(resolv
 
 interface Image { readonly id: string; readonly file: string }
 
-async function image({ id = randomUUID(), channelId = LISTENER_CHANNEL, uid = '1.2.3', modified }: { readonly id?: string; readonly channelId?: string; readonly uid?: string; readonly modified?: Date } = {}): Promise<Image> {
-  const file = path.join(dir, imageFileName({ uid, channelId, correlationId: id }));
+interface Stored { readonly id?: string; readonly channelId?: string; readonly uid?: string; readonly modified?: Date; readonly keep?: boolean }
+
+async function image({ id = randomUUID(), channelId = LISTENER_CHANNEL, uid = '1.2.3', modified, keep = false }: Stored = {}): Promise<Image> {
+  const file = path.join(dir, imageFileName({ uid, channelId, correlationId: id, keep }));
   await fs.writeFile(file, uid);
   if (modified) await fs.utimes(file, modified, modified);
   return { id, file };
@@ -183,6 +185,41 @@ describe('at the end of a run', () => {
     expect(await exists(second.file)).toBe(false);
   });
 
+  it('is stopped all the same when the lookup does not answer', async () => {
+    const { receiver, take } = await listen({ lookup: () => new Promise(() => undefined) });
+    const { file } = await image();
+    await take(file);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let stopped = false;
+    void receiver.onStop().then(({ ok }) => { stopped = ok; });
+    try {
+      for (let second = 0; second < 20 && !stopped; second += 1) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        await new Promise((resolve) => { setImmediate(resolve); });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(stopped).toBe(true);
+    expect(await exists(file)).toBe(true);
+  });
+
+  it('asks nothing about a run that ends after a halt', async () => {
+    let end = (): void => undefined;
+    const ended = new Promise<void>((resolve) => { end = resolve; });
+    const { lookup, asked } = states(new Map());
+    const { receiver, take } = await listen({
+      lookup, dispatcher: async ({ onStored }) => { onStored?.({ recoverable: true }); await ended; return { ok: true, value: PROCESSED, error: null }; },
+    });
+    await take((await image()).file);
+    expect((await receiver.onHalt()).ok).toBe(true);
+
+    end();
+    await passes();
+
+    expect(asked).toEqual([]);
+  });
+
   it('moves every image of an association, by one id', async () => {
     const { lookup, asked } = states(new Map());
     const moveTo = path.join(dir, 'moved');
@@ -222,13 +259,15 @@ describe('a pass over the directory', () => {
     await waitFor(async () => { expect(await exists(file)).toBe(false); });
   });
 
-  it('keeps the images while the lookup fails, says so, and deletes them once it works', async () => {
+  it('keeps the images while the lookup fails, reports it for an alert, and deletes them once it works', async () => {
     const { file } = await image();
     let down = true;
-    await listen({ sweepMs: SOON_MS, lookup: async (ids) => (down ? { ok: false, value: null, error: stderr('the store is down') } : everyInput()(ids)) });
+    const health: (string | undefined)[] = [];
+    await listen({ sweepMs: SOON_MS, health: (failure) => { health.push(failure?.message); }, lookup: async (ids) => (down ? { ok: false, value: null, error: stderr('the store is down') } : everyInput()(ids)) });
     await passes();
     expect(await exists(file)).toBe(true);
     expect(logged).toContainEqual(expect.objectContaining({ errMsg: 'the store is down', msg: expect.stringContaining('they are kept, and it is tried again') }));
+    expect(health).toContain('Whether DICOM images are done with could not be read, so they pile up (the store is down)');
 
     down = false;
 
@@ -262,6 +301,48 @@ describe('a pass over the directory', () => {
 
     expect(asked).toEqual([]);
     expect(await exists(file)).toBe(true);
+  });
+
+  it('leaves an image for good that came while the channel had no post-action', async () => {
+    const { file } = await image({ keep: true });
+    const { lookup, asked } = states(new Map());
+
+    const { receiver, take } = await listen({ lookup, sweepMs: SOON_MS });
+    await take(file);
+    await passes();
+    await receiver.onStop();
+
+    expect(asked).toEqual([]);
+    expect(await exists(file)).toBe(true);
+  });
+
+  it('leaves an image that someone put back for a reprocess, until the next start', async () => {
+    const { file } = await image();
+    const { receiver } = await listen({ sweepMs: SOON_MS });
+    await waitFor(async () => { expect(await exists(file)).toBe(false); });
+
+    await fs.writeFile(file, 'put back');
+    await passes();
+    expect(await exists(file)).toBe(true);
+
+    await receiver.onStop();
+    expect((await receiver.onStart()).ok).toBe(true);
+    await waitFor(async () => { expect(await exists(file)).toBe(false); });
+  });
+
+  it('deletes an image that someone put back once the reprocess that needed it has ended', async () => {
+    const { file, id } = await image();
+    const known = new Map<string, InputState>([[id, INPUT_STATE.DONE]]);
+    await listen({ lookup: states(known).lookup, sweepMs: SOON_MS });
+    await waitFor(async () => { expect(await exists(file)).toBe(false); });
+
+    known.set(id, INPUT_STATE.NEEDED);
+    await fs.writeFile(file, 'put back');
+    await passes();
+    expect(await exists(file)).toBe(true);
+
+    known.set(id, INPUT_STATE.DONE);
+    await waitFor(async () => { expect(await exists(file)).toBe(false); });
   });
 
   it('leaves an association whose message still has to be made', async () => {
@@ -369,6 +450,23 @@ describe('an image whose message was deleted or pruned', () => {
 
     expect(lines()[1]).toMatchObject({ images: 1, total: 3 });
     expect(await Promise.all([first, second, third].map(({ file }) => exists(file)))).toEqual([true, true, true]);
+  });
+
+  it('is counted again at each start, and no more once someone has removed it', async () => {
+    const first = await image({ modified: HOUR_AGO() });
+    await image({ modified: HOUR_AGO() });
+    const { receiver } = await listen({ lookup: states(new Map()).lookup, sweepMs: SOON_MS });
+    await waitFor(() => { expect(lines()).toHaveLength(1); });
+    await receiver.onStop();
+    expect((await receiver.onStart()).ok).toBe(true);
+    await waitFor(() => { expect(lines()).toHaveLength(2); });
+    expect(lines()[1]).toMatchObject({ images: 2, total: 2 });
+
+    await fs.rm(first.file);
+    await image({ modified: HOUR_AGO() });
+    await waitFor(() => { expect(lines()).toHaveLength(3); });
+
+    expect(lines()[2]).toMatchObject({ images: 1, total: 2 });
   });
 
   it('is not counted when it came just now: its message may not be stored yet', async () => {
