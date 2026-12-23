@@ -35,7 +35,7 @@ export default defineConfig({
       // The tests of script-test-isolated, script-type-checker and process-sandbox-executor run them.
       exclude: ['src/**/*.test.ts', 'src/**/__tests__/support/**', 'src/index.ts', 'src/sandbox/script-test-worker.ts', 'src/sandbox/script-type-worker.ts', 'src/sandbox/script-process.ts', 'src/sandbox/script-guard.ts'],
       // About 1 point under measured coverage; only ever raised, toward the 95% target (D-193).
-      thresholds: { statements: 95, branches: 90, functions: 96, lines: 96 },
+      thresholds: { statements: 96, branches: 92, functions: 97, lines: 97 },
     },
   },
 });

@@ -196,7 +196,7 @@ Tests are mandatory, not optional. This is healthcare software.
 
 | Package | Statements | Branches | Functions | Lines |
 |---|---|---|---|---|
-| engine | 95 | 90 | 96 | 96 |
+| engine | 96 | 92 | 97 | 97 |
 | core-util | 95 | 89 | 96 | 97 |
 | connectors | 96 | 93 | 95 | 97 |
 | server | 57 | 58 | 71 | 57 |

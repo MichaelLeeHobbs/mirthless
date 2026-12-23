@@ -49,7 +49,21 @@ node scripts/bench-throughput.mjs --messages 5000 --concurrency 16            # 
 node scripts/bench-throughput.mjs --messages 5000 --concurrency 16 --no-sandbox  # ~23k/s
 ```
 
+### With scripts in processes of their own (2026-12-23)
+
+Scripts run in child processes of the server since #348. Measured on a GitHub runner with 4 cores, Node 24, in-memory store, one filter script per message, 5,000 messages, the median of five runs each. Before is the commit that came before it, on the same kind of runner.
+
+| Messages at a time | | Throughput | p50 | p95 | p99 |
+|---|---|-----------:|----:|----:|----:|
+| 1 | before | 678 msgs/sec | 1.37 ms | 1.60 ms | 2.03 ms |
+| 1 | with processes | 776 msgs/sec | 1.14 ms | 1.60 ms | 6.13 ms |
+| 16 | before | 692 msgs/sec | 21.5 ms | 32.7 ms | 59.6 ms |
+| 16 | with processes | 1,296 msgs/sec | 10.2 ms | 21.3 ms | 28.9 ms |
+
 ### What the baseline tells us
+
+The points below are from the initial baseline, when scripts ran one at a time in the server.
+
 
 - **The `node:vm` sandbox dominates cost.** A single script execution per message drops
   throughput ~40x (from ~23k to ~500 msgs/sec) and adds tens of milliseconds of latency —
