@@ -25,7 +25,7 @@ vi.mock('@galvanigraph/connectors', () => {
 const ms = vi.hoisted(() => Object.fromEntries([
   'getLatestMessageId', 'getUnprocessedMessages', 'getConnectorMessages', 'loadContent', 'storeContent', 'updateConnectorMessageStatus',
   'incrementStats', 'markProcessed', 'resetPending', 'waitingByDestination', 'initializeMessage', 'finalizeMessage', 'createConnectorMessage',
-  'enqueue', 'removeContent', 'isFullyDelivered', 'dequeue', 'release',
+  'enqueue', 'enqueueBehind', 'removeContent', 'isFullyDelivered', 'dequeue', 'release',
 ].map((name) => [name, vi.fn()])));
 vi.mock('../message.service.js', () => ({ MessageService: ms }));
 

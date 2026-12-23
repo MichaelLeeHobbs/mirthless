@@ -32,4 +32,4 @@
 | 8c | On Failure keeps the order *(automated: queue-order.itest.ts)* | Queue mode On Failure, partner down, send three messages, bring the partner up | All three wait as QUEUED and arrive in order; a fourth is sent at once | |
 | 9 | Queue consumer uses destination-specific retry interval | Destination configured with retryIntervalMs: 3000 | Consumer waits 3 seconds between retries | |
 | 10 | Queue consumer batch size defaults to 10 | Deploy and start channel with queued destination | Consumer processes up to 10 messages per poll cycle | |
-| 11 | Queue consumer poll interval defaults to 1000ms | Deploy and start channel with queued destination | Consumer polls every 1 second while its queue is empty, and at once after a poll that delivered what it took | |
+| 11 | Queue consumer poll interval defaults to 1000ms | Deploy and start channel with queued destination | Consumer polls every 1 second while its queue is empty, and at once after a poll that left nothing to retry | |
