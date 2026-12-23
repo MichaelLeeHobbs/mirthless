@@ -166,7 +166,7 @@ interface CollectionHandle {
    * Query records. "match" is equality on indexed fields; "filter" adds
    * per-field equality (scalar) or IN (array); "latest" returns only the newest.
    * An expired record does not match, so "latest" returns the newest that lives on.
-   * A condition that is undefined throws.
+   * A condition that is undefined throws, and so does a "match" or "filter" that is.
    */
   find(
     match: Record<string, string | number | boolean>,

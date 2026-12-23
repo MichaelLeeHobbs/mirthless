@@ -71,14 +71,18 @@ describe('SHR-COL-12: a condition without a value', () => {
     ['a match', `find({ mrn: undefined }, { latest: true })`, 'find: match.mrn is undefined, which is no value to search for'],
     ['one of two matches', `find({ mrn: '1', site: channelMap.site })`, 'find: match.site is undefined, which is no value to search for'],
     ['a filter', `find({}, { filter: { mrn: undefined } })`, 'find: options.filter.mrn is undefined, which is no value to search for'],
-    ['a function given for a value', `find({ mrn: String })`, 'find: match.mrn is function, which is no value to search for'],
+    ['a function given for a value', `find({ mrn: String })`, 'find: match.mrn is a function, which is no value to search for'],
+    ['the whole match', `find(channelMap.key, { latest: true })`, 'find: match is undefined, which is no value to search for'],
+    ['a match that is null', `find(null, { latest: true })`, 'find: match is null, which is no value to search for'],
+    ['the whole filter', `find({}, { filter: channelMap.filter, latest: true })`, 'find: options.filter is undefined, which is no value to search for'],
+    ['a filter that is null', `find({}, { filter: null })`, 'find: options.filter is null, which is no value to search for'],
   ])('fails the script instead of finding the records of others: %s', async (_name, call, error) => {
     expect(await run(`return await getCollection('c').${call};`)).toEqual({ error: `TypeError: ${error}` });
     expect(find).not.toHaveBeenCalled();
   });
 
   it('finds every record for a script that gives no condition at all', async () => {
-    await run(`await getCollection('c').find(); await getCollection('c').find({}, { latest: undefined, filter: undefined });`);
+    await run(`await getCollection('c').find(); await getCollection('c').find({}, { latest: undefined });`);
     expect(find.mock.calls).toEqual([['c', {}, {}], ['c', {}, {}]]);
   });
 
@@ -102,6 +106,11 @@ describe('SCR-API-12: a value without a JSON form in a message', () => {
   it('is named in another object that the script returns', async () => {
     expect(await run(`return { dose: Infinity };`)).toMatchObject({ returned: { dose: null } });
     expect(logged).toEqual(['WARN returned.dose is Infinity, which JSON writes as null']);
+  });
+
+  it('does not fail the message when it cannot be looked through again', async () => {
+    const twice = `var n = 0; msg.a = null; msg.b = { toJSON: function () { if (n++ > 0) { throw new Error('only once'); } return 1; } };`;
+    expect(await run(twice)).toMatchObject({ msg: { a: null, b: 1 } });
   });
 
   it('logs nothing for a null or a text that the script put there', async () => {

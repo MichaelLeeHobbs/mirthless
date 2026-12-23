@@ -1108,9 +1108,9 @@ A TCP/MLLP, File or SFTP source marks a message with bytes that are not valid in
 
 ## A script's `NaN` and a search without a value are errors (D-542, D-543, #727)
 
-A script that gives `NaN`, `Infinity` or a date that is not valid to `httpFetch`, `dbQuery` or a collection now fails with an error that names the place. It was sent as null before. Check the number in the script, and pass `null` where you mean an empty value.
+A script that gives `NaN`, `Infinity` or a date that is not valid to `httpFetch`, `dbQuery` or a collection now fails with an error that names the place. It became null before: a query parameter was NULL, a new `expireAt` meant "never expires", and for most other values the collection refused the call. Check the number in the script, and pass `null` where you mean an empty value.
 
-`getCollection(name).find()` now fails when a condition in `match` or `filter` is `undefined`. It searched without that condition before, and could return the record of another patient. Leave out the key of a condition you do not want.
+`getCollection(name).find()` now fails when a condition in `match` or `filter` is `undefined`, or when `match` or `filter` itself is given as `undefined` or `null`. It searched without that condition before, and could return the record of another patient. Leave out the key of a condition you do not want.
 
 ## Standard upgrade (Docker)
 
