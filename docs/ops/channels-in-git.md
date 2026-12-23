@@ -1,6 +1,6 @@
 # Channels in Git
 
-GalvaniGraph exports channels and code template libraries as files that Git can compare: a folder for each channel, with a file for each script. Nothing in them changes unless the channel does, so a commit shows what somebody changed and nothing else.
+GalvaniGraph exports channels and code template libraries as files that Git can compare: a folder for each channel, with a file for each script. Nothing in them changes unless the channel does, so a commit shows what somebody changed and nothing else. The one exception is a script that saves channels over the API and leaves out the `key` of a rule or step: each such save gives it a new one.
 
 An export is made over the REST API with an [API key](api-automation.md#get-a-token). There is no import of these files yet: keep the [JSON export](api-automation.md#export-a-channel) as well if you need to put a channel back. GalvaniGraph does not talk to a Git server itself; a scheduled job outside it does what is below.
 
@@ -12,17 +12,19 @@ The key needs `channels:read` and `code_templates:read`. Run this in the reposit
 set -euo pipefail
 api="$GALVANIGRAPH_URL/api/v1"
 auth="Authorization: Bearer $GALVANIGRAPH_TOKEN"
-curl -sS --fail-with-body "$api/channels/export/files" -H "$auth" -o channels.tar
-curl -sS --fail-with-body "$api/code-templates/export/files" -H "$auth" -o libraries.tar
+work=$(mktemp -d)
+trap 'rm -r -f "$work"' EXIT
+fetch() { curl -sS --fail-with-body "$api/$1/export/files" -H "$auth" > "$work/$1.tar" || { cat "$work/$1.tar" >&2; return 1; }; }
+fetch channels
+fetch code-templates
 rm -r -f channels libraries
-tar -xf channels.tar
-tar -xf libraries.tar
-rm channels.tar libraries.tar
+tar -xf - < "$work/channels.tar"
+tar -xf - < "$work/code-templates.tar"
 git add channels libraries
 git diff --cached --quiet || git commit -m "Channels of $(date -u +%Y-%m-%d)"
 ```
 
-The two folders are removed first, because `tar` leaves the files of a channel that was deleted or renamed. The archives are fetched before that, so a failed export leaves the repository as it was.
+The two folders are removed first, because `tar` leaves the files of a channel that was deleted or renamed. The archives are fetched before that, so an export that fails leaves the repository as it was, and the script ends with the server's reason.
 
 `GET /api/v1/channels/$CHANNEL_ID/export/files` exports one channel in the same way. A key for some channel groups exports the channels of those groups. It gets a 403 for the libraries when one of them also links to a channel outside its groups: the file would leave that link out, and look complete.
 

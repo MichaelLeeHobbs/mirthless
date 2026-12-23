@@ -91,6 +91,34 @@ describe('a channel as files', () => {
     });
   });
 
+  it('has the fields of version 1; one added later is written only when it differs from its default, or each repository changes with the server (D-622)', () => {
+    const json = jsonOf(channelFiles(entry({
+      metadataColumns: [{ name: 'MRN', dataType: 'STRING', mappingExpression: null }],
+      filters: [{ connectorId: null, metaDataId: null, rules: [rule('A', 'return true;')] }],
+      transformers: [transformer(1, [step('B', 'x();')])],
+    })));
+    const first = (list: unknown): Record<string, unknown> => (list as Record<string, unknown>[])[0]!;
+    const [scripts, column, filter, target, transform] = [json['scripts'], json['metadataColumns'], json['filters'], json['destinations'], json['transformers']].map(first);
+    const fields = [json, scripts, column, filter, first(filter!['rules']), target, transform, first(transform!['steps'])].map((o) => Object.keys(o!).join(' '));
+    expect(fields).toMatchInlineSnapshot(`
+      [
+        "description destinations enabled encryptData filters formatVersion id inboundDataType initialState messageStorageMode metadataColumns name nextMetaDataId outboundDataType pruningArchiveEnabled pruningEnabled pruningMaxAgeDays removeAttachmentsOnCompletion removeContentOnCompletion responseConnectorName responseMode scriptTimeoutSeconds scripts sourceConnectorProperties sourceConnectorType transformers",
+        "language script scriptType",
+        "dataType mappingExpression name",
+        "metaDataId rules",
+        "condition enabled field key language name operator script type values",
+        "connectorType enabled id metaDataId name properties queueMode queueThreadCount responseTransformer responseTransformerLanguage retryCount retryIntervalMs rotateQueue waitForPrevious",
+        "inboundDataType inboundProperties inboundTemplate metaDataId outboundDataType outboundProperties outboundTemplate steps",
+        "defaultValue enabled key language name replacements script sourceField targetField targetMap type",
+      ]
+    `);
+  });
+
+  it('gives a script in a language it does not know the name of a JavaScript file', () => {
+    const paths = pathsOf(channelFiles(entry({ sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'x();', scriptLanguage: 'constructor' } })));
+    expect(paths).toContain('source/script.js');
+  });
+
   it('leaves out what belongs to one server or one moment', () => {
     const files = channelFiles(entry({ transformers: [transformer(1, [])] }));
     const text = textOf(files, 'channel.json') ?? '';

@@ -9,7 +9,7 @@ export async function gitArchive(root: 'channels' | 'libraries', files: readonly
   const paths = new Set<string>();
   for (const { path } of files) {
     if (paths.has(path)) {
-      throw new ServiceError('CONFLICT', `Two of them would be written to ${path}: they have the same name, and ids that start the same. Rename one, or export them one at a time`);
+      throw new ServiceError('CONFLICT', `Two of them would be written to ${path}: they have the same name, and ids that start the same. Rename one`);
     }
     paths.add(path);
   }

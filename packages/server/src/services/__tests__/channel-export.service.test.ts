@@ -9,7 +9,8 @@ vi.mock('../channel.service.js', () => ({
   },
 }));
 
-vi.mock('../../lib/db.js', () => ({ db: { transaction: (run: (tx: unknown) => unknown) => run({}) } }));
+const snapshot = vi.hoisted(() => ({ tx: {}, transaction: vi.fn((run: (tx: unknown) => unknown) => run(snapshot.tx)) }));
+vi.mock('../../lib/db.js', () => ({ db: { transaction: snapshot.transaction } }));
 
 vi.mock('../../lib/event-emitter.js', () => ({
   emitEvent: vi.fn(),
@@ -90,6 +91,16 @@ describe('ChannelExportService.exportChannel', () => {
       expect(result.value.channels[0]?.name).toBe('Test Channel');
       expect(result.value.exportedAt).toBeDefined();
     }
+  });
+
+  it('reads a channel in one snapshot, or a save meanwhile gives a mixture of two revisions', async () => {
+    mockGetById.mockResolvedValue({ ok: true, value: makeChannelDetail() as never, error: null });
+
+    await ChannelExportService.exportChannel('ch-001');
+
+    expect(snapshot.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    expect(mockGetById.mock.calls[0]?.[1]).toBe(snapshot.tx);
+    expect(vi.mocked(ChannelService.nextMetaDataId).mock.calls[0]?.[1]).toBe(snapshot.tx);
   });
 
   it('exports the script timeout (#334)', async () => {
@@ -283,6 +294,18 @@ describe('ChannelExportService.exportAll', () => {
       error: null,
     });
   }
+
+  it('records an export as files once there is an archive, and none for one that is refused', async () => {
+    listOf(['ch-1', 'ch-2']);
+    const ids = ['3f2a9c1e-0000-4000-8000-000000000001', '3f2a9c1e-0000-4000-8000-000000000002'];
+    mockGetById.mockImplementation(async (id) => ({ ok: true as const, value: makeChannelDetail({ id: id === 'ch-1' ? ids[0] : ids[1] }) as never, error: null }));
+    const refused = await ChannelExportService.exportAllFiles();
+    expect(!refused.ok && isServiceError(refused.error, 'CONFLICT')).toBe(true);
+    expect(mockEmitEvent).not.toHaveBeenCalled();
+
+    expect((await ChannelExportService.exportChannelFiles('ch-1')).ok).toBe(true);
+    expect(mockEmitEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'CHANNEL_EXPORTED', attributes: { scope: 'single', format: 'files' } }));
+  });
 
   it('fails, naming the channel, when one channel cannot be read', async () => {
     listOf(['ch-1', 'ch-2', 'ch-3']);

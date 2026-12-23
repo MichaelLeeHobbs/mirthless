@@ -122,13 +122,6 @@ function entryOf(id: string): Promise<ChannelExportEntry | null> {
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
-type ExportFormat = 'json' | 'files';
-
-async function filesOf(exported: Result<ChannelExport>): Promise<Result<Buffer>> {
-  if (!exported.ok) return exported;
-  return tryCatch(gitArchive('channels', exported.value.channels.flatMap(channelFiles)));
-}
-
 /** Null: deleted after the list was read, so not missing from the export. */
 async function readEntry(summary: { readonly id: string; readonly name: string }): Promise<ChannelExportEntry | null> {
   try {
@@ -139,63 +132,78 @@ async function readEntry(summary: { readonly id: string; readonly name: string }
   }
 }
 
+async function readOne(id: string): Promise<ChannelExportEntry> {
+  const entry = await entryOf(id);
+  if (entry === null) throw new ServiceError('NOT_FOUND', `Channel ${id} not found`);
+  return entry;
+}
+
+async function readAll(scope: ChannelScope): Promise<readonly ChannelExportEntry[]> {
+  const listResult = await ChannelService.list({ page: 1, pageSize: MAX_CHANNELS }, scope);
+  if (!listResult.ok) throw listResult.error;
+  const { total } = listResult.value.pagination;
+  if (total > MAX_CHANNELS) {
+    throw new ServiceError('INTERNAL', `One export reads at most ${String(MAX_CHANNELS)} channels and there are ${String(total)}, so nothing was exported`);
+  }
+
+  const entries: ChannelExportEntry[] = [];
+  for (const summary of listResult.value.data) {
+    const entry = await readEntry(summary);
+    if (entry) entries.push(entry);
+  }
+  return entries;
+}
+
+function jsonExport(entries: readonly ChannelExportEntry[]): ChannelExport {
+  return { version: 1, exportedAt: new Date().toISOString(), channels: [...entries] };
+}
+
+function archiveOf(entries: readonly ChannelExportEntry[]): Promise<Buffer> {
+  return gitArchive('channels', entries.flatMap(channelFiles));
+}
+
+/** Once there is something to send: an export that was refused is not one. */
+function recordExport(context: AuditContext | undefined, channelId: string | null, attributes: Readonly<Record<string, unknown>>): void {
+  emitEvent({
+    level: 'INFO', name: 'CHANNEL_EXPORTED', outcome: 'SUCCESS',
+    userId: context?.userId ?? null, channelId,
+    serverId: null, ipAddress: context?.ipAddress ?? null,
+    attributes: { scope: channelId === null ? 'all' : 'single', ...attributes },
+  });
+}
+
 export class ChannelExportService {
-  /** A tar of files for Git (D-622). */
-  static async exportChannelFiles(id: string, context?: AuditContext): Promise<Result<Buffer>> {
-    return filesOf(await ChannelExportService.exportChannel(id, context, 'files'));
-  }
-
-  static async exportAllFiles(context?: AuditContext, scope: ChannelScope = ALL_CHANNELS): Promise<Result<Buffer>> {
-    return filesOf(await ChannelExportService.exportAll(context, scope, 'files'));
-  }
-
-  static async exportChannel(id: string, context?: AuditContext, format: ExportFormat = 'json'): Promise<Result<ChannelExport>> {
+  static async exportChannel(id: string, context?: AuditContext): Promise<Result<ChannelExport>> {
     return tryCatch(async () => {
-      const entry = await entryOf(id);
-      if (entry === null) throw new ServiceError('NOT_FOUND', `Channel ${id} not found`);
-
-      emitEvent({
-        level: 'INFO', name: 'CHANNEL_EXPORTED', outcome: 'SUCCESS',
-        userId: context?.userId ?? null, channelId: id,
-        serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { scope: 'single', format },
-      });
-
-      return {
-        version: 1 as const,
-        exportedAt: new Date().toISOString(),
-        channels: [entry],
-      };
+      const exported = jsonExport([await readOne(id)]);
+      recordExport(context, id, { format: 'json' });
+      return exported;
     });
   }
 
-  static async exportAll(context?: AuditContext, scope: ChannelScope = ALL_CHANNELS, format: ExportFormat = 'json'): Promise<Result<ChannelExport>> {
+  /** A tar of files for Git (D-622). */
+  static async exportChannelFiles(id: string, context?: AuditContext): Promise<Result<Buffer>> {
     return tryCatch(async () => {
-      const listResult = await ChannelService.list({ page: 1, pageSize: MAX_CHANNELS }, scope);
-      if (!listResult.ok) throw listResult.error;
-      const { total } = listResult.value.pagination;
-      if (total > MAX_CHANNELS) {
-        throw new ServiceError('INTERNAL', `One export reads at most ${String(MAX_CHANNELS)} channels and there are ${String(total)}, so nothing was exported`);
-      }
+      const archive = await archiveOf([await readOne(id)]);
+      recordExport(context, id, { format: 'files' });
+      return archive;
+    });
+  }
 
-      const entries: ChannelExportEntry[] = [];
-      for (const summary of listResult.value.data) {
-        const entry = await readEntry(summary);
-        if (entry) entries.push(entry);
-      }
+  static async exportAll(context?: AuditContext, scope: ChannelScope = ALL_CHANNELS): Promise<Result<ChannelExport>> {
+    return tryCatch(async () => {
+      const exported = jsonExport(await readAll(scope));
+      recordExport(context, null, { count: exported.channels.length, format: 'json' });
+      return exported;
+    });
+  }
 
-      emitEvent({
-        level: 'INFO', name: 'CHANNEL_EXPORTED', outcome: 'SUCCESS',
-        userId: context?.userId ?? null, channelId: null,
-        serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { scope: 'all', count: entries.length, format },
-      });
-
-      return {
-        version: 1 as const,
-        exportedAt: new Date().toISOString(),
-        channels: entries,
-      };
+  static async exportAllFiles(context?: AuditContext, scope: ChannelScope = ALL_CHANNELS): Promise<Result<Buffer>> {
+    return tryCatch(async () => {
+      const entries = await readAll(scope);
+      const archive = await archiveOf(entries);
+      recordExport(context, null, { count: entries.length, format: 'files' });
+      return archive;
     });
   }
 }

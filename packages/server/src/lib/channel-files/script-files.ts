@@ -6,7 +6,7 @@ export interface FileRef {
   readonly file: string;
 }
 
-const EXTENSION: Readonly<Record<string, string>> = { JAVASCRIPT: '.js', TYPESCRIPT: '.ts', SQL: '.sql' };
+const EXTENSION: ReadonlyMap<string | undefined, string> = new Map([['JAVASCRIPT', '.js'], ['TYPESCRIPT', '.ts'], ['SQL', '.sql']]);
 
 /**
  * One line end more than the script has, which an import takes off, so that an editor that ends
@@ -24,7 +24,7 @@ export class ScriptFiles {
   /** Without a text there is nothing to put in a file, and it stays in the JSON. */
   put<T extends string | null | undefined>(path: string, language: string | undefined, text: T): T | FileRef {
     if (!text) return text;
-    const file = this.#free(path, EXTENSION[language ?? 'JAVASCRIPT'] ?? '.js');
+    const file = this.#free(path, EXTENSION.get(language) ?? '.js');
     this.#files.push({ path: file, text: withLineEnd(text) });
     return { file };
   }
