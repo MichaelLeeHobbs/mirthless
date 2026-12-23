@@ -2,6 +2,7 @@ import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { guardReason } from '../script-process-protocol.js';
+import { isRunning } from './support/is-running.js';
 
 const CHILD = fileURLToPath(new URL('./support/guarded-loop-child.ts', import.meta.url));
 const SERVER = fileURLToPath(new URL('./support/looping-server.ts', import.meta.url));
@@ -11,14 +12,6 @@ function loopUnderGuard(limitMs: number, loopMs: number): Promise<{ readonly cod
   let stderr = '';
   child.stderr?.setEncoding('utf8').on('data', (text: string) => { stderr += text; });
   return new Promise((resolve) => { child.on('close', (code) => { resolve({ code, stderr }); }); });
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
 }
 
 describe('the guard of a script process', () => {

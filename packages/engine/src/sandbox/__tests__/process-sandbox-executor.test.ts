@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ChildProcess } from 'node:child_process';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DestinationSet } from '../../pipeline/destination-set.js';
 import type { BridgeDependencies } from '../bridge-functions.js';
@@ -8,6 +10,7 @@ import type { ExecutionOptions, ExecutionResult } from '../sandbox-executor.js';
 import { MessageText } from '../script-input.js';
 import { isScriptEnded, processEnvironment } from '../script-process-handle.js';
 import type { PoolLimits } from '../script-pool.js';
+import { isRunning } from './support/is-running.js';
 
 const LIMITS: PoolLimits = { memoryLimitMb: 256, processes: 3, perChannel: 1 };
 const LOOP = 'for (;;) {}';
@@ -205,6 +208,27 @@ describe('what a script is given and leaves', () => {
 });
 
 describe('a process', () => {
+  it('is gone when the server stops, one whose script loops and one whose script waits too', async () => {
+    const children: ChildProcess[] = [];
+    const onChild = (message: unknown): void => { children.push((message as { readonly process: ChildProcess }).process); };
+    subscribe('child_process', onChild);
+    try {
+      const { executor } = pool({ getResource: async () => new Promise<string>(() => undefined) });
+      await run(executor, 'return 1;', { channelId: 'idle' });
+      const looping = run(executor, LOOP);
+      const waiting = run(executor, "return await getResource('x');", { channelId: 'b' });
+      await until(() => executor.placed().length === 2 && executor.placed().some((r) => r.waiting));
+      await run(executor, 'return 1;', { channelId: 'c' });
+      const pids = children.map((child) => child.pid);
+      expect(pids.map(isRunning)).toEqual([true, true, true]);
+      executor.dispose();
+      expect((await Promise.all([looping, waiting])).map((r) => r.error)).toEqual(Array(2).fill('The script was ended: the server stops'));
+      await until(() => !pids.some(isRunning));
+    } finally {
+      unsubscribe('child_process', onChild);
+    }
+  });
+
   it('has the time zone of the server', async () => {
     vi.stubEnv('TZ', 'Asia/Tokyo');
     const { executor } = pool();
