@@ -39,14 +39,6 @@ interface SandboxLogger {
   debug(message: unknown): void;
 }
 
-/** Response from an HTTP fetch operation. */
-interface HttpFetchResponse {
-  readonly status: number;
-  readonly statusText: string;
-  readonly headers: Record<string, string>;
-  readonly body: string;
-}
-
 /** Result from a database query. */
 interface DbQueryResult {
   readonly rows: readonly Record<string, unknown>[];
@@ -214,6 +206,8 @@ interface HttpFetchResult {
   readonly statusText: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  /** Why \`body\` may not be what the server sent: bytes that could not be read are U+FFFD in it, or it is still compressed. */
+  readonly charsetError?: string;
 }
 
 /**
