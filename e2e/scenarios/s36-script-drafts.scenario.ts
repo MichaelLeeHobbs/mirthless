@@ -10,13 +10,13 @@ import { mirthId, scenario } from './support/scenario.js';
 const PORT = 16644;
 const EHR_PORT = 16694;
 const API_PORT = 16695;
-const NAME = 'S34 Result Router';
+const NAME = 'S36 Result Router';
 
 const message = (trigger: string, control: string): string => [
-  `MSH|^~\\&|LAB|SITE34|HUB|V|20261223120000||ORU^${trigger}|${control}|P|2.5`,
+  `MSH|^~\\&|LAB|SITE36|HUB|V|20261223120000||ORU^${trigger}|${control}|P|2.5`,
   'ZBD|INTERNAL|7',
   'PID|1||9934^^^MRN||doe^JANE||19800102|F',
-  'OBR|1|ACC-034||CBC',
+  'OBR|1|ACC-036||CBC',
   'OBX|1|NM|WBC||15.1|10*3/uL||H',
   'OBX|2|NM|HGB||13.5|g/dL||N',
   'OBX|3|NM|PLT||610|10*3/uL||H',
@@ -37,14 +37,14 @@ for each (obx in msg['OBX']) {
 }
 channelMap.put('high', String(high));`;
 
-scenario('S34 Scripts as Mirth has them run once their drafts are accepted, and not before', async (api) => {
+scenario('S36 Scripts as Mirth has them run once their drafts are accepted, and not before', async (api) => {
   const ehr = new MllpSink(EHR_PORT);
   const portal = new HttpSink(API_PORT);
   await ehr.listen();
   await portal.listen();
   try {
     const { convertResult } = await api.importMirth(channelExport({
-      id: mirthId(34),
+      id: mirthId(36),
       name: NAME,
       source: {
         name: 'sourceConnector', ...tcpListener(PORT), inbound: 'HL7V2',
@@ -68,15 +68,15 @@ scenario('S34 Scripts as Mirth has them run once their drafts are accepted, and 
     await api.acceptDrafts(id, convertResult.holds[id] ?? []);
     await api.deployAndStart(id);
 
-    expect(await sendMllp(PORT, message('R01', 'S34A'))).toContain('MSA|AA|S34A');
-    expect(await sendMllp(PORT, message('A08', 'S34B'))).toContain('S34B');
-    expect(await sendMllp(PORT, message('R01', 'S34C'))).toContain('MSA|AA|S34C');
+    expect(await sendMllp(PORT, message('R01', 'S36A'))).toContain('MSA|AA|S36A');
+    expect(await sendMllp(PORT, message('A08', 'S36B'))).toContain('S36B');
+    expect(await sendMllp(PORT, message('R01', 'S36C'))).toContain('MSA|AA|S36C');
 
     await expect.poll(() => [ehr.received.length, portal.requests.length]).toEqual([2, 2]);
-    expect(ehr.received.map((text) => text.replace(/\r$/, '').split('\r'))).toEqual(['S34A', 'S34C'].map((control) => [
-      `MSH|^~\\&|LAB|SITE34|HUB|V|20261223120000||ORU^R01|${control}|P|2.5`,
+    expect(ehr.received.map((text) => text.replace(/\r$/, '').split('\r'))).toEqual(['S36A', 'S36C'].map((control) => [
+      `MSH|^~\\&|LAB|SITE36|HUB|V|20261223120000||ORU^R01|${control}|P|2.5`,
       'PID|1||9934^^^MRN||DOE^JANE||19800102|F',
-      'OBR|1|ACC-034||CBC',
+      'OBR|1|ACC-036||CBC',
       'OBX|1|NM|WBC||*15.1|10*3/uL||H',
       'OBX|2|NM|HGB||13.5|g/dL||N',
       'OBX|3|NM|PLT||*610|10*3/uL||H',

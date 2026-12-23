@@ -27,7 +27,8 @@ import {
 } from './mirth-code-templates.js';
 import { connectorType, connectorTypeOfClass, connectorTypeOfTransport } from './mirth-connectors.js';
 import { databaseReaderHold, databaseReaderWarnings } from './mirth-database-reader.js';
-import { databaseUrlHolds, databaseUrlProperties, databaseUrlWarnings } from './mirth-database-url.js';
+import { databaseUrlHolds, databaseUrlProperties, databaseUrlWarnings, urlVendor } from './mirth-database-url.js';
+import { hasCall, sqlServerUrl, withoutCall } from './mirth-sqlserver-url.js';
 import { dataTypeChanges, dataTypeWarnings } from './mirth-data-types.js';
 import { httpListenerHold, httpListenerProperties, httpListenerWarnings, httpSenderHold, httpSenderProperties, httpSenderWarnings } from './mirth-http.js';
 import { channelReport, withoutName } from './mirth-import-report.js';
@@ -1172,23 +1173,14 @@ function dicomWarnings(propsNode: Record<string, unknown>, direction: 'source' |
 /** `jdbc:<vendor>://host[:port]/database[?options]` */
 const JDBC_URL = /^jdbc:(\w+):\/\/([^:/?;]+)(?::(\d+|\$\{[^}]+\}))?\/([^?;]+)/;
 
-/** `jdbc:sqlserver://host[\instance][:port][;databaseName=name;...]` */
-const SQLSERVER_URL = /^jdbc:sqlserver:\/\/([^:;/]+)(?::(\d+|\$\{[^}]+\}))?/i;
-
-/** The database a SQL Server URL names in its `;databaseName=` (or `;database=`) property. */
-const SQLSERVER_DATABASE = /;(?:databaseName|database)=([^;]+)/i;
-
 const RUNNABLE_DB_VENDORS: ReadonlySet<string> = new Set(Object.values(DATABASE_VENDOR));
 
 /** A `${...}` part stays as written, a port too, for the deploy to resolve from the configuration map. */
 function jdbcLocation(url: string): Record<string, unknown> {
   if (unreadableUrl(url)) return {};
   const standard = JDBC_URL.exec(url);
-  if (standard) return { host: standard[2], ...(standard[3] ? { port: numberOrReference(standard[3]) } : {}), database: standard[4] };
-  const sqlServer = SQLSERVER_URL.exec(url);
-  if (!sqlServer) return {};
-  const database = SQLSERVER_DATABASE.exec(url)?.[1];
-  return { host: sqlServer[1], ...(sqlServer[2] ? { port: numberOrReference(sqlServer[2]) } : {}), ...(database ? { database } : {}) };
+  const { host = '', port = '', database = '' } = sqlServerUrl(url) ?? (standard === null ? {} : { host: standard[2], port: standard[3], database: standard[4] });
+  return { ...(host ? { host } : {}), ...(port ? { port: numberOrReference(port) } : {}), ...(database ? { database } : {}) };
 }
 
 /** MySQL Connector/J's `jdbc:mysql:loadbalance://` and `jdbc:mysql:replication://` URLs. */
@@ -1208,9 +1200,9 @@ function unreadableUrl(url: string): string | null {
   const mode = MYSQL_MULTI_HOST_MODE.exec(url)?.[1]?.toLowerCase();
   if (mode) return `URL uses MySQL's ${mode} mode over several hosts, which GalvaniGraph does not have`;
   if (MULTI_HOST_URL.test(url)) return 'URL lists several hosts, and GalvaniGraph connects to one';
-  if (url.includes('${') && !JDBC_URL.test(url) && !SQLSERVER_URL.test(url)) {
-    return `URL uses ${referencesIn(url)} where the import needs a host and a database, so it cannot read them`;
-  }
+  if (JDBC_URL.test(url) || sqlServerUrl(url) !== null) return null;
+  if (url.includes('${')) return `URL uses ${referencesIn(url)} where the import needs a host and a database, so it cannot read them`;
+  if (urlVendor(url) === DATABASE_VENDOR.SQLSERVER) return 'URL is none that a SQL Server driver of Mirth reads';
   return null;
 }
 
@@ -1223,8 +1215,8 @@ function databaseWarnings(propsNode: Record<string, unknown>, vendor: unknown, c
   if (typeof vendor === 'string' && !RUNNABLE_DB_VENDORS.has(vendor)) {
     warnings.push(`Channel "${channelName}": the ${connector} uses ${vendor}, which GalvaniGraph cannot connect to (PostgreSQL, MySQL/MariaDB and SQL Server only); it will not deploy`);
   }
-  if (vendor === DATABASE_VENDOR.SQLSERVER) {
-    warnings.push(`Channel "${channelName}": of the URL of the ${connector}, only the host, port and database are imported; check its other options, and turn TLS on for the connector if the URL asks for encryption`);
+  if (vendor === DATABASE_VENDOR.SQLSERVER && !getBoolean(propsNode, 'useScript', false) && DB_STATEMENTS.some((key) => hasCall(withoutCall(getString(propsNode, key) ?? '')))) {
+    warnings.push(`Channel "${channelName}": the ${connector} calls a procedure as {call ...}, which Mirth's driver translates and SQL Server refuses. Write it as EXEC name \${value}, without brackets, and without quotes around a value`);
   }
   warnings.push(...databaseUrlWarnings(propsNode, connector, channelName));
   if (getBoolean(propsNode, 'useScript', false)) {
@@ -1233,11 +1225,13 @@ function databaseWarnings(propsNode: Record<string, unknown>, vendor: unknown, c
   return warnings;
 }
 
+const DB_STATEMENTS = ['query', 'select', 'update'] as const;
+
 /** Mirth's Database Reader update modes: 1 never, 2 once after all rows, 3 after each row. */
 const DB_UPDATE_MODE: Readonly<Record<string, string>> = { '1': 'NEVER', '2': 'ONCE', '3': 'ON_SUCCESS' };
 
 /**
- * The vendor is the URL's scheme (MariaDB speaks MySQL's protocol). One with no driver here
+ * The vendor is the URL's (see {@link urlVendor}). One with no driver here
  * (oracle) is kept, so the deploy refuses it by name and the preview warns (see
  * {@link databaseWarnings}). Queries keep their `${name}` parameters, which bind from the
  * row and then the script maps (reader), or from the message (writer).
@@ -1245,12 +1239,12 @@ const DB_UPDATE_MODE: Readonly<Record<string, string>> = { '1': 'NEVER', '2': 'O
 function databaseProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   const url = getString(propsNode, 'url') ?? '';
-  const scheme = /^jdbc:(\w+):/.exec(url)?.[1]?.toLowerCase();
-  if (scheme) result['vendor'] = scheme === 'mariadb' ? 'mysql' : scheme;
+  const vendor = urlVendor(url);
+  if (vendor !== null) result['vendor'] = vendor;
   Object.assign(result, jdbcLocation(url), databaseUrlProperties(propsNode));
   for (const [from, to] of [['username', 'username'], ['password', 'password'], ['query', 'query'], ['select', 'selectQuery'], ['update', 'updateQuery']] as const) {
     const value = getString(propsNode, from);
-    if (value) result[to] = value;
+    if (value) result[to] = vendor === DATABASE_VENDOR.SQLSERVER && DB_STATEMENTS.some((key) => key === from) ? withoutCall(value) : value;
   }
   const updateMode = DB_UPDATE_MODE[getString(propsNode, 'updateMode') ?? ''];
   if (updateMode && result['selectQuery'] !== undefined) result['updateMode'] = updateMode;

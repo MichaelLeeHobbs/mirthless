@@ -11,7 +11,8 @@ import type { DestConnectorFormProps } from './types.js';
 import { SMTP_DEST_DEFAULTS } from './connector-defaults.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { FONT_FAMILY_MONO } from '../../../styles/tokens.js';
-import { getStr, getNum, getBool, propertyUpdaters } from '../common/connector-properties.js';
+import { CertificateSelect } from '../common/CertificateSelect.js';
+import { getStr, getNum, getBool, getTlsStr, propertyUpdaters } from '../common/connector-properties.js';
 import { SMTP_CONTENT_TYPES } from '@galvanigraph/core-models';
 import { MIXED_LINE_ENDS_NOTE, mixesLineEnds, typedOver } from '../../../lib/line-ends.js';
 
@@ -118,7 +119,7 @@ export function SmtpDestinationForm({ properties, onChange }: DestConnectorFormP
     }
   }, [properties, onChange]);
 
-  const { update, handleText, handleNumber, handleBool } = propertyUpdaters(properties, onChange);
+  const { update, updateTls, handleText, handleNumber, handleBool } = propertyUpdaters(properties, onChange);
 
   return (
     <Grid container spacing={3}>
@@ -186,6 +187,14 @@ export function SmtpDestinationForm({ properties, onChange }: DestConnectorFormP
           }}>
           Forces a STARTTLS upgrade before auth on a non-secure port, so credentials are never sent in plaintext. Not needed when Use TLS/SSL is on (already implicit TLS).
         </Typography>
+
+        <CertificateSelect
+          label="Trust CA"
+          type="CA"
+          value={getTlsStr(properties, 'caCertId') || undefined}
+          onChange={(id) => { updateTls('caCertId', id ?? ''); }}
+          helperText="CA that signed the mail server's certificate (optional; the public CAs otherwise)"
+        />
 
         <TextField
           label="Username"

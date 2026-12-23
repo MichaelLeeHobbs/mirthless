@@ -93,6 +93,17 @@ describeIntegration('A new channel and what reads or writes several message tabl
     expect(found.items.map((m) => m.messageId)).toEqual([messageId]);
   });
 
+  it('the messages of a channel are listed by a metadata column', async () => {
+    const { MessageQueryService } = await import('../../src/services/message-query.service.js');
+    const messageId = await message('SENT');
+
+    const found = unwrap(await duringCreation('messages', () => MessageQueryService.searchMessages(channelId, {
+      status: ['SENT'], limit: 25, offset: 0, sort: 'receivedAt', sortMetaDataColumn: 'SITE', sortDir: 'asc',
+    })));
+
+    expect(found.items.map((m) => m.messageId)).toEqual([messageId]);
+  });
+
   it('a message is received', async () => {
     const { messageId } = unwrap(await duringCreation('messages', () =>
       mods.MessageService.initializeMessage(channelId, 'itest', 'Source', [{ metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'PHI', dataType: 'RAW' }])));

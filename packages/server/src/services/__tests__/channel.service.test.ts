@@ -11,9 +11,8 @@ function resetSelectState(): void {
   selectResponses = [];
 }
 
-function pushResponse(value: unknown, opts?: { chainable?: boolean; orderable?: boolean }): void {
+function pushResponse(value: unknown, opts?: { chainable?: boolean }): void {
   const chainable = opts?.chainable ?? false;
-  const orderable = opts?.orderable ?? false;
   selectResponses.push(() => {
     if (chainable) {
       return Object.assign(Promise.resolve(value), {
@@ -24,12 +23,9 @@ function pushResponse(value: unknown, opts?: { chainable?: boolean; orderable?: 
         }),
       });
     }
-    if (orderable) {
-      return Object.assign(Promise.resolve(value), {
-        orderBy: vi.fn().mockResolvedValue(value),
-      });
-    }
-    return value;
+    return Object.assign(Promise.resolve(value), {
+      orderBy: vi.fn().mockResolvedValue(value),
+    });
   });
 }
 
@@ -188,7 +184,7 @@ function setupGetByIdMocks(
 ): void {
   pushResponse([channel]);
   pushResponse(DEFAULT_SCRIPTS);
-  pushResponse(relations?.destinations ?? [], { orderable: true });
+  pushResponse(relations?.destinations ?? []);
   pushResponse(relations?.metadataColumns ?? []);
   pushResponse([]);
   pushResponse(relations?.filters ?? []);
@@ -269,7 +265,7 @@ describe('ChannelService', () => {
   describe('listLiveForDeploy', () => {
     it('returns every live channel in one query, ordered by id (#259)', async () => {
       const rows = [{ id: 'a', name: 'ADT', enabled: true }, { id: 'b', name: 'ADT', enabled: false }];
-      pushResponse(rows, { orderable: true });
+      pushResponse(rows);
 
       const result = await ChannelService.listLiveForDeploy();
 
@@ -338,7 +334,7 @@ describe('ChannelService', () => {
 
       pushResponse([]);
       pushResponse(DEFAULT_SCRIPTS);
-      pushResponse([], { orderable: true });
+      pushResponse([]);
       pushResponse([]);
       pushResponse([]);
       pushResponse([]);
@@ -765,7 +761,7 @@ describe('ChannelService', () => {
 
       pushResponse([]);
       pushResponse(DEFAULT_SCRIPTS);
-      pushResponse([], { orderable: true });
+      pushResponse([]);
       pushResponse([]);
       pushResponse([]);
       pushResponse([]);
@@ -924,7 +920,7 @@ describe('ChannelService', () => {
 
       pushResponse([]);
       pushResponse(DEFAULT_SCRIPTS);
-      pushResponse(destRows, { orderable: true });
+      pushResponse(destRows);
       pushResponse([]);
       pushResponse([]);
       pushResponse([]);

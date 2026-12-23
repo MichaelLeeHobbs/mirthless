@@ -86,11 +86,14 @@ const PAGES = {
   'channel-draft-notice': { url: '/channels/c12', click: ['Source', 'Source Transformer', 'Units'] },
   'channel-draft-review': { url: '/channels/c12', click: ['Source', 'Source Transformer', 'Demographics', 'Review'] },
   'channel-storage': { url: '/channels/c1', click: 'Message Storage', scrollTo: 'Message Storage' },
+  'channel-metadata-columns': { url: '/channels/c1', click: 'Metadata Columns (3)', scrollTo: 'Metadata Columns (3)' },
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
   'channel-access': { url: '/channels/c1', click: 'Access' },
   'destination-queue': { url: '/channels/c1', click: 'Destinations', scrollTo: 'Queue Settings' },
   'source-kafka': { url: '/channels/c8', click: 'Source' },
   'destination-amqp': { url: '/channels/c8', click: 'Destinations' },
+  'source-email': { url: '/channels/c11', click: 'Source' },
+  'destination-smtp': { url: '/channels/c11', click: 'Destinations' },
   'source-javascript': { url: '/channels/c9', click: 'Source' },
   'source-database': { url: '/channels/c10', click: 'Source', scrollTo: 'Query' },
   'source-response': { url: '/channels/c4', click: 'Source', scrollTo: 'Response Settings' },
@@ -116,6 +119,9 @@ const PAGES = {
   'destination-dicom': { url: '/channels/c5', click: 'Destinations', scrollTo: 'Connector Settings' },
   'destination-sftp': { url: '/channels/c7', click: 'Destinations', scrollTo: 'Connector Settings' },
   'message-browser': '/channels/c1/messages',
+  'message-metadata-filter': {
+    notOnPhone: 'the filters are behind a button there', url: '/channels/c1/messages', click: ['ACCESSION', { list: 'Metadata column' }, { last: 'MRN' }], fill: { 'MRN is': '4821330' },
+  },
   // Names, escapes for what they mean, a Z segment and an embedded document (#351).
   'message-hl7': { url: '/channels/c1/messages', click: ['48211'], scrollTo: 'Fields' },
   'message-hl7-find': { url: '/channels/c1/messages', click: ['48211'], fill: { 'Find a field': 'OBX.5' }, scrollTo: 'Fields' },
@@ -295,6 +301,11 @@ async function shoot(browser, name, target, variantName) {
   for (const step of [click ?? []].flat()) {
     if (step.upload) {
       await page.locator('input[type="file"]').setInputFiles({ name: step.upload, mimeType: 'application/json', buffer: Buffer.from(step.text ?? '{"channels":[{},{},{}]}') });
+      await page.waitForTimeout(200);
+      continue;
+    }
+    if (step.list) {
+      await page.getByRole('combobox', { name: step.list, exact: true }).click();
       await page.waitForTimeout(200);
       continue;
     }
