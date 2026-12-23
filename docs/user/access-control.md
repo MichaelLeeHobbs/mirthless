@@ -42,6 +42,10 @@ docker compose -f docker/docker-compose.prod.yml exec server node packages/serve
 
 It enables and unlocks that account, ends its sessions and prints a one-time password, which the person must change when they sign in. It works while the server runs, refuses a user who does not hold the admin role, and changes no other account. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in; when that cannot be written, nothing is changed. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover <username>`.
 
+If the sign-in page then says that there were too many attempts, the new password is still good: the wrong ones typed before count against the network address for up to 15 minutes, and the command cannot clear that count. Wait, or sign in from another address. If the command says that it failed and may have taken effect, run it again.
+
+API keys that the administrator made keep working. If the account was misused, and the password not just forgotten, look at those too.
+
 To be ready for it, a site needs to know beforehand who may open a shell on the server, and the username of an administrator. Write both down where they can be found when nobody can sign in. The seed makes one named `admin`.
 
 ## Sessions and tokens

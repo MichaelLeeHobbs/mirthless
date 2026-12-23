@@ -37,8 +37,8 @@ describeIntegration('letting an administrator back in from the server (real Post
   const recordsOf = async (who: Account): Promise<ReadonlyArray<{ action: string; user_id: string | null; attributes: Record<string, unknown> }>> => (await mods.pool.query<{ action: string; user_id: string | null; attributes: Record<string, unknown> }>(
     `SELECT action, user_id, attributes FROM audit_log WHERE attributes->>'targetUserId' = $1 AND action IN ('ADMIN_RECOVERED', 'USER_ENABLED_CHANGED') ORDER BY id`, [who.id])).rows;
 
-  const command = (...args: readonly string[]): Promise<Run> => new Promise((resolve) => {
-    execFile(process.execPath, ['--import', 'tsx', 'src/commands/recover-admin.ts', ...args], { cwd: SERVER_DIR, timeout: RUN_LIMIT_MS }, (err, stdout, stderr) => {
+  const command = (username: string, env: NodeJS.ProcessEnv = {}): Promise<Run> => new Promise((resolve) => {
+    execFile(process.execPath, ['--import', 'tsx', 'src/commands/recover-admin.ts', username], { cwd: SERVER_DIR, timeout: RUN_LIMIT_MS, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
       resolve({ code: err === null ? 0 : Number(err.code ?? -1), stdout, stderr });
     });
   });
@@ -82,6 +82,7 @@ describeIntegration('letting an administrator back in from the server (real Post
     const unknown = await recoverAdmin('itest-nobody-has-this-name');
 
     expect(run.code).toBe(1);
+    expect(run.stderr).toContain('Nothing was changed.');
     expect(run.stderr).toContain('does not hold the admin role');
     expect(await stored(viewer)).toEqual(before);
     expect(unknown.error).toHaveProperty('code', 'NOT_FOUND');
@@ -89,7 +90,8 @@ describeIntegration('letting an administrator back in from the server (real Post
 
   it('changes nothing when the audit log cannot record it', async () => {
     const { AuditService } = await import('../../src/services/audit.service.js');
-    const admin = await account('admin', ', enabled = false');
+    // An enabled account, so that the record of the recovery is the only one.
+    const admin = await account('admin', `, locked_until = now() + interval '10 minutes'`);
     const before = await stored(admin);
     const down = vi.spyOn(AuditService, 'recordInTx').mockRejectedValue(new Error('the audit log is full'));
 
@@ -99,4 +101,12 @@ describeIntegration('letting an administrator back in from the server (real Post
     expect(result.ok).toBe(false);
     expect(await stored(admin)).toEqual(before);
   });
+
+  it('does not say that nothing was changed when the database failed', async () => {
+    const run = await command('admin', { DATABASE_URL: 'postgresql://nobody:nothing@127.0.0.1:1/none' });
+
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain('may have taken effect');
+    expect(run.stderr).not.toContain('Nothing was changed');
+  }, RUN_LIMIT_MS);
 });
