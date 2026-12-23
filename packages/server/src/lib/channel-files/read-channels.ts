@@ -1,7 +1,7 @@
 // The channels of an export for Git (D-622), as the JSON export has them.
 
 import { createHash } from 'node:crypto';
-import { channelExportEntrySchema, type ChannelExportEntry } from '@galvanigraph/core-models';
+import { channelExportEntrySchema, importedTestCaseSchema, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { codeSettingsOf } from './channel-files.js';
 import { readArchive } from './read-archive.js';
@@ -59,6 +59,7 @@ function entryJson(json: Json, scripts: ScriptReader): Json {
     })),
     filters: each(json['filters'], (f) => withParts(f, 'rules', id, scripts)),
     transformers: each(json['transformers'], (t) => withParts(t, 'steps', id, scripts)),
+    ...('testCases' in json ? { testCases: each(json['testCases'], (c) => ({ ...scripts.part(c, importedTestCaseSchema) })) } : {}),
   };
 }
 

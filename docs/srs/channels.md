@@ -50,7 +50,7 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 - CHAN-DEP-04: source: docs/research/voice-of-user/ranking.md UI7 ("Validate on save in the editor and at server start"); issue #133. Saving a half-written channel stays allowed (D-229).
 - CHAN-DEP-05: source: D-215; D-119; docs/ops/api-automation.md "Deploy it". The developer decided on 2026-12-22 that a redeploy that fails after the running version stopped does not bring that version back (#503, D-487).
 - CHAN-DEP-06: source: docs/ops/api-automation.md "Deploy it".
-- CHAN-DEP-07: source: D-328 (#225). Not part of what is recorded, and read when the channel deploys: configuration map values, certificates, alerts, resources, data sources and collections. A channel held after a script hung (D-340) is the Scripting and Operations areas'. A channel an operator stopped follows its initial state at a restart, as a deploy does (D-119).
+- CHAN-DEP-07: source: D-328 (#225). Not part of what is recorded, and read when the channel deploys: configuration map values, certificates, alerts, resources, data sources and collections. A channel an operator stopped follows its initial state at a restart, as a deploy does (D-119).
 - CHAN-DEP-08: source: D-308.
 - CHAN-DEP-09: source: docs/user/capabilities.md "Deploy channels in dependency order" (Yes); ROADMAP N6; D-096 (no cycles), D-194 (none deployed when dependencies cannot be read). "Start together" covers a restart today; deploying several by hand is this draft's extension.
 - CHAN-DEP-10: source: issue #395 ("A queue that is turned off, or whose destination was removed, strands what is on it"). The refusal is this draft's proposal; the issue names the harm, not the answer. What a message shows when its destination is gone is the Pipeline area's.
@@ -120,7 +120,7 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 
 - CHAN-TEST-01: source: docs/user/capabilities.md "Send a test message to a channel" (Yes). Recording the send before it happens is Audit's. 
 - CHAN-TEST-02: source: docs/user/capabilities.md "Generate sample HL7 v2 messages" (Yes, with these four types and 100 per request). ROADMAP "Message generator" also wants FHIR, JSON and user templates; left out until someone asks.
-- CHAN-TEST-03: source: D-603; issue #345 (including "The same case gives the same result in the editor, over the API and when deployed", and replay of stored messages through the deployed and the edited version); ROADMAP V3 and B5. Values from the case and not live: D-603, or a case would pass for one person and fail for the next. Limits on time and memory are in D-603.
+- CHAN-TEST-03: source: D-603; issue #345 (including "The same case gives the same result in the editor, over the API and when deployed", and replay of stored messages through the deployed and the edited version); ROADMAP V3 and B5. Values from the case and not live: D-603, or a case would pass for one person and fail for the next. Limits on time and memory are in D-603. What a case expects, and what counts as a pass: D-604.
 - CHAN-TEST-04: source: issue #345 ("from CI over the API, with a JUnit result and a failing status"); ROADMAP V3.
 - CHAN-TEST-05: source: issue #345 ("de-identification first. A saved case must not become a place PHI collects"). P1 because it is a PHI rule, though the feature it guards is P2.
 

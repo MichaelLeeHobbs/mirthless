@@ -1,6 +1,7 @@
 // A channel must never start with fewer scripts than it was configured with.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mirthDraftText } from '@galvanigraph/core-models';
 import { errorResponse, mapErrorToStatus } from '../../lib/controller-helpers.js';
 import { ServiceError, isServiceError } from '../../lib/service-error.js';
 import type { DeploymentBundle } from '../deployment-record.service.js';
@@ -93,6 +94,7 @@ const { EngineManager } = await import('../../engine.js');
 
 const CHANNEL_ID = '00000000-0000-0000-0000-000000000001';
 const OK_EMPTY = { ok: true, value: [], error: null };
+const DRAFT = mirthDraftText({ script: "$c('a', 1);", notes: [], original: "channelMap.put('a', 1);" });
 const DB_DOWN = { ok: false, value: null, error: new Error('connection refused') };
 
 function makeChannel(overrides: Record<string, unknown> = {}): never {
@@ -411,6 +413,7 @@ describe('EngineManager.checkDeploy', () => {
     ['Delimited settings that do not validate', BAD_DELIMITED, undefined],
     ['batch processing on a data type it cannot split', { inboundDataType: 'JSON', sourceConnectorProperties: { port: 6661, processBatch: true } }, undefined],
     ['a source filter that does not compile', sourceFilter(rule({ script: 'return msg.get("MSH.9.1" === ;' })), undefined],
+    ['a script that is a draft from Mirth', sourceTransformer(step({ name: 'Map', script: DRAFT })), undefined],
     ['a certificate from the store it cannot read', { sourceConnectorType: 'HTTP' }, async () => {
       mockResolveTls.mockResolvedValueOnce({ ok: false, value: null, error: new Error('certificate 7 not found') });
     }],
@@ -439,6 +442,7 @@ describe('EngineManager.checkDeploy', () => {
 
 describe('What the API answers when a deploy is refused (#503)', () => {
   it.each<[string, Record<string, unknown>, string]>([
+    ['a script that is a draft from Mirth', sourceTransformer(step({ name: 'Map', script: DRAFT })), 'Source transformer step "Map" is a draft made from a Mirth script, which nobody has accepted'],
     ['encryption without a key', { encryptData: true }, 'CONTENT_ENCRYPTION_KEY is not configured'],
     ['a queued destination on storage that cannot queue', { messageStorageMode: 'RAW', destinations: [tcpDestination({ queueMode: 'ALWAYS' })] }, 'has a queued destination but message storage mode is RAW'],
   ])('400 with the reason for %s', async (_what, overrides, reason) => {

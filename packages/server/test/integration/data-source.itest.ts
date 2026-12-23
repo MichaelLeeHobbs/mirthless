@@ -55,6 +55,17 @@ describeIntegration('DataSourceService (real Postgres)', () => {
     await pool.destroy();
   });
 
+  it('answers the scripts that wait for a pool when their source is changed or deleted meanwhile (#899)', async () => {
+    const manager = mods.dataSourcePoolManager;
+    const source = {
+      ...dbParts(), id: 'itest-899', driver: 'postgres' as const, readOnly: true, tls: false, serverPublicKey: '',
+      maxConnections: 1, statementTimeoutMs: 5_000, maxRows: 10,
+    };
+    const asked = [1, 2, 3].map((n) => manager.runQuery(source, 'SELECT $1::int AS n', [n]));
+    await manager.invalidate(source.id);
+    expect(await Promise.all(asked)).toEqual([[{ n: 1 }], [{ n: 2 }], [{ n: 3 }]]);
+  });
+
   it('runs a read-only query end-to-end (encrypted creds round-trip)', async () => {
     const name = await makeSource(true);
     const rows = unwrap(await mods.DataSourceService.runQuery(name, 'SELECT 42 AS n', []));

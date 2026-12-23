@@ -26,6 +26,60 @@ const NEW_CHANNEL_GROUP = {
   description: 'The channel group new channels join; needs channels:write in it. Without it: Default for a caller who can change every channel, else their only such group.',
 } as const;
 
+const STRINGS = { type: 'array', items: { type: 'string' } } as const;
+
+const IMPORT_COUNTS = { created: { type: 'integer' }, updated: { type: 'integer' }, skipped: { type: 'integer' } } as const;
+
+/** Of the importer's MirthConvertResult. */
+const MIRTH_REPORT = {
+  type: 'object',
+  required: ['reports', 'general', 'channels', 'codeTemplateLibraries', 'warnings', 'holds', 'isBackup'],
+  properties: {
+    channels: { type: 'array', items: { type: 'object' }, description: 'The channels as they are imported, with the credentials that are in the file' },
+    codeTemplateLibraries: { type: 'array', items: { type: 'object' } },
+    warnings: { ...STRINGS, description: 'All there are, each naming its channel' },
+    holds: { type: 'object', additionalProperties: STRINGS, description: 'Those of `reports`, by channel id' },
+    isBackup: { type: 'boolean', description: 'Whether the file is a backup of a whole server' },
+    general: { ...STRINGS, description: 'What belongs to no channel' },
+    reports: {
+      type: 'array',
+      description: 'One for each channel of the file, in its order',
+      items: {
+        type: 'object',
+        required: ['id', 'name', 'isHere', 'disabledInMirth', 'holds', 'warnings', 'drafts', 'outcome'],
+        properties: {
+          id: { type: 'string', format: 'uuid', description: 'Its id here. In a preview, a copy has the id of the original' },
+          name: { type: 'string' },
+          isHere: { type: ['boolean', 'null'], description: 'Whether a channel with the file\'s id was here before; a deleted one is not. Null from the preview route, which looks at the file alone' },
+          disabledInMirth: { type: 'boolean' },
+          holds: { ...STRINGS, description: 'Why it is disabled until someone decides' },
+          warnings: { ...STRINGS, description: 'What differs from Mirth besides, without the name of the channel' },
+          drafts: { type: 'array', items: { type: 'object', required: ['name', 'left'], properties: { name: { type: 'string' }, left: { type: 'integer', description: 'Pieces the import could not convert' } } } },
+          outcome: { enum: ['created', 'updated', 'skipped', 'failed', null], description: 'Null in a preview' },
+        },
+      },
+    },
+  },
+} as const;
+
+const MIRTH_IMPORT_BODY = {
+  required: true,
+  content: {
+    'application/json': {
+      schema: {
+        type: 'object',
+        required: ['xml', 'collisionMode'],
+        properties: {
+          xml: { type: 'string', description: 'An export of a channel, several channels or a channel group, or a backup of the server, as Mirth Connect wrote it' },
+          collisionMode: { type: 'string', enum: ['SKIP', 'OVERWRITE', 'RENAME'], description: 'For a channel that is here already: leave it, replace it, or import a copy under a new id' },
+          dryRun: { type: 'boolean', default: false, description: 'Import nothing, and answer what an import would make' },
+          groupId: NEW_CHANNEL_GROUP,
+        },
+      },
+    },
+  },
+} as const;
+
 function successResponse(description: string, dataSchema: Record<string, unknown>): Record<string, unknown> {
   return {
     description,
@@ -164,6 +218,33 @@ export function generateOpenAPISpec(): OpenAPISpec {
             '401': openApiErrorResponse('Not authenticated, or the session ended meanwhile'),
             '403': openApiErrorResponse('Signed in with an API key, which has no session'),
             '423': openApiErrorResponse('The account is locked'),
+          },
+        },
+      },
+      '/auth/methods': {
+        get: {
+          tags: ['Auth'],
+          summary: 'Which ways to sign in there are, beside the password',
+          operationId: 'authMethods',
+          responses: {
+            '200': successResponse('The text of the single sign-on button, or null while it is off', {
+              type: 'object',
+              properties: { singleSignOn: { type: ['object', 'null'], properties: { label: { type: 'string' } } } },
+            }),
+          },
+        },
+      },
+      '/auth/oidc/start': {
+        post: {
+          tags: ['Auth'],
+          summary: 'Start a single sign-on in this browser',
+          description: 'Sets a cookie of 10 minutes that the end of the sign-in needs, and answers with the address of the provider for the browser to go to. The provider sends the browser to /auth/oidc/callback, which redirects to the console.',
+          operationId: 'authOidcStart',
+          responses: {
+            '200': successResponse('Where the browser goes', { type: 'object', properties: { url: { type: 'string', format: 'uri' } } }),
+            '404': openApiErrorResponse('Single sign-on is off'),
+            '429': openApiErrorResponse('Too many sign-ins from this address'),
+            '503': openApiErrorResponse('The provider does not answer'),
           },
         },
       },
@@ -381,28 +462,37 @@ export function generateOpenAPISpec(): OpenAPISpec {
       '/channels/import/mirth': {
         post: {
           tags: ['Channels'],
-          summary: 'Import channel from Mirth Connect XML',
+          summary: 'Import channels from Mirth Connect XML',
           operationId: 'channelImportMirth',
           security: bearerSecurity,
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  required: ['xml'],
-                  properties: {
-                    xml: { type: 'string', description: 'Mirth Connect channel XML' },
-                    groupId: NEW_CHANNEL_GROUP,
-                  },
-                },
-              },
-            },
-          },
+          requestBody: MIRTH_IMPORT_BODY,
           responses: {
-            '201': successResponse('Channel imported', { $ref: '#/components/schemas/Channel' }),
+            '200': successResponse('What was imported, and what a person has to know of each channel', {
+              type: 'object',
+              required: ['convertResult', 'importResult', 'codeTemplates'],
+              properties: {
+                convertResult: MIRTH_REPORT,
+                importResult: { type: 'object', properties: { ...IMPORT_COUNTS, errors: STRINGS, notices: STRINGS } },
+                codeTemplates: { type: 'object', properties: IMPORT_COUNTS },
+              },
+            }),
             '400': openApiErrorResponse('Invalid Mirth XML, or an import the server refused'),
             '500': openApiErrorResponse('The import failed for a reason that is not in the file'),
+            '401': openApiErrorResponse('Not authenticated'),
+          },
+        },
+      },
+      '/channels/import/mirth/preview': {
+        post: {
+          tags: ['Channels'],
+          summary: 'Preview an import from Mirth Connect XML',
+          description: 'For a caller who may read channels but not write them. It looks at the file alone: unlike the import with dryRun, it does not use the choices or say which channels are here.',
+          operationId: 'channelPreviewMirth',
+          security: bearerSecurity,
+          requestBody: MIRTH_IMPORT_BODY,
+          responses: {
+            '200': successResponse('What an import would make', MIRTH_REPORT),
+            '400': openApiErrorResponse('Invalid Mirth XML'),
             '401': openApiErrorResponse('Not authenticated'),
           },
         },
@@ -816,6 +906,56 @@ export function generateOpenAPISpec(): OpenAPISpec {
           },
         },
       },
+      '/users/{id}/identities': {
+        get: {
+          tags: ['Users'],
+          summary: 'List who may sign in as a user by single sign-on',
+          operationId: 'userIdentityList',
+          security: bearerSecurity,
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+          responses: {
+            '200': successResponse('The links of the user, and the issuer a new one would be made at', { type: 'object', properties: { issuer: { type: 'string', nullable: true, description: 'Null while single sign-on is off' }, links: { type: 'array', items: { $ref: '#/components/schemas/LinkedIdentity' } } } }),
+            '401': openApiErrorResponse('Not authenticated'),
+            '403': openApiErrorResponse('Insufficient permissions'),
+            '404': openApiErrorResponse('User not found'),
+          },
+        },
+        post: {
+          tags: ['Users'],
+          summary: 'Link a user to a person at the single sign-on provider',
+          operationId: 'userIdentityLink',
+          security: bearerSecurity,
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['issuer', 'subject'], properties: { issuer: { type: 'string', maxLength: 500, description: 'The issuer that single sign-on is set to' }, subject: { type: 'string', minLength: 1, maxLength: 255, description: 'The object ID of the user at Microsoft Entra ID, the sub claim at other providers' } } } } } },
+          responses: {
+            '204': noContent,
+            '400': openApiErrorResponse('Your own account'),
+            '401': openApiErrorResponse('Not authenticated, or REAUTH_REQUIRED: confirm who you are and send it again'),
+            '403': openApiErrorResponse('Insufficient permissions, or signed in with an API key'),
+            '404': openApiErrorResponse('User not found'),
+            '409': openApiErrorResponse('The ID is linked to another account, the user has a link at this provider, or single sign-on is not set up or is set to another issuer'),
+          },
+        },
+      },
+      '/users/{id}/identities/{identityId}': {
+        delete: {
+          tags: ['Users'],
+          summary: 'Remove a single sign-on link and end the sessions of the user',
+          operationId: 'userIdentityUnlink',
+          security: bearerSecurity,
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+            { name: 'identityId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          ],
+          responses: {
+            '204': noContent,
+            '400': openApiErrorResponse('Your own account'),
+            '401': openApiErrorResponse('Not authenticated'),
+            '403': openApiErrorResponse('Insufficient permissions'),
+            '404': openApiErrorResponse('No such user or link'),
+          },
+        },
+      },
       '/users/{id}/unlock': {
         post: {
           tags: ['Users'],
@@ -1011,6 +1151,34 @@ export function generateOpenAPISpec(): OpenAPISpec {
         },
       },
 
+      '/single-sign-on': {
+        get: {
+          tags: ['Settings'],
+          summary: 'Read the settings of single sign-on, without the client secret',
+          operationId: 'singleSignOnGet',
+          security: bearerSecurity,
+          responses: {
+            '200': successResponse('The settings', { $ref: '#/components/schemas/SingleSignOn' }),
+            '401': openApiErrorResponse('Not authenticated'),
+            '403': openApiErrorResponse('Insufficient permissions'),
+          },
+        },
+        put: {
+          tags: ['Settings'],
+          summary: 'Change the settings of single sign-on',
+          description: 'The server asks the provider before it saves. Without clientSecret the stored one stays, for the same issuer only.',
+          operationId: 'singleSignOnSet',
+          security: bearerSecurity,
+          requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/SingleSignOnInput' } } } },
+          responses: {
+            '200': successResponse('The settings as saved', { $ref: '#/components/schemas/SingleSignOn' }),
+            '400': openApiErrorResponse('Not a provider that can be used, or something it needs is missing'),
+            '401': openApiErrorResponse('Not authenticated, or REAUTH_REQUIRED: confirm who you are and send it again'),
+            '403': openApiErrorResponse('Insufficient permissions, or signed in with an API key'),
+            '503': openApiErrorResponse('The provider did not answer; nothing was saved'),
+          },
+        },
+      },
       '/settings': {
         get: {
           tags: ['Settings'],
@@ -1147,6 +1315,42 @@ export function generateOpenAPISpec(): OpenAPISpec {
             enabled: { type: 'boolean' },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
+          },
+        },
+        LinkedIdentity: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            issuer: { type: 'string', format: 'uri' },
+            subject: { type: 'string' },
+            linkedBy: { type: ['string', 'null'], description: 'The username of who made the link' },
+            createdAt: { type: 'string', format: 'date-time' },
+          },
+        },
+        SingleSignOn: {
+          type: 'object',
+          properties: {
+            enabled: { type: 'boolean' },
+            label: { type: 'string' },
+            issuer: { type: 'string', description: 'Empty before it is set up' },
+            clientId: { type: 'string' },
+            allowedDomains: { type: 'array', items: { type: 'string' } },
+            askEachTime: { type: 'boolean' },
+            hasClientSecret: { type: 'boolean' },
+            redirectUri: { type: 'string', format: 'uri', description: 'To be registered at the provider' },
+          },
+        },
+        SingleSignOnInput: {
+          type: 'object',
+          required: ['enabled', 'label', 'issuer', 'clientId', 'allowedDomains', 'askEachTime'],
+          properties: {
+            enabled: { type: 'boolean' },
+            label: { type: 'string', minLength: 1, maxLength: 60, description: 'The text of the button on the sign-in page' },
+            issuer: { type: 'string', maxLength: 500 },
+            clientId: { type: 'string', maxLength: 255 },
+            clientSecret: { type: 'string', maxLength: 1000 },
+            allowedDomains: { type: 'array', maxItems: 50, items: { type: 'string' }, description: 'Empty for no limit' },
+            askEachTime: { type: 'boolean', description: 'Whether the provider asks for the sign-in also of someone it still knows' },
           },
         },
         CreateUser: {

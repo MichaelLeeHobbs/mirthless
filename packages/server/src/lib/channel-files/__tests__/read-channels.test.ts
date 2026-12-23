@@ -4,7 +4,7 @@ import { channelFiles } from '../channel-files.js';
 import { gitArchive } from '../git-archive.js';
 import { readChannels } from '../read-channels.js';
 import { toTar, type ExportedFile } from '../tar.js';
-import { destination, entry, rule, step, transformer, FOLDER } from './support/exported-channel.js';
+import { destination, entry, rule, step, testCase, transformer, FOLDER } from './support/exported-channel.js';
 
 const TRICKY = ['a', 'a\n', 'a\r\n', 'a\r', 'a\r\nb', 'a\rb\r', '\n', '\r', '\uFEFFx\u2028y\n\n', '<<<<<<<', '/*\nMapping\n=======\n*/\nreturn 1;', 'MSH|^~\\&|\rPID|1\r'];
 
@@ -16,6 +16,7 @@ const FULL = entry({
   ],
   metadataColumns: [{ name: 'MRN', dataType: 'STRING', mappingExpression: null }],
   filters: [{ connectorId: null, metaDataId: null, rules: [rule('Only A01', 'return true;')] }, { connectorId: null, metaDataId: 1, rules: [rule(null, 'return 1;')] }],
+  testCases: [testCase('Admit', { text: 'a\nb\r', list: { lines: ['a\n', 'b'] }, marked: { '=lines': 'a\nb' }, script: { file: 'x' } }), testCase('Refuse')],
   transformers: [{ ...transformer(null, TRICKY.map((script, i) => step(null, script, 'JAVASCRIPT', `key${String(i)}`))), outboundTemplate: 'MSH|^~\\&|\rPID|1\r' }],
 });
 
@@ -73,6 +74,11 @@ describe('reading the files of channels', () => {
     ['a field that is not known', jsonWith((json) => ({ ...json, pruningEnabledd: true })), 'the field pruningEnabledd'],
     ['a field that is missing', jsonWith((json) => ({ ...json, enabled: undefined })), 'enabled'],
     ['a TypeScript file for a script in JavaScript', jsonWith((json) => { (json['scripts'] as Record<string, unknown>[])[1]!['language'] = 'TYPESCRIPT'; }), 'whose files end with .ts'],
+    ['a test case that cannot be read', replaced('cases/admit.json', (text) => text.replace('PROCESSED', 'PROCESED')), 'cases/admit.json cannot be used'],
+    ['a field of a test case that is not known', replaced('cases/admit.json', (text) => text.replace('"description"', '"descripton"')), 'cases/admit.json cannot be used'],
+    ['a test case that is not in the archive', (files) => files.filter((f) => !f.path.endsWith('admit.json')), 'cases/admit.json is named in the JSON, and is not in the archive'],
+    ['a test case that nothing names', (files) => [...files, { path: `${FOLDER}/cases/new.json`, text: '{}' }], 'names the file cases/new.json'],
+    ['a merge conflict in a test case', replaced('cases/admit.json', (text) => `<<<<<<< HEAD\n${text}`), 'cases/admit.json is not JSON: it has the marks of a merge conflict'],
     ['a folder that was copied', (files) => [...files, ...files.map((f) => ({ ...f, path: f.path.replace(FOLDER, 'channels/copy') }))], 'have the same channel id'],
   ])('refuses %s, and says where', async (_what, change, reason) => {
     await expect(readChanged(change)).rejects.toThrow(reason);

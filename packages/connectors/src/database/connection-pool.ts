@@ -1,7 +1,9 @@
 import pg from 'pg';
 import { surviveConnectionLoss, tryCatch, type Result } from '@galvanigraph/core-util';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
+import { DATABASE_VENDOR } from './database-vendor.js';
 import { POSTGRES_TYPES } from './postgres-values.js';
+import { mayLeaveSomething } from './reads-only.js';
 
 export interface PoolConfig {
   readonly host: string;
@@ -29,6 +31,7 @@ const BATCH_ROWS = 1_000;
 const CURSOR = 'galvanigraph_rows';
 /** By name, because `SET` fails for one that an older server does not have. */
 const NO_IDLE_LIMIT = "SELECT set_config(name, '0', true) FROM pg_settings WHERE name IN ('idle_in_transaction_session_timeout', 'transaction_timeout')";
+const IN_TRANSACTION: ReadonlySet<string | null> = new Set(['T', 'E']);
 /** PostgreSQL's code for a write to a row that changed after the transaction's snapshot. */
 export const SNAPSHOT_CONFLICT = '40001';
 
@@ -102,22 +105,49 @@ export interface DatabasePool {
   destroy(): Promise<Result<void>>;
 }
 
-async function openCursor(client: pg.PoolClient, sql: string): Promise<void> {
-  // The extended protocol takes one statement: of two, the cursor would read only the first.
-  const declare = { text: `DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${sql}`, values: [], queryMode: 'extended' as const };
-  await client.query(declare);
+/** Of a statement that did so. What it wrote in an earlier transaction, which it ended, stays. */
+export function leftOpen(end: string): Error {
+  return new Error(`The statement began a transaction and did not end it, so what it wrote in it is undone. Add a ${end}`);
 }
 
-async function fetchFirst(client: pg.PoolClient, tx: TxQuery, sql: string, limit: number): Promise<QueryResult['rows']> {
-  await openCursor(client, sql);
+/**
+ * Of several statements in one text, the first that returns rows, or else the count of the last that has one: a COMMIT
+ * has none. pg's types leave the list out.
+ */
+function rowsOf(result: pg.QueryResult | readonly pg.QueryResult[]): QueryResult {
+  const all = Array.isArray(result) ? result as readonly pg.QueryResult[] : [result as pg.QueryResult];
+  const { rows, rowCount } = all.find(({ fields }) => fields?.length > 0) ?? all.filter((one) => one.rowCount !== null).at(-1) ?? all.at(-1)!;
+  return { rows: rows as Record<string, unknown>[], rowCount: rowCount ?? 0 };
+}
+
+interface CursorTx extends TxQuery {
+  /** Opens the cursor for a query. */
+  declare(sql: string): Promise<void>;
+}
+
+/** False when the connection cannot be used again. DISCARD ALL can lose a role that ALTER ROLE gave the user for each login. */
+async function renewed(client: pg.PoolClient): Promise<boolean> {
+  try {
+    for (const text of ['DISCARD ALL', 'RESET ROLE']) {
+      const limited = { text, query_timeout: CLIENT_MARGIN_MS }; // pg reads it, but its types do not name it here
+      await client.query(limited);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchFirst(tx: CursorTx, sql: string, limit: number): Promise<QueryResult['rows']> {
+  await tx.declare(sql);
   const { rows } = await tx.query(`FETCH ${String(limit)} FROM ${CURSOR}`, []);
   await tx.query(`CLOSE ${CURSOR}`, []);
   return rows;
 }
 
 /** Closed at its end, because TRUNCATE refuses a table that a cursor is open on. */
-async function* fetchAll(client: pg.PoolClient, tx: TxQuery, sql: string): AsyncGenerator<QueryResult['rows']> {
-  await openCursor(client, sql);
+async function* fetchAll(tx: CursorTx, sql: string): AsyncGenerator<QueryResult['rows']> {
+  await tx.declare(sql);
   let read = BATCH_ROWS;
   while (read === BATCH_ROWS) {
     const { rows } = await tx.query(`FETCH ${String(BATCH_ROWS)} FROM ${CURSOR}`, []);
@@ -160,45 +190,54 @@ export class ConnectionPool implements DatabasePool {
 
   /** The receiver holds row locks (FOR UPDATE SKIP LOCKED) across a batch's dispatch and ack, so a concurrent poller cannot claim the same rows. */
   async transaction<T>(fn: (tx: TakingTx) => Promise<T>): Promise<Result<T>> {
-    return this.runInTransaction('BEGIN', false, (tx, client) => fn({ ...tx, first: (sql, limit) => fetchFirst(client, tx, sql, limit) }));
+    return this.runInTransaction(['BEGIN'], false, (tx) => fn({ query: tx.query, first: (sql, limit) => fetchFirst(tx, sql, limit) }));
   }
 
   async firstReadOnly(sql: string, limit: number): Promise<Result<QueryResult['rows']>> {
-    return this.runInTransaction('BEGIN READ ONLY', true, (tx, client) => fetchFirst(client, tx, sql, limit));
+    return this.runInTransaction(['BEGIN READ ONLY'], true, (tx) => fetchFirst(tx, sql, limit));
   }
 
   async scanReadOnly<T>(sql: string, fn: (batches: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>> {
-    return this.runInTransaction('BEGIN READ ONLY', true, (tx, client) => fn(fetchAll(client, tx, sql)));
+    return this.runInTransaction(['BEGIN READ ONLY'], true, (tx) => fn(fetchAll(tx, sql)));
   }
 
   async readingTransaction<T>(fn: (tx: ReadingTx) => Promise<T>): Promise<Result<T>> {
-    return this.runInTransaction('BEGIN ISOLATION LEVEL REPEATABLE READ', false, async (tx, client) => {
-      await tx.query(NO_IDLE_LIMIT, []);
-      return fn({ ...tx, batches: (sql) => fetchAll(client, tx, sql) });
-    });
+    return this.runInTransaction(['BEGIN ISOLATION LEVEL REPEATABLE READ', NO_IDLE_LIMIT], false, (tx) => fn({ query: tx.query, batches: (sql) => fetchAll(tx, sql) }));
   }
 
   /** The extended query protocol takes one statement, so `COMMIT; DELETE FROM t` cannot end the read-only transaction. */
   async queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>> {
-    return this.runInTransaction('BEGIN READ ONLY', true, (tx) => tx.query(sql, params));
+    return this.runInTransaction(['BEGIN READ ONLY'], true, (tx) => tx.query(sql, params));
   }
 
-  private async runInTransaction<T>(begin: string, extended: boolean, fn: (tx: TxQuery, client: pg.PoolClient) => Promise<T>): Promise<Result<T>> {
+  private async connection(): Promise<pg.PoolClient> {
+    if (!this.pool) {
+      throw new Error('Pool not initialized — call create() first');
+    }
+    return this.pool.connect();
+  }
+
+  private async runInTransaction<T>(begin: readonly string[], extended: boolean, fn: (tx: CursorTx) => Promise<T>): Promise<Result<T>> {
     return tryCatch(async () => {
-      if (!this.pool) {
-        throw new Error('Pool not initialized — call create() first');
-      }
-      const client = await this.pool.connect();
-      const tx: TxQuery = {
+      const client = await this.connection();
+      let marked = false;
+      const mark = (sql: string): void => { marked ||= mayLeaveSomething(sql, DATABASE_VENDOR.POSTGRESQL); };
+      const tx: CursorTx = {
         query: async (sql, params) => {
-          const result = await client.query({ text: sql, values: [...params], ...(extended ? { queryMode: 'extended' as const } : {}) });
-          return { rows: result.rows as Record<string, unknown>[], rowCount: result.rowCount ?? 0 };
+          mark(sql);
+          return rowsOf(await client.query({ text: sql, values: [...params], ...(extended ? { queryMode: 'extended' as const } : {}) }));
+        },
+        declare: async (sql) => {
+          mark(sql);
+          // The extended protocol takes one statement: of two, the cursor would read only the first.
+          const declare = { text: `DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${sql}`, values: [], queryMode: 'extended' as const };
+          await client.query(declare);
         },
       };
       let broken = false;
       try {
-        await client.query(begin);
-        const value = await fn(tx, client);
+        for (const sql of begin) await client.query(sql);
+        const value = await fn(tx);
         await client.query('COMMIT');
         return value;
       } catch (err) {
@@ -211,31 +250,29 @@ export class ConnectionPool implements DatabasePool {
         }
         throw err;
       } finally {
-        client.release(broken);
+        client.release(broken || (marked && !(await renewed(client))));
       }
     });
   }
 
   async query(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>> {
     return tryCatch(async () => {
-      if (!this.pool) {
-        throw new Error('Pool not initialized — call create() first');
+      const client = await this.connection();
+      // Also after an error: a text can have begun a transaction before it.
+      let close = true;
+      try {
+        const result = rowsOf(await client.query(sql, [...params]));
+        if (IN_TRANSACTION.has(client.getTransactionStatus())) throw leftOpen('COMMIT');
+        close = mayLeaveSomething(sql, DATABASE_VENDOR.POSTGRESQL) && !(await renewed(client));
+        return result;
+      } finally {
+        client.release(close);
       }
-      const result = await this.pool.query(sql, [...params]);
-      return {
-        rows: result.rows as Record<string, unknown>[],
-        rowCount: result.rowCount ?? 0,
-      };
     });
   }
 
   async acquireClient(): Promise<Result<pg.PoolClient>> {
-    return tryCatch(async () => {
-      if (!this.pool) {
-        throw new Error('Pool not initialized — call create() first');
-      }
-      return this.pool.connect();
-    });
+    return tryCatch(() => this.connection());
   }
 
   async destroy(): Promise<Result<void>> {

@@ -1,5 +1,5 @@
 {
-  "id": "c7d1c1f7-6156-4a5c-9915-f31ba51d1aad",
+  "id": "1b9cbbaf-c5e2-4529-ad8d-df1490bb6653",
   "prevId": "8347acc9-b1ee-4648-b7aa-d51da5291af3",
   "version": "7",
   "dialect": "postgresql",
@@ -2367,96 +2367,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.alert_certificate_notices": {
-      "name": "alert_certificate_notices",
-      "schema": "",
-      "columns": {
-        "action_id": {
-          "name": "action_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "certificate_id": {
-          "name": "certificate_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "alert_revision": {
-          "name": "alert_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "fingerprint": {
-          "name": "fingerprint",
-          "type": "varchar(95)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "days": {
-          "name": "days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "taken_at": {
-          "name": "taken_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "delivered_at": {
-          "name": "delivered_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "alert_certificate_notices_action_id_alert_actions_id_fk": {
-          "name": "alert_certificate_notices_action_id_alert_actions_id_fk",
-          "tableFrom": "alert_certificate_notices",
-          "tableTo": "alert_actions",
-          "columnsFrom": [
-            "action_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "alert_certificate_notices_certificate_id_certificates_id_fk": {
-          "name": "alert_certificate_notices_certificate_id_certificates_id_fk",
-          "tableFrom": "alert_certificate_notices",
-          "tableTo": "certificates",
-          "columnsFrom": [
-            "certificate_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "alert_certificate_notices_action_id_certificate_id_pk": {
-          "name": "alert_certificate_notices_action_id_certificate_id_pk",
-          "columns": [
-            "action_id",
-            "certificate_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.alert_channels": {
       "name": "alert_channels",
       "schema": "",
@@ -2543,7 +2453,7 @@
           "name": "channel_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "attempts": {
           "name": "attempts",
@@ -4451,12 +4361,6 @@
         "undeployed_at": {
           "name": "undeployed_at",
           "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "held_reason": {
-          "name": "held_reason",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         }

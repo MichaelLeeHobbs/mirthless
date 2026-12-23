@@ -47,7 +47,6 @@ export interface DeployedConnectors {
 export type RecordedDeployment =
   | { readonly kind: 'deployed'; readonly bundle: DeploymentBundle }
   | { readonly kind: 'undeployed' }
-  | { readonly kind: 'held'; readonly reason: string }
   | { readonly kind: 'unreadable'; readonly reason: string };
 
 /**
@@ -93,7 +92,6 @@ function missingFields(value: unknown, fields: Readonly<Record<string, true>>): 
 /** A stored row as a bundle, or why it is not deployed. */
 function parseRow(row: ChannelDeploymentRow): RecordedDeployment {
   if (row.undeployedAt !== null) return { kind: 'undeployed' };
-  if (row.heldReason !== null) return { kind: 'held', reason: row.heldReason };
   if (row.format !== DEPLOYMENT_FORMAT) {
     return { kind: 'unreadable', reason: `its deployment record is in format ${String(row.format)}, which this version does not read` };
   }
@@ -178,7 +176,7 @@ export class DeploymentRecordService {
         source: sql<DeployedConnectors['source']>`jsonb_build_object('connectorType', ${channel}->'sourceConnectorType', 'properties', ${channel}->'sourceConnectorProperties')`,
         destinations: sql<DeployedConnectors['destinations']>`${channel}->'destinations'`,
       }).from(channelDeployments).innerJoin(channels, eq(channels.id, channelDeployments.channelId))
-        .where(and(isNull(channelDeployments.undeployedAt), isNull(channelDeployments.heldReason), isNull(channels.deletedAt)));
+        .where(and(isNull(channelDeployments.undeployedAt), isNull(channels.deletedAt)));
     });
   }
 
@@ -227,7 +225,6 @@ async function writeRecord(tx: DbTransaction, bundle: DeploymentBundle, deployed
     deployedBy,
     deployedAt,
     undeployedAt: null,
-    heldReason: null,
   };
   await tx.insert(channelDeployments)
     .values({ channelId: bundle.channel.id, ...values })

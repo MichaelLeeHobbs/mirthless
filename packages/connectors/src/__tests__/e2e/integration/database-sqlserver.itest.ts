@@ -2,7 +2,7 @@ import * as tls from 'node:tls';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { DatabaseDispatcher, DATABASE_VENDOR, SqlServerPool, type DatabaseDispatcherConfig, type PoolConfig } from '../../../index.js';
 import { appendLockClause, unheldRowsReason, withoutLocks } from '../../../database/lock-clause.js';
-import { gate, losingOneAnswer, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
+import { gate, losingOneAnswer, openGates, pollAfterLoss, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeSqlServer, requireSqlServer } from './gates.js';
 
 const DATABASE = 'itest_db_connector';
@@ -201,12 +201,13 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
   });
 
   describe('time limits and lost connections', () => {
+    // WAITFOR counts the server's own ticks (sys.dm_os_sys_info), which can run too fast in CI: 8 seconds were once over in half a second (#929).
     it.each([
-      ['a statement', "WAITFOR DELAY '00:00:08'; UPDATE q SET done = 1"],
-      ['a statement with a parameter', "WAITFOR DELAY '00:00:08'; UPDATE q SET done = 1 WHERE id <> @p1"],
+      ['a statement', "WAITFOR DELAY '01:00:00'; UPDATE q SET done = 1"],
+      ['a statement with a parameter', "WAITFOR DELAY '01:00:00'; UPDATE q SET done = 1 WHERE id <> @p1"],
     ])('stops %s over its limit, and it does not take effect', async (_what, statement) => {
       const result = await limited.query(statement, statement.includes('@p1') ? [9] : []);
-      expect(!result.ok && result.error.message).toContain('stopped after 1.5 seconds');
+      expect(result.ok ? 'done' : result.error.message).toContain('stopped after 1.5 seconds');
       expect(await sql("SELECT session_id FROM sys.dm_exec_requests WHERE wait_type = 'WAITFOR'")).toEqual([]);
       expect(await doneIds()).toEqual([]);
       expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
@@ -462,16 +463,44 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
     });
 
-    it('sends a row again that was put back after a commit whose answer was lost, for a statement with READPAST that writes (#849)', async () => {
-      const selectQuery = 'UPDATE TOP (100) q WITH (ROWLOCK, READPAST) SET note = NULL OUTPUT inserted.id WHERE done = 0';
-      const source = await start({ selectQuery, updateQuery: mark }, undefined, losingOneAnswer(new SqlServerPool()));
-      await expect.poll(doneIds).toEqual([1, 2, 3]);
-      await sql('INSERT q (id) VALUES (4)');
-      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
-      await sql('UPDATE q SET done = 0 WHERE id = 1');
-      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+    const writesAndSkips = 'UPDATE TOP (100) q WITH (ROWLOCK, READPAST) SET note = NULL OUTPUT inserted.id WHERE done = 0';
 
-      expect(ids(source)).toEqual([1, 2, 3, 4, 1]);
+    it('does not send rows twice that are still held during the poll at once, for a statement with READPAST that writes (#912)', async () => {
+      const pool = new SqlServerPool();
+      const transaction = pool.transaction.bind(pool);
+      const free = gate();
+      let polls = 0;
+      let holding: Promise<unknown> = Promise.resolve();
+      pool.transaction = async (fn) => {
+        polls += 1;
+        if (polls === 1) {
+          const lost = await transaction(async (tx) => { await fn(tx); throw new Error('Connection terminated unexpectedly'); });
+          await new Promise<void>((held) => {
+            holding = admin.transaction(async (tx) => { await tx.query('UPDATE q SET note = NULL', []); held(); await free.opened; });
+          });
+          return lost;
+        }
+        const result = await transaction(fn);
+        free.open();
+        await holding;
+        return result;
+      };
+      const source = await start({ selectQuery: writesAndSkips, updateQuery: mark }, undefined, pool);
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+
+      expect(ids(source)).toEqual([1, 2, 3]);
+      expect(polls).toBeGreaterThan(2);
+    });
+
+    it('sends a row again that was put back after a commit whose answer was lost, for a statement with READPAST that writes (#849)', async () => {
+      const pool = losingOneAnswer(new SqlServerPool());
+      const nextPoll = pollAfterLoss(pool);
+      const source = await start({ selectQuery: writesAndSkips, updateQuery: mark }, undefined, pool);
+      await nextPoll();
+      await sql('UPDATE q SET done = 0 WHERE id = 1');
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+
+      expect(ids(source)).toEqual([1, 2, 3, 1]);
       expect(source.log.errors.map(({ msg }) => msg)).toEqual(['Database poll transaction failed']);
     });
 

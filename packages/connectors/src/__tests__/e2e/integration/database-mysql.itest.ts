@@ -558,6 +558,17 @@ describeMysql('a data source on a real MySQL', () => {
     await admin.destroy();
   });
 
+  it('closes a connection that nobody used for the idle time, and opens another when it is needed', async () => {
+    const idle = new MysqlPool();
+    const created = await idle.create({ ...requireMysql(), maxConnections: 1, idleTimeoutMs: 200 });
+    if (!created.ok) throw created.error;
+    const [first] = await sql('SELECT CONNECTION_ID() AS id', [], idle);
+    await expect.poll(async () => (await root.query('SELECT id FROM information_schema.processlist WHERE id = ?', [first!['id']]))[0]).toEqual([]);
+
+    expect(await sql(`SELECT id FROM ${TABLE} WHERE id = 1`, [], idle)).toEqual([{ id: 1 }]);
+    await idle.destroy();
+  });
+
   it('SHR-DSR-03: sends the values beside the SQL, a number for a LIMIT too', async () => {
     await sql(`UPDATE ${TABLE} SET big = ?, note = ?, more = ?, done = ? WHERE id = ?`, ['9007199254740993', "' OR 1=1 -- é", { a: [1] }, true, 2]);
 

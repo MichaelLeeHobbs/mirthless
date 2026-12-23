@@ -1,6 +1,6 @@
 # Channels in Git
 
-GalvaniGraph exports channels and code template libraries as files that Git can compare: a folder for each channel, with a file for each script. Nothing in them changes unless the channel does, so a commit shows what somebody changed and nothing else. The one exception is a script that saves channels over the API and leaves out the `key` of a rule or step: each such save gives it a new one.
+GalvaniGraph exports channels and code template libraries as files that Git can compare: a folder for each channel, with a file for each script and each test case. Nothing in them changes unless the channel does, so a commit shows what somebody changed and nothing else. The one exception is a script that saves channels over the API and leaves out the `key` of a rule or step: each such save gives it a new one.
 
 An export is made over the REST API with an [API key](api-automation.md#get-a-token). The files can be [imported](#import-from-a-repository) again. GalvaniGraph does not talk to a Git server itself; a scheduled job outside it does what is below.
 
@@ -42,6 +42,7 @@ channels/
     destinations/1/transformer/step-7be01c44.js
     destinations/1/response-transformer.js
     destinations/2/query.sql
+    cases/admit-an-inpatient.json
 libraries/
   .gitattributes
   hl7-helpers-91bd04c7/
@@ -50,9 +51,10 @@ libraries/
 ```
 
 - **`channel.json`** has every setting of the channel, under the names of the JSON export. Where a script would be, it says which file has it: `{ "file": "source/filter/only-a01.js" }`. A script that is empty has no file.
-- **Text of several lines** that is not a script, such as a message template, is a list: `{ "lines": ["MSH|^~\\&|LAB\r", "PID|1\r"] }`. Each line has its own line end.
+- **Text of several lines** that is not a script, such as a message template, is a list: `{ "lines": ["MSH|^~\\&|LAB\r", "PID|1\r"] }`. Each line has its own line end. An object of somebody's own that has only a key `lines` is written with `=lines`.
 - **The number of a destination's folder** is its [`metaDataId`](../user/connector-reference.md#every-destination), which stays the same when it is renamed or moved.
 - **A script has the name of its rule, step or template.** Without a name, or when two have the same, it has a key at the end that stays the same. A script connector's code is `script.js` or `script.ts`, and a database connector's queries are `query.sql`, `select-query.sql` and `update-query.sql`.
+- **A [test case](../user/channel-tests.md) has a file in `cases/`** with the name of the case, and with a key at the end when two names give the same. `channel.json` lists them. Nothing in them is masked.
 - **A channel's folder** has its name and the start of its ID. Renaming a channel moves its folder, which Git shows as a rename.
 - **Each script file ends with one line end more than the script has,** so that an editor which adds one at the end changes nothing.
 
@@ -131,6 +133,6 @@ To add a rule or step by hand, write it in `channel.json` like the others, witho
 
 ## Before you push
 
-- **Credentials that GalvaniGraph recognises are `__REDACTED__`,** by the rules under [Credentials](api-automation.md#credentials). One that somebody wrote into a script, a query, a template, or a setting that does not look like a secret goes into the file as it is, and Git keeps it for good. Look through the first commit before you push it.
-- **Scripts and templates can hold patient data** that somebody pasted in as an example. Treat the repository like the server.
+- **Credentials that GalvaniGraph recognises are `__REDACTED__`,** by the rules under [Credentials](api-automation.md#credentials). One that somebody wrote into a script, a query, a template, a test case, or a setting that does not look like a secret goes into the file as it is, and Git keeps it for good. Look through the first commit before you push it.
+- **Scripts, templates and test cases can hold patient data** that somebody pasted in as an example. Treat the repository like the server.
 - **Keep formatters away from both folders.** Prettier, or an `.editorconfig` that changes indents or trailing spaces, makes differences that are in no channel. The `.gitattributes` files keep Git from changing line ends; leave them in.

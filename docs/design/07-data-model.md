@@ -41,6 +41,7 @@ Connect stores almost everything as **XML blobs** in a minimal relational schema
 │             ├── channel_transformers ── transformer_steps       │
 │             ├── channel_scripts                                │
 │             ├── channel_metadata_columns                       │
+│             ├── channel_test_cases                             │
 │             └── channel_dependencies                           │
 │                                                                │
 │  channel_groups ── channel_group_members                       │
@@ -246,6 +247,26 @@ export const channelMetadataColumns = pgTable('channel_metadata_columns', {
   mappingExpression: text('mapping_expression'),
 }, (table) => [
   uniqueIndex('channel_metadata_cols_channel_name').on(table.channelId, table.name),
+]);
+```
+
+### channel_test_cases
+
+Cases that a channel is tested with (D-604). `json` and not `jsonb`, because a message can hold characters that `jsonb` refuses.
+
+```typescript
+export const channelTestCases = pgTable('channel_test_cases', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  channelId: uuid('channel_id').notNull().references(() => channels.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 255 }).notNull(),
+  description: text('description').notNull(),
+  case: json('test_case').notNull(),
+  expected: json('expected').notNull(),
+  revision: integer('revision').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex('channel_test_cases_channel_name').on(table.channelId, table.name),
 ]);
 ```
 

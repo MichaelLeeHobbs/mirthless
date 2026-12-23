@@ -26,9 +26,9 @@ Michael's direction of 2026-12-22 (D-519):
 What is built, in this order:
 
 1. The transformer steps Mirth's own editor makes: Mapper, Message Builder and Iterator (#800, #801).
-2. Contain a bad script (#402, #348).
-3. Script helpers (#343), then the draft conversion of Mirth scripts.
-4. Whole-channel tests and replay (#345). A run of one case over the API is in (D-603); saved cases, the editor, CI and replay are not.
+2. Contain a bad script (#402, #348): done 2026-12-23.
+3. Script helpers (#343) and the draft conversion of Mirth scripts (#819): built (D-530 to D-534).
+4. Whole-channel tests and replay (#345). Cases saved with a channel and run over the API are in (D-603, D-604); the editor, the JUnit report and replay are not.
 5. Alerts (#338, #336).
 6. SQL Server (#833): done 2026-12-23.
 7. HTTP (#861).
@@ -121,7 +121,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[V1]** Channel-health alerts (queue depth, error rate, schedule-aware silence: done, D-525, D-526), webhook alert action (done, D-528, D-529), error triage view (MON1, MON2, MON7)
 - [ ] **[V2]** Git and CI/CD for channels, revision diff and restore, environment promotion, env-sourced config (OPS1 to OPS4): #337, #346, after #334. Env-sourced config has no issue
 - [ ] **[V3]** Channel tests in CI, live sample-message editing, step-through debugger (TEST2, TEST4, TEST1): #345
-- [ ] **[V4]** SSO, LDAP and MFA; configurable password policy (SEC3, SEC5): #140 to #143, #148, #209, #210, #362. Custom roles (SEC2) shipped in #265
+- [ ] **[V4]** SSO, LDAP and MFA; configurable password policy (SEC3, SEC5): #140 to #143, #148, #209, #210, #362, #905. Sign-in by OpenID Connect is in (D-633); requiring it, accounts without a password and SAML are not. Custom roles (SEC2) shipped in #265
 - [ ] **[V5]** Dependency/CVE process, SBOM, outside pen test (SEC1, LIC6, SEC12): #341
 - [ ] **[V6]** Free active-active HA (HA1, = B2): notes in #308, with #312 a requirement
 - [ ] **[V7]** Upgrade safety: migration tests per release, published Node LTS policy (UPG2, UPG1): #340, #363
@@ -178,7 +178,7 @@ Make writing transformers and debugging channels a joy, not a chore.
 - [ ] **Visual pipeline builder** — React Flow drag-drop editor as alternative to tree-table
 - [ ] **In-browser script debugging** — V8 Inspector Protocol + Monaco breakpoints
 - [ ] **Hot reload for scripts** — edit transformer, see result on next message without redeploy
-- [ ] **Test harness in editor** — send test message and see pipeline trace inline. One script at a time is done (D-286); a whole channel over the API is too (D-603); showing it in the editor, saved test messages with expected output, and the other tools ranked in `docs/design/19-script-editor-tools.md` are not
+- [ ] **Test harness in editor** — send test message and see pipeline trace inline. One script at a time is done (D-286); a whole channel over the API, with saved cases, is too (D-603, D-604); showing it in the editor, and the other tools ranked in `docs/design/19-script-editor-tools.md` are not
 - [ ] **Message generator** — create realistic HL7v2/FHIR/JSON test data from templates
 - [ ] **Channel diff viewer** — side-by-side revision comparison with Monaco diff editor
 
@@ -289,7 +289,7 @@ Ideas that may become relevant. Not committed to any timeline.
 |---------|---------------------|------------------------|-----------|
 | Channel pipeline | Yes | Yes | Yes |
 | RBAC | No | Yes | **Free** |
-| MFA, LDAP, SSO | No | Yes | **Planned (V4)** |
+| MFA, LDAP, SSO | OpenID Connect only | Yes | **Planned (V4)** |
 | TLS on TCP/MLLP | No | Yes | **Free** |
 | Channel history/diff | No | Yes | **Free history; diff viewer planned (V2)** |
 | Cross-channel search | No | Yes ($$) | **Free** |

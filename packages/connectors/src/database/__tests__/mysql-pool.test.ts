@@ -21,11 +21,11 @@ function answer(server: string): (sql: string) => Promise<unknown> {
 
 function makeConnection(): {
   threadId: number; connection: { serverStatus: number }; execute: ReturnType<typeof vi.fn>; query: ReturnType<typeof vi.fn>;
-  reset: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>;
+  reset: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn>;
 } {
   return {
     threadId: 77, connection: { serverStatus: AUTOCOMMIT }, execute: vi.fn(), query: vi.fn(answer('db1')),
-    reset: vi.fn(async () => undefined), release: vi.fn(), destroy: vi.fn(),
+    reset: vi.fn(async () => undefined), release: vi.fn(), destroy: vi.fn(), end: vi.fn(async () => undefined),
   };
 }
 
@@ -75,7 +75,7 @@ describe('MysqlPool', () => {
     await created();
     expect(createPool).toHaveBeenCalledWith(expect.objectContaining({
       host: 'db', port: 3306, database: 'partner', connectionLimit: 5,
-      supportBigNumbers: true, bigNumberStrings: true, dateStrings: true,
+      supportBigNumbers: true, bigNumberStrings: true, dateStrings: true, gracefulEnd: true,
     }));
     expect(createPool.mock.calls[0]![0]).not.toHaveProperty('ssl');
     expect(connection.release).toHaveBeenCalledTimes(1);
@@ -341,7 +341,7 @@ describe('MysqlPool', () => {
 
     it.each([
       'SET SESSION sql_mode = ""', 'USE other', 'LOCK TABLES t WRITE', 'CALL p()', "SELECT GET_LOCK('a', 0)", 'SELECT @last := id FROM t', "SELECT take_lock('a')",
-      'INSERT INTO t (a) VALUES (lab.next_id())',
+      'INSERT INTO t (a) VALUES (lab.next_id())', "SELECT nextval('a')", 'SELECT 1 /*!50000 , GET_LOCK("a", 0) */',
     ])('is gone after %j, and the connection is made ready again', async (sql) => {
       const p = await created();
       const ready = settings();
@@ -368,6 +368,12 @@ describe('MysqlPool', () => {
       expect((await p.query('SET ROLE reporting', [])).ok).toBe(true);
       expect(connection.reset).not.toHaveBeenCalled();
       expect(connection.destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['SELECT role FROM staff', "UPDATE staff SET role = 'nurse'", "INSERT INTO staff (role) VALUES ('nurse')"])('is no role after %j, which only names a column so', async (sql) => {
+      const p = await created();
+      expect((await p.query(sql, [])).ok).toBe(true);
+      expect(connection.destroy).not.toHaveBeenCalled();
     });
 
     it('is no reason to lose the answer when the reset fails, but the connection is closed', async () => {
@@ -619,6 +625,22 @@ describe('MysqlPool when a statement is over its limit', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(connection.release).toHaveBeenCalledTimes(1);
     expect(connection.execute).not.toHaveBeenCalled();
+  });
+
+  it('closes a connection that nobody used for the idle time, and none in use', async () => {
+    const p = await created({ idleTimeoutMs: 8_000 });
+    await vi.advanceTimersByTimeAsync(7_999);
+    const slow = deferred();
+    connection.execute.mockReturnValueOnce(slow.promise);
+    const result = p.query('SELECT * FROM t WHERE id = ?', [1]);
+    await vi.advanceTimersByTimeAsync(9_000);
+    slow.resolve([[]]);
+    await result;
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(connection.end).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(connection.end).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a statement that ends in time alone', async () => {

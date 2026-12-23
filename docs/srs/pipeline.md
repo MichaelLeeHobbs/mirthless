@@ -131,7 +131,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 
 - PIPE-BAT-01: source: docs/user/capabilities.md "Split batches by delimiter, regex or script" (Partial: only HL7 v2 is reachable); docs/design/02-engine.md "Batch Message Processing"; ROADMAP "Remaining for v1.0" (attachment extraction and batch splitting).
 - PIPE-BAT-02: source: D-254. A script splitter passes the batch on as one message when its script fails (D-254, unused code); this row forbids that.
-- PIPE-BAT-03: source: #192 ("a retry neither duplicates nor drops any"). Conflict: D-254 accepts that an MLLP sender told of an error resends the whole batch and the messages that worked are delivered again; kept as accepted for a resend by the partner, not for our own restart.
+- PIPE-BAT-03: source: #192 ("a retry neither duplicates nor drops any"), now #921. Conflict: D-254 accepts that an MLLP sender told of an error resends the whole batch and the messages that worked are delivered again; kept as accepted for a resend by the partner, not for our own restart.
 - PIPE-BAT-04: source: docs/design/02-engine.md "Attachment Handler"; ROADMAP "Remaining for v1.0"; D-189. Putting the part back is an assumption: without it a destination would be sent the reference. Storage and download are in Messages.
 
 ## Message patterns (PAT)
