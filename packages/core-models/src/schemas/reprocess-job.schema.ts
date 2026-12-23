@@ -7,7 +7,8 @@ export const REPROCESS_JOB_MAX_ITEMS = 100_000;
 /** Of more messages than this the person types the number before the job starts. */
 export const REPROCESS_CONFIRM_OVER = 100;
 export const REPROCESS_MAX_PER_MINUTE = 6_000;
-const MAX_IDS = 1_000;
+export const REPROCESS_MAX_IDS = 1_000;
+export const REPROCESS_MAX_DESTINATIONS = 100;
 
 export const REPROCESS_JOB_STATE = {
   /** Also while it waits for its channel. */
@@ -48,9 +49,9 @@ export type ReprocessLeftOut = typeof REPROCESS_LEFT_OUT[keyof typeof REPROCESS_
 const selectionFields = {
   /** Refuses a filter it does not know: without it the job would take other messages. */
   filter: messageFilterSchema.strict().refine(valueHasColumn, VALUE_HAS_COLUMN).optional(),
-  messageIds: z.array(z.number().int().positive()).min(1).max(MAX_IDS).optional(),
+  messageIds: z.array(z.number().int().positive()).min(1).max(REPROCESS_MAX_IDS).optional(),
   /** Resend to these only. Without it each message is reprocessed whole. */
-  destinations: z.array(z.number().int().positive()).min(1).max(100).optional(),
+  destinations: z.array(z.number().int().positive()).min(1).max(REPROCESS_MAX_DESTINATIONS).optional(),
   /** Also those that were reprocessed before, or are delivered to the destination. */
   again: z.boolean().default(false),
 };
@@ -77,7 +78,7 @@ export const reprocessJobParamsSchema = z.object({ id: idSchema, jobId: idSchema
 export const REPROCESS_ITEMS_PAGE = 50;
 export const reprocessItemsQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
-  state: z.enum(['WAITING', 'DONE', 'FAILED']).optional(),
+  state: z.enum(REPROCESS_ITEM_STATE).optional(),
 });
 export type ReprocessItemsQuery = z.infer<typeof reprocessItemsQuerySchema>;
 

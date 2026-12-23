@@ -52,6 +52,7 @@ const mockGlobalsNamed = vi.fn().mockResolvedValue({ ok: true, value: ['$c'], er
 
 vi.mock('@galvanigraph/engine', async (importOriginal) => ({
   ChannelRuntime: MockChannelRuntime,
+  WokenQueue: class {},
   ProcessSandboxExecutor: MockProcessSandboxExecutor,
   MessageProcessor: vi.fn().mockImplementation(function () {
     return {

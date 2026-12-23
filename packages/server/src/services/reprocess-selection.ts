@@ -50,15 +50,11 @@ const SAME_ORIGINAL = sql.raw('(f.id = m.original_id OR f.original_message_id = 
 
 /** Of the message `f`: a connector with one of these. */
 function connector(channelId: string, condition: SQL): SQL {
-  return sql`EXISTS (SELECT 1 FROM connector_messages WHERE channel_id = ${channelId} AND message_id = f.id AND ${condition})`;
+  return sql`EXISTS (SELECT 1 FROM connector_messages WHERE channel_id = ${channelId} AND message_id = f.id AND (${condition}))`;
 }
 
 function anyCopy(channelId: string, condition: SQL): SQL {
-  return sql`EXISTS (SELECT 1 FROM messages f WHERE f.channel_id = ${channelId} AND ${SAME_ORIGINAL} AND ${condition})`;
-}
-
-function olderCopy({ input }: SelectionQuery, partition: SQL): SQL {
-  return sql`WHEN ${input.again} AND m.id < max(m.id) OVER (PARTITION BY ${partition}) THEN ${REPROCESS_LEFT_OUT.OLDER_COPY}`;
+  return sql`EXISTS (SELECT 1 FROM messages f WHERE f.channel_id = ${channelId} AND ${SAME_ORIGINAL} AND (${condition}))`;
 }
 
 function notStored({ channelId }: SelectionQuery, metaDataId: SQL, contentType: number): SQL {
@@ -70,9 +66,8 @@ function wholeMessages(query: SelectionQuery): SQL {
   const sent = queuing.length === 0 ? sql`false` : sql`meta_data_id IN (${sql.join(queuing.map((id) => sql`${id}`), sql`, `)}) AND ${isForItsNumber(channelId)} IS TRUE`;
   return sql`
     SELECT m.id, m.original_id, NULL::int AS meta_data_id, m.received_at, CASE
-      WHEN ${anyCopy(channelId, sql`(f.processed IS FALSE OR ${connector(channelId, sql`(status = 'PENDING' OR (status = 'QUEUED' AND ${sent}))`)})`)} THEN ${REPROCESS_LEFT_OUT.IN_WORK}
+      WHEN ${anyCopy(channelId, sql`f.processed IS FALSE OR ${connector(channelId, sql`status = 'PENDING' OR (status = 'QUEUED' AND ${sent})`)}`)} THEN ${REPROCESS_LEFT_OUT.IN_WORK}
       WHEN ${anyCopy(channelId, connector(channelId, sql`status = 'QUEUED'`))} THEN ${REPROCESS_LEFT_OUT.QUEUE_HELD}
-      ${olderCopy(query, sql`m.original_id`)}
       WHEN NOT ${input.again} AND (${anyCopy(channelId, sql`f.id > m.id`)} OR EXISTS (
         SELECT 1 FROM reprocess_items i JOIN reprocess_jobs j ON j.id = i.job_id
         WHERE j.channel_id = ${channelId} AND i.original_id = m.original_id AND i.new_message_id > m.id
@@ -93,7 +88,6 @@ function forDestinations(query: SelectionQuery, destinations: readonly number[])
         OR ${open(sql`(meta_data_id = d.id AND status = 'RECEIVED') OR (meta_data_id = 0 AND status IN ('RECEIVED', 'TRANSFORMED'))`)} THEN ${REPROCESS_LEFT_OUT.IN_WORK}
       WHEN ${there(sql`status = 'QUEUED'`)} THEN ${REPROCESS_LEFT_OUT.QUEUE_HELD}
       WHEN NOT ${input.again} AND ${there(sql`status IN ('SENT', 'RECEIVED')`)} THEN ${REPROCESS_LEFT_OUT.DELIVERED}
-      ${olderCopy(query, sql`m.original_id, d.id`)}
       WHEN NOT ${input.again} AND ${anyCopy(channelId, sql`f.id > m.id`)} THEN ${REPROCESS_LEFT_OUT.REPROCESSED}
       ${notStored(query, sql`d.id`, CONTENT_TYPE.SENT)}
     END AS left_out
@@ -109,7 +103,8 @@ export async function selectForReprocess(reader: Reader, query: SelectionQuery):
       SELECT ${messages.id}, ${messages.receivedAt}, coalesce(${messages.originalMessageId}, ${messages.id}) AS original_id
       FROM ${messages} WHERE ${matching(query)} AND ${messages.id} <= ${query.throughId} LIMIT ${most + 1}
     )
-    SELECT id, original_id, meta_data_id::int, to_json(received_at) #>> '{}' AS received_at, left_out
+    SELECT id, original_id, meta_data_id::int, to_json(received_at) #>> '{}' AS received_at,
+      CASE WHEN left_out IS NULL AND id < max(id) FILTER (WHERE left_out IS NULL) OVER (PARTITION BY original_id, meta_data_id) THEN ${REPROCESS_LEFT_OUT.OLDER_COPY} ELSE left_out END AS left_out
     FROM (${destinations === null ? wholeMessages(query) : forDestinations(query, destinations)}) AS classified
     ORDER BY classified.id, meta_data_id`);
   if (rows.length > most * (destinations?.length ?? 1)) {

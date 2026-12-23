@@ -8,6 +8,7 @@ import { connect, createServer, type AddressInfo, type Server as TcpServer, type
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createChannelSchema } from '@galvanigraph/core-models';
 import { databaseDestination } from './_database-destination.js';
+import { refuseEnds, takeEnds } from './support/refused-ends.js';
 import { adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, lookedTwice, unwrap, userWithRole, WAIT, type ApiAnswer, type ServerModules, type TestActor, type TestUser } from './_setup.js';
 
 const FIRST_INSERT = 'WITH new_msg AS';
@@ -132,6 +133,7 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
 
   afterEach(async () => {
     proxy.breakNone();
+    await takeEnds(mods.pool);
     const runtime = engineMod.getEngine().getRuntime(channelId)?.runtime;
     if (runtime?.getState() === 'STARTED') unwrap(await deployment.stop(channelId));
     if (runtime) unwrap(await deployment.undeploy(channelId));
@@ -184,18 +186,26 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
     expect(answer).toMatchObject({ status: 500, json: { error: LOOK_FIRST } });
   });
 
-  it('reprocessed by a job, the new message that was stored runs once, and the job goes on (#339)', async () => {
+  it.each([
+    ['', 'AUTO_AFTER_DESTINATIONS', false],
+    [' although its end is not stored', 'AUTO_AFTER_DESTINATIONS', true],
+    [' on a channel that answers on receipt', 'AUTO_BEFORE', false],
+  ])('reprocessed by a job, the new message that was stored runs once%s, and the job goes on (#339)', async (_case, responseMode, endsRefused) => {
     const { ReprocessJobService: jobs } = await import('../../src/services/reprocess-job.service.js');
+    await mods.pool.query('UPDATE channels SET response_mode = $2 WHERE id = $1', [channelId, responseMode]);
+    unwrap(await deployment.redeploy(channelId, actor));
     for (const _message of ['first', 'second']) await send();
     const delivered = async (): Promise<number> => (await mods.pool.query(`SELECT 1 FROM ${TABLE}`)).rowCount ?? 0;
-    expect(await delivered()).toBe(2);
+    await expect.poll(delivered).toBe(2);
+    await expect.poll(async () => (await mods.pool.query('SELECT 1 FROM messages WHERE channel_id = $1 AND processed', [channelId])).rowCount).toBe(2);
+    if (endsRefused) await refuseEnds(mods.pool, channelId);
     const input = { filter: { status: ['SENT' as const] }, again: false };
     const { confirmed } = unwrap(await jobs.preview(channelId, input));
     proxy.breakNext('after its commit');
 
     unwrap(await jobs.start(channelId, { ...input, ratePerMinute: 6_000, confirmed }, { userId: sender.id, ipAddress: null }));
 
-    await expect.poll(async () => unwrap(await jobs.latest(channelId))).toMatchObject({ state: 'DONE', done: 2, failed: 0, ended: { error: 0, underWay: 0 } });
+    await expect.poll(async () => unwrap(await jobs.latest(channelId))).toMatchObject({ state: 'DONE', done: 2, failed: 0, ended: { error: 0, underWay: endsRefused ? 2 : 0 } });
     expect(proxy.broken).toBe(true);
     expect([await stored(), await delivered()]).toEqual([4, 4]);
   });

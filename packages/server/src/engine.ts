@@ -148,7 +148,10 @@ export interface DeployedChannel {
   readonly receiptQueue: ReceiptQueue | null;
   readonly scripts: ChannelScripts;
   readonly processMessage: (rawContent: string, sourceMap?: Record<string, unknown>, reprocess?: ReprocessOf) => Promise<Result<SourceDispatchOutcome>>;
-  /** Runs a message that is stored and was not run, or not to its end. False when something of it is left to do. */
+  /**
+   * Runs a message that this deployment stored and did not run. False when it is still to run. After true it is not
+   * run again before the next deployment, also when the store does not show its end: it may have been sent.
+   */
   readonly finishMessage: (messageId: number, stop: AbortSignal) => Promise<boolean>;
   /** Each start starts it with the queue consumers. */
   readonly reprocessQueue: ReprocessQueue;
@@ -1025,9 +1028,10 @@ export class EngineManager {
       const stored = await store.receiveMessages(channel.id, this.serverId, parts.map((part) => ({
         contentRows: receivedContent(part, sourceMap, channel.inboundDataType), correlationId, origin: hooks?.origin,
       })));
+      // Also after an error: it can be stored although the answer to that was lost.
+      receiptQueue?.wake();
       if (!stored.ok) return notTaken(new Error(`Failed to initialize message: ${stored.error.message}`, { cause: stored.error }));
       hooks?.onStored?.();
-      receiptQueue?.wake();
       return { ok: true, value: { messageId: stored.value.at(-1)!.messageId, status: DISPATCH_STATUS.PROCESSED, queued: true }, error: null };
     };
     const take = (rawContent: string, sourceMap?: Record<string, unknown>, hooks?: MessageHooks): Promise<Result<SourceDispatchOutcome>> =>
@@ -1036,10 +1040,18 @@ export class EngineManager {
       const { onStored, ...origin }: Partial<ReprocessOf> = reprocess ?? {};
       return take(rawContent, sourceMap, { origin, onStored: answersOnReceipt ? undefined : onStored });
     };
-    // The receipt queue finishes its own.
-    const finishMessage = (messageId: number, stop: AbortSignal): Promise<boolean> => (answersOnReceipt
-      ? Promise.resolve(false)
-      : this.track(channel.id, this.recoveryManager(recovery(stop)).finishMessage(channel.id, messageId, stop)));
+    const finishMessage = async (messageId: number, stop: AbortSignal): Promise<boolean> => {
+      if (receiptQueue !== null) {
+        if (receiptQueue.hasRun(messageId)) return true;
+        receiptQueue.wake();
+        return false;
+      }
+      // Crash recovery had its turn, and may have sent it.
+      if (!recoveryHorizon.ok || messageId <= recoveryHorizon.value) return true;
+      const ended = await this.track(channel.id, this.recoveryManager(recovery(stop)).finishMessage(channel.id, messageId, stop));
+      if (!ended && !stop.aborted) throw new Error(`Message ${String(messageId)} could not be read, or how it went not be saved; the server log says why`);
+      return ended;
+    };
     const reprocessQueue = new ReprocessQueue({
       channelId: channel.id,
       recovered: () => this.runtimes.get(channel.id)?.recoverOnce() ?? Promise.resolve(),

@@ -50,6 +50,7 @@ const MockProcessSandboxExecutor = vi.fn().mockImplementation(function () {
 
 vi.mock('@galvanigraph/engine', () => ({
   ChannelRuntime: MockChannelRuntime,
+  WokenQueue: class {},
   ProcessSandboxExecutor: MockProcessSandboxExecutor,
   MessageProcessor: vi.fn().mockImplementation(function () {
     return {
@@ -327,7 +328,7 @@ describe('QueueConsumer wiring', () => {
   });
 
   describe('stopping', () => {
-    it('gives the runtime every queue consumer, to stop and halt them with the channel (#413)', async () => {
+    it('gives the runtime the reprocess queue and every queue consumer, to stop and halt them with the channel (#413)', async () => {
       const channel = makeChannel({
         destinations: [
           makeDest({ id: 'dest-1', metaDataId: 1, queueMode: 'ON_FAILURE' }),
@@ -339,7 +340,7 @@ describe('QueueConsumer wiring', () => {
       await engine.deploy(bundleOf(channel as never));
 
       const { queues } = mockRuntimeDeploy.mock.lastCall![0] as { readonly queues: unknown };
-      expect(queues).toEqual(mockQueueConsumerInstances);
+      expect(queues).toEqual([engine.getRuntime(CHANNEL_ID)!.reprocessQueue, ...mockQueueConsumerInstances]);
     });
   });
 
@@ -361,7 +362,7 @@ describe('QueueConsumer wiring', () => {
       deployedChannels.set(CHANNEL_ID, {
         channelId: CHANNEL_ID,
         runtime: mockRuntime,
-        queueConsumers: [mockConsumer],
+        queueConsumers: [mockConsumer], reprocessQueue: { start: vi.fn() },
         recoverOnce: async () => {},
         resetClaimsOnce: async () => {},
       });

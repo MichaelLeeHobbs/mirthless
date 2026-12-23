@@ -18,30 +18,34 @@ function answer(res: Response, result: Result<unknown>, what: string, status = 2
   res.status(status).json({ success: true, data: result.value ?? null });
 }
 
+/** A refusal tells too whether messages with a text are there. False when the request was answered. */
+function recordSearch(req: Request, res: Response, result: Result<unknown>, messages: number | null): Promise<boolean> {
+  const input = req.body as ReprocessPreviewInput;
+  const { contentSearch, ...filters } = input.filter ?? {};
+  return recordReadOrRefuse(req, res, {
+    action: AUDIT_ACTION.MESSAGE_SEARCHED, channelId: req.params['id'] as string,
+    attributes: {
+      purpose: 'REPROCESS', term: contentSearch ?? null, filters, destinations: input.destinations ?? null, again: input.again, total: messages,
+      ...(input.messageIds === undefined ? {} : { messageIds: input.messageIds }),
+      ...(result.ok ? {} : { refused: errorResponse(result.error).code }),
+    },
+  });
+}
+
 export class ReprocessJobController {
   /** Recorded as the search it is, before it is answered (D-312). */
   static async preview(req: Request, res: Response): Promise<void> {
-    const channelId = req.params['id'] as string;
-    const input = req.body as ReprocessPreviewInput;
-    const result = await ReprocessJobService.preview(channelId, input);
-    if (result.ok) {
-      const { contentSearch, ...filters } = input.filter ?? {};
-      const recorded = await recordReadOrRefuse(req, res, {
-        action: AUDIT_ACTION.MESSAGE_SEARCHED, channelId,
-        attributes: {
-          purpose: 'REPROCESS', term: contentSearch ?? null, filters, destinations: input.destinations ?? null, again: input.again, total: result.value.messages,
-          ...(input.messageIds === undefined ? {} : { messageIds: input.messageIds }),
-        },
-      });
-      if (!recorded) return;
-    }
+    const result = await ReprocessJobService.preview(req.params['id'] as string, req.body as ReprocessPreviewInput);
+    if (!(await recordSearch(req, res, result, result.ok ? result.value.messages : null))) return;
     answer(res, result, 'preview');
   }
 
+  /** One that starts is recorded with the job. */
   static async start(req: Request, res: Response): Promise<void> {
     const channelId = req.params['id'] as string;
     const result = await ReprocessJobService.start(channelId, req.body as ReprocessStartInput, callerOf(req));
     if (result.ok) logger.info({ channelId, jobId: result.value.id, items: result.value.items }, 'Reprocess job started');
+    else if (!(await recordSearch(req, res, result, null))) return;
     answer(res, result, 'start', 201);
   }
 

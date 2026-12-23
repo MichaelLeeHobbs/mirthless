@@ -145,6 +145,7 @@ describe('ReceiptQueue', () => {
     queue = h.queue;
     queue.start();
     await vi.waitFor(() => { expect(ran).toEqual([1, 2]); }, UNIT_WAIT);
+    expect([1, 3].map((id) => h.queue.hasRun(id))).toEqual([true, false]);
 
     store.push(3);
     queue.wake();

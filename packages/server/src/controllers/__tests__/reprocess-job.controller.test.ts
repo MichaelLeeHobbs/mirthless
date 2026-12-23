@@ -44,10 +44,17 @@ describe('a look at what a reprocess job would do', () => {
     expect(recordReadOrRefuse.mock.calls[0]![2]).toMatchObject({ attributes: { messageIds: [5], destinations: [1], again: true, term: null } });
   });
 
-  it('is not answered when it cannot be recorded', async () => {
-    service.preview.mockResolvedValue(ok({ messages: 3 }));
+  it.each(['preview', 'start'] as const)('is recorded when the %s is refused too, since the refusal can tell that messages with the text are there', async (name) => {
+    service[name].mockResolvedValue(refused);
+    await call(ReprocessJobController[name], { body });
+    expect(recordReadOrRefuse.mock.calls[0]![2]).toMatchObject({ action: 'MESSAGE_SEARCHED', attributes: { purpose: 'REPROCESS', term: 'DOE', total: null, refused: 'CONFLICT' } });
+  });
+
+  it.each([['preview', ok({ messages: 3 })], ['preview', refused], ['start', refused]] as const)('is not answered when it cannot be recorded (%s)', async (name, result) => {
+    service[name].mockResolvedValue(result);
     recordReadOrRefuse.mockResolvedValue(false);
-    expect((await call(ReprocessJobController.preview, { body })).json).not.toHaveBeenCalled();
+    const res = await call(ReprocessJobController[name], { body });
+    expect([res.status, res.json].flatMap((f) => f.mock.calls)).toEqual([]);
   });
 });
 
@@ -57,6 +64,8 @@ describe('ReprocessJobController', () => {
     const res = await call(ReprocessJobController.start, { body: { ratePerMinute: 60 } });
     expect(service.start).toHaveBeenCalledExactlyOnceWith('ch-1', { ratePerMinute: 60 }, caller);
     expect(res.status).toHaveBeenCalledWith(201);
+    // The service records it with the job.
+    expect(recordReadOrRefuse).not.toHaveBeenCalled();
   });
 
   it.each([['preview'], ['start'], ['latest'], ['items'], ['cancel']] as const)('says why a %s is refused', async (name) => {

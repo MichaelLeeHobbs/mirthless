@@ -6,9 +6,10 @@ import {
   createChannelSchema, reprocessPreviewInputSchema, type ReprocessJobView, type ReprocessPreview, type ReprocessPreviewInput,
 } from '@galvanigraph/core-models';
 import {
-  adminActor, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, userWithRole,
+  adminActor, closeServer, deleteTestChannel, describeIntegration, heldTransactions, listen, loadServerModules, unwrap, userWithRole, waitForBlocked,
   type ServerModules, type TestActor, type TestUser,
 } from './_setup.js';
+import { refuseEnds, takeEnds } from './support/refused-ends.js';
 import { startAndDie, WAITS_FOR_THE_LOCK, withDeaths } from './support/killed-server.js';
 
 const FASTEST = 6_000;
@@ -32,6 +33,7 @@ describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
   let labIsDown = false;
   let labAnswers = Promise.resolve();
   const created: string[] = [];
+  const { hold, end, endAll } = heldTransactions(() => mods.pool);
 
   beforeAll(async () => {
     mods = await loadServerModules();
@@ -57,7 +59,9 @@ describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
   const stopServer = (): Promise<void> => shutdown.undeployAll(engineMod.getEngine(), { error: () => {} });
 
   afterEach(async () => {
+    await endAll();
     await stopServer();
+    await takeEnds(mods.pool);
     for (const id of created.splice(0)) await deleteTestChannel(mods, id);
   });
 
@@ -151,6 +155,31 @@ describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
     // Each of the two is there as the first message and as the copy that failed.
     expect(await look(id)).toMatchObject({ items: 2, leftOut: { REPROCESSED: 2 } });
     expect(await look(id, { ...ERRORS, again: true })).toMatchObject({ items: 2, leftOut: { OLDER_COPY: 2 } });
+  });
+
+  it('MSG-REP-08: takes an older copy when what the newest one holds is gone', async () => {
+    const id = await channel();
+    const [first] = await outage(id, ['a']);
+    labIsDown = true;
+    const copy = unwrap(await reprocess.reprocessMessage(id, first!)).newMessageId;
+    labIsDown = false;
+    got = [];
+    await mods.pool.query('DELETE FROM message_content WHERE channel_id = $1 AND message_id = $2', [id, copy]);
+
+    expect(await look(id, { ...ERRORS, again: true })).toMatchObject({ items: 1, leftOut: { NOT_STORED: 1 } });
+    await start(id, { ...ERRORS, again: true });
+    await ends(id);
+    expect(got).toEqual(['a']);
+  });
+
+  it('for a chosen destination does not take a message for in work because one of another channel is', async () => {
+    const [id, other] = [await channel({ queueMode: 'ON_FAILURE' }), await channel()];
+    const sent = await send(id, 'a');
+    const busy = await send(other, 'b');
+    await mods.pool.query('UPDATE messages SET processed = false WHERE channel_id = $1 AND id = $2', [id, sent]);
+    await mods.pool.query("UPDATE connector_messages SET status = 'RECEIVED' WHERE channel_id = $1 AND message_id = $2 AND meta_data_id = 0", [other, busy]);
+
+    expect(await look(id, { messageIds: [sent], destinations: [LAB] })).toMatchObject({ items: 0, leftOut: { DELIVERED: 1 } });
   });
 
   it('leaves out one whose copy somebody deleted', async () => {
@@ -275,6 +304,59 @@ describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
     expect(got).toEqual(['a', 'b']);
   });
 
+  it('leaves a message for later that a pause came before, and does not count it as failed', async () => {
+    const id = await channel();
+    await outage(id, ['a', 'b']);
+    let labGoesOn = (): void => undefined;
+    labAnswers = new Promise((resolve) => { labGoesOn = resolve; });
+    await start(id);
+    await expect.poll(() => got).toEqual(['a']);
+    unwrap(await deployment.pause(id));
+    labGoesOn();
+    await expect.poll(() => latest(id)).toMatchObject({ done: 1, ended: { underWay: 0 } });
+
+    const holder = await hold('LOCK TABLE message_content IN ACCESS EXCLUSIVE MODE');
+    unwrap(await deployment.resume(id));
+    // The job has seen that the channel runs, and reads the message.
+    await waitForBlocked(mods.pool, 'select "content_type"');
+    unwrap(await deployment.pause(id));
+    await end(holder, 'COMMIT');
+
+    await expect.poll(() => latest(id)).toMatchObject({ state: 'RUNNING', waitsFor: 'PAUSED' });
+    unwrap(await deployment.resume(id));
+    await ends(id, { state: 'DONE', done: 2, failed: 0 });
+    expect(got).toEqual(['a', 'b']);
+  });
+
+  it('sends a message once although its end could not be stored, also after a stop and a start', async () => {
+    const id = await channel();
+    await outage(id, ['a', 'b']);
+    await refuseEnds(mods.pool, id);
+    await start(id, ERRORS, 60);
+    await expect.poll(() => latest(id)).toMatchObject({ done: 1, ended: { underWay: 1 } });
+
+    unwrap(await deployment.stop(id));
+    unwrap(await deployment.start(id));
+
+    await ends(id, { state: 'DONE', done: 2 });
+    expect(got).toEqual(['a', 'b']);
+  });
+
+  it('leaves to crash recovery what a server left, though recovery could not store its end either', async () => {
+    const id = await channel();
+    await outage(id, ['a', 'b']);
+    await refuseEnds(mods.pool, id);
+    await start(id, ERRORS, 1);
+    await expect.poll(() => latest(id)).toMatchObject({ done: 1, ended: { underWay: 1 } });
+    await stopServer();
+
+    unwrap(await deployment.autoDeployChannels());
+
+    await ends(id, { state: 'DONE', done: 2 });
+    // The second time by crash recovery, as for any message.
+    expect(got).toEqual(['a', 'a', 'b']);
+  });
+
   it('MSG-REP-12: records why a message was not reprocessed, and goes on', async () => {
     const id = await channel();
     const [first, second] = await outage(id, ['a', 'b', 'c']);
@@ -351,6 +433,17 @@ describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
 
     await ends(id, { state: 'CANCELLED', done: 1, ended: { error: 0, underWay: 0 } });
     expect(got).toEqual(['a']);
+  });
+
+  it('goes past a message of a channel that answers on receipt whose end could not be stored', async () => {
+    const id = await channel({ overrides: { responseMode: 'AUTO_BEFORE' } });
+    await outage(id, ['a', 'b']);
+    await refuseEnds(mods.pool, id);
+
+    await start(id);
+
+    await ends(id, { state: 'DONE', done: 2 });
+    await expect.poll(() => got).toEqual(['a', 'b']);
   });
 
   it('MSG-REP-13: is recorded with its filter in the audit log, and without the text in the events', async () => {

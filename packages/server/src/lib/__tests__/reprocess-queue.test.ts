@@ -62,10 +62,11 @@ describe('ReprocessQueue', () => {
     await calledTimes(step, 2);
   });
 
-  it('lets the step under way end when it is stopped, does no other, and forgets what it knew at the next start', async () => {
+  it('lets the step under way end when it is stopped, does no other, and at the next start knows what ran before it', async () => {
     let end = (): void => undefined;
+    const known: unknown[] = [];
     const step = vi.fn<Step>(async (run) => {
-      expect(run.job).toBeNull();
+      known.push(run.job?.ranHere ?? null);
       run.job = { id: 'job', ranHere: 1, notBefore: 0, tries: 0 };
       await new Promise<void>((resolve) => { end = resolve; });
       return 0;
@@ -87,6 +88,6 @@ describe('ReprocessQueue', () => {
     const halted = q.halt();
     end();
     await halted;
-    expect(step).toHaveBeenCalledTimes(2);
+    expect(known).toEqual([null, 1]);
   });
 });

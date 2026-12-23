@@ -75,7 +75,7 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 | MSG-REP-10 | The system shall refuse, with the reason, to start a reprocess job on other messages or another deployment than the user was shown, or on more than 100,000. | P1 | Test | Proposed |
 | MSG-REP-11 | The system shall end a reprocess job, and say why, when its channel is deployed anew or deleted, when it has processed no message for 24 hours, and before the next message when the user who started it may no longer reprocess or read messages of the channel. | P1 | Test | Proposed |
 | MSG-REP-12 | A reprocess job shall record for each of its messages whether it is done, with the new message, or why it was not, and shall show how many of the new messages failed at a destination. | P2 | Test | Proposed |
-| MSG-REP-13 | The system shall record in the audit log the look before a reprocess job, its start with the filter and the number of messages, its end, and each message it reprocessed or resent. | P1 | Test | Proposed |
+| MSG-REP-13 | The system shall record in the audit log each look at what a reprocess job would do and each start, also a refused one, with the filter, and as events the job's end and each message it reprocessed or resent. | P1 | Test | Proposed |
 
 - MSG-REP-01: source: docs/user/capabilities.md "Reprocess and resend messages" (Yes). The refusals are from the code.
 - MSG-REP-02: source: issue #339 ("No lineage view").

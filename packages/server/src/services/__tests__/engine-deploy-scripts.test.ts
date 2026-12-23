@@ -57,6 +57,7 @@ const mockCompileScript = vi.fn().mockImplementation(async (source: string) => (
 vi.mock('@galvanigraph/engine', async (importOriginal) => ({
   runWithSharedMaps: (await importOriginal<typeof import('@galvanigraph/engine')>()).runWithSharedMaps,
   ChannelRuntime: MockChannelRuntime,
+  WokenQueue: class {},
   ProcessSandboxExecutor: MockProcessSandboxExecutor,
   MessageProcessor: vi.fn().mockImplementation(function () {
     return {

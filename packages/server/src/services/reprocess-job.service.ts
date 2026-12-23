@@ -31,8 +31,8 @@ export type ReprocessJob = typeof reprocessJobs.$inferSelect;
  * Tells what a channel runs with. Not its revision: a redeploy with another code template keeps that, and a
  * configuration value can point a destination at another host. A restart keeps `deployed_at`.
  */
-export async function deploymentDigest({ channelId, configMap }: Pick<DeployedChannel, 'channelId' | 'configMap'>): Promise<string> {
-  const [row] = await db.select({ deployedAt: channelDeployments.deployedAt }).from(channelDeployments).where(eq(channelDeployments.channelId, channelId));
+export async function deploymentDigest(reader: Pick<typeof db, 'select'>, { channelId, configMap }: Pick<DeployedChannel, 'channelId' | 'configMap'>): Promise<string> {
+  const [row] = await reader.select({ deployedAt: channelDeployments.deployedAt }).from(channelDeployments).where(eq(channelDeployments.channelId, channelId));
   return createHash('sha256').update(stableJson({ deployedAt: row?.deployedAt.toISOString() ?? null, configMap })).digest('hex');
 }
 
@@ -135,7 +135,7 @@ async function findJob(channelId: string, jobId: string): Promise<ReprocessJob> 
 
 /** The list as it is now, unless the person confirmed another one or another deployment. */
 async function confirmedItems(tx: DbTransaction, deployed: DeployedChannel, input: ReprocessStartInput): Promise<Awaited<ReturnType<typeof selectForReprocess>>['items']> {
-  if (await deploymentDigest(deployed) !== input.confirmed.deployment) {
+  if (await deploymentDigest(tx, deployed) !== input.confirmed.deployment) {
     throw new ServiceError('CONFLICT', 'The channel was deployed anew since you looked. Look again at what the job would do.');
   }
   const { items, digest } = await selectForReprocess(tx, queryFor(deployed, input, input.confirmed.throughId));
@@ -149,7 +149,7 @@ export class ReprocessJobService {
     return tryCatch(async () => {
       const deployed = runningChannel(channelId);
       const destinations = chosenDestinations(deployed, input);
-      const [latest, deployment] = await Promise.all([MessageService.getLatestMessageId(channelId), deploymentDigest(deployed)]);
+      const [latest, deployment] = await Promise.all([MessageService.getLatestMessageId(channelId), deploymentDigest(db, deployed)]);
       if (!latest.ok) throw latest.error;
       const throughId = latest.value;
       const { items, leftOut, digest } = await selectForReprocess(db, queryFor(deployed, input, throughId));

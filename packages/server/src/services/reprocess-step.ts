@@ -23,6 +23,7 @@ const MINUTE_MS = 60_000;
 const MOST_TRIES = 5;
 
 type Item = typeof reprocessItems.$inferSelect;
+type RunOfJob = ReprocessRun & { readonly job: NonNullable<ReprocessRun['job']> };
 
 async function runningJob(channelId: string): Promise<{ readonly job: ReprocessJob; readonly idle: boolean } | undefined> {
   const [row] = await db.select({ job: reprocessJobs, idle: sql<boolean>`${reprocessJobs.progressedAt} < now() - ${NO_PROGRESS}` }).from(reprocessJobs)
@@ -38,7 +39,7 @@ async function mayGoOn({ startedBy, channelId }: ReprocessJob): Promise<boolean>
 }
 
 async function whyEnd({ job, idle }: { readonly job: ReprocessJob; readonly idle: boolean }, deployed: DeployedChannel): Promise<ReprocessEnd | null> {
-  if (await deploymentDigest(deployed) !== job.deployment) return REPROCESS_END.DEPLOYED_ANEW;
+  if (await deploymentDigest(db, deployed) !== job.deployment) return REPROCESS_END.DEPLOYED_ANEW;
   if (idle) return REPROCESS_END.NO_PROGRESS;
   return await mayGoOn(job) ? null : REPROCESS_END.NOT_ALLOWED;
 }
@@ -70,13 +71,13 @@ async function isStillToDo({ jobId, position }: JobItem): Promise<boolean> {
   return row !== undefined;
 }
 
-async function runItem(job: ReprocessJob, item: Item, run: ReprocessRun, here: NonNullable<ReprocessRun['job']>): Promise<void> {
-  const { channelId } = job;
+async function runItem({ channelId, runtime }: DeployedChannel, job: ReprocessJob, item: Item, { stop, job: here }: RunOfJob): Promise<void> {
   const by = { userId: job.startedBy, ipAddress: null, jobItem: { jobId: job.id, position: item.position }, onStored: () => { here.ranHere = item.position; } };
   const result = item.metaDataId === null
     ? await MessageReprocessService.reprocessMessage(channelId, item.messageId, by)
     : await MessageReprocessService.resendDestination(channelId, item.messageId, item.metaDataId, by);
-  if (result.ok || run.stop.aborted || !(await isStillToDo(by.jobItem))) {
+  // One that a stop or a pause refused is still to do.
+  if (result.ok || stop.aborted || whyNotTaking(runtime) !== null || !(await isStillToDo(by.jobItem))) {
     here.tries = 0;
     return;
   }
@@ -103,17 +104,21 @@ export async function reprocessStep(deployed: DeployedChannel, run: ReprocessRun
   if (whyNotTaking(deployed.runtime) !== null) return LOOK_AGAIN_MS;
   const open = await notThrough(job);
   // One that ran here ended without its end being stored: it is left to recovery, as any message is, since running it again could send it twice.
-  if (open !== null && open.position !== here.ranHere) return (await deployed.finishMessage(open.messageId, run.stop)) ? 0 : LOOK_AGAIN_MS;
+  if (open !== null && open.position !== here.ranHere) {
+    if (!(await deployed.finishMessage(open.messageId, run.stop))) return LOOK_AGAIN_MS;
+    here.ranHere = open.position;
+    return 0;
+  }
 
-  const early = here.notBefore - Date.now();
-  if (early > 0) return early;
   const [item] = await db.select().from(reprocessItems)
     .where(and(eq(reprocessItems.jobId, job.id), eq(reprocessItems.state, REPROCESS_ITEM_STATE.WAITING))).orderBy(asc(reprocessItems.position)).limit(1);
   if (!item) {
     await endJob({ job, state: REPROCESS_JOB_STATE.DONE });
     return 0;
   }
+  const early = here.notBefore - Date.now();
+  if (early > 0) return early;
   here.notBefore = Date.now() + MINUTE_MS / job.ratePerMinute;
-  await runItem(job, item, run, here);
+  await runItem(deployed, job, item, { stop: run.stop, job: here });
   return 0;
 }

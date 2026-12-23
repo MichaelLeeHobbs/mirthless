@@ -1,6 +1,6 @@
 import {
   MAX_ASSIGNMENTS_PER_USER, MESSAGE_EXPORT_MAX, MESSAGE_FILTER_TEXT_MAX, MESSAGE_PAGE_DEFAULT, MESSAGE_PAGE_MAX,
-  METADATA_COLUMN_NAME_MAX, REPROCESS_ITEM_STATE, REPROCESS_JOB_MAX_ITEMS, REPROCESS_JOB_STATE, REPROCESS_MAX_PER_MINUTE, SET_CHANNEL_GROUPS_MAX,
+  METADATA_COLUMN_NAME_MAX, REPROCESS_ITEM_STATE, REPROCESS_JOB_MAX_ITEMS, REPROCESS_JOB_STATE, REPROCESS_MAX_DESTINATIONS, REPROCESS_MAX_IDS, REPROCESS_MAX_PER_MINUTE, SET_CHANNEL_GROUPS_MAX,
 } from '@galvanigraph/core-models';
 
 interface OpenAPISpec {
@@ -78,8 +78,8 @@ const reprocessSelection = {
     description: 'The filters of the message list. Give this or messageIds.',
     properties: Object.fromEntries(messageFilterParameters.map(({ name, schema, description }) => [name, { ...schema, description }])),
   },
-  messageIds: { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 1000 },
-  destinations: { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 100, description: 'Send to these destinations only, each from its queue. Without it, each message goes through the channel again as a new message.' },
+  messageIds: { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: REPROCESS_MAX_IDS },
+  destinations: { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: REPROCESS_MAX_DESTINATIONS, description: 'Send to these destinations only, each from its queue. Without it, each message goes through the channel again as a new message.' },
   again: { type: 'boolean', default: false, description: 'Also the messages that were reprocessed before, or that a named destination has or may have' },
 };
 
