@@ -17,6 +17,21 @@ const DEPLOYS_IMAGING = { permissions: ['channels:read', 'channels:deploy'], gra
 
 const REPROCESSES_IMAGING = { permissions: ['channels:read', 'messages:read', 'messages:reprocess'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'messages:read', scope: 'all' }, { permission: 'messages:reprocess', scope: ['g2'] }] };
 
+const mirthChannel = (id, name, more = {}) => ({ id, name, isHere: false, disabledInMirth: false, holds: [], warnings: [], drafts: [], outcome: null, ...more });
+const mirthAnswer = (reports, more = {}) => ({
+  convertResult: { reports, general: ['The channel group "Lab" is not made here: its channels join the group that new channels go to'] },
+  importResult: { created: 0, updated: 0, skipped: 0, errors: [], notices: [] }, codeTemplates: { created: 0, updated: 0, skipped: 0 }, ...more,
+});
+const MIRTH_HELD = {
+  holds: [
+    'the source polls at a time of day in Mirth (03:00); set a polling interval here, then enable the channel',
+    "scripts of it are drafts made from Mirth's, and someone has to check and accept each in the channel editor",
+  ],
+  warnings: ['its source reads text without a charset as UTF-8', 'the destination "Archive" keeps its connections open, where Mirth opens a new one for each message'],
+  drafts: [{ name: 'Destination "To EHR" transformer step "Units"', left: 3 }, { name: 'Channel preprocessor script', left: 0 }],
+};
+const MIRTH_FILE = { upload: 'Lab Results.xml', text: '<channelGroup/>' };
+
 // Add a page when it joins the visual language catalog; shoot() reads each target's fields.
 const PAGES = {
   login: '/login',
@@ -51,9 +66,25 @@ const PAGES = {
       notices: ['Channel "ADT to EHR" was deleted here on 2026-12-20 09:14 UTC and is back under its ID, with the messages that were kept, in the channel groups it was in. Messages not delivered yet: 14. Once it is deployed and started, it goes on with those its destinations can still take, however old they are'],
     },
   },
+  'import-mirth': {
+    url: '/', click: ['Import', MIRTH_FILE, 'Details of ORU Results to Archive and EHR'],
+    posts: mirthAnswer([mirthChannel('c1', 'ADT Inbound', { isHere: true }), mirthChannel('c2', 'ORU Results to Archive and EHR', MIRTH_HELD), mirthChannel('c3', 'Old Orders', { disabledInMirth: true })]),
+  },
+  'import-mirth-result': {
+    url: '/', click: ['Import', MIRTH_FILE, { last: 'Import' }],
+    posts: mirthAnswer([
+      mirthChannel('c1', 'ADT Inbound', { outcome: 'skipped' }), mirthChannel('c2', 'ORU Results to Archive and EHR', { ...MIRTH_HELD, outcome: 'created' }),
+      mirthChannel('c3', 'Old Orders', { disabledInMirth: true, outcome: 'updated' }), mirthChannel('c4', 'Billing', { outcome: 'failed' }),
+    ], {
+      importResult: { created: 1, updated: 1, skipped: 1, errors: ['Channel "Billing": not imported; it would replace a channel you cannot change'], notices: [] },
+    }),
+  },
   'channel-editor': '/channels/c1',
   // Imported from Mirth and held, with the reasons in its description.
   'channel-held': '/channels/c6',
+  'channel-drafts': { url: '/channels/c12', click: ['Source', 'Source Transformer'] },
+  'channel-draft-notice': { url: '/channels/c12', click: ['Source', 'Source Transformer', 'Units'] },
+  'channel-draft-review': { url: '/channels/c12', click: ['Source', 'Source Transformer', 'Demographics', 'Review'] },
   'channel-storage': { url: '/channels/c1', click: 'Message Storage', scrollTo: 'Message Storage' },
   'channel-metadata-columns': { url: '/channels/c1', click: 'Metadata Columns (3)', scrollTo: 'Metadata Columns (3)' },
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
@@ -284,7 +315,7 @@ async function shoot(browser, name, target, variantName) {
   if (type) await page.keyboard.type(type);
   for (const step of [click ?? []].flat()) {
     if (step.upload) {
-      await page.locator('input[type="file"]').setInputFiles({ name: step.upload, mimeType: 'application/json', buffer: Buffer.from('{"channels":[{},{},{}]}') });
+      await page.locator('input[type="file"]').setInputFiles({ name: step.upload, mimeType: 'application/json', buffer: Buffer.from(step.text ?? '{"channels":[{},{},{}]}') });
       await page.waitForTimeout(200);
       continue;
     }

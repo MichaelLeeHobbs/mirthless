@@ -1,6 +1,7 @@
 // Mirth's Rule Builder rules after import (#832). The expected answers are those of the script that Mirth's own
 // RuleBuilderRule makes of the same rule, run in its Rhino, but where a test's name says otherwise (D-524).
 
+import { readMirthDraft } from '@galvanigraph/core-models';
 import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileFilterRulesToScript, compileScript, createSandboxContext, MessageText,
@@ -235,6 +236,20 @@ describe('the Rule Builder rules of a Mirth filter', () => {
     expect(result.holds).toEqual({});
     expect(await answer(result, `${MSH}\rOBX|1|NM|A||6~7`, 'HL7V2')).toBe(false);
     expect(await answer(result, `${MSH}\rOBX|1|NM|A||6~7\rOBX|2|NM|B||6`, 'HL7V2')).toBe(true);
+  });
+});
+
+describe('a filter with a Rule Builder rule and a script of Mirth', () => {
+  const SCRIPT = "return msg['MSH']['MSH.10']['MSH.10.1'].toString() == '7';";
+  const RULE: Rule = { field: CODE, condition: 'EQUALS', values: ["'WBC'"] };
+  const script = '<com.mirth.connect.plugins.javascriptrule.JavaScriptRule version="4.5.0"><name>Own</name><sequenceNumber>1</sequenceNumber><enabled>true</enabled>'
+    + `<operator>AND</operator><script>${esc(SCRIPT)}</script></com.mirth.connect.plugins.javascriptrule.JavaScriptRule>`;
+
+  it('has a draft of the script only, for the rule runs as it is', () => {
+    const [rule, own] = imported(convertChannel({ ...CHANNEL_READER, transformer: transformer('HL7V2'), rules: ruleXml(RULE, 0) + script }));
+    expect(rule?.script).toBe(imported(convert([RULE]))[0]?.script);
+    expect(readMirthDraft(rule?.script ?? '')).toBeNull();
+    expect(readMirthDraft(own?.script ?? '')?.original).toBe(SCRIPT);
   });
 });
 

@@ -35,6 +35,7 @@ import { columnNameProblems } from '../lib/metadata-columns.js';
 import { SummaryTab } from '../components/channels/SummaryTab.js';
 import { SourceTab } from '../components/channels/SourceTab.js';
 import { DestinationsTab } from '../components/channels/DestinationsTab.js';
+import { openDraftsText } from '../lib/open-drafts.js';
 import { ScriptsTab } from '../components/channels/ScriptsTab.js';
 import type { AdvancedFormValues } from '../components/channels/AdvancedTab.js';
 import type { DestinationFormValues } from '../components/channels/destinations/types.js';
@@ -671,6 +672,10 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const responseProblem = watch('responseMode') === 'DESTINATION' && activeTab !== SOURCE_TAB
     ? responseDestinationProblem(watch('responseDestination'), destinations)
     : null;
+  const draftsText = openDraftsText({
+    sourceConnectorProperties, sourceFilter, sourceTransformer, destinations,
+    scripts: [scripts.deploy, scripts.undeploy, scripts.preprocessor, scripts.postprocessor],
+  });
   const pageTitle = isEditMode ? (nameValue || 'Edit Channel') : 'New Channel';
 
   return (
@@ -730,6 +735,8 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
           {responseProblem.text}
         </Alert>
       ) : null}
+
+      {draftsText ? <Alert severity="warning" sx={{ mb: 2 }}>{draftsText}</Alert> : null}
 
       <Tabs value={activeTab} onChange={handleTabChange} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
         <Tab label="Settings" />

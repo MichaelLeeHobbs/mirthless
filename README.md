@@ -52,7 +52,7 @@ GalvaniGraph lists at **$0** for as many connections as your server can carry. T
 | Kafka and RabbitMQ | Source and destination | Not built in |
 | Script isolation | `node:vm`, no `require`, `process` or file system | Full Java access, by design |
 
-Thirteen connector types ship today: TCP/MLLP, HTTP, File, SFTP, Database, JavaScript, Channel, SMTP, Email, FHIR, DICOM, Kafka and AMQP. Mirth channel exports and server backups import directly, with a dry-run preview that tells you what will need attention before you commit.
+Thirteen connector types ship today: TCP/MLLP, HTTP, File, SFTP, Database, JavaScript, Channel, SMTP, Email, FHIR, DICOM, Kafka and AMQP. Mirth channel exports and server backups import on the Dashboard, with a preview that tells you, channel by channel, what will need attention before you commit.
 
 ## What we don't have yet
 
@@ -61,7 +61,7 @@ Here's something a vendor sales page won't do: list what's missing.
 - No single sign-on, LDAP or MFA. Mirth charges for these; we haven't built them.
 - No Oracle connector. PostgreSQL, MySQL and SQL Server work; MariaDB uses the MySQL driver and has not been tested.
 - No clustering or failover. Run one node.
-- Mirth scripts that use E4X or Mirth's Java helper APIs need rewriting. The import preview names every construct it finds.
+- Mirth scripts that use E4X or Mirth's Java helper APIs do not run. The import [turns them into drafts](docs/user/mirth-scripts.md) in GalvaniGraph's API, marks what it could not convert, and keeps the channel off until a person accepts them.
 
 The full list lives in [one page](docs/user/capabilities.md): every capability, its status, its limits, the issue that tracks the gap, and the test that proves it. A row that says **Yes** has a test in CI behind it.
 
