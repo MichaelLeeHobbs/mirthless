@@ -164,6 +164,16 @@ describeMysql('DATABASE on a real MySQL', () => {
     expect(source.rows.map((row) => row['id'])).toEqual([1, 2, 3]);
   });
 
+  it('marks a row by a column that the table writes in another case (#725)', async () => {
+    const source = await start({
+      selectQuery: `SELECT id AS ID FROM ${TABLE} WHERE done = 0 ORDER BY id`,
+      updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}`,
+    });
+
+    await expect.poll(doneIds).toEqual([1, 2, 3]);
+    expect(source.rows).toEqual([{ ID: 1 }, { ID: 2 }, { ID: 3 }]);
+  });
+
   it('does not dispatch an unmarked row again after another transaction held it', async () => {
     await sql(`ALTER TABLE ${TABLE} ADD CONSTRAINT two_waits CHECK (id <> 2 OR done = 0)`);
     const source = await start({

@@ -13,7 +13,7 @@ const OPENS_A_SOURCE = /(?:^|\(|\b(?:join|lateral|as|materialized|union|intersec
 const SELECTS = /^[\s(]*(?:select|with|table|values)\b/i;
 
 /** The query, of the same length, with comments blank and quoted text as `x`. */
-function codeOnly(sql: string, vendor: DatabaseVendor): string {
+export function codeOnly(sql: string, vendor: DatabaseVendor): string {
   return sql.replace(NOT_CODE[vendor], (found) => (/^(?:--|#|\/\*)/.test(found) ? ' ' : 'x').repeat(found.length));
 }
 

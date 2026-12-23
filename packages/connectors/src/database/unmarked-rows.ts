@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { RowVariables } from './update-values.js';
 
 export type Row = Readonly<Record<string, unknown>>;
 
@@ -10,6 +11,8 @@ export interface TakenRow {
   readonly recorded: boolean;
   /** From an earlier poll. */
   readonly known: boolean;
+  /** For marking the row: its message runs only once. */
+  readonly variables: RowVariables;
   marked: boolean;
 }
 
@@ -20,56 +23,52 @@ export function rowKey(content: string): string {
 
 /**
  * The rows whose message is in the pipeline and which could not be marked: read again, they are
- * marked and not dispatched. Counted, because a query may return several rows that read the same.
- * Not kept over a restart.
+ * marked and not dispatched. A query may return several rows that read the same, so each has an entry,
+ * which is what marking it needs of its message. Not kept over a restart.
  */
 export class UnmarkedRows {
-  private readonly counts = new Map<string, number>();
+  private readonly entries = new Map<string, readonly RowVariables[]>();
 
-  /** A copy to count down. */
-  remaining(): Map<string, number> {
-    return new Map(this.counts);
+  /** A copy to take from. */
+  remaining(): Map<string, RowVariables[]> {
+    return new Map([...this.entries].map(([key, rows]) => [key, [...rows]]));
   }
 
   /** How many of them are among these rows. */
   countIn(rows: readonly Row[]): ReadonlyMap<string, number> {
     const found = new Map<string, number>();
-    const missing = this.remaining();
+    let missing = [...this.entries.values()].flat().length;
     for (const row of rows) {
-      if (missing.size === 0) break;
+      if (missing === 0) break;
       const key = rowKey(JSON.stringify(row));
-      const left = missing.get(key);
-      if (left === undefined) continue;
-      found.set(key, (found.get(key) ?? 0) + 1);
-      if (left > 1) missing.set(key, left - 1);
-      else missing.delete(key);
+      const count = found.get(key) ?? 0;
+      if (count >= (this.entries.get(key)?.length ?? 0)) continue;
+      found.set(key, count + 1);
+      missing -= 1;
     }
     return found;
   }
 
   hasMoreThan(found: ReadonlyMap<string, number>): boolean {
-    return [...this.counts].some(([key, count]) => count > (found.get(key) ?? 0));
+    return [...this.entries].some(([key, rows]) => rows.length > (found.get(key) ?? 0));
   }
 
   /** The others are gone: marked or changed elsewhere. Should one come back, it is new. */
   keepOnly(found: ReadonlyMap<string, number>): void {
-    for (const key of this.counts.keys()) {
-      const count = found.get(key);
-      if (count === undefined) this.counts.delete(key);
-      else this.counts.set(key, count);
-    }
+    for (const [key, rows] of this.entries) this.keep(key, rows.slice(0, found.get(key) ?? 0));
   }
 
   settle(taken: readonly TakenRow[]): void {
-    for (const { key, recorded, known, marked } of taken) {
-      if (known && marked) this.add(key, -1);
-      if (!known && recorded && !marked) this.add(key, 1);
+    for (const { key, recorded, known, marked, variables } of taken) {
+      const rows = this.entries.get(key) ?? [];
+      const at = rows.indexOf(variables);
+      if (known && marked) this.keep(key, rows.filter((_, i) => i !== at));
+      if (!known && recorded && !marked) this.keep(key, [...rows, variables]);
     }
   }
 
-  private add(key: string, change: number): void {
-    const count = (this.counts.get(key) ?? 0) + change;
-    if (count > 0) this.counts.set(key, count);
-    else this.counts.delete(key);
+  private keep(key: string, rows: readonly RowVariables[]): void {
+    if (rows.length > 0) this.entries.set(key, rows);
+    else this.entries.delete(key);
   }
 }

@@ -184,6 +184,8 @@ export interface SourceDispatchOutcome {
   readonly queued?: true;
   /** A destination failed although status is PROCESSED (see `DispatchResult.destinationFailed`). */
   readonly destinationFailed?: true;
+  /** What the source asked for of the message's maps (see `DispatchResult.variables`). */
+  readonly variables?: Readonly<Record<string, unknown>>;
 }
 
 /** What a script can read the maps of its message by. */
@@ -252,6 +254,7 @@ export function toSourceOutcome(
     readonly response?: string | undefined;
     readonly charsetError?: string | undefined;
     readonly queued?: true | undefined;
+    readonly variables?: Readonly<Record<string, unknown>> | undefined;
   },
   responseMode: string,
 ): SourceDispatchOutcome {
@@ -264,6 +267,7 @@ export function toSourceOutcome(
     ...charsetFlag(processed),
     ...(processed.queued ? { queued: true as const } : {}),
     ...(hiddenFailure ? { destinationFailed: true as const } : {}),
+    ...(processed.variables === undefined ? {} : { variables: processed.variables }),
   };
 }
 
@@ -410,6 +414,7 @@ interface MessageHooks {
   readonly haltSignal?: AbortSignal | undefined;
   /** With the hand-off only for a channel that records it (D-403). */
   readonly origin?: MessageOrigin | undefined;
+  readonly variablesWanted?: readonly string[] | undefined;
 }
 
 export interface BatchRun extends BatchRules {
@@ -1139,7 +1144,7 @@ export class EngineManager {
         hooks?.onStored?.();
       };
       const result = await withCorrelationId(correlationId, () => processor.processMessage(
-        { rawContent, sourceMap: sourceMap ?? {}, correlationId, received, onStored: received ? undefined : onStored, origin: hooks?.origin },
+        { rawContent, sourceMap: sourceMap ?? {}, correlationId, received, onStored: received ? undefined : onStored, origin: hooks?.origin, variablesWanted: hooks?.variablesWanted },
         // Aborted by a halt, which cancels the scripts and sends in progress.
         // There is no deadline for the message as a whole: each script is
         // limited by the channel's script timeout and each send by its
@@ -1218,6 +1223,7 @@ export class EngineManager {
         : take(raw.content, raw.sourceMap, {
           onStored: () => raw.onStored?.({ recoverable: shouldStoreContent(storageMode, CONTENT_TYPE.RAW) }),
           origin: recordsHandOffs ? { handOff: handOffIn(raw.sourceMap) ?? undefined } : undefined,
+          variablesWanted: raw.variablesWanted,
         })),
     };
 
