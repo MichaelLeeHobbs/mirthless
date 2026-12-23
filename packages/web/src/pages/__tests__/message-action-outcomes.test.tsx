@@ -199,7 +199,7 @@ it('closes the details of a message that was deleted', async () => {
   await deleteMessage7();
 
   expect(screen.getByText('Message #7')).toBeTruthy();
-  await waitFor(() => { expect(screen.queryByText('Message #7')).toBeNull(); }, { timeout: 5000 });
+  await waitFor(() => { expect(screen.queryByText('Message #7')).toBeNull(); });
 });
 
 it.each([['a message', deleteMessage7], ['a selection', deleteTheSelection]])('says why %s was not deleted, and reads the list again', async (_what, start) => {

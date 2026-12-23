@@ -10,6 +10,7 @@ import { ProtectedRoute } from '../ProtectedRoute.js';
 import { useUiStore } from '../../../stores/ui.store.js';
 import { useAuthStore } from '../../../stores/auth.store.js';
 import { useNotificationStore } from '../../../stores/notification.store.js';
+import { UNIT_WAIT } from '../../../../../test-limits.js';
 
 function setViewport(matches: boolean): void {
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -179,7 +180,7 @@ describe('AppLayout sign-out', () => {
       expect(useNotificationStore.getState().notifications).toEqual([
         expect.objectContaining({ severity: 'error', message: 'Could not sign you out, so your session may still be open. The session could not be ended.' }),
       ]);
-    });
+    }, UNIT_WAIT);
     expect(screen.getByText('Page body')).toBeTruthy();
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
   });

@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { db, type DbTransaction } from '../lib/db.js';
+import { recordDeletedMessages } from '../lib/image-removals.js';
 
 /**
  * Most ids deleted in one transaction. Each id is one bind parameter and Postgres
@@ -82,6 +83,7 @@ async function lockUnused(tx: Executor, channelId: string, ids: readonly number[
 }
 
 async function deleteLocked(tx: Executor, channelId: string, ids: readonly number[]): Promise<void> {
+  await recordDeletedMessages(tx, channelId, inIds('id', ids));
   for (const table of MESSAGE_CHILD_TABLES) {
     await tx.execute(sql`DELETE FROM ${sql.identifier(table)} WHERE channel_id = ${channelId} AND ${inIds('message_id', ids)}`);
   }

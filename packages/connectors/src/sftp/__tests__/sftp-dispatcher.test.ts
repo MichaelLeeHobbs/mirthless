@@ -4,6 +4,7 @@ import { SftpDispatcher, type SftpDispatcherConfig } from '../sftp-dispatcher.js
 import type { SftpClient, SftpClientFactory } from '../sftp-client.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
 import { RemoteState, makeMockSftpClient, type MockFailures } from '../../__fixtures__/mock-sftp-client.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 function makeConfig(overrides?: Partial<SftpDispatcherConfig>): SftpDispatcherConfig {
   return {
@@ -258,7 +259,7 @@ describe('a send that cannot tell how its last step ended', () => {
     await d.onStart();
     const abort = new AbortController();
     const sent = d.send(makeMessage(), abort.signal);
-    await vi.waitFor(() => { expect(written).not.toBeNull(); });
+    await vi.waitFor(() => { expect(written).not.toBeNull(); }, UNIT_WAIT);
     abort.abort();
     expect((await sent).ok).toBe(false);
     written!();

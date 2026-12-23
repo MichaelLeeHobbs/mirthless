@@ -1,21 +1,13 @@
-import type { ErrorEventType } from '@galvanigraph/core-models';
+import type { AlertTriggerInput, AlertTriggerType, ErrorEventType } from '@galvanigraph/core-models';
 
 export type RaisedErrorType = Exclude<ErrorEventType, 'ANY'>;
 
 export interface ChannelErrorEvent {
   readonly channelId: string;
   /** Each as exact as it is known: an alert for a connector is for the scripts that run for it too. */
-  readonly errorTypes: readonly (RaisedErrorType | 'NO_MESSAGES')[];
+  readonly errorTypes: readonly (RaisedErrorType | Exclude<AlertTriggerType, 'CHANNEL_ERROR'>)[];
   readonly errorMessage: string;
   readonly timestamp: number;
-}
-
-export interface AlertTrigger {
-  readonly type: string;
-  readonly errorTypes: readonly string[];
-  readonly regex: string | null;
-  /** NO_MESSAGES only: alert after this many minutes without an inbound message. */
-  readonly windowMinutes?: number | null | undefined;
 }
 
 export interface AlertAction {
@@ -29,7 +21,7 @@ export interface LoadedAlert {
   readonly id: string;
   readonly name: string;
   readonly enabled: boolean;
-  readonly trigger: AlertTrigger;
+  readonly trigger: AlertTriggerInput;
   readonly channelIds: readonly string[];
   readonly actions: readonly AlertAction[];
   readonly subjectTemplate: string | null;
@@ -53,13 +45,13 @@ export function evaluateAlerts(
   return matched;
 }
 
-function matchesTrigger(event: ChannelErrorEvent, alert: LoadedAlert): boolean {
-  if (alert.trigger.type !== 'CHANNEL_ERROR') return false;
+/** No channel chosen means every channel. */
+export function coversChannel(alert: LoadedAlert, channelId: string): boolean {
+  return alert.channelIds.length === 0 || alert.channelIds.includes(channelId);
+}
 
-  // Empty channelIds means every channel.
-  if (alert.channelIds.length > 0 && !alert.channelIds.includes(event.channelId)) {
-    return false;
-  }
+function matchesTrigger(event: ChannelErrorEvent, alert: LoadedAlert): boolean {
+  if (alert.trigger.type !== 'CHANNEL_ERROR' || !coversChannel(alert, event.channelId)) return false;
 
   if (!matchesErrorType(event.errorTypes, alert.trigger.errorTypes)) {
     return false;

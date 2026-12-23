@@ -24,13 +24,17 @@ export function withoutPath(err: unknown, configured: readonly string[]): Error 
   return new Error(`${call} failed: ${String(error.code)}${shown}`);
 }
 
+/** What the errors of a check against the roots call an image. */
+export function imagePathName(filePath: string): string {
+  return `The path of DICOM file ${fileHash(filePath)}`;
+}
+
 /** {@link resolveWithinRoots} for an image. */
 export async function resolveImage(filePath: string, roots: FileRoots): Promise<string> {
-  const hash = fileHash(filePath);
   try {
-    return await resolveWithinRoots(filePath, roots, `The path of DICOM file ${hash}`);
+    return await resolveWithinRoots(filePath, roots, imagePathName(filePath));
   } catch (err) {
     const error = withoutPath(err, [...roots.allowed, ...roots.denied]);
-    throw error === err ? err : new Error(`DICOM file ${hash} could not be checked against FILE_CONNECTOR_ROOTS: ${error.message}`);
+    throw error === err ? err : new Error(`DICOM file ${fileHash(filePath)} could not be checked against FILE_CONNECTOR_ROOTS: ${error.message}`);
   }
 }

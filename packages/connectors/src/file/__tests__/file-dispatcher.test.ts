@@ -3,6 +3,7 @@ import { FileDispatcher, resolveOutputFilename, type FileDispatcherConfig } from
 import type { ConnectorMessage } from '../../base.js';
 import { isTempFileName } from '../../temp-file.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
+import { openOver } from '../../__fixtures__/open-over.js';
 
 vi.mock('node:fs/promises', () => ({
   writeFile: vi.fn(),
@@ -12,6 +13,8 @@ vi.mock('node:fs/promises', () => ({
   mkdir: vi.fn(),
   stat: vi.fn(),
   realpath: vi.fn(),
+  readlink: vi.fn(),
+  open: vi.fn(),
 }));
 
 import * as fs from 'node:fs/promises';
@@ -24,6 +27,7 @@ const mockUnlink = vi.mocked(fs.unlink);
 const mockStat = vi.mocked(fs.stat);
 const mockMkdir = vi.mocked(fs.mkdir);
 const mockRealpath = vi.mocked(fs.realpath);
+const mockOpen = vi.mocked(fs.open);
 
 function makeConfig(overrides?: Partial<FileDispatcherConfig>): FileDispatcherConfig {
   return {
@@ -56,6 +60,8 @@ beforeEach(() => {
   mockMkdir.mockResolvedValue(undefined as never);
   // No symlinks unless a test says so: every path is its own real path.
   mockRealpath.mockImplementation(((p: string) => Promise.resolve(p)) as never);
+  vi.mocked(fs.readlink).mockRejectedValue(Object.assign(new Error('EINVAL: invalid argument, readlink'), { code: 'EINVAL' }));
+  mockOpen.mockImplementation(openOver({ writeFile: mockWriteFile, appendFile: mockAppendFile }) as never);
   mockWriteFile.mockResolvedValue(undefined);
   mockAppendFile.mockResolvedValue(undefined);
   mockRename.mockResolvedValue(undefined);
@@ -387,7 +393,7 @@ describe('FileDispatcher', () => {
     });
 
     it('says nothing of a partial file when the file could not be opened', async () => {
-      mockAppendFile.mockRejectedValue(Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES', syscall: 'open' }));
+      mockOpen.mockRejectedValue(Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES', syscall: 'open' }));
       dispatcher = new FileDispatcher(makeConfig({ appendMode: true }));
       await dispatcher.onStart();
       const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));

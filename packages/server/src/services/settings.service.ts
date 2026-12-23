@@ -1,7 +1,7 @@
 import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
-import type { UpsertSettingInput } from '@galvanigraph/core-models';
+import { isQueueCheckSeconds, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, type UpsertSettingInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
@@ -90,8 +90,15 @@ function refuseMasked(inputs: readonly UpsertSettingInput[]): void {
   if (masked) throw new ServiceError('INVALID_INPUT', `Setting "${masked.key}" holds a masked value (${REDACTED}). Enter the value, or leave the setting out.`);
 }
 
+/** The engine would go by another time than the setting shows. */
+function refuseBadQueueCheck(inputs: readonly UpsertSettingInput[]): void {
+  if (inputs.every(({ key, value }) => key !== QUEUE_CHECK_SETTING || !value || isQueueCheckSeconds(value))) return;
+  throw new ServiceError('INVALID_INPUT', `${QUEUE_CHECK_SETTING} must be whole seconds from ${String(QUEUE_CHECK_SECONDS.min)} to ${String(QUEUE_CHECK_SECONDS.max)}`);
+}
+
 async function saveAll(inputs: readonly UpsertSettingInput[]): Promise<{ readonly detail: readonly SettingDetail[]; readonly cleared: boolean; readonly schedule: PrunerSchedule | null }> {
   refuseMasked(inputs);
+  refuseBadQueueCheck(inputs);
   const keys = inputs.map((i) => i.key);
   const { value, schedule } = await changeSettings(keys, async (tx) => {
     await lockSmtp(tx, keys);
