@@ -936,7 +936,7 @@ describe('EngineManager recovery', () => {
     const READY = { messageId: 7, metaDataId: 1, status: 'RECEIVED', connectorName: 'Lab' };
 
     /** A channel with one message to send again, whose send ends only when it is told how, or is aborted. */
-    async function recovering({ ignoresItsSignal = false } = {}): Promise<{
+    async function recovering({ ignoresItsSignal = false, connectorType = 'HTTP' } = {}): Promise<{
       readonly engine: InstanceType<typeof EngineManager>;
       readonly deployed: NonNullable<ReturnType<InstanceType<typeof EngineManager>['getRuntime']>>;
       readonly done: Promise<void>;
@@ -952,7 +952,7 @@ describe('EngineManager recovery', () => {
         if (!ignoresItsSignal) signal.addEventListener('abort', () => { resolve({ ok: false, value: null, error: new Error('Send aborted') }); });
       }));
       const engine = new EngineManager('test-server');
-      await engine.deploy(bundleOf(makeChannel({ inboundDataType: 'RAW', outboundDataType: 'RAW', destinations: [DEST] })));
+      await engine.deploy(bundleOf(makeChannel({ inboundDataType: 'RAW', outboundDataType: 'RAW', destinations: [{ ...DEST, connectorType }] })));
       const deployed = engine.getRuntime(CHANNEL_ID)!;
       await deployed.runtime.start();
       const done = deployed.recoverOnce();
@@ -984,15 +984,28 @@ describe('EngineManager recovery', () => {
       await engine.dispose();
     });
 
-    it('a send has the five minutes a direct send has', async () => {
+    it('a send without a timeout setting has the five minutes a direct send has', async () => {
       const expiry = new AbortController();
       const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(expiry.signal);
       try {
-        const { engine, done } = await recovering();
+        const { engine, done } = await recovering({ connectorType: 'FILE' });
         expect(timeout).toHaveBeenCalledExactlyOnceWith(300_000);
         expiry.abort();
         await done;
         expect(ms.updateConnectorMessageStatus).toHaveBeenCalledWith(CHANNEL_ID, 7, 1, 'ERROR', undefined);
+        await engine.dispose();
+      } finally {
+        timeout.mockRestore();
+      }
+    });
+
+    it('a send is left to the timeout set on its destination', async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        const { engine, deployed, done } = await recovering({ connectorType: 'HTTP' });
+        expect(timeout).not.toHaveBeenCalled();
+        await deployed.runtime.halt();
+        await done;
         await engine.dispose();
       } finally {
         timeout.mockRestore();

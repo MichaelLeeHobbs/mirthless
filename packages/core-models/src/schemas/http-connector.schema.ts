@@ -8,6 +8,7 @@
 import { z } from 'zod/v4';
 import {
   connectorPortSchema,
+  MAX_TIMER_DELAY_MS,
   trimmedTextSchema,
   wholeNumberSchema,
   optionalTlsSchema,
@@ -100,7 +101,7 @@ export const httpDestinationObjectSchema = z.strictObject({
   basicAuth: z.strictObject({ username: z.string(), password: z.string() }).optional(),
   contentType: z.string().default('text/plain'),
   /** Milliseconds; 0 would abort every send at once. */
-  responseTimeout: wholeNumberSchema(1).default(30_000),
+  responseTimeout: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
   maxResponseBytes: maxResponseBytesSchema,
   scheme: z.enum(HTTP_SCHEMES).optional(),
   /** Certificate-store IDs: a CA to trust and a client certificate for mutual TLS. */
