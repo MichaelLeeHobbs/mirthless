@@ -103,6 +103,12 @@ function maskCount(masked: unknown): number {
   return JSON.stringify(masked ?? null).split(REDACTED).length - 1;
 }
 
+/** The settings that differ only in a credential, which is no difference in an export. */
+export function changedCredentials(before: Properties, after: Properties): readonly string[] {
+  const [masked, now] = [redactConnectorProperties(before), redactConnectorProperties(after)];
+  return Object.keys(after).filter((key) => !isDeepStrictEqual(before[key], after[key]) && isDeepStrictEqual(masked[key], now[key]));
+}
+
 /** The settings of a connector with fewer credentials than before. */
 export function lostCredentials(before: Properties, after: Properties): readonly string[] {
   const now = redactConnectorProperties(after);
