@@ -21,7 +21,7 @@ function value({ below, pick }: Dice, escape: string): string {
     case 0:
     case 1:
     case 2: return '';
-    case 3: return pick(['F', 'S', 'T', 'R', 'E', 'X0D', 'XC3A9', '-br', 'H', 'Zx', '']).replace(/^|$/g, () => escape);
+    case 3: return pick(['F', 'S', 'T', 'R', 'E', 'X0D', 'XC3A9', '-br', '.br', 'H', 'Zx', '']).replace(/^|$/g, () => escape);
     case 4: return pick(WORDS) + pick(WORDS);
     case 5: return below(4) === 0 ? pick(WORDS) + pick(LINE_FEEDS) : escape;
     default: return pick(WORDS);
