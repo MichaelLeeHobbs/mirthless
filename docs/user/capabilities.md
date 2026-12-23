@@ -56,7 +56,7 @@ The [connector reference](connector-reference.md) lists every connector and its 
 | DICOM over TLS | No | Run DICOM inside a VPN or TLS tunnel. | ROADMAP 8 | | DICOM Listener, DICOM Sender (TLS) | |
 | Send and receive JMS messages | No | Deferred until a customer needs it (D-182, D-261). Use AMQP if the broker speaks it. | ROADMAP 11 | | JMS Listener, JMS Sender | |
 | HTTP Digest authentication, both ways | Yes | A source takes one login and offers MD5 or SHA-256. Use HTTPS: Digest does not protect the message. | D-652 | [connector-reference.md#digest-sign-in](connector-reference.md#digest-sign-in) | HTTP Listener, HTTP Sender (Digest) | `packages/connectors/src/__tests__/e2e/http-sign-in.e2e.test.ts`<br>`packages/connectors/src/http/__tests__/digest-sign-in.test.ts` |
-| HTTP destination with OAuth2 client credentials, the token renewed | Yes | No signed assertion (SMART backend services), and not on the FHIR destination. | ROADMAP V11 | [connector-reference.md#oauth2-sign-in](connector-reference.md#oauth2-sign-in) | none | `packages/connectors/src/__tests__/e2e/http-sign-in.e2e.test.ts`<br>`packages/connectors/src/http/__tests__/oauth2-sign-in.test.ts` |
+| HTTP destination with OAuth2 client credentials, the token renewed | Yes | No signed assertion (SMART backend services), and not on the FHIR destination. | ROADMAP B10 | [connector-reference.md#oauth2-sign-in](connector-reference.md#oauth2-sign-in) | none | `packages/connectors/src/__tests__/e2e/http-sign-in.e2e.test.ts`<br>`packages/connectors/src/http/__tests__/oauth2-sign-in.test.ts` |
 | Shared OAuth2 credential vault | No | none known | ROADMAP B10 | | | |
 
 ## Access control

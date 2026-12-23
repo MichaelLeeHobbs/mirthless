@@ -8,7 +8,6 @@ Rank is by demand score only. Call: build, have (already ours), consider, partne
 
 | Rank | ID | Theme | Score | Status | Note |
 |---|---|---|---|---|---|
-| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | Partial | Open in #861: repeated headers in httpFetch. Done: multipart forms (D-649, D-650), form fields (D-651), Digest (D-652), matchSubpaths (D-243), gzip request bodies (D-334), methods, reply status and headers (D-582, D-583), repeated headers (D-584) and binary (D-585). |
 | 4 | SCR4 | Thin standard library: dates/timezones, hashing, base64, UUID, identifiers, PDF | 55.3 | Partial | #343, N9. Dates, base64, hex, SHA-256, UUID: done, typed and documented (D-530). Open: identifiers, PDF. A helper library is the most-built community workaround. |
 | 5 | PERF1 | Throughput and memory: large messages, OOM, benchmarks | 55.2 | Partial | Published soak baseline; server stalls under load (#257), worker threads (#348) and streaming large payloads (batch files: #192) open. |
 | 6 | SEC1 | Unpatched dependencies and CVEs; slow security fixes; disclosure process | 54 | Partial | #341. Dependency audit in CI, Dependabot and SECURITY.md exist; SBOM, image scan, scheduled audit and a CVE list per release open. |
@@ -111,6 +110,7 @@ Rank is by demand score only. Call: build, have (already ours), consider, partne
 | Rank | ID | Theme | Score | Note |
 |---|---|---|---|---|
 | 1 | UI1 | Java desktop Administrator and launcher: fails to launch, freezes, breaks on new Java/macOS | 58 | Web UI, nothing to install. The single loudest Mirth complaint by volume. |
+| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | Done: repeated headers in httpFetch (D-654), multipart forms (D-649, D-650), form fields (D-651), Digest (D-652), matchSubpaths (D-243), gzip request bodies (D-334), methods, reply status and headers (D-582, D-583), repeated headers (D-584) and binary (D-585). |
 | 3 | LIC1 | Essential features are paywalled, and Mirth went closed-source at 4.6 | 55.4 | Every feature ships free; no editions. Keep it that way in writing (license + governance doc). |
 | 9 | UI2 | Dated look: dark mode, HiDPI, density, font size | 52.8 | Light/dark themes and tokens exist; keep shots coverage. |
 | 13 | SCR1 | Rhino is obsolete: want modern JavaScript (ES6+), no Java/JS string confusion | 50.7 | Node + TypeScript. Proprietary script languages (ObjectScript, Tcl, Lua) are a hiring complaint against rivals. |
@@ -273,7 +273,7 @@ Found by: MG Mirth GitHub, OB OIE/BridgeLink, QA Stack Overflow and forums, CR c
 
 | Rank | ID | Theme | Score | Sources | Votes/stars | Found by | Status | Call | Evidence |
 |---|---|---|---|---|---|---|---|---|---|
-| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | 187 | 156 | CR MG OB OS QA SB WP | Partial | build | [1](https://stackoverflow.com/questions/15978335/how-to-send-mirth-http-connector-using-post) [2](https://github.com/nextgenhealthcare/connect/issues/1690) |
+| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | 187 | 156 | CR MG OB OS QA SB WP | Have | have | [1](https://stackoverflow.com/questions/15978335/how-to-send-mirth-http-connector-using-post) [2](https://github.com/nextgenhealthcare/connect/issues/1690) |
 | 17 | CON12 | DICOM: modern stack, worklist, query/retrieve, routing by AE, TLS | 48.8 | 91 | 54 | CR MG OB OS QA WP | Partial | build | [1](https://stackoverflow.com/questions/24303230/modality-for-radiology-orders-in-ormo01-message) [2](https://github.com/nextgenhealthcare/connect/discussions/4699) |
 | 26 | CON2 | TLS on MLLP and every connector without a paid plugin | 45.7 | 84 | 114 | OB OS QA SB WP | Partial | build | [1](https://stackoverflow.com/questions/940404/mirth-calling-an-ssl-soap-web-service-with-a-client-certificate) [2](https://github.com/NovaMap-Health/tls-manager-plugin) |
 | 29 | CON1 | TCP/MLLP robustness: resets, keepalive, socket leaks, framing | 44.9 | 230 | 142 | MG OS QA SB | Partial | build | [1](https://stackoverflow.com/questions/3166995/mirth-how-to-send-ack-message-to-sender-host-and-port) [2](https://stackoverflow.com/questions/30208002/hl7-servers-and-hl7-listener) |

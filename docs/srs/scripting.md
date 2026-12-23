@@ -60,6 +60,7 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-API-12 | When a message or another value that a script returns holds a NaN, an infinite number or a date that is not valid, the system shall write null for it and name the place of the first one in the log of the script. | P2 | Test | Proposed |
 | SCR-API-13 | When the system cannot read the answer to a script's HTTP call as it was sent, the call shall return what could be read together with the reason, which holds none of the answer. | P1 | Test | Proposed |
 | SCR-API-14 | When a script gives a date, encoding or hash helper something it cannot read, or an option it does not have or that is undefined, the call shall fail with an error that says what is wrong and repeats none of the data. | P1 | Test | Proposed |
+| SCR-API-15 | A script's HTTP call shall return each header of the answer by its name in lower case: one that came once as text, and one that came more than once as a list of its values in the order they came. | P2 | Test | Proposed |
 
 - SCR-API-01: source: docs/user/scripting-api.md "HL7 helpers"; docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes), "X12 messages read and edited by path" (Partial); D-218, D-224, D-244, D-258. Exact parsing rules are in Data types.
 - SCR-API-02: source: docs/user/capabilities.md "Channel, connector, response, global and configuration maps" (Yes); docs/user/scripting-api.md "Maps"; D-191. How long shared maps keep values is in Shared data.
@@ -75,6 +76,7 @@ What people can write inside a channel and what the system promises about it: la
 - SCR-API-12: source: #727, D-542; null is what `JSON.stringify` writes.
 - SCR-API-13: source: #758, D-555.
 - SCR-API-14: source: #343, D-530.
+- SCR-API-15: source: #861, D-654, after CONN-HTTP-10 for the headers of a request.
 
 ## Limits and isolation (ISO)
 
