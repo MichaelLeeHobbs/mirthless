@@ -493,7 +493,8 @@ export class DicomReceiver implements SourceConnectorRuntime {
     try {
       const copy = await this.deleteOrMove(await this.storedFile(filePath));
       if (copy !== null) {
-        this.logger.info(
+        // At WARN, since production may not log INFO: no other place says which file is the message's.
+        this.logger.warn(
           { ...context, file: fileHash(filePath), copy, directory: this.config.storageDir, moveToDirectory },
           'DICOM file moved under the next free name, because an earlier copy of the image has its own',
         );

@@ -416,6 +416,13 @@ describe('DicomReceiver post-action', () => {
       expect(await moved()).toEqual({ '1.2.3_2.dcm': 'first', '1.2.3_3.dcm': 'second' });
     });
 
+    it('counts on from a number of two digits', async () => {
+      await moveImage('1.2.3_10.dcm', 'first', 1);
+      await moveImage('1.2.3_10.dcm', 'second', 2);
+
+      expect(await moved()).toEqual({ '1.2.3_10.dcm': 'first', '1.2.3_11.dcm': 'second' });
+    });
+
     it('keeps every copy when two are moved at the same time', async () => {
       const other = await fs.mkdtemp(path.join(os.tmpdir(), 'dicom-other-'));
       try {

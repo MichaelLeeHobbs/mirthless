@@ -16,7 +16,7 @@ import { fileHeader } from '../dicom-file.js';
 import { freePort } from '../../__fixtures__/free-port.js';
 import { startFakeScp, type FakeScp, type ScpBehaviour } from '../../__fixtures__/fake-scp.js';
 
-type Failing = 'open' | 'rm' | 'unlink' | 'rename' | 'mkdir' | 'realpath' | 'appendFile' | 'readFile' | 'readdir' | 'access';
+type Failing = 'open' | 'rm' | 'unlink' | 'link' | 'rename' | 'mkdir' | 'realpath' | 'appendFile' | 'readFile' | 'readdir' | 'access';
 
 /** The file operations that fail, as Node's fail, on a path that holds the text (or ends with it, after a `$`). `flag` limits it to files opened so. */
 const failing = vi.hoisted((): { readonly on: Map<string, string>; flag: string | undefined } => ({ on: new Map(), flag: undefined }));
@@ -26,7 +26,7 @@ vi.mock('node:fs/promises', async (importActual) => {
     const text = failing.on.get(syscall);
     const meant = text !== undefined && (text.endsWith('$') ? target.endsWith(text.slice(0, -1)) : target.includes(text));
     if (meant && (failing.flag === undefined || rest[0] === failing.flag)) {
-      const dest = syscall === 'rename' ? String(rest[0]) : undefined;
+      const dest = syscall === 'rename' || syscall === 'link' ? String(rest[0]) : undefined;
       const message = `EBUSY: resource busy or locked, ${syscall} '${target}'${dest === undefined ? '' : ` -> '${dest}'`}`;
       return Promise.reject(Object.assign(new Error(message), { errno: -16, code: 'EBUSY', syscall, path: target, ...(dest === undefined ? {} : { dest }) }));
     }
@@ -34,7 +34,7 @@ vi.mock('node:fs/promises', async (importActual) => {
   };
   return {
     ...actual,
-    ...Object.fromEntries((['open', 'rm', 'unlink', 'rename', 'mkdir', 'realpath', 'appendFile', 'readFile', 'readdir', 'access'] as const).map((name) => [name, wrap(name)])),
+    ...Object.fromEntries((['open', 'rm', 'unlink', 'link', 'rename', 'mkdir', 'realpath', 'appendFile', 'readFile', 'readdir', 'access'] as const).map((name) => [name, wrap(name)])),
   };
 });
 
@@ -384,6 +384,17 @@ describe('the Listener, when it acts on a file after its message', () => {
     await store();
 
     expect(await line(/^DICOM file moved under the next free name/)).toMatchObject({ copy: 2, directory: dir, moveToDirectory: path.join(dir, 'moved'), file: HASH, messageId: 41 });
+  });
+
+  it('it cannot be moved on a file system without hard links', async () => {
+    failing.on.set('link', NAME);
+    failing.on.set('rename', NAME);
+    await listen(async () => PROCESSED, MOVE());
+
+    await store();
+
+    expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: 'rename failed: EBUSY', directory: dir, file: HASH, messageId: 41 });
+    expect(await fs.readdir(path.join(dir, 'moved'))).toEqual([]);
   });
 
   it('its directory cannot be made, after its queues have delivered: the alert names it', async () => {
