@@ -1,5 +1,5 @@
 export type { Hl7Encoding, HexEscapeCharset } from './hl7-encoding.js';
-export { detectEncoding, encodingCharsString, escapeValue, unescapeValue, hexEscapeCharset } from './hl7-encoding.js';
+export { detectEncoding, encodingCharsString, isSameEncoding, escapeValue, unescapeValue, hexEscapeCharset } from './hl7-encoding.js';
 
 export type { Hl7Path } from './hl7-path.js';
 export { numbered, parsePath } from './hl7-path.js';

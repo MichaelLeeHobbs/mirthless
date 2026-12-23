@@ -58,7 +58,12 @@ export function CodeDiffEditor({
           const count = (): void => { setChanges(ed.getLineChanges()?.length ?? null); };
           ed.onDidUpdateDiff(count);
         }}
-        options={{ ...BASE_EDITOR_OPTIONS, readOnly: true, renderSideBySide: sideBySide, useInlineViewWhenSpaceIsLimited: false, diffWordWrap: 'on', ariaLabel: label }}
+        options={{
+          ...BASE_EDITOR_OPTIONS, readOnly: true, ariaLabel: label, ignoreTrimWhitespace: false,
+          renderSideBySide: sideBySide, useInlineViewWhenSpaceIsLimited: false, diffWordWrap: 'on',
+          // Before it has a width, Monaco turns this off for the left side, and never on again.
+          wordWrapOverride2: 'on',
+        }}
       />
     </EditorFrame>
   );

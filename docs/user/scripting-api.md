@@ -328,6 +328,12 @@ The message browser shows a stored HL7 message field by field, each with the pat
 
 Of 33 segments, the viewer shows the names of the fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
 
+### See what a transformer changed
+
+Open a message in the message browser, choose one stage, and under **Compare with** another one, of the same connector or of another: **Source: Raw** with **Lab: Sent**, for example. Two HL7 messages are compared by path. Each value that differs has a line with its path and both values, as they are encoded, and a segment that only one of them has is one line. A value that is missing counts as an empty one. **Text** shows the two texts beside each other, as it does for JSON, XML and anything else.
+
+Both choices stay while you go to another destination or message, so you can look at what each was sent.
+
 ### Find messages by a value of their own
 
 A channel can keep values of each message, such as the MRN or the accession number, as columns of the message browser. To set one up:
