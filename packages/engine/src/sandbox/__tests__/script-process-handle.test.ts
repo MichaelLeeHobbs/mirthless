@@ -118,6 +118,18 @@ describe('a process that cannot start', () => {
     expect(await second).toEqual({ text: 'No process could be started for the script: spawn ENOMEM', ended: false });
   });
 
+  it('is not started again at once when it ran out of memory', async () => {
+    const { run } = start();
+    const running = run();
+    started()[0]?.ends('FATAL ERROR: Zone Allocation failed - process out of memory, JavaScript heap out of memory\n', null, 'SIGABRT');
+    expect(await running).toEqual({ text: 'No process could be started for the script: SIGABRT', ended: false });
+    expect(started()).toHaveLength(1);
+    void run();
+    expect(started()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(started()).toHaveLength(2);
+  });
+
   it('is given up after 30 seconds', async () => {
     const { run } = start();
     const running = run();
@@ -166,6 +178,49 @@ describe('an empty process', () => {
     expect(await running).toEqual({ text: 'over', ended: false });
     expect(executor.size).toBe(0);
   });
+
+  it.each([
+    ['takes the next script that waits while it kept no more than one may use', 256, 1, ['run', 'run']],
+    ['is replaced before the next script that waits when it kept more', 257, 2, ['run']],
+  ])('%s', async (_, grownMb, processes, sent) => {
+    const { run } = start(1);
+    void run('a');
+    void run('b');
+    started()[0]?.says({ type: 'ready' });
+    await flush();
+    started()[0]?.says(done(1, grownMb));
+    await flush();
+    expect(started()[0]?.sent.map((m) => m.type)).toEqual(sent);
+    expect(started()).toHaveLength(processes);
+  });
+
+  it('that is replaced costs the scripts that wait nothing when the next one starts only at the second try', async () => {
+    const { run } = start(1);
+    void run('a');
+    const waiting = run('b');
+    started()[0]?.says({ type: 'ready' });
+    await flush();
+    refused.starts = 1;
+    started()[0]?.says(done(1, 257));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(started()).toHaveLength(2);
+    started()[1]?.says({ type: 'ready' });
+    await flush();
+    started()[1]?.says(done(2));
+    expect(await waiting).toEqual({ text: 'over', ended: false });
+  });
+
+  it('that is replaced fails the scripts that wait when the second try fails too', async () => {
+    const { run } = start(1);
+    void run('a');
+    const waiting = run('b');
+    started()[0]?.says({ type: 'ready' });
+    await flush();
+    refused.starts = 2;
+    started()[0]?.says(done(1, 257));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await waiting).toEqual({ text: 'No process could be started for the script: spawn ENOMEM', ended: false });
+  });
 });
 
 describe('a run that cannot go on in the server', () => {
@@ -197,6 +252,64 @@ describe('a run that cannot go on in the server', () => {
     started()[0]?.says({ type: 'ready' });
     const result = await running;
     expect(result.error?.message).toMatch(/^The (?:process of the script ended before the script began|server stops, so the script did not run)$/);
+  });
+});
+
+describe('a script that is halted', () => {
+  it('does not begin when that happens as it gets a second process', async () => {
+    const { executor } = start(1);
+    const halt = new AbortController();
+    const running = executor.execute({ code: '' }, createSandboxContext('', ''), {
+      timeout: 1_000, channelId: 'a', signal: halt.signal,
+      atStart: () => { started()[0]?.ends('', 1); return Promise.resolve({}); },
+    });
+    started()[0]?.says({ type: 'ready' });
+    await flush();
+    started()[1]?.says({ type: 'ready' });
+    halt.abort();
+    expect((await running).error?.message).toBe('Execution aborted before start');
+    expect(started()[1]?.sent).toEqual([]);
+    expect(executor.placed()).toEqual([]);
+  });
+
+  it('is ended when it computes and the last other script of its process leaves', async () => {
+    const executor = new ProcessSandboxExecutor({ getResource: async () => 'r' }, { logger: { warn: log, error: log }, limits: { memoryLimitMb: 256, processes: 1, perChannel: 1 } });
+    const halt = new AbortController();
+    let begin = (): void => undefined;
+    const atStart = (): Promise<object> => new Promise((resolve) => { begin = () => { resolve({}); }; });
+    const options = { timeout: 1_000, channelId: 'a', signal: halt.signal };
+    const computing = executor.execute({ code: '' }, createSandboxContext('', ''), options);
+    const [child] = started();
+    child?.says({ type: 'ready' });
+    await flush();
+    child?.says({ type: 'waiting', id: 1, answered: 0 });
+    const beginning = executor.execute({ code: '' }, createSandboxContext('', ''), { ...options, atStart });
+    await flush();
+    child?.says({ type: 'call', id: 1, call: 1, op: 'getResource', args: ['x'] });
+    await flush();
+    halt.abort();
+    expect(child?.kill).not.toHaveBeenCalled();
+    begin();
+    await Promise.all([computing, beginning]);
+    expect(child?.kill).toHaveBeenCalledWith('SIGKILL');
+    expect(executor.placed()).toEqual([]);
+  });
+
+  it('has no more of its calls made', async () => {
+    const getResource = vi.fn(async () => 'r');
+    const executor = new ProcessSandboxExecutor({ getResource }, { logger: { warn: log, error: log }, limits: { memoryLimitMb: 256, processes: 1, perChannel: 1 } });
+    const halt = new AbortController();
+    const running = executor.execute({ code: '' }, createSandboxContext('', ''), { timeout: 1_000, signal: halt.signal });
+    const [child] = started();
+    child?.says({ type: 'ready' });
+    await flush();
+    child?.says({ type: 'waiting', id: 1, answered: 0 });
+    halt.abort();
+    await running;
+    expect(child?.sent.map((m) => m.type)).toEqual(['run', 'abort']);
+    child?.says({ type: 'call', id: 1, call: 1, op: 'getResource', args: ['x'] });
+    await flush();
+    expect(getResource).not.toHaveBeenCalled();
   });
 });
 

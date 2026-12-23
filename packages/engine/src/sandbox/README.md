@@ -85,9 +85,9 @@ The server runs channel scripts through `ProcessSandboxExecutor`, which gives ea
 - **Which process:** `script-pool.ts`. A script gets a process to itself while there is one to be had. When there is none, it may join a process whose scripts all wait for a call, because the script they wait for may be this one. One channel computes in at most a third of the processes.
 - **The guard** (`script-guard.ts`) is a thread in each child. It ends the process when a script runs 5 seconds past a limit, or when the process has grown by more than the memory limit since it was last empty. It has to be in the child: the server cannot see how far a script is, and a process at its heap limit takes seconds to die.
 - **A run whose process ended** fails with a `ScriptEndedError`, every run in the process with it. `isScriptEnded` tells one, also after a `tryCatch`. What the script had done by then is not known, so nothing may run it again by itself.
-- **A halt** ends the child of a filter or transformer that computes at once, unless a script of another channel is in it. Its answer is given up either way. The script of a JavaScript connector that has begun runs to its end (D-342, D-371).
+- **A halt** ends the child of a filter or transformer that computes at once, unless a script of another channel is in it. Its answer is given up either way, and no call of it is made any more. The script of a JavaScript connector that has begun runs to its end (D-342, D-371).
 - **When the server ends,** so do its processes: an idle or waiting one because its channel to the server closes, one that computes because its guard looks every second whether the server is still there.
-- **The shared maps** are read when the script has its place, not before (`atStart`), so that a wait for a process holds no other script's turn.
+- **The shared maps** are read when the script has its place, not before (`atStart`), so that a wait for a process holds no other script's turn. The exception is a script whose process ended before it began: it waits for another with the turn it has.
 
 The suites that say what a script sees and may do run twice: in the test process, and with `VmSandboxExecutor` replaced by the process executor (the `scripts in processes` project in `vitest.config.ts`). A new suite of that kind goes into its list.
 

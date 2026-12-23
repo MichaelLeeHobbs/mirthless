@@ -74,6 +74,8 @@ export class ProcessSandboxExecutor implements SandboxExecutor {
   /** By channel, those that came first in front. */
   private readonly waiting = new Map<string, Set<Waiting>>();
   private startPause: NodeJS.Timeout | null = null;
+  /** A process that worked was ended to make room for the one that starts. */
+  private replacing = false;
   private lastRun = 0;
   private lastWaiting = 0;
   private disposed = false;
@@ -206,14 +208,16 @@ export class ProcessSandboxExecutor implements SandboxExecutor {
 
   private startFailed(end: ProcessEnd, output: string): void {
     this.logger.error({ ...end, output }, 'A process for scripts could not be started');
+    if (this.startPause) clearTimeout(this.startPause);
     this.startPause = setTimeout(() => { this.startPause = null; this.giveOut(); }, START_PAUSE_MS);
-    if (this.processes.size === 0) this.failWaiting(new Error(`No process could be started for the script: ${end.detail}`));
+    if (this.processes.size === 0 && !this.replacing) this.failWaiting(new Error(`No process could be started for the script: ${end.detail}`));
+    this.replacing = false;
   }
 
   private newProcess(): ScriptProcess {
     const process: ScriptProcess = new ScriptProcess(this.limits, {
-      onReady: () => { this.giveOut(); this.letGoIfIdle(process); },
-      onChange: () => { this.giveOut(); this.letGoIfIdle(process); },
+      onReady: () => { this.replacing = false; this.useAgain(process); },
+      onChange: () => { this.useAgain(process); },
       onStray: (error) => { this.logger.error({ errMsg: error }, 'Unhandled promise rejection. This is a bug, in the server or in a channel script: a promise failed with nothing handling it'); },
       onEnd: (end) => { this.onEnd(process, end); },
     });
@@ -233,17 +237,24 @@ export class ProcessSandboxExecutor implements SandboxExecutor {
     this.giveOut();
   }
 
-  private letGoIfIdle(process: ScriptProcess): void {
-    if (!process.isEmpty || process.state !== 'ready') return;
-    const letGo = (): void => { process.stop({ reason: 'stopped', detail: 'it was idle' }); };
-    if (process.grownMb > this.limits.memoryLimitMb / 2) {
+  private useAgain(process: ScriptProcess): void {
+    const letGo = (): void => { process.stop({ reason: 'stopped', detail: 'it kept too much memory' }); };
+    // Right after a run most of it is garbage, and a start costs the scripts that wait more than that.
+    if (process.isEmpty && process.grownMb > this.limits.memoryLimitMb) {
+      this.replacing = this.waiting.size > 0;
       letGo();
       return;
     }
-    if (this.idle.has(process)) return;
+    this.giveOut();
+    if (process.isEmpty && process.grownMb > this.limits.memoryLimitMb / 2) letGo();
+    else this.letGoIfIdle(process);
+  }
+
+  private letGoIfIdle(process: ScriptProcess): void {
+    if (!process.isEmpty || process.state !== 'ready' || this.idle.has(process)) return;
     this.idle.set(process, setTimeout(() => {
       this.idle.delete(process);
-      if (process.isEmpty && this.processes.size > 1) letGo();
+      if (process.isEmpty && this.processes.size > 1) process.stop({ reason: 'stopped', detail: 'it was idle' });
     }, IDLE_MS).unref());
   }
 
