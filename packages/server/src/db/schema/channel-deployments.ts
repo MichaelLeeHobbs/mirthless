@@ -6,7 +6,7 @@
 // One row per channel, replaced at each deploy; CHANNEL_DEPLOYED events keep
 // the history of who deployed what and when.
 
-import { pgTable, uuid, integer, jsonb, text, timestamp } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, integer, jsonb, timestamp } from 'drizzle-orm/pg-core';
 import { channels } from './channels.js';
 
 export const channelDeployments = pgTable('channel_deployments', {

@@ -6,10 +6,10 @@
 // redeploy runs. Each test saves an edit without deploying it and checks that
 // the restarted channel still runs what was deployed.
 
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createChannelSchema, type CreateChannelInput } from '@galvanigraph/core-models';
-import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 
 describeIntegration('A restart deploys the recorded deployment, not the saved head (#225)', () => {
   let mods: ServerModules;
@@ -50,10 +50,6 @@ describeIntegration('A restart deploys the recorded deployment, not the saved he
     await shutdown.undeployAll(engineMod.getEngine(), silent);
     const result = await deployment.DeploymentService.autoDeployChannels();
     return result.ok ? null : result.error.message;
-  }
-
-  function databaseUrl(): string {
-    return process.env['DATABASE_URL'] ?? '';
   }
 
   function channelInput(transformerScript: string): CreateChannelInput {
