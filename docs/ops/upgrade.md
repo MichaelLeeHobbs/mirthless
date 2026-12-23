@@ -1078,6 +1078,10 @@ An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose c
 
 A `${name}` that the message has no value for, in an HTTP or FHIR URL, a query parameter or an email address, is now an ERROR and nothing is sent. No queue retries it, nor one for a Kafka topic, an AMQP routing key or a target channel. A value filled into the path or query of a URL is percent-encoded: take out encoding that a script does itself. See [the connector reference](../user/connector-reference.md#variables-that-decide-where-a-message-goes).
 
+## Text in another charset is marked, and read the same on every Node (D-483, D-484, #415, #427)
+
+A TCP/MLLP, File or SFTP source marks a message with bytes that are not valid in its `charset` (`charsetError` in the source map, a warning in the log). With `ascii`, a byte above 0x7F was read as another letter and is U+FFFD now. An HL7 v2 message that a script changes keeps its trailing empty fields and components, and `getRaw` and `getSegmentString` return them too. On Node 24.13 and earlier, text in KOI8-U, IBM866, Windows-1253, Windows-1255, windows-874 or GBK was read with some wrong characters; it is now read as later versions do.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

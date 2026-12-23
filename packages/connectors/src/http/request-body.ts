@@ -107,7 +107,7 @@ function bodyDecoder(contentType: string | undefined, bodyCharset: QueueCharset)
   if (declared === undefined) {
     return (bytes) => {
       const decoded = decodePayload(bytes, bodyCharset);
-      if (decoded.replaced) throw invalidText(bodyCharset);
+      if (decoded.charsetError !== undefined) throw invalidText(bodyCharset);
       return decoded.text;
     };
   }

@@ -167,6 +167,12 @@ describe('classifyAckResponse control id check', () => {
       expect(classifyAckResponse(atAck('ID'), sentId).accepted).toBe(true);
     });
 
+    it.each([['MSG1', 'MSG1^'], ['MSG1', 'MSG1&'], ['MSG1', 'MSG1^^'], ['A^B^', 'A^B'], ['MSG1&^', 'MSG1'], ['A&^B', 'A^B&^'], ['MSG1^', 'MSG1^']])(
+      'accepts, for %s, the echo %s, which differs only in empty parts at an end', (id, echo) => {
+        expect(classifyAckResponse(`MSH|^~\\&|R|F|S|F|20260101||ACK|9|P|2.5.1\rMSA|AA|${echo}`, sent(id)).accepted).toBe(true);
+      },
+    );
+
     it('compares a bare MSA with no MSH the same way', () => {
       expect(classifyAckResponse('MSA|AA|ID', sentId).accepted).toBe(true);
       expect(classifyAckResponse('MSA|AA|IDX', sentId).accepted).toBe(false);

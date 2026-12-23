@@ -43,7 +43,7 @@ How message content in each format is read, shown to scripts, changed, written, 
 - DATA-HL7-01: source: D-292 (three-character MSH-2); docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes). The 3 to 5 distinct characters limit is in the parser code.
 - DATA-HL7-02: source: the parser and its tests (#187 is cited there); D-254 batch splitting uses the same rule. #192 says any later reader must keep it.
 - DATA-HL7-03: source: docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes); docs/user/scripting-api.md "HL7 helpers"; D-032; D-224.
-- DATA-HL7-04: source: #344 properties 2 and 3; D-224; docs/progress/ROADMAP.md "Known Issues" ("roundtrip transforms incomplete"). #344 also sets the corpus that proves it: each common message type, versions 2.1 to 2.8, non-default delimiters, every escape, malformed input real senders produce.
+- DATA-HL7-04: source: #344 properties 2 and 3; D-224; #415 (D-483: trailing empty parts are kept). #344 also sets the corpus that proves it: each common message type, versions 2.1 to 2.8, non-default delimiters, every escape, malformed input real senders produce.
 - DATA-HL7-05: source: D-218; #194, decided 2026-11-25 (D-392), which narrowed the hex escapes from "the character set MSH-18 names" to the rows it cites; #191 (`\.br\`, open); docs/user/scripting-api.md "HL7 helpers".
 - DATA-HL7-06: source: #190; docs/progress/ROADMAP.md V10.
 - DATA-HL7-07: source: #189; docs/progress/ROADMAP.md V10. An alert when a feed starts producing warnings (#189) belongs to the Monitoring area.
@@ -132,6 +132,6 @@ How message content in each format is read, shown to scripts, changed, written, 
 | DATA-CHR-02 | The system shall never replace a byte or character in silence: text not valid in the character set it is read in is refused, or stored with a flag on the message, and a message holding a character the outgoing character set lacks ends in ERROR instead of being sent with another character. | P1 | Test | Proposed |
 | DATA-CHR-03 | The system shall carry a binary message (a PDF, an image) from a source that accepts one to a destination that writes one with its bytes unchanged. | P2 | Test | Proposed |
 
-- DATA-CHR-01: source: #391; docs/user/connector-reference.md `charset` and `bodyCharset` rows; D-219 (a character set that cannot be decoded refuses to deploy).
-- DATA-CHR-02: source: D-334 (HTTP refuses), D-270 (Kafka and AMQP flag), #369; AGENTS.md "Messages must never be silently lost, duplicated, or corrupted". The outgoing half: D-358, D-419. Conflict: D-334 refuses and D-270 stores with a flag; both kept, as each decision gives its reason.
+- DATA-CHR-01: source: #391, #427 (D-484); docs/user/connector-reference.md `charset` and `bodyCharset` rows; D-219 (a character set that cannot be decoded refuses to deploy).
+- DATA-CHR-02: source: D-334 (HTTP refuses), D-270 and D-483 (Kafka, AMQP, TCP/MLLP, File and SFTP flag), #369; AGENTS.md "Messages must never be silently lost, duplicated, or corrupted". The outgoing half: D-358, D-419. Conflict: D-334 refuses and D-270 stores with a flag; both kept, as each decision gives its reason.
 - DATA-CHR-03: source: docs/user/capabilities.md "Binary messages over TCP and HTTP" (Partial); docs/progress/ROADMAP.md 10; #342 item 4. Which connectors accept and write binary belongs to the Connectors area.

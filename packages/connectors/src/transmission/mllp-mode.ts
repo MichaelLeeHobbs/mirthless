@@ -3,7 +3,7 @@
 // start and end bytes can be set.
 
 import { DEFAULT_MAX_FRAME_BYTES } from '@galvanigraph/core-models';
-import { encodeText } from '../encoding.js';
+import { decodePayload, encodeText, type DecodedPayload } from '../encoding.js';
 
 export interface Framing {
   /** Bytes before each message; may be empty (the message starts right after the previous end). */
@@ -56,7 +56,13 @@ export class MllpParser {
     this.framing = options?.framing ?? MLLP_FRAMING;
   }
 
+  /** The text of each message that ends in this chunk. */
   parse(chunk: Buffer): readonly string[] {
+    return this.read(chunk).map(({ text }) => text);
+  }
+
+  /** As {@link parse}, and whether each could be read in the charset. */
+  read(chunk: Buffer): readonly DecodedPayload[] {
     // A frame can only end in a chunk that completes the end bytes. Set any
     // other chunk in the middle of a frame aside instead of joining it to the
     // buffer now: joining on every chunk copies the whole frame each time.
@@ -74,7 +80,7 @@ export class MllpParser {
     this.buffer = Buffer.concat([this.buffer, ...this.pending]);
     this.pending = [];
     this.pendingBytes = 0;
-    const results: string[] = [];
+    const results: DecodedPayload[] = [];
 
     // `start` is where the unread data begins: the first payload byte when in
     // a frame. It only moves when a frame completes, so end bytes that only
@@ -97,7 +103,7 @@ export class MllpParser {
       if (end === -1) break;
 
       if (end - start > this.maxFrameBytes) this.refuseFrame();
-      results.push(this.buffer.subarray(start, end).toString(this.charset));
+      results.push(decodePayload(this.buffer.subarray(start, end), this.charset));
       this.inFrame = false;
       start = end + this.framing.end.length;
     }

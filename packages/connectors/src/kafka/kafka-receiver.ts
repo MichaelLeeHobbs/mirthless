@@ -10,7 +10,7 @@ import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { withTimeout } from '../timeout.js';
 import { closeQuietly, HALT_CLOSE_MS, STOP_CLOSE_MS } from '../client-lifecycle.js';
-import { decodePayload, INVALID_UTF8_MESSAGE } from '../encoding.js';
+import { charsetFlag, decodePayload, warnOfCharset } from '../encoding.js';
 import { DEFAULT_MAX_STORE_ATTEMPTS, type QueueCharset } from '@galvanigraph/core-models';
 import {
   subscribeKafka,
@@ -51,7 +51,7 @@ function headersToRecord(headers: ReadonlyMap<Buffer, Buffer>): Record<string, s
 
 /** A value that is not valid UTF-8 (in UTF-8 mode) gets a `charsetError` in the source map. */
 export function toRawMessage(record: KafkaInboundRecord, charset: QueueCharset = 'utf-8'): RawMessage {
-  const decoded = record.value ? decodePayload(record.value, charset) : { text: '', replaced: false };
+  const decoded = record.value ? decodePayload(record.value, charset) : { text: '' };
   return {
     content: decoded.text,
     sourceMap: {
@@ -61,7 +61,7 @@ export function toRawMessage(record: KafkaInboundRecord, charset: QueueCharset =
       key: record.key?.toString('utf8') ?? null,
       headers: headersToRecord(record.headers),
       timestamp: Number(record.timestamp),
-      ...(decoded.replaced ? { charsetError: INVALID_UTF8_MESSAGE } : {}),
+      ...charsetFlag(decoded),
     },
   };
 }
@@ -218,9 +218,7 @@ export class KafkaReceiver implements SourceConnectorRuntime {
   private async dispatchRecord(dispatcher: MessageDispatcher, record: KafkaInboundRecord, where: RecordPosition, onStored: RawMessage['onStored']): Promise<Result<DispatchResult>> {
     return tryCatch(async () => {
       const raw = { ...toRawMessage(record, this.config.charset), onStored };
-      if (raw.sourceMap['charsetError']) {
-        this.logger.warn({ ...where }, 'Kafka record value is not valid UTF-8; invalid bytes were replaced and the message is flagged (charsetError in the source map)');
-      }
+      warnOfCharset(this.logger, raw.sourceMap, { ...where });
       const result = await dispatcher(raw);
       if (!result.ok) throw result.error;
       return result.value;
