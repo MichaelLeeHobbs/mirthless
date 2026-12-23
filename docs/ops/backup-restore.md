@@ -128,8 +128,9 @@ A DICOM Listener's messages hold only the paths of their images. The images are 
 - The images of a channel that the restored database does not have, or has under a new id, are not even counted. Look in the folder.
 - A message that was waiting when the dump was taken is sent again, and fails if its image was deleted since.
 - A file that someone put back for a reprocess after the dump can be deleted when the channel starts. Take it out of the folder first.
+- A message that was deleted after the dump is back, but its image is gone. Until the pruner or someone deletes that message again, its reprocess is refused.
 
-A restore of the folder alone brings back associations under `.galvanigraph-pending` whose messages were made already, and the Listener makes them a second time. Empty `.galvanigraph-pending` before the start if the database is newer than the folder. See [How long an image is kept](../user/connector-reference.md#how-long-an-image-is-kept).
+A restore of the folder alone brings back the images of messages that were deleted since, and nothing removes them again: their deletion was carried out already. The Listener counts them in the warning above. It also brings back associations under `.galvanigraph-pending` whose messages were made already, and the Listener makes them a second time. Empty `.galvanigraph-pending` before the start if the database is newer than the folder. See [How long an image is kept](../user/connector-reference.md#how-long-an-image-is-kept).
 
 ### Volume-level backup (alternative)
 

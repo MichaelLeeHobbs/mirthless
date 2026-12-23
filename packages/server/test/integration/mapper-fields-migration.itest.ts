@@ -1,11 +1,11 @@
-// Migration 0034: the fields of a Mapper step, in the channel tables and in what a restart deploys (#800).
+// Migration 0035: the fields of a Mapper step, in the channel tables and in what a restart deploys (#800).
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { describeIntegration } from './_setup.js';
 import { migratedFrom, type MigrationDb } from './_migration-db.js';
 
-const LAST_BEFORE = 33;
+const LAST_BEFORE = 34;
 
 describeIntegration('steps stored before a Mapper step ran (real Postgres)', () => {
   const channelId = randomUUID();

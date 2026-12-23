@@ -180,6 +180,7 @@ export async function deleteTestChannel(mods: ServerModules, id: string): Promis
   unwrap(await mods.PartitionManagerService.dropPartitions(id));
   // A channel without partitions has its messages in the default ones.
   for (const table of mods.PARTITIONED_TABLES) await mods.pool.query(`DELETE FROM ${table} WHERE channel_id = $1`, [id]);
+  await mods.pool.query('DELETE FROM image_removals WHERE channel_id = $1', [id]);
   await mods.db.execute(mods.sql`DELETE FROM channels WHERE id = ${id}`);
 }
 

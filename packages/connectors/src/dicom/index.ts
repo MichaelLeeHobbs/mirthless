@@ -10,6 +10,8 @@ export {
   type DcmtkAssociationData,
   type ReceiverFactory,
 } from './dicom-receiver.js';
+export { actOnImage, imagesStay, type ImageSettings } from './image-action.js';
+export { forgetWaitingAssociations, storedImages, type WantedImages } from './stored-images.js';
 
 export {
   DicomDispatcher,
