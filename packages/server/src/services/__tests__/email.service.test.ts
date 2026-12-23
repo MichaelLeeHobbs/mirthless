@@ -251,9 +251,19 @@ describe('EmailService', () => {
       expect(result.error?.message).toBe('These recipients cannot be read as an address: lab at example.com. The other recipients got the email, so it is not sent again');
     });
 
+    it('reads each recipient by itself, so a quote without its end does not take the next one with it (#822)', async () => {
+      mockSmtpSettings();
+
+      const result = await EmailService.sendMail(['"Lab <lab@example.com>', 'ops@example.com'], 'Test', 'Body');
+
+      expect(mockSendMail.mock.calls[0]?.[0]).toMatchObject({ to: ['ops@example.com'] });
+      expect(result.error?.message).toContain('cannot be read as an address: "Lab <lab@example.com>. The other');
+    });
+
     it.each([
       ['no recipient can be read', ['lab at example.com'], 'These recipients cannot be read as an address: lab at example.com. Nothing was sent'],
       ['there is none', [], 'The email has no recipient. Nothing was sent'],
+      ['one entry holds two recipients', ['ops@example.com lab@example.com'], 'These recipients cannot be read as an address: ops@example.com lab@example.com. Nothing was sent'],
     ])('sends nothing and is not tried again when %s (#822)', async (_when, to, reason) => {
       mockSmtpSettings();
 

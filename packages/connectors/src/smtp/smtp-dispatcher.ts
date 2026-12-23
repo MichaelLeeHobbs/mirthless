@@ -133,6 +133,11 @@ function partlySent(result: SmtpSendResult, unread: readonly string[]): Connecto
   };
 }
 
+/** What the email gets as recipients: a group that names nobody still stands in its header. */
+function addressed({ readable, nobody }: Recipients): readonly string[] {
+  return [...readable, ...nobody];
+}
+
 function nobodyToSendTo(unread: readonly string[]): ConnectorResponse {
   if (unread.length === 0) throw new UnsendableError('The email has no recipient, so nothing was sent');
   return {
@@ -212,9 +217,9 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
 
       const mailOptions: SmtpMailOptions = {
         from: fillAddress(this.config.from, message),
-        to: to.readable,
-        ...(cc.readable.length > 0 ? { cc: cc.readable } : {}),
-        ...(bcc.readable.length > 0 ? { bcc: bcc.readable } : {}),
+        to: addressed(to),
+        ...(addressed(cc).length > 0 ? { cc: addressed(cc) } : {}),
+        ...(addressed(bcc).length > 0 ? { bcc: addressed(bcc) } : {}),
         subject,
         ...(this.config.contentType === 'text/html' ? { html: body } : { text: body }),
         ...(attachments.length > 0 ? { attachments } : {}),
@@ -239,7 +244,7 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
         if (accepted === 0) {
           return {
             status: 'ERROR' as const,
-            content: `SMTP delivery failed: all ${String(rejected)} recipient(s) rejected (messageId=${String(result.messageId)})`,
+            content: `SMTP delivery failed: all ${String(rejected)} recipient(s) rejected (messageId=${String(result.messageId)})${unreadPart(unread)}`,
             errorMessage: 'All recipients rejected',
           };
         }

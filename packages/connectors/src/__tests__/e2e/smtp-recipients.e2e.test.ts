@@ -63,13 +63,13 @@ afterEach(async () => {
   clearChannelRegistry();
 });
 
-const mailTo = (to: string): SmtpDispatcher => new SmtpDispatcher({
+const mailTo = (to: string, bcc = ''): SmtpDispatcher => new SmtpDispatcher({
   host: '127.0.0.1', port: mailServer?.port ?? 0, secure: false, requireTLS: false,
-  from: 'engine@example.com', to, cc: '', bcc: '',
+  from: 'engine@example.com', to, cc: '', bcc,
   subject: 'Result', bodyTemplate: '${msg}', contentType: 'text/plain', attachContent: false,
 });
 
-async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILURE' | 'ALWAYS'): Promise<DeployedChannel> {
+async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILURE' | 'ALWAYS', bcc = ''): Promise<DeployedChannel> {
   const CH = `00000000-0000-0000-0000-${id}`;
   const channel = await deployChannel({
     channelId: CH,
@@ -77,7 +77,7 @@ async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILU
     source: new ChannelReceiver({ channelId: CH }),
     destinations: [{
       metaDataId: 1, name: 'Mail', queueMode, retryIntervalMs: 50,
-      connector: mailTo(to),
+      connector: mailTo(to, bcc),
     }],
   });
   deployed.push(channel);
@@ -143,6 +143,39 @@ describe('an SMTP destination with a recipient that cannot be read as an address
     expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toBe('No recipient can be read as an address, so nothing was sent; the response names each');
     expect(channel.store.contentOf(1, 1, CONTENT_TYPE.RESPONSE)).toContain('unread=ward at example.com');
     expect(mailServer.taken).toEqual([]);
+  });
+
+  it('does not read SENT when a second recipient stands beside the one it can read, with no comma', async () => {
+    mailServer = await startRefusingSmtpServer();
+
+    const channel = await deployMail('smtpunread05', 'ward@example.com, icu@example.com\nlab at example.com', 'NEVER');
+
+    expect(statusOf(channel)).toBe('ERROR');
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.RESPONSE)).toContain('accepted=ward@example.com, rejected=, unread=icu@example.com\nlab at example.com');
+    expect(mailServer.taken.map((mail) => mail.recipients)).toEqual([['ward@example.com']]);
+  });
+
+  it.each([
+    ['names nobody else', 'smtpgroup001', '', 'The email has no recipient, so nothing was sent'],
+    ['has a bcc that cannot be read', 'smtpgroup002', 'lab at example.com', 'No recipient can be read as an address, so nothing was sent; the response names each'],
+  ])('sends nothing, and does not queue, when a group without members %s', async (_what, id, bcc, reason) => {
+    mailServer = await startRefusingSmtpServer();
+
+    const channel = await deployMail(id, 'undisclosed-recipients:;', 'ON_FAILURE', bcc);
+
+    expect(statusOf(channel)).toBe('ERROR');
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toBe(reason);
+    expect(mailServer.taken).toEqual([]);
+  });
+
+  it('is SENT to a bcc beside a group without members, which stays in the header', async () => {
+    mailServer = await startRefusingSmtpServer();
+
+    const channel = await deployMail('smtpgroup003', 'undisclosed-recipients:;', 'NEVER', 'lab@example.com');
+
+    expect(statusOf(channel)).toBe('SENT');
+    expect(mailServer.taken.map((mail) => mail.recipients)).toEqual([['lab@example.com']]);
+    expect(mailServer.taken[0]?.data).toMatch(/^To: "undisclosed-recipients":;$/m);
   });
 });
 

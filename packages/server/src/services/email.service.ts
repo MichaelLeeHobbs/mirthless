@@ -100,7 +100,8 @@ export class EmailService {
       }
 
       const config = configResult.value;
-      const { readable, unread } = readRecipients(to.join(', '));
+      const read = to.map((recipient) => readRecipients(recipient));
+      const [readable, unread] = [read.flatMap((entry) => entry.readable), read.flatMap((entry) => entry.unread)];
       if (readable.length === 0) throw new RefusedError(`${leftOut([], unread) ?? 'The email has no recipient'}. Nothing was sent`);
       const transport = transportFactory(config);
       try {

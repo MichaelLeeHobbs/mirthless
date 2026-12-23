@@ -12,11 +12,42 @@ describe('readRecipients (#822)', () => {
     ['comments, also nested ones', 'lab@x.com (day (a, b), night), b@x.com', ['lab@x.com (day (a, b), night)', 'b@x.com']],
     ['places left empty', ' , a@x.com,, b@x.com;', ['a@x.com', 'b@x.com']],
     ['a group', 'Ward: a@x.com, b@x.com;, c@x.com', ['Ward: a@x.com', 'b@x.com', 'c@x.com']],
-    ['a group that names nobody', 'undisclosed-recipients:;', ['undisclosed-recipients:']],
+    ['a named recipient as the first of a group', 'Ward: Lab <a@x.com>;', ['Ward: Lab <a@x.com>']],
+    ['a quoted name that is another address', '"jane@home.com" <noreply@x.com>', ['"jane@home.com" <noreply@x.com>']],
+    ['a quoted part before the @', '"john, doe"@x.com', ['"john, doe"@x.com']],
+    ['a comment that holds an address', 'lab@x.com (was b@x.com)', ['lab@x.com (was b@x.com)']],
+    ['a folded line', 'The Lab\r\n <lab@x.com>', ['The Lab\r\n <lab@x.com>']],
+    ['line breaks beside the commas', 'a@x.com,\nb@x.com\n', ['a@x.com', 'b@x.com']],
+    ['an address at an IPv6 host', 'lab@[IPv6:::1]', ['lab@[IPv6:::1]']],
     ['characters outside ASCII', 'josé@x.com, a@münchen.de', ['josé@x.com', 'a@münchen.de']],
     ['nothing', ' ', []],
   ])('reads %s', (_what, list, readable) => {
-    expect(readRecipients(list)).toEqual({ readable, unread: [] });
+    expect(readRecipients(list)).toEqual({ readable, unread: [], nobody: [] });
+  });
+
+  it('tells a group that names nobody from a recipient', () => {
+    expect(readRecipients('undisclosed-recipients:;, a@x.com')).toEqual({ readable: ['a@x.com'], unread: [], nobody: ['undisclosed-recipients:'] });
+  });
+
+  // Each held a readable address, which hid that the other one got no email.
+  it.each([
+    'good@x.com\nlab at x.com',
+    'good@x.com\r\nother@x.com',
+    'Good <good@x.com>\nlab at x.com',
+    'lab at x.com\nGood <good@x.com>',
+    'lab at x.com\nWard: good@x.com',
+    'good@x.com lab at x.com',
+    'good@x.com other@x.com',
+    'good@x.com Bob <bob@x.com>',
+    'good@x.com <bob@x.com>',
+    'good@x.com: bob@x.com',
+    'good@x.com <>',
+    '<good@x.com> <bob@x.com>',
+    '<good@x.com> bob@x.com',
+    '<<good@x.com>',
+    'lab@x.com:;',
+  ])('reads nothing in %j, which may be more than one recipient', (entry) => {
+    expect(readRecipients(entry)).toEqual({ readable: [], unread: [entry.replace(/;$/, '')], nobody: [] });
   });
 
   it.each([
