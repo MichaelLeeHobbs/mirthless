@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const mockSchedule = vi.fn().mockResolvedValue(undefined);
 const mockUnschedule = vi.fn().mockResolvedValue(undefined);
@@ -102,7 +103,7 @@ describe('PrunerSchedulerService', () => {
       });
       const change = vi.fn(async (): Promise<void> => undefined);
       const started = PrunerSchedulerService.start();
-      await vi.waitFor(() => { expect(mockSettingsGetByKey).toHaveBeenCalled(); });
+      await vi.waitFor(() => { expect(mockSettingsGetByKey).toHaveBeenCalled(); }, UNIT_WAIT);
 
       const changed = inTurn(PRUNER_JOB, change);
       await new Promise((resolve) => { setImmediate(resolve); });

@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { bundleOf } from '../../../test/deployment-bundle.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const calls = vi.hoisted((): string[] => []);
 const source = vi.hoisted(() => ({ onMessageDelivered: undefined as ((content: string, messageId: number) => Promise<void>) | undefined }));
@@ -99,14 +100,14 @@ describe('a source that keeps its input until every destination has delivered', 
   it('is told once the message has been delivered', async () => {
     await started();
 
-    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'delivered /in/1.dcm 7']); });
+    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'delivered /in/1.dcm 7']); }, UNIT_WAIT);
   });
 
   it('is not told of a message that a destination failed or still has queued', async () => {
     ms.isFullyDelivered.mockResolvedValue(ok(false));
     await started();
 
-    await vi.waitFor(() => { expect(ms.isFullyDelivered).toHaveBeenCalled(); });
+    await vi.waitFor(() => { expect(ms.isFullyDelivered).toHaveBeenCalled(); }, UNIT_WAIT);
     expect(calls).toEqual(['sent']);
   });
 
@@ -115,7 +116,7 @@ describe('a source that keeps its input until every destination has delivered', 
     source.onMessageDelivered = async (_content, messageId) => { calls.push(`told ${String(messageId)}`); if (messageId === 7) throw new Error('disk full'); };
     await started();
 
-    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'told 7', 'sent', 'told 8']); });
+    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'told 7', 'sent', 'told 8']); }, UNIT_WAIT);
     expect(alerts()).toEqual([expect.stringContaining('disk full')]);
   });
 });
@@ -144,7 +145,7 @@ describe('messages that cannot be read', () => {
     ms.getConnectorMessages.mockResolvedValue(failed('db down'));
     await started();
 
-    await vi.waitFor(() => { expect(alerts()).toEqual([expect.stringContaining('The messages that the source has taken are not processed')]); });
+    await vi.waitFor(() => { expect(alerts()).toEqual([expect.stringContaining('The messages that the source has taken are not processed')]); }, UNIT_WAIT);
     expect(calls).toEqual([]);
   });
 });

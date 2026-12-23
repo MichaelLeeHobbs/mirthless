@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import type { MessageDispatcher } from '../../base.js';
 import { exists } from '../../__fixtures__/exists.js';
 import { DicomReceiver, type DcmtkFileData, type DcmtkReceiver, type DicomReceiverConfig } from '../dicom-receiver.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 type Operation = 'unlink' | 'rename' | 'rm';
 
@@ -149,7 +150,7 @@ describe('a DICOM Listener whose stored image is in use', () => {
       const { receiver } = await listen(processed);
       const other = second === 'the same listener' ? receiver : (await listen(processed)).receiver;
       const first = receiver.onMessageDelivered(image, 1);
-      await vi.waitFor(() => { expect(inUse.deleting).toBe(true); });
+      await vi.waitFor(() => { expect(inUse.deleting).toBe(true); }, UNIT_WAIT);
 
       const again = other.onMessageDelivered(image, 1);
       letGo();
@@ -163,7 +164,7 @@ describe('a DICOM Listener whose stored image is in use', () => {
       const letGo = holdFirstDelete('EIO');
       const { receiver, take } = await listen(processed);
       await take();
-      await vi.waitFor(() => { expect(inUse.deleting).toBe(true); });
+      await vi.waitFor(() => { expect(inUse.deleting).toBe(true); }, UNIT_WAIT);
 
       const delivered = receiver.onMessageDelivered(image, 1);
       letGo();
@@ -177,7 +178,7 @@ describe('a DICOM Listener whose stored image is in use', () => {
       const letGo = holdFirstDelete('EPERM');
       const { receiver } = await listen(processed);
       const first = receiver.onMessageDelivered(image, 1);
-      await vi.waitFor(() => { expect(inUse.deleting).toBe(true); });
+      await vi.waitFor(() => { expect(inUse.deleting).toBe(true); }, UNIT_WAIT);
 
       const reprocessed = receiver.onMessageDelivered(JSON.stringify([image]), 2);
       letGo();
@@ -191,7 +192,7 @@ describe('a DICOM Listener whose stored image is in use', () => {
     inUse.codes = ['EBUSY', 'EBUSY'];
     const { receiver, take } = await listen(processed);
     await take();
-    await vi.waitFor(() => { expect(inUse.tries).toBeGreaterThan(0); });
+    await vi.waitFor(() => { expect(inUse.tries).toBeGreaterThan(0); }, UNIT_WAIT);
 
     expect((await receiver.onStop()).ok).toBe(true);
 

@@ -2,6 +2,7 @@
 
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const OK = [{ affectedRows: 0, insertId: 0 }, undefined];
 const INTERRUPTED = Object.assign(new Error('Query execution was interrupted'), { errno: 1317, code: 'ER_QUERY_INTERRUPTED' });
@@ -258,7 +259,7 @@ describe('MysqlPool', () => {
     const p = await created();
     let finish = (): void => {};
     const transaction = p.transaction(() => new Promise<void>((resolve) => { finish = resolve; }));
-    await vi.waitFor(() => expect(statements()).toContain('START TRANSACTION'));
+    await vi.waitFor(() => expect(statements()).toContain('START TRANSACTION'), UNIT_WAIT);
 
     const destroyed = p.destroy();
     finish();

@@ -17,6 +17,7 @@ import {
   type DcmtkAssociationData,
   type ReceiverFactory,
 } from '../dicom-receiver.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 function makeConfig(overrides?: Partial<DicomReceiverConfig>): DicomReceiverConfig {
   return {
@@ -225,7 +226,7 @@ describe('DicomReceiver PER_FILE dispatch', () => {
 
     await vi.waitFor(() => {
       expect(dispatcher).toHaveBeenCalledTimes(1);
-    });
+    }, UNIT_WAIT);
 
     const raw = (dispatcher as ReturnType<typeof vi.fn>).mock.calls[0]![0] as RawMessage;
     expect(raw.content).toBe('/data/dicom/assoc-1/image.dcm');
@@ -281,7 +282,7 @@ describe('DicomReceiver PER_ASSOCIATION dispatch', () => {
 
     await vi.waitFor(() => {
       expect(dispatcher).toHaveBeenCalledTimes(1);
-    });
+    }, UNIT_WAIT);
 
     const raw = (dispatcher as ReturnType<typeof vi.fn>).mock.calls[0]![0] as RawMessage;
     const files = JSON.parse(raw.content) as string[];
@@ -321,7 +322,7 @@ describe('DicomReceiver post-action', () => {
   it('deletes the file once every destination has it', async () => {
     const filePath = await storedFile('a.dcm');
     await receiveFile(filePath, { ok: true, value: { messageId: 1, status: 'PROCESSED' }, error: null });
-    await vi.waitFor(async () => { expect(await exists(filePath)).toBe(false); });
+    await vi.waitFor(async () => { expect(await exists(filePath)).toBe(false); }, UNIT_WAIT);
   });
 
   // #320 review: under AUTO_BEFORE and AUTO_AFTER_TRANSFORMER a failed destination is reported as success.
@@ -375,7 +376,7 @@ describe('DicomReceiver post-action', () => {
     receiver.setDispatcher(dispatcher);
     await receiver.onStart();
     mock.assocHandler!(makeAssociationData({ files }));
-    await vi.waitFor(() => { expect(dispatcher).toHaveBeenCalledTimes(1); });
+    await vi.waitFor(() => { expect(dispatcher).toHaveBeenCalledTimes(1); }, UNIT_WAIT);
     expect(await exists(files[0]!)).toBe(true);
 
     await receiver.onMessageDelivered(JSON.stringify(files), 1);
