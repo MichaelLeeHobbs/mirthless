@@ -12,7 +12,7 @@ How message content in each format is read, shown to scripts, changed, written, 
 | DATA-GEN-04 | The reason or warning the system records, logs or alerts with when it cannot read a message, or tolerates a fault in it, shall name the fault and its position and quote no text from the message. | P1 | Test | Proposed |
 | DATA-GEN-05 | A value that a script or an acknowledgement puts into an HL7 v2 or X12 message shall never add a field, element or segment to it: the delimiters and line breaks that would do so are encoded, or the write is refused with an error where the format has no encoding. | P1 | Test | Proposed |
 | DATA-GEN-06 | The system shall write each destination's content in the outbound data type set for that destination, and shall mark that destination ERROR rather than send content it cannot write in that type. | P2 | Test | Proposed |
-| DATA-GEN-07 | The system shall refuse, with an error that names the path, a script's write to a field, repetition, component or element of an HL7 v2 or X12 message whose number is higher than any such message uses, and shall leave the message as it was. | P2 | Test | Proposed |
+| DATA-GEN-07 | The system shall refuse, with an error that names the path, a script's write to a field, repetition, component, subcomponent or element of an HL7 v2 or X12 message whose number is higher than any such message uses, and shall leave the message as it was. | P2 | Test | Proposed |
 
 - DATA-GEN-01: source: docs/user/scripting-api.md "How a changed message is written back"; D-208; #344 property 1.
 - DATA-GEN-02: source: D-208 ("Message values are never converted because of what they look like"); docs/user/scripting-api.md "How a changed message is written back".
