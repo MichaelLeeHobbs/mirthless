@@ -3,7 +3,7 @@
 
 import { fieldWrite } from '@galvanigraph/engine';
 import { convertTarget, type MessageTarget, type MessageViews } from './mirth-expression.js';
-import { convertExpressions, noFields, stepFields, stepScript, stepSettings, type ConvertedValue, type StepFields } from './mirth-mapper.js';
+import { convertExpressions, isTyped, noFields, stepFields, stepScript, stepSettings, type ConvertedValue, type StepFields } from './mirth-mapper.js';
 import { dataTypes, templateText } from './mirth-outbound.js';
 
 export interface BuilderContext {
@@ -39,16 +39,14 @@ function storeScript(target: MessageTarget, { transformer, dataType, name }: Bui
 /** Null when a step with fields does not say the same. */
 function asFields(target: MessageTarget, value: ConvertedValue, { transformer, views, asScript }: BuilderContext): StepFields | null {
   const isSent = target.message === (templateText(transformer, 'outboundTemplate') === null ? 'msg' : 'tmp');
-  if (target.path === null || asScript || !isSent || target.isOnlyRow || canFail(value, views)) return null;
+  if (target.path === null || !isTyped(target.path) || asScript || !isSent || target.isOnlyRow || canFail(value, views)) return null;
   const fields = stepFields(value);
   return fields === null ? null : { ...noFields, type: 'MESSAGE_BUILDER', targetField: target.path, ...fields };
 }
 
-function asJavaScript(target: MessageTarget, value: ConvertedValue, context: BuilderContext): StepFields | string {
-  const stored = storeScript(target, context);
-  if (typeof stored === 'string') return stored;
+function asJavaScript(value: ConvertedValue, store: string, context: BuilderContext): StepFields | string {
   if (context.views.msg.kind === 'xml' && canFail(value, context.views)) return 'its mapping reads an XML element by its number, and without one the message fails in Mirth';
-  const written = stepScript(value, stored.store, 'throw');
+  const written = stepScript(value, store, 'throw');
   return typeof written === 'string' ? written : { ...noFields, type: 'JAVASCRIPT', ...written };
 }
 
@@ -59,6 +57,8 @@ export function convertMessageBuilder(node: Record<string, unknown>, context: Bu
   if (settings.target.trim() === '') return 'it names no field to set';
   const target = convertTarget(settings.target, views);
   if (typeof target === 'string') return `its target ${target}`;
+  const stored = storeScript(target, context);
+  if (typeof stored === 'string') return stored;
   const converted = convertExpressions(settings, views, 'throw');
-  return typeof converted === 'string' ? converted : asFields(target, converted, context) ?? asJavaScript(target, converted, context);
+  return typeof converted === 'string' ? converted : asFields(target, converted, context) ?? asJavaScript(converted, stored.store, context);
 }

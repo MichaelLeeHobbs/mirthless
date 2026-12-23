@@ -11,7 +11,7 @@ export interface MessageViews {
 
 export type ConvertedExpression =
   | { readonly kind: 'text'; readonly text: string }
-  /** The whole expression is one field of `msg`: `script` is null where only a step can read it. */
+  /** The whole expression is one field of `msg`. `script` is null for XML, which only a step with fields reads. */
   | { readonly kind: 'field'; readonly path: string; readonly script: string | null }
   | { readonly kind: 'script'; readonly script: string; readonly canThrow: boolean }
   | { readonly kind: 'refused'; readonly why: string };
@@ -73,10 +73,6 @@ function isMirthSource(shortcut: string, variable: string): boolean {
 function joinsText(operator: Token | undefined, text: Token | undefined): boolean {
   if (text?.type !== 'string') return false;
   return operator?.text === '+' || ((operator?.text === '==' || operator?.text === '!=') && text.value !== '');
-}
-
-function isFirstRepetition(path: string): boolean {
-  return path.endsWith('[1]') && path.includes('.');
 }
 
 interface Frame {
@@ -241,23 +237,14 @@ class ExpressionReader {
     const whole = this.at === 0 && count === this.tokens.length;
     if (whole && name === 'msg') this.field = read.path;
     if (read.script === null && this.field === null) { this.why = `reads ${source} of an XML message inside a larger expression`; return; }
-    this.require(name, this.mustHave(read, whole), source);
+    // A field that is the whole expression is only empty when what it names is not there, unless that fails.
+    if (!whole || this.onMissing === 'throw') this.require(read);
     this.emit(count, read.script ?? '');
     this.after(read.kind);
   }
 
-  /** A field that is the whole expression is only empty when what it names is not there, unless that fails. */
-  private mustHave({ requires = [] }: FieldRead, whole: boolean): readonly string[] {
-    if (!whole) return requires;
-    return this.onMissing === 'throw' ? requires.filter((path) => !isFirstRepetition(path)) : [];
-  }
-
-  private require(name: string, paths: readonly string[], source: string): void {
-    for (const path of paths) {
-      // An empty first repetition is there in Mirth and a field past the end of its segment is not; here they look the same.
-      if (isFirstRepetition(path)) this.why = `reads ${source} by the index of its first repetition inside a larger expression`;
-      this.failsWhen.add(`${name}.getRaw('${path}') === undefined`);
-    }
+  private require({ requires = [] }: FieldRead): void {
+    for (const missing of requires) this.failsWhen.add(missing);
   }
 
   private namedField(): NamedField {

@@ -14,12 +14,12 @@ export type ValueKind = 'text' | 'java' | 'js' | 'list' | 'number' | 'other';
 export type Part = string | number;
 
 export interface FieldRead {
-  /** For a Mapper step; null when it has no path for the field. */
+  /** For a step with fields; null when it has no path for the field. */
   readonly path: string | null;
-  /** Null where only a Mapper step can read the field. */
+  /** Null for XML, which only a step with fields reads. */
   readonly script: string | null;
   readonly kind: ValueKind;
-  /** What must be in the message: without it Mirth's whole expression fails, and not only this field is empty. */
+  /** JavaScript conditions under which Mirth's whole expression fails, and not only this field is empty: something it names by a number is not there. */
   readonly requires?: readonly string[];
 }
 
@@ -65,9 +65,11 @@ function hl7Path(parts: readonly Part[], shortest: 2 | 3): string | null {
     `${depth === 0 ? name : name.slice(levels[depth - 1]!.name.length)}${index === null ? '' : `[${String(index + 1)}]`}`).join('');
 }
 
-/** The segments and repetitions a path names by index, as in `OBX[2]` and `PID.3[1]`. */
-function indexedParts(path: string): readonly string[] {
-  return [...path.matchAll(/\]/g)].map((end) => path.slice(0, end.index + 1));
+function hl7Requirements(name: string, path: string): readonly string[] {
+  return [...path.matchAll(/\[(\d+)\]/g)].map(({ index, 1: number }) => {
+    const numbered = path.slice(0, index);
+    return `${name}.${numbered.includes('.') ? 'getRepetitionCount' : 'getSegmentCount'}('${numbered}') < ${String(number)}`;
+  });
 }
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -89,10 +91,18 @@ function xmlPath(parts: readonly Part[]): string | null {
   return names.some((name) => /[:*]/.test(String(name))) ? null : dotted(['*', ...names]);
 }
 
-/** `['row'][1]['name']` of a Delimited message; without an index, the first row. */
-function rowRead(name: string, parts: readonly Part[]): FieldRead | null {
+/** `['row'][1]['name']` of a Delimited message. */
+function rowPlace(parts: readonly Part[]): { readonly index: number | null; readonly column: string } | null {
   const [row, index, column] = parts.length === 2 ? [parts[0], null, parts[1]] : parts;
   if (parts.length > 3 || row !== 'row' || typeof index === 'string' || index === undefined || typeof column !== 'string') return null;
+  return { index, column };
+}
+
+/** Without an index, the first row. */
+function rowRead(name: string, parts: readonly Part[]): FieldRead | null {
+  const place = rowPlace(parts);
+  if (place === null) return null;
+  const { index, column } = place;
   const read = `[${singleQuoted(column)}]`;
   // A row that is not there fails the expression in Mirth when it is named by its index.
   return { path: dotted([index ?? 0, column]), script: `(${name}${index === null ? '[0]?.' : `[${String(index)}]`}${read} ?? '').trim()`, kind: 'text' };
@@ -108,7 +118,7 @@ function columnRead(name: string, parts: readonly Part[]): FieldRead | null {
 
 function hl7Read(name: string, parts: readonly Part[]): FieldRead | null {
   const path = hl7Path(parts, 3);
-  return path === null ? null : { path, script: `(${name}.find('${path}') ?? '').trim()`, kind: 'text', requires: indexedParts(path) };
+  return path === null ? null : { path, script: `(${name}.find('${path}') ?? '').trim()`, kind: 'text', requires: hl7Requirements(name, path) };
 }
 
 function xmlRead(_name: string, parts: readonly Part[]): FieldRead | null {
@@ -138,10 +148,9 @@ export interface FieldTarget {
 }
 
 function rowTarget(parts: readonly Part[]): FieldTarget | null {
-  const [row, index, column] = parts.length === 2 ? [parts[0], null, parts[1]] : parts;
-  if (parts.length > 3 || row !== 'row' || typeof index === 'string' || index === undefined || typeof column !== 'string') return null;
-  const path = dotted([index ?? 0, column]);
-  return path === null ? null : { path, isOnlyRow: index === null };
+  const place = rowPlace(parts);
+  const path = place === null ? null : dotted([place.index ?? 0, place.column]);
+  return path === null ? null : { path, isOnlyRow: place?.index === null };
 }
 
 const PATHS = {

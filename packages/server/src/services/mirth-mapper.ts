@@ -146,10 +146,16 @@ export interface ConvertedValue {
 export function convertExpressions({ mapping, defaultValue, replacements }: StepSettings, views: MessageViews, onMissing: OnMissing): ConvertedValue | string {
   const value = convertExpression(mapping, views, onMissing);
   if (value.kind === 'refused') return `its mapping ${value.why}`;
-  const fallback = convertExpression(defaultValue, views, onMissing);
+  // Mirth reads the default value outside the `try` of a Mapper step, whether it is needed or not.
+  const fallback = convertExpression(defaultValue, views, 'throw');
   if (fallback.kind === 'refused') return `its default value ${fallback.why}`;
   const replaced = replacementsOf(replacements, views);
   return typeof replaced === 'string' ? replaced : { mapping: value, fallback, replacements: replaced };
+}
+
+/** A step with fields leaves out the spaces around what is typed in them, and a name in a JSON message may have some. */
+export function isTyped(field: string): boolean {
+  return field === field.trim();
 }
 
 /** Null when the settings are nothing the fields of a step can say. */
@@ -157,7 +163,7 @@ export function stepFields({ mapping, fallback, replacements }: ConvertedValue):
   if (fallback.kind !== 'text') return null;
   const defaultValue = fallback.text === '' ? null : fallback.text;
   const rest = { replacements: replacements.length === 0 ? null : [...replacements] };
-  if (mapping.kind === 'field') return { sourceField: mapping.path, defaultValue, ...rest };
+  if (mapping.kind === 'field') return !isTyped(mapping.path) ? null : { sourceField: mapping.path, defaultValue, ...rest };
   if (mapping.kind !== 'text') return null;
   const text = mapping.text === '' ? defaultValue : mapping.text;
   return text === null ? null : { sourceField: null, defaultValue: text, ...rest };
@@ -195,7 +201,7 @@ export function convertMapper(node: Record<string, unknown>, views: MessageViews
   if (!isMap(map)) return `it puts its value in ${map}, which is no map here`;
   const converted = convertExpressions(mapper, views, 'empty');
   if (typeof converted === 'string') return converted;
-  const fields = asScript ? null : stepFields(converted);
+  const fields = asScript || !isTyped(variable) ? null : stepFields(converted);
   if (fields) return { ...noFields, type: 'MAPPER', targetField: variable, targetMap: map, ...fields };
   const written = stepScript(converted, putInMap(map, variable), 'empty');
   return typeof written === 'string' ? written : { ...noFields, type: 'JAVASCRIPT', ...written };

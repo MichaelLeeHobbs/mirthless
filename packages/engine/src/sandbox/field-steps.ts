@@ -1,7 +1,8 @@
 // Transformer steps made of fields: the JavaScript each one runs as.
 
-import { parsePath, type Result } from '@galvanigraph/core-util';
-import { fieldWrite } from './field-writes.js';
+import type { Result } from '@galvanigraph/core-util';
+import { pathProblem } from './field-paths.js';
+import { fieldWrite, refused, script, valueAt } from './field-writes.js';
 import { MAPPER_TARGET_MAP, regexError, type MapperTargetMap, type TextReplacement } from '@galvanigraph/core-models';
 
 export interface FieldStep {
@@ -19,7 +20,7 @@ export interface MappedValue {
   readonly failsEmpty: boolean;
   /** Whether the spaces around a text are left out before it counts as empty. */
   readonly trims: boolean;
-  /** JavaScript of what an empty value becomes. */
+  /** JavaScript of what an empty value becomes. It runs also when the value is not empty, as Mirth's does, so one that throws always fails the message. */
   readonly fallback: string;
   readonly replacements: ReadonlyArray<TextReplacement>;
 }
@@ -51,29 +52,13 @@ export function mappedValueScript(value: MappedValue, store: string): string {
   return [
     '{',
     ...read,
+    `  const otherwise = ${value.fallback};`,
     ...(value.trims ? ["  if (typeof value === 'string') value = value.trim();"] : []),
-    `  if (value === undefined || value === null || String(value) === '') value = ${value.fallback};`,
+    `  if (value === undefined || value === null || String(value) === '') value = otherwise;`,
     ...replace,
     `  ${store}`,
     '}',
   ].join('\n');
-}
-
-function refused(message: string): Result<never> {
-  return { ok: false, value: null, error: new Error(message) } as Result<never>;
-}
-
-function script(value: string): Result<string> {
-  return { ok: true, value, error: null };
-}
-
-function hl7PathError(path: string): string | null {
-  try {
-    const parsed = parsePath(path);
-    return parsed.field === undefined ? `"${path}" names a whole segment, not a field` : null;
-  } catch {
-    return `"${path}" is not an HL7 path such as PID.5.1`;
-  }
 }
 
 /**
@@ -97,16 +82,16 @@ function xmlRead(path: string): string {
 
 /** JavaScript that reads a field of `msg`, or why none can. */
 function fieldRead(path: string, dataType: string): Result<string> {
+  const problem = pathProblem({ path, of: 'source' }, dataType);
+  if (problem !== null) return refused(problem);
   switch (dataType) {
-    case 'HL7V2': {
-      const error = hl7PathError(path);
-      return error === null ? script(`msg.find(${JSON.stringify(path)})`) : refused(`its source field ${error}`);
-    }
+    case 'HL7V2':
+      return script(`msg.find(${JSON.stringify(path)})`);
     case 'X12':
       return script(`msg.get(${JSON.stringify(path)})`);
     case 'JSON':
     case 'DELIMITED':
-      return script(`${JSON.stringify(path.split('.'))}.reduce((at, key) => at?.[key], msg)`);
+      return script(valueAt('msg', path.split('.')));
     case 'XML':
       return script(xmlRead(path));
     default:
