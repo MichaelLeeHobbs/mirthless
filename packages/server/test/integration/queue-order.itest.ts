@@ -4,7 +4,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { createChannelSchema } from '@galvanigraph/core-models';
+import { createChannelSchema, type MessageStatus } from '@galvanigraph/core-models';
 import {
   adminActor, closeServer, deleteTestChannel, describeIntegration, heldTransactions, listen, loadServerModules, madeUpChannelIds, unwrap, WAIT,
   type ServerModules, type TestActor,
@@ -28,7 +28,7 @@ describeIntegration('PIPE-QUE-04: the order of a destination that queues on fail
     await mods?.pool.end();
   });
 
-  async function message(channelId: string, status: string, metaDataId = 1): Promise<number> {
+  async function message(channelId: string, status: MessageStatus, metaDataId = 1): Promise<number> {
     const { MessageService } = mods;
     const { messageId } = unwrap(await MessageService.createMessage(channelId, 'itest'));
     unwrap(await MessageService.createConnectorMessage(channelId, messageId, metaDataId, 'Partner', status));
@@ -41,7 +41,7 @@ describeIntegration('PIPE-QUE-04: the order of a destination that queues on fail
   }
 
   describe('a new message', () => {
-    it.each(['QUEUED', 'PENDING'])('waits behind an earlier one that is %s', async (status) => {
+    it.each(['QUEUED', 'PENDING'] as const)('waits behind an earlier one that is %s', async (status) => {
       const channelId = channelIds.next();
       await message(channelId, status);
       const later = await message(channelId, 'RECEIVED');
@@ -50,7 +50,7 @@ describeIntegration('PIPE-QUE-04: the order of a destination that queues on fail
       expect(await statusOf(channelId, later)).toBe('QUEUED');
     });
 
-    it.each(['SENT', 'ERROR', 'FILTERED', 'RECEIVED'])('does not wait for an earlier one that is %s, and is left as it was', async (status) => {
+    it.each(['SENT', 'ERROR', 'FILTERED', 'RECEIVED'] as const)('does not wait for an earlier one that is %s, and is left as it was', async (status) => {
       const channelId = channelIds.next();
       await message(channelId, status);
       const later = await message(channelId, 'RECEIVED');
