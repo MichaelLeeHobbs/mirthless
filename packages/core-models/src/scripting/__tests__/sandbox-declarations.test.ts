@@ -56,6 +56,15 @@ describe('scriptDeclarations', () => {
     expect(check('const first: string | undefined = msg[0]?.["name"];', { dataType: 'DELIMITED' })).toEqual([]);
   });
 
+  it('types tmp as the outbound template, and as msg without one', () => {
+    const surface = { dataType: 'RAW', outboundDataType: 'HL7V2' };
+    expect(check("tmp.set('PID.3', msg.trim());", surface)).toEqual([]);
+    expect(check('tmp.trim();', surface)).toHaveLength(1);
+    expect(check('const text: string = tmp;', { dataType: 'HL7V2', outboundDataType: 'RAW' })).toEqual([]);
+    expect(check('const text: string = tmp;', { dataType: 'HL7V2' })).toHaveLength(1);
+    expect(check('const text: string = msg;', { dataType: 'HL7V2', outboundDataType: 'RAW' })).toHaveLength(1);
+  });
+
   it('leaves msg loosely typed when the script runs for channels of any data type (global scripts)', () => {
     // msg is each channel's own parsed message there; unknown refused even msg.get().
     expect(check("const id = msg.get('PID.3');", {})).toEqual([]);
@@ -154,7 +163,8 @@ describe('scriptSurfaceKey', () => {
       scriptSurfaceKey({}), scriptSurfaceKey({ dataType: 'HL7V2' }),
       scriptSurfaceKey({ dataType: 'HL7V2', destinationSet: true }), scriptSurfaceKey({ dataType: 'JSON' }),
       scriptSurfaceKey({ message: false }), scriptSurfaceKey({ dataType: 'HL7V2', connectorMessage: true }),
+      scriptSurfaceKey({ dataType: 'HL7V2', outboundDataType: 'JSON' }),
     ]);
-    expect(keys.size).toBe(6);
+    expect(keys.size).toBe(7);
   });
 });

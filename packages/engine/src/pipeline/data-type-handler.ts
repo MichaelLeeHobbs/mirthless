@@ -184,6 +184,12 @@ export interface DataTypeOptions {
   readonly hl7?: Hl7Options | undefined;
 }
 
+export interface TypedText {
+  readonly content: string;
+  readonly dataType: string;
+  readonly options?: DataTypeOptions | undefined;
+}
+
 const DEFAULT_DELIMITED = delimitedOptionsSchema.parse({});
 
 /**

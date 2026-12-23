@@ -9,7 +9,7 @@ export const SCRIPT_TEST_KINDS = ['filter', 'transformer', 'script'] as const;
 const dataTypeSchema = z.enum(['RAW', 'HL7V2', 'HL7V3', 'XML', 'JSON', 'DICOM', 'DELIMITED', 'FHIR', 'X12']);
 
 export const scriptTestRunSchema = z.object({
-  // Script and sample together stay under the API's 1 MB JSON body limit.
+  // Script, sample and outbound template together stay under the API's 1 MB JSON body limit.
   script: z.string().max(256 * 1024),
   /** filter: a filter rule; transformer: a transformer step; script: any other script. */
   kind: z.enum(SCRIPT_TEST_KINDS),
@@ -27,6 +27,12 @@ export const scriptTestRunSchema = z.object({
   channelId: idSchema.optional(),
   /** The source transformer's inbound properties as the editor has them, read for the data type as deploy reads them. */
   dataTypeProperties: z.record(z.string(), z.unknown()).optional(),
+  /** Of the transformer being edited, which the script then fills as `tmp` (D-521). */
+  outboundTemplate: z.object({
+    content: z.string().max(128 * 1024),
+    dataType: dataTypeSchema,
+    properties: z.record(z.string(), z.unknown()).default({}),
+  }).optional(),
 });
 
 export type ScriptTestRunInput = z.infer<typeof scriptTestRunSchema>;

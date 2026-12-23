@@ -3,6 +3,7 @@
 import { checkScriptTypesBatch, onlySyntaxWhileBroken, type ScriptTypeError } from '@galvanigraph/engine';
 import { CODE_TEMPLATE_CONTEXT, toScriptLanguage, type ScriptSurface, type TemplateSource } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
+import { builtDataType, routedDataType } from '../lib/outbound-template.js';
 import type { ChannelDetail } from './channel.service.js';
 import type { GlobalScriptsData } from './global-script.service.js';
 
@@ -75,15 +76,18 @@ function joinedSteps(prefix: string, steps: ChannelDetail['transformers'][number
     next += count;
   }
   if (!segments.some((s) => s.typescript)) return null;
-  return { code: `${bodies.join('\n')}\nreturn msg;`, surface, segments };
+  return { code: `${bodies.join('\n')}\nreturn ${surface.outboundDataType === undefined ? 'msg' : 'tmp'};`, surface, segments };
 }
 
 function connectorScripts(channel: ChannelDetail): TypedScript[] {
-  const dataType = channel.inboundDataType;
+  const { inboundDataType: dataType, transformers } = channel;
   const out: TypedScript[] = [];
-  const stageSurface = (connectorId: string | null): ScriptSurface => (connectorId === null
-    ? { dataType, destinationSet: true, templateContext: CODE_TEMPLATE_CONTEXT.SOURCE_FILTER_TRANSFORMER }
-    : { dataType, templateContext: CODE_TEMPLATE_CONTEXT.DESTINATION_FILTER_TRANSFORMER });
+  const stageSurface = (connectorId: string | null): ScriptSurface => {
+    const outboundDataType = builtDataType(transformers.find((t) => t.connectorId === connectorId)) ?? undefined;
+    return connectorId === null
+      ? { dataType, outboundDataType, destinationSet: true, templateContext: CODE_TEMPLATE_CONTEXT.SOURCE_FILTER_TRANSFORMER }
+      : { dataType: routedDataType(channel), outboundDataType, templateContext: CODE_TEMPLATE_CONTEXT.DESTINATION_FILTER_TRANSFORMER };
+  };
   // Each filter rule compiles to its own function, so each is checked alone (D-285).
   for (const filter of channel.filters) {
     for (const [i, rule] of filter.rules.entries()) {
@@ -116,7 +120,7 @@ function javascriptConnectorScripts(channel: ChannelDetail): TypedScript[] {
   for (const dest of channel.destinations) {
     if (dest.connectorType !== 'JAVASCRIPT' || !isTypeScript(toScriptLanguage(dest.properties['scriptLanguage']), connectorScript(dest.properties))) continue;
     out.push(single(`Script of JavaScript destination "${dest.name}"`, connectorScript(dest.properties), {
-      dataType: channel.inboundDataType, connectorMessage: true, templateContext: CODE_TEMPLATE_CONTEXT.DESTINATION_DISPATCHER,
+      dataType: builtDataType(channel.transformers.find((t) => t.connectorId === dest.id)) ?? routedDataType(channel), connectorMessage: true, templateContext: CODE_TEMPLATE_CONTEXT.DESTINATION_DISPATCHER,
     }));
   }
   return out;
@@ -132,7 +136,7 @@ export function typeScriptScripts(channel: ChannelDetail): TypedScript[] {
     const meta = CHANNEL_SCRIPTS[s.scriptType];
     if (!meta || !isTypeScript(s.language, s.script)) return [];
     const surface: ScriptSurface = meta.message
-      ? { dataType: channel.inboundDataType, templateContext: meta.context }
+      ? { dataType: s.scriptType === 'POSTPROCESSOR' ? routedDataType(channel) : channel.inboundDataType, templateContext: meta.context }
       : { message: false, templateContext: meta.context };
     return [single(meta.name, s.script, surface)];
   });
@@ -153,7 +157,7 @@ function attribute(script: TypedScript, errors: readonly ScriptTypeError[]): Scr
   const byLabel = new Map<string, ScriptTypeError[]>();
   for (const error of errors) {
     const segment = script.segments.find((s) => error.line >= s.startLine && error.line < s.startLine + s.lineCount);
-    // An error past the last part is on the engine's own `return msg;`; none is expected.
+    // An error past the last part is on the engine's own `return`; none is expected.
     if (!segment?.typescript) continue;
     const list = byLabel.get(segment.label) ?? [];
     list.push({ ...error, line: error.line - segment.startLine + 1 });

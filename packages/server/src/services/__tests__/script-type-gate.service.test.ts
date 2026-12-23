@@ -65,6 +65,28 @@ describe('typeScriptScripts', () => {
     ]);
   });
 
+  it('checks what reads a message made from an outbound template against the type of that template', async () => {
+    const made = (connectorId: string | null, outboundDataType: string, steps: Step[]): unknown => ({
+      id: `t-${String(connectorId)}`, connectorId, inboundDataType: 'HL7V2', outboundDataType, inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: 'x', steps,
+    });
+    const js = (id: string): unknown => ({ id, name: id, connectorType: 'JAVASCRIPT', properties: { script: 'x', scriptLanguage: 'TYPESCRIPT' } });
+    const c = channel({
+      scripts: ['PREPROCESSOR', 'POSTPROCESSOR'].map((scriptType) => ({ id: scriptType, scriptType, script: 'x', language: 'TYPESCRIPT' })),
+      destinations: [js('d1'), js('d2')],
+      transformers: [made(null, 'JSON', [step('a', "tmp.id = msg.get('MSH.10');")]), made('d1', 'RAW', [step('b', 'const id = tmp + msg.id;')])],
+    } as unknown as Partial<ChannelDetail>);
+    const types = typeScriptScripts(c).map((s) => [s.segments[0]!.label, s.surface.dataType, s.surface.outboundDataType]);
+    expect(types).toEqual([
+      ['Channel preprocessor', 'HL7V2', undefined],
+      ['Channel postprocessor', 'JSON', undefined],
+      ['Source transformer step "a"', 'HL7V2', 'JSON'],
+      ['Destination "d1" transformer step "b"', 'JSON', 'RAW'],
+      ['Script of JavaScript destination "d1"', 'RAW', undefined],
+      ['Script of JavaScript destination "d2"', 'JSON', undefined],
+    ]);
+    expect(await findTypeFailures(typeScriptScripts({ ...c, scripts: [], destinations: [{ id: 'd1', name: 'd1' }] } as unknown as ChannelDetail), [])).toEqual([]);
+  });
+
   // #200: the JavaScript source's polling script and a JavaScript destination's script.
   it('checks TypeScript JavaScript-connector scripts on the surfaces the engine runs them with', () => {
     const c = channel({
