@@ -2,6 +2,7 @@ import type { Control, FieldErrors } from 'react-hook-form';
 import type { ScriptLanguageCode } from '@galvanigraph/core-models';
 import { NEW_SCRIPT_LANGUAGE } from '../../../lib/script-language.js';
 import type { ChannelFormData } from '../../../pages/ChannelEditorPage.js';
+import type { DestinationFormValues } from '../destinations/types.js';
 
 export interface SourceConnectorFormProps {
   readonly properties: Record<string, unknown>;
@@ -108,4 +109,5 @@ export interface SourceTabProps {
   readonly onSourceFilterChange: (filter: FilterFormValues) => void;
   readonly sourceTransformer: TransformerFormValues;
   readonly onSourceTransformerChange: (transformer: TransformerFormValues) => void;
+  readonly destinations: readonly DestinationFormValues[];
 }
