@@ -11,7 +11,8 @@ import { HTTP_DEST_DEFAULTS } from './connector-defaults.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { HeadersEditor, coerceHeaders } from '../../common/HeadersEditor.js';
 import { CertificateSelect } from '../common/CertificateSelect.js';
-import { getStr, getNum, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
+import { ContentTypePatternField } from '../common/ContentTypePatternField.js';
+import { getStr, getNum, getBool, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
 import { DEFAULT_MAX_BODY_BYTES, HTTP_METHODS, HTTP_SCHEMES as SCHEMES, MAX_RESPONSE_BYTES_LIMIT } from '@galvanigraph/core-models';
 
 export function HttpDestinationForm({ properties, onChange }: DestConnectorFormProps): ReactNode {
@@ -26,10 +27,11 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
     }
   }, [properties, onChange]);
 
-  const { update, updateTls, handleText, handleNumber } = propertyUpdaters(properties, onChange);
+  const { update, updateTls, handleText, handleNumber, handleBool } = propertyUpdaters(properties, onChange);
 
   const scheme = getStr(properties, 'scheme', 'HTTP');
   const isHttps = scheme === 'HTTPS';
+  const accepted = properties['acceptedStatusCodes'];
 
   return (
     <Grid container spacing={3}>
@@ -75,6 +77,11 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           onChange={handleText('contentType')}
           helperText="Content-Type header for the request body"
           fullWidth
+        />
+
+        <FormControlLabel
+          control={<Switch checked={getBool(properties, 'binary', false)} onChange={handleBool('binary')} />}
+          label="Binary: decode the content from base64"
           sx={{ mb: 2 }}
         />
 
@@ -119,6 +126,23 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           fullWidth
           sx={{ mb: 2 }}
           slotProps={{ htmlInput: { min: 1, max: MAX_RESPONSE_BYTES_LIMIT } }}
+        />
+
+        <TextField
+          label="Accepted Status Codes"
+          value={Array.isArray(accepted) ? accepted.join(', ') : getStr(properties, 'acceptedStatusCodes', '')}
+          onChange={handleText('acceptedStatusCodes')}
+          placeholder="404, 409"
+          helperText="4xx and 5xx answers that count as sent, beside every 2xx; separate them with commas. A redirect never counts."
+          fullWidth
+          sx={{ mb: 2 }}
+        />
+
+        <ContentTypePatternField
+          label="Binary Response Types"
+          value={getStr(properties, 'responseBinaryContentTypes', '')}
+          onChange={handleText('responseBinaryContentTypes')}
+          effect="An answer of such a type is stored as base64, and any other as text."
         />
       </Grid>
 
