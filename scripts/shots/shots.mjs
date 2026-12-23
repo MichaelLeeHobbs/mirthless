@@ -31,6 +31,7 @@ const MIRTH_HELD = {
   drafts: [{ name: 'Destination "To EHR" transformer step "Units"', left: 3 }, { name: 'Channel preprocessor script', left: 0 }],
 };
 const MIRTH_FILE = { upload: 'Lab Results.xml', text: '<channelGroup/>' };
+
 // MUI puts a thin space before the asterisk.
 const REQUIRED = (label) => `${label}${String.fromCharCode(0x2009)}*`;
 
