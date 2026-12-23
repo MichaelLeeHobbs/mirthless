@@ -16,11 +16,25 @@ export interface Hl7View {
 
 export const FIRST_HL7_VIEW: Hl7View = { as: 'fields', find: '', showEmpty: false };
 
-interface Hl7ContentProps {
+interface Hl7ViewToggleProps {
+  readonly view: Hl7View;
+  readonly onViewChange: (view: Hl7View) => void;
+}
+
+export function Hl7ViewToggle({ view, onViewChange }: Hl7ViewToggleProps): ReactNode {
+  return (
+    <ToggleButtonGroup size="small" exclusive aria-label="Show the message as" value={view.as}
+      onChange={(_e, as: Hl7View['as'] | null) => { if (as !== null) onViewChange({ ...view, as }); }}>
+      <ToggleButton value="fields" sx={{ px: 1.5 }}>Fields</ToggleButton>
+      <ToggleButton value="text" sx={{ px: 1.5 }}>Text</ToggleButton>
+    </ToggleButtonGroup>
+  );
+}
+
+interface Hl7ContentProps extends Hl7ViewToggleProps {
   readonly content: string;
   /** Kept by the caller, so that a search goes along to the next stage or message. */
   readonly view: Hl7View;
-  readonly onViewChange: (view: Hl7View) => void;
   readonly codePoints: boolean;
 }
 
@@ -30,11 +44,7 @@ export function Hl7Content({ content, view, onViewChange, codePoints }: Hl7Conte
   return (
     <Box>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1 }}>
-        <ToggleButtonGroup size="small" exclusive aria-label="Show the message as" value={view.as}
-          onChange={(_e, as: Hl7View['as'] | null) => { if (as !== null) onViewChange({ ...view, as }); }}>
-          <ToggleButton value="fields" sx={{ px: 1.5 }}>Fields</ToggleButton>
-          <ToggleButton value="text" sx={{ px: 1.5 }}>Text</ToggleButton>
-        </ToggleButtonGroup>
+        <Hl7ViewToggle view={view} onViewChange={onViewChange} />
         {view.as === 'fields' ? (
           <>
             <TextField size="small" type="search" label="Find a field" placeholder="PID.5, birth or a value" value={view.find}

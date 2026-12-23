@@ -1,5 +1,5 @@
 {
-  "id": "e6b359fd-8a6a-4a02-baaf-da09794293ec",
+  "id": "1b9cbbaf-c5e2-4529-ad8d-df1490bb6653",
   "prevId": "8347acc9-b1ee-4648-b7aa-d51da5291af3",
   "version": "7",
   "dialect": "postgresql",
@@ -4264,29 +4264,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "channel_revisions_channel_revision_idx": {
-          "name": "channel_revisions_channel_revision_idx",
-          "columns": [
-            {
-              "expression": "channel_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "revision",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
@@ -4383,12 +4361,6 @@
         "undeployed_at": {
           "name": "undeployed_at",
           "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "held_reason": {
-          "name": "held_reason",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         }

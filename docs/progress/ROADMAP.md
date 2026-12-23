@@ -26,7 +26,7 @@ Michael's direction of 2026-12-22 (D-519):
 What is built, in this order:
 
 1. The transformer steps Mirth's own editor makes: Mapper, Message Builder and Iterator (#800, #801).
-2. Contain a bad script (#402, #348).
+2. Contain a bad script (#402, #348): done 2026-12-23.
 3. Script helpers (#343), then the draft conversion of Mirth scripts.
 4. Whole-channel tests and replay (#345). A run of one case over the API is in (D-603); saved cases, the editor, CI and replay are not.
 5. Alerts (#338, #336).
@@ -128,7 +128,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **[V8]** Standard helper library, repeating-segment iteration (SCR4, SCR5): #343, D-530
 - [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
-- [ ] **[V10]** HL7 round-trip corpus test, conformance-profile validation (DT1, DT3): #344, #189 to #191, #194. The HL7 viewer with field names (UI11, #351) is done (D-578); comparing two stages is #834
+- [ ] **[V10]** HL7 round-trip corpus test, conformance-profile validation (DT1, DT3): #344, #189 to #191, #194. The HL7 viewer with field names (UI11, #351) and comparing two stages (#834) are done (D-578, D-646)
 - [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #861. Done in #342: status and headers of answers both ways, several methods, repeated parameters and headers, binary bodies
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349
 - [ ] **[V13]** Docs site, recipe gallery, generated channel docs, guided first channel (DOC1, DOC3, UI13, UI3): docs cleanup is #193, the rest has no issue
