@@ -26,6 +26,7 @@ vi.mock('../../middleware/auth.middleware.js', () => ({
 const { setChannelGroups } = vi.hoisted(() => ({ setChannelGroups: vi.fn() }));
 
 vi.mock('../../services/channel-group.service.js', () => ({ ChannelGroupService: { setChannelGroups } }));
+vi.mock('../../services/grant.service.js', () => ({ GrantService: { givesAccessByGroups: () => Promise.resolve(false) } }));
 // The other channel routes are not under test; any handler will do.
 vi.mock('../../controllers/channel.controller.js', () => ({
   ChannelController: new Proxy({}, { get: () => (_req: unknown, res: express.Response) => { res.status(418).end(); } }),

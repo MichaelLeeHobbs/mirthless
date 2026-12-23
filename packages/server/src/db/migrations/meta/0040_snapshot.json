@@ -1,5 +1,5 @@
 {
-  "id": "26733471-54d3-4140-b17a-96f0dd310ffa",
+  "id": "b5b34aac-624c-4ea1-a2d7-aa3375bce5f8",
   "prevId": "345ccc30-61e0-4597-b81c-513e5138f5b8",
   "version": "7",
   "dialect": "postgresql",
@@ -187,6 +187,12 @@
         },
         "last_used_at": {
           "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checked_at": {
+          "name": "checked_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -4348,6 +4354,12 @@
         "undeployed_at": {
           "name": "undeployed_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "held_reason": {
+          "name": "held_reason",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }

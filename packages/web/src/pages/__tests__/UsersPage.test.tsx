@@ -202,6 +202,13 @@ describe('UsersPage editing your own account', () => {
     expect(screen.getByText(/Change Password in the account menu/)).toBeTruthy();
   });
 
+  it('does not offer to unlock it, and does for someone else', () => {
+    myId = 'u1';
+    renderPage();
+
+    expect(screen.getAllByRole('button', { name: 'Unlock user' }).map((b) => (b as HTMLButtonElement).disabled)).toEqual([true, false]);
+  });
+
   it('still saves the other details, and sends no password', async () => {
     myId = 'u1';
     renderPage();

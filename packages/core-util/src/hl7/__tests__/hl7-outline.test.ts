@@ -87,6 +87,20 @@ describe('a message that is not as it should be', () => {
   });
 });
 
+it('takes a line that only starts as a header for no header (#344)', () => {
+  const [message] = outlineHl7('MSH|^~\\&|LAB\rMSHX|1\rMSH#^~\\&#LAB').messages;
+
+  expect(message?.segments.map(({ name, path }) => [name, path])).toEqual([['MSH', 'MSH'], ['MSHX', null], ['MSH#^~\\&#LAB', null]]);
+});
+
+it('gives no value of a header line that has no separator, as a script reads none', () => {
+  const text = 'MSH|^~\\&|LAB\rMSH';
+  const [message] = outlineHl7(text).messages;
+
+  expect(outlineRows(message!.segments[1]!, message!.encoding!)).toEqual([]);
+  expect(Hl7Message.parse(text).getRaw('MSH[2].1')).toBeUndefined();
+});
+
 describe('a batch', () => {
   const batch = ['FHS|^~\\&|LAB', 'BHS|^~\\&|LAB', 'MSH|^~\\&|A', 'PID|1', 'MSH|^~\\&|B', 'PID|2', 'BTS|2', 'FTS|1'];
 
