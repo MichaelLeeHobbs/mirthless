@@ -15,6 +15,27 @@ Mirthless is not a Mirth Connect clone. It's a **modern, open-source healthcare 
 - Healthcare-first but not healthcare-only — the engine is a general message router
 - Community-driven ecosystem — npm-based plugins, shared channel templates
 
+## Direction
+
+Michael's direction of 2026-12-22 (D-519):
+
+- **Who we win first:** teams on Mirth, OIE and BridgeLink; teams on Rhapsody after them.
+- **When we release:** not for a good while. Many rounds of building and fixing come first, and release work (#340, #341) waits.
+- **Mirth scripts:** the import may turn them into draft GalvaniGraph scripts, with the channel off until a person accepts them. Mirth's old syntax still never runs here.
+
+What is built, in this order:
+
+1. The transformer steps Mirth's own editor makes: Mapper, Message Builder and Iterator (#800, #801).
+2. Contain a bad script (#402, #348).
+3. Script helpers (#343), then the draft conversion of Mirth scripts.
+4. Whole-channel tests and replay (#345).
+5. Alerts (#338, #336).
+6. SQL Server.
+7. HTTP (#342).
+8. Channels in Git (#337, #346).
+9. Hospital sign-in (#140, #148, #142).
+10. The HL7 viewer (#351) and metadata columns.
+
 ---
 
 ## v1.0 — Production Ready
@@ -136,7 +157,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] Stop copying the global and configuration maps into every script run: the cost of a script grows with the size of those maps (needs lazy map access across the sandbox boundary; review item L22)
 - [ ] An overall deadline for one message across all its stages. Each script and each send has its own limit, and a halt now cancels them, but nothing bounds their sum (review item L23)
 - [ ] Run scripts off the main thread (worker threads). A tight loop in a script blocks every channel until its timeout fires (D-212): #348
-- [ ] Mapper transformer steps. A channel with one does not deploy (D-207)
+- [x] ~~Mapper transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-520)
 - [ ] Attachment extraction and batch splitting: library code exists, no channel setting reaches it
 - [ ] `${originalFilename}` for file and SFTP destinations: needs the source map passed to destinations (D-219)
 - [ ] Apply a channel's outbound data type. Destination content is serialized as the inbound type

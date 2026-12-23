@@ -1,6 +1,6 @@
 # Mirth migration
 
-What a Mirth Connect channel export or server backup becomes when it is imported, what the preview must say before that, and how parity is measured. Area code `MIG`. Scripts are kept and rewritten by a person, never translated (README, Out of scope). Who may import, and into which group, is in [access.md](access.md).
+What a Mirth Connect channel export or server backup becomes when it is imported, what the preview must say before that, and how parity is measured. Area code `MIG`. Scripts are kept, and rewritten by a person or as a draft that a person accepts (D-519); Mirth's syntax never runs here (README, Out of scope). Who may import, and into which group, is in [access.md](access.md).
 
 ## Importing (IMP)
 
@@ -30,7 +30,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 | MIG-SAFE-02 | Where the nearest equivalent of a Mirth setting would lose, change, overwrite or expose data without anyone choosing it, the system shall import the safer behaviour, or import the channel disabled, with the reason in its warning and its description, whether it creates the channel or replaces an enabled one. | P1 | Test | Proposed |
 | MIG-SAFE-03 | A connector that used TLS, a checked host key or sign-in in Mirth shall be imported with the same protection, or shall refuse to deploy until a person sets or removes it; it shall never be imported so that it listens or sends without it. | P1 | Test | Proposed |
 | MIG-SAFE-04 | A connector class, file scheme, database vendor or database script mode that the system cannot run (today among them Web Service, JMS, Document Writer, FTP, SMB, S3, WebDAV, SQL Server and Oracle) shall be imported so that its channel refuses to deploy, with a preview warning that names it. | P1 | Test | Proposed |
-| MIG-SAFE-05 | A data type (today NCPDP, HL7 v3 and DICOM), filter rule or transformer step (today Mapper, Iterator, XSLT and External Script) that the system cannot run as Mirth did shall be imported so that its channel refuses to deploy, with a preview warning that names it. | P1 | Test | Proposed |
+| MIG-SAFE-05 | A data type (today NCPDP, HL7 v3 and DICOM), filter rule or transformer step (today Iterator, XSLT and External Script) that the system cannot run as Mirth did shall be imported so that its channel refuses to deploy, with a preview warning that names it. | P1 | Test | Proposed |
 | MIG-SAFE-06 | The preview of a server backup shall list every kind of content in it that the import leaves out, with how many of each (for example alerts, users, plugin settings). | P1 | Test | Proposed |
 | MIG-SAFE-07 | The preview should say for each channel whether it will deploy as imported, deploy after named edits, or not deploy at all, and count per channel and in total the scripts to rewrite and the settings to fill in. | P2 | Test | Proposed |
 
@@ -38,7 +38,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 - MIG-SAFE-02: source: D-301; D-421; docs/user/capabilities.md "Storage mode, encryption and pruning" and "Polling by time of day or cron". Conflict: D-328 says an import over an existing channel keeps its enabled flag (#225), so the hold does not take effect on overwrite; the safer reading of D-301 kept.
 - MIG-SAFE-03: source: D-301, D-408 (an HTTP Listener's sign-in and connector plugins), D-426 and D-476 (TLS in a database URL, on also when Mirth uses it only if the server offers it) and docs/user/capabilities.md "DICOM Listener and Sender" (TLS kept so the deploy refuses); docs/user/capabilities.md sftp row (host key). Conflict: docs/user/capabilities.md "HTTP Sender" lets a Digest sender deploy with its credentials dropped and a warning; the general rule kept.
 - MIG-SAFE-04: source: docs/user/capabilities.md rows for Web Service, JMS, Document Writer, ftp/smb/s3/webdav, SQL Server or Oracle, and JavaScript mode; D-301 (no local folder named after a server). As ROADMAP 1, 2, 6, 7, 11 and 12 ship, the list shrinks and MIG-CON gains the connector. Conflict: docs/user/capabilities.md says a JavaScript-mode Database connector "fails as SQL" and Database URL rows refuse; refusing kept for both.
-- MIG-SAFE-05: source: D-207 (a step the engine cannot run blocks the deploy); docs/user/capabilities.md "NCPDP, HL7 v3 and DICOM data types" ("Not confirmed", no warning) and "Mapper transformer steps" (does not deploy, no warning). Conflict: the capabilities page has NCPDP, HL7 v3 and DICOM passing through as text; D-207's rule kept.
+- MIG-SAFE-05: source: D-207 (a step the engine cannot run blocks the deploy); docs/user/capabilities.md "NCPDP, HL7 v3 and DICOM data types" ("Not confirmed", no warning) and "Iterator, XSLT and External Script transformer steps". A Mapper step is under MIG-SET-09. Conflict: the capabilities page has NCPDP, HL7 v3 and DICOM passing through as text; D-207's rule kept.
 - MIG-SAFE-06: source: README Scope ("Import Mirth Connect channels and server backups and say what must change"); D-301 read for a whole backup. No document says what else a backup holds is left out.
 - MIG-SAFE-07: source: README "Migration engineer" ("Know before cutover what will not work"); docs/research/voice-of-user/ranking.md UPG3. The shape of the estimate is this draft's.
 
@@ -80,6 +80,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 | MIG-SET-06 | The choice of what answers the sender (none, automatic at each of Mirth's three points, the postprocessor, or a named destination) shall be imported as the same choice; any other choice shall answer after the destinations with a warning. | P1 | Test | Proposed |
 | MIG-SET-07 | Message storage mode, encryption, content and attachment removal, initial state and custom metadata columns shall be imported as set in Mirth. | P1 | Test | Proposed |
 | MIG-SET-08 | Pruning shall be on after import only when it deletes nothing Mirth would have kept; otherwise it shall be off with Mirth's message age kept, and the preview shall say why. | P1 | Test | Proposed |
+| MIG-SET-09 | A Mapper step shall put the same value in the same map as in Mirth, but for the differences the capabilities page names: as a Mapper step where its fields say the same, otherwise as a script with the same meaning; where the import cannot read the step, it shall import the channel disabled and name the step and the reason. | P1 | Test | Proposed |
 
 - MIG-SET-01: source: docs/user/capabilities.md rows for data types and "Process Batch on an HL7 v2 source"; D-254; D-257; D-258; scenarios S03, S19, S20, S21. Acknowledgement codes and texts are added under MIG-SAFE-01; docs/design/01-core-models.md lists HL7 v2 data type properties.
 - MIG-SET-02: source: docs/user/capabilities.md "JavaScript filter rules and transformer steps"; D-241; scenarios S03, S13. The response transformer is added under MIG-SAFE-01: docs/user/capabilities.md has the feature ("Response transformers and response modes") but no migration row for it.
@@ -89,16 +90,19 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 - MIG-SET-06: source: docs/user/capabilities.md "Respond from a destination or the postprocessor"; D-239; D-255; scenarios S01, S26.
 - MIG-SET-07: source: docs/user/capabilities.md "Storage mode, encryption and pruning" and "Custom metadata columns"; D-240; D-421 (encrypted attachments and columns, and content removed from filtered messages only, take the safer setting under MIG-SAFE-02); scenario S10.
 - MIG-SET-08: source: D-301; docs/user/capabilities.md "Storage mode, encryption and pruning".
+- MIG-SET-09: source: D-520; #800; docs/user/capabilities.md "Mapper transformer steps"; scenario S30.
 
 ## Scripts (SCR)
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| MIG-SCR-01 | The system shall import every script exactly as Mirth held it, a JavaScript Reader's or Writer's included, except Mirth's default scripts that do nothing, which it leaves out; it shall never rewrite a script. | P1 | Test | Proposed |
+| MIG-SCR-01 | The system shall import every script exactly as Mirth held it, a JavaScript Reader's or Writer's included, except Mirth's default scripts that do nothing, which it leaves out; it shall rewrite one only as MIG-SCR-03 allows. | P1 | Test | Proposed |
 | MIG-SCR-02 | The preview shall name, per channel and per code template, each Mirth-only construct that any script the import brings in uses (channel, filter, transformer, response, connector, global and code template scripts), with what to use instead. | P1 | Test | Proposed |
+| MIG-SCR-03 | The import may turn a Mirth script into a draft script in the system's own API; a channel with a draft shall stay disabled until a person has accepted each one, and the script as Mirth held it shall stay readable beside its draft until then. | P2 | Test | Proposed |
 
-- MIG-SCR-01: source: D-244 (rewriting Mirth scripts at import rejected); D-245; docs/user/capabilities.md "Deploy, undeploy and postprocessor scripts" and "JavaScript Reader and Writer"; scenarios S08, S11.
+- MIG-SCR-01: source: D-244, with the half that rejected rewriting at import reversed by D-519; D-245; docs/user/capabilities.md "Deploy, undeploy and postprocessor scripts" and "JavaScript Reader and Writer"; scenarios S08, S11.
 - MIG-SCR-02: source: D-245; docs/user/capabilities.md "Mirth migration" introduction and "JavaScript Reader and Writer" ("Only for Mirth-only constructs in the script"). Conflict: that row says connector scripts are checked; the code checks channel, filter and transformer scripts only.
+- MIG-SCR-03: source: D-519, the developer's direction of 2026-12-22 ("The import may turn Mirth scripts into draft GalvaniGraph scripts, with the channel off until a person accepts them"). Not built. That the original stays readable is this draft's.
 
 ## Server backups (BAK)
 
