@@ -20,11 +20,12 @@ export async function recordDeletedMessages(tx: Pick<DbTransaction, 'execute'>, 
 export async function recordPurgedChannel(tx: Pick<DbTransaction, 'execute'>, channelId: string): Promise<void> {
   await tx.execute(sql`
     INSERT INTO image_removals (channel_id) SELECT ${channelId}::uuid WHERE ${hasListener(channelId)}
-    ON CONFLICT (channel_id, message_id) DO UPDATE SET created_at = now(), looked_at = NULL
+    ON CONFLICT (channel_id, message_id) DO UPDATE SET created_at = now(), looked_at = NULL, missing_since = NULL
   `);
 }
 
-/** In the transaction that brings a deleted channel back: its next images are not those of the purge. */
-export async function endPurge(tx: Pick<DbTransaction, 'execute'>, channelId: string): Promise<void> {
-  await tx.execute(sql`DELETE FROM image_removals WHERE channel_id = ${channelId} AND message_id IS NULL`);
+/** In the transaction that brings a deleted channel back: its next images are not those of the purge. Whether images of the purge may be left. */
+export async function endPurge(tx: Pick<DbTransaction, 'execute'>, channelId: string): Promise<boolean> {
+  const { rowCount } = await tx.execute(sql`DELETE FROM image_removals WHERE channel_id = ${channelId} AND message_id IS NULL`);
+  return (rowCount ?? 0) > 0;
 }

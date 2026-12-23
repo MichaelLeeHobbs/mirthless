@@ -10,16 +10,15 @@ import { config } from '../config/index.js';
 import { channelDeployments, channels } from '../db/schema/index.js';
 import { getEngine } from '../engine.js';
 import { resolveConfigReferences } from '../lib/config-references.js';
-import { db } from '../lib/db.js';
+import { db, type DbTransaction } from '../lib/db.js';
 import { emitEvent } from '../lib/event-emitter.js';
 import { buildFileRoots } from '../lib/file-roots.js';
 import logger from '../lib/logger.js';
 import { ConfigMapService } from './config-map.service.js';
+import { EventService } from './event.service.js';
 import { inputsLeftBehind, LEFT_BEHIND } from './input-state.js';
 
 const RUN_EVERY_MS = 5 * 60_000;
-/** A mount that is away can look like an empty folder. */
-const FORGET_AFTER_MS = 7 * 24 * 60 * 60_000;
 const ROWS_PER_RUN = 100_000;
 
 /**
@@ -34,15 +33,22 @@ interface Removal {
   readonly correlationId: string | null;
   readonly createdAt: Date;
   readonly firstLook: boolean;
+  /** An earlier run was cut off while it removed its images, and did not record how many. */
+  readonly cutOff: boolean;
+  /** Its images were not found for so long that they are not looked for any more. */
+  readonly givenUp: boolean;
 }
 
-interface Progress {
-  /** Correlation ids. One can have several images, and be in more than one of these. */
-  readonly removed: Set<string>;
-  readonly waiting: Set<string>;
-  readonly failed: Set<string>;
+interface Run {
+  readonly settings: ImageSettings;
+  readonly rowsOf: ReadonlyMap<string, readonly Removal[]>;
+  readonly purge: Removal | undefined;
+  readonly ofPurge: Readonly<Record<string, unknown>>;
+  /** The correlation ids of the images that were found. */
+  readonly found: Set<string>;
   readonly failures: string[];
   images: number;
+  waiting: boolean;
 }
 
 interface Configured {
@@ -70,106 +76,149 @@ async function imageSettings(channelId: string): Promise<ImageSettings | null> {
 }
 
 async function dueRemovals(channelId: string): Promise<readonly Removal[]> {
-  const { rows } = await db.execute<{ message_id: string | null; correlation_id: string | null; created_at: string; first_look: boolean }>(sql`
-    SELECT message_id, correlation_id, created_at, looked_at IS NULL AS first_look FROM image_removals
-    WHERE channel_id = ${channelId} AND ${DUE} ORDER BY message_id NULLS FIRST LIMIT ${ROWS_PER_RUN}
+  const { rows } = await db.execute<{ message_id: string | null; correlation_id: string | null; created_at: string; first_look: boolean; removing: boolean; given_up: boolean }>(sql`
+    SELECT message_id, correlation_id, created_at, looked_at IS NULL AS first_look, removing, coalesce(missing_since < now() - interval '7 days', false) AS given_up
+    FROM image_removals WHERE channel_id = ${channelId} AND ${DUE} ORDER BY message_id NULLS FIRST LIMIT ${ROWS_PER_RUN}
   `);
   return rows.map((row) => ({
-    messageId: row.message_id === null ? null : Number(row.message_id), correlationId: row.correlation_id, createdAt: new Date(row.created_at), firstLook: row.first_look,
+    messageId: row.message_id === null ? null : Number(row.message_id), correlationId: row.correlation_id, createdAt: new Date(row.created_at),
+    firstLook: row.first_look, cutOff: row.removing, givenUp: row.given_up,
   }));
 }
 
+/** A purge is told by its time too: the channel can have been brought back, deleted and purged again since. */
 function theseRows(channelId: string, rows: readonly Removal[]): SQL {
   const messageIds = `{${rows.flatMap(({ messageId }) => messageId ?? []).join(',')}}`;
-  const purge = rows.some(({ messageId }) => messageId === null);
-  return sql`channel_id = ${channelId} AND (message_id = ANY(${messageIds}::bigint[]) OR (${purge} AND message_id IS NULL))`;
+  const purge = rows.find(({ messageId }) => messageId === null);
+  const isPurge = purge === undefined ? sql`false` : sql`(message_id IS NULL AND date_trunc('milliseconds', created_at) = ${purge.createdAt.toISOString()}::timestamptz)`;
+  return sql`channel_id = ${channelId} AND (message_id = ANY(${messageIds}::bigint[]) OR ${isPurge})`;
 }
 
-async function endRows(channelId: string, ended: readonly Removal[], stay: readonly Removal[]): Promise<void> {
-  if (ended.length > 0) await db.execute(sql`DELETE FROM image_removals WHERE ${theseRows(channelId, ended)}`);
-  if (stay.length > 0) await db.execute(sql`UPDATE image_removals SET looked_at = now() WHERE ${theseRows(channelId, stay)}`);
+type Executor = Pick<typeof db, 'execute'>;
+
+async function endRows(executor: Executor, channelId: string, rows: readonly Removal[]): Promise<void> {
+  if (rows.length > 0) await executor.execute(sql`DELETE FROM image_removals WHERE ${theseRows(channelId, rows)}`);
 }
 
-function tellRemoved(settings: ImageSettings, images: number, of: Readonly<Record<string, unknown>>): void {
-  emitEvent({
+async function lookAgainTomorrow(executor: Executor, channelId: string, rows: readonly Removal[], images: 'waiting' | 'missing'): Promise<void> {
+  if (rows.length === 0) return;
+  const missingSince = images === 'missing' ? sql`coalesce(missing_since, now())` : sql`NULL`;
+  await executor.execute(sql`UPDATE image_removals SET looked_at = now(), missing_since = ${missingSince} WHERE ${theseRows(channelId, rows)}`);
+}
+
+/** False when the purge among them is not there any more, because the channel was brought back. */
+async function beginRemoving(channelId: string, rows: readonly Removal[]): Promise<boolean> {
+  const { rows: begun } = await db.execute<{ message_id: string | null }>(sql`UPDATE image_removals SET removing = true WHERE ${theseRows(channelId, rows)} RETURNING message_id`);
+  return !rows.some(({ messageId }) => messageId === null) || begun.some(({ message_id: id }) => id === null);
+}
+
+async function tellRemoved(tx: DbTransaction, { settings, ofPurge }: Run, images: number, rows: readonly Removal[]): Promise<void> {
+  await EventService.createInTx(tx, {
     // Under DELETE and MOVE an image that was still there may not have reached every destination.
     level: 'WARN', name: EVENT_NAME.DICOM_IMAGES_REMOVED, outcome: 'SUCCESS',
     userId: null, channelId: settings.channelId, serverId: null, ipAddress: null,
-    attributes: { images, action: settings.postAction === 'MOVE' ? 'moved' : 'deleted', postAction: settings.postAction, ...of },
+    attributes: {
+      images, action: settings.postAction === 'MOVE' ? 'moved' : 'deleted', postAction: settings.postAction,
+      messageIds: rows.flatMap(({ messageId }) => messageId ?? []), ...ofPurge, ...(rows.some(({ cutOff }) => cutOff) ? { cutOff: true } : {}),
+    },
   });
 }
 
-async function removeBatch(settings: ImageSettings, images: ReadonlyMap<string, readonly string[]>, progress: Progress): Promise<{ readonly ids: readonly string[]; readonly count: number }> {
-  const states = await inputsLeftBehind(settings.channelId, [...images.keys()]);
+/** False when the run has to end. */
+async function removeBatch(run: Run, images: ReadonlyMap<string, readonly string[]>): Promise<boolean> {
+  const { settings, rowsOf, purge } = run;
+  const { channelId } = settings;
+  const states = await inputsLeftBehind(channelId, [...images.keys()]);
   if (!states.ok) throw states.error;
   const goes = (id: string): boolean => {
     const state = states.value.get(id);
     return state === LEFT_BEHIND.NO_MESSAGE || (state === LEFT_BEHIND.DONE && settings.postAction !== 'WITH_MESSAGE');
   };
-  const results = await Promise.all([...images].map(async ([id, files]) => {
-    if (!goes(id)) {
-      progress.waiting.add(id);
-      return 0;
+  const rowsWith = (ids: readonly string[]): Removal[] => ids.flatMap((id) => rowsOf.get(id) ?? []);
+  const ids = [...images.keys()];
+  for (const id of ids) run.found.add(id);
+  const going = ids.filter(goes);
+  run.waiting ||= going.length < ids.length;
+  await lookAgainTomorrow(db, channelId, rowsWith(ids.filter((id) => !goes(id))), 'waiting');
+  if (going.length === 0) return true;
+
+  const begun = [...rowsWith(going), ...(purge === undefined ? [] : [purge])];
+  if (!(await beginRemoving(channelId, begun))) return false;
+  const failedIds = new Set<string>();
+  let removed = 0;
+  await Promise.all(going.flatMap((id) => (images.get(id) ?? []).map(async (file) => {
+    const failure = await actOnImage(file, settings);
+    if (failure === null) removed += 1;
+    else {
+      failedIds.add(id);
+      run.failures.push(failure.message);
     }
-    const failures = (await Promise.all(files.map((file) => actOnImage(file, settings)))).filter((failure) => failure !== null);
-    if (failures.length > 0) progress.failed.add(id);
-    progress.failures.push(...failures.map(({ message }) => message));
-    if (failures.length < files.length) progress.removed.add(id);
-    return files.length - failures.length;
-  }));
-  const ids = [...images.keys()].filter((_id, i) => (results[i] ?? 0) > 0);
-  return { ids, count: results.reduce((sum, n) => sum + n, 0) };
+  })));
+  run.images += removed;
+  await db.transaction(async (tx) => {
+    if (removed > 0) await tellRemoved(tx, run, removed, begun);
+    await endRows(tx, channelId, rowsWith(going.filter((id) => !failedIds.has(id))));
+    await tx.execute(sql`UPDATE image_removals SET removing = false, missing_since = NULL WHERE ${theseRows(channelId, begun)}`);
+  });
+  return true;
 }
 
-/** Which rows are carried out, and which stay to be looked at again. One of which an image failed is due in the next run. */
-function sortRows(rows: readonly Removal[], { removed, waiting, failed }: Progress): { readonly ended: readonly Removal[]; readonly stay: readonly Removal[]; readonly forgotten: readonly Removal[] } {
-  const groups = { ended: [] as Removal[], stay: [] as Removal[], forgotten: [] as Removal[] };
-  const has = (ids: ReadonlySet<string>, { correlationId }: Removal): boolean => (correlationId === null ? ids.size > 0 : ids.has(correlationId));
-  for (const row of rows) {
-    if (has(failed, row)) continue;
-    if (has(waiting, row)) groups.stay.push(row);
-    else if (has(removed, row)) groups.ended.push(row);
-    else if (row.createdAt.getTime() < Date.now() - FORGET_AFTER_MS) groups.forgotten.push(row);
-    else groups.stay.push(row);
+/** The rows whose images were not in the folder. */
+async function settleMissing(run: Run): Promise<void> {
+  const { settings: { channelId, postAction }, rowsOf, found } = run;
+  const rows = [...rowsOf].flatMap(([id, of]) => (found.has(id) ? [] : of));
+  const cutOff = rows.filter((row) => row.cutOff);
+  const givenUp = rows.filter((row) => !row.cutOff && row.givenUp);
+  await db.transaction(async (tx) => {
+    if (cutOff.length > 0) await tellRemoved(tx, run, 0, cutOff);
+    await endRows(tx, channelId, [...cutOff, ...givenUp]);
+    await lookAgainTomorrow(tx, channelId, rows.filter((row) => !row.cutOff && !row.givenUp), 'missing');
+  });
+  if (postAction === 'WITH_MESSAGE' && givenUp.length > 0) {
+    logger.warn({ channelId, messageIds: givenUp.map(({ messageId }) => messageId) }, 'The DICOM images of deleted messages were not in the storage directory in 7 days, and are not looked for any more');
   }
-  return groups;
+}
+
+async function settlePurge(run: Run, purge: Removal): Promise<void> {
+  const { settings: { channelId } } = run;
+  // Due again in the next run.
+  if (run.failures.length > 0) return;
+  await db.transaction(async (tx) => {
+    // Told also when it found nothing, so that it shows that it was carried out.
+    if (run.images === 0 && (purge.firstLook || purge.cutOff)) await tellRemoved(tx, run, 0, [purge]);
+    if (run.waiting) await lookAgainTomorrow(tx, channelId, [purge], 'waiting');
+    else if (run.images > 0 || purge.cutOff || purge.givenUp) await endRows(tx, channelId, [purge]);
+    else await lookAgainTomorrow(tx, channelId, [purge], 'missing');
+  });
 }
 
 async function removeOf(channelId: string): Promise<void> {
   const rows = await dueRemovals(channelId);
   const settings = await imageSettings(channelId);
   if (settings === null || await imagesStay(settings)) {
-    await endRows(channelId, rows, []);
+    await endRows(db, channelId, rows);
     return;
   }
-  const messagesOf = new Map<string, number[]>();
-  for (const { correlationId, messageId } of rows) {
-    if (correlationId !== null && messageId !== null) messagesOf.set(correlationId, [...messagesOf.get(correlationId) ?? [], messageId]);
+  const rowsOf = new Map<string, Removal[]>();
+  for (const row of rows) {
+    if (row.correlationId !== null) rowsOf.set(row.correlationId, [...rowsOf.get(row.correlationId) ?? [], row]);
   }
   const purge = rows.find(({ messageId }) => messageId === null);
   const ofPurge = purge === undefined ? {} : { purge: true, waitingAssociations: await forgetWaitingAssociations(settings, purge.createdAt) };
-  const progress: Progress = { removed: new Set(), waiting: new Set(), failed: new Set(), failures: [], images: 0 };
-  for await (const images of storedImages(settings, { correlationIds: new Set(messagesOf.keys()), writtenBefore: purge?.createdAt })) {
-    if (stopping) return;
-    const { ids, count } = await removeBatch(settings, images, progress);
-    progress.images += count;
-    if (count > 0) tellRemoved(settings, count, { messageIds: ids.flatMap((id) => messagesOf.get(id) ?? []), ...ofPurge });
+  const run: Run = { settings, rowsOf, purge, ofPurge, found: new Set(), failures: [], images: 0, waiting: false };
+  for await (const images of storedImages(settings, { correlationIds: new Set(rowsOf.keys()), writtenBefore: purge?.createdAt })) {
+    if (stopping || !(await removeBatch(run, images))) return;
   }
-  // A purge that found nothing is told too, so that it shows that it was carried out.
-  if (purge?.firstLook === true && progress.images === 0 && progress.failures.length === 0) tellRemoved(settings, 0, ofPurge);
-  const { ended, stay, forgotten } = sortRows(rows, progress);
-  await endRows(channelId, [...ended, ...forgotten], stay);
-  if (settings.postAction === 'WITH_MESSAGE' && forgotten.length > 0) {
-    logger.warn({ channelId, messageIds: forgotten.map(({ messageId }) => messageId) }, 'The DICOM images of deleted messages were not in the storage directory in 7 days, and are not looked for any more');
-  }
-  if (progress.failures.length > 0) throw new Error(`${String(progress.failures.length)} DICOM image(s) could not be removed: ${progress.failures.slice(0, 5).join('; ')}`);
+  await settleMissing(run);
+  if (purge !== undefined) await settlePurge(run, purge);
+  if (run.failures.length > 0) throw new Error(`${String(run.failures.length)} DICOM image(s) could not be removed: ${run.failures.slice(0, 5).join('; ')}`);
 }
 
 /** Channels whose failure was told, until a run of theirs works again. */
 const failing = new Set<string>();
 
 function tellFailure(channelId: string, error: Error): void {
-  logger.error({ channelId, ...errorInfo(error) }, 'The DICOM images of deleted messages could not be removed; they are kept, and it is tried again');
+  logger.error({ channelId, ...errorInfo(error) }, 'Not every DICOM image of the deleted messages could be removed; it is tried again');
   if (failing.has(channelId)) return;
   failing.add(channelId);
   emitEvent({

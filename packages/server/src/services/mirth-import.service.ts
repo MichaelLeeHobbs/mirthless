@@ -1060,7 +1060,7 @@ function whyKeepImages(entry: ChannelExportEntry): string | null {
 
 /** How long the messages of the channel are kept, and so an image that goes with its message. */
 function keptFor({ pruningEnabled, pruningMaxAgeDays }: ChannelExportEntry): string {
-  return pruningEnabled && pruningMaxAgeDays !== null ? `the pruner deletes both once the message is ${String(pruningMaxAgeDays)} day(s) old` : 'pruning is off for this channel, so both stay until someone deletes the message or turns pruning on';
+  return pruningEnabled && pruningMaxAgeDays !== null ? `the pruner deletes both once the message is ${String(pruningMaxAgeDays)} day(s) old, once pruning is switched on for the server, which it is not on a new install` : 'pruning is off for this channel, so both stay until someone deletes the message or turns pruning on';
 }
 
 /** Mirth writes no file for an image, whatever its `dest` says: it is part of the message there, and goes with it. */

@@ -1,4 +1,4 @@
-import { bigint, index, pgTable, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, pgTable, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 
 /**
  * Deleted messages of DICOM channels whose stored images may have to go: nothing else tells a deleted
@@ -14,7 +14,10 @@ export const imageRemovals = pgTable('image_removals', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   /** When its images were last looked for and it had to stay. */
   lookedAt: timestamp('looked_at', { withTimezone: true }),
+  /** Since when it was not found. A folder that is away can look empty. */
+  missingSince: timestamp('missing_since', { withTimezone: true }),
+  /** Set before its images are touched, so that a run that is cut off is known of. */
+  removing: boolean('removing').notNull().default(false),
 }, (table) => [
   unique('image_removals_channel_message_key').on(table.channelId, table.messageId).nullsNotDistinct(),
-  index('image_removals_looked_idx').on(table.lookedAt),
 ]);

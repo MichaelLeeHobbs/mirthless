@@ -621,7 +621,7 @@ With `WITH_MESSAGE` it stays as long as any of these messages is there. With `DE
 
 #### When the messages of an image are deleted
 
-The deletion of a message is recorded with it, and the server removes the image some minutes later, also when the channel is stopped, disabled or deleted (D-558, D-559):
+The deletion of a message is recorded with it, and the server removes the image some minutes later, also when the channel is stopped, disabled or deleted (D-558, D-559). An image that then still waits for another channel goes up to a day after that channel is done with it:
 
 | `postAction` | The image |
 |---|---|
@@ -630,10 +630,10 @@ The deletion of a message is recorded with it, and the server removes the image 
 | `WITH_MESSAGE` | is deleted once no channel has a message about it |
 | `NONE` | stays |
 
-Each removal is a `DICOM_IMAGES_REMOVED` event of the channel: how many images, deleted or moved, and the ids of their messages. It is a warning because, with `DELETE` and `MOVE`, an image that was still there may not have reached every destination. When the messages of a deleted channel are purged, every image that it stored until then goes, with the associations that still waited for a message.
+Each removal is a `DICOM_IMAGES_REMOVED` event of the channel: how many images, deleted or moved, and the ids of their messages. It is a warning because, with `DELETE` and `MOVE`, an image that was still there may not have reached every destination. `cutOff` in it says that the server was stopped hard in the middle of an earlier removal for these messages, so more images may have gone than `images` says. With `NONE` there is no event, since nothing is removed. When the messages of a deleted channel are purged, every image that it stored until then goes, with the associations that still waited for a message.
 
 - **A folder that is out of reach** loses nothing: the images stay and it is tried every 5 minutes. A `DICOM_IMAGES_REMOVED` event with the outcome FAILURE says so once, and an ERROR in the server log at each try. If the folder is gone for good, make an empty one at its path. An image that is not in the folder is looked for once a day, and given up after 7 days.
-- **Only the folder the channel has now is looked in.** The images stay when `storageDir` is changed, when the source gets another type and is deployed, or when a deleted channel is imported again under a new id. Remove them by hand.
+- **Only the folder the channel has now is looked in.** The images stay when `storageDir` is changed, when the source gets another type and is deployed, or when a deleted channel is imported again under a new id. They also stay when a purged channel is imported again under its own id before they were removed, as after a purge while the folder was out of reach; the import says so. Remove them by hand.
 - **An image that you put back** to reprocess the message of another channel can be deleted when the message in the Listener's channel was deleted in the last 7 days.
 - **Messages that were deleted before this version** left no record, so their images stay and are counted in the warning above.
 

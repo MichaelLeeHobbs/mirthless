@@ -88,7 +88,7 @@ describeIntegration('The stored images of deleted messages (real Postgres)', () 
   const del = async (channelId: string, messageId: number): Promise<void> => { unwrap(await reprocess.deleteMessage(channelId, messageId, actor)); };
   const left = async (dir = storageDir): Promise<string[]> => (await fs.readdir(dir)).filter((name) => name.endsWith('.dcm')).map((name) => path.join(dir, name)).sort();
   const olderBy = async (interval: string): Promise<void> => {
-    await mods.pool.query('UPDATE image_removals SET created_at = created_at - $2::interval, looked_at = looked_at - $2::interval WHERE channel_id = ANY($1::uuid[])', [made, interval]);
+    await mods.pool.query('UPDATE image_removals SET created_at = created_at - $2::interval, looked_at = looked_at - $2::interval, missing_since = missing_since - $2::interval WHERE channel_id = ANY($1::uuid[])', [made, interval]);
   };
   const rowsOf = async (channelId: string): Promise<number> => (await mods.pool.query('SELECT 1 FROM image_removals WHERE channel_id = $1', [channelId])).rowCount ?? 0;
   /** As the job finds it some minutes after the deletion. */
@@ -259,19 +259,86 @@ describeIntegration('The stored images of deleted messages (real Postgres)', () 
       await expect.poll(() => eventsOf(id)).toEqual([expect.objectContaining({ images: 0, purge: true, outcome: 'SUCCESS' })]);
     });
 
-    it('takes no image that comes after it, and none at all once the channel is brought back', async () => {
+    it('takes no image that comes after it', async () => {
+      const { id } = await failed();
+      await purge(id);
+      const after = await image(id, randomUUID());
+      await olderBy('2 minutes');
+      await fs.utimes(after, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+      unwrap(await removal.removeImagesOfDeleted());
+
+      expect(await left()).toEqual([after]);
+    });
+
+    it('takes no image any more once the channel is brought back, which the import says', async () => {
       const { id, file } = await failed();
       const entry = channelExportSchema.parse(JSON.parse(JSON.stringify(unwrap(await exporter.exportChannel(id))))).channels[0]!;
       await purge(id);
-      const later1 = await image(id, randomUUID());
-      await fs.utimes(later1, new Date(), new Date());
       expect(await rowsOf(id)).toBe(1);
 
-      expect(unwrap(await importer.importChannels([entry], 'OVERWRITE', actor, {}))).toMatchObject({ errors: [] });
+      expect(unwrap(await importer.importChannels([entry], 'OVERWRITE', actor, {}))).toMatchObject({
+        errors: [], notices: [expect.stringContaining('were not all removed yet, and now stay in its storage folder')],
+      });
       await later();
 
       expect(await rowsOf(id)).toBe(0);
-      expect(await left()).toEqual([file, later1].sort());
+      expect(await left()).toEqual([file]);
+    });
+  });
+
+  describe('a run that does not get to its end', () => {
+    it('removes nothing when it cannot say so first', async () => {
+      const { id, messageId, file } = await failed();
+      await del(id, messageId);
+      await olderBy('2 minutes');
+      await mods.pool.query(`ALTER TABLE image_removals ADD CONSTRAINT itest_761 CHECK (NOT removing)`);
+      try {
+        unwrap(await removal.removeImagesOfDeleted());
+      } finally {
+        await mods.pool.query('ALTER TABLE image_removals DROP CONSTRAINT itest_761');
+      }
+
+      expect(await left()).toEqual([file]);
+      expect(await rowsOf(id)).toBe(1);
+    });
+
+    it.each([['all', 0], ['some', 1]])('is told by the next one when it had removed %s of the images', async (_which, images) => {
+      const { id, correlationId, messageId, file } = await failed();
+      const other = await image(id, correlationId);
+      await del(id, messageId);
+      // What a server that was killed between the removal and its record leaves.
+      await mods.pool.query('UPDATE image_removals SET removing = true WHERE channel_id = $1', [id]);
+      await fs.rm(file);
+      if (images === 0) await fs.rm(other);
+
+      await later();
+
+      expect(await left()).toEqual([]);
+      expect(await rowsOf(id)).toBe(0);
+      expect(await eventsOf(id)).toEqual([expect.objectContaining({ images, messageIds: [messageId], cutOff: true })]);
+    });
+
+    it('counts the images that went, keeps the message of one that could not, and takes that at the next run', async () => {
+      const moveToDirectory = path.join(storageDir, 'done');
+      const { id, correlationId, messageId, file } = await failed({ postAction: 'MOVE', moveToDirectory });
+      await image(id, correlationId);
+      await fs.mkdir(moveToDirectory);
+      const taken = path.join(moveToDirectory, path.basename(file));
+      await fs.writeFile(taken, 'another');
+      await del(id, messageId);
+
+      await later();
+      expect(await left()).toEqual([file]);
+      expect(await rowsOf(id)).toBe(1);
+      await expect.poll(() => eventsOf(id)).toEqual(expect.arrayContaining([
+        { level: 'WARN', outcome: 'SUCCESS', images: 1, action: 'moved', postAction: 'MOVE', messageIds: [messageId] },
+        { level: 'ERROR', outcome: 'FAILURE', errorMessage: expect.stringContaining('1 DICOM image(s) could not be removed') },
+      ]));
+
+      await fs.rm(taken);
+      unwrap(await removal.removeImagesOfDeleted());
+      expect(await left()).toEqual([]);
+      expect(await rowsOf(id)).toBe(0);
     });
   });
 
@@ -316,11 +383,34 @@ describeIntegration('The stored images of deleted messages (real Postgres)', () 
       const { id, messageId, file } = await failed();
       await fs.rm(file);
       await del(id, messageId);
+      await later();
 
-      await olderBy('8 days');
+      await olderBy('6 days');
+      unwrap(await removal.removeImagesOfDeleted());
+      expect(await rowsOf(id)).toBe(1);
+
+      await olderBy('2 days');
+      unwrap(await removal.removeImagesOfDeleted());
+      expect(await rowsOf(id)).toBe(0);
+    });
+
+    it('may be empty at one look after weeks in which the image waited, and the image goes all the same', async () => {
+      const { id, correlationId, messageId, file } = await failed();
+      const next = await channel({ type: 'CHANNEL' });
+      const there = await message(next, correlationId, 'ERROR');
+      await del(id, messageId);
+      await later();
+      await olderBy('20 days');
+      const away = path.join(root, path.basename(file));
+      await fs.rename(file, away);
       unwrap(await removal.removeImagesOfDeleted());
 
-      expect(await rowsOf(id)).toBe(0);
+      await fs.rename(away, file);
+      await del(next, there);
+      await olderBy('25 hours');
+      unwrap(await removal.removeImagesOfDeleted());
+
+      expect(await left()).toEqual([]);
     });
 
     it('is the one that was deployed last, and not one that was only saved since', async () => {

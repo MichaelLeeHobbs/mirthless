@@ -1344,7 +1344,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
 
       it('says when the pruner deletes the images of a channel that Mirth pruned', () => {
         const pruned = (x: string): string => x.replace(SOURCE, listener('/data/dicom')).replace('<initialState>STARTED</initialState>', '<initialState>STARTED</initialState><pruneMetaDataDays>14</pruneMetaDataDays><archiveEnabled>false</archiveEnabled><pruneErroredMessages>true</pruneErroredMessages>');
-        expect(warningsWith(convertXml(pruned), 'postAction WITH_MESSAGE')).toEqual([expect.stringContaining('the pruner deletes both once the message is 14 day(s) old')]);
+        expect(warningsWith(convertXml(pruned), 'postAction WITH_MESSAGE')).toEqual([expect.stringContaining('the pruner deletes both once the message is 14 day(s) old, once pruning is switched on for the server')]);
       });
 
       it('carries the Sender\'s host, port and both AE titles', () => {

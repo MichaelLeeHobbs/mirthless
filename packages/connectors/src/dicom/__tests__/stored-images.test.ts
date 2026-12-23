@@ -4,12 +4,17 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exists } from '../../__fixtures__/exists.js';
 import { LISTENER_CHANNEL } from '../../__fixtures__/stored-image.js';
 import { actOnImage, type ImageSettings } from '../image-action.js';
 import { imageFileName } from '../image-name.js';
 import { forgetWaitingAssociations, storedImages, type WantedImages } from '../stored-images.js';
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...original, stat: vi.fn(original.stat) };
+});
 
 const PURGED = new Date('2026-01-02T00:00:00Z');
 const BEFORE = new Date('2026-01-01T00:00:00Z');
@@ -74,18 +79,20 @@ describe('the images of deleted messages', () => {
     expect((await found(of(theirs.id, kept.id, waiting.id))).files).toEqual([]);
   });
 
-  it('come some at a time', async () => {
-    const { id } = await image();
-    await Promise.all(Array.from({ length: 500 }, () => image({ id })));
+  it('come some messages at a time, and those of one message together', async () => {
+    const [first, second] = [await image(), await image()];
+    await Promise.all(Array.from({ length: 501 }, (_, i) => image({ id: i % 2 === 0 ? first.id : second.id })));
+    const others = await Promise.all(Array.from({ length: 300 }, () => image()));
 
-    expect(await found(of(id))).toMatchObject({ batches: 2, files: expect.objectContaining({ length: 501 }) });
+    expect(await found(of(first.id))).toMatchObject({ batches: 1, files: expect.objectContaining({ length: 252 }) });
+    expect(await found(of(first.id, second.id, ...others.map(({ id }) => id)))).toMatchObject({ batches: 2, files: expect.objectContaining({ length: 803 }) });
   });
 
   it('are not said to be gone when the folder is, and the error names no image', async () => {
     const { id } = await image();
     await fs.rm(settings.storageDir, { recursive: true });
 
-    await expect(found(of(id))).rejects.toThrow('opendir failed: ENOENT');
+    await expect(found(of(id))).rejects.toThrow('scandir failed: ENOENT');
   });
 
   it('are not looked for outside FILE_CONNECTOR_ROOTS', async () => {
@@ -105,6 +112,19 @@ describe('the images of a purged channel', () => {
     await image({ written: BEFORE, channelId: randomUUID() });
 
     expect((await found({ correlationIds: new Set(), writtenBefore: PURGED })).files).toEqual([old.file, waiting.file].sort());
+  });
+
+  it('are not passed over when one cannot be looked at', async () => {
+    await image({ written: BEFORE });
+    const failure = Object.assign(new Error('EIO: i/o error, stat'), { code: 'EIO', syscall: 'stat' });
+
+    vi.mocked(fs.stat).mockRejectedValueOnce(failure);
+    await expect(found({ correlationIds: new Set(), writtenBefore: PURGED })).rejects.toThrow('EIO');
+
+    await waitingList(randomUUID());
+    // The first look only sorts the lists.
+    vi.mocked(fs.stat).mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+    await expect(forgetWaitingAssociations(settings, PURGED)).rejects.toThrow('EIO');
   });
 
   it('take the waiting associations from before the purge with them, and no later one', async () => {

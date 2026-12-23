@@ -1,5 +1,5 @@
 {
-  "id": "303655b5-8294-463e-bc0c-bf958bb94cb5",
+  "id": "4379a047-4981-4e8b-9585-20a575f5616f",
   "prevId": "70d6c94b-4159-4f6f-9ee0-42141b197947",
   "version": "7",
   "dialect": "postgresql",
@@ -4350,25 +4350,22 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "missing_since": {
+          "name": "missing_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "removing": {
+          "name": "removing",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
-      "indexes": {
-        "image_removals_looked_idx": {
-          "name": "image_removals_looked_idx",
-          "columns": [
-            {
-              "expression": "looked_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
