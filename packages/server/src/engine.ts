@@ -142,6 +142,8 @@ export interface DeployedChannel {
   readonly scripts: ChannelScripts;
   readonly processMessage: (rawContent: string, sourceMap?: Record<string, unknown>, originalMessageId?: number) => Promise<Result<SourceDispatchOutcome>>;
   readonly variablesUsed: VariablesUsed;
+  /** By `metaDataId`: the destinations whose content only names what they send, with `missingInput` of each. */
+  readonly missingInput: ReadonlyMap<number, (content: string) => Promise<string | null>>;
   /**
    * Recover messages a prior crash left unprocessed. Runs on the first start
    * after deploy (call it after the runtime has started): destination
@@ -1042,6 +1044,8 @@ export class EngineManager {
     });
     const variablesUsed: VariablesUsed = (metaDataId, messageId, content) =>
       destinations.get(metaDataId)?.variablesUsed(messageFor(metaDataId, messageId, content)) ?? [];
+    const missingInput = new Map([...destinations].flatMap(([metaDataId, destination]) =>
+      (destination.missingInput ? [[metaDataId, destination.missingInput.bind(destination)] as const] : [])));
 
     const pipelineConfig: PipelineConfig = {
       channelId: channel.id,
@@ -1244,7 +1248,7 @@ export class EngineManager {
       return recovering;
     };
 
-    this.runtimes.set(channel.id, { channelId: channel.id, runtime, config: channel, globalChannelMap: gcm, globalMapProxy: globalMapProxyInstance, configMap: maps.configMap, alertManager, queueConsumers, scripts, processMessage, variablesUsed, recoverOnce, resetClaimsOnce, activity });
+    this.runtimes.set(channel.id, { channelId: channel.id, runtime, config: channel, globalChannelMap: gcm, globalMapProxy: globalMapProxyInstance, configMap: maps.configMap, alertManager, queueConsumers, scripts, processMessage, variablesUsed, missingInput, recoverOnce, resetClaimsOnce, activity });
     if (alertChanges !== this.alertChanges) void this.refreshAlerts();
     this.silenceTimer ??= setInterval(() => { void this.checkSilentChannels(); }, SILENCE_CHECK_INTERVAL_MS).unref();
   }

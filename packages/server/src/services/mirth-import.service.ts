@@ -305,8 +305,10 @@ function convertChannel(
   }
 
   const destinations = convertDestinations(mirthChannel, { channelName: name, inboundDataType, warnings });
+  const images = sourceConnectorResult.type === 'DICOM' ? imageAction(destinations, name) : null;
+  if (images) warnings.push(images.warning);
   const response = mapResponseVariable(sourceConnector, destinations, name, warnings);
-  const sourceConnectorProperties = withSourceResponseMode(sourceConnectorResult, response.responseMode);
+  const sourceConnectorProperties = { ...withSourceResponseMode(sourceConnectorResult, response.responseMode), ...(images ? { postAction: images.postAction } : {}) };
   // The deploy would refuse it: imported enabled, it would fail at the next deploy instead.
   const batchHold = batchRefusal({ inboundDataType, sourceConnectorType: sourceConnectorResult.type, sourceConnectorProperties });
   const allHolds = [...disabling, ...(batchHold === null ? [] : [batchHold])];
@@ -1032,13 +1034,8 @@ function smtpProperties(propsNode: Record<string, unknown>): Record<string, unkn
   return result;
 }
 
-/**
- * The files always stay (`postAction` NONE), never the DICOM source's default DELETE: a
- * message here is the file's path, so a queued Sender or a reprocess needs the file after the
- * source is done.
- */
 function dicomListenerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = { postAction: 'NONE' };
+  const result: Record<string, unknown> = {};
   const port = getString(getNestedRecord(propsNode, 'listenerConnectorProperties') ?? {}, 'port');
   if (port) result['port'] = numberOrReference(port);
   const dest = getString(propsNode, 'dest');
@@ -1046,6 +1043,17 @@ function dicomListenerProperties(propsNode: Record<string, unknown>): Record<str
   const aeTitle = getString(propsNode, 'applicationEntity');
   if (aeTitle) result['aeTitle'] = aeTitle;
   return { ...result, ...dicomTls(propsNode) };
+}
+
+/**
+ * Mirth writes no file for an image, whatever its `dest` says, so DELETE leaves what it leaves. But only
+ * a DICOM Sender is sure to be done with the path once its message is (D-554).
+ */
+function imageAction(destinations: ChannelExportEntry['destinations'], channelName: string): { readonly postAction: 'DELETE' | 'NONE'; readonly warning: string } {
+  const says = `Channel "${channelName}": the DICOM Listener writes each image to its storage folder, where Mirth writes none`;
+  return destinations.length > 0 && destinations.every(({ connectorType }) => connectorType === 'DICOM')
+    ? { postAction: 'DELETE', warning: `${says}, and deletes it once every destination has sent it (postAction DELETE). After that the message cannot be reprocessed; set NONE to keep the images, and remove them yourself` }
+    : { postAction: 'NONE', warning: `${says}, and they stay for ever (postAction NONE), because not every destination is a DICOM Sender and another one may use the path later. Remove them yourself, or set DELETE if nothing uses a file after its message has ended` };
 }
 
 /** Kept so the DICOM schema refuses it: the connector has no TLS, so the channel must not run in plaintext (D-274). */

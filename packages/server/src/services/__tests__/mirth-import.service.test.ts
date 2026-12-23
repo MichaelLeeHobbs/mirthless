@@ -1307,15 +1307,30 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
         .replace(SOURCE, src)
         .replace('<transportName>TCP Listener</transportName>', '<transportName>DICOM Listener</transportName>')
         .replace(FIRST_DEST, dst);
+      /** Both destinations of the fixture are Senders. */
+      const toArchive = (x: string): string => dicom(listener('/data/dicom'), sender())(x).replace(FIRST_DEST, sender());
 
-      it('carries the Listener\'s port, AE title and storage folder, keeping stored files as Mirth does', () => {
-        const result = convertXml(dicom(listener('/data/dicom'), sender()));
+      it('carries the Listener\'s port, AE title and storage folder, and removes each image once it is sent, for Mirth stores none', () => {
+        const result = convertXml(toArchive);
         const channel = result.channels[0];
         expect(channel?.sourceConnectorType).toBe('DICOM');
-        expect(channel?.sourceConnectorProperties).toEqual({ port: 11104, storageDir: '/data/dicom', postAction: 'NONE', aeTitle: 'HUB_SCP' });
+        expect(channel?.sourceConnectorProperties).toEqual({ port: 11104, storageDir: '/data/dicom', postAction: 'DELETE', aeTitle: 'HUB_SCP' });
         expect(validateConnectorProperties('DICOM', 'source', channel?.sourceConnectorProperties ?? {})).toMatchObject({ ok: true });
+        expect(warningsWith(result, 'postAction DELETE')).toEqual([expect.stringContaining('cannot be reprocessed')]);
         // The class names DICOM, so nothing says it falls back to JavaScript.
         expect(warningsWith(result, 'JAVASCRIPT')).toEqual([]);
+      });
+
+      it.each<[string, (xml: string) => string]>([
+        ['another destination may have only the path of the image', (x) => x.replace(SOURCE, listener('/data/dicom'))],
+        ['another destination stands beside the Sender', dicom(listener('/data/dicom'), sender())],
+        ['no destination', (x) => toArchive(x).replace(/<destinationConnectors>[^]*<\/destinationConnectors>/, '<destinationConnectors/>')],
+      ])('keeps the images and says that they stay: %s', (_case, change) => {
+        const result = convertXml(change);
+        expect(result.channels[0]?.sourceConnectorType).toBe('DICOM');
+        expect(result.channels[0]?.sourceConnectorProperties['postAction']).toBe('NONE');
+        expect(warningsWith(result, 'postAction NONE')).toEqual([expect.stringContaining('stay for ever')]);
+        expect(warningsWith(result, 'postAction DELETE')).toEqual([]);
       });
 
       it('carries the Sender\'s host, port and both AE titles', () => {
@@ -1331,11 +1346,9 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
         expect(dest?.properties).toMatchObject({ calledAETitle: 'DCMRCV', callingAETitle: 'DCMSND' });
       });
 
-      it('says messages are file paths here, and that a Listener with no storage folder needs one, still keeping its files', () => {
+      it('says messages are file paths here, and that a Listener with no storage folder needs one', () => {
         const result = convertXml(dicom(listener(''), sender()));
         expect(result.channels[0]?.sourceConnectorProperties['storageDir']).toBeUndefined();
-        // Mirth's default folder is blank; the files must still stay, or a queued Sender finds none.
-        expect(result.channels[0]?.sourceConnectorProperties['postAction']).toBe('NONE');
         expect(warningsWith(result, 'storageDir')).toHaveLength(1);
         expect(warningsWith(result, 'file path')).toHaveLength(1);
       });

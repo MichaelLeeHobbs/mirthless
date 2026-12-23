@@ -185,4 +185,9 @@ export interface DestinationConnectorRuntime extends ConnectorLifecycle {
    * does not send a message whose variables were not kept to a destination that names any.
    */
   variablesUsed(message: ConnectorMessage): readonly string[];
+  /**
+   * For a connector whose content only names what it sends: what of it is gone, as text for whoever wants
+   * the message sent again, or null. It is null too when that cannot be told: the send then says why (D-553).
+   */
+  missingInput?(content: string): Promise<string | null>;
 }
