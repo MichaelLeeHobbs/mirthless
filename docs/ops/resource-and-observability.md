@@ -88,6 +88,16 @@ An alert on errors tells of the first failure of a destination, not of the 5,000
 
 Each is sent once until things are back to normal, or again at each re-alert interval if you set one. A stopped channel has no alert on its queues or its silence.
 
+## Alert before a certificate expires
+
+Add an alert with the trigger **A certificate expires soon** (D-661), for every channel or for some. It is sent 30 days before a certificate expires, again 7 days before, and once it has expired: once each, also after a restart, and one alert for all the channels that use the certificate. The text names them and says what to do. Replacing the certificate ends it, and the new one begins again.
+
+- **What it covers:** a certificate of the Certificates page that an enabled connector of a deployed channel uses, a stopped channel too. An alert on every channel also covers the CA that the alert email trusts.
+- **What it does not:** the PEM text in a TCP/MLLP connector, a certificate that the operating system or `NODE_EXTRA_CA_CERTS` trusts, the certificate of a reverse proxy in front of this server, and the one that a partner's server shows. Where the store holds a chain, only its first certificate counts.
+- **A new alert** says at once what is already due: for a certificate with 5 days left it sends one alert, not two.
+- **Checked** at start and every hour. An ERROR line, `The certificates could not be checked for the alerts on them`, means that these alerts are blind until a later check succeeds.
+- In a webhook, `${link}` opens the Certificates page, and `${dedupKey}` is the same for one alert and certificate. Nothing is sent when it is over, so close an incident in PagerDuty yourself.
+
 ## Send an alert to a paging or chat service
 
 Add an action of the type **Webhook** to an alert (D-528). It needs `CONTENT_ENCRYPTION_KEY`, because the URL often is a password in itself. **Service** fills in the body; you can change it.

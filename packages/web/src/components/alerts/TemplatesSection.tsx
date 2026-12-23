@@ -16,6 +16,8 @@ export interface TemplateFormValues {
 
 interface TemplatesSectionProps {
   readonly values: TemplateFormValues;
+  /** Not for an alert that is sent a fixed number of times. */
+  readonly hasLimits: boolean;
   readonly onChange: (values: TemplateFormValues) => void;
 }
 
@@ -34,13 +36,13 @@ function helperFor(template: string, hint: string): { readonly text: string; rea
   return { text: `Not a variable, will be sent as written: ${list}`, warn: true };
 }
 
-export function TemplatesSection({ values, onChange }: TemplatesSectionProps): ReactNode {
+export function TemplatesSection({ values, hasLimits, onChange }: TemplatesSectionProps): ReactNode {
   const [activeField, setActiveField] = useState<TemplateField>('bodyTemplate');
   const subjectField = useInsertAtCaret(values.subjectTemplate, (subjectTemplate) => { onChange({ ...values, subjectTemplate }); });
   const bodyField = useInsertAtCaret(values.bodyTemplate, (bodyTemplate) => { onChange({ ...values, bodyTemplate }); });
 
   const subject = helperFor(values.subjectTemplate, 'Leave empty to use "Alert: <alert name>".');
-  const body = helperFor(values.bodyTemplate, 'Leave empty for a summary of the alert, channel, error and time.');
+  const body = helperFor(values.bodyTemplate, 'Leave empty for a summary of the alert.');
 
   return (
     <Box>
@@ -83,6 +85,14 @@ export function TemplatesSection({ values, onChange }: TemplatesSectionProps): R
         />
       </Box>
 
+      {hasLimits ? <LimitFields values={values} onChange={onChange} /> : null}
+    </Box>
+  );
+}
+
+function LimitFields({ values, onChange }: Omit<TemplatesSectionProps, 'hasLimits'>): ReactNode {
+  return (
+    <>
       <Typography variant="subtitle2" gutterBottom>Limits</Typography>
       <Grid container spacing={2}>
         <Grid
@@ -128,6 +138,6 @@ export function TemplatesSection({ values, onChange }: TemplatesSectionProps): R
           />
         </Grid>
       </Grid>
-    </Box>
+    </>
   );
 }

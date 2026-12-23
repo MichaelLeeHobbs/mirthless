@@ -149,5 +149,5 @@ After deploying a TCP/MLLP or HTTPS listener with TLS, check from another machin
 - [ ] Every network interface that carries PHI has TLS on, using the switch the table in section 2 names for its connector (`tls` for TCP/MLLP, `scheme: 'HTTPS'` for HTTP, `useTls` for Kafka and AMQP, `tls: true` for DATABASE, `secure` or `requireTLS` for SMTP and EMAIL).
 - [ ] Dispatcher `rejectUnauthorized` left at its `true` default (verify server certs).
 - [ ] Connectors without TLS (DICOM) and file mounts carrying PHI are secured at the network layer.
-- [ ] Certificates are rotated before expiry and stored outside the repo / image.
+- [ ] Certificates are rotated before expiry and stored outside the repo / image. An alert tells you in time for those of the Certificates page ([how](resource-and-observability.md#alert-before-a-certificate-expires)).
 - [ ] TLS 1.2+ only (the shipped nginx snippet pins `TLSv1.2 TLSv1.3`).

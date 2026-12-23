@@ -13,6 +13,8 @@ import {
   SourceHealth,
   AlertDeliveries,
   AlertManager,
+  coversChannel,
+  dispatchCertificateNotice,
   OpenAlerts,
   UndeliverableError,
   DestinationRedispatcher,
@@ -81,6 +83,8 @@ import { ResourceService } from './services/resource.service.js';
 import { DataSourceService } from './services/data-source.service.js';
 import { AlertDeliveryService } from './services/alert-delivery.service.js';
 import { AlertService, type EnabledAlert } from './services/alert.service.js';
+import { loadedAlert } from './lib/loaded-alert.js';
+import { CertificateNoticeService } from './services/certificate-notice.service.js';
 import { EmailService } from './services/email.service.js';
 import { sendWebhook } from './lib/alert-webhook.js';
 import { QueueManagerService, QUEUE_READ_MS } from './services/queue-manager.service.js';
@@ -579,6 +583,7 @@ function whyQueueHeld(dest: ChannelDetail['destinations'][number] | undefined): 
 
 /** Of silence and of error rates. The queues have an interval of their own, a setting. */
 const ALERT_CHECK_INTERVAL_MS = 30_000;
+const CERTIFICATE_CHECK_INTERVAL_MS = 3_600_000;
 /** Besides what a start and a stop go through. */
 const SENDS_FROM_QUEUES: ReadonlySet<string> = new Set(['STARTED', 'PAUSED']);
 /** A read on a dead connection would keep every later change from the running channels. */
@@ -623,6 +628,7 @@ export class EngineManager {
   private readonly openAlerts = new Map<string, OpenAlerts>();
   private alertTimer: ReturnType<typeof setInterval> | undefined;
   private queueTimer: ReturnType<typeof setTimeout> | undefined;
+  private certificateTimer: ReturnType<typeof setInterval> | undefined;
   /** The run of each channel, by its signal, whose queues were last checked. */
   private readonly queuesCheckedIn = new WeakMap<DeployedChannel, AbortSignal>();
   /** Shared by every channel. */
@@ -1287,6 +1293,24 @@ export class EngineManager {
     }
   }
 
+  /** Once the channels are deployed: an alert can be sent into one. */
+  watchCertificates(): void {
+    this.certificateTimer ??= setInterval(() => { void this.checkCertificates(); }, CERTIFICATE_CHECK_INTERVAL_MS).unref();
+    void this.checkCertificates();
+  }
+
+  /** Never rejects. */
+  async checkCertificates(now: number = Date.now()): Promise<void> {
+    const due = await CertificateNoticeService.takeDue(now);
+    if (!due.ok) {
+      logger.error(errorInfo(due.error), 'The certificates could not be checked for the alerts on them: it is tried again in an hour');
+      return;
+    }
+    for (const { alert, notice } of due.value) {
+      dispatchCertificateNotice(alert, notice, { logger, deliver: (delivery) => { this.alertDeliveries.start(delivery); } });
+    }
+  }
+
   /** A channel that was stopped since the last check begins again, also when it runs by now. */
   private watchesQueuesNow(deployed: DeployedChannel): boolean {
     const { runtime, alertManager, channelId } = deployed;
@@ -1655,7 +1679,7 @@ export class EngineManager {
     if (!sent.ok) throw isRefused(sent.error) ? new UndeliverableError(sent.error.message, { cause: sent.error }) : sent.error;
   }
 
-  private async sendAlertIntoChannel(channelId: string, targetChannelId: string, content: string): Promise<void> {
+  private async sendAlertIntoChannel(channelId: string | null, targetChannelId: string, content: string): Promise<void> {
     if (targetChannelId === channelId) throw new UndeliverableError('An alert cannot be sent into the channel it is about');
     const target = this.runtimes.get(targetChannelId);
     if (!target || whyNotTaking(target.runtime) !== null) {
@@ -1664,7 +1688,7 @@ export class EngineManager {
     const unstorable = content.includes('\u0000') && storesPlainText(target.config);
     if (unstorable) logger.warn({ channelId, targetChannelId }, 'An alert holds U+0000, which its target channel cannot store as text: it is sent with U+2400 for each');
     // Of no message's hops: the alert about a routing loop would be refused by the limit that ended the loop.
-    const sent = await withHopsOf({}, () => target.processMessage(unstorable ? shownNul(content) : content, { alertSourceChannelId: channelId }));
+    const sent = await withHopsOf({}, () => target.processMessage(unstorable ? shownNul(content) : content, channelId === null ? {} : { alertSourceChannelId: channelId }));
     if (!sent.ok) throw sent.error;
   }
 
@@ -1674,6 +1698,8 @@ export class EngineManager {
     this.alertTimer = undefined;
     if (this.queueTimer) clearTimeout(this.queueTimer);
     this.queueTimer = undefined;
+    if (this.certificateTimer) clearInterval(this.certificateTimer);
+    this.certificateTimer = undefined;
     if (this.globalMap) {
       const proxy = await this.globalMap.catch(() => null);
       this.globalMap = undefined;
@@ -1714,28 +1740,8 @@ async function queueCheckMs(): Promise<number> {
   return (isQueueCheckSeconds(seconds) ? Number(seconds) : QUEUE_CHECK_SECONDS.default) * 1_000;
 }
 
-/** An alert that names no channel is about every channel. */
 function alertsFor(channelId: string, alerts: readonly EnabledAlert[]): readonly LoadedAlert[] {
-  return alerts
-    .filter((alert) => alert.channelIds.length === 0 || alert.channelIds.includes(channelId))
-    .map((alert) => ({
-      id: alert.id,
-      name: alert.name,
-      enabled: alert.enabled,
-      trigger: alert.trigger,
-      channelIds: alert.channelIds,
-      actions: alert.actions.map((a) => ({
-        id: a.id,
-        actionType: a.actionType as 'EMAIL' | 'CHANNEL' | 'WEBHOOK',
-        sealed: a.sealed,
-        recipients: a.recipients,
-        properties: a.properties,
-      })),
-      subjectTemplate: alert.subjectTemplate,
-      bodyTemplate: alert.bodyTemplate,
-      reAlertIntervalMs: alert.reAlertIntervalMs,
-      maxAlerts: alert.maxAlerts,
-    }));
+  return alerts.map(loadedAlert).filter((alert) => coversChannel(alert, channelId));
 }
 
 function logStoreFailure(failure: StoreFailure): void {

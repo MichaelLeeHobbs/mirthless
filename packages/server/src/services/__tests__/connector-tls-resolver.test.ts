@@ -8,7 +8,7 @@ vi.mock('../certificate.service.js', () => ({
   CertificateService: { getMaterialById: (...args: unknown[]) => mockGetMaterialById(...args) },
 }));
 
-const { resolveHttpDestinationTls, resolveHttpSourceTls, resolveQueueTls, privateKeyCertificateIds, assertCertificatesInScope, SOURCE_TLS_RESOLVERS, DESTINATION_TLS_RESOLVERS } = await import('../connector-tls-resolver.js');
+const { certificatesInUse, TAKES_CERTIFICATES, resolveHttpDestinationTls, resolveHttpSourceTls, resolveQueueTls, privateKeyCertificateIds, assertCertificatesInScope, SOURCE_TLS_RESOLVERS, DESTINATION_TLS_RESOLVERS } = await import('../connector-tls-resolver.js');
 
 function okMaterial(certificatePem: string, privateKeyPem: string | null): unknown {
   return { ok: true, value: { certificatePem, privateKeyPem }, error: null };
@@ -286,6 +286,28 @@ describe('reading the stored tls bag', () => {
     mockGetMaterialById.mockResolvedValueOnce(okMaterial('CA-PEM', null));
     const result = await resolveHttpDestinationTls({ scheme: 'HTTPS', url: 'https://x', tls: { caCertId: CA_ID, cert: 'C', note: 'x' } });
     expect(result.ok && result.value['tls']).toEqual({ rejectUnauthorized: true, ca: 'CA-PEM' });
+  });
+});
+
+describe('certificatesInUse', () => {
+  const tls = { caCertId: 'ca', clientCertId: 'client', serverCertId: '' };
+
+  it('knows every type that takes certificates from the store', () => {
+    expect(Object.keys(TAKES_CERTIFICATES).sort()).toEqual([...new Set([...Object.keys(SOURCE_TLS_RESOLVERS), ...Object.keys(DESTINATION_TLS_RESOLVERS)])].sort());
+  });
+
+  it.each([
+    ['HTTP', { scheme: 'HTTPS', tls }, ['client', 'ca']],
+    ['HTTP', { scheme: 'HTTP', tls }, []],
+    ['KAFKA', { useTls: true, tls }, ['client', 'ca']],
+    ['AMQP', { useTls: false, tls }, []],
+    ['SMTP', { secure: false, tls: { caCertId: 'ca' } }, ['ca']],
+    ['HTTP', { scheme: 'HTTPS', tls: { serverCertId: 'server' } }, ['server']],
+    ['HTTP', { scheme: 'HTTPS' }, []],
+    ['DATABASE', { tls: true }, []],
+    ['TCP_MLLP', { tls: { enabled: true, caCertId: 'ca' } }, []],
+  ])('of %s with %j: %j', (type, props, ids) => {
+    expect(certificatesInUse(type, props)).toEqual(ids);
   });
 });
 

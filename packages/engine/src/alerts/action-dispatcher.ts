@@ -28,6 +28,34 @@ export function dispatchActions(alert: LoadedAlert, event: ChannelErrorEvent, de
   }
 }
 
+/** A certificate that expires soon, or has. */
+export interface CertificateNotice {
+  readonly certificateId: string;
+  /** Fits where a paging tool or a chat shows one line. */
+  readonly summary: string;
+  readonly text: string;
+  readonly usedBy: { readonly ids: string; readonly names: string };
+  readonly timestamp: number;
+}
+
+/** One for all the channels that use the certificate. */
+export function dispatchCertificateNotice(alert: LoadedAlert, notice: CertificateNotice, deps: Omit<ActionDispatcherDeps, 'channelName'>): void {
+  const { certificateId, summary, text, usedBy, timestamp } = notice;
+  const time = alertTime(timestamp);
+  const values: AlertValues = {
+    alertName: alert.name, channelName: usedBy.names, channelId: usedBy.ids, errorType: 'CERTIFICATE_EXPIRY', summary, errorMessage: text, timestamp: time,
+  };
+  const subject = alert.subjectTemplate ? fill(alert.subjectTemplate, values) : `Alert: ${alert.name}`;
+  const body = alert.bodyTemplate ? fill(alert.bodyTemplate, values) : [`Alert: ${alert.name}`, text, `Time: ${time ?? 'invalid timestamp'}`].join('\n');
+  for (const action of alert.actions) {
+    if (action.actionType === 'LOG') {
+      deps.logger.warn({ alertId: alert.id, alertName: alert.name, certificateId }, `Alert "${alert.name}": ${text}`);
+      continue;
+    }
+    deps.deliver({ id: randomUUID(), alert: { id: alert.id, name: alert.name }, action, channelId: null, certificateId, subject, body, values, cleared: false });
+  }
+}
+
 export function asksWhenCleared({ actionType, properties }: AlertAction): boolean {
   return actionType === 'WEBHOOK' && properties?.['whenCleared'] === true;
 }

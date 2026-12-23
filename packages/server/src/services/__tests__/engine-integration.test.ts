@@ -67,6 +67,7 @@ vi.mock('@galvanigraph/engine', async (importOriginal) => ({
     return { start: vi.fn(), stop: vi.fn().mockResolvedValue(undefined), halt: vi.fn().mockResolvedValue(undefined) };
   }),
   ScriptRunLog: vi.fn().mockImplementation(function () { return { run: () => null }; }),
+  coversChannel: (await importOriginal<typeof import('@galvanigraph/engine')>()).coversChannel,
   diffMap: (await importOriginal<typeof import('@galvanigraph/engine')>()).diffMap,
   runWithSharedMaps: (await importOriginal<typeof import('@galvanigraph/engine')>()).runWithSharedMaps,
   isRefusedCall: (await importOriginal<typeof import('@galvanigraph/engine')>()).isRefusedCall,

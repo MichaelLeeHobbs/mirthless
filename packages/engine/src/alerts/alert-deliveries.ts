@@ -16,8 +16,9 @@ export interface DeliveryRecord {
   readonly id: string;
   readonly alert: Pick<LoadedAlert, 'id' | 'name'>;
   readonly action: AlertAction;
-  /** The channel the alert is about. */
-  readonly channelId: string;
+  /** The channel the alert is about. Null: it is about a certificate, which several can use. */
+  readonly channelId: string | null;
+  readonly certificateId?: string;
   /** It says that the alert is over. Null: a crash cut it short, and which it was is not kept. */
   readonly cleared: boolean | null;
 }

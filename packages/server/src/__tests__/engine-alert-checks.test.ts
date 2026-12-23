@@ -2,7 +2,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EngineManager, type DeployedChannel } from '../engine.js';
+import type { LoadedAlert } from '@galvanigraph/engine';
 import { logger } from '../lib/logger.js';
+import { AlertDeliveryService } from '../services/alert-delivery.service.js';
+import { CertificateNoticeService } from '../services/certificate-notice.service.js';
+import { EmailService } from '../services/email.service.js';
 import { QUEUE_READ_MS, QueueManagerService } from '../services/queue-manager.service.js';
 import { SettingsService } from '../services/settings.service.js';
 
@@ -33,6 +37,62 @@ function deploy(engine: EngineManager, channelId: string, { state = 'STARTED', w
 }
 
 const never = (): Promise<never> => new Promise(() => undefined);
+
+describe('the check of the certificates (SEC-CRT-02)', () => {
+  const takeDue = vi.spyOn(CertificateNoticeService, 'takeDue');
+  const sendMail = vi.spyOn(EmailService, 'sendMail');
+  const logged = vi.spyOn(logger, 'error');
+  const alert: LoadedAlert = {
+    id: 'alert-1', name: 'Certificates', enabled: true, trigger: { type: 'CERTIFICATE_EXPIRY' }, channelIds: [], subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
+    actions: [{ id: 'act-1', actionType: 'EMAIL', recipients: ['oncall@example.test'], properties: null }],
+  };
+  const notice = { certificateId: 'cert-1', summary: 'It expires', text: 'It expires, so replace it', usedBy: { ids: 'a', names: 'Lab' }, timestamp: NOW };
+
+  beforeEach(() => {
+    logged.mockReturnValue(undefined);
+    for (const step of ['opened', 'delivered'] as const) vi.spyOn(AlertDeliveryService, step).mockResolvedValue(undefined);
+    sendMail.mockResolvedValue({ ok: true, value: undefined, error: null });
+  });
+  afterEach(() => { vi.clearAllMocks(); });
+
+  it('sends what is due', async () => {
+    takeDue.mockResolvedValue({ ok: true, value: [{ alert, notice }], error: null });
+    const engine = new EngineManager();
+
+    await engine.checkCertificates(NOW);
+    await engine.dispose();
+
+    expect(takeDue).toHaveBeenCalledWith(NOW);
+    expect(sendMail.mock.calls.map(([to, subject, body]) => [to, subject, body])).toEqual([
+      [['oncall@example.test'], 'Alert: Certificates', 'Alert: Certificates\nIt expires, so replace it\nTime: 1970-01-01T00:00:05.000Z'],
+    ]);
+  });
+
+  it('says that it could not check', async () => {
+    takeDue.mockResolvedValue({ ok: false, value: null, error: new Error('database away') } as never);
+
+    await new EngineManager().checkCertificates(NOW);
+
+    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ errMsg: 'database away' }), expect.stringContaining('could not be checked'));
+  });
+
+  it('checks at once and then every hour, until the server stops', async () => {
+    vi.useFakeTimers();
+    try {
+      takeDue.mockResolvedValue({ ok: true, value: [], error: null });
+      const engine = new EngineManager();
+      engine.watchCertificates();
+      expect(takeDue).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2 * 3_600_000);
+      expect(takeDue).toHaveBeenCalledTimes(3);
+      await engine.dispose();
+      await vi.advanceTimersByTimeAsync(2 * 3_600_000);
+      expect(takeDue).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('the alert checks of the running channels', () => {
   const readQueues = vi.spyOn(QueueManagerService, 'readQueues');

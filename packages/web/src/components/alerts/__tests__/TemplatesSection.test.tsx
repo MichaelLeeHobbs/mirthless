@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); });
 
 function renderSection(values: TemplateFormValues): ReturnType<typeof vi.fn> {
   const onChange = vi.fn();
-  render(<ThemeProvider theme={darkTheme}><TemplatesSection values={values} onChange={onChange} /></ThemeProvider>);
+  render(<ThemeProvider theme={darkTheme}><TemplatesSection values={values} hasLimits onChange={onChange} /></ThemeProvider>);
   return onChange;
 }
 

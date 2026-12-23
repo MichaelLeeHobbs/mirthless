@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { dispatchActions, substituteAlertTemplate, type ActionDispatcherDeps } from '../action-dispatcher.js';
+import { dispatchActions, dispatchCertificateNotice, substituteAlertTemplate, type ActionDispatcherDeps } from '../action-dispatcher.js';
 import type { AlertDelivery } from '../alert-deliveries.js';
 import type { AlertAction, LoadedAlert, ChannelErrorEvent } from '../alert-evaluator.js';
 import { ALERT_TEMPLATE_VARIABLES } from '@galvanigraph/core-models';
@@ -169,5 +169,47 @@ describe('dispatchActions', () => {
     expect(obj['alertId']).toBe('alert-999');
     expect(obj['alertName']).toBe('Critical Alert');
     expect(obj['channelId']).toBe('ch-xyz');
+  });
+});
+
+describe('dispatchCertificateNotice', () => {
+  const notice = {
+    certificateId: 'cert-1', summary: 'The certificate "lab" expires in 7 days', text: 'The certificate "lab" expires in 7 days. It is used by the channels ADT and Lab.',
+    usedBy: { ids: 'ch-1, ch-2', names: 'ADT and Lab' }, timestamp: 1709337600000,
+  };
+
+  it('SEC-CRT-02: hands over one delivery for each action, about the certificate and none of its channels', () => {
+    const deliver = vi.fn<(delivery: AlertDelivery) => void>();
+    const actions: AlertAction[] = [
+      { id: 'a1', actionType: 'EMAIL', recipients: ['admin@test.com'], properties: null },
+      { id: 'a2', actionType: 'WEBHOOK', recipients: [], properties: null },
+    ];
+
+    dispatchCertificateNotice(makeAlert({ actions }), notice, makeDeps({ deliver }));
+
+    const sent = deliver.mock.calls.map(([delivery]) => delivery);
+    expect(sent.map(({ action }) => action.id)).toEqual(['a1', 'a2']);
+    expect(sent[0]).toMatchObject({
+      channelId: null, certificateId: 'cert-1', cleared: false, subject: 'Alert: Test Alert', body: `Alert: Test Alert\n${notice.text}\nTime: 2024-03-02T00:00:00.000Z`,
+    });
+  });
+
+  it('fills the templates of the alert with the channels that use it', () => {
+    const deliver = vi.fn<(delivery: AlertDelivery) => void>();
+    const template = ALERT_TEMPLATE_VARIABLES.map((v) => '${' + v.name + '}').join('|');
+
+    dispatchCertificateNotice(makeAlert({ subjectTemplate: '${channelName}', bodyTemplate: template }), notice, makeDeps({ deliver }));
+
+    expect(deliver.mock.calls[0]?.[0]).toMatchObject({
+      subject: 'ADT and Lab', body: `Test Alert|ADT and Lab|ch-1, ch-2|CERTIFICATE_EXPIRY|${notice.summary}|${notice.text}|2024-03-02T00:00:00.000Z`,
+    });
+  });
+
+  it('logs it for a LOG action', () => {
+    const deps = makeDeps();
+    dispatchCertificateNotice(makeAlert({ actions: [{ id: 'a1', actionType: 'LOG', recipients: [], properties: null }] }), notice, deps);
+
+    expect(deps.deliver).not.toHaveBeenCalled();
+    expect(deps.logger.warn).toHaveBeenCalledWith({ alertId: 'alert-001', alertName: 'Test Alert', certificateId: 'cert-1' }, `Alert "Test Alert": ${notice.text}`);
   });
 });

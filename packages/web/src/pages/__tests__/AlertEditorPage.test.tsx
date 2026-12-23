@@ -333,6 +333,15 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
       expect(await sentAction()).toEqual({ ...UNCHANGED, whenCleared: true });
     });
 
+    it('SEC-CRT-02: an alert on certificates says when it is sent, and has no end and no limits', () => {
+      open(['c1'], [WEBHOOK]);
+      expect(screen.getByLabelText('Max Alerts')).toBeTruthy();
+      pick('Trigger when', 'A certificate expires soon');
+      expect(screen.getByText(/^Sent 30 days before a certificate expires, 7 days before, and once it has expired/)).toBeTruthy();
+      expect(screen.queryByRole('switch', { name: 'Also send when it is over' })).toBeNull();
+      expect(screen.queryByLabelText('Max Alerts')).toBeNull();
+    });
+
     it('sends that no more once the trigger is one without an end', async () => {
       open(['c1'], [{ ...WEBHOOK, properties: { ...PROPERTIES, whenCleared: true } }]);
       fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed 2' } });

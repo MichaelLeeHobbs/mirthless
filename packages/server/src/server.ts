@@ -66,7 +66,10 @@ const startupDeps = {
 };
 // Before any channel can run a script.
 startScriptWatchdog({ logger, db: buildPoolConfig() });
-void runStartupSteps(startupDeps);
+void runStartupSteps(startupDeps).then(async () => {
+  const { getEngine } = await import('./engine.js');
+  getEngine().watchCertificates();
+});
 // At start, then daily: audit partitions are kept three months ahead (D-312), expired records deleted (D-499).
 setInterval(() => {
   void rerunStep(startupDeps, STARTUP_STEP.AUDIT_PARTITIONS, ensureAuditPartitions);

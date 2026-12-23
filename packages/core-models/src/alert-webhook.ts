@@ -3,8 +3,8 @@ import { ALERT_TEMPLATE_VARIABLES } from './constants.js';
 /** What the body of a webhook may use, written `${name}`. The server fills in exactly these and the editor lists exactly these. */
 export const WEBHOOK_BODY_VARIABLES = [
   ...ALERT_TEMPLATE_VARIABLES,
-  { name: 'link', description: 'Address of the channel\'s messages in this server' },
-  { name: 'dedupKey', description: 'The same for every alert of this kind about the same channel, so that a paging tool can put them together' },
+  { name: 'link', description: 'Address in this server of the channel\'s messages, or of the certificates' },
+  { name: 'dedupKey', description: 'The same for every alert of this kind about the same channel or certificate, so that a paging tool can put them together' },
   { name: 'event', description: 'trigger, or resolve once it is over' },
   { name: 'key', description: 'The key entered below, for a service that wants it in the body' },
 ] as const;
@@ -50,7 +50,7 @@ export const WEBHOOK_PRESETS: readonly WebhookPreset[] = [
             { type: 'TextBlock', text: '${alertName}', weight: 'Bolder', size: 'Medium', wrap: true },
             { type: 'TextBlock', text: '${channelName}: ${summary}', wrap: true },
           ],
-          actions: [{ type: 'Action.OpenUrl', title: 'Open the channel', url: '${link}' }],
+          actions: [{ type: 'Action.OpenUrl', title: 'Open GalvaniGraph', url: '${link}' }],
         },
       }],
     }),
