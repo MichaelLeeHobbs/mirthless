@@ -199,6 +199,8 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DB-07 | A Database connector shall send its password over a connection without TLS only encrypted with a key that someone has set on it, never with one the server offers, and a login that needs a key it does not have shall fail with an error that names the settings. | P1 | Test | Proposed |
 | CONN-DB-08 | The statement with which a Database source marks a row shall take each value it names from the row's column of that name, whatever its case, and otherwise from the script maps after the last script of the row's message, in the order response, channel, connector, global channel, global and configuration map; where nothing has the name, or it fits several columns only by case, the source shall leave the row unmarked, record an error that names it, and not dispatch the row again as long as each poll returns it and the channel stays deployed. | P1 | Test | Proposed |
 | CONN-DB-09 | A Database source that marks all rows with one statement per poll shall run it only after the messages of every row its query returned, however many, are recorded, and otherwise shall mark none and report the failure; a later poll shall not send a recorded row again as long as the channel stays deployed. | P1 | Test | Proposed |
+| CONN-DB-10 | When the text of a Database source's query shows that it only reads, the database has not refused to run it read-only, and its rows are not marked by one statement per poll, a poll shall process at most 1,000 rows and shall read no more than that, or than the query's own limit on MySQL and MariaDB, except to look for a row that it could not mark. | P1 | Test | Proposed |
+| CONN-DB-11 | When the text of a Database source's query does not show that it only reads, or the database has refused to run it read-only, a poll shall send every row the query returns, also when the channel is stopped meanwhile. | P1 | Test | Proposed |
 
 - CONN-DB-01: source: docs/user/capabilities.md "Read and write PostgreSQL", "Read and write MySQL/MariaDB" (Partial: no CI test against a real server); D-182 (JSON only), D-259. SQL Server and Oracle are CONN-NEW-05 and CONN-NEW-06.
 - CONN-DB-02: source: D-259 ("MySQL values stay exact"), D-208 (values are never converted because of what they look like), D-182 (the same row shape for every vendor). PostgreSQL columns go through the driver's default conversion (`packages/connectors/src/database/connection-pool.ts`), which reads a date in the server's time zone.
@@ -209,6 +211,8 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DB-07: source: D-418, #538. The MySQL driver fetched the key by itself until 2026-12-21.
 - CONN-DB-08: source: D-516, #725; Mirth's `JdbcUtils.getParameters` (the row first, then the maps, of which a later one replaces an earlier one's value). Mirth binds the name's own text when nothing has it; D-485 refuses that here. In a channel that answers on receipt the message has not run, so only columns can be named.
 - CONN-DB-09: source: D-518, #775; Mirth's "Once" (`DatabaseReceiverQuery.afterPoll`), which also runs the statement after a poll that failed or was stopped. A row that is added or changed during a poll is safe on PostgreSQL and not on MySQL, and two such sources on one table each send every row: docs/user/connector-reference.md "DATABASE: what it does".
+- CONN-DB-10: source: D-563, #780; the limit of 1,000 rows is D-216's. A source that marks all its rows with one statement per poll (CONN-DB-09) has no such bound on MySQL and MariaDB (D-518).
+- CONN-DB-11: source: D-563, #780. A function which writes and is called only by a view, an operator or a cast is not noticed by a source that marks each row. A halt, and a server that shuts down with more than 30 seconds of rows left, cannot undo a statement that is committed: docs/user/connector-reference.md "DATABASE limits".
 
 ## JavaScript (JS)
 
@@ -285,6 +289,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DCM-13 | The DICOM destination shall refuse an image whose SOP Instance UID or SOP Class UID is longer than 64 characters or holds, before the padding at its end, any other character than digits and dots: it shall send nothing, record an error that says which UID is wrong and does not quote it, and not send the message again unless a person resends it. | P2 | Test | Proposed |
 | CONN-DCM-14 | The DICOM source shall answer with a failure, and store nothing of, an instance whose SOP Instance UID or SOP Class UID is longer than 64 characters or is not, but for the padding at its end, groups of digits with single dots between them. | P1 | Test | Proposed |
 | CONN-DCM-15 | The DICOM source shall store each image under a name that starts with its SOP Instance UID and that no other image gets, also after the file is deleted or moved, shall keep that name when it moves the image, and shall never replace a file there. | P1 | Test | Proposed |
+| CONN-DCM-16 | When a switched-on DICOM destination of the channel is known to need an image that is gone or out of reach, the system shall refuse to reprocess or resend the message, with the reason, and send nothing; when a send finds the image gone, the error shall say so and what a person can do, and a queue shall go on trying. | P1 | Test | Proposed |
 
 - CONN-DCM-01: source: D-088, D-181; docs/user/connector-reference.md "DICOM: what it does". The list of transfer syntaxes is from `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`.
 - CONN-DCM-02: source: docs/user/connector-reference.md "DICOM: what it does"; D-211, D-325; interfaces/connector.md CPI-SRC-04. From code: success follows the file write, the message is recorded after it, and a file whose message was not recorded stays on disk with a log line and is not taken up again.
@@ -301,6 +306,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DCM-13: source: D-423, #482, D-475, #565; DICOM PS3.5 9.1. The source's own row is CONN-DCM-14. CONN-DST-06 is the same rule for text.
 - CONN-DCM-14: source: D-326, D-475, #565; DICOM PS3.5 9.1. The UID starts the stored file's name.
 - CONN-DCM-15: source: D-546, #741; D-547, #748. The path is all that a message has of its image.
+- CONN-DCM-16: source: D-553, #750, #753. Known: the path that it would resend, that it took before, or that no script of the channel changes. A folder that is not mounted looks like a deleted file, so a queue cannot give up on one.
 
 ## Kafka (KFK)
 

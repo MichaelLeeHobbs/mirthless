@@ -73,6 +73,6 @@ export function databaseReaderWarnings(propsNode: Record<string, unknown>, chann
     ...(databaseReaderHold(propsNode) === null ? [] : [`${prefix} ${AGGREGATES}`]),
     ...updateWarnings(propsNode, prefix),
     ...(changed.length === 0 ? []
-      : [`${prefix} runs its query with settings GalvaniGraph does not have (${changed.join(', ')}): here it reads all rows of a poll over pooled connections${marksOnce(propsNode) ? '' : ' and processes no more than the row limit in the connector reference'}, and a poll that fails is tried again at the next one`]),
+      : [`${prefix} runs its query with settings GalvaniGraph does not have (${changed.join(', ')}): here it reads ${marksOnce(propsNode) ? 'all rows of a poll' : 'the rows of a poll, at most as many as the connector reference says,'} over pooled connections, and a poll that fails is tried again at the next one`]),
   ];
 }

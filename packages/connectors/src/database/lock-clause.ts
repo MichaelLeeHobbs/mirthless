@@ -10,7 +10,7 @@ const NOT_CODE: Readonly<Record<DatabaseVendor, RegExp>> = {
  * parentheses. `> ALL (` and `IS DISTINCT FROM (` open a condition's subquery, so ALL counts only after a set operator.
  */
 const OPENS_A_SOURCE = /(?:^|\(|\b(?:join|lateral|as|materialized|union|intersect|except)|\b(?:union|intersect|except)\s+all|(?<!\bdistinct\s+)\bfrom)$/i;
-const SELECTS = /^[\s(]*(?:select|with|table|values)\b/i;
+export const SELECTS = /^[\s(]*(?:select|with|table|values)\b/i;
 
 /** The query, of the same length, with comments blank and quoted text as `x`. */
 export function codeOnly(sql: string, vendor: DatabaseVendor): string {
@@ -74,10 +74,9 @@ export function skipsLockedRows(query: string, vendor: DatabaseVendor): boolean 
   return /\bskip\s+locked\b/i.test(codeOnly(query, vendor));
 }
 
-/** The query without its locks, so with the rows that another transaction holds; the same query when its locks skip none. */
-export function withSkippedRows(lockingQuery: string, vendor: DatabaseVendor): string {
+/** The query without its locks: also the rows that another transaction holds, and a read-only transaction takes it. */
+export function withoutLocks(lockingQuery: string, vendor: DatabaseVendor): string {
   const code = codeOnly(lockingQuery, vendor);
-  if (!skipsLockedRows(lockingQuery, vendor)) return lockingQuery;
   let all = '';
   let copied = 0;
   for (const found of code.matchAll(LOCK_CLAUSE)) {

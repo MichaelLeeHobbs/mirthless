@@ -436,12 +436,14 @@ describe('the Sender, whose ERROR text is stored, logged and put in alerts', () 
     scp = null;
   });
 
+  const sender = (scpPort = 104, roots = [dir]): DicomDispatcher => new DicomDispatcher({
+    host: '127.0.0.1', port: scpPort, calledAETitle: 'ARCHIVE', callingAETitle: 'SCU',
+    maxRetries: 0, retryDelayMs: 0, timeoutMs: 5_000, roots: { allowed: roots, denied: [path.join(dir, 'denied')] },
+  });
+
   async function send(content: string, behaviour: ScpBehaviour = { answer: 0 }, roots = [dir]): Promise<ConnectorResponse> {
     scp = await startFakeScp(behaviour);
-    const dispatcher = new DicomDispatcher({
-      host: '127.0.0.1', port: scp.port, calledAETitle: 'ARCHIVE', callingAETitle: 'SCU',
-      maxRetries: 0, retryDelayMs: 0, timeoutMs: 5_000, roots: { allowed: roots, denied: [path.join(dir, 'denied')] },
-    });
+    const dispatcher = sender(scp.port, roots);
     await dispatcher.onStart();
     const result = await dispatcher.send({ channelId: 'ch', messageId: 1, metaDataId: 1, content, dataType: 'RAW' }, new AbortController().signal);
     if (!result.ok) throw result.error;
@@ -469,7 +471,7 @@ describe('the Sender, whose ERROR text is stored, logged and put in alerts', () 
     ['relative', () => `${ROOT}/${NAME}`, 'The message content is not the absolute path of a DICOM file'],
     ['in a list, as a Listener\'s association is', () => JSON.stringify([path.join(dir, NAME)]), 'The message content is not the absolute path of a DICOM file'],
     ['in a denied directory', () => path.join(dir, 'denied', ROOT, NAME), `The path of DICOM file ${HASH} is in one of the server's own directories, which File connectors may not use`],
-    ['of a file that is not there', () => path.join(dir, ROOT, NAME), `DICOM file ${HASH} cannot be read: open failed: ENOENT`],
+    ['of a file that is not there', () => path.join(dir, ROOT, NAME), `DICOM file ${HASH} cannot be read: open failed: ENOENT. It was removed, or its folder is out of reach. Put it back, or delete the message when it waits on a queue: it can hold up the messages behind it`],
     ['with a U+0000 in it', () => path.join(dir, `${ROOT}\0`, NAME), `DICOM file ${HASH} could not be checked against FILE_CONNECTOR_ROOTS: file operation failed: ERR_INVALID_ARG_VALUE`],
   ])('a path %s', async (_case, content, errorMessage) => {
     expect(await send(content())).toEqual({ status: 'ERROR', content: '', errorMessage });
@@ -483,6 +485,23 @@ describe('the Sender, whose ERROR text is stored, logged and put in alerts', () 
     failing.on.set(operation, NAME);
 
     expect(await send(file)).toEqual({ status: 'ERROR', content: '', errorMessage });
+  });
+
+  it.each<[string, () => string | Promise<string>, string | null]>([
+    ['is gone', () => path.join(dir, NAME), `DICOM file ${HASH}`],
+    ['is gone with its folder', () => path.join(dir, 'unmounted', NAME), `DICOM file ${HASH}`],
+    ['is there', storedFile, null],
+    ['is outside the roots, which the send refuses', () => path.join(os.homedir(), ROOT, NAME), null],
+    ['is in a list, which a script has to take apart', () => JSON.stringify([path.join(dir, NAME)]), null],
+  ])('says before a message is sent again whether it lacks an image: one that %s', async (_case, content, missing) => {
+    expect(await sender().missingInput(await content())).toBe(missing);
+  });
+
+  it('does not call an image gone that it cannot look at', async () => {
+    const file = await storedFile();
+    failing.on.set('access', NAME);
+
+    expect(await sender().missingInput(file)).toBeNull();
   });
 
   it.each<ScpBehaviour>(['reject-contexts', 'reject-association', 'abort', 'close', { answer: 0xa700 }])('an archive that does not take the image (%j)', async (behaviour) => {

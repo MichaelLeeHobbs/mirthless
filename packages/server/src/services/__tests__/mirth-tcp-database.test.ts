@@ -315,9 +315,9 @@ describe('a Database Reader', () => {
         expect(once('UPDATE t SET done = 1', { select: "SELECT id, 'skip locked' AS note FROM t" }).warnings).not.toContainEqual(refused);
       });
 
-      it('does not speak of a row limit, which that mode does not have', () => {
+      it('does not speak of a most, which that mode does not have', () => {
         const warnings = once('UPDATE t SET done = 1', { retryCount: '9' }).warnings;
-        expect(warnings.find((w) => w.includes('retryCount 9'))).not.toContain('row limit');
+        expect(warnings.find((w) => w.includes('retryCount 9'))).not.toContain('at most');
       });
     });
 
