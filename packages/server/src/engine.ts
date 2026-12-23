@@ -1869,7 +1869,7 @@ export class EngineManager {
       );
     }
 
-    const sourceTransformerScript = unwrapGenerated(compileTransformerStepsToScript(ftData.sourceTransformerSteps, channel.inboundDataType, ftData.outboundTemplates.has(null) ? 'tmp' : 'msg'), `${channel.name} source transformer`);
+    const sourceTransformerScript = unwrapGenerated(compileTransformerStepsToScript(ftData.sourceTransformerSteps, channel.inboundDataType, ftData.outboundTemplates.get(null)), `${channel.name} source transformer`);
     if (sourceTransformerScript) {
       scripts['sourceTransformer'] = await this.compileWithTemplates(
         sourceTransformerScript, 'sourceTransformer', templates, `${channel.name}/sourceTransformer.ts`,
@@ -1928,7 +1928,7 @@ export class EngineManager {
       const outboundTemplate = ftData.outboundTemplates.get(d.id);
       const destTransformerSteps = ftData.destinationTransformerSteps.get(d.id);
       if (destTransformerSteps) {
-        const txScript = unwrapGenerated(compileTransformerStepsToScript(destTransformerSteps, routed, outboundTemplate ? 'tmp' : 'msg'), `${channel.name}/${d.name} transformer`);
+        const txScript = unwrapGenerated(compileTransformerStepsToScript(destTransformerSteps, routed, outboundTemplate), `${channel.name}/${d.name} transformer`);
         if (txScript) {
           destScripts['transformer'] = await this.compileWithTemplates(
             txScript, 'destinationTransformer', templates, `${channel.name}/${d.name}/transformer.ts`,

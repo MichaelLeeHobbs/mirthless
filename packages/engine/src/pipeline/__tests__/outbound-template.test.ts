@@ -42,7 +42,7 @@ async function script(code: string): Promise<CompiledScript> {
 /** The steps as deploy compiles them for a transformer with a template. */
 async function building(...steps: string[]): Promise<CompiledScript> {
   const body = compileTransformerStepsToScript(
-    steps.map((step) => ({ enabled: true, type: 'JAVASCRIPT', script: step })), 'HL7V2', 'tmp',
+    steps.map((step) => ({ enabled: true, type: 'JAVASCRIPT', script: step })), 'HL7V2', { dataType: 'HL7V2' },
   );
   if (!body.ok) throw body.error;
   return script(body.value ?? '');

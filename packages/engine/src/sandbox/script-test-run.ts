@@ -92,18 +92,13 @@ function messages(input: ScriptTestInput, options: DataTypeOptions | undefined):
   }
 }
 
-/** The variable the pipeline would take the message from. */
-function builds(input: ScriptTestInput): 'msg' | 'tmp' {
-  return input.outboundTemplate ? 'tmp' : 'msg';
-}
-
 function scriptBody(input: ScriptTestInput): Result<string> {
   if (input.kind === 'filter') {
     const r = compileFilterRulesToScript([{ enabled: true, type: 'JAVASCRIPT', operator: 'AND', script: input.script }]);
     return r.ok ? { ok: true, value: r.value ?? 'return true;', error: null } : r;
   }
   if (input.kind === 'transformer') {
-    const r = compileTransformerStepsToScript([{ enabled: true, type: 'JAVASCRIPT', script: input.script }], input.surface.dataType ?? DATA_TYPE.RAW, builds(input));
+    const r = compileTransformerStepsToScript([{ enabled: true, type: 'JAVASCRIPT', script: input.script }], input.surface.dataType ?? DATA_TYPE.RAW, input.outboundTemplate);
     return r.ok ? { ok: true, value: r.value ?? '', error: null } : r;
   }
   return { ok: true, value: input.script, error: null };
@@ -154,7 +149,7 @@ export async function runScriptTest(input: ScriptTestInput): Promise<Result<Scri
     const sandbox = new VmSandboxExecutor(dryBridges(input.readers, skipped));
     input.onCompiled?.();
     const log = new ScriptRunLog('Test run');
-    const result = await sandbox.execute(compiled.value, context, { timeout: input.timeoutMs, log, builds: builds(input) });
+    const result = await sandbox.execute(compiled.value, context, { timeout: input.timeoutMs, log, builds: input.outboundTemplate ? 'tmp' : 'msg' });
     const logLines = loggedLines(log);
     if (!result.ok) return errorResult(result.error.message, started, logLines, skipped);
 

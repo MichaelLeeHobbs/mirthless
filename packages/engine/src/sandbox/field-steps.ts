@@ -1,6 +1,7 @@
 // Transformer steps made of fields: the JavaScript each one runs as.
 
 import { parsePath, type Result } from '@galvanigraph/core-util';
+import { fieldWrite } from './field-writes.js';
 import { MAPPER_TARGET_MAP, regexError, type MapperTargetMap, type TextReplacement } from '@galvanigraph/core-models';
 
 export interface FieldStep {
@@ -119,45 +120,67 @@ function trimsField(path: string, dataType: string): boolean {
 }
 
 /** What an earlier step made text of has no fields, and reading one would find nothing and pass for an empty field. */
-function textGuard(dataType: string, what: string): string {
-  if (dataType === 'HL7V2' || dataType === 'X12') return '';
-  return `if (typeof msg === 'string') throw new Error(${JSON.stringify(`${what} cannot read a field: the message is text`)});\n`;
+function textGuard(message: BuiltMessage, what: string, does: 'read' | 'set'): string {
+  if (message.dataType === 'HL7V2' || message.dataType === 'X12') return '';
+  return `if (typeof ${message.name} === 'string') throw new Error(${JSON.stringify(`${what} cannot ${does} a field: the message is text`)});\n`;
 }
 
-interface MapperFields {
+/** The message a transformer sends: `tmp` with an outbound template, else `msg`. */
+export interface BuiltMessage {
+  readonly name: 'msg' | 'tmp';
+  readonly dataType: string;
+}
+
+interface StepFields {
   readonly source: string;
-  readonly variable: string;
-  readonly map: string;
+  /** The variable of a Mapper step, or the field of a Message Builder step. */
+  readonly target: string;
   readonly fallback: string;
   readonly replacements: ReadonlyArray<TextReplacement>;
 }
 
-function mapperFields(step: FieldStep): MapperFields {
+function stepFields(step: FieldStep): StepFields {
   return {
     source: step.sourceField?.trim() ?? '',
-    variable: step.targetField?.trim() ?? '',
-    map: step.targetMap ?? MAPPER_TARGET_MAP.CHANNEL,
+    target: step.targetField?.trim() ?? '',
     fallback: step.defaultValue ?? '',
     replacements: step.replacements ?? [],
   };
 }
 
-function mapperProblem({ source, variable, fallback, replacements }: MapperFields): string | null {
-  if (variable === '') return 'has no variable to set';
+function stepProblem({ source, target, fallback, replacements }: StepFields, sets: string): string | null {
+  if (target === '') return `has no ${sets} to set`;
   if (source === '' && fallback === '') return 'has neither a source field nor a default value';
   const bad = replacements.find(({ pattern }) => regexError(pattern) !== null);
   return bad === undefined ? null : `has an invalid regular expression "${bad.pattern}"`;
 }
 
-export function mapperScript(step: FieldStep, dataType: string, position: number): Result<string> {
-  const what = `Transformer step ${String(position)} (Mapper)`;
-  const fields = mapperFields(step);
-  const { source, variable, map, fallback, replacements } = fields;
-  const problem = mapperProblem(fields);
-  if (problem !== null) return refused(`${what} ${problem}`);
-  if (!isTargetMap(map)) return refused(`${what} puts its value in an unknown map "${map}"`);
+/** A block that reads the source field of `msg` and gives it to `store`. */
+function stepScript({ source, fallback, replacements }: StepFields, dataType: string, what: string, store: string): Result<string> {
   const read = source === '' ? script("''") : fieldRead(source, dataType);
   if (!read.ok) return refused(`${what} cannot run: ${read.error.message}`);
   const value = { expression: read.value, failsEmpty: false, trims: trimsField(source, dataType), fallback: JSON.stringify(fallback), replacements };
-  return script((source === '' ? '' : textGuard(dataType, what)) + mappedValueScript(value, putInMap(map, variable)));
+  return script((source === '' ? '' : textGuard({ name: 'msg', dataType }, what, 'read')) + mappedValueScript(value, store));
+}
+
+export function mapperScript(step: FieldStep, dataType: string, position: number): Result<string> {
+  const what = `Transformer step ${String(position)} (Mapper)`;
+  const fields = stepFields(step);
+  const map = step.targetMap ?? MAPPER_TARGET_MAP.CHANNEL;
+  const problem = stepProblem(fields, 'variable');
+  if (problem !== null) return refused(`${what} ${problem}`);
+  if (!isTargetMap(map)) return refused(`${what} puts its value in an unknown map "${map}"`);
+  return stepScript(fields, dataType, what, putInMap(map, fields.target));
+}
+
+/** Sets a field of the message the transformer sends to one of the message it got. */
+export function messageBuilderScript(step: FieldStep, dataType: string, builds: BuiltMessage, position: number): Result<string> {
+  const what = `Transformer step ${String(position)} (Message Builder)`;
+  const fields = stepFields(step);
+  const problem = stepProblem(fields, 'field');
+  if (problem !== null) return refused(`${what} ${problem}`);
+  const write = fieldWrite({ path: fields.target, message: builds.name, dataType: builds.dataType, what });
+  if (!write.ok) return refused(`${what} cannot run: ${write.error.message}`);
+  const body = stepScript(fields, dataType, what, write.value);
+  return body.ok ? script(textGuard(builds, what, 'set') + body.value) : body;
 }

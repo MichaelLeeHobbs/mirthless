@@ -2,7 +2,7 @@ import { transform, type TransformOptions } from 'esbuild';
 import type { Result } from '@galvanigraph/core-util';
 import { tryCatch } from '@galvanigraph/core-util';
 import { SCRIPT_BODY_OPEN, regexError, scriptBodyPosition, wrapScriptBody } from '@galvanigraph/core-models';
-import { mapperScript, type FieldStep } from './field-steps.js';
+import { mapperScript, messageBuilderScript, type BuiltMessage, type FieldStep } from './field-steps.js';
 import type { CompiledScript } from './sandbox-executor.js';
 
 export interface CompileOptions {
@@ -262,9 +262,10 @@ export interface TransformerStepInput extends FieldStep {
 }
 
 /** Null for a step that does nothing. */
-function stepBody(step: TransformerStepInput, dataType: string, position: number): Result<string | null> {
+function stepBody(step: TransformerStepInput, dataType: string, builds: BuiltMessage, position: number): Result<string | null> {
   if (!step.enabled) return OK_NULL;
   if (step.type === 'MAPPER') return mapperScript(step, dataType, position);
+  if (step.type === 'MESSAGE_BUILDER') return messageBuilderScript(step, dataType, builds, position);
   const script = step.script ?? '';
   if (script.trim() !== '') return okScript(script);
   if (step.type === 'JAVASCRIPT') return OK_NULL;
@@ -273,19 +274,20 @@ function stepBody(step: TransformerStepInput, dataType: string, position: number
 
 /**
  * Null when there is nothing to run; an error when an enabled step cannot run. `dataType` is what `msg` is parsed as.
- * With `tmp`, for a transformer with an outbound template, there always is: the template is sent without a step too.
+ * With an outbound template, which the steps fill as `tmp`, there always is: the template is sent without a step too.
  */
 export function compileTransformerStepsToScript(
   steps: ReadonlyArray<TransformerStepInput>,
   dataType: string,
-  builds: 'msg' | 'tmp' = 'msg',
+  outboundTemplate?: { readonly dataType: string },
 ): Result<string | null> {
+  const builds: BuiltMessage = outboundTemplate ? { name: 'tmp', dataType: outboundTemplate.dataType } : { name: 'msg', dataType };
   const lines: string[] = [];
   for (const [i, step] of steps.entries()) {
-    const body = stepBody(step, dataType, i + 1);
+    const body = stepBody(step, dataType, builds, i + 1);
     if (!body.ok) return body;
     if (body.value !== null) lines.push(body.value);
   }
-  if (lines.length === 0 && builds === 'msg') return OK_NULL;
-  return okScript([...lines, `return ${builds};`].join('\n'));
+  if (lines.length === 0 && !outboundTemplate) return OK_NULL;
+  return okScript([...lines, `return ${builds.name};`].join('\n'));
 }
