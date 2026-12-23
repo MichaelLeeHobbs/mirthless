@@ -21,6 +21,8 @@ import {
   type RouteMessageResult,
   type RecoveryStore,
   type RedispatchDestinationFn,
+  type ReprocessSourceFn,
+  type RunCounter,
   type StoreFailure,
   type StoreReadFailure,
   type TransformResponse,
@@ -73,6 +75,7 @@ import {
 } from '@galvanigraph/connectors';
 import { AUDIT_ACTION, EVENT_NAME, MESSAGE_STORAGE_MODE, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, destinationTemplate, withScriptLogRun } from '@galvanigraph/core-models';
 import { MessageService, type StoredSourceState } from './services/message.service.js';
+import { RunsUnderWay, type MessageRun } from './lib/runs-under-way.js';
 import { GlobalMapService } from './services/global-map.service.js';
 import { ConfigMapService } from './services/config-map.service.js';
 import { config } from './config/index.js';
@@ -753,6 +756,10 @@ export class EngineManager {
   private readonly working = new Map<string, Set<Promise<void>>>();
   /** The last claim reset of each channel, whichever deployment of it began that. */
   private readonly claimResets = new Map<string, Promise<boolean>>();
+  private readonly runs = new RunsUnderWay(
+    { countRun: (run) => MessageService.countRun(run), giveBackRuns: (given) => MessageService.giveBackRuns(given) },
+    (given, error) => { logger.error({ runs: given, ...errorInfo(error) }, 'Runs that ended by themselves stay counted as interrupted by a server stop'); },
+  );
   private alertChanges = 0;
   private alertsRefreshed = Promise.resolve();
   private alertsRefreshQueued = false;
@@ -1049,6 +1056,7 @@ export class EngineManager {
         onStoreFailure: logStoreFailure,
         onReadFailure: logReadFailure,
         transformResponse,
+        runs: runsScript.has(dest.metaDataId) ? this.runCounter(channel.id, dest.metaDataId) : undefined,
         // A source that keeps its input until every destination delivered (DICOM).
         onMessageDelivered: source.onMessageDelivered
           ? (messageId, rawContent) => source.onMessageDelivered?.(rawContent, messageId) ?? Promise.resolve()
@@ -1067,14 +1075,21 @@ export class EngineManager {
       const correlationId = typeof sourceMap?.['correlationId'] === 'string'
         ? sourceMap['correlationId'] as string
         : undefined;
+      let run: MessageRun | undefined;
+      const onStored = (messageId: number): void => {
+        run = { channelId: channel.id, messageId, metaDataId: 0 };
+        this.runs.first(run);
+        hooks?.onStored?.();
+      };
       const result = await processor.processMessage(
-        { rawContent, sourceMap: sourceMap ?? {}, correlationId, received, onStored: hooks?.onStored, handOff: hooks?.handOff },
+        { rawContent, sourceMap: sourceMap ?? {}, correlationId, received, onStored: received ? undefined : onStored, handOff: hooks?.handOff },
         // Aborted by a halt, which cancels the scripts and sends in progress.
         // There is no deadline for the message as a whole: each script is
         // limited by the channel's script timeout and each send by its
         // connector's timeout.
         hooks?.haltSignal ?? runtime.haltSignal,
       );
+      if (run) await this.runs.end(run, true);
       if (!result.ok) return result;
       messagesProcessedTotal.inc();
       // Surface the pipeline's final status so the source connector can build the
@@ -1454,7 +1469,7 @@ export class EngineManager {
       getUnprocessedMessages: async (channelId, afterId, limit) => {
         const r = await MessageService.getUnprocessedMessages(channelId, { afterId, maxId }, limit);
         if (!r.ok) return r;
-        return { ok: true, value: r.value.map((m) => ({ messageId: m.id, channelId: m.channelId })), error: null };
+        return { ok: true, value: r.value.map((m) => ({ messageId: m.id, channelId: m.channelId, interruptedRuns: m.interruptedRuns })), error: null };
       },
       getConnectorMessages: (channelId, messageId) => MessageService.getConnectorMessages(channelId, messageId),
       markProcessed: (channelId, messageId) => MessageService.markProcessed(channelId, messageId),
@@ -1464,19 +1479,29 @@ export class EngineManager {
         messagesProcessedTotal.inc();
         return store.incrementStats(channelId, 0, this.serverId, status === 'SENT' ? 'sent' : 'errored');
       },
+      runsOf: (channelId) => this.runCounter(channelId, 0),
     };
 
     let toldOfUnstored = false;
-    const reprocessSource = async (channelId: string, messageId: number): Promise<Result<void>> => {
+    const reprocessSource: ReprocessSourceFn = async (channelId, messageId, refusal) => {
       const leave = (error: Error): Result<void> => {
         logger.error({ channelId, messageId, ...errorInfo(error) }, 'Crash recovery could not run a message again and left it as it was');
         return { ok: false, value: null, error } as Result<void>;
       };
+      if (refusal !== undefined) {
+        const given = await this.giveUp(recovery, messageId, refusal);
+        if (!given.ok) return leave(given.error);
+        await recovery.raiseAlert({
+          channelId, errorType: 'SOURCE_CONNECTOR', timestamp: Date.now(),
+          errorMessage: `Crash recovery marked message ${String(messageId)} ERROR: ${refusal}`,
+        });
+        return { ok: false, value: null, error: new Error(refusal) } as Result<void>;
+      }
       const raw = await store.loadContent(channelId, messageId, 0, CONTENT_TYPE.RAW);
       if (!raw.ok) return leave(raw.error);
       if (raw.value === null) {
         if (runSignal.aborted) return INTERRUPTED;
-        const given = await this.giveUpUnstored(recovery, messageId);
+        const given = await this.giveUp(recovery, messageId, RAW_NOT_STORED);
         if (!given.ok) return leave(given.error);
         // One for all of them: an alert is sent at most once a minute.
         if (!toldOfUnstored) {
@@ -1501,8 +1526,8 @@ export class EngineManager {
     };
 
     const redispatcher = this.redispatcherFor(recovery);
-    const redispatchDestination: RedispatchDestinationFn = async (channelId, destination) => {
-      const result = await redispatcher.redispatch(destination);
+    const redispatchDestination: RedispatchDestinationFn = async (channelId, destination, refusal) => {
+      const result = await redispatcher.redispatch(destination, refusal);
       if (!result.ok && !runSignal.aborted) {
         const { messageId, metaDataId } = destination;
         logger.error({ channelId, messageId, metaDataId, ...errorInfo(result.error) }, 'Crash recovery left a destination as it was; the next deployment recovers it');
@@ -1525,16 +1550,28 @@ export class EngineManager {
     return !interrupted;
   }
 
-  private async giveUpUnstored({ channel, store }: ChannelRecovery, messageId: number): Promise<Result<void>> {
+  private runCounter(channelId: string, metaDataId: number): RunCounter {
+    return {
+      count: (messageId) => this.runs.count({ channelId, messageId, metaDataId }),
+      end: (messageId, finished) => this.runs.end({ channelId, messageId, metaDataId }, finished),
+    };
+  }
+
+  /** Someone stops the server, as opposed to a crash. */
+  serverStops(): Promise<void> {
+    return this.runs.serverStops();
+  }
+
+  private async giveUp({ channel, store }: ChannelRecovery, messageId: number, reason: string): Promise<Result<void>> {
     const channelId = channel.id;
     const failed = await MessageService.failUnrouted(channelId, messageId);
     if (!failed.ok) return failed;
     messagesProcessedTotal.inc();
-    logger.error({ channelId, messageId, reason: RAW_NOT_STORED }, 'Crash recovery could not run a message again and marked it ERROR');
+    logger.error({ channelId, messageId, reason }, 'Crash recovery did not run a message again and marked it ERROR');
     const saved = (what: string, write: Promise<Result<unknown>>): Promise<void> =>
       reportUnsaved([write], { channelId, messageId, metaDataId: 0, what }, logStoreFailure);
     await Promise.all([
-      saved('why a message failed', store.storeContent(channelId, messageId, 0, CONTENT_TYPE.PROCESSING_ERROR, RAW_NOT_STORED, 'TEXT')),
+      saved('why a message failed', store.storeContent(channelId, messageId, 0, CONTENT_TYPE.PROCESSING_ERROR, reason, 'TEXT')),
       saved('the count of a failed message', store.incrementStats(channelId, 0, this.serverId, 'errored')),
     ]);
     return OK_VOID;

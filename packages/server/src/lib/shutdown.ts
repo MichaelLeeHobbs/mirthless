@@ -3,6 +3,8 @@ import { errorInfo } from '@galvanigraph/core-util';
 
 export interface ShutdownDeps {
   readonly logger: Logger;
+  /** For a stop that someone asked for: a message it interrupts is not counted as interrupted (D-495). */
+  readonly giveBackRuns: () => Promise<void>;
   readonly stopAccepting: () => Promise<void>;
   readonly stopEngine: () => Promise<void>;
   /** Ends the queued sends that are still under way. They go back on their queues. */
@@ -43,6 +45,10 @@ export function createShutdownHandler(deps: ShutdownDeps): (signal: string, exit
     }, DRAIN_TIMEOUT_MS);
     forceTimer.unref();
 
+    const givenBack = exitCode === 0
+      ? deps.giveBackRuns().catch((err: unknown) => { deps.logger.error({ phase: 'shutdown', ...errorInfo(err) }, 'Could not give back the runs that this stop may interrupt'); })
+      : Promise.resolve();
+
     // An undeploy waits for a queued send, and so does closing HTTP when a request to stop a channel does.
     setTimeout(() => {
       deps.logger.warn({ phase: 'shutdown', waitedMs: QUEUES_END_MS }, 'Halting the queued sends that have not ended');
@@ -75,6 +81,7 @@ export function createShutdownHandler(deps: ShutdownDeps): (signal: string, exit
         deps.logger.info({ phase: 'shutdown', step: 'datasource-pools' }, 'Closing data source pools');
         await deps.stopDataSourcePools();
 
+        await givenBack;
         deps.logger.info({ phase: 'shutdown', step: 'database' }, 'Closing database pool');
         await deps.closePool();
 

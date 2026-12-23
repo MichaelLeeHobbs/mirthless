@@ -1,10 +1,11 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { eq, and, sql, gt, inArray, lte, asc, max, not, type SQL } from 'drizzle-orm';
+import { eq, and, sql, getTableColumns, gt, inArray, lte, asc, max, not, type SQL } from 'drizzle-orm';
 import { CONTENT_TYPE, SOCKET_EVENT, type ContentType, type MessageStatus } from '@galvanigraph/core-models';
 import { db } from '../lib/db.js';
 import { emitToRoomCoalesced } from '../lib/socket.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { ServiceError } from '../lib/service-error.js';
+import type { MessageRun } from '../lib/runs-under-way.js';
 import type { HandOff } from '@galvanigraph/engine';
 import {
   messages,
@@ -501,10 +502,15 @@ export class MessageService {
     channelId: string,
     range: { readonly afterId: number; readonly maxId: number },
     limit: number,
-  ): Promise<Result<readonly Message[]>> {
+  ): Promise<Result<ReadonlyArray<Message & { readonly interruptedRuns: number }>>> {
     return tryCatch(async () => {
       const rows = await db
-        .select()
+        .select({
+          ...getTableColumns(messages),
+          interruptedRuns: sql<number>`COALESCE((
+            SELECT c.interrupted_runs FROM connector_messages c
+            WHERE c.channel_id = messages.channel_id AND c.message_id = messages.id AND c.meta_data_id = 0), 0)`,
+        })
         .from(messages)
         .where(
           and(
@@ -517,6 +523,32 @@ export class MessageService {
         .orderBy(asc(messages.id))
         .limit(limit);
       return rows;
+    });
+  }
+
+  /** One more run of the message, or of a destination's script; how many there are now. */
+  static async countRun({ channelId, messageId, metaDataId }: MessageRun): Promise<Result<number>> {
+    return tryCatch(async () => {
+      const counted = await db
+        .update(connectorMessages)
+        .set({ interruptedRuns: sql`${connectorMessages.interruptedRuns} + 1` })
+        .where(and(
+          eq(connectorMessages.channelId, channelId),
+          eq(connectorMessages.messageId, messageId),
+          eq(connectorMessages.metaDataId, metaDataId),
+        ))
+        .returning({ runs: connectorMessages.interruptedRuns });
+      mustBeThere(counted, messageId, metaDataId);
+      return counted[0]!.runs;
+    });
+  }
+
+  static async giveBackRuns(runs: readonly MessageRun[]): Promise<Result<void>> {
+    return tryCatch(async () => {
+      const keys = runs.map((r) => sql`(${r.channelId}::uuid, ${r.messageId}::bigint, ${r.metaDataId}::int)`);
+      await db.execute(sql`
+        UPDATE connector_messages SET interrupted_runs = interrupted_runs - 1
+        WHERE (channel_id, message_id, meta_data_id) IN (${sql.join(keys, sql`, `)})`);
     });
   }
 

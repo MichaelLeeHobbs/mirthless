@@ -49,6 +49,8 @@ const ms = vi.hoisted(() => ({
   initializeMessage: vi.fn(),
   resetToReceived: vi.fn(),
   failUnrouted: vi.fn(),
+  countRun: vi.fn(),
+  giveBackRuns: vi.fn(),
   finalizeMessage: vi.fn(),
   createConnectorMessage: vi.fn(),
   enqueue: vi.fn(),
@@ -141,6 +143,7 @@ beforeEach(() => {
   ms.isForItsNumber.mockResolvedValue(ok(true));
   ms.getUnprocessedMessages.mockResolvedValue(ok([]));
   ms.getConnectorMessages.mockResolvedValue(ok([]));
+  ms.countRun.mockResolvedValue(ok(1));
   ms.loadContent.mockResolvedValue(ok(null));
   ms.initializeMessage.mockResolvedValue(ok({ messageId: 99, correlationId: '00000000-0000-0000-0000-000000000099' }));
 });
@@ -186,6 +189,24 @@ async function deployAndRecover(destination: Record<string, unknown> = DEST): Pr
 }
 
 describe('EngineManager recovery', () => {
+  it.each([
+    ['not routed', [[0, 'RECEIVED']], 0, 'SOURCE_CONNECTOR'],
+    ['routed', [[0, 'TRANSFORMED'], [1, 'RECEIVED']], 1, 'DESTINATION_CONNECTOR'],
+  ] as const)('marks a message that is %s ERROR, with the reason and an alert, once the server stopped in it 3 times (PIPE-REC-04)', async (_what, connectors, metaDataId, errorType) => {
+    unfinished(...connectors);
+    ms.loadContent.mockImplementation(stored({ [RAW]: 'x', [SOURCE_MAP]: '{}', [SENT]: 'x' }));
+    ms.countRun.mockResolvedValue(ok(3));
+
+    const engine = await deployAndRecover();
+
+    expect(ms.countRun).toHaveBeenCalledExactlyOnceWith({ channelId: CHANNEL_ID, messageId: 7, metaDataId: 0 });
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(ms.failUnrouted).toHaveBeenCalledTimes(metaDataId === 0 ? 1 : 0);
+    expect(storedFor(metaDataId)).toEqual([[PROCESSING_ERROR, expect.stringContaining('stopped 3 times')]]);
+    expect(alerts).toHaveBeenCalledExactlyOnceWith(errorType, expect.stringContaining('stopped 3 times'));
+    await engine.dispose();
+  });
+
   it.each([
     ['DEVELOPMENT', true],
     ['DISABLED', false],

@@ -1073,6 +1073,57 @@ describe('QueueConsumer', () => {
   });
 });
 
+describe('QueueConsumer runs of a script', () => {
+  const CHANNEL = '00000000-0000-0000-0000-000000000001';
+
+  function counted(begun: Result<number>, sendFn: SendToDestination, overrides: Partial<QueueConsumerConfig> = {}): {
+    readonly store: MessageStore; readonly runs: { readonly count: Mock; readonly end: Mock }; readonly onError: Mock; readonly queue: QueueConsumer;
+  } {
+    const store = makeStore();
+    vi.mocked(store.dequeue).mockResolvedValue(ok([{ channelId: CHANNEL, messageId: 10, metaDataId: 1, sendAttempts: 0 }]) as never);
+    const runs = { count: vi.fn().mockResolvedValue(begun), end: vi.fn().mockResolvedValue(undefined) };
+    const onError = vi.fn().mockResolvedValue(undefined);
+    consumer = new QueueConsumer(makeConfig({ runs, onError, ...overrides }), store, sendFn);
+    return { store, runs, onError, queue: consumer };
+  }
+
+  it.each([
+    ['delivered', makeSendFn(), true],
+    ['failed and queued again', vi.fn().mockResolvedValue(fail('script threw')), false],
+  ])('counts one before it is sent, and says how it ended: %s', async (_what, sendFn, finished) => {
+    const { runs, queue } = counted(ok(3), sendFn);
+
+    await queue.poll();
+
+    expect(sendFn).toHaveBeenCalledOnce();
+    expect(runs.count).toHaveBeenCalledExactlyOnceWith(10);
+    expect(runs.count.mock.invocationCallOrder[0]!).toBeLessThan(sendFn.mock.invocationCallOrder[0]!);
+    expect(runs.end).toHaveBeenCalledExactlyOnceWith(10, finished);
+  });
+
+  it('gives up on one that a server stop interrupted 3 times, and alerts', async () => {
+    const sendFn = makeSendFn();
+    const { store, onError, queue } = counted(ok(4), sendFn, { retryCount: 0 });
+
+    await queue.poll();
+
+    expect(sendFn).not.toHaveBeenCalled();
+    expect(store.storeContent).toHaveBeenCalledWith(CHANNEL, 10, 1, 11, expect.stringContaining('stopped 3 times'), 'TEXT');
+    expect(store.release).toHaveBeenCalledExactlyOnceWith(CHANNEL, 10, 1, 'ERROR');
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorType: 'DESTINATION_CONNECTOR', errorMessage: expect.stringContaining('stopped 3 times') }));
+  });
+
+  it('does not run one that it cannot count: it stays queued', async () => {
+    const sendFn = makeSendFn();
+    const { store, queue } = counted(fail('db down'), sendFn);
+
+    await queue.poll();
+
+    expect(sendFn).not.toHaveBeenCalled();
+    expect(store.release).toHaveBeenCalledExactlyOnceWith(CHANNEL, 10, 1, 'QUEUED');
+  });
+});
+
 describe('QueueConsumer content removal', () => {
   const CH = '00000000-0000-0000-0000-000000000001';
   const queued = { channelId: CH, messageId: 10, metaDataId: 1, sendAttempts: 0 };

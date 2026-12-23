@@ -1,9 +1,12 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import type { RedispatchOutcome } from './destination-redispatcher.js';
+import { INTERRUPTED_TOO_OFTEN, MAX_INTERRUPTIONS, type RunCounter } from './run-limit.js';
 
 export interface UnprocessedMessage {
   readonly messageId: number;
   readonly channelId: string;
+  /** Recoveries of it that a server stop interrupted. */
+  readonly interruptedRuns: number;
 }
 
 export interface ConnectorMessageRecord {
@@ -26,12 +29,14 @@ export interface RecoveryStore {
    * the end of the message: ERROR when a destination failed, SENT otherwise.
    */
   finishSource(channelId: string, messageId: number, status: 'SENT' | 'ERROR'): Promise<Result<void>>;
+  runsOf(channelId: string): RunCounter;
 }
 
-export type ReprocessSourceFn = (channelId: string, messageId: number) => Promise<Result<void>>;
+/** With a `refusal` the message is not run: it ends in ERROR, for that reason. */
+export type ReprocessSourceFn = (channelId: string, messageId: number, refusal?: string) => Promise<Result<void>>;
 
-/** Not ok when the destination was left as it was, for a later recovery. */
-export type RedispatchDestinationFn = (channelId: string, destination: ConnectorMessageRecord) => Promise<Result<RedispatchOutcome>>;
+/** Not ok when the destination was left as it was, for a later recovery. With a `refusal` it ends in ERROR, for that reason. */
+export type RedispatchDestinationFn = (channelId: string, destination: ConnectorMessageRecord, refusal?: string) => Promise<Result<RedispatchOutcome>>;
 
 export interface RecoveryResult {
   readonly recovered: number;
@@ -47,8 +52,23 @@ interface MessageOutcome {
   readonly skipped: number;
 }
 
+interface RunOutcome extends MessageOutcome {
+  readonly finished: boolean;
+}
+
 const PAGE_SIZE = 200;
 const CONCURRENCY = 5;
+
+/**
+ * One that a stop interrupted before goes alone: if it is what stops the server, no other
+ * message of the channel is counted with it again.
+ */
+function nextToRun(messages: readonly UnprocessedMessage[], from: number): readonly UnprocessedMessage[] {
+  const next = messages.slice(from, from + CONCURRENCY);
+  const alone = next.findIndex((m) => m.interruptedRuns > 0);
+  if (alone === -1) return next;
+  return next.slice(0, Math.max(alone, 1));
+}
 
 /** Nothing has been sent: destinations are sent to only after the source is TRANSFORMED and their rows exist. */
 function stoppedBeforeRouting(connectors: readonly ConnectorMessageRecord[]): boolean {
@@ -85,10 +105,10 @@ export class RecoveryManager {
         if (!page.ok) {
           throw new Error(`Failed to get unprocessed messages: ${page.error.message}`, { cause: page.error });
         }
-        for (let i = 0; i < page.value.length && !stop.aborted; i += CONCURRENCY) {
-          const results = await Promise.all(
-            page.value.slice(i, i + CONCURRENCY).map(async (msg) => this.recoverMessage(channelId, msg.messageId, stop)),
-          );
+        for (let i = 0; i < page.value.length && !stop.aborted;) {
+          const next = nextToRun(page.value, i);
+          i += next.length;
+          const results = await Promise.all(next.map(async (msg) => this.recoverMessage(channelId, msg.messageId, stop)));
           for (const r of results) {
             total.recovered += r.recovered;
             total.errors += r.errors;
@@ -107,7 +127,8 @@ export class RecoveryManager {
   /**
    * A message the crash hit before routing is run again from its raw content, and the
    * pipeline finishes it. Otherwise each destination still RECEIVED is redispatched, and
-   * the message is closed once every destination has an outcome.
+   * the message is closed once every destination has an outcome. One that server stops interrupted
+   * too often is not run: what is left of it ends in ERROR.
    */
   private async recoverMessage(channelId: string, messageId: number, stop: AbortSignal): Promise<MessageOutcome> {
     const connResult = await this.store.getConnectorMessages(channelId, messageId);
@@ -115,29 +136,51 @@ export class RecoveryManager {
 
     const connectors = connResult.value;
     if (stop.aborted) return { recovered: 0, errors: 0, skipped: 0 };
-    if (stoppedBeforeRouting(connectors)) {
-      const again = await this.reprocessSource(channelId, messageId);
-      return again.ok ? { recovered: 1, errors: 0, skipped: 0 } : { recovered: 0, errors: 1, skipped: 0 };
-    }
+    const unrouted = stoppedBeforeRouting(connectors);
+    if (!unrouted && !connectors.some((c) => c.status === 'RECEIVED')) return this.finishRouted(channelId, messageId, connectors, stop);
 
+    const runs = this.store.runsOf(channelId);
+    const begun = await runs.count(messageId);
+    if (!begun.ok) return { recovered: 0, errors: 1, skipped: 0 };
+    // The first run is not in the count, so it is as many as were interrupted.
+    const refusal = begun.value >= MAX_INTERRUPTIONS ? INTERRUPTED_TOO_OFTEN : undefined;
+    const outcome = unrouted
+      ? await this.runUnrouted(channelId, messageId, refusal)
+      : await this.finishRouted(channelId, messageId, connectors, stop, refusal);
+    await runs.end(messageId, outcome.finished);
+    return outcome;
+  }
+
+  private async runUnrouted(channelId: string, messageId: number, refusal: string | undefined): Promise<RunOutcome> {
+    const again = await this.reprocessSource(channelId, messageId, refusal);
+    return { recovered: again.ok ? 1 : 0, errors: again.ok ? 0 : 1, skipped: 0, finished: again.ok };
+  }
+
+  private async finishRouted(
+    channelId: string,
+    messageId: number,
+    connectors: readonly ConnectorMessageRecord[],
+    stop: AbortSignal,
+    refusal?: string,
+  ): Promise<RunOutcome> {
     let recovered = 0;
     let errors = 0;
     let skipped = 0;
     let complete = true;
     for (const conn of connectors) {
-      if (stop.aborted) return { recovered, errors, skipped };
+      if (stop.aborted) return { recovered, errors, skipped, finished: false };
       if (conn.status !== 'RECEIVED') {
         skipped++;
         continue;
       }
-      const result = await this.redispatchDestination(channelId, conn);
+      const result = await this.redispatchDestination(channelId, conn, refusal);
       if (!result.ok) complete = false;
       if (!result.ok || result.value === 'ERROR') errors++;
       else recovered = 1;
     }
 
     if (complete && !(await this.closeMessage(channelId, messageId, connectors))) errors++;
-    return { recovered, errors, skipped };
+    return { recovered, errors, skipped, finished: complete };
   }
 
   /**

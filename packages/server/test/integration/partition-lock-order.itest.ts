@@ -116,6 +116,14 @@ describeIntegration('A new channel and what reads or writes several message tabl
     expect([await statuses(messageId), await processed(messageId)]).toEqual([[status], isProcessed]);
   });
 
+  it('crash recovery reads what is unfinished', async () => {
+    const messageId = await message('RECEIVED');
+
+    const found = unwrap(await duringCreation('messages', () => mods.MessageService.getUnprocessedMessages(channelId, { afterId: 0, maxId: messageId }, 10)));
+
+    expect(found.map((m) => [m.id, m.interruptedRuns])).toEqual([[messageId, 0]]);
+  });
+
   it('messages are deleted', async () => {
     const { deleteMessagesByIds } = await import('../../src/services/message-delete-helper.js');
     const messageId = await message('SENT');

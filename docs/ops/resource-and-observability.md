@@ -61,6 +61,13 @@ A channel script's time limit does not stop every script. One it does not stop h
 - A liveness probe that restarts the server sooner than the watchdog does loses the hold, and the same message can hang the server again after each restart. Give it a failure window longer than twice your longest script timeout plus 70 seconds (reading a script's result has a limit of the same length).
 - The watchdog is off from when a debugger port is opened until it is closed or the server restarts: a breakpoint looks like a stuck script. The server logs a warning then, and an ERROR when the watchdog's thread stops, which is started again after 10 seconds.
 
+## A message that is there each time the server dies
+
+Crash recovery runs an interrupted message again. When the process has died 3 times while the same message was run, recovery marks it ERROR instead, raises an alert (`SOURCE_CONNECTOR` when it had not been routed, else `DESTINATION_CONNECTOR`) and logs an ERROR line with its number (D-495). Find out why the server stops before you reprocess it: look at the log before each stop, and at the memory the message's scripts need.
+
+- A stop with SIGTERM or SIGINT is not counted, also when it has to end by force. An uncaught exception, a kill by the watchdog or for memory, and a power failure are.
+- A message that was interrupted before runs alone in its channel, so that the others are not counted with it. One that another channel was running at that moment is.
+
 ## A send to another channel that a server stop interrupts
 
 A CHANNEL destination waits for its target channel's whole pipeline. A stop in between leaves the sender's destination RECEIVED (or PENDING on its queue) and the target's message open. At the next start the target's crash recovery runs its message, and the sender's send finds what the target recorded and does not make a second message (D-403):

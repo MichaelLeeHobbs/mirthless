@@ -1194,6 +1194,10 @@ Because rollback means a database restore, **the pre-upgrade `pg_dump` is mandat
 do not skip step 2 of the upgrade. Test upgrades in staging first whenever a release
 includes migrations.
 
+## A message that a server stop interrupts 3 times ends in ERROR (D-495, #401)
+
+Crash recovery ran it again at every start. Reprocess it yourself once you know why the server stopped. Migration `0032_interrupted_runs` adds a column to `connector_messages`.
+
 ## Response mode None sends no response (D-493, #416)
 
 An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode.

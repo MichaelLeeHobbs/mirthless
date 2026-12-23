@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, type Mock } from 'vitest';
 import { RecoveryManager, type RecoveryStore, type UnprocessedMessage, type ConnectorMessageRecord } from '../recovery-manager.js';
 import type { Result } from '@galvanigraph/core-util';
 
@@ -19,8 +19,13 @@ function row(messageId: number, metaDataId: number, status: string): ConnectorMe
 function makeStore(
   messages: readonly UnprocessedMessage[],
   connectorMap: ReadonlyMap<number, readonly ConnectorMessageRecord[]>,
-): RecoveryStore {
+  /** Runs begun, this one included, as the store counts them. */
+  begun = 1,
+): RecoveryStore & { readonly runs: { readonly count: Mock; readonly end: Mock } } {
+  const runs = { count: vi.fn().mockResolvedValue(ok(begun)), end: vi.fn().mockResolvedValue(undefined) };
   return {
+    runs,
+    runsOf: () => runs,
     getUnprocessedMessages: vi.fn().mockImplementation(
       (_channelId: string, afterMessageId: number, limit: number) =>
         Promise.resolve(ok(messages.filter((m) => m.messageId > afterMessageId).slice(0, limit))),
@@ -53,7 +58,7 @@ describe('RecoveryManager', () => {
   });
 
   it('reprocesses source connector with RECEIVED status', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 1, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 1, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [1, [row(1, 0, 'RECEIVED')]],
     ]);
@@ -67,11 +72,11 @@ describe('RecoveryManager', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.recovered).toBe(1);
-    expect(reprocess).toHaveBeenCalledWith(CHANNEL_ID, 1);
+    expect(reprocess).toHaveBeenCalledWith(CHANNEL_ID, 1, undefined);
   });
 
   it('re-dispatches destination connector with RECEIVED status', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 2, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 2, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [2, [
         row(2, 0, 'SENT'),
@@ -88,12 +93,12 @@ describe('RecoveryManager', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.recovered).toBe(1);
-    expect(redispatch).toHaveBeenCalledWith(CHANNEL_ID, row(2, 1, 'RECEIVED'));
+    expect(redispatch).toHaveBeenCalledWith(CHANNEL_ID, row(2, 1, 'RECEIVED'), undefined);
     expect(reprocess).not.toHaveBeenCalled();
   });
 
   it.each(['QUEUED', 'PENDING'])('leaves a %s destination to the queue and closes the message, as the pipeline does', async (status) => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 3, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 3, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [3, [row(3, 0, 'TRANSFORMED'), row(3, 1, status)]],
     ]);
@@ -111,7 +116,7 @@ describe('RecoveryManager', () => {
   });
 
   it('skips SENT/FILTERED/ERROR status connectors', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 4, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 4, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [4, [
         row(4, 0, 'SENT'),
@@ -133,7 +138,7 @@ describe('RecoveryManager', () => {
   });
 
   it('counts errors when reprocess fails', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 5, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 5, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [5, [row(5, 0, 'RECEIVED')]],
     ]);
@@ -151,7 +156,7 @@ describe('RecoveryManager', () => {
   });
 
   it('counts errors when connector messages query fails', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 6, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 6, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const store: RecoveryStore = {
       getUnprocessedMessages: vi.fn().mockResolvedValue(ok(msgs)),
       getConnectorMessages: vi.fn().mockResolvedValue(fail('db error')),
@@ -172,8 +177,8 @@ describe('RecoveryManager', () => {
 
   it('handles mixed statuses across multiple messages', async () => {
     const msgs: UnprocessedMessage[] = [
-      { messageId: 10, channelId: CHANNEL_ID },
-      { messageId: 11, channelId: CHANNEL_ID },
+      { messageId: 10, channelId: CHANNEL_ID, interruptedRuns: 0 },
+      { messageId: 11, channelId: CHANNEL_ID, interruptedRuns: 0 },
     ];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [10, [
@@ -221,7 +226,7 @@ describe('RecoveryManager', () => {
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [8, [row(8, 0, 'TRANSFORMED'), row(8, 1, 'RECEIVED')]],
     ]);
-    const store = makeStore([{ messageId: 8, channelId: CHANNEL_ID }], conns);
+    const store = makeStore([{ messageId: 8, channelId: CHANNEL_ID, interruptedRuns: 0 }], conns);
     const redispatch = vi.fn(async () => {
       conns.set(8, [row(8, 0, 'TRANSFORMED'), row(8, 1, outcome)]);
       return ok(outcome as 'SENT');
@@ -235,7 +240,7 @@ describe('RecoveryManager', () => {
   });
 
   it('goes on with the other destinations after one it could not record, and leaves the message unprocessed', async () => {
-    const store = makeStore([{ messageId: 9, channelId: CHANNEL_ID }], new Map([[9, [
+    const store = makeStore([{ messageId: 9, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[9, [
       row(9, 0, 'TRANSFORMED'), row(9, 1, 'RECEIVED'), row(9, 2, 'RECEIVED'),
     ]]]));
     const redispatch = vi.fn().mockResolvedValueOnce(fail('db down')).mockResolvedValueOnce(ok('SENT'));
@@ -249,7 +254,7 @@ describe('RecoveryManager', () => {
   });
 
   it('handles redispatch failure as error count', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 7, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 7, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [7, [
         row(7, 0, 'SENT'),
@@ -270,7 +275,7 @@ describe('RecoveryManager', () => {
   });
 
   it('reprocesses a source left TRANSFORMED when the crash hit before routing', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 20, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 20, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [20, [row(20, 0, 'TRANSFORMED')]],
     ]);
@@ -280,7 +285,7 @@ describe('RecoveryManager', () => {
 
     const result = await mgr.recover(CHANNEL_ID, RUNNING);
 
-    expect(reprocess).toHaveBeenCalledWith(CHANNEL_ID, 20);
+    expect(reprocess).toHaveBeenCalledWith(CHANNEL_ID, 20, undefined);
     expect(result.ok && result.value.recovered).toBe(1);
     // The pipeline that runs it again finishes it.
     expect(store.markProcessed).not.toHaveBeenCalled();
@@ -290,20 +295,20 @@ describe('RecoveryManager', () => {
     const rows: ConnectorMessageRecord[] = [
       row(25, 0, 'RECEIVED'), row(25, 1, 'RECEIVED'), row(25, 2, 'RECEIVED'),
     ];
-    const store = makeStore([{ messageId: 25, channelId: CHANNEL_ID }], new Map([[25, reversed ? rows.reverse() : rows]]));
+    const store = makeStore([{ messageId: 25, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[25, reversed ? rows.reverse() : rows]]));
     const reprocess = vi.fn().mockResolvedValue(ok(undefined));
     const redispatch = vi.fn().mockResolvedValue(ok('ERROR'));
 
     const result = await new RecoveryManager(store, reprocess, redispatch).recover(CHANNEL_ID, RUNNING);
 
-    expect(reprocess).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 25);
+    expect(reprocess).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 25, undefined);
     expect(redispatch).not.toHaveBeenCalled();
     expect(result.ok && result.value).toMatchObject({ recovered: 1, errors: 0 });
   });
 
   it('does not run a message again once the channel has begun to stop', async () => {
     const stop = new AbortController();
-    const store = makeStore([{ messageId: 26, channelId: CHANNEL_ID }], new Map([[26, [row(26, 0, 'RECEIVED')]]]));
+    const store = makeStore([{ messageId: 26, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[26, [row(26, 0, 'RECEIVED')]]]));
     const read = vi.mocked(store.getConnectorMessages).getMockImplementation()!;
     vi.mocked(store.getConnectorMessages).mockImplementation(async (...args) => { stop.abort(); return read(...args); });
     const reprocess = vi.fn();
@@ -315,7 +320,7 @@ describe('RecoveryManager', () => {
   });
 
   it('does not reprocess a TRANSFORMED source once destinations exist (no duplicate sends)', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 21, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 21, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [21, [
         row(21, 0, 'TRANSFORMED'),
@@ -331,12 +336,12 @@ describe('RecoveryManager', () => {
     await mgr.recover(CHANNEL_ID, RUNNING);
 
     expect(reprocess).not.toHaveBeenCalled();
-    expect(redispatch).toHaveBeenCalledWith(CHANNEL_ID, row(21, 2, 'RECEIVED'));
+    expect(redispatch).toHaveBeenCalledWith(CHANNEL_ID, row(21, 2, 'RECEIVED'), undefined);
     expect(store.markProcessed).toHaveBeenCalledWith(CHANNEL_ID, 21);
   });
 
   it('marks a message processed when every connector is already final', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 22, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 22, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [22, [row(22, 0, 'TRANSFORMED'), row(22, 1, 'SENT')]],
     ]);
@@ -349,7 +354,7 @@ describe('RecoveryManager', () => {
   });
 
   it('gives a routed source its final status: SENT when every destination delivered', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 30, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 30, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [30, [row(30, 0, 'TRANSFORMED'), row(30, 1, 'RECEIVED')]],
     ]);
@@ -366,7 +371,7 @@ describe('RecoveryManager', () => {
   });
 
   it('gives a routed source ERROR when a destination ended in error', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 31, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 31, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [31, [row(31, 0, 'TRANSFORMED'), row(31, 1, 'SENT'), row(31, 2, 'ERROR')]],
     ]);
@@ -378,7 +383,7 @@ describe('RecoveryManager', () => {
   });
 
   it('does not touch a source that already has its final status', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 32, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 32, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [32, [row(32, 0, 'SENT'), row(32, 1, 'SENT')]],
     ]);
@@ -391,7 +396,7 @@ describe('RecoveryManager', () => {
   });
 
   it('leaves the message unprocessed when the final source status cannot be saved', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 33, channelId: CHANNEL_ID }];
+    const msgs: UnprocessedMessage[] = [{ messageId: 33, channelId: CHANNEL_ID, interruptedRuns: 0 }];
     const conns = new Map<number, ConnectorMessageRecord[]>([
       [33, [row(33, 0, 'TRANSFORMED'), row(33, 1, 'SENT')]],
     ]);
@@ -405,7 +410,7 @@ describe('RecoveryManager', () => {
   });
 
   it('reads unprocessed messages a page at a time and recovers them all', async () => {
-    const msgs: UnprocessedMessage[] = Array.from({ length: 450 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID }));
+    const msgs: UnprocessedMessage[] = Array.from({ length: 450 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: 0 }));
     const conns = new Map<number, ConnectorMessageRecord[]>(msgs.map((m) => [m.messageId, [row(m.messageId, 0, 'RECEIVED')]]));
     const store = makeStore(msgs, conns);
     const reprocess = vi.fn().mockResolvedValue(ok(undefined));
@@ -419,7 +424,7 @@ describe('RecoveryManager', () => {
   });
 
   it('does not loop forever on messages that keep failing', async () => {
-    const msgs: UnprocessedMessage[] = Array.from({ length: 200 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID }));
+    const msgs: UnprocessedMessage[] = Array.from({ length: 200 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: 0 }));
     const conns = new Map<number, ConnectorMessageRecord[]>(msgs.map((m) => [m.messageId, [row(m.messageId, 0, 'RECEIVED')]]));
     const store = makeStore(msgs, conns);
     const mgr = new RecoveryManager(store, vi.fn().mockResolvedValue(fail('still broken')), vi.fn());
@@ -432,7 +437,7 @@ describe('RecoveryManager', () => {
 
   describe('when the channel stops', () => {
     const received = (count: number): { readonly msgs: UnprocessedMessage[]; readonly conns: Map<number, ConnectorMessageRecord[]> } => {
-      const msgs = Array.from({ length: count }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID }));
+      const msgs = Array.from({ length: count }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: 0 }));
       return { msgs, conns: new Map(msgs.map((m) => [m.messageId, [row(m.messageId, 1, 'RECEIVED')]])) };
     };
 
@@ -470,7 +475,7 @@ describe('RecoveryManager', () => {
 
     it('leaves a message unprocessed when it came between two of its destinations', async () => {
       const stop = new AbortController();
-      const store = makeStore([{ messageId: 1, channelId: CHANNEL_ID }], new Map([[1, [
+      const store = makeStore([{ messageId: 1, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[1, [
         row(1, 1, 'RECEIVED'), row(1, 2, 'RECEIVED'),
       ]]]));
       const redispatch = vi.fn(async () => { stop.abort(); return ok('SENT' as const); });
@@ -483,8 +488,98 @@ describe('RecoveryManager', () => {
     });
   });
 
+  describe('a message that a server stop interrupts again and again (#401)', () => {
+    const one = (interruptedRuns = 0): UnprocessedMessage[] => [{ messageId: 1, channelId: CHANNEL_ID, interruptedRuns }];
+    const unrouted = new Map([[1, [row(1, 0, 'RECEIVED')]]]);
+    const routed = new Map([[1, [row(1, 0, 'TRANSFORMED'), row(1, 1, 'SENT'), row(1, 2, 'RECEIVED'), row(1, 3, 'RECEIVED')]]]);
+    const TOO_OFTEN = expect.stringContaining('stopped 3 times');
+
+    it('is counted before it runs, and no longer once it is finished', async () => {
+      const store = makeStore(one(), unrouted);
+      const reprocess = vi.fn(async () => {
+        expect(store.runs.count).toHaveBeenCalledExactlyOnceWith(1);
+        expect(store.runs.end).not.toHaveBeenCalled();
+        return ok(undefined);
+      });
+
+      await new RecoveryManager(store, reprocess, vi.fn()).recover(CHANNEL_ID, RUNNING);
+
+      expect(reprocess).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 1, undefined);
+      expect(store.runs.end).toHaveBeenCalledExactlyOnceWith(1, true);
+    });
+
+    it.each([
+      ['its source could not be run', unrouted],
+      ['a destination was left as it was', routed],
+    ])('is given back when %s and the server still runs', async (_why, connectors) => {
+      const store = makeStore(one(), connectors);
+
+      await new RecoveryManager(store, vi.fn().mockResolvedValue(fail('left')), vi.fn().mockResolvedValue(fail('left'))).recover(CHANNEL_ID, RUNNING);
+
+      expect(store.runs.end).toHaveBeenCalledExactlyOnceWith(1, false);
+    });
+
+    it.each([[2, undefined], [3, TOO_OFTEN], [4, TOO_OFTEN]])('interrupted %i times before: its source is told %s', async (begun, refusal) => {
+      const reprocess = vi.fn().mockResolvedValue(fail('refused'));
+
+      await new RecoveryManager(makeStore(one(begun - 1), unrouted, begun), reprocess, vi.fn()).recover(CHANNEL_ID, RUNNING);
+
+      expect(reprocess).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 1, refusal);
+    });
+
+    it('ends each destination that waits, and closes the message, after 3', async () => {
+      const store = makeStore(one(2), routed, 3);
+      const redispatch = vi.fn().mockResolvedValue(ok('ERROR'));
+
+      await new RecoveryManager(store, vi.fn(), redispatch).recover(CHANNEL_ID, RUNNING);
+
+      expect(redispatch.mock.calls).toEqual([[CHANNEL_ID, row(1, 2, 'RECEIVED'), TOO_OFTEN], [CHANNEL_ID, row(1, 3, 'RECEIVED'), TOO_OFTEN]]);
+      expect(store.markProcessed).toHaveBeenCalledOnce();
+      expect(store.runs.end).toHaveBeenCalledExactlyOnceWith(1, true);
+    });
+
+    it('is not run when it cannot be counted', async () => {
+      const store = makeStore(one(), unrouted);
+      store.runs.count.mockResolvedValue(fail('db down'));
+      const reprocess = vi.fn();
+
+      const result = await new RecoveryManager(store, reprocess, vi.fn()).recover(CHANNEL_ID, RUNNING);
+
+      expect(reprocess).not.toHaveBeenCalled();
+      expect(result.ok && result.value.errors).toBe(1);
+    });
+
+    it('is not counted when nothing of it is left to run', async () => {
+      const store = makeStore(one(), new Map([[1, [row(1, 0, 'TRANSFORMED'), row(1, 1, 'SENT')]]]));
+
+      await new RecoveryManager(store, vi.fn(), vi.fn()).recover(CHANNEL_ID, RUNNING);
+
+      expect(store.runs.count).not.toHaveBeenCalled();
+      expect(store.markProcessed).toHaveBeenCalledOnce();
+    });
+
+    it('runs alone, in its turn', async () => {
+      const msgs = Array.from({ length: 9 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: i === 3 || i === 4 ? 1 : 0 }));
+      const conns = new Map(msgs.map((m) => [m.messageId, [row(m.messageId, 0, 'RECEIVED')]]));
+      const running = new Set<number>();
+      const together: number[][] = [];
+      const reprocess = vi.fn(async (_c: string, messageId: number) => {
+        running.add(messageId);
+        await new Promise((resolve) => { setTimeout(resolve, 1); });
+        together.push([...running]);
+        running.delete(messageId);
+        return ok(undefined);
+      });
+
+      await new RecoveryManager(makeStore(msgs, conns), reprocess, vi.fn()).recover(CHANNEL_ID, RUNNING);
+
+      expect(together.filter((ids) => ids.includes(4) || ids.includes(5))).toEqual([[4], [5]]);
+      expect(reprocess.mock.calls.map(([, id]) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    });
+  });
+
   it('recovers at most a few messages at once', async () => {
-    const msgs: UnprocessedMessage[] = Array.from({ length: 40 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID }));
+    const msgs: UnprocessedMessage[] = Array.from({ length: 40 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: 0 }));
     const conns = new Map<number, ConnectorMessageRecord[]>(msgs.map((m) => [m.messageId, [row(m.messageId, 0, 'RECEIVED')]]));
     let running = 0;
     let peak = 0;
