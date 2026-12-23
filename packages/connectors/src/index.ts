@@ -102,6 +102,7 @@ export {
 export {
   SmtpDispatcher,
   readRecipients,
+  readSender,
   refusedMail,
   substituteTemplate,
   createNodemailerTransport,
