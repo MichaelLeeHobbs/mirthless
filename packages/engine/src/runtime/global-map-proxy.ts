@@ -1,6 +1,7 @@
 // The one in-memory copy of the global map, shared by every deployed channel.
 
 import { GlobalChannelMap } from './global-channel-map.js';
+import type { Turns } from './turns.js';
 
 export interface GlobalMapStore {
   /** `isJson` is false for plain text, true for any other value stored as JSON. */
@@ -55,6 +56,10 @@ export class GlobalMapProxy {
 
   toRecord(): Record<string, unknown> {
     return this.map.toRecord();
+  }
+
+  get turns(): Turns {
+    return this.map.turns;
   }
 
   applyChanges(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): void {
