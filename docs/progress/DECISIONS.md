@@ -1,6 +1,6 @@
 # Implementation Decisions
 
-> Numbered log of decisions made during implementation that diverge from or clarify the design docs.
+> Numbered log of decisions made during implementation that diverge from or clarify the design docs. Closed since D-593: a new decision is a file of its own in [decisions](decisions/).
 
 ## Decisions
 
@@ -1016,3 +1016,7 @@ D-527: An alert that cannot be delivered is tried again, and is recorded when it
 D-569: A comment at the end of a database source's query that MySQL and MariaDB run (`/*! AND b = 2 */`, `/*!80000 ... */`, `/*M! ... */`) is sent with it (#816). Not a decision of Michael's. The end of a query was cut off with its comments, so that a line comment does not hide the lock that a poll adds, and such a comment went with it: the source sent rows that the query leaves out, without a word. The lock now goes after it. **A comment that starts with a lock is still cut off** (`/*! FOR UPDATE */`), because the poll adds its own, and MySQL refuses a second one. One that holds a condition and then a lock is sent, and MySQL refuses the poll, which the log says; it is not worth a parser. PostgreSQL runs no comment, so nothing changes there. — 2026-12-23
 
 D-572: `@platformatic/kafka` is held at 2.22.x (#807). From 2.23.0 a consumer takes the first metadata answer that does not know a topic for its deletion, where 2.22.0 asks again up to 3 times, a second apart. It then keeps the stream open and reads nothing, and it resolves the commit of a record in hand without sending it. Seen on a real broker for a deleted topic, and with one stale answer on a stubbed one. The source could end the stream and join again, but a new group that starts from LATEST and has committed nothing yet would skip the records it had already been given, by the code. 2.23.0 has nothing that we need, so it was not worth that. The four other updates of that group were taken. Dependabot offers 2.22.x only; #829 says how to lift the hold. Not a decision of Michael's: the session that he let review these updates made it. Rejected: 2.23.0 with a listener in our adapter, for the reason above.
+
+---
+
+This log is closed (D-593). A new decision is a file of its own in [decisions](decisions/), not an entry here.

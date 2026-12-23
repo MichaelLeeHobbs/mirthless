@@ -1,37 +1,48 @@
-// Git merges this file with merge=union, so two branches that pick the same next number both
-// land without a conflict; this test catches that, and the branch that merged second renumbers (D-291).
+// A decision is a file of its own, because GitHub does not use merge=union and every branch
+// added to the end of the log (D-593).
 
 import { describe, it, expect } from 'vitest';
 import { readRepoFile } from '../../../test/markdown.js';
+import { DECISION_LOG, allDecisions, decisionFiles, parseLog, type Decision } from '../../../test/decisions.js';
 
-const DOC = 'docs/progress/DECISIONS.md';
+const DECISIONS_IN_THE_CLOSED_LOG = 526;
 
-function duplicateNumbers(text: string): readonly string[] {
+function duplicateNumbers(decisions: readonly Decision[]): readonly string[] {
   const seen = new Set<string>();
-  const duplicates: string[] = [];
-  for (const match of text.matchAll(/^(D-\d+):/gm)) {
-    const id = match[1] ?? '';
-    if (seen.has(id)) duplicates.push(id);
+  return decisions.flatMap(({ id }) => {
+    if (seen.has(id)) return [id];
     seen.add(id);
-  }
-  return duplicates;
+    return [];
+  });
 }
 
 describe('decisions: numbering', () => {
-  it('gives every decision its own number', () => {
-    expect(duplicateNumbers(readRepoFile(DOC)), 'renumber the decision that merged second').toEqual([]);
+  it('gives every decision its own number, in the log and in the folder together', () => {
+    expect(duplicateNumbers(allDecisions()), 'renumber the decision that merged second').toEqual([]);
   });
 
-  it('finds a number used twice, as a union merge of two branches leaves it', () => {
-    const merged = 'D-001: a — 2026-01-01\n\nD-002: ours — 2026-01-02\n\nD-002: theirs — 2026-01-02\n';
-    expect(duplicateNumbers(merged)).toEqual(['D-002']);
+  it('finds a number used twice', () => {
+    const log = 'D-001: a — 2026-01-01\n\nD-002: ours — 2026-01-02\n\nD-002: theirs — 2026-01-02\n';
+    expect(duplicateNumbers(parseLog(log))).toEqual(['D-002']);
   });
 
   it('ignores a decision cited inside another one', () => {
-    expect(duplicateNumbers('D-001: a\n\nD-002: supersedes D-001\n')).toEqual([]);
+    expect(parseLog('D-001: a\n\nD-002: supersedes D-001\n').map((d) => d.id)).toEqual(['D-001', 'D-002']);
   });
 
-  it('is merged with merge=union, so parallel branches do not conflict on it', () => {
-    expect(readRepoFile('.gitattributes')).toMatch(/^docs\/progress\/DECISIONS\.md\s+merge=union$/m);
+  it('has each file named D-NNN.md, and starting with that number and what was decided', () => {
+    const files = decisionFiles();
+    expect(files.length).toBeGreaterThan(0);
+    for (const { id, text } of files) {
+      expect(id).toMatch(/^D-\d{3,}$/);
+      expect(text.startsWith(`# ${id}: `), `${id}.md starts with "# ${id}: "`).toBe(true);
+    }
+  });
+
+  it('adds nothing to the closed log', () => {
+    expect(
+      parseLog(readRepoFile(DECISION_LOG)).length,
+      'a new decision is a file: docs/progress/decisions/D-NNN.md',
+    ).toBe(DECISIONS_IN_THE_CLOSED_LOG);
   });
 });

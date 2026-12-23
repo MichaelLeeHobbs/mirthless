@@ -1163,6 +1163,10 @@ An alert email that failed, or an alert that could not go into its target channe
 - **Events:** `ALERT_DELIVERY_FAILED` is new. `ALERT_SENT` is written once for an email, when it was sent or given up.
 - **API:** the actions of `PUT /alerts/:id` take the `id` that `GET` gives them. Send it, or the action counts as a new one, which loses its mark and ends a try that waits.
 
+## Newer notes
+
+This page takes no more notes on single changes (D-593). Each newer one is a file in [upgrade-notes](upgrade-notes/): read those too.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
