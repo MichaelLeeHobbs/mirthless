@@ -74,21 +74,26 @@ function implicitHeader(bytes: Buffer, at: number): ElementHeader {
 
 type ReadHeader = (bytes: Buffer, at: number) => ElementHeader;
 
-/** The content of a sequence of unknown VR is implicit VR little endian, whatever the dataset is (PS3.5 6.2.2). */
-function readerIn(vr: string, around: ReadHeader): ReadHeader {
-  return vr === 'UN' ? implicitHeader : around;
-}
-
-/** The end of a sequence of undefined length whose content starts here. */
+/**
+ * The end of a sequence of undefined length whose content starts here. That of a sequence of unknown
+ * VR is implicit VR little endian, whatever the dataset is (PS3.5 6.2.2).
+ */
 function endOfSequence(bytes: Buffer, start: number, read: ReadHeader): number {
-  const open: ReadHeader[] = [read];
   let at = start;
-  for (let current = open.at(-1); current !== undefined; current = open.at(-1)) {
-    const { group, element, vr, length, start: value } = current(bytes, at);
+  // Counted, not kept in a list: a hostile dataset can nest as deep as it is long.
+  let depth = 1;
+  /** The depth at which a sequence of unknown VR began, or 0 outside of one. */
+  let unknownFrom = 0;
+  while (depth > 0) {
+    const { group, element, vr, length, start: value } = (unknownFrom > 0 ? implicitHeader : read)(bytes, at);
     at = value;
-    if (group === ITEM_GROUP && (element === ITEM_END || element === SEQUENCE_END)) open.pop();
-    else if (length === UNDEFINED_LENGTH) open.push(readerIn(vr, current));
-    else at += length;
+    if (group === ITEM_GROUP && (element === ITEM_END || element === SEQUENCE_END)) {
+      if (depth === unknownFrom) unknownFrom = 0;
+      depth -= 1;
+    } else if (length === UNDEFINED_LENGTH) {
+      depth += 1;
+      if (vr === 'UN' && unknownFrom === 0) unknownFrom = depth;
+    } else at += length;
   }
   return at;
 }
@@ -125,7 +130,7 @@ export function imageUids(bytes: Buffer, transferSyntax: string): ImageUids {
   const found = new Map<number, string>();
   for (let at = 0; at < bytes.length && found.size < 2;) {
     const { group, element, vr, length, start } = read(bytes, at);
-    at = length === UNDEFINED_LENGTH ? endOfSequence(bytes, start, readerIn(vr, read)) : start + length;
+    at = length === UNDEFINED_LENGTH ? endOfSequence(bytes, start, vr === 'UN' ? implicitHeader : read) : start + length;
     if (at > bytes.length) throw new Error(CUT_SHORT);
     if (group === IMAGE_GROUP && (element === SOP_CLASS_UID || element === SOP_INSTANCE_UID)) found.set(element, text(bytes.subarray(start, at)));
   }
