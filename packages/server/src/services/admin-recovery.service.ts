@@ -8,11 +8,11 @@ import { AUDIT_ACTION, passwordSchema, USER_KIND } from '@galvanigraph/core-mode
 import { users } from '../db/schema/index.js';
 import { db } from '../lib/db.js';
 import { hashPassword } from '../lib/password.js';
+import { revokeSessions } from '../lib/revoke-sessions.js';
 import { ServiceError } from '../lib/service-error.js';
 import { AuditService } from './audit.service.js';
 import { GrantService } from './grant.service.js';
 import { removeLinks } from './identity.service.js';
-import { revokeSessions } from './user.service.js';
 
 /** It is read off a screen and typed, so no character looks like another. */
 const TYPED = 'abcdefghjkmnpqrstuvwxyz23456789';

@@ -58,6 +58,18 @@ it('leaves a stored secret out of what it sends, and wants it again for another 
   expect(api.put.mock.calls[0]?.[1]).not.toHaveProperty('clientSecret');
 });
 
+it('says who cannot sign in any more before it is turned off or gets another issuer', async () => {
+  open(SET);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+  expect(screen.queryByText(/has no password/)).toBeNull();
+  type(/^Issuer/, 'https://other.example');
+  expect(screen.getByText(/has no password cannot sign in after this/)).toBeTruthy();
+  type(/^Issuer/, SET.issuer);
+  expect(screen.queryByText(/has no password/)).toBeNull();
+  fireEvent.click(screen.getByRole('switch', { name: /^Offer single sign-on/ }));
+  expect(screen.getByText(/has no password cannot sign in after this/)).toBeTruthy();
+});
+
 it('stays open with what was typed when the server refuses it', async () => {
   open(SET);
   fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));

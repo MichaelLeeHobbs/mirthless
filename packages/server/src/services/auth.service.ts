@@ -1,4 +1,4 @@
-import { verifyPassword } from '../lib/password.js';
+import { NO_PASSWORD, verifyPassword } from '../lib/password.js';
 import { checkOwnPassword, type CheckedPassword } from '../lib/own-password.js';
 import { hashToken } from '../lib/token-hash.js';
 import { tryCatch, type Result } from 'stderr-lib';
@@ -7,7 +7,7 @@ import { db, type DbTransaction } from '../lib/db.js';
 import { users, sessions, userIdentities } from '../db/schema/index.js';
 import { queryUserStanding, roleLabel } from '../lib/principal.js';
 import { changedSince, lockedOutError, FAILED_ATTEMPT_REASON, recordFailedAttempt, stillAsChecked, type ChangedSince } from '../lib/account-lock.js';
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq, or, sql, type SQL } from 'drizzle-orm';
 import { signAccessToken, signRefreshToken, tokenExpiresAt, verifyRefreshToken } from '../lib/jwt.js';
 import { emitAuditEvent } from '../lib/event-emitter.js';
 import { AUDIT_ACTION, USER_KIND, serializeGrants, type GrantEntry } from '@galvanigraph/core-models';
@@ -113,11 +113,16 @@ export interface Identity {
   readonly subject: string;
 }
 
+const isIdentity = ({ issuer, subject }: Identity): SQL | undefined => and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject));
+
 export type LinkedSignIn = LoginResult | { readonly refused: 'unknown_identity' | 'account_disabled'; readonly userId: string | null };
 
+/** The clock of a provider may be ahead. */
+const notAfter = (at: Date, now: Date): Date => (at > now ? now : at);
+
 /** The link is read again under the user's row: whoever removes one takes that row first, and then ends the sessions. */
-async function openLinkedSession(tx: DbTransaction, { issuer, subject }: Identity, checkedAt: Date | null, metadata: SessionMetadata | undefined): Promise<LinkedSignIn> {
-  const isTheirs = and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject));
+async function openLinkedSession(tx: DbTransaction, identity: Identity, checkedAt: Date | null, metadata: SessionMetadata | undefined): Promise<LinkedSignIn> {
+  const isTheirs = isIdentity(identity);
   const [linked] = await tx.select({ userId: userIdentities.userId }).from(userIdentities).where(isTheirs);
   if (!linked) return { refused: 'unknown_identity', userId: null };
   const [user] = await tx.select({ id: users.id, enabled: users.enabled }).from(users)
@@ -131,7 +136,7 @@ async function openLinkedSession(tx: DbTransaction, { issuer, subject }: Identit
   await tx.update(users).set({ lastLoginAt: now, updatedAt: now }).where(eq(users.id, user.id));
   const response = await currentUserResponse(tx, user.id);
   if (!response) throw new ServiceError('INTERNAL', 'The user could not be read');
-  return { user: response, ...(await createTokens(tx, user.id, metadata, checkedAt !== null && checkedAt > now ? now : checkedAt)) };
+  return { user: response, ...(await createTokens(tx, user.id, metadata, checkedAt === null ? null : notAfter(checkedAt, now))) };
 }
 
 const REFUSED_SINCE: Readonly<Record<ChangedSince, () => ServiceError>> = {
@@ -190,9 +195,31 @@ async function confirmSession(tx: DbTransaction, user: CheckedPassword, sessionI
   const now = new Date();
   const [same] = await tx.select({ id: users.id }).from(users).where(stillAsChecked(user, now)).for('no key update');
   if (!same) return changedSince(tx, user.id, now);
-  const confirmed = await tx.update(sessions).set({ checkedAt: now })
-    .where(and(eq(sessions.id, sessionId), eq(sessions.userId, user.id))).returning({ id: sessions.id });
-  return confirmed.length === 0 ? 'session_ended' : null;
+  return (await markChecked(tx, { userId: user.id, sessionId }, now)) ? null : 'session_ended';
+}
+
+export interface OpenSession {
+  readonly userId: string;
+  readonly sessionId: string;
+}
+
+/** False when the session is no longer there. A later check that it has already stays. */
+async function markChecked(tx: DbTransaction, { userId, sessionId }: OpenSession, at: Date): Promise<boolean> {
+  const marked = await tx.update(sessions).set({ checkedAt: sql`GREATEST(${sessions.checkedAt}, ${at}::timestamptz)` })
+    .where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId))).returning({ id: sessions.id });
+  return marked.length > 0;
+}
+
+export type UnconfirmedBecause = 'account_disabled' | 'other_person' | 'session_ended';
+
+/** The user's row first and then the link, as in a sign-in. */
+async function confirmLinkedSession(tx: DbTransaction, identity: Identity, checkedAt: Date, session: OpenSession): Promise<UnconfirmedBecause | null> {
+  const [user] = await tx.select({ id: users.id }).from(users)
+    .where(and(eq(users.id, session.userId), eq(users.kind, USER_KIND.PERSON), eq(users.enabled, true))).for('no key update');
+  if (!user) return 'account_disabled';
+  const [linked] = await tx.select({ id: userIdentities.id }).from(userIdentities).where(and(isIdentity(identity), eq(userIdentities.userId, user.id)));
+  if (!linked) return 'other_person';
+  return (await markChecked(tx, session, notAfter(checkedAt, new Date()))) ? null : 'session_ended';
 }
 
 export class AuthService {
@@ -209,7 +236,8 @@ export class AuthService {
         .where(and(eq(users.username, username), eq(users.kind, USER_KIND.PERSON)));
 
       // Before anything else is looked at: every refusal costs the same check (AUTH-LOG-11).
-      const valid = await verifyPassword(password, user?.passwordHash ?? UNKNOWN_USER_HASH);
+      const hasPassword = user !== undefined && user.passwordHash !== NO_PASSWORD;
+      const valid = await verifyPassword(password, hasPassword ? user.passwordHash : UNKNOWN_USER_HASH);
 
       if (!user) {
         auditLoginFailure(username, null, 'unknown_user', metadata);
@@ -224,6 +252,11 @@ export class AuthService {
       if (!user.enabled) {
         auditLoginFailure(username, user.id, 'account_disabled', metadata);
         throw new ServiceError('ACCOUNT_DEACTIVATED', 'Account is deactivated');
+      }
+
+      if (!hasPassword) {
+        auditLoginFailure(username, user.id, 'no_password', metadata);
+        throw new ServiceError('INVALID_CREDENTIALS', 'Invalid credentials');
       }
 
       if (!valid) {
@@ -292,6 +325,11 @@ export class AuthService {
       }
       emitAuditEvent({ action: AUDIT_ACTION.REAUTHENTICATED, outcome: 'SUCCESS', userId, ipAddress, attributes: { method: 'password' } });
     });
+  }
+
+  /** The same by an identity that the provider verified, which asked the person at `checkedAt`. Null once the session has it. */
+  static async confirmLinked(identity: Identity, checkedAt: Date, session: OpenSession): Promise<Result<UnconfirmedBecause | null>> {
+    return tryCatch(() => db.transaction((tx) => confirmLinkedSession(tx, identity, checkedAt, session)));
   }
 
   /**

@@ -29,7 +29,7 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 **Forced password change.** The seed creates the first admin (`admin`) with a forced password change. Until that user changes the password, every API call except changing their own password (`POST /api/v1/users/me/password`) and logging out returns 403, and Socket.IO connections are refused. A user created by an admin, and a user whose password an admin resets, are not forced to change it.
 
-**Every rejected login is audited** as `USER_LOGIN_FAILED`, with the reason (unknown user, wrong password, locked, disabled, or a password changed while it was being checked) and the client address. A refused change of one's own password is audited as `PASSWORD_CHANGE_FAILED`, in the same way.
+**Every rejected login is audited** as `USER_LOGIN_FAILED`, with the reason (unknown user, wrong password, locked, disabled, an account without a password, or a password changed while it was being checked) and the client address. A refused change of one's own password is audited as `PASSWORD_CHANGE_FAILED`, in the same way.
 
 **A login already under way** when an admin resets the password or disables or deletes the user is refused once that change is saved, or its session is ended with the user's other sessions. The same holds for a token refresh. A change of one's own password that such a change overtakes is answered 409, and the password the admin set stays. A lock refuses a login or a change of one's own password that was still being checked (423 for the change), and leaves open sessions and their refreshes alone.
 
@@ -58,7 +58,8 @@ People can sign in with their account at an OpenID Connect provider, such as Mic
 1. On the Settings page, under **Single sign-on**, copy the redirect URI. It is made of `FRONTEND_URL`, so set that first to the address people open.
 2. Register an application at the provider: a web application with a client secret and that redirect URI. At Microsoft Entra ID that is **App registrations**, **New registration**, accounts in this organizational directory only, platform **Web**; then **Certificates & secrets**, **New client secret**.
 3. Back on the Settings page, enter the issuer, the client ID and the client secret, and turn it on. For Entra the issuer is `https://login.microsoftonline.com/<tenant ID>/v2.0`, the client ID is the application's, and the secret is its value, not its ID. The server asks the provider before it saves, and refuses an issuer that lets people of any organization in (`common`, `organizations`, `consumers`).
-4. Link the people: edit a user, and enter their ID at the provider under **Single sign-on**. Someone who tries before they are linked is refused, and the sign-in page shows them the ID to give to you. For Entra it is the **Object ID** of the user. For other providers it is the `sub`.
+4. Link the people: edit a user, and enter their ID at the provider under **Single sign-on**. A new user can have an ID instead of a password. Someone who tries before they are linked is refused, and the sign-in page shows them the ID to give to you. For Entra it is the **Object ID** of the user. For other providers it is the `sub`.
+5. Have the provider say when it asked the person: the `auth_time` claim. Without it, someone who has no password here cannot [confirm who they are](#confirming-who-you-are), and so cannot give anyone access. Most providers send it by themselves. At Entra it is an optional claim: **Token configuration**, **Add optional claim**, token type **ID**, `auth_time`.
 
 **Who gets in.** Only the enabled account that is linked to the person's ID at that issuer. An email address or a username at the provider never decides it, because some providers let people change those themselves. An ID belongs to one account, and an account has one ID for each issuer. A link is made with `users:write` by someone who may give the account all of its access, never for one's own account, and both making and removing one are in the audit log (`IDENTITY_LINKED`, `IDENTITY_UNLINKED`). So are each sign-in (`USER_LOGIN`, with `method` `oidc`) and each refused one, with the reason, also one that came to a browser which did not start it.
 
@@ -68,18 +69,20 @@ People can sign in with their account at an OpenID Connect provider, such as Mic
 
 **Asking every time.** The provider is told to ask for the sign-in each time, so that on a shared workstation nobody is signed in as the person before them with one click. You can turn that off. It is a convenience and no protection: the person at the browser can leave it out.
 
+**Accounts without a password.** On the Users page, choose **Single sign-on only** for a new user and enter their ID, or send `link` instead of `password` to `POST /api/v1/users`. No password signs in to such an account, and wrong ones do not lock it. An administrator can give it a password at any time; one that has a password cannot be made to have none. While the provider does not work, these people cannot sign in, so an administrator without a password does not count as [the last one](#cutting-someone-off).
+
 **What to know before you rely on it**
 
 - **Someone disabled at the provider keeps the session that is open here**, until it ends or you end it. Disable them here too: that works at once.
 - **A new password does not remove a link.** When someone else may have used an account, look at its links as well. Removing one ends the account's sessions.
 - **The lock after wrong passwords does not stop a single sign-on**, and a single sign-on does not end it.
-- **A client secret expires.** At Entra after 24 months at most. From that day nobody can sign in this way until a new one is entered, so write the date down. The passwords of the accounts still work.
-- **When the issuer changes, everyone needs a new link**, because the old ones are for the old issuer. The client secret has to be entered again too.
+- **A client secret expires.** At Entra after 24 months at most. From that day nobody can sign in this way until a new one is entered, so write the date down. Those who have a password here can still use it; [those who have none](#single-sign-on) cannot sign in at all.
+- **When the issuer changes, everyone needs a new link**, because the old ones are for the old issuer. The client secret has to be entered again too. Whoever has no password here cannot sign in until then, and not at all while single sign-on is off.
 - **The provider must be reachable** from the server and from the browsers. In production it must have an `https://` address with a certificate that Node trusts, and cannot be on the server itself.
 
 ## Confirming who you are
 
-A session can be stolen, or left open on a shared computer. So a change that gives someone access needs the session's person to have given their password in the last 5 minutes, at sign-in or since. Otherwise the server refuses it with 401 `REAUTH_REQUIRED`; the console then asks for the password and makes the change. These need it:
+A session can be stolen, or left open on a shared computer. So a change that gives someone access needs the session's person to have shown who they are in the last 5 minutes, at sign-in or since. Otherwise the server refuses it with 401 `REAUTH_REQUIRED`; the console then asks for the password, or for a sign-in at the provider of [single sign-on](#single-sign-on) from someone whose account is linked there, and makes the change. These need it:
 
 - creating a user, giving a user a role, enabling a user, and any change of a user's assignments;
 - resetting another user's password;
@@ -92,7 +95,9 @@ A session can be stolen, or left open on a shared computer. So a change that giv
 
 Disabling a user or an API key, revoking a key, removing a single sign-on link and unlocking an account never ask, so cutting someone off is never held up. An API key is refused the changes above with 403. A new channel (created, cloned or imported) joins its group without a confirmation, also when an API key makes it.
 
-The password goes to `POST /api/v1/auth/reauthenticate`. A wrong one answers 400 and counts towards the [account lockout](#signing-in); while the account is locked the right one is refused too, with 423. A right one does not start the count again. Each is in the audit log, as `REAUTHENTICATED` or `REAUTHENTICATION_FAILED` with the reason. A token refresh is no confirmation: the renewed session keeps the time of the last one. A single sign-on is one only when the provider says that it asked the person in the last 5 minutes; otherwise the console asks for the password of the account here.
+The password goes to `POST /api/v1/auth/reauthenticate`. A wrong one answers 400 and counts towards the [account lockout](#signing-in); while the account is locked the right one is refused too, with 423. A right one does not start the count again. Each is in the audit log, as `REAUTHENTICATED` or `REAUTHENTICATION_FAILED` with the reason. A token refresh is no confirmation: the renewed session keeps the time of the last one.
+
+At the provider it goes through a window of its own, which `POST /api/v1/auth/oidc/check` gives the address for. The provider is told to ask for the sign-in again, and must say in its answer that it did (the `auth_time` claim), for an ID that is linked to the account. Without that the answer does not count, nor when the clock of the provider is more than a minute ahead, or when the person needed more than 5 minutes there. The lock after wrong passwords does not stop this way. A single sign-on is a confirmation too when the provider says that it asked the person in the last 5 minutes. `GET /api/v1/auth/reauthenticate` says which of the two ways someone has.
 
 ## Sessions and tokens
 
@@ -134,14 +139,14 @@ Issuing, disabling, enabling and revoking a key are recorded in the audit log, i
 |---|---|---|---|
 | Disable another user | Users page, or `PUT /api/v1/users/:id` with `enabled: false` (`users:write`) | All of the user's sessions are deleted. The next request fails, and refresh fails. The account's email address cannot be changed until it is enabled again. | Disconnected at the next re-check |
 | Reset another user's password | Users page, editing the user, or `POST /api/v1/users/:id/password` (`users:write`) | All of the user's sessions are deleted. The account stays enabled, and the user can sign in with the new password without being made to change it. A [single sign-on](#single-sign-on) link stays too: whoever has the linked ID can still sign in. Disable the account, or remove the link, to stop that. | Disconnected at the next re-check |
-| Remove another user's single sign-on link | Users page, editing the user, or `DELETE /api/v1/users/:id/identities/:identityId` (`users:write`) | All of the user's sessions are deleted. The account stays enabled, and its password still works. | Disconnected at the next re-check |
+| Remove another user's single sign-on link | Users page, editing the user, or `DELETE /api/v1/users/:id/identities/:identityId` (`users:write`) | All of the user's sessions are deleted. The account stays enabled, and its password still works. If it has none, nobody can sign in to it until it gets a password or another link. | Disconnected at the next re-check |
 | Delete another user | `DELETE /api/v1/users/:id` (`users:delete`) | Same as disabling: the account is disabled and its sessions deleted. The row stays: nobody can change its id or username or give them to another account, so the audit log still names it. Its email address stays its own: it cannot be changed until the account is enabled again (409), nor given to another account. Its name can be edited. Each change of a name or an email address is recorded with what it was and became. | Disconnected at the next re-check |
 | Disable or revoke an API key | `PATCH /api/v1/api-keys/:id/enabled` with `enabled: false`, or `POST /api/v1/api-keys/:id/revoke` with a reason (`api_keys:manage`) | The key's next request fails. A revoked or ended key can never be enabled again. Disabling or deleting a user disables the keys they issued, except any an admin takes over with a new token; taking away what their keys hold disables those keys. | Keys do not use Socket.IO |
 | Change the access | Users page, editing the user, or `PUT /api/v1/users/:id/assignments` (`users:write`) | Sessions are kept. The new access applies from the next request. An open web UI shows the new role's pages and buttons at the first request after its access token expires, which refreshes the session (at most `JWT_ACCESS_EXPIRES_IN`, default 15 minutes). Reloading the page does not refresh it sooner. | Leaves any room the new role may not join, at the next re-check |
 
 The server re-checks every open Socket.IO connection against the database every 60 seconds, and again whenever the connection asks to join a room. So a cut-off user can keep receiving live updates for up to a minute.
 
-You cannot disable, demote or delete the last enabled admin, and you cannot disable or delete your own account, reset your own password, make or remove a single sign-on link of your own account, or change your own role or access.
+You cannot disable, demote or delete the last enabled admin who has a password and whose access does not end, and you cannot disable or delete your own account, reset your own password, make or remove a single sign-on link of your own account, or change your own role or access.
 
 None of these actions changes a secret the person knew. Rotate them yourself: database and API passwords in connector settings, data source passwords, values in the configuration map and global map, the SMTP password, and, if the person had access to the server, `JWT_SECRET` and `CONTENT_ENCRYPTION_KEY`. Changing `JWT_SECRET` signs everyone out. Message exports and backups the person downloaded stay with them, and channel scripts and code templates they wrote keep running until someone changes them.
 
@@ -308,6 +313,8 @@ Any signed-in user:
 |---|---|
 | `POST /api/v1/auth/logout` | End the current session (an API key has none and gets 403) |
 | `POST /api/v1/auth/reauthenticate` | Give your password again, see [Confirming who you are](#confirming-who-you-are) (an API key gets 403) |
+| `GET /api/v1/auth/reauthenticate` | Which ways you have to do that |
+| `POST /api/v1/auth/oidc/check` | Do it at the provider of [single sign-on](#single-sign-on) (rate limited; an API key gets 403) |
 | `POST /api/v1/users/me/password` | Change your own password (needs the current one) |
 | `GET`, `PUT`, `DELETE` under `/api/v1/users/me/preferences` | Read and change your own UI preferences |
 | Socket.IO connection | Receives channel state changes (channel ID and state). Joining the dashboard, channel or log feed needs a permission. |

@@ -55,6 +55,13 @@ describeIntegration('letting an administrator back in from the server (real Post
     await mods.pool.end();
   });
 
+  it('gives a password to an administrator who has none', async () => {
+    const admin = await account('admin');
+    await mods.pool.query(`UPDATE users SET password_hash = '!' WHERE id = $1`, [admin.id]);
+    const password = await recoverAdmin(admin.username);
+    expect((await AuthService.login(admin.username, password.ok ? password.value : '')).ok).toBe(true);
+  });
+
   it('enables and unlocks the named administrator, ends their sessions, and prints a password that must be changed', async () => {
     const admin = await account('admin', `, enabled = false, failed_login_attempts = 5, locked_until = now() + interval '10 minutes'`);
     const other = await account('admin', `, failed_login_attempts = 3`);

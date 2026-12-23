@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 interface IdentityCheckState {
-  /** Set while someone is asked for their password; the dialog calls it with the outcome. */
+  /** Set while someone is asked to confirm who they are; the dialog calls it with the outcome. */
   readonly answer: ((confirmed: boolean) => void) | null;
 }
 

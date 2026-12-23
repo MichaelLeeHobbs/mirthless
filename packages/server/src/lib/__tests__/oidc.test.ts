@@ -116,7 +116,8 @@ describe('the sign-in provider', () => {
   it('is asked to ask the person each time, unless told not to', async () => {
     const there = await at('https://login.example.org');
 
-    expect(new URL((await beginSignIn(there, REDIRECT, true)).url).searchParams.get('prompt')).toBe('login');
+    const eachTime = new URL((await beginSignIn(there, REDIRECT, true)).url).searchParams;
+    expect([eachTime.get('prompt'), eachTime.get('max_age')]).toEqual(['login', '0']);
     expect(new URL((await beginSignIn(there, REDIRECT, false)).url).searchParams.has('prompt')).toBe(false);
   });
 

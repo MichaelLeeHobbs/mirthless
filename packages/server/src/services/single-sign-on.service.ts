@@ -1,17 +1,21 @@
 // Whether people may sign in at an OpenID Connect provider, at which one, and the sign-in itself (D-633).
 
 import { tryCatch, type Result } from 'stderr-lib';
-import { AUDIT_ACTION, PERMISSIONS, SINGLE_SIGN_ON_REFUSAL, type SingleSignOnRefusal, type SingleSignOnView, type UpdateSingleSignOnInput } from '@galvanigraph/core-models';
+import { AUDIT_ACTION, IDENTITY_CHECK_OUTCOME, PERMISSIONS, SINGLE_SIGN_ON_REFUSAL, type IdentityCheckOutcome, type IdentityProofs, type SingleSignOnRefusal, type SingleSignOnView, type UpdateSingleSignOnInput } from '@galvanigraph/core-models';
+import { and, eq } from 'drizzle-orm';
 import { config } from '../config/index.js';
-import { singleSignOnSettings } from '../db/schema/index.js';
+import { singleSignOnSettings, userIdentities, users } from '../db/schema/index.js';
 import { decryptContent, encryptContent, isContentEncryptionConfigured } from '../lib/content-crypto.js';
 import { db } from '../lib/db.js';
 import { emitAuditEvent } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
-import { beginSignIn, finishSignIn, issuerNameOf, issuerProblem, providerErrorInfo, providerFailure, type Provider, type SignInChecks, type VerifiedIdentity } from '../lib/oidc.js';
+import { beginSignIn, finishSignIn, issuerNameOf, issuerProblem, providerErrorInfo, providerFailure, type Provider, type VerifiedIdentity } from '../lib/oidc.js';
+import { NO_PASSWORD } from '../lib/password.js';
+import { isRecent } from '../lib/recent-check.js';
 import { ServiceError } from '../lib/service-error.js';
+import type { CheckedSession, Checks } from '../lib/single-sign-on-cookies.js';
 import { AuditService } from './audit.service.js';
-import { AuthService, type Identity, type LoginResult, type SessionMetadata } from './auth.service.js';
+import { AuthService, type Identity, type LoginResult, type OpenSession, type SessionMetadata, type UnconfirmedBecause } from './auth.service.js';
 import { lockAccessFor, type GrantActor } from './grant.service.js';
 
 type Stored = typeof singleSignOnSettings.$inferSelect;
@@ -90,7 +94,7 @@ function domainAllowed({ email }: VerifiedIdentity, allowed: readonly string[]):
 export interface StartedSignIn {
   /** Where the browser goes. */
   readonly url: string;
-  readonly checks: SignInChecks & Pick<Identity, 'issuer'>;
+  readonly checks: Checks;
 }
 
 export interface RefusedSignIn {
@@ -99,41 +103,129 @@ export interface RefusedSignIn {
   readonly identity?: Identity;
 }
 
-function auditRefusal(reason: string, metadata: SessionMetadata, about: { readonly userId?: string | null; readonly identity?: Identity; readonly providerCode?: string | null } = {}): void {
-  emitAuditEvent({
-    action: AUDIT_ACTION.USER_LOGIN_FAILED, outcome: 'FAILURE', userId: about.userId ?? null, ipAddress: metadata.ipAddress ?? null,
-    attributes: {
-      method: 'oidc', reason,
-      ...(about.identity ? { issuer: about.identity.issuer, subject: about.identity.subject } : {}),
-      ...(about.providerCode ? { providerCode: about.providerCode } : {}),
-    },
-  });
+interface About {
+  readonly userId?: string | null;
+  readonly identity?: Identity;
+  readonly providerCode?: string | null;
 }
 
-async function verifiedBy(provider: Provider, search: string, checks: SignInChecks, metadata: SessionMetadata): Promise<VerifiedIdentity | RefusedSignIn> {
+/** Records why. */
+type Refuse = (reason: string, about?: About) => void;
+
+type RefusedAction = typeof AUDIT_ACTION.USER_LOGIN_FAILED | typeof AUDIT_ACTION.REAUTHENTICATION_FAILED;
+
+/** `checked`: whose person was to be checked, where that is known. */
+function refusals(action: RefusedAction, { ipAddress }: SessionMetadata, checked: OpenSession | null = null): Refuse {
+  return (reason, { userId = null, identity, providerCode } = {}) => {
+    emitAuditEvent({
+      action, outcome: 'FAILURE', userId: checked?.userId ?? userId, ipAddress: ipAddress ?? null,
+      attributes: {
+        method: 'oidc', reason,
+        ...(identity ? { issuer: identity.issuer, subject: identity.subject } : {}),
+        ...(providerCode ? { providerCode } : {}),
+      },
+    });
+  };
+}
+
+type Unverified = Exclude<SingleSignOnRefusal, 'unknown'>;
+
+async function verifiedBy(provider: Provider, search: string, checks: Checks, refuse: Refuse): Promise<VerifiedIdentity | Unverified> {
   const address = new URL(redirectUri());
   address.search = search;
   try {
     return await finishSignIn(provider, address, checks);
   } catch (err) {
     const { unavailable, code } = providerFailure(err);
-    logger.warn({ ...providerErrorInfo(err), issuer: provider.issuer, providerCode: code }, 'A single sign-on could not be finished');
-    auditRefusal(unavailable ? 'provider_unavailable' : 'provider_answer_refused', metadata, { providerCode: code });
-    return { refused: unavailable ? SINGLE_SIGN_ON_REFUSAL.UNAVAILABLE : SINGLE_SIGN_ON_REFUSAL.FAILED };
+    logger.warn({ ...providerErrorInfo(err), issuer: provider.issuer, providerCode: code }, 'An answer of the sign-in provider could not be used');
+    refuse(unavailable ? 'provider_unavailable' : 'provider_answer_refused', { providerCode: code });
+    return unavailable ? SINGLE_SIGN_ON_REFUSAL.UNAVAILABLE : SINGLE_SIGN_ON_REFUSAL.FAILED;
   }
 }
 
-async function openFor(verified: VerifiedIdentity, allowedDomains: readonly string[], metadata: SessionMetadata): Promise<LoginResult | RefusedSignIn> {
-  const identity = { issuer: verified.issuer, subject: verified.subject };
-  if (!domainAllowed(verified, allowedDomains)) {
-    auditRefusal('email_domain', metadata, { identity });
-    return { refused: SINGLE_SIGN_ON_REFUSAL.REFUSED };
+/** Who came back from the provider, if that is someone whom the settings of now let in. */
+async function personBack(search: string, checks: Checks, refuse: Refuse): Promise<VerifiedIdentity | Unverified> {
+  const provider = await readInUse();
+  // The code of one provider is never sent to another.
+  if (provider?.issuer !== checks.issuer) {
+    refuse('settings_changed');
+    return SINGLE_SIGN_ON_REFUSAL.FAILED;
   }
-  const opened = await AuthService.signInLinked(identity, verified.authenticatedAt, metadata);
+  const verified = await verifiedBy(provider, search, checks, refuse);
+  if (typeof verified === 'string' || domainAllowed(verified, provider.allowedDomains)) return verified;
+  refuse('email_domain', { identity: identityOf(verified) });
+  return SINGLE_SIGN_ON_REFUSAL.REFUSED;
+}
+
+const identityOf = ({ issuer, subject }: VerifiedIdentity): Identity => ({ issuer, subject });
+
+/**
+ * The state of a check. It says which page is told, also when the answer comes without its cookie,
+ * and it is what that page waits for. It is from an address, so it proves nothing.
+ */
+const CHECK_PREFIX = 'check.';
+const CHECK_ID = /^check\.[\w-]{1,100}$/;
+
+async function begin(provider: InUse, session: CheckedSession | null): Promise<StartedSignIn> {
+  const [askEachTime, prefix] = session === null ? [provider.askEachTime, ''] : [true, CHECK_PREFIX];
+  const { url, checks } = await beginSignIn(provider, redirectUri(), askEachTime, prefix)
+    .catch((err: unknown) => { throw new ServiceError('UNAVAILABLE', 'The sign-in provider cannot be used right now', undefined, { cause: err }); });
+  return { url, checks: { ...checks, issuer: provider.issuer, session } };
+}
+
+/** What the clock of a provider may be off. */
+const CLOCKS_DIFFER_MS = 60 * 1000;
+
+/** Then the time says nothing: an old sign-in would look like one of now. */
+const isAhead = (askedAt: Date): boolean => askedAt.getTime() > Date.now() + CLOCKS_DIFFER_MS;
+
+/** Why an answer does not show that the person was there just now, or null. The provider may answer from an old session of its own, whatever it was asked. */
+function notJustNow(askedAt: Date, startedAt: number): 'auth_time_ahead' | 'not_asked_now' | 'took_too_long' | null {
+  if (isAhead(askedAt)) return 'auth_time_ahead';
+  if (askedAt.getTime() < startedAt - CLOCKS_DIFFER_MS) return 'not_asked_now';
+  return isRecent(askedAt) ? null : 'took_too_long';
+}
+
+const OUTCOME: Readonly<Record<UnconfirmedBecause, IdentityCheckOutcome>> = {
+  account_disabled: IDENTITY_CHECK_OUTCOME.REFUSED,
+  other_person: IDENTITY_CHECK_OUTCOME.OTHER_PERSON,
+  session_ended: IDENTITY_CHECK_OUTCOME.SESSION_ENDED,
+};
+
+async function confirm(verified: VerifiedIdentity, session: CheckedSession, refuse: Refuse, metadata: SessionMetadata): Promise<IdentityCheckOutcome> {
+  const identity = identityOf(verified);
+  const askedAt = verified.authenticatedAt;
+  const doubt = askedAt === null ? 'no_auth_time' : notJustNow(askedAt, session.startedAt);
+  if (askedAt === null || doubt !== null) {
+    refuse(doubt ?? 'no_auth_time', { identity });
+    return doubt === 'took_too_long' ? IDENTITY_CHECK_OUTCOME.FAILED : IDENTITY_CHECK_OUTCOME.NOT_ASKED;
+  }
+  const confirmed = await AuthService.confirmLinked(identity, askedAt, session);
+  if (!confirmed.ok) throw confirmed.error;
+  if (confirmed.value !== null) {
+    refuse(confirmed.value, { identity });
+    return OUTCOME[confirmed.value];
+  }
+  emitAuditEvent({
+    action: AUDIT_ACTION.REAUTHENTICATED, outcome: 'SUCCESS', userId: session.userId, ipAddress: metadata.ipAddress ?? null,
+    attributes: { method: 'oidc', ...identity },
+  });
+  return IDENTITY_CHECK_OUTCOME.CONFIRMED;
+}
+
+async function isLinked(userId: string, issuer: string): Promise<boolean> {
+  const [link] = await db.select({ id: userIdentities.id }).from(userIdentities).where(and(eq(userIdentities.userId, userId), eq(userIdentities.issuer, issuer)));
+  return link !== undefined;
+}
+
+async function openFor(verified: VerifiedIdentity, refuse: Refuse, metadata: SessionMetadata): Promise<LoginResult | RefusedSignIn> {
+  const identity = identityOf(verified);
+  const askedAt = verified.authenticatedAt;
+  const opened = await AuthService.signInLinked(identity, askedAt !== null && isAhead(askedAt) ? null : askedAt, metadata);
   if (!opened.ok) throw opened.error;
   if ('refused' in opened.value) {
     const { refused, userId } = opened.value;
-    auditRefusal(refused, metadata, { userId, identity });
+    refuse(refused, { userId, identity });
     return refused === 'unknown_identity' ? { refused: SINGLE_SIGN_ON_REFUSAL.UNKNOWN, identity } : { refused: SINGLE_SIGN_ON_REFUSAL.REFUSED };
   }
   const { user } = opened.value;
@@ -190,31 +282,67 @@ export class SingleSignOnService {
     return tryCatch(async () => {
       const provider = await readInUse();
       if (provider === null) throw new ServiceError('NOT_FOUND', 'Single sign-on is off');
-      const { url, checks } = await beginSignIn(provider, redirectUri(), provider.askEachTime)
-        .catch((err: unknown) => { throw new ServiceError('UNAVAILABLE', 'The sign-in provider cannot be used right now', undefined, { cause: err }); });
-      return { url, checks: { ...checks, issuer: provider.issuer } };
+      return begin(provider, null);
     });
+  }
+
+  static async proofsOf(userId: string): Promise<Result<IdentityProofs>> {
+    return tryCatch(async () => {
+      const [user] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId));
+      const stored = await readStored();
+      return {
+        password: user !== undefined && user.passwordHash !== NO_PASSWORD,
+        singleSignOn: stored?.enabled && await isLinked(userId, stored.issuer) ? { label: stored.label } : null,
+      };
+    });
+  }
+
+  /** For the person of a session to show again who they are. NOT_FOUND while single sign-on is off, CONFLICT without a link. */
+  static async startCheck({ userId, sessionId }: OpenSession): Promise<Result<StartedSignIn>> {
+    return tryCatch(async () => {
+      const provider = await readInUse();
+      if (provider === null) throw new ServiceError('NOT_FOUND', 'Single sign-on is off');
+      if (!(await isLinked(userId, provider.issuer))) throw new ServiceError('CONFLICT', 'Your account is not linked for single sign-on');
+      return begin(provider, { userId, sessionId, startedAt: Date.now() });
+    });
+  }
+
+  /** Which check an answer of the provider is for, or null when it is for a sign-in. */
+  static checkIn(search: string): string | null {
+    const state = new URLSearchParams(search).get('state');
+    return state !== null && CHECK_ID.test(state) ? state : null;
+  }
+
+  /** `checks`: null in a browser that did not start one, or started it too long ago. */
+  static async finishCheck(search: string, checks: Checks | null, metadata: SessionMetadata): Promise<Result<IdentityCheckOutcome>> {
+    const session = checks?.session ?? null;
+    const refuse = refusals(AUDIT_ACTION.REAUTHENTICATION_FAILED, metadata, session);
+    const finished = await tryCatch(async () => {
+      if (checks === null || session === null) {
+        refuse('not_started_here');
+        return IDENTITY_CHECK_OUTCOME.FAILED;
+      }
+      const person = await personBack(search, checks, refuse);
+      return typeof person === 'string' ? person : confirm(person, session, refuse, metadata);
+    });
+    if (!finished.ok) refuse('server_error');
+    return finished;
   }
 
   /** For an answer in a browser that did not start the sign-in, or started it too long ago. */
   static refuseUnstarted(metadata: SessionMetadata): RefusedSignIn {
-    auditRefusal('not_started_here', metadata);
+    refusals(AUDIT_ACTION.USER_LOGIN_FAILED, metadata)('not_started_here');
     return { refused: SINGLE_SIGN_ON_REFUSAL.FAILED };
   }
 
   /** `search`: the query the browser came back with. `checks`: from its own cookie, which says which provider it was sent to. */
-  static async finish(search: string, checks: StartedSignIn['checks'], metadata: SessionMetadata): Promise<Result<LoginResult | RefusedSignIn>> {
+  static async finish(search: string, checks: Checks, metadata: SessionMetadata): Promise<Result<LoginResult | RefusedSignIn>> {
+    const refuse = refusals(AUDIT_ACTION.USER_LOGIN_FAILED, metadata);
     const finished = await tryCatch(async (): Promise<LoginResult | RefusedSignIn> => {
-      const provider = await readInUse();
-      // The code of one provider is never sent to another.
-      if (provider?.issuer !== checks.issuer) {
-        auditRefusal('settings_changed', metadata);
-        return { refused: SINGLE_SIGN_ON_REFUSAL.FAILED };
-      }
-      const verified = await verifiedBy(provider, search, checks, metadata);
-      return 'refused' in verified ? verified : openFor(verified, provider.allowedDomains, metadata);
+      const person = await personBack(search, checks, refuse);
+      return typeof person === 'string' ? { refused: person } : openFor(person, refuse, metadata);
     });
-    if (!finished.ok) auditRefusal('server_error', metadata);
+    if (!finished.ok) refuse('server_error');
     return finished;
   }
 }

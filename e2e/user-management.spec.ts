@@ -80,7 +80,7 @@ test.describe('User Management', () => {
     const dialog = page.getByRole('dialog', { name: 'Create User' });
     await dialog.getByLabel('Username').fill(USERNAME);
     await dialog.getByLabel('Email').fill(EMAIL);
-    await dialog.getByLabel('Password').fill(TEST_USER.password);
+    await dialog.getByLabel(/^Password/).fill(TEST_USER.password);
     await dialog.getByLabel('First Name').fill(TEST_USER.firstName);
     await dialog.getByLabel('Last Name').fill(TEST_USER.lastName);
     await dialog.getByRole('button', { name: 'Create', exact: true }).click();

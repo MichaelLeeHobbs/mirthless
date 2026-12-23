@@ -339,7 +339,7 @@ const users = [
   ['u3', 'kpatel', 'Kiran', 'Patel', 'developer', true, 4000],
   ['u4', 'svc-monitor', null, null, 'viewer', false, null],
 ].map(([id, username, firstName, lastName, role, enabled, lastLogin]) => ({
-  id, username, email: `${username}@example.test`, firstName, lastName, role, enabled,
+  id, username, email: `${username}@example.test`, firstName, lastName, role, enabled, hasPassword: id !== 'u4',
   lastLoginAt: lastLogin === null ? null : ago(lastLogin), createdAt: ago(200000),
 }));
 
@@ -601,6 +601,7 @@ export function route(pathname, search) {
   if (p === '/channel-groups/memberships') return [{ channelGroupId: 'g1', channelId: 'c1' }, { channelGroupId: 'g1', channelId: 'c2' }, { channelGroupId: 'g1', channelId: 'c3' }, { channelGroupId: 'g2', channelId: 'c5' }];
   if (p === '/users') return users;
   if (p === '/auth/methods') return { singleSignOn: { label: singleSignOn.label } };
+  if (p === '/auth/reauthenticate') return { password: true, singleSignOn: null };
   if (p === '/auth/oidc/identity') return { issuer: ISSUER, subject: identities[0].subject };
   if (p === '/single-sign-on') return singleSignOn;
   if (/^\/users\/[^/]+\/identities$/.test(p)) return { issuer: ISSUER, links: identities };
