@@ -75,6 +75,7 @@ export {
   DATABASE_VENDOR,
   createPool,
   resultColumns,
+  codeOnly,
   skipsLockedRows,
   toPoolConfig,
   unpollable,
