@@ -4,6 +4,7 @@ import { createSandboxContext } from '../sandbox-context.js';
 import { createHl7Proxy } from '../../pipeline/data-type-handler.js';
 import { DEFAULT_MAX_BODY_BYTES } from '@galvanigraph/core-models';
 import { Hl7Message } from '@galvanigraph/core-util';
+import { REAL_CLOCK } from '../run-clock.js';
 import { MAX_HELPER_CHARS, helperOp } from '../script-helpers.js';
 
 const ORU = [
@@ -156,7 +157,7 @@ describe('SCR-API-06: Base64 and Hex in a script', () => {
   it('refuses more data than its limit', () => {
     const tooMuch = 'a'.repeat(MAX_HELPER_CHARS + 1);
     for (const args of [['help.base64', 'text', tooMuch], ['help.unbase64', tooMuch, '{}'], ['help.hexBytes', tooMuch], ['help.sha256', 'bytes', tooMuch]] as const) {
-      expect(() => helperOp(args[0], args.slice(1))).toThrow('a helper takes up to 75497472');
+      expect(() => helperOp(args[0], args.slice(1), REAL_CLOCK)).toThrow('a helper takes up to 75497472');
     }
   });
 });
