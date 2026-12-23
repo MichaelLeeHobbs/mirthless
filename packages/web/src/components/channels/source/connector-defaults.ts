@@ -83,6 +83,7 @@ export const EMAIL_SOURCE_DEFAULTS: Readonly<Record<string, unknown>> = {
   host: '',
   port: 993,
   secure: true,
+  requireTLS: false,
   username: '',
   password: '',
   protocol: 'IMAP',

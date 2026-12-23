@@ -24,6 +24,8 @@ vi.mock('../../common/TestConnectionButton.js', () => ({
 
 import { HttpDestinationForm } from '../destinations/HttpDestinationForm.js';
 import { HttpSourceForm } from '../source/HttpSourceForm.js';
+import { SmtpDestinationForm } from '../destinations/SmtpDestinationForm.js';
+import { EmailSourceForm } from '../source/EmailSourceForm.js';
 
 interface FormLike {
   (props: { properties: Record<string, unknown>; onChange: (p: Record<string, unknown>) => void }): ReactElement | null;
@@ -108,6 +110,23 @@ describe('HttpDestinationForm — HTTPS mode', () => {
   it('does not render any raw PEM textareas', () => {
     renderForm(HttpDestinationForm as unknown as FormLike, { scheme: 'HTTPS', tls: {} });
     expect(screen.queryByLabelText(/PEM/i)).toBeNull();
+  });
+});
+
+describe.each([['EmailSourceForm', EmailSourceForm], ['SmtpDestinationForm', SmtpDestinationForm]])('%s (#823)', (_name, Form) => {
+  it('writes the CA of the mail server as an id', () => {
+    renderForm(Form as unknown as FormLike, { host: 'mail', secure: false });
+    pickCert('Trust CA', /Internal CA/);
+    expect(tls()).toEqual({ caCertId: 'ca-1' });
+  });
+
+  it('requires STARTTLS when asked to, and offers that only without TLS from the start', () => {
+    renderForm(Form as unknown as FormLike, { host: 'mail', secure: false });
+    fireEvent.click(screen.getByLabelText('Require STARTTLS'));
+    expect(lastProps['requireTLS']).toBe(true);
+    cleanup();
+    renderForm(Form as unknown as FormLike, { host: 'mail', secure: true });
+    expect((screen.getByLabelText('Require STARTTLS') as HTMLInputElement).disabled).toBe(true);
   });
 });
 
