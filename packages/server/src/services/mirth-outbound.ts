@@ -1,5 +1,6 @@
 // What a Mirth transformer sends when it is not the message it got: an outbound template its steps fill (#801), or the message in another data type.
 
+import type { ChannelExportEntry } from '@galvanigraph/core-models';
 import { parseFailureReason, parseForSandbox } from '@galvanigraph/engine';
 import { ServiceError } from '../lib/service-error.js';
 import { readOutboundTemplate } from '../lib/outbound-template.js';
@@ -34,13 +35,29 @@ export function hasOutboundTemplate(connector: Record<string, unknown> | null): 
 /** Of a template, whose text no data type here can be read as. */
 const NOT_BUILT: ReadonlySet<string> = new Set(['DICOM', 'NCPDP']);
 
+/** Mirth's defaults, for a setting that an export leaves out. */
+const DELIMITED_DEFAULTS = { columnDelimiter: ',', recordDelimiter: '\\n', quoteToken: '"', escapeWithDoubleQuote: 'true', quoteEscapeToken: '\\' } as const;
+
+/** Mirth reads a template with one set of settings and writes the message with another; here both are the same. */
+function readsAndWritesAlike(reading: unknown, writing: unknown): boolean {
+  return Object.entries(DELIMITED_DEFAULTS).every(([key, usual]) => (getString(reading, key) ?? usual) === (getString(writing, key) ?? usual));
+}
+
+function whyOtherText(dataType: string, template: string, properties: Readonly<Record<string, unknown>>): string | null {
+  const [reading, writing] = [properties['serializationProperties'], properties['deserializationProperties']];
+  if ((dataType === 'XML' || dataType === 'HL7V3') && template.includes('xmlns') && getBoolean(reading, 'stripNamespaces', false)) {
+    return 'whose namespace definitions Mirth takes out, and GalvaniGraph would keep them';
+  }
+  if (dataType !== 'DELIMITED') return null;
+  if ([reading, writing].some((side) => (getString(side, 'columnWidths') ?? '').trim() !== '')) return 'with columns of a fixed width, which GalvaniGraph does not have';
+  return readsAndWritesAlike(reading, writing) ? null : 'that Mirth reads with other delimiters or quotes than it writes, and GalvaniGraph has one set for both';
+}
+
 function whyNoTemplate(transformer: Record<string, unknown>, template: string, properties: Readonly<Record<string, unknown>>): string | null {
   const [, dataType] = dataTypes(transformer);
   if (NOT_BUILT.has(dataType)) return `of type ${dataType}, which GalvaniGraph cannot build`;
-  const reading = getNestedRecord(getNestedRecord(transformer, 'outboundProperties') ?? {}, 'serializationProperties') ?? {};
-  if (dataType === 'XML' && template.includes('xmlns') && getBoolean(reading, 'stripNamespaces', false)) {
-    return 'whose namespace definitions Mirth takes out, and GalvaniGraph would keep them';
-  }
+  const other = whyOtherText(dataType, template, properties);
+  if (other !== null) return other;
   try {
     readOutboundTemplate(template, dataType, properties);
     return null;
@@ -63,9 +80,13 @@ function convertsTo(connector: Record<string, unknown> | null): string | null {
   return inbound === outbound || hasOutboundTemplate(connector) ? null : outbound;
 }
 
-/** Whether a setting of the connector, at any depth, sends the message as its transformer left it. */
-function sendsMessage(properties: unknown): boolean {
-  return JSON.stringify(properties ?? {}).includes('message.encodedData');
+/** `message.rawData` of a destination is the message the source hands on, converted by the source but not by the destination. */
+function conversionSent(source: Record<string, unknown> | null, destination: Record<string, unknown>): string | null {
+  const settings = JSON.stringify(destination['properties'] ?? {});
+  const [sendsOwn, sendsReceived] = [settings.includes('message.encodedData'), settings.includes('message.rawData')];
+  const own = sendsOwn && !hasOutboundTemplate(destination) ? convertsTo(destination) : null;
+  if (own !== null) return own;
+  return sendsReceived || (sendsOwn && !hasOutboundTemplate(destination)) ? convertsTo(source) : null;
 }
 
 /**
@@ -73,10 +94,17 @@ function sendsMessage(properties: unknown): boolean {
  * A destination that sends only values its scripts made is not held.
  */
 export function conversionHold(source: Record<string, unknown> | null, destination: Record<string, unknown>): string | null {
-  if (hasOutboundTemplate(destination) || !sendsMessage(destination['properties'])) return null;
-  const converted = convertsTo(destination) ?? (hasOutboundTemplate(source) ? null : convertsTo(source));
+  const converted = conversionSent(source, destination);
   if (converted === null) return null;
-  return `"${getString(destination, 'name') ?? ''}" sends a message that Mirth converts to ${converted} by itself, and GalvaniGraph would send it unconverted`;
+  return `"${getString(destination, 'name') ?? ''}" sends a message that Mirth converts to ${converted} by itself, and GalvaniGraph would send it unconverted unless a step makes the ${converted}`;
+}
+
+/** Mirth sends `tmp` whatever a step returns. */
+export function returnWarnings({ outboundTemplate, steps }: ChannelExportEntry['transformers'][number], channelName: string): string[] {
+  if (outboundTemplate === null) return [];
+  return steps
+    .filter(({ enabled, script }) => enabled && /\breturn\b[ \t]*[^\s;}]/.test(script ?? ''))
+    .map(({ name }) => `Channel "${channelName}": the step "${name ?? ''}" returns a value, which GalvaniGraph sends in place of the outbound template and Mirth ignores; write "return;" there, unless it is in a function of the step`);
 }
 
 /** What `tmp` is set to in the script of a response transformer, which has no template of its own, or why it cannot be. */

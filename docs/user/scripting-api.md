@@ -40,9 +40,10 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
   something other than `true` or `false` (most often a rule with no `return`) stops the
   message with an error that names the rule, so a typo cannot let messages through or
   drop them unseen.
-- **Transformer, preprocessor, response transformer.** Change `msg` (or `tmp`) in place;
+- **Transformer, preprocessor, response transformer.** Change `msg` in place, or `tmp` in a
+  transformer with an [outbound template](#outbound-templates), which sends `tmp` and not `msg`;
   no `return` is needed. If you do return a string or an object, it replaces the message.
-  `return true`, `return false` and a bare `return` keep the message as it is. Transformer
+  `return true`, `return false` and a bare `return` send it as the script left it. Transformer
   steps share one scope, so a `return` in one step skips the steps after it.
 - **Preprocessor.** It also runs on a message that its inbound data type cannot read, and may
   repair it: `msg` is then text, and what you return is checked again. A message that is still
@@ -116,7 +117,7 @@ tmp.set('PID.3', msg.getRaw('PID.3'));
 - It is written in the outbound data type, so an HL7 template gets `\r` between its segments.
 - What a source transformer makes is what every destination gets as `msg`, in the outbound data type, and the postprocessor too. What a destination transformer makes is what that destination sends. A response transformer reads the answer in the channel's inbound data type, as without a template.
 - A filter sees `tmp` too, but the transformer starts from the template again.
-- A template that is not valid in its data type stops the channel from deploying, with the reason.
+- A template that is not valid in its data type stops the channel from deploying, with the reason. A Raw, FHIR or DICOM template is text and is not checked. That of a disabled destination is not either, until it is enabled.
 
 Without a template, or with a blank one, `tmp` is `msg`, the changed `msg` goes out in the type it came in, and the outbound data type is not used: GalvaniGraph does not convert a message to another type by itself.
 

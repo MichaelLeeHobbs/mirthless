@@ -518,7 +518,7 @@ The script runs inside the server. Whatever it reaches through the script bridge
 
 | Property | Required | Notes |
 |---|---|---|
-| `script` | Yes | Script run for each message. An empty or blank script refuses to deploy. It sees `msg` parsed for the channel's data type, `channelId`, `channelName` and `connectorMessage` (the message being sent, with its ids and content), and it has the [maps](scripting-api.md#maps) of the message. |
+| `script` | Yes | Script run for each message. An empty or blank script refuses to deploy. It sees `msg` parsed for the channel's data type, or for that of the [outbound template](scripting-api.md#outbound-templates) it was made from, `channelId`, `channelName` and `connectorMessage` (the message being sent, with its ids and content), and it has the [maps](scripting-api.md#maps) of the message. |
 | `scriptLanguage` | No | `JAVASCRIPT` or `TYPESCRIPT`; any other value refuses to deploy. Missing means JavaScript. A TypeScript script with type errors refuses to deploy. |
 
 ### JAVASCRIPT limits

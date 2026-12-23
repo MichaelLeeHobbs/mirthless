@@ -73,6 +73,16 @@ async function run(config: Partial<PipelineConfig>, content = ORU): Promise<Ran>
   };
 }
 
+/** What one processor sends of each message, as a deployed channel handles them. */
+async function runEach(config: Partial<PipelineConfig>, contents: readonly string[]): Promise<readonly string[]> {
+  const send = vi.fn<SendToDestination>().mockResolvedValue(ok({ status: 'SENT' as const, content: 'done' }));
+  const processor = new MessageProcessor(new VmSandboxExecutor(), makeStore(), send, {
+    channelId: '00000000-0000-0000-0000-000000000001', serverId: 'server-01', dataType: 'HL7V2', scripts: {}, destinations: [destination()], ...config,
+  }, DEFAULT_EXECUTION_OPTIONS);
+  for (const rawContent of contents) await processor.processMessage({ rawContent, sourceMap: {} }, noDeadline());
+  return send.mock.calls.map((call) => call[2]);
+}
+
 describe('a source transformer with an outbound template', () => {
   it('sends the template as its steps filled it from the message', async () => {
     const transformer = await building("tmp.set('PID.3', msg.get('PID.3'));", "tmp.set('PID.5', msg.get('PID.5.1'));");
@@ -91,9 +101,9 @@ describe('a source transformer with an outbound template', () => {
   });
 
   it('starts each message from the template, not from what the last one made of it', async () => {
-    const config = { scripts: { sourceTransformer: await building('tmp.list = (tmp.list || []).concat([1]);') }, outboundTemplate: { content: '{}', dataType: 'JSON' } };
-    await run(config);
-    expect((await run(config)).sent).toBe('{"list":[1]}');
+    const sourceTransformer = await building("if (msg.get('PID.5.1') === 'DOE') tmp.set('PID.5', 'DOE');");
+    const sent = await runEach({ scripts: { sourceTransformer }, outboundTemplate: ADT }, [ORU, ORU.replace('DOE', 'ROE')]);
+    expect(sent).toEqual(['MSH|^~\\&|||||||ADT^A08||P|2.5\rPID|1||||DOE', 'MSH|^~\\&|||||||ADT^A08||P|2.5\rPID|1||||']);
   });
 
   it('sends tmp when a step ends the transformer early', async () => {
@@ -110,6 +120,12 @@ describe('a source transformer with an outbound template', () => {
   it('sends the message itself when a step makes tmp the message', async () => {
     const { sent } = await run({ scripts: { sourceTransformer: await building("tmp = msg; tmp.set('PID.3', '1');") }, outboundTemplate: ADT });
     expect(sent).toBe(ORU.replace('4711', '1'));
+  });
+
+  it('starts the transformer from the template, not from what the filter made of it', async () => {
+    const sourceFilter = await script("tmp.set('PID.5', 'FILTER'); return true;");
+    const { sent } = await run({ scripts: { sourceFilter, sourceTransformer: await building() }, outboundTemplate: ADT });
+    expect(sent).toBe('MSH|^~\\&|||||||ADT^A08||P|2.5\rPID|1||||');
   });
 
   it('gives the filter the template as tmp', async () => {

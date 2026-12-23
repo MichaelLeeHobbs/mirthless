@@ -29,6 +29,8 @@ function transformer({ types: [inbound, outbound] = ['HL7V2', 'HL7V2'], template
   return `<elements>${steps}</elements><inboundTemplate encoding="base64"></inboundTemplate>${text}<inboundDataType>${inbound}</inboundDataType><outboundDataType>${outbound}</outboundDataType><inboundProperties/><outboundProperties>${outboundProperties}</outboundProperties>`;
 }
 
+const reading = (settings: string): string => `<serializationProperties>${settings}</serializationProperties>`;
+const writing = (settings: string): string => `<deserializationProperties>${settings}</deserializationProperties>`;
 const jsStep = (script: string): string => `<com.mirth.connect.plugins.javascriptstep.JavaScriptStep version="4.5.0"><name>s</name><sequenceNumber>0</sequenceNumber><enabled>true</enabled><script>${esc(script)}</script></com.mirth.connect.plugins.javascriptstep.JavaScriptStep>`;
 const mapper = (mapping: string): string => `<com.mirth.connect.plugins.mapper.MapperStep version="4.5.0"><name>m</name><sequenceNumber>0</sequenceNumber><enabled>true</enabled><variable>x</variable><mapping>${esc(mapping)}</mapping><defaultValue></defaultValue><replacements/><scope>CHANNEL</scope></com.mirth.connect.plugins.mapper.MapperStep>`;
 
@@ -73,7 +75,7 @@ describe('an outbound template of a Mirth transformer', () => {
   });
 
   it('comes with the separators of a Delimited one', () => {
-    const outboundProperties = '<serializationProperties><columnDelimiter>|</columnDelimiter><columnNames>id,name</columnNames></serializationProperties>';
+    const outboundProperties = `${reading('<columnDelimiter>|</columnDelimiter><columnNames>id,name</columnNames>')}${writing('<columnDelimiter>|</columnDelimiter>')}`;
     const result = convert({ destination: { types: ['HL7V2', 'DELIMITED'], template: '1|DOE', outboundProperties } });
     expect(transformerFor(result, 1)?.outboundProperties['delimited']).toMatchObject({ columnDelimiter: '|', columnNames: ['id', 'name'] });
   });
@@ -82,12 +84,31 @@ describe('an outbound template of a Mirth transformer', () => {
     ['of a DICOM or NCPDP message', { types: ['HL7V2', 'DICOM'], template: 'x' }, 'of type DICOM, which GalvaniGraph cannot build'],
     ['that is not of its type', { types: ['HL7V2', 'JSON'], template: '{"a":' }, 'that GalvaniGraph cannot use: it is not valid JSON: '],
     ['whose namespaces Mirth takes out', {
-      types: ['HL7V2', 'XML'], template: '<a xmlns="urn:b"/>', outboundProperties: '<serializationProperties><stripNamespaces>true</stripNamespaces></serializationProperties>',
+      types: ['HL7V2', 'XML'], template: '<a xmlns="urn:b"/>', outboundProperties: reading('<stripNamespaces>true</stripNamespaces>'),
     }, 'whose namespace definitions Mirth takes out'],
+    ['whose namespaces Mirth takes out of HL7 v3', {
+      types: ['HL7V2', 'HL7V3'], template: '<ClinicalDocument xmlns="urn:hl7-org:v3"/>', outboundProperties: reading('<stripNamespaces>true</stripNamespaces>'),
+    }, 'whose namespace definitions Mirth takes out'],
+    ['that is no XML, though the parser reads it', { types: ['HL7V2', 'XML'], template: '<a><b></a>' }, "that GalvaniGraph cannot use: it is not valid XML: Expected closing tag 'b'"],
+    // DelimitedSerializer.fromXML writes with the deserialization properties.
+    ['that is written with other separators than it is read', {
+      types: ['HL7V2', 'DELIMITED'], template: '1,DOE', outboundProperties: `${reading('<columnDelimiter>,</columnDelimiter>')}${writing('<columnDelimiter>|</columnDelimiter><recordDelimiter>\\r</recordDelimiter>')}`,
+    }, 'that Mirth reads with other delimiters or quotes than it writes'],
+    ['of columns with a fixed width', {
+      types: ['HL7V2', 'DELIMITED'], template: '1  DOE', outboundProperties: reading('<columnWidths>3,3</columnWidths>'),
+    }, 'with columns of a fixed width'],
   ] as const)('holds the channel for one %s', (_what, spec, why) => {
     expect(reasons(convert({ source: spec }))).toEqual([expect.stringContaining(`its source transformer makes its message from an outbound template ${why}`)]);
     expect(reasons(convert({ destination: spec }))).toEqual([expect.stringContaining(`the transformer of "Out" makes its message from an outbound template ${why}`)]);
     expect(reasons(convert({ destination: spec, enabled: false }))).toEqual([]);
+  });
+
+  it('comes with a warning for a step that returns a value, which Mirth ignores and is sent here', () => {
+    const warned = (script: string, template = ADT): readonly string[] =>
+      convert({ source: { template, steps: jsStep(script) } }).warnings.filter((warning) => warning.includes('returns a value'));
+    expect(warned("tmp.set('PID.3', '1'); return msg;")).toEqual([expect.stringContaining('the step "s" returns a value')]);
+    expect(warned("if (msg.get('PID.3')) { return } return;")).toEqual([]);
+    expect(warned('return msg;', '')).toEqual([]);
   });
 
   it('is what a Mapper step reads as tmp, and no template is no message to read', () => {
@@ -108,11 +129,17 @@ describe('an outbound template of a Mirth transformer', () => {
 });
 
 describe('a message that Mirth converts by itself, because a transformer without a template has two data types,', () => {
-  const converts = (type: string): string => `"Out" sends a message that Mirth converts to ${type} by itself, and GalvaniGraph would send it unconverted`;
+  const converts = (type: string): string => `"Out" sends a message that Mirth converts to ${type} by itself, and GalvaniGraph would send it unconverted unless a step makes the ${type}`;
 
   it('holds the channel when a destination sends it', () => {
     expect(reasons(convert({ destination: { types: ['HL7V2', 'XML'] } }))).toEqual([converts('XML')]);
     expect(reasons(convert({ source: { types: ['HL7V2', 'JSON'] } }))).toEqual([converts('JSON')]);
+  });
+
+  it('holds the channel when a destination sends its raw data, which the source has converted', () => {
+    const content = '${message.rawData}';
+    expect(reasons(convert({ source: { types: ['HL7V2', 'XML'] }, destination: { types: ['XML', 'XML'] }, content }))).toEqual([converts('XML')]);
+    expect(reasons(convert({ source: { types: ['HL7V2', 'JSON'], template: '{}' }, content }))).toEqual([]);
   });
 
   it('does not when nothing sends it', () => {

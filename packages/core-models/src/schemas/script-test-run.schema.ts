@@ -25,7 +25,7 @@ export const scriptTestRunSchema = z.object({
   destinations: z.array(z.object({ name: z.string(), metaDataId: z.number().int().nullable(), enabled: z.boolean() })).optional(),
   /** The channel being edited: scopes templates and sets the timeout. */
   channelId: idSchema.optional(),
-  /** The source transformer's inbound properties as the editor has them, read for the data type as deploy reads them. */
+  /** As the editor has them, read for the data type as deploy reads them: the source transformer's inbound properties, or the outbound ones of the template that made the message. */
   dataTypeProperties: z.record(z.string(), z.unknown()).optional(),
   /** Of the transformer being edited, which the script then fills as `tmp` (D-521). */
   outboundTemplate: z.object({

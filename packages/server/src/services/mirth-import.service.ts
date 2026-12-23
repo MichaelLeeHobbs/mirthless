@@ -32,7 +32,7 @@ import {
   ackWarnings, attachmentHolds, attachmentWarnings, backupHolds, backupWarnings, exportDataWarnings,
   isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings,
 } from './mirth-not-carried.js';
-import { conversionHold, dataTypes, mirthDataType, templateHold, templateText } from './mirth-outbound.js';
+import { conversionHold, dataTypes, mirthDataType, returnWarnings, templateHold, templateText } from './mirth-outbound.js';
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
 import { RESPONDS_ON_RECEIPT, destinationRunHolds, destinationRunWarnings, queueThreads, runWarnings, splitsBatches, storageHolds, storageSettings } from './mirth-running.js';
 import {
@@ -356,6 +356,7 @@ function convertChannel(
   warnings.push(...attachmentWarnings(mirthChannel, name), ...exportDataWarnings(mirthChannel, name));
   warnings.push(...runWarnings(mirthChannel, destinationConnectorsById(mirthChannel).map(([, dest]) => dest), name));
   warnings.push(...transformers.flatMap((t) => unrunnableStepWarnings(t.steps, (t.metaDataId ?? null) === null ? inboundDataType : routedDataType, name)));
+  warnings.push(...transformers.flatMap((t) => returnWarnings(t, name)));
   warnings.push(...delimitedWarnings(entry));
   const scriptWarning = mirthOnlyWarning(`Channel "${name}": its scripts use`, channelScripts(entry));
   if (scriptWarning) warnings.push(scriptWarning);
