@@ -78,8 +78,8 @@ export function builderTest(settings: BuilderSettings, views: MessageViews): { r
   return { script: converted.join(` ${join} `) };
 }
 
-/** A field of the header that HL7 lets repeat has several values, of which a rule with fields reads one. */
-const ONE_VALUE = /^MSH\.(?!18\b|21\b)\d+(?:\.\d+)*$/;
+/** Not one that HL7 lets repeat, of which a rule with fields reads one value, nor a subcomponent, which it finds in a component without any. */
+const ONE_VALUE = /^MSH\.(?!18\b|21\b)\d+(?:\.\d+)?$/;
 
 /** Null when it is not a header field compared with quoted text. */
 function headerRule({ field, condition, values }: BuilderSettings, views: MessageViews): RuleFields | null {

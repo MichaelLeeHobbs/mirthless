@@ -12,7 +12,7 @@ import {
 import { ESCAPED_IMPORT, withoutDynamicImport } from '../dynamic-import.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
-import { createHl7Proxy } from '../../pipeline/data-type-handler.js';
+import { createHl7Proxy, parseForSandbox } from '../../pipeline/data-type-handler.js';
 import { Hl7Message } from '@galvanigraph/core-util';
 
 beforeEach(() => {
@@ -369,9 +369,9 @@ describe('compileFilterRulesToScript', () => {
       expect(await answers('OBX[1].5.1', '')).toBe(true);
     });
 
-    it('reads a field of an X12 message, which has only one value', async () => {
-      const x12 = { get: (path: string): string => `value of ${path}` };
-      expect(await runFilter(script(compileFilterRulesToScript([builder('EQUALS', ['value of BHT.02'], 'BHT.02')])), x12)).toBe(true);
+    it('reads a field of an X12 message', async () => {
+      const x12 = parseForSandbox('ISA*00*          *00*          *ZZ*SENDER         *ZZ*RECEIVER       *261223*1200*^*00501*000000001*0*P*:~NM1*IL*1*DOE~IEA*1*000000001~', 'X12');
+      expect(await runFilter(script(compileFilterRulesToScript([builder('EQUALS', ['DOE'], 'NM1.3')])), x12)).toBe(true);
     });
 
     it('compares text, so an identifier keeps its leading zeros', async () => {

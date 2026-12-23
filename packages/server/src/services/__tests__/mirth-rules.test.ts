@@ -171,10 +171,12 @@ describe('the Rule Builder rules of a Mirth filter', () => {
     expect(await accepts(field, condition, values, ONE)).toBe(expected);
   });
 
-  it('of the header are scripts for a field that repeats there', async () => {
-    const field = at('MSH', 'MSH.21', 'MSH.21.1');
-    expect(imported(convert([{ field, condition: 'EQUALS', values: ["'A'"] }]))[0]).toMatchObject({ type: 'JAVASCRIPT', field: null });
-    expect(await accepts(field, 'EQUALS', ["'A'"], ONE)).toBe(false);
+  it.each([
+    ['a field that repeats there', at('MSH', 'MSH.21', 'MSH.21.1'), "'A'"],
+    ['a part of a component without parts', at('MSH', 'MSH.9', 'MSH.9.1', 'MSH.9.1.1'), "'ORU'"],
+  ])('of the header are scripts for %s', async (_what, field, value) => {
+    expect(imported(convert([{ field, condition: 'EQUALS', values: [value] }]))[0]).toMatchObject({ type: 'JAVASCRIPT', field: null });
+    expect(await accepts(field, 'EQUALS', [value], ONE)).toBe(false);
   });
 
   it.each<[string, Rule, string]>([
