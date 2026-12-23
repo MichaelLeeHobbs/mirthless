@@ -201,6 +201,10 @@ function writeChannel<T>(channelId: string, run: ImportRun, work: (tx: ImportTx)
   return run.dryRun ? run.dryRun.run(channelId, run.notices, work) : db.transaction(work);
 }
 
+async function keepRevision(tx: ImportTx, channelId: string, run: ImportRun): Promise<ChannelDetail> {
+  return ChannelService.keepRevision(tx, channelId, run.placement === 'restore' ? 'Restored from a backup' : 'Imported', run.context);
+}
+
 async function importSingleChannel(
   entry: ChannelExportEntry,
   mode: CollisionMode,
@@ -342,6 +346,7 @@ async function createChannel(
       await GrantService.placeNewChannel(tx, entry.id, run.placement.groupId, { userId: run.context?.userId ?? null, ipAddress: run.context?.ipAddress ?? null });
     }
 
+    await keepRevision(tx, entry.id, run);
     await createPartitions(tx, entry.id, run);
     return { filled, casesLeftOut: leftOut };
   });
@@ -545,7 +550,8 @@ async function replaceChannel(entry: ChannelExportEntry, run: ImportRun, deleted
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
     const casesLeftOut = await insertRelations(tx, entry, plan.rows, connectors.destinations);
-    if (before !== null) await recordAccepted(tx, { before, after: entry, revision: before.revision + 1 }, run.context);
+    const after = await keepRevision(tx, entry.id, run);
+    if (before !== null) await recordAccepted(tx, { before, after, revision: after.revision }, run.context);
     const broughtBack = deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept, run) };
     return { enabled: overwritten.enabled, connectors, broughtBack, casesLeftOut };
   });

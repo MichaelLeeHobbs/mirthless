@@ -6,7 +6,7 @@ import MenuItem from '@mui/material/MenuItem';
 import FormGroup from '@mui/material/FormGroup';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Checkbox from '@mui/material/Checkbox';
-import { ALERT_TRIGGER_TYPES, ERROR_EVENT_TYPES, MAX_ALERT_WINDOW_MINUTES, regexError, type AlertTriggerType } from '@galvanigraph/core-models';
+import { ALERT_TRIGGER_TYPES, CERTIFICATE_NOTICE_DAYS, ERROR_EVENT_TYPES, MAX_ALERT_WINDOW_MINUTES, regexError, type AlertTriggerType } from '@galvanigraph/core-models';
 import { humanize } from '../../lib/format.js';
 import { ActiveHoursField } from './ActiveHoursField.js';
 import { ErrorRateFields } from './ErrorRateFields.js';
@@ -19,6 +19,7 @@ const TRIGGER_LABELS: Readonly<Record<AlertTriggerType, string>> = {
   NO_MESSAGES: 'A started channel receives no messages',
   QUEUE_DEPTH: 'Messages pile up in a queue',
   ERROR_RATE: 'Too many messages fail',
+  CERTIFICATE_EXPIRY: 'A certificate expires soon',
 };
 
 interface FieldsProps {
@@ -56,6 +57,12 @@ export function TriggerSection({ values, onChange, channelIds }: TriggerSectionP
         />
       ) : null}
       {values.type === 'ERROR_RATE' ? <ErrorRateFields values={values.errorRate} onChange={(errorRate) => { onChange({ ...values, errorRate }); }} /> : null}
+      {values.type === 'CERTIFICATE_EXPIRY' ? (
+        <Typography variant="body2" color="text.secondary">
+          Sent {String(CERTIFICATE_NOTICE_DAYS[0])} days before a certificate expires, {String(CERTIFICATE_NOTICE_DAYS[1])} days before, and once it has expired, for each certificate of
+          the Certificates page that a deployed channel uses. Checked every hour. With every channel chosen, it also covers the CA certificate of the email settings.
+        </Typography>
+      ) : null}
     </Box>
   );
 }

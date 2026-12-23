@@ -9,8 +9,8 @@ import { tryCatch, type Result } from 'stderr-lib';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db, type DbReader, type DbTransaction } from '../lib/db.js';
 import { channelDeploymentAdoptions, channelDeployments, channels, type ChannelDeploymentRow } from '../db/schema/index.js';
-import { ServiceError } from '../lib/service-error.js';
-import { ChannelService, type ChannelDetail } from './channel.service.js';
+import { ServiceError, valueOrThrow } from '../lib/service-error.js';
+import { ChannelService, type ChannelDestination, type ChannelDetail } from './channel.service.js';
 import { CodeTemplateService, type TemplateDetail } from './code-template.service.js';
 import { GlobalScriptService, withoutRevisions, type GlobalScriptsData } from './global-script.service.js';
 
@@ -32,6 +32,15 @@ export interface DeploymentBundle {
   readonly channel: ChannelDetail;
   readonly templates: ReadonlyArray<DeployedTemplate>;
   readonly globalScripts: GlobalScriptsData;
+}
+
+/** Of a deployed channel, what it connects with: the settings as they were deployed, configuration map references unresolved. */
+export interface DeployedConnectors {
+  readonly channelId: string;
+  readonly enabled: boolean;
+  readonly name: string;
+  readonly source: Pick<ChannelDestination, 'connectorType' | 'properties'>;
+  readonly destinations: ReadonlyArray<Pick<ChannelDestination, 'connectorType' | 'properties' | 'enabled'>>;
 }
 
 /** A channel's recorded deployment, as the startup redeploy reads it. */
@@ -102,16 +111,11 @@ function parseRow(row: ChannelDeploymentRow): RecordedDeployment {
   };
 }
 
-function unwrapOrThrow<T>(result: Result<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
-
 /** The bundle as saved now, read through `reader`. */
 async function readSaved(channelId: string, reader: DbReader): Promise<DeploymentBundle> {
-  const channel = unwrapOrThrow(await ChannelService.getById(channelId, reader));
-  const templates = unwrapOrThrow(await CodeTemplateService.listTemplatesForChannel(channelId, reader));
-  const globalScripts = withoutRevisions(unwrapOrThrow(await GlobalScriptService.getAll(reader)));
+  const channel = valueOrThrow(await ChannelService.getById(channelId, reader));
+  const templates = valueOrThrow(await CodeTemplateService.listTemplatesForChannel(channelId, reader));
+  const globalScripts = withoutRevisions(valueOrThrow(await GlobalScriptService.getAll(reader)));
   return { channel, templates: templates.map(toDeployedTemplate), globalScripts };
 }
 
@@ -158,6 +162,21 @@ export class DeploymentRecordService {
       if (channelIds.length === 0) return new Map<string, RecordedDeployment>();
       const rows = await db.select().from(channelDeployments).where(inArray(channelDeployments.channelId, [...channelIds]));
       return new Map(rows.map((row) => [row.channelId, parseRow(row)]));
+    });
+  }
+
+  /** Of every channel that is deployed, also one that is stopped. One that was disabled keeps its record until it is undeployed, though no start deploys it. */
+  static async listDeployedConnectors(): Promise<Result<readonly DeployedConnectors[]>> {
+    return tryCatch(async () => {
+      const { channel } = channelDeployments;
+      return db.select({
+        channelId: channelDeployments.channelId,
+        enabled: channels.enabled,
+        name: sql<string>`${channel}->>'name'`,
+        source: sql<DeployedConnectors['source']>`jsonb_build_object('connectorType', ${channel}->'sourceConnectorType', 'properties', ${channel}->'sourceConnectorProperties')`,
+        destinations: sql<DeployedConnectors['destinations']>`${channel}->'destinations'`,
+      }).from(channelDeployments).innerJoin(channels, eq(channels.id, channelDeployments.channelId))
+        .where(and(isNull(channelDeployments.undeployedAt), isNull(channels.deletedAt)));
     });
   }
 

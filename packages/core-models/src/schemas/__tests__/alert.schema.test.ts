@@ -104,6 +104,12 @@ describe('alertTriggerSchema', () => {
     expect(result.error?.issues.map((i) => i.path)).toEqual([['trigger', 'regex']]);
   });
 
+  it('SEC-CRT-02: accepts a CERTIFICATE_EXPIRY trigger, new and in an update', () => {
+    const trigger = { type: 'CERTIFICATE_EXPIRY' };
+    expect(alertTriggerSchema.parse(trigger)).toEqual(trigger);
+    expect(updateAlertSchema.parse({ trigger, revision: 1 })).toEqual({ trigger, revision: 1 });
+  });
+
   it('accepts a NO_MESSAGES trigger with a window in minutes', () => {
     const result = alertTriggerSchema.safeParse({ type: 'NO_MESSAGES', windowMinutes: 30 });
     expect(result.success).toBe(true);

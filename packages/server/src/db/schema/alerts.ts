@@ -1,4 +1,5 @@
 import { pgTable, uuid, varchar, text, timestamp, boolean, integer, jsonb, primaryKey, index } from 'drizzle-orm/pg-core';
+import { certificates } from './certificates.js';
 import { channels } from './channels.js';
 
 export const alerts = pgTable('alerts', {
@@ -51,8 +52,8 @@ export const alertDeliveries = pgTable('alert_deliveries', {
   actionId: uuid('action_id')
     .notNull()
     .references(() => alertActions.id, { onDelete: 'cascade' }),
-  /** What the alert is about. */
-  channelId: uuid('channel_id').notNull(),
+  /** What the alert is about. Null: a certificate. */
+  channelId: uuid('channel_id'),
   attempts: integer('attempts').notNull().default(0),
   lastError: text('last_error'),
   startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
@@ -61,6 +62,28 @@ export const alertDeliveries = pgTable('alert_deliveries', {
 }, (table) => [
   index('alert_deliveries_alert_id_idx').on(table.alertId),
   index('alert_deliveries_action_id_idx').on(table.actionId),
+]);
+
+/** What each action of an alert last said of a certificate, so that no check and no restart says it again (D-661). */
+export const alertCertificateNotices = pgTable('alert_certificate_notices', {
+  actionId: uuid('action_id')
+    .notNull()
+    .references(() => alertActions.id, { onDelete: 'cascade' }),
+  certificateId: uuid('certificate_id')
+    .notNull()
+    .references(() => certificates.id, { onDelete: 'cascade' }),
+  /** An alert that was changed begins again, as every other does. */
+  alertRevision: integer('alert_revision').notNull(),
+  /** A certificate that was replaced under the same id begins again. */
+  fingerprint: varchar('fingerprint', { length: 95 }).notNull(),
+  /** One of CERTIFICATE_NOTICE_DAYS. */
+  days: integer('days').notNull(),
+  /** When a check gave it out to be sent. */
+  takenAt: timestamp('taken_at', { withTimezone: true }).notNull(),
+  /** Null: it is not known to have arrived, so a later check gives it out again. */
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+}, (table) => [
+  primaryKey({ columns: [table.actionId, table.certificateId] }),
 ]);
 
 export type Alert = typeof alerts.$inferSelect;

@@ -138,7 +138,7 @@ const LISTS: readonly List[] = [
   { list: 'the tags', reads: '/tags', element: <TagsPage />, says: 'No tags yet' },
   { list: 'the users', reads: '/users', element: <UsersPage />, says: 'No users yet' },
   { list: 'the people who can reach a channel', reads: '/channels/c1/access', element: <AccessTab channelId="c1" channelName="ADT in" />, says: 'Nobody has access through an assignment' },
-  { list: 'the revisions of a channel', reads: '/channels/c1/revisions', element: <RevisionHistoryDialog channelId="c1" open onClose={() => undefined} />, says: 'No revisions found. Revisions are saved when a channel is updated.' },
+  { list: 'the revisions of a channel', reads: '/channels/c1/revisions', element: <RevisionHistoryDialog channelId="c1" open onClose={() => undefined} />, says: 'No revisions found. The next change to the channel is kept as one.' },
   { list: 'the deleted channels', reads: '/admin/prune/deleted-channels', element: <DeletedChannelsSection />, says: 'No deleted channel has messages' },
   { list: 'the server log', reads: '/system/logs', element: <LogViewer />, says: 'No log entries' },
 ];

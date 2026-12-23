@@ -3,10 +3,10 @@
 
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createChannelSchema, updateChannelSchema } from '@galvanigraph/core-models';
 import {
-  adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole, WAIT,
+  adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole,
   type ServerModules, type TestActor, type TestUser,
 } from './_setup.js';
 
@@ -88,11 +88,6 @@ describeIntegration('who reads connector credentials (real Postgres)', () => {
     revision = saved.revision;
     const app = (await import('../../src/app.js')).default;
     ({ server, base } = await listen(app));
-    // A save records its revision after it answers.
-    const writer = await user('developer', null);
-    await vi.waitFor(async () => {
-      expect((await apiCall(base, writer.token, 'GET', `/channels/${id}/revisions/${String(revision)}`)).status).toBe(200);
-    }, WAIT);
   });
 
   afterAll(async () => {

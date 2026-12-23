@@ -501,6 +501,7 @@ const alertsOnOtherThings = [
   alertOn('a2', 'Queue backlog', { type: 'QUEUE_DEPTH', depth: { moreThan: 100, forMinutes: 5 }, oldestMinutes: 30, destination: null }),
   alertOn('a3', 'No traffic for 30 minutes', { type: 'NO_MESSAGES', windowMinutes: 30, activeHours: { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], start: '07:00', end: '19:00', timeZone: 'America/Chicago' } }),
   alertOn('a4', 'Failures of the lab feed', { type: 'ERROR_RATE', windowMinutes: 15, moreThan: 10, percent: { moreThan: 5, ofAtLeast: 20 } }),
+  { ...alertOn('a6', 'Certificates', { type: 'CERTIFICATE_EXPIRY' }), channelIds: [], reAlertIntervalMs: null, maxAlerts: null },
 ];
 const webhook = { method: 'POST', host: 'events.pagerduty.com', headerNames: ['X-Site'], hasKey: true, hasSigningSecret: false, includeErrorText: true, whenCleared: true, body: '{\n  "routing_key": "${key}",\n  "event_action": "${event}",\n  "dedup_key": "${dedupKey}",\n  "payload": {\n    "summary": "${alertName} on ${channelName}: ${errorMessage}",\n    "source": "${channelName}",\n    "severity": "error"\n  }\n}' };
 alertsOnOtherThings.push({

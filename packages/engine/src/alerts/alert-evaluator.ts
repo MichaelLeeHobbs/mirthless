@@ -5,7 +5,7 @@ export type RaisedErrorType = Exclude<ErrorEventType, 'ANY'>;
 export interface ChannelErrorEvent {
   readonly channelId: string;
   /** Each as exact as it is known: an alert for a connector is for the scripts that run for it too. */
-  readonly errorTypes: readonly (RaisedErrorType | Exclude<AlertTriggerType, 'CHANNEL_ERROR'>)[];
+  readonly errorTypes: readonly (RaisedErrorType | Exclude<AlertTriggerType, 'CHANNEL_ERROR' | 'CERTIFICATE_EXPIRY'>)[];
   readonly errorMessage: string;
   readonly timestamp: number;
 }

@@ -226,6 +226,7 @@ const PAGES = {
   'alert-queue': { url: '/alerts/a2', scrollTo: 'Trigger' },
   'alert-active-hours': { url: '/alerts/a3', scrollTo: 'Trigger' },
   'alert-error-rate': { url: '/alerts/a4', scrollTo: 'Trigger' },
+  'alert-certificate': { url: '/alerts/a6', scrollTo: 'Trigger' },
   'alert-channels': { url: '/alerts/a1', scrollTo: 'Trigger' },
   'alert-actions': { url: '/alerts/a1', scrollTo: 'Actions' },
   'alert-webhook': { url: '/alerts/a5', scrollTo: 'Actions' },

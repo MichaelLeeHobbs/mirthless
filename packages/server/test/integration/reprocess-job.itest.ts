@@ -15,8 +15,8 @@ import { startAndDie, WAITS_FOR_THE_LOCK, withDeaths } from './support/killed-se
 const FASTEST = 6_000;
 const LAB = 1;
 const BILLING = 2;
-/** For that many messages, which took 100 s on a busy host. */
-const TWO_THOUSAND_MS = 240_000;
+/** For that many messages, which took 100 s on a busy host and over 240 s on one whose cores were all taken. */
+const TWO_THOUSAND_MS = 600_000;
 
 describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
   let mods: ServerModules;

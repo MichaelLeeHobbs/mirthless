@@ -48,6 +48,11 @@ export function isServiceError(error: unknown, code?: ServiceErrorCode): error i
   return code ? candidate['code'] === code : true;
 }
 
+export function valueOrThrow<T>(result: Result<T>): T {
+  if (!result.ok) throw result.error;
+  return result.value;
+}
+
 /** Null only when the row does not exist. Any other failed read is thrown: taken as missing, it would be exported as absent or overwritten (#323). */
 export function foundOrThrow<T>(result: Result<T>): T | null {
   if (result.ok) return result.value;

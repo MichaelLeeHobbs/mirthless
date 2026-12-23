@@ -14,11 +14,12 @@ describe('the trigger of an alert form', () => {
     { type: 'QUEUE_DEPTH', depth: null, oldestMinutes: 90, destination: null },
     { type: 'ERROR_RATE', windowMinutes: 20, moreThan: 0, percent: null },
     { type: 'ERROR_RATE', windowMinutes: 20, moreThan: null, percent: { moreThan: 2.5, ofAtLeast: 40 } },
+    { type: 'CERTIFICATE_EXPIRY' },
   ])('gives back the stored one unchanged: %j', (trigger) => {
     expect(buildTrigger(triggerFormValues(trigger))).toEqual({ trigger, problem: null });
   });
 
-  it.each(['CHANNEL_ERROR', 'NO_MESSAGES', 'QUEUE_DEPTH', 'ERROR_RATE'] as const)('starts a new %s alert with values that can be saved', (type) => {
+  it.each(['CHANNEL_ERROR', 'NO_MESSAGES', 'QUEUE_DEPTH', 'ERROR_RATE', 'CERTIFICATE_EXPIRY'] as const)('starts a new %s alert with values that can be saved', (type) => {
     expect(buildTrigger({ ...DEFAULT_TRIGGER, type })).toMatchObject({ trigger: { type }, problem: null });
   });
 
