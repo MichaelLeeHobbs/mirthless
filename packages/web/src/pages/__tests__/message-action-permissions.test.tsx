@@ -10,13 +10,15 @@ import { lightTheme } from '../../styles/theme.js';
 
 let granted: readonly string[] = [];
 let channelDeleted = false;
+const CHANNEL = { name: 'ADT', inboundDataType: 'HL7V2', destinations: [], transformers: [] as readonly unknown[], encryptData: false };
+let channel = CHANNEL;
 const idle = (): Record<string, unknown> => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
 const ERRORED = { channelId: 'c1', channelName: 'ADT', messageId: 7, status: 'ERROR', receivedAt: '2026-11-15T10:00:00Z' };
 
 vi.mock('../../hooks/use-permissions.js', () => ({
   usePermissions: () => ({ has: (p: string) => granted.includes(p), hasEverywhere: () => true, hasOnGroups: (p: string) => granted.includes(p) }),
 }));
-vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: { name: 'ADT', destinations: [], encryptData: false } }), useChannels: () => ({ data: [] }) }));
+vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: channel }), useChannels: () => ({ data: [] }) }));
 vi.mock('../../hooks/use-messages.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/use-messages.js')>()),
   useMessageSearch: () => ({ data: { items: [], channelDeleted, total: 0, limit: 25, offset: 0 }, isLoading: false, error: null, refetch: vi.fn() }),
@@ -29,7 +31,8 @@ vi.mock('../../hooks/use-cross-channel-search.js', async (importOriginal) => ({
   useCrossChannelSearch: () => ({ data: { items: [ERRORED], total: 1 }, isLoading: false, isFetching: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock('../../components/messages/MessageSearchBar.js', () => ({ MessageSearchBar: () => null }));
-vi.mock('../../components/messages/MessageDetail.js', () => ({ MessageDetailPanel: (props: { channelDeleted: boolean }) => `detail of a ${props.channelDeleted ? 'deleted' : 'live'} channel` }));
+vi.mock('../../components/messages/MessageDetail.js', () => ({ MessageDetailPanel: (props: { channelDeleted: boolean; codePoints: boolean }) =>
+  `detail of a ${props.channelDeleted ? 'deleted' : 'live'} channel, hex escapes as ${props.codePoints ? 'code points' : 'bytes'}` }));
 vi.mock('../../components/messages/BulkMessageActionsToolbar.js', () => ({ BulkMessageActionsToolbar: (props: { channelDeleted: boolean }) => `bulk actions of a ${props.channelDeleted ? 'deleted' : 'live'} channel` }));
 vi.mock('../../components/messages/MessageTable.js', () => ({
   MessageTable: ({ onSelect }: { onSelect: (id: number) => void }) => (
@@ -61,13 +64,21 @@ function renderAt(path: string, element: React.ReactNode, permissions: readonly 
 
 const button = (name: string): HTMLButtonElement => screen.getByRole('button', { name }) as HTMLButtonElement;
 
-afterEach(() => { cleanup(); channelDeleted = false; });
+afterEach(() => { cleanup(); channelDeleted = false; channel = CHANNEL; });
 
 describe('MessageBrowserPage message actions', () => {
   function openMessage(permissions: readonly string[]): void {
     renderAt('/channels/c1/messages', <MessageBrowserPage />, permissions);
     fireEvent.click(screen.getByText('select message 7'));
   }
+
+  it.each([
+    ['HL7V2', true, 'code points'], ['HL7V2', false, 'bytes'], ['RAW', true, 'bytes'],
+  ])('reads hex escapes as a %s channel set to %s does: as %s', (inboundDataType, hexCodePoints, as) => {
+    channel = { ...CHANNEL, inboundDataType, transformers: [{ connectorId: 'd1', inboundProperties: {} }, { connectorId: null, inboundProperties: { hl7: { hexCodePoints } } }] };
+    openMessage(['messages:read']);
+    expect(document.body.textContent).toContain(`hex escapes as ${as}`);
+  });
 
   it('enables Reprocess and Delete for a role with the message permissions and no channel rights', () => {
     openMessage(['channels:read', 'messages:read', 'messages:reprocess', 'messages:delete']);
