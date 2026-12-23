@@ -22,7 +22,7 @@ const mockSelectWhere = vi.fn().mockImplementation(() => {
   const fn = selectResponses[selectCallIndex];
   selectCallIndex++;
   if (fn) return fn();
-  return [];
+  return Object.assign(Promise.resolve([]), { orderBy: () => Promise.resolve([]) });
 });
 
 const mockInnerJoin = vi.fn().mockImplementation(() => ({
@@ -235,6 +235,7 @@ function setupCreateMocks(channel: Record<string, unknown>): void {
   mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
     let insertCallCount = 0;
     const tx = {
+      select: mockSelect,
       insert: vi.fn().mockImplementation((table: unknown) => {
         insertCallCount++;
         // Channel insert (call 1) returns the created row; later inserts return
@@ -555,6 +556,7 @@ describe('ChannelService.clone', () => {
       [channelTransformers, [{ id: 'new-t1' }]],
     ]);
     mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({
+      select: mockSelect,
       insert: (table: unknown) => ({
         values: (values: unknown) => {
           inserted.set(table, [...(inserted.get(table) ?? []), values]);

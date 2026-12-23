@@ -73,7 +73,7 @@ export function RevisionHistoryDialog({ channelId, open, onClose }: Props): Reac
               color: 'text.secondary',
               py: 2
             }}>
-            No revisions found. Revisions are saved when a channel is updated.
+            No revisions found. The next change to the channel is kept as one.
           </Typography>
         )) : (
           <TableContainer>

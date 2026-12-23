@@ -2,19 +2,22 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
-import { useChannels, useCloneChannel, useCreateChannel, useDeleteChannel } from '../use-channels.js';
+import { useChannels, useCloneChannel, useCreateChannel, useDeleteChannel, useUpdateChannel } from '../use-channels.js';
+import { useChannelRevisions } from '../use-channel-revisions.js';
 import { GROUP_KEYS, useGroupMemberships } from '../use-channel-groups.js';
 import { STATS_KEYS } from '../use-statistics.js';
 
 const deleteMock = vi.fn();
 const getMock = vi.fn();
 const postMock = vi.fn();
+const putMock = vi.fn();
 
 vi.mock('../../api/client.js', () => ({
   api: {
     delete: (path: string) => deleteMock(path),
     get: (path: string) => getMock(path),
     post: (path: string) => postMock(path),
+    put: (path: string) => putMock(path),
   },
   apiFetch: vi.fn(),
 }));
@@ -55,6 +58,17 @@ describe('useChannels (#598)', () => {
     await waitFor(() => { expect(result.current.error?.message).toBe('down'); });
     expect(result.current.data).toBeUndefined();
   });
+});
+
+it('reads the revisions of a channel again after a save, which keeps one', async () => {
+  let revisions = [{ revision: 1 }];
+  getMock.mockImplementation(() => Promise.resolve({ success: true, data: revisions }));
+  putMock.mockResolvedValue({ success: true, data: { id: 'c1' } });
+  const { result } = renderHook(() => ({ revisions: useChannelRevisions('c1'), save: useUpdateChannel() }), { wrapper: setup().wrapper });
+  await waitFor(() => { expect(result.current.revisions.data).toHaveLength(1); });
+  revisions = [{ revision: 2 }, { revision: 1 }];
+  await act(async () => { await result.current.save.mutateAsync({ id: 'c1', input: { revision: 1 } }); });
+  await waitFor(() => { expect(result.current.revisions.data).toHaveLength(2); });
 });
 
 // A person's rights on a channel follow its groups, so one the page has not read has no actions (#624).
