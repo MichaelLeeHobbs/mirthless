@@ -43,6 +43,7 @@
 |---|---|---|---|---|
 | 21 | An alert reaches a real mailbox | Set the mail server on the Settings page, create an alert with an EMAIL action, trigger an error | The email arrives, with the subject and the text of the alert | |
 | 22 | A mail server that comes back in time | As 21, but stop the mail server first and start it within a minute | The email arrives within about 2 minutes, and the Alerts page has no mark | |
+| 23 | An alert reaches Slack, Teams or PagerDuty | Create an alert with a Webhook action, choose the service, enter its URL (and key), trigger an error | The service shows the alert's name, the channel, where it failed and a link that opens the channel's messages. No text of the message | |
 | 26 | Alert content uses body template | bodyTemplate="${alertName}: ${errorMessage} on ${channelId}" | Template variables substituted in dispatched content | |
 | 27 | Default alert body format | No bodyTemplate configured | Content includes "Alert: name", "Channel: id", "Error Type: type", "Error: message", "Time: ISO timestamp" | |
 | 28 | Subject template substitution | subjectTemplate="${alertName} - ${errorType}" | Template variables substituted correctly | |
