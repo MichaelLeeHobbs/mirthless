@@ -359,6 +359,35 @@ describe('compileFilterRulesToScript', () => {
       expect(await runFilter(notExists, ADT)).toBe(true);
     });
 
+    // As the source field of a Mapper step is read (D-520).
+    it('reads the first value of an HL7 field that is not blank, without the spaces around it', async () => {
+      const message = new MessageText('MSH|^~\\&|LAB |FAC\rOBX|1|NM|A|| \rOBX|2|NM|B||~ high^x', 'HL7V2');
+      const answers = (field: string, value: string): Promise<unknown> => runFilter(script(compileFilterRulesToScript([builder('EQUALS', [value], field)])), message);
+      expect(await answers('MSH.3', 'LAB')).toBe(true);
+      expect(await answers('OBX.5.1', 'high')).toBe(true);
+      expect(await answers('OBX[1].5.1', '')).toBe(true);
+    });
+
+    it('reads an HL7 component whole, with its subcomponents', async () => {
+      const message = new MessageText('MSH|^~\\&|LAB|FAC\rPID|1||123^^^HOSP&1.2&ISO', 'HL7V2');
+      const answers = (field: string, value: string): Promise<unknown> => runFilter(script(compileFilterRulesToScript([builder('EQUALS', [value], field)])), message);
+      expect(await answers('PID.3.4', 'HOSP&1.2&ISO')).toBe(true);
+      expect(await answers('PID.3.4.1', 'HOSP')).toBe(true);
+    });
+
+    it.each([
+      ['a row of a Delimited message', 'DELIMITED', 'a,b\nc,d', '1.column1', 'c'],
+      ['an entry of a JSON list', 'JSON', '[{"id":"1"}]', '0.id', '1'],
+    ])('reads %s', async (_what, type, message, field, value) => {
+      const code = script(compileFilterRulesToScript([builder('EQUALS', [value], field)]));
+      expect(await runFilter(code, new MessageText(message, type))).toBe(true);
+    });
+
+    it('reads a field of an X12 message', async () => {
+      const x12 = new MessageText('ISA*00*          *00*          *ZZ*SENDER         *ZZ*RECEIVER       *261223*1200*^*00501*000000001*0*P*:~NM1*IL*1*DOE~IEA*1*000000001~', 'X12');
+      expect(await runFilter(script(compileFilterRulesToScript([builder('EQUALS', ['DOE'], 'NM1.3')])), x12)).toBe(true);
+    });
+
     it('compares text, so an identifier keeps its leading zeros', async () => {
       const code = script(compileFilterRulesToScript([builder('EQUALS', ['000123'], 'PID.3')]));
       expect(await runFilter(code, ADT)).toBe(true);

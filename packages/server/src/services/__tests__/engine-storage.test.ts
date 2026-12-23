@@ -13,6 +13,7 @@ vi.mock('@galvanigraph/engine', () => ({
   prependTemplates: vi.fn(),
   AlertManager: vi.fn(),
   AlertDeliveries: vi.fn(),
+  OpenAlerts: vi.fn(),
   QueueConsumer: vi.fn(),
   RecoveryManager: vi.fn().mockImplementation(function () {
     return {

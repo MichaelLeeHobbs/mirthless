@@ -1,16 +1,17 @@
 // Mirth's Iterator steps and rules (#800), each as one script with a loop (D-523): the same as `IteratorProperties.getScript` makes of what is in it.
 
 import { putInMap } from '@galvanigraph/engine';
-import { convertExpression, convertList, isConditional, isKnownName, type IteratedList, type MessageViews } from './mirth-expression.js';
+import { convertList, isKnownName, type IteratedList, type MessageViews } from './mirth-expression.js';
 import { childElements, linesAfter, ruleType, stepType, type ScriptElement } from './mirth-elements.js';
 import { mapperValue, settingsText, stepScript } from './mirth-mapper.js';
 import { convertMessageBuilder, type BuilderContext } from './mirth-message-builder.js';
-import { RULE_BUILDER_CONDITION, ruleComparisons } from './mirth-rules.js';
-import { getBoolean, getNestedRecord, getString, stringList } from './mirth-xml.js';
+import { builderSettings, builderSettingsText, builderTest } from './mirth-rules.js';
+import { HELPER_NAMES, withTextHelpers } from './mirth-whole-text.js';
+import { getBoolean, getNestedRecord, getString } from './mirth-xml.js';
 
 /** The names that the scripts of an import have of their own. */
 const TAKEN: ReadonlySet<string> = new Set([
-  'msg', 'tmp', 'value', 'otherwise', 'levels', 'at', 'depth', 'key', 'next', 'matched', 'parent', 'String', 'Object', 'Array', 'Number', 'Error', 'RegExp',
+  'msg', 'tmp', 'value', 'otherwise', 'levels', 'at', 'depth', 'key', 'next', 'matched', 'parent', 'String', 'Object', 'Array', 'Number', 'Error', 'RegExp', ...HELPER_NAMES,
 ]);
 
 interface Child {
@@ -114,26 +115,9 @@ export function iteratorStepScript(node: Record<string, unknown>, context: Build
   return { script: [...parts.before, ...parts.body, ...parts.after].join('\n') };
 }
 
-function ruleBuilderTest(node: Record<string, unknown>, views: MessageViews): { readonly script: string } | string {
-  const field = getString(node, 'field')?.trim() ?? '';
-  const condition = getString(node, 'condition') ?? '';
-  if (field === '') return 'it has no field';
-  if (!Object.hasOwn(RULE_BUILDER_CONDITION, condition)) return `it has the unknown condition "${condition}"`;
-  const { tests, join } = ruleComparisons(field, condition, stringList(node['values']));
-  const converted: string[] = [];
-  // Mirth puts no parentheses around a comparison.
-  const groups = tests.some(isConditional) ? [tests.join(` ${join} `)] : tests;
-  for (const test of groups) {
-    const result = convertExpression(test, views, 'throw');
-    if (result.kind === 'refused') return `its comparison ${result.why}`;
-    if (result.kind !== 'text') converted.push(`(${result.script})`);
-  }
-  return { script: converted.join(` ${join} `) };
-}
-
 function ruleTest({ element: { node }, views }: Child, type: string): { readonly script: string } | string {
   if (type === 'JAVASCRIPT') return { script: `(function () {\n${getString(node, 'script') ?? ''}\n})() == true` };
-  if (type === 'RULE_BUILDER') return ruleBuilderTest(node, views);
+  if (type === 'RULE_BUILDER') return builderTest(builderSettings(node), views);
   return 'GalvaniGraph has no such rule';
 }
 
@@ -171,7 +155,7 @@ export function iteratorRuleScript(node: Record<string, unknown>, views: Message
     if ('script' in test) written.push(`(${test.script})`);
     else pending.push('})() == true)', ...reversed(test), '((function () {');
   }
-  return { script: written.join('\n') };
+  return { script: withTextHelpers(written.join('\n')) };
 }
 
 interface Below {
@@ -210,7 +194,7 @@ function settingsOf(element: ScriptElement, type: string): string {
   const { node } = element;
   if (type === 'MAPPER' || type === 'MESSAGE_BUILDER') return settingsText(node, type);
   if (type === 'ITERATOR') return iteratorSettings(node);
-  if (type === 'RULE_BUILDER') return `Field: ${getString(node, 'field') ?? ''}\nCondition: ${getString(node, 'condition') ?? ''}\nValues: ${stringList(node['values']).join(', ')}`;
+  if (type === 'RULE_BUILDER') return builderSettingsText(builderSettings(node));
   return getString(node, 'script') ?? '';
 }
 

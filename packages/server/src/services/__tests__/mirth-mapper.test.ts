@@ -11,6 +11,7 @@ import {
 vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
+import { esc } from '../../../test/mirth-channel.js';
 import { MirthImportService, type MirthConvertResult } from '../mirth-import.service.js';
 
 type Step = ChannelExportEntry['transformers'][number]['steps'][number];
@@ -21,8 +22,6 @@ const HL7 = [
   'OBX|1|NM|WBC||4.1',
   'OBX|2|NM|HGB||13.5',
 ].join('\r');
-
-const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 interface MapperXml {
   readonly mapping?: string;
@@ -149,6 +148,12 @@ describe('a Mapper step of one field', () => {
   ])('is refused when Mirth reads HL7 with %s %s', (setting, value, reason) => {
     const more = `<inboundProperties><serializationProperties><${setting}>${value}</${setting}></serializationProperties></inboundProperties>`;
     expectRefused({ mapping: PATIENT }, reason, { more });
+  });
+
+  it('is refused for a part of a component when Mirth leaves the parts together, and is not for the component', () => {
+    const more = '<inboundProperties><serializationProperties><handleSubcomponents>false</handleSubcomponents></serializationProperties></inboundProperties>';
+    expectRefused({ mapping: "msg['PID']['PID.3']['PID.3.4']['PID.3.4.1'].toString()" }, 'which this Mirth channel does not take apart', { more });
+    expect(imported({ mapping: PATIENT }, { more }).type).toBe('MAPPER');
   });
 
   it('takes the first of a field that repeats, where Mirth gives the XML of all', async () => {

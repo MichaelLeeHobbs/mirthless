@@ -20,6 +20,7 @@ function deploy(engine: EngineManager, channelId: string, { state = 'STARTED', w
     checkQueues: vi.fn().mockResolvedValue(undefined),
     watchesQueues: vi.fn().mockReturnValue(watches),
     forgetQueues: vi.fn(),
+    forgetRates: vi.fn(),
   };
   const runtime = { getState: () => state, runSignal: new AbortController().signal };
   const deployed = {
@@ -55,6 +56,15 @@ describe('the alert checks of the running channels', () => {
 
     expect(next.checkErrorRate).toHaveBeenCalledWith('b', NOW);
     expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'no alerts' }), expect.any(String));
+  });
+
+  it.each([['STOPPED', 1], ['STARTED', 0], ['PAUSED', 0]])('a failure rate is not taken for low while a channel is %s: %i', (state, times) => {
+    const channel = deploy(engine, 'a', { state });
+
+    engine.checkErrorRates(NOW);
+
+    expect(channel.forgetRates).toHaveBeenCalledTimes(times);
+    expect(channel.checkErrorRate).toHaveBeenCalledOnce();
   });
 
   it('reads the queues of the channels with an alert on them, once for all, and gives each channel its own by name', async () => {

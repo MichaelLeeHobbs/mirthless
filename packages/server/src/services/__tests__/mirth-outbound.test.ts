@@ -8,13 +8,12 @@ import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileScript, createSand
 vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
-import { convertChannel, channelOf } from '../../../test/mirth-channel.js';
+import { convertChannel, channelOf, esc } from '../../../test/mirth-channel.js';
 import type { MirthConvertResult } from '../mirth-import.service.js';
 
 const ADT = 'MSH|^~\\&|||||||ADT^A08||P|2.5\rPID|1||||';
 const ACK = 'MSH|^~\\&|LAB|||||20261223||ACK|9|P|2.5\rMSA|AA|7';
 
-const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#xd;');
 
 interface Spec {
   readonly types?: readonly [string, string];
