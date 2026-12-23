@@ -187,6 +187,7 @@ interface ConnectorResponse {
 interface DestinationConnectorRuntime extends ConnectorLifecycle {
   send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>>;
   variablesUsed(message: ConnectorMessage): readonly string[];
+  missingInput?(content: string): Promise<string | null>;    // what the content names and is gone (D-553)
 }
 ```
 
