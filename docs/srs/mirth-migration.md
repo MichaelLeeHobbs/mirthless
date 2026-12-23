@@ -6,7 +6,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| MIG-IMP-01 | The system shall import a channel export, a file holding several channels, and a server configuration backup written by Mirth Connect 3.0 to 4.5. | P1 | Test | Proposed |
+| MIG-IMP-01 | The system shall import a channel export, a file holding several channels, an export of a channel group, and a server configuration backup written by Mirth Connect 3.0 to 4.5. | P1 | Test | Proposed |
 | MIG-IMP-02 | The system shall preview an import, returning every channel and library as it would be imported and every warning, without writing, deploying or starting anything. | P1 | Test | Proposed |
 | MIG-IMP-03 | The system shall refuse, with a reason and with nothing written, a file that is not a Mirth export, that holds no channel, or that declares a document type. | P1 | Test | Proposed |
 | MIG-IMP-04 | Importing a file again shall, as the caller chooses, leave existing channels as they are, replace them, or make copies under names of their own; with the first two choices it shall create no second channel, code template library or code template. | P1 | Test | Proposed |
@@ -14,13 +14,13 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 | MIG-IMP-06 | When one channel of a file cannot be imported, the system shall name it and the reason, import none of that channel, and import the other channels; it shall then leave every code template unchanged. | P1 | Test | Proposed |
 | MIG-IMP-07 | The system shall let a user upload a Mirth file, read its preview, choose what happens to channels that already exist, and import it, all in the admin console. | P2 | Demonstration | Proposed |
 
-- MIG-IMP-01: source: docs/user/capabilities.md "Mirth migration" (channel export or server backup); D-237 (4.5 exports); docs/user/capabilities.md "Storage mode, encryption and pruning" (before Mirth 3.5); the importer's tests ("Mirth 3.0 to 3.2"). No document states the version range; 3.0 to 4.5 is what the code and its tests read.
+- MIG-IMP-01: source: docs/user/capabilities.md "Mirth migration" (channel export or server backup); D-237 (4.5 exports); docs/user/capabilities.md "Storage mode, encryption and pruning" (before Mirth 3.5); the importer's tests ("Mirth 3.0 to 3.2"). No document states the version range; 3.0 to 4.5 is what the code and its tests read. #848 for the export of a channel group, whose channels are imported and the group is not.
 - MIG-IMP-02: source: docs/user/capabilities.md "Mirth migration" introduction ("with a dry-run preview that returns warnings"); D-301.
 - MIG-IMP-03: source: the importer's tests (DOCTYPE, no channel structure); they are the only source, so this is code behaviour proposed as a rule.
 - MIG-IMP-04: source: docs/design/01-core-models.md "Channel Export/Import Format" (skip, overwrite, or create as new); D-242 (libraries matched by name, replaced only on overwrite).
 - MIG-IMP-05: source: docs/user/capabilities.md "A disabled channel"; D-328 (an import keeps deploy control out of its hands); scenario S24 in e2e/scenarios/manifest.json.
 - MIG-IMP-06: source: the import's tests ("leaves code templates untouched when a channel in the backup fails to import"); docs/user/access-control.md `code_templates:write`. Code behaviour proposed as a rule.
-- MIG-IMP-07: source: docs/design/01-core-models.md "Mirth XML import" and "the import dialog offers"; README "Migration engineer". docs/user/capabilities.md documents only the API.
+- MIG-IMP-07: source: docs/design/01-core-models.md "Mirth XML import" and "the import dialog offers"; README "Migration engineer". #848; docs/user/capabilities.md "Mirth migration" introduction; `e2e/mirth-import.spec.ts`.
 
 ## Safety rules (SAFE)
 

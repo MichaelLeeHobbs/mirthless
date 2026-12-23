@@ -52,7 +52,7 @@ GalvaniGraph lists at **$0** for as many connections as your server can carry. T
 | Kafka and RabbitMQ | Source and destination | Not built in |
 | Script isolation | `node:vm`, no `require`, `process` or file system | Full Java access, by design |
 
-Thirteen connector types ship today: TCP/MLLP, HTTP, File, SFTP, Database, JavaScript, Channel, SMTP, Email, FHIR, DICOM, Kafka and AMQP. Mirth channel exports and server backups import directly, with a dry-run preview that tells you what will need attention before you commit.
+Thirteen connector types ship today: TCP/MLLP, HTTP, File, SFTP, Database, JavaScript, Channel, SMTP, Email, FHIR, DICOM, Kafka and AMQP. Mirth channel exports and server backups import on the Dashboard, with a preview that tells you, channel by channel, what will need attention before you commit.
 
 ## What we don't have yet
 
