@@ -2,7 +2,7 @@ import { z } from 'zod/v4';
 import type { ImportResult } from './channel-export.schema.js';
 import { idSchema } from './id.schema.js';
 
-export const mirthImportSchema = z.object({
+export const mirthImportSchema = z.strictObject({
   xml: z.string().min(1),
   collisionMode: z.enum(['SKIP', 'OVERWRITE', 'RENAME']),
   dryRun: z.boolean().default(false),
