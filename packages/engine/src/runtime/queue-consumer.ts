@@ -1,7 +1,7 @@
 import type { Result } from '@galvanigraph/core-util';
 import { CONTENT_TYPE, type ContentType } from '@galvanigraph/core-models';
 import type { MessageStore, DestinationResponse, SendToDestination, AlertEventHandler, StoreFailure, StoreReadFailure, TransformResponse } from '../pipeline/message-processor.js';
-import { ANSWER_FAULT, recordAnswerFault } from '../pipeline/answer-fault.js';
+import { EARLIER_ANSWER, replaceEarlierAnswer } from '../pipeline/answer-fault.js';
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
 import { sendFailureReason } from '../pipeline/send-failure.js';
 import { parseStoredMaps, parseStoredVariables, STORED_MAPS_INVALID } from '../pipeline/stored-variables.js';
@@ -274,7 +274,7 @@ export class QueueConsumer {
         await this.saved(msg, 'the response of a failed destination', this.store.storeContent(
           this.config.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, sendResult.value.content, 'TEXT',
         ));
-        await this.saveAnswerFault(msg, sendResult.value);
+        await this.replaceAnswer(msg, sendResult.value);
       }
       await this.giveUp(msg, reason);
       return 'DONE';
@@ -328,10 +328,10 @@ export class QueueConsumer {
     const { channelId, serverId } = this.config;
     // Keep the destination's response, as the direct-send path does, so the
     // message browser shows it for queued deliveries too.
-    const [stored, marked] = await Promise.all([
+    const [stored, replaced] = await Promise.all([
       this.saved(msg, 'the response of a delivered destination',
         this.store.storeContent(channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, delivered.content, 'TEXT')),
-      this.saveAnswerFault(msg, delivered),
+      this.replaceAnswer(msg, delivered),
     ]);
     // An earlier attempt left why it failed; a delivered message must not show it.
     const cleared = this.store.removeContent
@@ -348,10 +348,10 @@ export class QueueConsumer {
           `${stored.error.message}. A response the message shows is from an earlier attempt.`,
         );
       }
-      if (!marked.ok) {
+      if (!replaced.ok) {
         await this.alert(
-          `Queued destination ${String(msg.metaDataId)} delivered message ${String(msg.messageId)}, but whether its response could be ` +
-          `read as it was sent could not be saved: ${marked.error.message}. The Response Error the message shows, or its absence, may be wrong.`,
+          `Queued destination ${String(msg.metaDataId)} delivered message ${String(msg.messageId)}, but what is kept beside its response ` +
+          `could not be updated: ${replaced.error.message}. A Transformed Response, Response Error or Processing Error it shows may be from an earlier attempt, and a new Response Error may be missing.`,
         );
       }
       if (cleared && !cleared.ok) {
@@ -367,9 +367,9 @@ export class QueueConsumer {
     });
   }
 
-  private saveAnswerFault(msg: QueuedMessage, { charsetError }: DestinationResponse): Promise<Result<void>> {
+  private replaceAnswer(msg: QueuedMessage, { charsetError }: DestinationResponse): Promise<Result<void>> {
     const at = { channelId: this.config.channelId, messageId: msg.messageId, metaDataId: msg.metaDataId };
-    return this.saved(msg, ANSWER_FAULT, recordAnswerFault(this.store, at, charsetError));
+    return this.saved(msg, EARLIER_ANSWER, replaceEarlierAnswer(this.store, at, charsetError));
   }
 
   /** Tell the source when this delivery was the last one the message waited for. */

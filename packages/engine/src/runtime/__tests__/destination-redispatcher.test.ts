@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Result } from '@galvanigraph/core-util';
-import { ANSWER_FAULT } from '../../pipeline/answer-fault.js';
+import { EARLIER_ANSWER } from '../../pipeline/answer-fault.js';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { DestinationRedispatcher, type RedispatchConfig } from '../destination-redispatcher.js';
 import type { DestinationConfig, MessageStore } from '../../pipeline/message-processor.js';
@@ -81,7 +81,10 @@ describe('DestinationRedispatcher', () => {
       expect(statuses()).toEqual([[7, DESTINATION, 'SENT']]);
       expect(store.incrementStats).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, DESTINATION, 'server-01', 'sent');
       expect(kept()).toEqual([[CONTENT_TYPE.RESPONSE, 'ACK']]);
-      expect(store.removeContent.mock.calls).toEqual([CONTENT_TYPE.RESPONSE_ERROR, CONTENT_TYPE.ERROR].map((type) => [CHANNEL_ID, 7, DESTINATION, type]));
+      expect(store.removeContent.mock.calls).toEqual([
+        [CHANNEL_ID, 7, DESTINATION, CONTENT_TYPE.RESPONSE_TRANSFORMED, CONTENT_TYPE.PROCESSING_ERROR, CONTENT_TYPE.RESPONSE_ERROR],
+        [CHANNEL_ID, 7, DESTINATION, CONTENT_TYPE.ERROR],
+      ]);
       expect(onError).not.toHaveBeenCalled();
     });
 
@@ -111,7 +114,7 @@ describe('DestinationRedispatcher', () => {
 
     it.each([
       ['its response', 'storeContent', ['the response of a delivered destination']],
-      ['the removal of what an earlier attempt left', 'removeContent', [ANSWER_FAULT, 'the removal of why an earlier attempt failed']],
+      ['the removal of what an earlier attempt left', 'removeContent', [EARLIER_ANSWER, 'the removal of why an earlier attempt failed']],
     ] as const)('stays SENT when %s cannot be saved, and the report names it', async (_what, write, whats) => {
       store[write].mockResolvedValue(fail('db down'));
 
@@ -407,6 +410,25 @@ describe('DestinationRedispatcher', () => {
       expect(transformResponse).toHaveBeenCalledTimes(scripts);
       if (outcome === 'QUEUED') expect(store.enqueue).toHaveBeenCalledTimes(2);
       else expect(statuses()).toEqual([[7, DESTINATION, outcome], [7, DESTINATION, outcome]]);
+    });
+
+    it.each([
+      ['an answer', {}, []],
+      ['an answer that could not be read', { charsetError: 'not UTF-8' }, [CONTENT_TYPE.RESPONSE_ERROR]],
+    ])('to record a delivery: going on keeps what the response transformer made of %s, since it does not run again', async (_what, flag, flags) => {
+      const answers = new Map();
+      const stored = new Set<unknown>();
+      store.storeContent.mockImplementation(async (...args: unknown[]) => { stored.add(args[3]); return ok(undefined); });
+      store.removeContent.mockImplementation(async (...args: unknown[]) => { for (const type of args.slice(3)) stored.delete(type); return ok(undefined); });
+      transformResponse.mockImplementation(async () => { stored.add(CONTENT_TYPE.RESPONSE_TRANSFORMED).add(CONTENT_TYPE.PROCESSING_ERROR); });
+      send.mockResolvedValue(ok({ status: 'SENT', content: 'ACK', ...flag }));
+      store.updateConnectorMessageStatus.mockResolvedValueOnce(fail('db busy'));
+      await redispatch('NEVER', { answers });
+
+      await redispatch('NEVER', { answers });
+
+      expect(transformResponse).toHaveBeenCalledOnce();
+      expect(stored).toEqual(new Set([CONTENT_TYPE.RESPONSE, CONTENT_TYPE.RESPONSE_TRANSFORMED, CONTENT_TYPE.PROCESSING_ERROR, ...flags]));
     });
 
     it('to save the response of a refusal: it is reported', async () => {
