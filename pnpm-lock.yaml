@@ -413,6 +413,9 @@ importers:
       '@prometheus-io/client':
         specifier: ^0.16.1
         version: 0.16.1
+      acorn:
+        specifier: 8.16.0
+        version: 8.16.0
       bcrypt:
         specifier: 6.0.0
         version: 6.0.0

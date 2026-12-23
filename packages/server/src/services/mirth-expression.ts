@@ -40,10 +40,10 @@ const PREFIXES: ReadonlySet<string> = new Set(['!', '-', '+']);
 const WRONG_FOR_JAVA: ReadonlySet<string> = new Set(['===', '!==', '&&', '||', '?', '!']);
 const CONDITIONAL: ReadonlySet<string> = new Set(['&&', '||', '?']);
 
-const MAP_SHORTCUTS: Readonly<Record<string, string>> = {
+export const MAP_SHORTCUTS: Readonly<Record<string, string>> = {
   $: '$', $c: '$c', $co: '$co', $g: '$g', $gc: '$gc', $r: '$r', $s: '$s', $cfg: '$cfg',
 };
-const MAP_OBJECTS: Readonly<Record<string, string>> = {
+export const MAP_OBJECTS: Readonly<Record<string, string>> = {
   channelMap: '$c', connectorMap: '$co', globalMap: '$g', globalChannelMap: '$gc', responseMap: '$r', sourceMap: '$s', configurationMap: '$cfg',
 };
 
@@ -58,7 +58,7 @@ function isLookup(name: string): boolean {
   return Object.hasOwn(MAP_SHORTCUTS, name) || Object.hasOwn(MAP_OBJECTS, name);
 }
 
-function isMirthSource(shortcut: string, variable: string): boolean {
+export function isMirthSource(shortcut: string, variable: string): boolean {
   return shortcut === '$s' ? !SHARED_SOURCE_NAMES.has(variable) : shortcut === '$' && MIRTH_SOURCE_NAMES.has(variable);
 }
 

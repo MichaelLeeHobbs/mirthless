@@ -1,0 +1,102 @@
+// Names, and what follows a dot or stands in brackets.
+
+import type { Conversion } from './conversion.js';
+import type { Node } from './e4x-parser.js';
+import { isSameHere, whyNotHere } from './mirth-names.js';
+import { isOnlyName, nameOf, nodeAt } from './tree.js';
+import { MAP_OBJECTS } from '../mirth-expression.js';
+import type { Step, Value } from './values.js';
+import type { Variable } from './variables.js';
+
+export function plain(kind: Value['kind'], text: string, notes: Value['notes'] = []): Value {
+  return { kind, text, notes };
+}
+
+export function mirths(why: string): Value {
+  return { kind: 'mirth', text: '', notes: [], why };
+}
+
+const RAW_ROLES: ReadonlySet<string> = new Set(['preprocessor']);
+
+function variableValue({ name, kind, alias, root, emptyWhenMissing }: Variable): Value {
+  switch (kind) {
+    case 'xml': return { kind, text: name, notes: [], reference: alias! };
+    case 'segment': return { kind, text: name, notes: [], root: root ?? [] };
+    case 'java': return { kind, text: name, notes: [], ...(emptyWhenMissing ? { missing: "''" as const } : {}) };
+    case 'mirth': return mirths(`${name} holds different kinds of segments or fields: give each a variable of its own`);
+    default: return plain(kind, name);
+  }
+}
+
+function messageValue(name: 'msg' | 'tmp', c: Conversion): Value {
+  if (['preprocessor', 'postprocessor', 'channel', 'reader', 'writer'].includes(c.context.role)) return mirths(`${name} is not in this script in Mirth`);
+  const view = c.view(name);
+  if (view.kind === 'object') return plain('js', name);
+  if (view.kind === 'text') return plain('text', name);
+  return { kind: 'xml', text: name, notes: [], reference: { base: name, root: [], steps: [] } };
+}
+
+const MESSAGE_WHY = "Mirth's message object: use rawData for the message as it was received";
+
+function freeName(name: string, c: Conversion): Value {
+  if (name === 'msg' || name === 'tmp') return messageValue(name, c);
+  if (name === 'message') return RAW_ROLES.has(c.context.role) ? plain('text', 'message') : mirths(MESSAGE_WHY);
+  if (name === 'connectorMessage') return mirths(MESSAGE_WHY);
+  if (name === 'undefined') return plain('null', name);
+  if (Object.hasOwn(MAP_OBJECTS, name)) return mirths(`a map of Mirth's used in a way that GalvaniGraph's has not: use ${MAP_OBJECTS[name]!}(key)`);
+  const elsewhere = c.context.elsewhere.get(name) ?? whyNotHere(name);
+  if (elsewhere !== null) return mirths(elsewhere);
+  return isSameHere(name) ? plain('js', name) : { ...plain('js', name), notes: [{ id: 'template', about: name }] };
+}
+
+/** Assigned without `var`, one of Mirth's own names is still Mirth's. */
+function isMirthsOwn({ name, isUndeclared }: Variable): boolean {
+  return isUndeclared && (Object.hasOwn(MAP_OBJECTS, name) || whyNotHere(name) !== null);
+}
+
+export function identifierValue(node: Node, c: Conversion): Value {
+  const name = nameOf(node)!;
+  if (isOnlyName(node, c.parent(node))) return plain('js', name);
+  const variable = c.variables.find(node);
+  return variable === undefined || isMirthsOwn(variable) ? freeName(name, c) : variableValue(variable);
+}
+
+/** What `[...]` or `.name` after a field names, or why it is not known. */
+function stepOf(node: Node, c: Conversion): Step | string | null {
+  const property = nodeAt(node, 'property')!;
+  if (node['computed'] !== true) return null;
+  const value = c.of(property);
+  if (value.literal !== undefined) return value.literal;
+  if (typeof property['value'] === 'number') return property['value'];
+  return value.kind === 'number' || value.kind === 'index' ? { index: value.text } : null;
+}
+
+const COMPUTED = 'the name of the field is computed: write out the fields, or use a path in msg.find';
+
+function fieldValue(node: Node, object: Value, c: Conversion): Value {
+  const name = nameOf(nodeAt(node, 'property'));
+  const reference = object.kind === 'segment' ? { base: object.text, root: object.root ?? [], steps: [] } : object.reference!;
+  if (node['computed'] !== true && /^[A-Z][A-Z0-9]{2}$/.test(name ?? '') && reference.steps.length === 0) {
+    return { kind: 'xml', text: '', notes: [], reference: { ...reference, steps: [name!] } };
+  }
+  const step = stepOf(node, c);
+  if (step === null) return mirths(node['computed'] === true ? COMPUTED : `${name ?? ''} of a field is a method in Mirth: use msg.segments, msg.repetitions or the text of the field`);
+  return { kind: 'xml', text: '', notes: object.notes, reference: { ...reference, steps: [...reference.steps, step] } };
+}
+
+const LENGTH = 'length is a function of a field or of Java text in Mirth, so this is no number there: use the length of the text';
+
+export function memberValue(node: Node, c: Conversion): Value {
+  const objectNode = nodeAt(node, 'object')!;
+  const object = c.of(objectNode);
+  const name = node['computed'] === true ? null : nameOf(nodeAt(node, 'property'));
+  const rebuilt = c.rebuild(node, (child) => (child === objectNode ? 'value' : 'text'));
+  switch (object.kind) {
+    case 'xml': case 'segment': return fieldValue(node, object, c);
+    case 'mirth': return mirths(object.why ?? '');
+    case 'read': return mirths(name === 'length' ? LENGTH : 'a part of a field that a variable holds: read it with msg.find');
+    case 'java': return name === 'length' ? mirths(LENGTH) : rebuilt;
+    case 'text': return { ...rebuilt, kind: name === 'length' ? 'number' : node['computed'] === true ? 'text' : 'js' };
+    default: return { ...rebuilt, kind: object.kind === 'marked' ? 'marked' : name === 'length' ? 'number' : 'js' };
+  }
+}

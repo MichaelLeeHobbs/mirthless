@@ -24,6 +24,7 @@
     "@galvanigraph/core-util": "workspace:*",
     "@galvanigraph/engine": "workspace:^",
     "@prometheus-io/client": "^0.16.1",
+    "acorn": "8.16.0",
     "bcrypt": "6.0.0",
     "compression": "1.8.2",
     "cookie-parser": "1.4.7",
