@@ -1,7 +1,7 @@
 import { ServiceError } from '../service-error.js';
 
 interface Refusal {
-  readonly code?: 'INVALID_INPUT' | 'CONFLICT';
+  readonly code?: 'INVALID_INPUT' | 'CONFLICT' | 'FORBIDDEN';
   /** Never logged: what JSON.parse says quotes the file. */
   readonly cause?: unknown;
 }

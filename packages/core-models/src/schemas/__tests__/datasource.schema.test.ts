@@ -30,8 +30,9 @@ describe('createDataSourceSchema', () => {
     expect(result.data.readOnly).toBe(false);
   });
 
-  it.each([createDataSourceSchema, testDataSourceSchema])('gives a SQL Server data source its own port, unless it names one', (schema) => {
+  it.each([createDataSourceSchema, testDataSourceSchema])('gives a SQL Server or MySQL data source its own port, unless it names one', (schema) => {
     expect(schema.parse({ ...base, driver: 'sqlserver' })).toMatchObject({ driver: 'sqlserver', port: 1433 });
+    expect(schema.parse({ ...base, driver: 'mysql' })).toMatchObject({ driver: 'mysql', port: 3306, serverPublicKey: '' });
     expect(schema.parse({ ...base, driver: 'sqlserver', port: 5432 }).port).toBe(5432);
     expect(schema.parse(base)).toMatchObject({ driver: 'postgres', port: 5432 });
   });
@@ -39,6 +40,18 @@ describe('createDataSourceSchema', () => {
   it('rejects a driver there is none for', () => {
     expect(createDataSourceSchema.safeParse({ ...base, driver: 'oracle' }).success).toBe(false);
     expect(updateDataSourceSchema.safeParse({ driver: 'oracle' }).success).toBe(false);
+  });
+
+  const publicKey = '-----BEGIN PUBLIC KEY-----\nMIIB+/=\n-----END PUBLIC KEY-----\n';
+
+  it.each([publicKey, publicKey.replaceAll('PUBLIC', 'RSA PUBLIC'), '', ' \n'])('takes %j as the key of the server', (serverPublicKey) => {
+    for (const schema of [createDataSourceSchema, testDataSourceSchema]) expect(schema.parse({ ...base, driver: 'mysql', serverPublicKey }).serverPublicKey).toBe(serverPublicKey);
+    expect(updateDataSourceSchema.parse({ serverPublicKey })).toEqual({ serverPublicKey });
+  });
+
+  it.each([publicKey.replaceAll('PUBLIC', 'PRIVATE'), `${publicKey}${publicKey.replaceAll('PUBLIC', 'PRIVATE')}`, 'junk'])('refuses %j as the key of the server', (serverPublicKey) => {
+    for (const schema of [createDataSourceSchema, testDataSourceSchema]) expect(schema.safeParse({ ...base, driver: 'mysql', serverPublicKey }).success).toBe(false);
+    expect(updateDataSourceSchema.safeParse({ serverPublicKey }).success).toBe(false);
   });
 
   it('requires a password on create', () => {
@@ -104,16 +117,16 @@ describe('dbQueryInputSchema', () => {
 describe('SEC-CRD-04: changedLoginFields', () => {
   const stored = {
     name: 'reporting-db', description: '', driver: 'postgres' as const, host: 'db.internal', port: 5432, database: 'reports', user: 'ro',
-    readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000,
+    readOnly: true, tls: true, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000,
   };
 
   it('names each setting that decides where the password goes, and no other', () => {
     const change = {
       name: 'other', description: 'other', driver: 'sqlserver' as const, host: 'other', port: 1, database: 'other', user: 'other',
-      readOnly: false, tls: false, maxConnections: 1, statementTimeoutMs: 1_000, maxRows: 1,
+      readOnly: false, tls: false, serverPublicKey: 'other', maxConnections: 1, statementTimeoutMs: 1_000, maxRows: 1,
     };
 
-    expect(changedLoginFields(stored, change)).toEqual(['driver', 'host', 'port', 'database', 'user', 'tls']);
+    expect(changedLoginFields(stored, change)).toEqual(['driver', 'host', 'port', 'database', 'user', 'tls', 'serverPublicKey']);
   });
 
   it('names none for settings left out or given as they are stored', () => {

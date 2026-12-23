@@ -359,6 +359,12 @@ The message browser shows a stored HL7 message field by field, each with the pat
 
 Of 33 segments, the viewer shows the names of the fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
 
+### See what a transformer changed
+
+Open a message in the message browser, choose one stage, and under **Compare with** another one, of the same connector or of another: **Source: Raw** with **Lab: Sent**, for example. Two HL7 messages are compared by path. Each value that differs has a line with its path and both values, as they are encoded, and a segment that only one of them has is one line. A value that is missing counts as an empty one. **Text** shows the two texts beside each other, as it does for JSON, XML and anything else.
+
+Both choices stay while you go to another destination or message, so you can look at what each was sent.
+
 ### Find messages by a value of their own
 
 A channel can keep values of each message, such as the MRN or the accession number, as columns of the message browser. To set one up:
@@ -433,7 +439,7 @@ Check the number first, and pass `null` for an empty value. A parameter of `dbQu
 
 `dbQuery(dataSourceName, sql, params?)` runs a parameterized query against a **Data Source** —
 a database connection profile an admin defines under **Data Sources** in the admin UI (database
-type, host, port, database, user, password). The database is PostgreSQL or Microsoft SQL Server. Credentials live server-side, encrypted at rest; scripts never
+type, host, port, database, user, password). The database is PostgreSQL, MySQL, MariaDB or Microsoft SQL Server. Credentials live server-side, encrypted at rest; scripts never
 see them and can only reach configured sources.
 
 ```js
@@ -442,12 +448,31 @@ const [order] = await dbQuery('reporting-db',
   [accession]);
 ```
 
-- **Parameterized only** — pass values as `params` (`$1, $2, …` for PostgreSQL, `@p1, @p2, …` for
-  SQL Server); never build SQL by string concatenation.
+- **Parameterized only** — pass values as `params` (`$1, $2, …` for PostgreSQL, `?` for each on MySQL
+  and MariaDB, `@p1, @p2, …` for SQL Server); never build SQL by string concatenation.
 - **Read-only by default** — a data source rejects writes unless an admin marks it read-write.
 - Bounded by a per-source statement timeout and a max-rows cap (a larger result set fails loud).
 - Dates, times and large numbers come back as text, as they stand in a DATABASE source's message
   ([connector reference](connector-reference.md#database-what-it-does)).
+
+On MySQL and MariaDB (no test has run against MariaDB):
+
+```js
+const [slot] = await dbQuery('ris-schedule',
+  'SELECT id, room FROM slots WHERE accession = ? ORDER BY starts_at DESC LIMIT 1',
+  [accession]);
+```
+
+- A read-only data source takes one query: `SELECT`, which may start with `WITH`, or `TABLE`, `VALUES`, `SHOW`, `DESCRIBE` or `EXPLAIN`.
+  It refuses a `CALL`, also of a procedure that only reads, the words `OUTFILE` and `DUMPFILE`, also in quoted text (pass that text as a parameter),
+  and comments that the server runs (`/*! */`). Mark the data source read-write for those, and give it a login that may do no more than it needs.
+- A read-write data source runs one statement at a time. What it sets for its session (`SET`, `USE`, `LOCK TABLES`, a temporary table) is gone
+  for the next one, but for what a trigger of a table sets, and a role that a procedure chooses. A statement or procedure that begins a transaction must end it, or it fails and what it wrote is undone.
+- What the server works out, such as `COUNT(*)`, `SUM(...)` or a comparison, is a large number to MySQL, so it is text: `Number(row.n)`.
+- Pass a date or time as text in MySQL's own form, such as `'2026-01-15 08:30:00'`. An ISO text that ends in `Z` is refused for a `DATETIME`.
+- A write returns `[{ insertId }]` when it made a new id, and otherwise `[]`. A `CALL` returns the rows of its first result.
+- Without TLS, MySQL 8 needs its public key in the data source to log in after it restarts
+  ([connector reference](connector-reference.md#database-security)).
 
 On SQL Server:
 

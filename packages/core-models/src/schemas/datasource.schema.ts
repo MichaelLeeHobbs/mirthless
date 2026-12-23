@@ -6,6 +6,8 @@ import { defaultDatabasePort, type DatabaseVendor } from './database-connector.s
 
 export const DB_DRIVER = {
   POSTGRES: 'postgres',
+  /** Also MariaDB. */
+  MYSQL: 'mysql',
   SQLSERVER: 'sqlserver',
 } as const;
 export type DbDriver = (typeof DB_DRIVER)[keyof typeof DB_DRIVER];
@@ -13,6 +15,7 @@ export type DbDriver = (typeof DB_DRIVER)[keyof typeof DB_DRIVER];
 /** What a database connector calls the same database. */
 export const DRIVER_VENDOR: Readonly<Record<DbDriver, DatabaseVendor>> = {
   [DB_DRIVER.POSTGRES]: 'postgresql',
+  [DB_DRIVER.MYSQL]: 'mysql',
   [DB_DRIVER.SQLSERVER]: 'sqlserver',
 };
 
@@ -25,6 +28,11 @@ const portSchema = z.number().int().min(1).max(65_535);
 const maxConnectionsSchema = z.number().int().min(1).max(50);
 const statementTimeoutSchema = z.number().int().min(100).max(600_000);
 const maxRowsSchema = z.number().int().min(1).max(1_000_000);
+/** Anything else is refused here, because this setting is shown to whoever may read data sources, and a private key must not be. */
+const serverPublicKeySchema = z.string().max(16_384).regex(
+  /^\s*(?:-----BEGIN (?:RSA )?PUBLIC KEY-----[^-]+-----END (?:RSA )?PUBLIC KEY-----\s*)?$/,
+  'Must be a public key in PEM form (-----BEGIN PUBLIC KEY-----)',
+);
 
 export const createDataSourceSchema = z.object({
   name: z.string().min(1).max(255),
@@ -37,10 +45,12 @@ export const createDataSourceSchema = z.object({
   user: z.string().min(1).max(255),
   /** Stored encrypted at rest. */
   password: z.string(),
-  /** Enforced by the database, whatever its role may do: a read-only transaction or, on SQL Server, a cursor. */
+  /** Enforced by the database, whatever its role may do: a read-only transaction (on MySQL for a query only) or, on SQL Server, a cursor. */
   readOnly: z.boolean().default(true),
   /** Connect with TLS and verify the server certificate. */
   tls: z.boolean().default(false),
+  /** MySQL without TLS: the key the password is encrypted with, when the server has not cached the login. */
+  serverPublicKey: serverPublicKeySchema.default(''),
   maxConnections: maxConnectionsSchema.default(5),
   statementTimeoutMs: statementTimeoutSchema.default(30_000),
   maxRows: maxRowsSchema.default(10_000),
@@ -60,6 +70,7 @@ export const updateDataSourceSchema = z.object({
   password: z.string().optional(),
   readOnly: z.boolean().optional(),
   tls: z.boolean().optional(),
+  serverPublicKey: serverPublicKeySchema.optional(),
   maxConnections: maxConnectionsSchema.optional(),
   statementTimeoutMs: statementTimeoutSchema.optional(),
   maxRows: maxRowsSchema.optional(),
@@ -80,6 +91,7 @@ const DECIDES_LOGIN: Readonly<Record<keyof DataSourceSettings, boolean>> = {
   user: true,
   readOnly: false,
   tls: true,
+  serverPublicKey: true,
   maxConnections: false,
   statementTimeoutMs: false,
   maxRows: false,
@@ -108,6 +120,7 @@ export const testDataSourceSchema = z.object({
   user: z.string().min(1).max(255),
   password: z.string(),
   tls: z.boolean().default(false),
+  serverPublicKey: serverPublicKeySchema.default(''),
 }).transform(withDefaultPort);
 
 export type TestDataSourceInput = z.infer<typeof testDataSourceSchema>;
