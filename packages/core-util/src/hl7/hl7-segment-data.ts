@@ -127,7 +127,7 @@ export function parseMshSegment(line: string, enc: Hl7Encoding): SegmentData {
   const result: SegmentData = { '0': 'MSH' };
 
   result['1'] = { '1': { '1': { '1': enc.fieldSep } } };
-  // Else kept as sent: HL7 2.7 adds a fifth (truncation) character after the four delimiters.
+  // Otherwise kept as sent: HL7 2.7 adds a fifth (truncation) character after the four delimiters.
   const encodingField = withMissingEscape(enc.fieldSep, fields.shift() ?? encodingCharsString(enc));
   result['2'] = { '1': { '1': { '1': encodingField } } };
 

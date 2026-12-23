@@ -57,10 +57,13 @@ describe('detectEncoding', () => {
 
   it('reads `^~&`, where the escape character is missing, as Mirth does: with all four (#856)', () => {
     expect(detectEncoding('MSH|^~&|A|B')).toEqual(standardEncoding());
-    expect(detectEncoding('MSH|^~&\rPID|1')).toEqual(standardEncoding());
     // No other header of three characters says that the escape character is the one it lacks.
     expect(detectEncoding('MSH#^~&#A')).toMatchObject({ escapeChar: '&', subComponentSep: '#' });
     expect(detectEncoding('MSH|^~%|A')).toMatchObject({ escapeChar: '%', subComponentSep: '|' });
+  });
+
+  it('reads it so for a header that ends there too, which Mirth does not', () => {
+    expect(detectEncoding('MSH|^~&\rPID|1')).toEqual(standardEncoding());
   });
 
   it('refuses an MSH-2 with more than five characters', () => {
