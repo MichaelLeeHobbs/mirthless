@@ -15,7 +15,7 @@ This is healthcare software. A bug gets a failing test first: write it, watch it
 | A service (`Result<T>`) | `packages/server/src/services/__tests__/` | Every success and error path |
 | SQL, transactions, queues, pruning, partitions | `packages/server/test/integration/*.itest.ts` | Real Postgres. A mocked `db` cannot catch a wrong query, a bind limit or an aborted transaction |
 | An API route | `packages/server/src/routes/__tests__/` | Auth, permission, validation, response shape |
-| Engine pipeline, sandbox, runtime | `packages/engine/src/**/__tests__/` | Use the real `VmSandboxExecutor`; fake only the message store and the send function |
+| Engine pipeline, sandbox, runtime | `packages/engine/src/**/__tests__/` | Use the real `VmSandboxExecutor`; fake only the message store and the send function. A suite about what a script sees or may do also goes into `SCRIPT_SUITES` in `packages/engine/vitest.config.ts`, which runs it with its scripts in processes |
 | How the server wires the engine | `packages/server/src/services/__tests__/engine-*.test.ts` | Import the real `@galvanigraph/engine`; fake the database services and connectors |
 | A connector | `packages/connectors/src/<type>/__tests__/` | Real sockets on localhost for protocol behaviour (framing, stop with an open connection) |
 | A protocol change end to end | `packages/connectors/src/__tests__/e2e/` | Real messages through a real pipeline |

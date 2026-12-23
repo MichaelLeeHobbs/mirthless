@@ -1,5 +1,7 @@
 export type { SandboxExecutor, CompiledScript, ExecutionOptions, ExecutionResult } from './sandbox-executor.js';
 export { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from './sandbox-executor.js';
+export { ProcessSandboxExecutor, type ScriptProcessLogger } from './process-sandbox-executor.js';
+export { isScriptEnded } from './script-process-handle.js';
 export { isHostValue, isMessageObject, scriptReturnText, thrownText, UNREADABLE_ERROR } from './sandbox-value.js';
 export type { ScriptWatch, StuckLimits } from './script-watch.js';
 export { beatScriptWatch, readScriptWatch, scriptWatchBuffer, StuckDetector } from './script-watch.js';

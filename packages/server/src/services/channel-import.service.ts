@@ -28,6 +28,7 @@ import { assertCertificatesInScope } from './connector-tls-resolver.js';
 import { queryUserStanding } from '../lib/principal.js';
 import { logEntryFailure } from '../lib/entry-failure.js';
 import { QueryError } from '../lib/query-error.js';
+import { readChannels } from '../lib/channel-files/read-channels.js';
 import { lostCredentials, pendingCredentials, type Connector } from '../lib/pending-credentials.js';
 import { numberError, planImport, type ImportedRow, type ImportPlan, type ImportTarget, type StoredDestination } from '../lib/import-destinations.js';
 import { overwriteProperties, type ConnectorDirection, type ConnectorSettings } from '../lib/stored-credentials.js';
@@ -67,6 +68,12 @@ export type ImportPlacement = {
 } | 'restore';
 
 export class ChannelImportService {
+  /** `tar`: channels as an export wrote them for Git (D-622). One that cannot be read refuses all of them. */
+  static async importFiles(tar: Buffer, collisionMode: CollisionMode, context: AuditContext, placement: ImportPlacement): Promise<Result<ImportResult>> {
+    const read = await tryCatch(readChannels(tar));
+    return read.ok ? ChannelImportService.importChannels(read.value, collisionMode, context, placement) : read;
+  }
+
   static async importChannels(
     entries: readonly ChannelExportEntry[],
     collisionMode: CollisionMode,
@@ -376,6 +383,7 @@ function importPlan(entry: ChannelExportEntry, target: ImportTarget): ImportPlan
 
 interface Overwritten {
   readonly name: string;
+  readonly enabled: boolean;
   readonly source: { readonly connectorType: string; readonly properties: Record<string, unknown> };
   readonly destinations: readonly StoredDestination[];
   readonly next: number;
@@ -384,7 +392,7 @@ interface Overwritten {
 /** Needs the lock replaceRefusal takes, or a save under way would be undone. */
 async function readOverwritten(tx: ImportTx, channelId: string): Promise<Overwritten> {
   const [channel] = await tx
-    .select({ name: channels.name, connectorType: channels.sourceConnectorType, properties: channels.sourceConnectorProperties, next: channels.nextMetaDataId })
+    .select({ name: channels.name, enabled: channels.enabled, connectorType: channels.sourceConnectorType, properties: channels.sourceConnectorProperties, next: channels.nextMetaDataId })
     .from(channels).where(eq(channels.id, channelId));
   if (!channel) throw new Error('the channel to overwrite could not be read');
   const destinations = await tx
@@ -393,8 +401,8 @@ async function readOverwritten(tx: ImportTx, channelId: string): Promise<Overwri
       connectorType: channelConnectors.connectorType, properties: channelConnectors.properties,
     })
     .from(channelConnectors).where(eq(channelConnectors.channelId, channelId));
-  const { name, next, ...source } = channel;
-  return { name, source, destinations, next };
+  const { name, enabled, next, ...source } = channel;
+  return { name, enabled, source, destinations, next };
 }
 
 async function numbersWaitedFor(tx: ImportTx, channelId: string): Promise<ReadonlySet<number>> {
@@ -465,6 +473,8 @@ async function detailOf(channelId: string, tx: DbReader): Promise<ChannelDetail>
 }
 
 interface Replaced {
+  /** Whether the channel was enabled here. */
+  readonly enabled: boolean;
   readonly connectors: FilledConnectors;
   readonly broughtBack: BroughtBack | null;
 }
@@ -506,11 +516,15 @@ async function replaceChannel(entry: ChannelExportEntry, run: ImportRun, deleted
     await insertRelations(tx, entry, plan.rows, connectors.destinations);
     if (before !== null) await recordAccepted(tx, { before, after: entry, revision: before.revision + 1 }, run.context);
     const broughtBack = deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept) };
-    return { connectors, broughtBack };
+    return { enabled: overwritten.enabled, connectors, broughtBack };
   });
 
   if (typeof result === 'string') return result;
   if (result.broughtBack !== null) tellBroughtBack(entry, run, result.broughtBack);
+  else if (run.placement !== 'restore' && result.enabled !== entry.enabled) {
+    const [here, inFile] = entry.enabled ? ['disabled', 'enabled'] : ['enabled', 'disabled'];
+    run.notices.push(`Channel "${entry.name}" stays ${here}, as it is here, and the file has it ${inFile}: an import does not change that`);
+  }
   tellMissingCredentials(entry, run, result.connectors);
   return result.broughtBack === null ? 'updated' : 'created';
 }
