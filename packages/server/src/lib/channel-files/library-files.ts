@@ -2,9 +2,8 @@
 
 import type { CodeTemplateLanguage } from '@galvanigraph/core-models';
 import { byText } from './by-text.js';
-import { FORMAT_VERSION } from './channel-files.js';
 import { fileNamesOf, folderNameOf } from './file-names.js';
-import { ScriptFiles } from './script-files.js';
+import { FORMAT_VERSION, ScriptFiles } from './script-files.js';
 import type { ExportedFile } from './tar.js';
 
 export interface LibraryToExport {

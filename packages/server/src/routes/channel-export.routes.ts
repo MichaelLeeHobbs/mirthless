@@ -1,8 +1,8 @@
 import { Router, type IRouter } from 'express';
 import { z } from 'zod/v4';
-import { channelImportSchema, idSchema } from '@galvanigraph/core-models';
+import { channelFilesImportQuerySchema, channelImportSchema, idSchema } from '@galvanigraph/core-models';
 import { ChannelExportController } from '../controllers/channel-export.controller.js';
-import { largeJsonBody } from '../middleware/body-limit.middleware.js';
+import { archiveBody, largeJsonBody } from '../middleware/body-limit.middleware.js';
 import { requirePermission, scopeToChannel } from '../middleware/permission.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 
@@ -48,6 +48,14 @@ router.post(
   requirePermission('channels:write'),
   validate({ body: channelImportSchema }),
   ChannelExportController.importChannels
+);
+
+router.post(
+  '/import/files',
+  requirePermission('channels:write'),
+  validate({ query: channelFilesImportQuerySchema }),
+  archiveBody,
+  ChannelExportController.importChannelFiles
 );
 
 export default router;
