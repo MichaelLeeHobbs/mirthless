@@ -12,6 +12,12 @@ docker compose -f docker/docker-compose.yml --profile test up -d --wait sftp-tes
 
 `--wait` matters for MySQL: its health check is also the first login of the suite's user. Until that user has logged in once over TLS, MySQL refuses the plain login of the suite's own client, and S15 and a harness check fail with `Server requested authentication using caching_sha2_password`. A MySQL container started in another way needs one such login first.
 
+S34 needs Microsoft SQL Server, which starts only for someone who accepts [Microsoft's licence](https://go.microsoft.com/fwlink/?LinkId=746388) with `MSSQL_ACCEPT_EULA=Y` (D-588). It takes about 2 GB of memory. Without it S34 fails, and the others are not affected.
+
+```bash
+MSSQL_ACCEPT_EULA=Y docker compose -f docker/docker-compose.yml --profile test-sqlserver up -d --wait sqlserver-test
+```
+
 ```bash
 SCENARIO_DATABASE_URL=postgresql://<user>:<password>@localhost:5432/galvanigraph_scenarios_test pnpm test:scenarios
 ```
@@ -25,7 +31,7 @@ The server's log at level `warn` is part of the run's output, on lines that star
 ## How it is built
 
 - `e2e/scenarios/support/mirth-xml.ts` writes exports in the shape Mirth Connect 4.5 produces. The element names, property classes and nesting follow a real 4.5 server backup, including Mirth's own default scripts. The scripts a scenario adds are the production ones rewritten for GalvaniGraph's scripting API (`msg.get`/`msg.set`, `$c`, `$gc`, `rawData`, `destinationSet`, `routeMessage`), as an operator rewrites them when moving: GalvaniGraph is Mirth-like and does not run E4X or Mirth's script APIs (D-244). What the import must carry is everything else: connectors, queues, routing, response settings, metadata columns and code template libraries.
-- Partner systems are real sockets and servers: MLLP and HTTP sinks in `support/net.ts`, a `partner` schema in the scenario database, and the SFTP, GreenMail and MySQL test containers.
+- Partner systems are real sockets and servers: MLLP and HTTP sinks in `support/net.ts`, a `partner` schema in the scenario database, and the SFTP, GreenMail, MySQL and SQL Server test containers.
 - A busy host should not fail a scenario. Every wait of the suite's own (`expect.poll`, a request, a reply from a listener, a connection to a partner) is 60 s and a scenario has 120 s, the integration suite's limits; give no wait a time of its own, and assert a setting, not how fast something happens. The suite's server has 30 s, not the defaults of 2 s and 5 s, to write an audit record and to connect to its database: it answers later, and still refuses what it could not record. No request is retried (D-374).
 - `harness.scenario.ts` checks each partner helper against a real counterpart and builds one channel natively through this product's API. It is not scored. If it fails, a scenario failure may be a harness fault, so fix the harness before reading the score.
 

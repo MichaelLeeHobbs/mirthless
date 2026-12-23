@@ -30,7 +30,7 @@ What is built, in this order:
 3. Script helpers (#343), then the draft conversion of Mirth scripts.
 4. Whole-channel tests and replay (#345).
 5. Alerts (#338, #336).
-6. SQL Server.
+6. SQL Server (#833): done 2026-12-23.
 7. HTTP (#342).
 8. Channels in Git (#337, #346).
 9. Hospital sign-in (#140, #148, #142).
@@ -59,7 +59,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 > Full analysis + fix specs + migration matrix: [`docs/design/12-connector-parity-gap-analysis.md`](../design/12-connector-parity-gap-analysis.md).
 > The connectors above exist but several are **partial** — these gaps block whole classes of channel migration. Ranked by channels unblocked, not effort.
 
-- [ ] **[1] Multi-vendor Database connector** — Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259), SQL Server 2026-12-23 (D-588, #833; the options of its JDBC URL are still open there), also for `dbQuery` (D-591); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
+- [ ] **[1] Multi-vendor Database connector** — Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259), SQL Server 2026-12-23 (D-588, D-592, #833), also for `dbQuery` (D-591); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
 - [ ] **[2] File scheme abstraction** — FTP/FTPS, SMB, S3; fold standalone SFTP in as a scheme. 🔴 Local-disk-only today.
 - [x] **[3] Configurable TCP framing + Basic mode** — `frameStart`/`frameEnd` hex bytes on TCP listeners and senders, imported from Mirth (2026-11-13, D-253). No form field yet.
 - [x] **[4] Surface hidden runtime options in forms** — surfaced TCP responseMode/charset/maxFrameBytes/acquireTimeoutMs, HTTP-source errorStatusCode/maxBodyBytes, SMTP requireTLS (2026-07-15). TCP TLS deferred to the rank-8 cert-resolver work (not surfacing-only); HTTP inbound auth folded into rank 5. 🟡 cheapest wins.

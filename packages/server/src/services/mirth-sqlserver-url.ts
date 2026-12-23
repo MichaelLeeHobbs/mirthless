@@ -45,8 +45,8 @@ function endOf(text: string, sign: string, from: number): number {
 function optionsOf(text: string, jtds: boolean): readonly Option[] {
   const options: Option[] = [];
   const lastBrace = jtds ? -1 : text.lastIndexOf('}');
-  for (let at = 0, end = 0; at < text.length; at = end + 1) {
-    end = endOf(text, ';', at);
+  for (let at = 0; at < text.length;) {
+    let end = endOf(text, ';', at);
     const option = text.slice(at, end);
     const equals = option.indexOf('=');
     const name = (equals === -1 ? option : option.slice(0, equals)).trim();
@@ -58,6 +58,7 @@ function optionsOf(text: string, jtds: boolean): readonly Option[] {
       end = endOf(text, ';', close);
     }
     if (name !== '' || value !== null) options.push({ name, value });
+    at = end + 1;
   }
   return options;
 }
