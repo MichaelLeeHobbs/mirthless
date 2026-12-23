@@ -179,6 +179,13 @@ describe('DatabaseReceiver', () => {
     });
 
     // #445: two sources can take one row, and the database gives no error.
+    it('refuses a name between quotes in the updateQuery for SQL Server, which would mark no row', async () => {
+      const deploy = (updateQuery: string): ReturnType<DatabaseReceiver['onDeploy']> => new DatabaseReceiver(makeConfig({ vendor: 'sqlserver', updateMode: UPDATE_MODE.ALWAYS, updateQuery }), undefined, makeMockLogger().logger).onDeploy();
+      const refused = await deploy("UPDATE t SET done = 1 WHERE id = '${id}'");
+      expect(!refused.ok && refused.error.message).toContain('leave the quotes out');
+      expect((await deploy('UPDATE t SET done = 1 WHERE id = ${id}')).ok).toBe(true);
+    });
+
     describe('with a query whose lock may hold none of its rows', () => {
       const CTE = 'WITH c AS (SELECT id FROM messages WHERE processed = false) SELECT * FROM c';
       const claiming = { updateMode: UPDATE_MODE.ALWAYS, updateQuery: 'UPDATE messages SET processed = true WHERE id = ${id}' };
@@ -1247,6 +1254,96 @@ describe('DatabaseReceiver when a row cannot be marked', () => {
     await poll();
     await poll();
     expect(offers).toBe(2);
+  });
+});
+
+describe('DatabaseReceiver on SQL Server, where the failed mark of a row can end the transaction of all', () => {
+  const UPDATE = 'UPDATE t SET done = 1 WHERE id = @p1';
+
+  function makeTable(ids: readonly number[], bad: Set<unknown>): { readonly pool: ConnectionPool; left: readonly number[]; readonly statements: string[]; lost: boolean } {
+    const table = {
+      left: ids,
+      statements: [] as string[],
+      lost: false,
+      pool: {
+        create: async () => ({ ok: true, value: undefined, error: null }),
+        destroy: async () => ({ ok: true, value: undefined, error: null }),
+        transaction: async (fn: (tx: object) => Promise<unknown>) => {
+          const marks: unknown[] = [];
+          let ended = false;
+          const alive = (): void => { if (ended) throw Object.assign(new Error('SQL Server ended the transaction'), { code: 'ETRANSACTIONENDED' }); };
+          try {
+            const value = await fn({
+              first: async (sql: string) => { table.statements.push(sql); return table.left.map((id) => ({ id })); },
+              query: async (sql: string, params: readonly unknown[]) => {
+                alive();
+                table.statements.push(sql);
+                if (sql !== UPDATE) return { rows: [], rowCount: 0 };
+                if (bad.has(params[0])) {
+                  ended = true;
+                  throw new Error('Conversion failed');
+                }
+                marks.push(params[0]);
+                return { rows: [], rowCount: 1 };
+              },
+            });
+            alive();
+            if (table.lost && marks.length > 0) throw new Error('Connection lost');
+            table.left = table.left.filter((id) => !marks.includes(id));
+            return { ok: true, value, error: null };
+          } catch (error) {
+            return { ok: false, value: null, error };
+          }
+        },
+      } as unknown as ConnectionPool,
+    };
+    return table;
+  }
+
+  async function run(pool: ConnectionPool): Promise<{ readonly sent: unknown[]; readonly errors: ReturnType<typeof makeMockLogger>['errors'] }> {
+    const sent: unknown[] = [];
+    const { logger, errors } = makeMockLogger();
+    receiver = new DatabaseReceiver(makeConfig({ vendor: 'sqlserver', selectQuery: 'SELECT id FROM t', updateMode: UPDATE_MODE.ON_SUCCESS, updateQuery: 'UPDATE t SET done = 1 WHERE id = ${id}' }), pool, logger);
+    receiver.setDispatcher(makeDispatcher((raw) => {
+      sent.push((JSON.parse(raw.content) as { id: number }).id);
+      return { messageId: sent.length };
+    }));
+    await receiver.onStart();
+    return { sent, errors };
+  }
+
+  it('sends each row once, and marks the others from the next poll on', async () => {
+    const bad = new Set<unknown>([1]);
+    const table = makeTable([1, 2, 3], bad);
+    const { sent } = await run(table.pool);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent).toEqual([1]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(table.left).toEqual([1]);
+    expect(table.statements[0]).toBe('SELECT id FROM t WITH (UPDLOCK, ROWLOCK)');
+    expect(table.statements).toContain('SAVE TRANSACTION ack_row');
+
+    table.left = [1, 4];
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(table.left).toEqual([1]);
+
+    bad.clear();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(table.left).toEqual([]);
+    expect(sent).toEqual([1, 2, 3, 4]);
+  });
+
+  it('says so when the rows cannot be marked for another reason, and goes on at the next poll', async () => {
+    const table = makeTable([1, 2], new Set());
+    table.lost = true;
+    const { sent, errors } = await run(table.pool);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(errors.map(({ msg }) => msg).join()).toContain('Rows were dispatched but could not be marked processed');
+
+    table.lost = false;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(table.left).toEqual([]);
+    expect(sent).toEqual([1, 2]);
   });
 });
 

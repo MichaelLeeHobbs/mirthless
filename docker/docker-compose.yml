@@ -63,6 +63,36 @@ services:
       timeout: 5s
       retries: 24
 
+  sqlserver-test:
+    # A partner SQL Server for the Database connector's integration suite. Not in the "test" profile, because it needs
+    # about 2 GB and starts only for someone who accepts Microsoft's licence: set MSSQL_ACCEPT_EULA=Y (D-588). Its
+    # certificate is for "localhost" and made at each start; the suite reads it through SQL.
+    image: mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04
+    container_name: galvanigraph-sqlserver-test
+    profiles: ["test-sqlserver"]
+    environment:
+      ACCEPT_EULA: ${MSSQL_ACCEPT_EULA:-}
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Mirthpw-1
+      MSSQL_MEMORY_LIMIT_MB: "1536"
+    mem_limit: 2g
+    command:
+      - /bin/bash
+      - -ec
+      - |
+        mkdir -p /var/opt/mssql/tls
+        cd /var/opt/mssql/tls
+        openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out cert.pem 2>/dev/null
+        printf '[network]\ntlscert = %s/cert.pem\ntlskey = %s/key.pem\n' "$$PWD" "$$PWD" > /var/opt/mssql/mssql.conf
+        exec /opt/mssql/bin/sqlservr
+    ports:
+      - "14330:1433"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+
   kafka-test:
     # Single-node KRaft Kafka for the Kafka connectors. 19092 is plaintext,
     # 19093 is SASL/PLAIN (user mirth / mirthpw). Topics are not auto-created.

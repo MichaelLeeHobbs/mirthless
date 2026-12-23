@@ -1,0 +1,209 @@
+import { tryCatch, type Result } from '@galvanigraph/core-util';
+import type { DatabasePool, PoolConfig, QueryResult, ReadingTx, TakingTx, TxQuery } from './connection-pool.js';
+import { codeOnly } from './lock-clause.js';
+import { readsOnly } from './reads-only.js';
+import { SqlServerLink } from './sqlserver-link.js';
+import { isOneSelect } from './sqlserver-locks.js';
+import { readValuesExactly } from './sqlserver-values.js';
+
+const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
+/** How much sooner a statement is stopped than the time it has, in which the server must confirm that. */
+const STOP_MARGIN_MS = 5_000;
+const BATCH_ROWS = 1_000;
+/** 1 when the database keeps the versions of rows that a snapshot needs (ALLOW_SNAPSHOT_ISOLATION). */
+const SNAPSHOT_STATE = 'SELECT snapshot_isolation_state AS state FROM sys.databases WHERE database_id = DB_ID()';
+/** The query reads another database too, and that one keeps no versions. */
+const NO_SNAPSHOT_THERE = '3952';
+
+/** The server ends the transaction of a read with its rollback, whatever the query was. */
+type End = 'COMMIT' | 'ROLLBACK';
+
+interface Idle {
+  readonly link: SqlServerLink;
+  readonly expires: ReturnType<typeof setTimeout>;
+}
+
+const vendor = 'sqlserver';
+
+/** At most `limit` rows, and locks on no others: the server stops there. */
+async function first(tx: TxQuery, sql: string, limit: number): Promise<QueryResult['rows']> {
+  // On a line of its own, because a comment can end the query.
+  return (await tx.query(`SET ROWCOUNT ${String(limit)}; ${sql}\n; SET ROWCOUNT 0`, [])).rows;
+}
+
+/** What is no plain SELECT has no cursor, and is read whole. */
+async function* batches(link: SqlServerLink, tx: TxQuery, sql: string): AsyncGenerator<QueryResult['rows']> {
+  if (readsOnly(sql, vendor)) yield* link.cursor(sql, [], 'STATIC', BATCH_ROWS);
+  else yield (await tx.query(sql, [])).rows;
+}
+
+export class SqlServerPool implements DatabasePool {
+  private config: PoolConfig | null = null;
+  private idle: Idle[] = [];
+  /** Connections there are, or are being opened. */
+  private size = 0;
+  /** Each waits for a connection to come back. */
+  private waiting: (() => void)[] = [];
+  private inUse = new Set<Promise<unknown>>();
+  /** Until a query shows that another database it reads has none. */
+  private snapshots = true;
+
+  async create(config: PoolConfig): Promise<Result<void>> {
+    return tryCatch(async () => {
+      readValuesExactly();
+      this.config = config;
+      this.snapshots = true;
+      await this.use(async () => undefined);
+    });
+  }
+
+  private async use<T>(work: (link: SqlServerLink) => Promise<T>): Promise<T> {
+    const { inUse } = this;
+    const running = this.take().then(async (link) => {
+      try {
+        return await work(link);
+      } finally {
+        this.give(link);
+      }
+    });
+    inUse.add(running);
+    try {
+      return await running;
+    } finally {
+      inUse.delete(running);
+    }
+  }
+
+  private async take(): Promise<SqlServerLink> {
+    for (;;) {
+      const { config } = this;
+      if (config === null) throw new Error('Pool not initialized — call create() first');
+      const known = this.idle.pop();
+      if (known !== undefined) {
+        clearTimeout(known.expires);
+        if (await this.renewed(known.link)) return known.link;
+      } else if (this.size < config.maxConnections) {
+        return this.open(config);
+      } else {
+        await new Promise<void>((resolve) => { this.waiting.push(resolve); });
+      }
+    }
+  }
+
+  private async open(config: PoolConfig): Promise<SqlServerLink> {
+    this.size += 1;
+    try {
+      return await SqlServerLink.open(config, Math.max(1_000, (config.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS) - STOP_MARGIN_MS));
+    } catch (err) {
+      this.gone();
+      throw err;
+    }
+  }
+
+  /** Also finds out whether the server ended the connection while nobody used it. */
+  private async renewed(link: SqlServerLink): Promise<boolean> {
+    try {
+      await link.reset();
+      return true;
+    } catch {
+      link.close();
+      this.gone();
+      return false;
+    }
+  }
+
+  private gone(): void {
+    this.size -= 1;
+    this.waiting.shift()?.();
+  }
+
+  private give(link: SqlServerLink): void {
+    const { config } = this;
+    if (config === null || link.closed || link.inTransaction) {
+      link.close();
+      this.gone();
+      return;
+    }
+    const expires = setTimeout(() => {
+      this.idle = this.idle.filter((idle) => idle.link !== link);
+      link.close();
+      this.gone();
+    }, config.idleTimeoutMs);
+    expires.unref();
+    this.idle.push({ link, expires });
+    this.waiting.shift()?.();
+  }
+
+  async query(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>> {
+    return tryCatch(() => this.use(async (link) => {
+      const result = await link.run(sql, params);
+      // The connection is closed after this, which undoes it.
+      if (link.inTransaction) throw new Error('The statement began a transaction and did not end it, so what it wrote is undone. Add a COMMIT TRANSACTION');
+      return result;
+    }));
+  }
+
+  async transaction<T>(fn: (tx: TakingTx) => Promise<T>): Promise<Result<T>> {
+    return this.inTransaction('READ COMMITTED', 'COMMIT', (tx) => fn({ ...tx, first: (sql, limit) => first(tx, sql, limit) }));
+  }
+
+  async firstReadOnly(sql: string, limit: number): Promise<Result<QueryResult['rows']>> {
+    return this.inTransaction('READ COMMITTED', 'ROLLBACK', (tx) => {
+      // SQL Server has no transaction that cannot write, but no function that a SELECT calls can write either.
+      if (!isOneSelect(codeOnly(sql, vendor))) throw new Error('The statement is not one SELECT, so it may write');
+      return first(tx, sql, limit);
+    });
+  }
+
+  async scanReadOnly<T>(sql: string, fn: (rows: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>> {
+    return this.inTransaction('READ COMMITTED', 'ROLLBACK', (_tx, link) => fn(link.cursor(sql, [], 'STATIC', BATCH_ROWS)));
+  }
+
+  /** The server opens a cursor for a SELECT only, so `COMMIT; DELETE FROM t` cannot end the transaction and write. */
+  async queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>> {
+    return this.inTransaction('READ COMMITTED', 'ROLLBACK', async (_tx, link) => {
+      const rows: Record<string, unknown>[] = [];
+      for await (const batch of link.cursor(sql, params, 'FAST_FORWARD', BATCH_ROWS)) for (const row of batch) rows.push(row);
+      return { rows, rowCount: rows.length };
+    });
+  }
+
+  async readingTransaction<T>(fn: (tx: ReadingTx) => Promise<T>): Promise<Result<T>> {
+    const result = await this.inTransaction('SNAPSHOT', 'COMMIT', (tx, link) => fn({ ...tx, batches: (sql) => batches(link, tx, sql) }));
+    if (!result.ok && (result.error as { readonly code?: unknown }).code === NO_SNAPSHOT_THERE) this.snapshots = false;
+    return result;
+  }
+
+  private async inTransaction<T>(isolation: 'READ COMMITTED' | 'SNAPSHOT', end: End, fn: (tx: TxQuery, link: SqlServerLink) => Promise<T>): Promise<Result<T>> {
+    return tryCatch(() => this.use(async (link) => {
+      const level = isolation === 'SNAPSHOT' && this.snapshots && (await link.run(SNAPSHOT_STATE, [])).rows[0]?.['state'] === 1 ? isolation : 'READ COMMITTED';
+      await link.run(`SET TRANSACTION ISOLATION LEVEL ${level}; BEGIN TRANSACTION`, []);
+      const query = async (sql: string, params: readonly unknown[]): Promise<QueryResult> => {
+        link.checkTransaction();
+        return link.run(sql, params);
+      };
+      try {
+        const value = await fn({ query }, link);
+        if (end === 'COMMIT') await link.commit();
+        return value;
+      } finally {
+        // One that fails leaves the transaction open, and `give` closes such a connection.
+        if (!link.closed && link.inTransaction) await link.run('ROLLBACK TRANSACTION', []).catch(() => undefined);
+      }
+    }));
+  }
+
+  /** Waits for what is in use, as pg's pool does. */
+  async destroy(): Promise<Result<void>> {
+    return tryCatch(async () => {
+      this.config = null;
+      for (const wake of this.waiting.splice(0)) wake();
+      while (this.inUse.size > 0) await Promise.allSettled(this.inUse);
+      for (const { link, expires } of this.idle.splice(0)) {
+        clearTimeout(expires);
+        link.close();
+        this.size -= 1;
+      }
+    });
+  }
+}

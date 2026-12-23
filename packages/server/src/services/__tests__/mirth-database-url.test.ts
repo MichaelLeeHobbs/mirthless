@@ -165,7 +165,11 @@ describe('another option of a Mirth database URL', () => {
   });
 
   it('is not named for a database that does not run here', () => {
-    expect(destinationSettings(writer('jdbc:sqlserver://db.example:1433;databaseName=lab'))).not.toHaveProperty('tls');
-    expect(writer('jdbc:sqlserver://db.example:1433;databaseName=lab;encrypt=true').warnings).toEqual([expect.stringContaining('will not deploy')]);
+    expect(writer('jdbc:oracle:thin:@db.example:1521:LAB?ssl=true').warnings).toEqual([expect.stringContaining('will not deploy')]);
+  });
+
+  it('of SQL Server is left for a person to check', () => {
+    expect(destinationSettings(writer('jdbc:sqlserver://db.example:1433;databaseName=lab;encrypt=true'))).not.toHaveProperty('tls');
+    expect(writer('jdbc:sqlserver://db.example:1433;databaseName=lab;encrypt=true').warnings).toEqual([expect.stringMatching(/only the host, port and database are imported.*turn TLS on/)]);
   });
 });
