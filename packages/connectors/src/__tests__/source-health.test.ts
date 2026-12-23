@@ -129,7 +129,8 @@ function database(updateMode: typeof UPDATE_MODE[keyof typeof UPDATE_MODE], inte
     if (down || !(await gate.passed().then(() => true, () => false))) return failed('database gone');
     return { ok: true, value: { rows: [], rowCount: 0 }, error: null } as never;
   };
-  const pool = { create: async () => (down ? failed('database gone') : OK), destroy: async () => OK, query: rows, queryReadOnly: rows, transaction: rows } as unknown as DatabasePool;
+  const taken = async (): Promise<Result<unknown>> => { const result = await rows(); return result.ok ? { ...result, value: [] } : result; };
+  const pool = { create: async () => (down ? failed('database gone') : OK), destroy: async () => OK, query: rows, transaction: taken } as unknown as DatabasePool;
   const source = new DatabaseReceiver({
     host: 'db.test', port: 5432, database: 'd', username: 'u', password: 'p', selectQuery: 'SELECT 1', updateQuery: 'UPDATE t', updateMode,
     pollingIntervalMs: intervalMs, rowFormat: ROW_FORMAT.JSON,
@@ -426,7 +427,7 @@ describe('a DICOM source', () => {
 describe('a DATABASE source', () => {
   it('says what the database refused by its code: its text can quote a value of a row', async () => {
     const refused = { ok: false, value: null, error: Object.assign(new Error('invalid input syntax for type date: "DOE^JANE"'), { code: '22007' }) };
-    const pool = { create: async () => OK, destroy: async () => OK, query: async () => refused } as unknown as DatabasePool;
+    const pool = { create: async () => OK, destroy: async () => OK, transaction: async () => refused } as unknown as DatabasePool;
     const seen: Array<Error | null> = [];
     const source = new DatabaseReceiver({
       host: 'db.test', port: 5432, database: 'd', username: 'u', password: 'p', selectQuery: 'SELECT 1', updateQuery: '', updateMode: UPDATE_MODE.NEVER,

@@ -254,6 +254,51 @@ describe('MysqlPool', () => {
     expect(statements().slice(-2)).toEqual(['START TRANSACTION READ ONLY', 'COMMIT']);
   });
 
+  it('scans in a transaction that cannot write', async () => {
+    const p = await created();
+    connection.query.mockImplementation(async (sql: string) => (sql.startsWith('SELECT') ? [[{ id: 1 }], []] : OK));
+    const result = await p.scanReadOnly('SELECT id FROM t', async (batches) => {
+      const all: unknown[] = [];
+      for await (const rows of batches) all.push(...rows);
+      return all;
+    });
+    expect(result.ok && result.value).toEqual([{ id: 1 }]);
+    expect(statements().slice(-3)).toEqual(['START TRANSACTION READ ONLY', 'SELECT id FROM t', 'COMMIT']);
+  });
+
+  describe('taking the first rows of a query', () => {
+    const LIMIT = 'SET SESSION sql_select_limit = 2';
+    const NO_LIMIT = 'SET SESSION sql_select_limit = DEFAULT';
+    const QUERY = 'SELECT id FROM t LIMIT 3';
+
+    async function take(answers: Readonly<Record<string, () => unknown>>): Promise<Awaited<ReturnType<InstanceType<typeof MysqlPool>['transaction']>>> {
+      const p = await created();
+      connection.query.mockImplementation(async (sql: string) => answers[sql]?.() ?? OK);
+      return p.transaction((tx) => tx.first(QUERY, 2));
+    }
+
+    it('limits what the server returns for that query alone, and cuts a query whose own LIMIT is higher', async () => {
+      const result = await take({ [QUERY]: () => [[{ id: 1 }, { id: 2 }, { id: 3 }], []] });
+      expect(result).toMatchObject({ ok: true, value: [{ id: 1 }, { id: 2 }] });
+      expect(statements().slice(-5)).toEqual(['START TRANSACTION', LIMIT, QUERY, NO_LIMIT, 'COMMIT']);
+      expect(connection.destroy).not.toHaveBeenCalled();
+    });
+
+    it('takes the limit off after a query that failed', async () => {
+      const result = await take({ [QUERY]: () => { throw new Error('no such table'); } });
+      expect(!result.ok && result.error.message).toBe('no such table');
+      expect(statements().slice(-4)).toEqual([LIMIT, QUERY, NO_LIMIT, 'ROLLBACK']);
+      expect(connection.destroy).not.toHaveBeenCalled();
+    });
+
+    it('closes a connection that may still have the limit, and gives no rows', async () => {
+      const result = await take({ [QUERY]: () => [[{ id: 1 }], []], [NO_LIMIT]: () => { throw new Error('refused'); } });
+      expect(result.ok).toBe(false);
+      expect(connection.destroy).toHaveBeenCalledTimes(1);
+      expect(connection.release).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('ends the pool only when the transaction in flight has committed', async () => {
     const p = await created();
     let finish = (): void => {};

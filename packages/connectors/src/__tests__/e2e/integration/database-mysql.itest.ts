@@ -242,6 +242,38 @@ describeMysql('DATABASE on a real MySQL', () => {
     expect(second.rows.map((row) => row['id'])).toEqual([2]);
   });
 
+  describe('whose query returns more than one poll sends (#780)', () => {
+    const waiting = `SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id`;
+
+    beforeEach(async () => {
+      await sql(`DELETE FROM ${TABLE}`);
+      await sql(`INSERT INTO ${TABLE} (id) WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 900) SELECT id FROM n`);
+      await sql(`INSERT INTO ${TABLE} (id) SELECT id + 900 FROM ${TABLE} WHERE id <= 600`);
+    });
+
+    it('reads and locks only the rows it sends, and leaves the rest to the next poll', async () => {
+      const first = gate();
+      const source = await start({ selectQuery: waiting, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}` }, () => first.opened);
+      await expect.poll(() => source.rows.length).toBe(1);
+
+      const free = await sql(`SELECT id FROM ${TABLE} FORCE INDEX (PRIMARY) WHERE done = 0 ORDER BY id FOR UPDATE SKIP LOCKED`);
+      expect(free.map((row) => row['id'])).toEqual(Array.from({ length: 500 }, (_, i) => i + 1001));
+
+      first.open();
+      await expect.poll(async () => (await doneIds()).length).toBe(1500);
+      expect(source.rows).toHaveLength(1500);
+      expect(source.log.errors).toEqual([]);
+    });
+
+    it('gives the connection back without the limit', async () => {
+      const both = await limited.transaction(async (tx) => {
+        const first = await tx.first(waiting, 10);
+        return [first.length, (await tx.query(waiting, [])).rows.length];
+      });
+      expect(both).toMatchObject({ ok: true, value: [10, 1500] });
+    });
+  });
+
   it('sends all rows before the statement that marks them once per poll, and marks none after a stop in mid-poll (#775)', async () => {
     await sql(`DELETE FROM ${TABLE}`);
     await sql(`INSERT INTO ${TABLE} (id) WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 900) SELECT id FROM n`);

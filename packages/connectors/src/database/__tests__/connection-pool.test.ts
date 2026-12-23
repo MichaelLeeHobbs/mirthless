@@ -151,6 +151,35 @@ describe('ConnectionPool', () => {
     });
   });
 
+  describe('reading through a cursor', () => {
+    const texts = (): unknown[] => mockClientQuery.mock.calls.map(([sent]) => (typeof sent === 'string' ? sent : (sent as { text: string }).text));
+
+    it('takes the first rows of a query and closes the cursor before the transaction goes on', async () => {
+      pool = new ConnectionPool();
+      await pool.create(makePoolConfig());
+      mockClientQuery.mockImplementation(async (sent: string | { text: string }) => (typeof sent !== 'string' && sent.text.startsWith('FETCH') ? { rows: [{ id: 1 }], rowCount: 1 } : { rows: [], rowCount: 0 }));
+
+      const result = await pool.transaction((tx) => tx.first('SELECT id FROM t', 7));
+
+      expect(result.ok && result.value).toEqual([{ id: 1 }]);
+      expect(texts()).toEqual(['BEGIN', 'DECLARE galvanigraph_rows NO SCROLL CURSOR FOR SELECT id FROM t', 'FETCH 7 FROM galvanigraph_rows', 'CLOSE galvanigraph_rows', 'COMMIT']);
+    });
+
+    it('scans in parts, in a transaction that cannot write, and reads no further than it is asked to', async () => {
+      pool = new ConnectionPool();
+      await pool.create(makePoolConfig());
+      mockClientQuery.mockResolvedValue({ rows: Array.from({ length: 1_000 }, () => ({})), rowCount: 1_000 });
+
+      const result = await pool.scanReadOnly('SELECT id FROM t', async (batches) => {
+        for await (const rows of batches) return rows.length;
+        return 0;
+      });
+
+      expect(result.ok && result.value).toBe(1_000);
+      expect(texts()).toEqual(['BEGIN READ ONLY', 'DECLARE galvanigraph_rows NO SCROLL CURSOR FOR SELECT id FROM t', 'FETCH 1000 FROM galvanigraph_rows', 'COMMIT']);
+    });
+  });
+
   describe('queryReadOnly', () => {
     it('runs one statement in a READ ONLY transaction using the extended protocol', async () => {
       pool = new ConnectionPool();

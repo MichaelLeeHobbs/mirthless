@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { appendLockClause, unheldRowsReason, withSkippedRows } from '../lock-clause.js';
+import { appendLockClause, unheldRowsReason, withoutLocks } from '../lock-clause.js';
 
 const LOCK = ' FOR UPDATE SKIP LOCKED';
 
@@ -96,7 +96,7 @@ describe('appendLockClause', () => {
   });
 });
 
-describe('withSkippedRows', () => {
+describe('withoutLocks', () => {
   it.each([
     ['SELECT * FROM t FOR UPDATE SKIP LOCKED', 'SELECT * FROM t '],
     ['SELECT * FROM t for update OF t, u skip locked LIMIT 5', 'SELECT * FROM t  LIMIT 5'],
@@ -105,16 +105,10 @@ describe('withSkippedRows', () => {
     ['SELECT * FROM t WHERE id IN (SELECT id FROM r FOR SHARE) FOR UPDATE SKIP LOCKED', 'SELECT * FROM t WHERE id IN (SELECT id FROM r ) '],
     ['SELECT * FROM t FOR NO KEY UPDATE NOWAIT FOR KEY SHARE FOR UPDATE SKIP LOCKED', 'SELECT * FROM t   '],
     ["SELECT 'for share' FROM t FOR UPDATE SKIP LOCKED", "SELECT 'for share' FROM t "],
-  ])('reads what the lock skips: %s', (query, all) => {
-    expect(withSkippedRows(query, 'postgresql')).toBe(all);
-  });
-
-  it.each([
-    'SELECT * FROM t FOR UPDATE',
-    'SELECT * FROM t FOR UPDATE NOWAIT',
-    "SELECT 'for update skip locked' FROM t FOR UPDATE",
-  ])('leaves a query that skips none as it is: %s', (query) => {
-    expect(withSkippedRows(query, 'postgresql')).toBe(query);
+    ['SELECT * FROM t FOR UPDATE NOWAIT', 'SELECT * FROM t '],
+    ["SELECT 'for update skip locked' FROM t FOR UPDATE", "SELECT 'for update skip locked' FROM t "],
+  ])('reads all rows, and none is held: %s', (query, all) => {
+    expect(withoutLocks(query, 'postgresql')).toBe(all);
   });
 });
 

@@ -6,7 +6,7 @@ import { checkServerIdentity, type PeerCertificate } from 'node:tls';
 import mysql from 'mysql2/promise';
 import { settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
 import { TimeoutError, withTimeout } from '../timeout.js';
-import type { DatabasePool, PoolConfig, QueryResult, ReadingTx, TxQuery } from './connection-pool.js';
+import type { DatabasePool, PoolConfig, QueryResult, ReadingTx, TakingTx, TxQuery } from './connection-pool.js';
 
 const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
 /** How much sooner the server gives up than the client, so the server's error is the one that arrives. */
@@ -264,8 +264,23 @@ export class MysqlPool implements DatabasePool {
     }
   }
 
-  async transaction<T>(fn: (tx: TxQuery) => Promise<T>): Promise<Result<T>> {
-    return tryCatch(() => this.track(this.runTransaction('START TRANSACTION', fn)));
+  async transaction<T>(fn: (tx: TakingTx) => Promise<T>): Promise<Result<T>> {
+    return tryCatch(() => this.track(this.runTransaction('START TRANSACTION', (tx, on) => fn({ ...tx, first: (sql, limit) => this.first(on, sql, limit) }))));
+  }
+
+  /** The server stops at the limit (D-563), but for a query with a LIMIT of its own, which goes before it. */
+  private async first(on: Connection, sql: string, limit: number): Promise<QueryResult['rows']> {
+    await this.answered(on, `SET SESSION sql_select_limit = ${String(limit)}`, []);
+    try {
+      return (await this.statement(on, sql, [])).rows.slice(0, limit);
+    } finally {
+      // A connection that kept the limit would cut the results of other queries.
+      if (!on.lost) await this.answered(on, 'SET SESSION sql_select_limit = DEFAULT', []).catch(() => { on.lost = true; });
+    }
+  }
+
+  async scanReadOnly<T>(sql: string, fn: (batches: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>> {
+    return tryCatch(() => this.track(this.runTransaction('START TRANSACTION READ ONLY', (tx) => fn(readWhole(tx, sql)))));
   }
 
   async readingTransaction<T>(fn: (tx: ReadingTx) => Promise<T>): Promise<Result<T>> {
@@ -280,11 +295,11 @@ export class MysqlPool implements DatabasePool {
    * COMMIT included, every statement has the client timeout: a connection that drops during COMMIT must fail
    * the poll, not hang it. COMMIT is not stopped: one that is may have been replicated already.
    */
-  private async runTransaction<T>(begin: string, fn: (tx: TxQuery) => Promise<T>): Promise<T> {
+  private async runTransaction<T>(begin: string, fn: (tx: TxQuery, on: Connection) => Promise<T>): Promise<T> {
     const on = await this.connection();
     try {
       await this.answered(on, begin, []);
-      const value = await fn({ query: (sql, params) => this.statement(on, sql, params) });
+      const value = await fn({ query: (sql, params) => this.statement(on, sql, params) }, on);
       await this.answered(on, 'COMMIT', []);
       return value;
     } catch (err) {

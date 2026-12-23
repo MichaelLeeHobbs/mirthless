@@ -66,6 +66,15 @@ export interface TxQuery {
   query(sql: string, params: readonly unknown[]): Promise<QueryResult>;
 }
 
+/** A transaction that first takes rows, some of what may be very many. */
+export interface TakingTx extends TxQuery {
+  /**
+   * The first rows of a query, at most `limit`: the server reads and locks no others, and none reach this process. A
+   * function in the query runs only for them, unless the query sorts by it. Only for a query that `readsOnly`.
+   */
+  first(sql: string, limit: number): Promise<QueryResult['rows']>;
+}
+
 /** A transaction that first reads a result of any size. */
 export interface ReadingTx extends TxQuery {
   /** Every row the query returns. PostgreSQL gives them in batches; MySQL's driver has no cursor, so all at once (D-518). */
@@ -77,8 +86,10 @@ export interface DatabasePool {
   query(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>>;
   /** One statement in a transaction that cannot write. */
   queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>>;
+  /** Reads the query in a transaction that cannot write; `fn` gets its rows as {@link ReadingTx.batches} gives them. */
+  scanReadOnly<T>(sql: string, fn: (batches: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>>;
   /** Run `fn` in one transaction: committed when it resolves, rolled back when it throws. */
-  transaction<T>(fn: (tx: TxQuery) => Promise<T>): Promise<Result<T>>;
+  transaction<T>(fn: (tx: TakingTx) => Promise<T>): Promise<Result<T>>;
   /**
    * As `transaction`, for work that is long between two statements. On PostgreSQL each statement sees the rows as they
    * were at the first, and one that would change a row changed since fails with {@link SNAPSHOT_CONFLICT}.
@@ -87,11 +98,22 @@ export interface DatabasePool {
   destroy(): Promise<Result<void>>;
 }
 
-/** Closed at its end, because TRUNCATE refuses a table that a cursor is open on. */
-async function* fetchAll(client: pg.PoolClient, tx: TxQuery, sql: string): AsyncGenerator<QueryResult['rows']> {
+async function openCursor(client: pg.PoolClient, sql: string): Promise<void> {
   // The extended protocol takes one statement: of two, the cursor would read only the first.
   const declare = { text: `DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${sql}`, values: [], queryMode: 'extended' as const };
   await client.query(declare);
+}
+
+async function fetchFirst(client: pg.PoolClient, tx: TxQuery, sql: string, limit: number): Promise<QueryResult['rows']> {
+  await openCursor(client, sql);
+  const { rows } = await tx.query(`FETCH ${String(limit)} FROM ${CURSOR}`, []);
+  await tx.query(`CLOSE ${CURSOR}`, []);
+  return rows;
+}
+
+/** Closed at its end, because TRUNCATE refuses a table that a cursor is open on. */
+async function* fetchAll(client: pg.PoolClient, tx: TxQuery, sql: string): AsyncGenerator<QueryResult['rows']> {
+  await openCursor(client, sql);
   let read = BATCH_ROWS;
   while (read === BATCH_ROWS) {
     const { rows } = await tx.query(`FETCH ${String(BATCH_ROWS)} FROM ${CURSOR}`, []);
@@ -133,8 +155,12 @@ export class ConnectionPool implements DatabasePool {
   }
 
   /** The receiver holds row locks (FOR UPDATE SKIP LOCKED) across a batch's dispatch and ack, so a concurrent poller cannot claim the same rows. */
-  async transaction<T>(fn: (tx: TxQuery) => Promise<T>): Promise<Result<T>> {
-    return this.runInTransaction('BEGIN', false, fn);
+  async transaction<T>(fn: (tx: TakingTx) => Promise<T>): Promise<Result<T>> {
+    return this.runInTransaction('BEGIN', false, (tx, client) => fn({ ...tx, first: (sql, limit) => fetchFirst(client, tx, sql, limit) }));
+  }
+
+  async scanReadOnly<T>(sql: string, fn: (batches: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>> {
+    return this.runInTransaction('BEGIN READ ONLY', true, (tx, client) => fn(fetchAll(client, tx, sql)));
   }
 
   async readingTransaction<T>(fn: (tx: ReadingTx) => Promise<T>): Promise<Result<T>> {

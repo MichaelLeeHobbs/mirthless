@@ -153,7 +153,7 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
     const first = await start(settings, () => release.opened);
     await expect.poll(() => first.rows.length).toBe(1);
     const second = await start(settings);
-    const waiting = `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%${TABLE}%'`;
+    const waiting = `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'FETCH %'`;
     await expect.poll(async () => second.rows.length + (await sql(waiting)).length).toBeGreaterThan(0);
     release.open();
     await expect.poll(doneIds).toEqual([1]);
@@ -191,6 +191,90 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
     } finally {
       await limited.destroy();
     }
+  });
+
+  describe('whose query returns more than one poll sends (#780)', () => {
+    const waiting = `SELECT id FROM ${TABLE} WHERE NOT done ORDER BY id`;
+
+    beforeEach(async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, done boolean NOT NULL DEFAULT false)`);
+      await sql(`INSERT INTO ${TABLE} (id) SELECT n FROM generate_series(1, 1500) AS n`);
+    });
+
+    it('reads and locks only the rows it sends, and leaves the rest to the next poll', async () => {
+      const first = gate();
+      const source = await start({ selectQuery: waiting, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, () => first.opened);
+      await expect.poll(() => source.rows.length).toBe(1);
+
+      const free = await sql(`${waiting} FOR UPDATE SKIP LOCKED`);
+      expect(free.map((row) => row['id'])).toEqual(Array.from({ length: 500 }, (_, i) => i + 1001));
+
+      first.open();
+      await expect.poll(async () => (await doneIds()).length).toBe(1500);
+      expect(source.rows).toHaveLength(1500);
+      expect(source.log.errors).toEqual([]);
+    });
+
+    it.each([
+      ['an UPDATE', `UPDATE ${TABLE} SET done = true WHERE NOT done RETURNING id`],
+      ['a WITH that holds one', `WITH taken AS (UPDATE ${TABLE} SET done = true WHERE NOT done RETURNING id) SELECT id FROM taken`],
+    ])('sends every row of a query that marks them itself: %s', async (_what, selectQuery) => {
+      const source = await start({ selectQuery, updateMode: 'NEVER' });
+
+      await expect.poll(() => source.rows.length).toBe(1500);
+      expect(await doneIds()).toHaveLength(1500);
+    });
+
+    it('sends every row of a function that marks them, which runs to its end for the first row', async () => {
+      await sql(`CREATE OR REPLACE FUNCTION ${TABLE}_take() RETURNS SETOF int LANGUAGE sql AS 'UPDATE ${TABLE} SET done = true WHERE NOT done RETURNING id'`);
+      try {
+        const source = await start({ selectQuery: `SELECT * FROM ${TABLE}_take() AS id`, updateMode: 'NEVER' });
+        await expect.poll(() => source.rows.length).toBe(1500);
+      } finally {
+        await sql(`DROP FUNCTION ${TABLE}_take()`);
+      }
+    });
+
+    it('runs a function that marks a row only for the rows it sends', async () => {
+      await sql(`CREATE OR REPLACE FUNCTION ${TABLE}_mark(n int) RETURNS int LANGUAGE plpgsql AS 'BEGIN UPDATE ${TABLE} SET done = true WHERE id = n; RETURN n; END'`);
+      try {
+        const first = gate();
+        const source = await start({ selectQuery: `SELECT ${TABLE}_mark(id) AS id FROM ${TABLE} AS t WHERE NOT done ORDER BY t.id`, updateMode: 'NEVER' }, () => first.opened);
+        await expect.poll(() => source.rows.length).toBe(1);
+        expect(await doneIds()).toHaveLength(1000);
+        first.open();
+        await expect.poll(() => source.rows.length).toBe(1500);
+      } finally {
+        await sql(`DROP FUNCTION ${TABLE}_mark(int)`);
+      }
+    });
+
+    it('sends the rows of a query that marks them itself also when it is stopped among them', async () => {
+      const first = gate();
+      const source = await start({ selectQuery: `UPDATE ${TABLE} SET done = true WHERE id <= 20 AND NOT done RETURNING id`, updateMode: 'NEVER' }, () => first.opened);
+      await expect.poll(() => source.rows.length).toBe(1);
+
+      const stopped = source.receiver.onStop();
+      first.open();
+      await stopped;
+
+      expect(source.rows).toHaveLength(20);
+    });
+
+    it('does not send an unmarked row again that comes after the rows of the next poll', async () => {
+      await sql(`DELETE FROM ${TABLE} WHERE id > 1`);
+      await sql(`ALTER TABLE ${TABLE} ADD CONSTRAINT unmarkable CHECK (NOT (done AND id = 1))`);
+      const source = await start({ selectQuery: `SELECT id FROM ${TABLE} WHERE NOT done ORDER BY id DESC`, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` });
+      await expect.poll(() => source.log.errors.length).toBeGreaterThan(0);
+
+      await sql(`INSERT INTO ${TABLE} (id) SELECT n FROM generate_series(2, 1100) AS n`);
+      await expect.poll(async () => (await doneIds()).length).toBe(1099);
+      await sql(`ALTER TABLE ${TABLE} DROP CONSTRAINT unmarkable`);
+      await expect.poll(async () => (await doneIds()).length).toBe(1100);
+
+      expect(source.rows.filter((row) => row['id'] === 1)).toHaveLength(1);
+      expect(source.rows).toHaveLength(1100);
+    });
   });
 
   describe('that marks once per poll (#775)', () => {

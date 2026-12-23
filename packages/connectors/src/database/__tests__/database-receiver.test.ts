@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DatabaseReceiver, UPDATE_MODE, ROW_FORMAT, type DatabaseReceiverConfig } from '../database-receiver.js';
-import { ConnectionPool } from '../connection-pool.js';
+import { ConnectionPool, type TakingTx } from '../connection-pool.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
 import type { RawMessage, DispatchResult } from '../../base.js';
 import { stderr, type Result } from '@galvanigraph/core-util';
@@ -57,9 +57,14 @@ function makeMockPool(): {
   const destroyFn = vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null });
 
   // A queryFn error is thrown, as the real TxQuery does, rolling back the tx.
-  const transactionFn = vi.fn().mockImplementation(async (fn: (tx: { query: (sql: string, params: readonly unknown[]) => Promise<unknown> }) => Promise<unknown>) => {
+  const transactionFn = vi.fn().mockImplementation(async (fn: (tx: Pick<TakingTx, 'first'> & { query: (sql: string, params: readonly unknown[]) => Promise<unknown> }) => Promise<unknown>) => {
     try {
       const value = await fn({
+        first: async (sql, limit) => {
+          const r = await queryFn(sql, []);
+          if (!r.ok) throw r.error;
+          return r.value.rows.slice(0, limit);
+        },
         query: async (sql, params) => {
           // Savepoint bookkeeping is not a query the tests count.
           if (/^(SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT) /.test(sql)) return { rows: [], rowCount: 0 };
@@ -509,6 +514,7 @@ describe('DatabaseReceiver', () => {
           const writes = new Set<number>();
           let rolledBack = false;
           const tx = {
+            first: async (sql: string) => (await tx.query(sql, [])).rows,
             query: async (sql: string, params: readonly unknown[]) => {
               if (/for update skip locked/i.test(sql)) {
                 const rows = [1, 2, 3].filter((id) => !processed.has(id)).map((id) => ({ id }));
@@ -570,6 +576,7 @@ describe('DatabaseReceiver', () => {
         transaction: vi.fn().mockImplementation(async (fn: (tx: { query: (sql: string, params: readonly unknown[]) => Promise<unknown> }) => Promise<unknown>) => {
           const claimed: typeof table = [];
           const tx = {
+            first: async (sql: string) => (await tx.query(sql, [])).rows,
             query: async (sql: string, params: readonly unknown[]) => {
               if (/for update skip locked/i.test(sql)) {
                 const avail = table.filter((r) => !r.processed && !r.locked);
@@ -852,26 +859,96 @@ describe('DatabaseReceiver whose updateQuery names what the row does not have as
 });
 
 describe('DatabaseReceiver row limit', () => {
-  it('dispatches at most 1,000 rows in one poll and says the query needs a LIMIT', async () => {
-    vi.useFakeTimers();
-    try {
-      const { pool, queryFn } = makeMockPool();
-      const rows = Array.from({ length: 1_001 }, (_, i) => ({ id: i + 1 }));
-      queryFn.mockResolvedValueOnce({ ok: true, value: { rows, rowCount: rows.length }, error: null });
-      const warn = vi.fn();
-      const dispatched: string[] = [];
-      const receiver = new DatabaseReceiver(makeConfig(), pool, { error: vi.fn(), warn, info: vi.fn(), debug: vi.fn() });
-      receiver.setDispatcher(makeDispatcher((raw) => { dispatched.push(raw.content); return { messageId: 1 }; }));
-      await receiver.onStart();
+  const RETURNING = 'UPDATE t SET done = true WHERE NOT done RETURNING id';
+  const CLAIMING = 'WITH t AS (UPDATE m SET taken = true RETURNING id) SELECT id FROM t FOR UPDATE';
 
+  async function polled(rows: number, overrides: Partial<DatabaseReceiverConfig>, polls = 1): Promise<{ readonly dispatched: number; readonly warn: ReturnType<typeof vi.fn> }> {
+    const { pool, queryFn } = makeMockPool();
+    const all = Array.from({ length: rows }, (_, i) => ({ id: i + 1 }));
+    queryFn.mockImplementation(async (sql: string) => ({ ok: true, value: sql === 'MARK' ? { rows: [], rowCount: 1 } : { rows: all, rowCount: rows }, error: null }));
+    const warn = vi.fn();
+    let dispatched = 0;
+    receiver = new DatabaseReceiver(makeConfig(overrides), pool, { error: vi.fn(), warn, info: vi.fn(), debug: vi.fn() });
+    receiver.setDispatcher(makeDispatcher(() => { dispatched += 1; return { messageId: 1 }; }));
+    await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(5_000 * polls);
+    return { dispatched, warn };
+  }
+
+  it('sends at most 1,000 rows of a query that only reads, and says once that the query must leave out what was sent', async () => {
+    const { dispatched, warn } = await polled(1_001, {}, 3);
+    expect(dispatched).toBe(3_000);
+    expect(warn.mock.calls).toEqual([[expect.objectContaining({ rows: 1_000, limit: 1_000 }), expect.stringContaining('only if selectQuery leaves out the rows that were sent')]]);
+  });
+
+  it('says nothing of a full poll whose rows are marked one by one', async () => {
+    const { dispatched, warn } = await polled(1_001, { updateMode: UPDATE_MODE.ON_SUCCESS, updateQuery: 'MARK' });
+    expect(dispatched).toBe(1_000);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [RETURNING, UPDATE_MODE.NEVER],
+    [CLAIMING, UPDATE_MODE.ALWAYS],
+  ])('sends every row of a query that may mark them itself, and says once where the limit goes: %s', async (selectQuery, updateMode) => {
+    const { dispatched, warn } = await polled(1_001, { selectQuery, updateMode, updateQuery: 'MARK' }, 3);
+    expect(dispatched).toBe(3_003);
+    const told = warn.mock.calls.filter(([, text]) => String(text).includes('Put a limit inside the statement'));
+    expect(told).toEqual([[expect.objectContaining({ rows: 1_001 }), expect.any(String)]]);
+  });
+
+  it('says nothing of 1,000 rows of such a query', async () => {
+    expect((await polled(1_000, { selectQuery: RETURNING })).warn).not.toHaveBeenCalled();
+  });
+
+  describe('when the source ends among the rows of a query that may mark them itself', () => {
+    async function endedAtFirst(overrides: Partial<DatabaseReceiverConfig>, end: 'onStop' | 'onHalt'): Promise<{ readonly ids: unknown[]; readonly committed: boolean[]; readonly errors: unknown[][]; readonly marks: number }> {
+      const { pool, queryFn, transactionFn } = makeMockPool();
+      let marks = 0;
+      queryFn.mockImplementation(async (sql: string) => {
+        if (sql === 'MARK') marks += 1;
+        return { ok: true, value: { rows: sql === 'MARK' ? [] : [{ id: 1 }, { id: 2 }, { id: 3 }], rowCount: 3 }, error: null };
+      });
+      const committed: boolean[] = [];
+      const inner = transactionFn.getMockImplementation() as (fn: unknown) => Promise<{ ok: boolean }>;
+      transactionFn.mockImplementation(async (fn: unknown) => { const result = await inner(fn); committed.push(result.ok); return result; });
+      const error = vi.fn();
+      const ids: unknown[] = [];
+      const source = new DatabaseReceiver(makeConfig({ updateQuery: 'MARK', ...overrides }), pool, { error, warn: vi.fn(), info: vi.fn(), debug: vi.fn() });
+      let ended: Promise<unknown> = Promise.resolve();
+      source.setDispatcher(makeDispatcher((raw) => {
+        ids.push((JSON.parse(raw.content) as { id: unknown }).id);
+        if (ids.length === 1) ended = source[end]();
+        return { messageId: 1 };
+      }));
+      await source.onStart();
       await vi.advanceTimersByTimeAsync(5_000);
-      await receiver.onStop();
-
-      expect(dispatched).toHaveLength(1_000);
-      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ rows: 1_001, limit: 1_000 }), expect.stringContaining('add a LIMIT'));
-    } finally {
-      vi.useRealTimers();
+      await ended;
+      return { ids, committed, errors: error.mock.calls, marks };
     }
+
+    it.each([
+      [RETURNING, UPDATE_MODE.NEVER],
+      [CLAIMING, UPDATE_MODE.ALWAYS],
+    ])('a stop sends the rest first: %s', async (selectQuery, updateMode) => {
+      const { ids, errors } = await endedAtFirst({ selectQuery, updateMode }, 'onStop');
+      expect(ids).toEqual([1, 2, 3]);
+      expect(errors).toEqual([]);
+    });
+
+    it('a halt sends no more, and says how many rows were left out', async () => {
+      const { ids, errors } = await endedAtFirst({ selectQuery: RETURNING }, 'onHalt');
+      expect(ids).toEqual([1]);
+      expect(errors).toEqual([[expect.objectContaining({ rows: 2 }), expect.stringContaining('the rest was not sent')]]);
+    });
+
+    it('a halt undoes what a claiming query wrote, and marks only the row that was sent', async () => {
+      const { ids, committed, errors, marks } = await endedAtFirst({ selectQuery: CLAIMING, updateMode: UPDATE_MODE.ALWAYS }, 'onHalt');
+      expect(ids).toEqual([1]);
+      expect(committed).toEqual([false, true]);
+      expect(marks).toBe(2);
+      expect(errors).toEqual([[expect.objectContaining({ errMsg: expect.stringContaining('is undone and the rest is read again') }), 'Database poll transaction failed']]);
+    });
   });
 });
 
@@ -890,20 +967,18 @@ describe('DatabaseReceiver when a row cannot be marked', () => {
         create: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
         destroy: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
         query: vi.fn(),
-        queryReadOnly: async (sql: string) => {
+        scanReadOnly: async (sql: string, fn: (batches: AsyncIterable<unknown>) => Promise<unknown>) => {
           if (table.readOnlyError !== null) return { ok: false, value: null, error: Object.assign(new Error('refused'), { code: table.readOnlyError }) };
           expect(sql).not.toContain('FOR UPDATE');
-          return { ok: true, value: { rows: [...table.rows], rowCount: table.rows.length }, error: null };
+          const all = [...table.rows];
+          return { ok: true, value: await fn((async function* () { yield all.slice(0, 1_000); yield all.slice(1_000); })()), error: null };
         },
-        transaction: async (fn: (tx: { query: (sql: string, params: readonly unknown[]) => Promise<unknown> }) => Promise<unknown>) => {
+        transaction: async (fn: (tx: Pick<TakingTx, 'first'> & { query: (sql: string, params: readonly unknown[]) => Promise<unknown> }) => Promise<unknown>) => {
           const marks: unknown[] = [];
           try {
             const value = await fn({
+              first: async (_sql, limit) => table.rows.filter((row) => !table.held.has(row['id'])).slice(0, limit),
               query: async (sql, params) => {
-                if (sql.startsWith('SELECT')) {
-                  const free = table.rows.filter((row) => !table.held.has(row['id']));
-                  return { rows: free, rowCount: free.length };
-                }
                 if (!sql.startsWith('UPDATE')) return { rows: [], rowCount: 0 };
                 if (table.fails.has(params[0])) throw new Error('constraint');
                 marks.push(params[0]);
