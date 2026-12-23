@@ -1,7 +1,8 @@
 import { checkOwnPassword } from '../lib/own-password.js';
-import { hashPassword } from '../lib/password.js';
+import { hashPassword, NO_PASSWORD } from '../lib/password.js';
+import { revokeSessions } from '../lib/revoke-sessions.js';
 import { tryCatch, type Result } from 'stderr-lib';
-import { eq, and, ne, asc, type SQL } from 'drizzle-orm';
+import { eq, and, ne, asc, sql, type SQL } from 'drizzle-orm';
 import type { AssignmentInput, AssignmentView, CreateUserInput, UpdateUserInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { emitAuditEvent, emitEvent, type AuditContext } from '../lib/event-emitter.js';
@@ -14,14 +15,15 @@ import { GrantService, lockAccessFor, type GrantActor } from './grant.service.js
 import { AUDIT_ACTION, PERMISSIONS, USER_KIND, type TakenOverKey } from '@galvanigraph/core-models';
 import { ApiKeyService } from './api-key.service.js';
 import { AuditService } from './audit.service.js';
+import { addLink } from './identity.service.js';
 
 type DbExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const DETAILS = ['email', 'firstName', 'lastName'] as const;
 type UserDetails = { readonly [K in (typeof DETAILS)[number]]: string | null };
 
-export async function revokeSessions(tx: DbExecutor, userId: string): Promise<void> {
-  await tx.delete(sessions).where(eq(sessions.userId, userId));
+function hasPasswordSql(): SQL<boolean> {
+  return sql<boolean>`${users.passwordHash} <> ${NO_PASSWORD}`;
 }
 
 /** A person, not the principal behind an API key, which is managed with its key (D-313). */
@@ -129,6 +131,8 @@ export interface UserSummary {
   readonly role: string;
   readonly roles: readonly string[];
   readonly enabled: boolean;
+  /** False: they sign in only at the provider that their account is linked to. */
+  readonly hasPassword: boolean;
   readonly lastLoginAt: Date | null;
   readonly createdAt: Date;
 }
@@ -153,6 +157,7 @@ export class UserService {
           lastName: users.lastName,
           roleNames: heldRoleNamesSql(),
           enabled: users.enabled,
+          hasPassword: hasPasswordSql(),
           lastLoginAt: users.lastLoginAt,
           createdAt: users.createdAt,
         })
@@ -176,6 +181,7 @@ export class UserService {
           description: users.description,
           roleNames: heldRoleNamesSql(),
           enabled: users.enabled,
+          hasPassword: hasPasswordSql(),
           lastLoginAt: users.lastLoginAt,
           failedLoginAttempts: users.failedLoginAttempts,
           lockedUntil: users.lockedUntil,
@@ -213,8 +219,9 @@ export class UserService {
         throw emailTaken(input.email);
       }
 
-      const passwordHash = await hashPassword(input.password);
+      const passwordHash = input.password === undefined ? NO_PASSWORD : await hashPassword(input.password);
       const role = input.role ?? 'viewer';
+      const actor = { userId: context?.userId ?? null, ipAddress: context?.ipAddress ?? null };
 
       // The user and their one all-channel assignment commit together, with
       // the assignment's audit row (grant.service).
@@ -236,7 +243,8 @@ export class UserService {
         if (!row) {
           throw new ServiceError('INTERNAL', 'Failed to create user');
         }
-        await GrantService.setUserRole(tx, row.id, role, { userId: context?.userId ?? null, ipAddress: context?.ipAddress ?? null });
+        await GrantService.setUserRole(tx, row.id, role, actor);
+        if (input.link !== undefined) await addLink(tx, row.id, input.link, actor);
         return row.id;
       });
 

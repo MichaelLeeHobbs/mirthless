@@ -121,14 +121,14 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[V1]** Channel-health alerts (queue depth, error rate, schedule-aware silence: done, D-525, D-526), webhook alert action (done, D-528, D-529), error triage view (MON1, MON2, MON7)
 - [ ] **[V2]** Git and CI/CD for channels, revision diff and restore, environment promotion, env-sourced config (OPS1 to OPS4): #337, #346, after #334. Env-sourced config has no issue
 - [ ] **[V3]** Channel tests in CI, live sample-message editing, step-through debugger (TEST2, TEST4, TEST1): #345
-- [ ] **[V4]** SSO, LDAP and MFA; configurable password policy (SEC3, SEC5): #140 to #143, #148, #209, #210, #362, #905. Sign-in by OpenID Connect is in (D-633); requiring it, accounts without a password and SAML are not. Custom roles (SEC2) shipped in #265
+- [ ] **[V4]** SSO, LDAP and MFA; configurable password policy (SEC3, SEC5): #140 to #143, #148, #209, #210, #362, #905. Sign-in by OpenID Connect is in, also for accounts without a password (D-633, D-634); requiring it and SAML are not. Custom roles (SEC2) shipped in #265
 - [ ] **[V5]** Dependency/CVE process, SBOM, outside pen test (SEC1, LIC6, SEC12): #341
 - [ ] **[V6]** Free active-active HA (HA1, = B2): notes in #308, with #312 a requirement
 - [ ] **[V7]** Upgrade safety: migration tests per release, published Node LTS policy (UPG2, UPG1): #340, #363
 - [x] **[V8]** Standard helper library, repeating-segment iteration (SCR4, SCR5): #343, D-530
 - [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
-- [ ] **[V10]** HL7 round-trip corpus test, conformance-profile validation (DT1, DT3): #344, #189 to #191, #194. The HL7 viewer with field names (UI11, #351) and comparing two stages (#834) are done (D-578, D-646)
+- [ ] **[V10]** Conformance-profile validation (DT3). Decided against: a list of warnings for malformed input (#189, D-691). The corpus and random messages that prove HL7 fidelity (DT1, #344, D-657), hex escapes (#194), line breaks and explicit nulls (#190, #191, D-658) are done. The HL7 viewer with field names (UI11, #351) and comparing two stages (#834) are done (D-578, D-646)
 - [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #861. Done in #342: status and headers of answers both ways, several methods, repeated parameters and headers, binary bodies
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349
 - [ ] **[V13]** Docs site, recipe gallery, generated channel docs, guided first channel (DOC1, DOC3, UI13, UI3): docs cleanup is #193, the rest has no issue

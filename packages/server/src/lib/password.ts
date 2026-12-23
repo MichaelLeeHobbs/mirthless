@@ -13,6 +13,9 @@ export const PASSWORD_HASH_COST = 12;
  */
 export const MAX_CONCURRENT_HASHES = 2;
 
+/** Stored for an account that has none. No password matches it. */
+export const NO_PASSWORD = '!';
+
 const withHashSlot = createSlots(MAX_CONCURRENT_HASHES);
 
 /** bcrypt reads no further. */

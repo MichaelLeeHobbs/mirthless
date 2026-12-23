@@ -297,9 +297,11 @@ The returned object exposes:
 | `get(path)` | Read the first value at a path, e.g. `msg.get('PID.3.1')`. A path that stops above a single value returns the first value below it: `get('PID.5')` on `DOE^JOHN` is `DOE` and `get('MSH.9')` is the message code. Use `get('MSH.9.2')` for the trigger event. |
 | `find(path)` | Read the first value that is not blank among the segments and repetitions the path does not number, as it is encoded: `find('OBX.5.1')` goes on to the second OBX when the first has no result, where `get('OBX.5.1')` reads only the first. A component comes whole, with its subcomponents: `H&P`. A repetition with a number, of a segment without one, is counted over all the segments: `find('OBX.5[2].1')` is in the second OBX when the first has one value. Returns `undefined` when there is none. |
 | `getRaw(path)` | Read everything at a path as it is encoded: `getRaw('PID.5')` is `DOE^JOHN`, `getRaw('PID.3')` includes every repetition (`1^^^MRN~2^^^SSN`), `getRaw('PID.3[2]')` is one repetition. |
-| `getText(path)` | Like `get`, but decodes HL7 escape sequences: `Smith \T\ Sons` is returned as `Smith & Sons`. Use it to read free text. `get` returns the value as it is encoded in the message. |
+| `getText(path)` | Like `get`, but decodes HL7 escape sequences: `Smith \T\ Sons` is returned as `Smith & Sons`, and the line break `\.br\` as a line feed. Use it to read free text. `get` returns the value as it is encoded in the message. |
 | `set(path, value)` | Replace whatever the path names: `set('PID.5', 'SMITH^ANNA')` replaces the whole field with every repetition and component, `set('PID.3[2]', ...)` one repetition, `set('PID.5.2', ...)` one component. Nothing that was there before is left behind, and `set('PID.5', '')` empties the field. `^`, `~` and `&` in the value are kept, so a composite can be set in one call (`msg.set('OBX.3', 'CODE^Text')`). A `|` or a line break is always encoded so it cannot add fields or segments. |
 | `setText(path, value)` | Store free text: every delimiter in the value is encoded, so it stays one value whatever it contains. |
+| `isNull(path)` | Whether everything at the path is the explicit null `""`. In HL7 that says "delete what you have", where an empty field says "no change". `get` and `find` give `""` for it, the two quotes. |
+| `setNull(path)` | Write the explicit null, in place of everything at the path: `msg.setNull('PID.13')`. |
 | `delete(path)` | Remove a field. |
 | `toString()` | Serialize back to an HL7 string. |
 | `messageType` | Message type (read-only). Follows edits to `MSH.9`. |
@@ -310,6 +312,37 @@ The returned object exposes:
 | `segments(name?)`, `groups(start, { until }?)`, `repetitions(field)`, `insertSegment(segment, place?)` | The segments, groups of segments and repetitions as objects to go through, change, copy and remove. See [Script helpers](script-helpers.md#segments-groups-and-repetitions). |
 
 `set` and `setText` throw for a field number above 1,000, or a repetition, component or subcomponent above 65,536: everything before it would be written out empty. X12's `set` has the same limits.
+
+A null field is null as a whole. Only its first component is null too, and the ones after it are absent: with `PID|1||||""`, `isNull('PID.5')` and `isNull('PID.5.1')` are true and `isNull('PID.5.2')` is not. So ask for the field before you ask for one of its components:
+
+```js
+if (msg.isNull('PID.13') || msg.isNull('PID.13.1')) channelMap.phone = 'clear';
+else if (msg.get('PID.13.1')) channelMap.phone = msg.getText('PID.13.1');
+// Otherwise the sender says nothing about the phone number.
+```
+
+Senders write a line break in report text in several ways. `getText` reads them so:
+
+| In the message | `getText` gives |
+|---|---|
+| `\.br\`, `\X0A\` | a line feed (`\n`) |
+| `\X0D\`, `\X0D\\X0A\`, `\X0D0A\` | a carriage return (`\r`), or both (`\r\n`) |
+| a line feed in the text itself | a line feed; one before what looks like a segment ends the field |
+| a carriage return in the text itself, alone or before a line feed | only the text before it: a carriage return always ends the segment, and no path reads the rest |
+| `\\.br\\`, `\\X0A\\` (escaped twice) | a line feed between two backslashes |
+| `\.br` without its end, RTF such as `\par` | as written |
+
+To have one kind of line end, use `msg.getText('OBX.5').replace(/\r\n?/g, '\n')`. The other formatting (`\H\`, `\N\`, `\.sp\`, `\.in\`, `\.ti\`, `\.fi\`, `\.nf\`, `\.ce\`) stays as written, because it says how to lay the text out and stands for no character.
+
+`setText` writes a line feed as `\X0A\` and a carriage return as `\X0D\`, which every text field may hold. For a receiver that wants `\.br\`, which HL7 allows only in fields of the type FT, in a message whose escape character is `\`:
+
+```js
+const lines = report.split(/\r\n?|\n/).map((line) => {
+  msg.setText('OBX.5', line);
+  return msg.getRaw('OBX.5');
+});
+msg.set('OBX.5', lines.join('\\.br\\'));
+```
 
 `getText` decodes a hex escape (`\X..\`) as bytes in the character set MSH-18 names when you call it. Only the first repetition of MSH-18 counts. When MSH-18 is `UNICODE UTF-8`, or plain `UNICODE` as HL7 2.3 wrote it, the bytes are UTF-8: `caf\XC3A9\` is `café`. Case, spaces, `_` and `-` in that name are ignored, so `Unicode_UTF8`, `UTF-8` and `UTF 8` count too. A run of bytes that is not valid UTF-8, such as a lone Latin-1 byte (`caf\XE9\`), is read byte by byte as described next, so no byte is lost. Otherwise (no MSH-18, `ASCII`, `8859/1` or any other value), each byte is one character: 0x80 to 0x9F are read as Windows-1252, so `\X93\q\X94\` is `“q”`, and every other byte as Latin-1, so `\XE9\` is `é`. Windows-1252 leaves 0x81, 0x8D, 0x8F, 0x90 and 0x9D undefined; those stay as the C1 control characters with the same number. Escapes next to each other (`\XC3\\XA9\`) are decoded as one run of bytes. `\X000D\` and `\X000A\`, which HAPI writes, are a carriage return and a line feed. `setText` writes non-ASCII characters as they are, not as hex escapes.
 

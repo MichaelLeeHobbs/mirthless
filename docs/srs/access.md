@@ -91,14 +91,14 @@ Who may do what, on which channels, until when, and how anyone can find out. It 
 | ACC-ESC-03 | The system shall let a person edit, disable, delete, unlock or reset the password of another, or edit a role others hold, only when they hold every permission those people hold, on every channel they hold it. | P1 | Test | Proposed |
 | ACC-ESC-04 | The system shall refuse a person's attempt to change their own roles or assignments. | P1 | Test | Proposed |
 | ACC-ESC-05 | The system shall refuse any change to assignments, including two made at the same moment, that would leave no enabled person holding the admin role with no end time. | P1 | Test | Proposed |
-| ACC-ESC-06 | The system shall refuse any change to assignments, and any disabling or deletion of a person, including two made at the same moment, that would leave no enabled person holding the admin role with no end time. | P1 | Test | Proposed |
+| ACC-ESC-06 | The system shall refuse any change to assignments, and any disabling or deletion of a person, including two made at the same moment, that would leave no enabled person who has a password holding the admin role with no end time. | P1 | Test | Proposed |
 
 - ACC-ESC-01: source: D-310 ("refuses a write that gives more than the actor holds"), D-311, D-333 (checked as the change commits, and ended assignments counted); #359; docs/design/20-rbac-access-plan.md section 5. The exception for a restore, which can already run code and so reach every channel, is slice 11a there.
 - ACC-ESC-02: source: D-330, D-333; #355, #359; docs/user/access-control.md "Role and permission matrix" (`users:write`, `system:restore`). Re-sending, shortening or narrowing what someone already has is not giving (D-330).
 - ACC-ESC-03: source: docs/design/20-rbac-access-plan.md section 5 "Target rule"; docs/user/access-control.md "Role and permission matrix" (`users:write`). Open difference: that rule also counts the grants of keys the person issued; this row does not.
 - ACC-ESC-04: source: docs/user/access-control.md "Cutting someone off"; docs/design/20-rbac-access-plan.md section 5 "Self and admin". Disabling or deleting your own account is AUTH-CUT-15 (#398).
 - ACC-ESC-05: source: docs/user/access-control.md "Cutting someone off"; D-333; docs/design/20-rbac-access-plan.md section 5 "Self and admin". That a temporary admin does not count comes from code. Disabling or deleting the last administrator is AUTH-CUT-06.
-- ACC-ESC-06: source: srs-debate 2026-11-24, finding A24 (Domain 5, Scope 1). One invariant had two definitions: disabling the permanent administrator while a temporary one remains satisfied AUTH-CUT-06 and locks the site out when the temporary one ends. Replaces ACC-ESC-05, AUTH-CUT-06: when this row is accepted, those rows become Superseded by ACC-ESC-06.
+- ACC-ESC-06: source: srs-debate 2026-11-24, finding A24 (Domain 5, Scope 1). One invariant had two definitions: disabling the permanent administrator while a temporary one remains satisfied AUTH-CUT-06 and locks the site out when the temporary one ends. Replaces ACC-ESC-05, AUTH-CUT-06: when this row is accepted, those rows become Superseded by ACC-ESC-06. Reworded in place for #148 (D-634): someone without a password is out while the sign-in provider is.
 
 ## Who can reach a channel (WHO)
 

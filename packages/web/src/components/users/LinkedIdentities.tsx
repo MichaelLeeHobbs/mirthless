@@ -46,7 +46,7 @@ function AddLink({ issuer, link }: { readonly issuer: string; readonly link: Ret
 }
 
 /** Its changes take effect at once, apart from the dialog's own Save. Nothing while single sign-on is off and nobody is linked. */
-export function LinkedIdentities({ userId, username }: { readonly userId: string; readonly username: string }): ReactNode {
+export function LinkedIdentities({ userId, username, hasPassword }: { readonly userId: string; readonly username: string; readonly hasPassword: boolean }): ReactNode {
   const identities = useIdentities(userId);
   const link = useLinkIdentity(userId);
   const unlink = useUnlinkIdentity(userId);
@@ -61,7 +61,7 @@ export function LinkedIdentities({ userId, username }: { readonly userId: string
     <Stack component="section" aria-label="Single sign-on" spacing={1}>
       <Typography variant="subtitle2">Single sign-on</Typography>
       <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-        Whoever has a linked ID signs in as {username}, without the password. Linking and removing take effect at once. A new password does not remove a link.
+        Whoever has a linked ID signs in as {username}, without a password. Linking and removing take effect at once. A new password does not remove a link.
       </Typography>
       {identities.isError ? <Alert severity="error">The links of this user could not load.</Alert> : null}
       {unlink.error ? <Alert severity="error">{errorMessage(unlink.error, 'Not removed')}</Alert> : null}
@@ -72,7 +72,7 @@ export function LinkedIdentities({ userId, username }: { readonly userId: string
       <ConfirmDialog
         open={removing !== null}
         title="Remove link"
-        message={`${username} can no longer sign in with this ID, and is signed out everywhere.`}
+        message={`${username} can no longer sign in with this ID, and is signed out everywhere.${hasPassword ? '' : ' They have no password, so they cannot sign in at all until you give them one or link another ID.'}`}
         confirmLabel="Remove"
         severity="error"
         isPending={unlink.isPending}

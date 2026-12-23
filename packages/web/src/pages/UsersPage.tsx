@@ -129,7 +129,7 @@ export function UsersPage(): ReactNode {
       createUser.mutate({
         username: data.username,
         email: data.email,
-        password: data.password,
+        ...(data.link === null ? { password: data.password } : { link: data.link }),
         firstName: data.firstName || null,
         lastName: data.lastName || null,
         role: data.role,

@@ -17,6 +17,7 @@ const DEPLOYS_IMAGING = { permissions: ['channels:read', 'channels:deploy'], gra
 
 const REPROCESSES_IMAGING = { permissions: ['channels:read', 'messages:read', 'messages:reprocess'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'messages:read', scope: 'all' }, { permission: 'messages:reprocess', scope: ['g2'] }] };
 
+const NEEDS_IDENTITY = { status: 401, code: 'REAUTH_REQUIRED', message: 'Confirm that it is you before you change who has access.' };
 const mirthChannel = (id, name, more = {}) => ({ id, name, isHere: false, disabledInMirth: false, holds: [], warnings: [], drafts: [], outcome: null, ...more });
 const mirthAnswer = (reports, more = {}) => ({
   convertResult: { reports, general: ['The channel group "Lab" is not made here: its channels join the group that new channels go to'] },
@@ -170,7 +171,12 @@ const PAGES = {
   'user-edit-disabled': { url: '/users', click: { last: 'Edit user' } },
   'user-edit-links': { url: '/users', click: 'Edit user', user: { id: 'u9' }, scrollTo: 'Single sign-on' },
   // Enabling an account when the last check of who you are is old (D-631).
-  'confirm-identity': { url: '/users', click: 'Enable svc-monitor', refused: { status: 401, code: 'REAUTH_REQUIRED', message: 'Confirm that it is you before you change who has access.' } },
+  'confirm-identity': { url: '/users', click: 'Enable svc-monitor', refused: NEEDS_IDENTITY },
+  // The same for someone who can confirm at the sign-in provider too, or only there (D-634).
+  'confirm-identity-provider': { url: '/users', click: 'Enable svc-monitor', refused: NEEDS_IDENTITY, gets: { '/auth/reauthenticate': { password: true, singleSignOn: { label: 'Sign in with your hospital account' } } } },
+  'confirm-identity-no-password': { url: '/users', click: 'Enable svc-monitor', refused: NEEDS_IDENTITY, gets: { '/auth/reauthenticate': { password: false, singleSignOn: { label: 'Sign in with your hospital account' } } } },
+  'identity-checked': '/identity-checked?outcome=confirmed&check=check.1',
+  'user-create-link': { url: '/users', click: [{ last: 'Create User' }, 'Single sign-on only'] },
   // A scoped user whose temporary access ends in half an hour: the banner, and My access.
   'my-access': {
     url: '/',
@@ -289,7 +295,7 @@ async function launch() {
 }
 
 async function shoot(browser, name, target, variantName) {
-  const { url, keys, type, click, fill, scrollTo, user, fail, failText, posts, refused } = typeof target === 'string' ? { url: target } : target;
+  const { url, keys, type, click, fill, scrollTo, user, fail, failText, posts, refused, gets } = typeof target === 'string' ? { url: target } : target;
   const auth = user ? { ...AUTH, user: { ...AUTH.user, ...user } } : AUTH;
   const v = VARIANTS[variantName];
   const context = await browser.newContext({
@@ -312,7 +318,8 @@ async function shoot(browser, name, target, variantName) {
     if (fail && u.pathname.endsWith(fail)) return r.fulfill({ status: 500, json: { success: false, error: { code: 'INTERNAL', message: 'Internal server error' } } });
     if (refused && r.request().method() !== 'GET') return r.fulfill({ status: refused.status, json: { success: false, error: { code: refused.code, message: refused.message } } });
     if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: (typeof posts === 'function' ? posts(u.pathname) : posts) ?? null } });
-    return r.fulfill({ json: { success: true, data: route(u.pathname, u.search) ?? [] } });
+    const given = Object.entries(gets ?? {}).find(([end]) => u.pathname.endsWith(end));
+    return r.fulfill({ json: { success: true, data: given ? given[1] : route(u.pathname, u.search) ?? [] } });
   });
   const signedIn = !url.startsWith('/login');
   await page.addInitScript(([auth, mode]) => {
