@@ -103,12 +103,6 @@ describe("what is Mirth's or Java's", () => {
     ["$c('k', $cfg('url'));", 'has its category before it'],
     ["$c('m', connectorMessage.getRawData());", 'use rawData'],
     ["$s('x', 'y');", 'cannot be written to'],
-    ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", "use $r('<destination>').statusCode"],
-    ["$c('where', connectorMap.get('responseHeaders').get('Location').get(0));", "use $r('<destination>').statusCode"],
-    ["var where = $co('responseHeaders').get('Location');", "use $r('<destination>').statusCode"],
-    ["var ids = $s('parameters').getParameterList('id');", 'sourceMap.queryString'],
-    ["var key = sourceMap.get('headers').getHeader('X-Key');", 'sourceMap.queryString'],
-    ["var host = $('headers').get('Host');", 'sourceMap.queryString'],
     ["$c('u', sourceMap.get('uri'));", 'means something else by it'],
     ["tmp['PID']['PID.3']['PID.3.1'] = 'x';", 'there is no outbound template'],
     ["eval('1');", 'GalvaniGraph does not run'],
@@ -117,10 +111,6 @@ describe("what is Mirth's or Java's", () => {
     const result = convert('transformer', script);
     expect(result.marks).toBeGreaterThan(0);
     expect(result.script).toContain(why);
-  });
-
-  it.each(["$c('responseHeaders', { Location: '/orders/7' });", "$c('parameters', { id: 7 });"])('is not marked for a map variable of the channel: %s', (script) => {
-    expect(convert('transformer', script).marks).toBe(0);
   });
 
   it('is marked when a response transformer sets the status, of which nothing would come here', () => {
@@ -218,6 +208,25 @@ describe('a script that nobody can read', () => {
   it('does not keep the other scripts of the connector from being converted', () => {
     const [bad, good] = convertScripts(['var x = ;', 'return;'], { role: 'transformer', views: HL7, elsewhere: new Map() });
     expect([bad!.isDraft, good!.isDraft]).toEqual([true, false]);
+  });
+});
+
+describe('what an HTTP connector of Mirth puts in a map (#342)', () => {
+  it.each([
+    ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", "$r('<destination>').statusCode"],
+    ["$c('where', connectorMap.get('responseHeaders').get('Location').get(0));", "$r('<destination>').statusCode"],
+    ["var where = $co('responseHeaders').get('Location');", "$r('<destination>').statusCode"],
+    ["var known = connectorMap.containsKey('responseStatusLine');", 'the names in this map are others here'],
+    ["var ids = $s('parameters').getParameterList('id');", 'sourceMap.queryString'],
+    ["var key = sourceMap.get('headers').getHeader('X-Key');", 'sourceMap.queryString'],
+    ["var host = $('headers').get('Host');", 'sourceMap.queryString'],
+  ])('is marked with where it is here: %s', (script, says) => {
+    expect(converted('transformer', script)).toMatch(/notConverted\(/);
+    expect(converted('transformer', script)).toContain(says);
+  });
+
+  it('is not what a script put in a map of its own under such a name', () => {
+    expect(convert('transformer', "$c('responseHeaders', 'a'); var own = $c('responseHeaders');").marks).toBe(0);
   });
 });
 
