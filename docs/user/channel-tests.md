@@ -61,13 +61,13 @@ The deploy scripts of the server and of the channel run first, because channels 
 | `destinations` | By `metaDataId`: the `status`, the `content` it is handed, the `response`, and any of its `variables` |
 | `metadata` | The metadata columns that are named |
 
-Text has to be exactly the same. The clock stands still at the case's time and chance is the same each time, so a timestamp or a new id is too. `null` says that there is nothing.
+Text has to be exactly the same. The clock stands still at the case's time and chance is the same each time, so a timestamp or a new id is too. `null` says that there is nothing. A destination that the channel does not have is always a difference.
 
 | Verdict | Means |
 |---|---|
 | `PASSED` | Nothing differs, and the case lacks nothing |
 | `FAILED` | Something differs. `differences` says what |
-| `INCOMPLETE` | Nothing differs, but the case lacks something that the run met (`missing`), so it proves nothing. Add it to the case |
+| `INCOMPLETE` | Nothing differs, but `missing` names something, so it proves nothing. Add it to the case |
 | `NOT_RUN` | The test was not run to its end |
 
 ## Save cases
@@ -82,7 +82,9 @@ Text has to be exactly the same. The clock stands still at the case's time and c
 
 **Never save a real patient's data in a case.** Everyone who can read the channel can read its cases, and they go into its exports. `madeUp` is your word that the case holds none, and the audit log records who gave it (`CHANNEL_TEST_CASE_SAVED`).
 
-A channel can have 200 cases, each with a name of its own. A case is no part of the channel's revisions, because it changes nothing that is deployed. Cases go with the channel into a clone, an export and a server backup. An import over a channel puts the file's cases in place of the stored ones. A file without a list of cases, such as one from an older version, leaves them alone. A case that the import cannot read is left out, and the import says so.
+The same goes for a password or a key from the configuration map: a case shows it to everyone who can read the channel, so give a made-up value in its place.
+
+A channel can have 200 cases, each with a name of its own, and 5 MB of them together. A deleted channel keeps its cases, and has them again when an import brings it back. A case is no part of the channel's revisions, because it changes nothing that is deployed. Cases go with the channel into a clone, an export and a server backup. An import over a channel puts the file's cases in place of the stored ones. A file without a list of cases, such as one from an older version, leaves them alone. A case that the import cannot read is left out, and the import says so.
 
 ## Run the saved cases
 
@@ -92,9 +94,9 @@ A channel can have 200 cases, each with a name of its own. A case is no part of 
 { "version": "SAVED", "ids": ["5f3c2a10-6f0e-4a57-9a53-0d1f3b8f7c11"] }
 ```
 
-Without `ids` it runs all of them. `passed` is true when there was at least one case and each of them passed. For each case the answer has the verdict, what is missing and where the result differs, but no contents. Try the case to see those.
+Without `ids` it runs all of them. `passed` is true when there was at least one case and each of them passed. For each case the answer has the verdict, how much is `missing`, where the result differs and the first 1,000 characters of its `error`, but not the messages. An error is written by the channel's script, so it can quote the case. Try the case to see everything.
 
-A run starts no case after 35 seconds. The ones it did not reach are `NOT_RUN`; run them by their ids.
+A run ends within about 50 seconds, and starts no case after 35. The ones it did not reach are `NOT_RUN`; run them by their ids.
 
 ## Read the result
 
@@ -105,7 +107,7 @@ A run starts no case after 35 seconds. The ones it did not reach are `NOT_RUN`; 
 | `destinations` | For each destination its status, the content it was handed, the variables its settings name (`null` when the settings cannot be read), the response after its response transformer, and its error. `NOT_ROUTED` is one that is switched off or that a script left out. |
 | `metadata` | The metadata columns |
 | `calls`, `logs` | What the scripts asked for and logged |
-| `missing` | What the case does not give: `answers`, the destinations that were sent to and got an empty answer, the calls that failed for want of an answer, and the entries of the configuration map that a script or a setting names. **When it names anything, the result may not be what the channel would do.** |
+| `missing` | What the case does not give: `answers`, the destinations that were sent to and got an empty answer, the calls that failed for want of an answer, and the entries of the server's configuration map that a script, a template or a setting of the channel names, whether or not this message needs them. **When it names anything, the result may not be what the channel would do.** |
 | `timeZone` | The server's zone, which a script that reads local time depends on |
 
 ## What a test does not show

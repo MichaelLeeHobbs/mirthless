@@ -131,6 +131,26 @@ describe('A run of saved cases', () => {
     expect(await runSaved()).toMatchObject({ value: { passed: false, cases: [{ verdict: 'PASSED' }, { verdict: 'NOT_RUN', error: 'Other test runs are in progress', differences: [] }, { verdict: 'PASSED' }] } });
   });
 
+  it('cuts an error short, and only counts what is missing', async () => {
+    runCaseInProcess.mockResolvedValue({ ...RAN, outcome: 'ERROR', error: 'x'.repeat(5_000) });
+
+    const [first] = (await runSaved()).value!.cases;
+    expect([first?.error?.length, first?.missing]).toEqual([1_000, 1]);
+  });
+
+  it('ends within its limit, also when a case is slow to start', async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    runCaseInProcess.mockImplementation((_job: unknown, signal: AbortSignal) => {
+      limit.abort();
+      return Promise.resolve({ ...COMPLETE, outcome: signal.aborted ? 'NOT_RUN' : 'PROCESSED', error: 'nobody waits' });
+    });
+
+    expect(await runSaved()).toMatchObject({ value: { cases: [0, 1, 2].map(() => ({ verdict: 'NOT_RUN', error: expect.stringContaining('no time left') as string })) } });
+    expect(runCaseInProcess).toHaveBeenCalledTimes(1);
+    timeout.mockRestore();
+  });
+
   it('starts no case that would end after a proxy has given up, or that nobody waits for', async () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(0);
     runCaseInProcess.mockImplementation(() => { now.mockReturnValue(35_000); return Promise.resolve(COMPLETE); });

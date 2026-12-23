@@ -41,6 +41,7 @@ Connect stores almost everything as **XML blobs** in a minimal relational schema
 │             ├── channel_transformers ── transformer_steps       │
 │             ├── channel_scripts                                │
 │             ├── channel_metadata_columns                       │
+│             ├── channel_test_cases                             │
 │             └── channel_dependencies                           │
 │                                                                │
 │  channel_groups ── channel_group_members                       │

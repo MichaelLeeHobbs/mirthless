@@ -16,6 +16,7 @@
 | 6 | Filters included | Export channel with filter rules | Filters array contains connectorId and rules with enabled, name, operator, type, script, field, condition, values | |
 | 7 | Transformers included | Export channel with transformer steps | Transformers array contains connectorId, data types, templates, and steps with enabled, name, type, script, sourceField, targetField | |
 | 8 | Metadata columns included | Export channel with custom metadata columns | metadataColumns array contains name, dataType, mappingExpression | |
+| 8a | Test cases included | Export channel with a saved test case | testCases array contains name, description, case, expected | |
 | 9 | Export non-existent channel | GET /api/channels/{invalid-uuid}/export | 404 response with NOT_FOUND error | |
 | 10 | Export requires authentication | Call export endpoint without auth token | 401 Unauthorized | |
 | 11 | Export requires channels:read permission | Call export as viewer role (which has channels:read) | Export succeeds | |

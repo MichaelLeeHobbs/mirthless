@@ -4,16 +4,9 @@ import type { PurgeDeletedChannelInput } from '@galvanigraph/core-models';
 import { DataPrunerService } from '../services/data-pruner.service.js';
 import { DeletedChannelService } from '../services/deleted-channel.service.js';
 import { SWEEP_BUDGET_MS } from '../services/leftover-rows.js';
-import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
+import { auditContext, mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 import { channelScopeOf } from '../lib/channel-scope.js';
-
-function auditContext(req: Request): { userId: string | null; ipAddress: string | null } {
-  return {
-    userId: req.user?.id ?? null,
-    ipAddress: req.ip ?? null,
-  };
-}
 
 export class DataPrunerController {
   static async pruneAll(req: Request, res: Response): Promise<void> {

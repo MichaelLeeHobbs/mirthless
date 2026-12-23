@@ -55,6 +55,10 @@ jq '. + {collisionMode: "OVERWRITE"}' channels/my-channel.json | \
     -H 'Content-Type: application/json' --data-binary @-
 ```
 
+### Its test cases
+
+A file from this version has the channel's [test cases](../user/channel-tests.md). An `OVERWRITE` puts them in place of the stored ones; a file without a `testCases` list leaves those alone, and an empty list removes them. A case that the import cannot read is left out and named in `notices`, and the channel is imported all the same.
+
 ### A channel that was deleted
 
 A deleted channel stays in the database with its messages, its groups and its stored credentials. When the file has a channel whose ID a deleted one has:

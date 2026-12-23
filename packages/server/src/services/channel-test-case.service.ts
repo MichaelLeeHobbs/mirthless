@@ -1,11 +1,12 @@
 // The test cases that are saved with a channel (D-604). A case is no part of the channel's revisions: it changes nothing that is deployed.
 
-import { and, asc, count, eq, isNull, notInArray, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { tryCatch, type Result } from 'stderr-lib';
 import {
-  AUDIT_ACTION, MAX_CASES_PER_CHANNEL,
+  AUDIT_ACTION, MAX_CASES_BYTES_PER_CHANNEL, MAX_CASES_PER_CHANNEL,
   type AuditAction, type ChannelExportEntry, type CreateTestCaseInput, type ImportedTestCase, type ReplaceTestCaseInput, type TestCaseDetail, type TestCaseSummary,
 } from '@galvanigraph/core-models';
+import { caseBytes } from '../channel-test/case-size.js';
 import { importedCases } from '../channel-test/imported-cases.js';
 import { channels, channelTestCases } from '../db/schema/index.js';
 import { db } from '../lib/db.js';
@@ -30,10 +31,24 @@ function notFound(id: string): ServiceError {
   return new ServiceError('NOT_FOUND', `Test case ${id} not found`);
 }
 
-/** Holds the channel, so that it is not deleted, and no other case is added, until the end of the transaction. */
-async function lockChannel(tx: CaseTx, channelId: string): Promise<void> {
-  const [channel] = await tx.select({ id: channels.id }).from(channels).where(and(eq(channels.id, channelId), isNull(channels.deletedAt))).for('update');
+/**
+ * Holds the channel, so that it is not deleted, and no other of its cases is written, until the end of the transaction. An
+ * import holds it too: two that write several cases would otherwise wait for each other. A case can still be deleted from
+ * a deleted channel, which keeps its cases.
+ */
+async function lockChannel(tx: CaseTx, channelId: string, deletedToo = false): Promise<void> {
+  const [channel] = await tx.select({ id: channels.id }).from(channels).where(and(eq(channels.id, channelId), deletedToo ? undefined : isNull(channels.deletedAt))).for('update');
   if (!channel) throw new ServiceError('NOT_FOUND', `Channel ${channelId} not found`);
+}
+
+/** With `added` in place of the case `replaced`, if any. */
+async function refuseTooMany(tx: CaseTx, channelId: string, added: Pick<CaseRow, 'case' | 'expected'>, replaced?: string): Promise<void> {
+  const others = and(eq(channelTestCases.channelId, channelId), replaced === undefined ? undefined : ne(channelTestCases.id, replaced));
+  const [stored] = await tx.select({
+    n: count(), bytes: sql<number>`coalesce(sum(octet_length(${channelTestCases.case}::text) + octet_length(${channelTestCases.expected}::text)), 0)`.mapWith(Number),
+  }).from(channelTestCases).where(others);
+  if ((stored?.n ?? 0) >= MAX_CASES_PER_CHANNEL) throw new ServiceError('CONFLICT', `A channel can have ${String(MAX_CASES_PER_CHANNEL)} test cases`);
+  if ((stored?.bytes ?? 0) + caseBytes(added) > MAX_CASES_BYTES_PER_CHANNEL) throw new ServiceError('CONFLICT', 'The test cases of a channel can take 5 MB together. Use smaller messages, or delete a case.');
 }
 
 async function record(tx: CaseTx, action: AuditAction, { channelId, id, name, revision }: Pick<CaseRow, 'channelId' | 'id' | 'name' | 'revision'>, context: AuditContext | undefined): Promise<void> {
@@ -72,8 +87,7 @@ export class ChannelTestCaseService {
   static async create(channelId: string, { madeUp: _confirmed, ...fields }: CreateTestCaseInput, context: AuditContext | undefined): Promise<Result<TestCaseDetail>> {
     return tryCatch(() => named(fields.name, () => db.transaction(async (tx) => {
       await lockChannel(tx, channelId);
-      const [stored] = await tx.select({ n: count() }).from(channelTestCases).where(eq(channelTestCases.channelId, channelId));
-      if ((stored?.n ?? 0) >= MAX_CASES_PER_CHANNEL) throw new ServiceError('CONFLICT', `A channel can have ${String(MAX_CASES_PER_CHANNEL)} test cases`);
+      await refuseTooMany(tx, channelId, fields);
       const [row] = await tx.insert(channelTestCases).values({ channelId, ...fields }).returning();
       await record(tx, AUDIT_ACTION.CHANNEL_TEST_CASE_SAVED, row!, context);
       return toDetail(row!);
@@ -82,10 +96,12 @@ export class ChannelTestCaseService {
 
   static async replace(channelId: string, id: string, { madeUp: _confirmed, revision, ...fields }: ReplaceTestCaseInput, context: AuditContext | undefined): Promise<Result<TestCaseDetail>> {
     return tryCatch(() => named(fields.name, () => db.transaction(async (tx) => {
+      await lockChannel(tx, channelId);
       const ofChannel = and(eq(channelTestCases.channelId, channelId), eq(channelTestCases.id, id));
-      const [stored] = await tx.select({ revision: channelTestCases.revision }).from(channelTestCases).where(ofChannel).for('update');
+      const [stored] = await tx.select({ revision: channelTestCases.revision }).from(channelTestCases).where(ofChannel);
       if (!stored) throw notFound(id);
       if (stored.revision !== revision) throw new ServiceError('CONFLICT', 'Someone else changed the test case since you opened it. Read it again.');
+      await refuseTooMany(tx, channelId, fields, id);
       const [row] = await tx.update(channelTestCases).set({ ...fields, revision: revision + 1, updatedAt: new Date() }).where(ofChannel).returning();
       await record(tx, AUDIT_ACTION.CHANNEL_TEST_CASE_SAVED, row!, context);
       return toDetail(row!);
@@ -94,6 +110,7 @@ export class ChannelTestCaseService {
 
   static async delete(channelId: string, id: string, context: AuditContext | undefined): Promise<Result<void>> {
     return tryCatch(() => db.transaction(async (tx) => {
+      await lockChannel(tx, channelId, true);
       const [row] = await tx.delete(channelTestCases).where(and(eq(channelTestCases.channelId, channelId), eq(channelTestCases.id, id))).returning();
       if (!row) throw notFound(id);
       await record(tx, AUDIT_ACTION.CHANNEL_TEST_CASE_DELETED, row, context);
