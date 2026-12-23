@@ -59,3 +59,4 @@ export type { AlertLogger, ChannelSender, EmailSender, ActionDispatcherDeps } fr
 export { AlertManager } from './alerts/alert-manager.js';
 export { AttachmentHandler, ATTACHMENT_MODE } from './pipeline/attachment-handler.js';
 export type { AttachmentConfig, AttachmentMode, ExtractedAttachment, AttachmentResult } from './pipeline/attachment-handler.js';
+export { decodeBase64 } from './base64.js';

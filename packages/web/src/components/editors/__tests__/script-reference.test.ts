@@ -15,6 +15,12 @@ describe('scriptReference', () => {
     });
   });
 
+  it('lists the helpers under Functions, with what they are for', () => {
+    const helpers = scriptReference({}, []).filter((e) => ['Base64', 'Dates', 'Hash', 'Hex', 'newUUID'].includes(e.name));
+    expect(helpers.map((e) => [e.name, e.group])).toEqual([['Base64', 'Functions'], ['Dates', 'Functions'], ['Hash', 'Functions'], ['Hex', 'Functions'], ['newUUID', 'Functions']]);
+    expect(helpers[1]?.doc).toBe('Read, write and calculate with dates, in any time zone.');
+  });
+
   it('types msg by the surface and lists it first, under Message', () => {
     const entries = scriptReference(HL7_SOURCE, []);
     const msg = entries.find((e) => e.name === 'msg');

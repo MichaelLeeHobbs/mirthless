@@ -2,8 +2,9 @@ import {
   type Hl7Encoding, detectEncoding, encodingCharsString, splitSegments, escapeValue, unescapeValue, escapeStructural,
   hexEscapeCharset,
 } from './hl7-encoding.js';
-import { parsePath } from './hl7-path.js';
+import { type Hl7Path, parsePath } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
+import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
 import { type SegmentData, asString, deleteAt, parseSegment, readFirst, readRaw, serializeSegment, writeAt } from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
@@ -15,11 +16,21 @@ export class Hl7Message {
   private readonly segments: SegmentData[];
   private readonly _encoding: Hl7Encoding;
   private readonly hexCodePoints: boolean;
+  private readonly known = new WeakMap<SegmentData, Hl7Segment>();
+  private readonly gone = new WeakSet<SegmentData>();
+  private readonly owner: SegmentOwner;
 
   private constructor(segments: SegmentData[], encoding: Hl7Encoding, hexCodePoints: boolean) {
     this.segments = segments;
     this._encoding = encoding;
     this.hexCodePoints = hexCodePoints;
+    this.owner = {
+      encoding,
+      has: (segment): boolean => !this.gone.has(segment),
+      decode: (raw): string => this.decode(raw),
+      write: (segment, path, p, value, asText): void => { this.writeKnown(segment, path, p, value, asText); },
+      take: (segment): void => { this.takeOut(this.segments.indexOf(segment)); },
+    };
   }
 
   get encoding(): Hl7Encoding {
@@ -73,7 +84,10 @@ export class Hl7Message {
   /** Hex escapes (`\\X..\\`) decode in the charset MSH-18 names at the time of the call. */
   getText(path: string): string | undefined {
     const raw = this.get(path);
-    if (raw === undefined) return undefined;
+    return raw === undefined ? undefined : this.decode(raw);
+  }
+
+  private decode(raw: string): string {
     const hasHex = raw.includes(`${this._encoding.escapeChar}X`);
     return unescapeValue(raw, this._encoding, hasHex ? hexEscapeCharset(this.get('MSH.18')) : undefined, this.hexCodePoints);
   }
@@ -98,20 +112,16 @@ export class Hl7Message {
    */
   set(path: string, value: string): void {
     const p = parsePath(path, false);
-    const isDelimiterField = p.segment === 'MSH' && p.field !== undefined && p.field <= 2;
-    if (isDelimiterField) {
-      this.segmentFor(p)[String(p.field)] = { '1': { '1': { '1': value } } };
-      return;
-    }
-    this.store(path, p, escapeStructural(value, this._encoding));
+    this.write(path, p, value, false, () => this.segmentFor(p));
   }
 
   /** Replace whatever the path names with free text, encoding every delimiter so it stays one value. */
   setText(path: string, value: string): void {
-    this.store(path, parsePath(path, false), escapeValue(value, this._encoding));
+    const p = parsePath(path, false);
+    this.write(path, p, value, true, () => this.segmentFor(p));
   }
 
-  private segmentFor(p: ReturnType<typeof parsePath>): SegmentData {
+  private segmentFor(p: Hl7Path): SegmentData {
     let segment = this.findSegment(p.segment, p.segmentIndex);
     if (!segment) {
       segment = { '0': p.segment };
@@ -120,10 +130,20 @@ export class Hl7Message {
     return segment;
   }
 
-  private store(path: string, p: ReturnType<typeof parsePath>, value: string): void {
+  /** The segment is looked up last: a write that is refused must not have made one. */
+  private write(path: string, p: Hl7Path, value: string, asText: boolean, segment: () => SegmentData): void {
+    const isDelimiterField = p.segment === 'MSH' && p.field !== undefined && p.field <= 2;
+    if (isDelimiterField && !asText) {
+      segment()[String(p.field)] = { '1': { '1': { '1': value } } };
+      return;
+    }
     if (p.field !== undefined) refuseFarPosition(path, p.field, [p.fieldRepetition, p.component, p.subComponent]);
-    const segment = this.segmentFor(p);
-    writeAt(segment, p, value, this._encoding);
+    writeAt(segment(), p, asText ? escapeValue(value, this._encoding) : escapeStructural(value, this._encoding), this._encoding);
+  }
+
+  private writeKnown(segment: SegmentData, path: string, p: Hl7Path, value: string, asText: boolean): void {
+    this.known.get(segment)?.mustBeThere();
+    this.write(path, p, value, asText, () => segment);
   }
 
   /** Deletes everything at the depth the path names: `PID` removes the segment, `PID.5` the whole field. */
@@ -133,9 +153,7 @@ export class Hl7Message {
 
     if (p.field === undefined) {
       const idx = this.findSegmentIndex(p.segment, p.segmentIndex);
-      if (idx !== -1) {
-        this.segments.splice(idx, 1);
-      }
+      if (idx !== -1) this.takeOut(idx);
       return;
     }
 
@@ -143,6 +161,54 @@ export class Hl7Message {
     if (!segment) return;
 
     deleteAt(segment, p);
+  }
+
+  private takeOut(index: number): void {
+    for (const segment of this.segments.splice(index, 1)) this.gone.add(segment);
+  }
+
+  /** Every segment, or those with the name, in the order of the message. The same segment is the same object each time. */
+  listSegments(name?: string): Hl7Segment[] {
+    if (name === undefined) return this.segments.map((segment) => this.segmentOf(segment));
+    checkSegmentName(name);
+    return this.segments.filter((segment) => segment['0'] === name).map((segment) => this.segmentOf(segment));
+  }
+
+  /** `what` is the name of a new segment, its whole text in this message's encoding characters, or a segment to copy. At the end without a place. */
+  insertSegment(what: string | Hl7Segment, place: SegmentPlace = {}): Hl7Segment {
+    const text = typeof what === 'string' ? what : this.textToCopy(what);
+    if (/[\r\n]/.test(text)) throw new Error('insertSegment takes one segment, and the text has a line break');
+    const name = text.split(this._encoding.fieldSep, 1)[0]!;
+    if (!SEGMENT_NAME.test(name)) throw new Error('The text to insert must start with the name of a segment');
+    if (name === 'MSH') throw new Error('A message has one MSH segment, its first');
+    const at = this.positionOf(place);
+    const segment = parseSegment(text, this._encoding);
+    this.segments.splice(at, 0, segment);
+    return this.segmentOf(segment);
+  }
+
+  private textToCopy(segment: Hl7Segment): string {
+    const other = segment.owner.encoding;
+    const same = other.fieldSep === this._encoding.fieldSep && encodingCharsString(other) === encodingCharsString(this._encoding);
+    if (!same) throw new Error('The other message has other encoding characters: insert the name of the segment and set its fields');
+    return segment.toString();
+  }
+
+  private positionOf({ before, after }: SegmentPlace): number {
+    if (before && after) throw new Error('Give before or after, not both');
+    const anchor = before ?? after;
+    if (!anchor) return this.segments.length;
+    anchor.mustBeThere();
+    const at = this.segments.indexOf(anchor.data);
+    if (at === -1) throw new Error(`The ${anchor.name} segment to insert ${before ? 'before' : 'after'} is one of another message`);
+    if (before && at === 0) throw new Error('No segment can stand before MSH');
+    return before ? at : at + 1;
+  }
+
+  private segmentOf(data: SegmentData): Hl7Segment {
+    const known = this.known.get(data) ?? new Hl7Segment(data, this.owner);
+    this.known.set(data, known);
+    return known;
   }
 
   getSegmentString(name: string, index = 1): string | undefined {

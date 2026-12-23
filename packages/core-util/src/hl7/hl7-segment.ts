@@ -16,7 +16,7 @@ export interface SegmentPlace {
   readonly after?: Hl7Segment | undefined;
 }
 
-const SEGMENT_NAME = /^[A-Z][A-Z0-9]{2}$/;
+export const SEGMENT_NAME = /^[A-Z][A-Z0-9]{2}$/;
 
 export function checkSegmentName(name: string): void {
   if (!SEGMENT_NAME.test(name)) throw new Error(`"${name.slice(0, 20)}" is not the name of a segment`);
@@ -90,4 +90,22 @@ export class Hl7Segment {
     if (p.field === undefined) throw new Error(`The path ${path} names no field`);
     return p;
   }
+}
+
+/** Each segment named `start` with those after it, up to the next one or the first named in `until`. */
+export function groupSegments(segments: readonly Hl7Segment[], start: string, until: readonly string[] = []): Hl7Segment[][] {
+  for (const name of [start, ...until]) checkSegmentName(name);
+  const groups: Hl7Segment[][] = [];
+  let open: Hl7Segment[] | undefined;
+  for (const segment of segments) {
+    if (segment.name === start) {
+      open = [segment];
+      groups.push(open);
+    } else if (until.includes(segment.name)) {
+      open = undefined;
+    } else {
+      open?.push(segment);
+    }
+  }
+  return groups;
 }

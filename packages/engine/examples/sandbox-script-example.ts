@@ -18,3 +18,9 @@ const facility: unknown = $cfg('facility.name') ?? configMap['facility.name'];
 globalMap['seenCount'] = ((globalMap['seenCount'] as number | undefined) ?? 0) + 1;
 const normalized: string = String(msg).trim().toUpperCase();
 void [facility, normalized];
+
+const orders: string[] = parsed.groups('OBR', { until: 'ORC' }).map((order) =>
+  order.segments('OBX').map((obx) => obx.getText('OBX.5') ?? '').join(','));
+const born: string = Dates.convert(parsed.get('PID.7'), 'yyyyMMdd', 'MM/dd/yyyy', { ignoreRest: true });
+const pdf: Uint8Array = Base64.decodeBytes(parsed.get('OBX.5.5'));
+void [orders, born, Hash.sha256(pdf), newUUID()];

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Hl7Message } from '../hl7-message.js';
+import { groupSegments } from '../hl7-segment.js';
 
 const ORU = [
   'MSH|^~\\&|LAB|HOSP|EHR|HOSP|20260105083000||ORU^R01|42|P|2.5.1',
@@ -52,7 +53,7 @@ describe('a segment', () => {
   });
 
   it('decodes a hex escape in the charset of its message', () => {
-    const message = Hl7Message.parse('MSH|^~\\&|A|B|C|D|20260105||ORU^R01|1|P|2.5|||||||UNICODE UTF-8\rNTE|1||caf\\XC3A9\\');
+    const message = Hl7Message.parse('MSH|^~\\&|A|B|C|D|20260105||ORU^R01|1|P|2.5||||||UNICODE UTF-8\rNTE|1||caf\\XC3A9\\');
     expect(message.listSegments('NTE')[0]!.getText('NTE.3')).toBe('café');
   });
 
@@ -145,9 +146,9 @@ describe('remove', () => {
   });
 });
 
-describe('listGroups', () => {
+describe('groupSegments', () => {
   const shape = (message: Hl7Message, start: string, until?: string[]): string[] =>
-    message.listGroups(start, until).map((group) => group.map((segment) => segment.name).join(' '));
+    groupSegments(message.listSegments(), start, until).map((group) => group.map((segment) => segment.name).join(' '));
 
   it('starts a group at each segment with the name', () => {
     expect(shape(oru(), 'OBR')).toEqual(['OBR OBX NTE OBX ORC', 'OBR OBX']);
@@ -157,12 +158,17 @@ describe('listGroups', () => {
     expect(shape(oru(), 'OBR', ['ORC'])).toEqual(['OBR OBX NTE OBX', 'OBR OBX']);
   });
 
+  it('splits a group again, such as each result with its notes', () => {
+    const [order] = groupSegments(oru().listSegments(), 'OBR', ['ORC']);
+    expect(groupSegments(order!, 'OBX').map((group) => group.map((segment) => segment.name).join(' '))).toEqual(['OBX NTE', 'OBX']);
+  });
+
   it('gives no group when the message has no such segment', () => {
     expect(shape(oru(), 'SPM')).toEqual([]);
   });
 
   it('refuses a name in until that is no segment name', () => {
-    expect(() => oru().listGroups('OBR', ['orc'])).toThrow('"orc" is not the name of a segment');
+    expect(() => groupSegments(oru().listSegments(), 'OBR', ['orc'])).toThrow('"orc" is not the name of a segment');
   });
 });
 
