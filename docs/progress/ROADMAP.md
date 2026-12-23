@@ -127,7 +127,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[V7]** Upgrade safety: migration tests per release, published Node LTS policy (UPG2, UPG1): #340, #363
 - [x] **[V8]** Standard helper library, repeating-segment iteration (SCR4, SCR5): #343, D-530
 - [ ] **[V8]** One page on maps and the message model (SCR8)
-- [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
+- [ ] **[V9]** Dead-letter queue (REC5), and a resend to a destination that does not queue: #940. Reprocess by filter with guardrails (REC1, #339) is done (D-680)
 - [ ] **[V10]** HL7 round-trip corpus test, conformance-profile validation (DT1, DT3): #344, #189 to #191, #194. The HL7 viewer with field names (UI11, #351) and comparing two stages (#834) are done (D-578, D-646)
 - [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #861. Done in #342: status and headers of answers both ways, several methods, repeated parameters and headers, binary bodies
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349

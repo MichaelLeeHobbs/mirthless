@@ -456,6 +456,7 @@ export const messages = pgTable('messages', {
   primaryKey({ columns: [table.channelId, table.id] }),
   index('messages_received').on(table.channelId, table.receivedAt),
   index('messages_processed').on(table.channelId, table.processed),
+  index('messages_original_idx').on(table.channelId, table.originalMessageId).where(sql`original_message_id IS NOT NULL`),
 ]);
 // PARTITION BY LIST (channel_id)
 ```
@@ -628,6 +629,10 @@ export const configuration = pgTable('configuration', {
 
 The deleted messages whose stored DICOM images are still to be removed (D-559). The transaction that deletes a message of a channel with a DICOM source writes its row; a row without a message id stands for the purge of the whole channel. A job of the server carries the rows out and deletes them. No foreign key: the row outlives its message and its channel. See `packages/server/src/db/schema/image-removals.ts`.
 
+### reprocess_jobs and reprocess_items
+
+A job that reprocesses many messages of a channel, and a row for each message, or for each message and destination, in the order the job takes them (D-680). A partial unique index lets one job run on a channel. The items name their messages without a foreign key: a message can be deleted before the job gets to it. The rows go with their channel, and 30 days after the job ended. See `packages/server/src/db/schema/reprocess-jobs.ts`.
+
 ### global_map_entries
 
 Persistent key-value store accessible from all channels via `globalMap`.
@@ -688,6 +693,7 @@ Audit log. Every significant operation creates an event for HIPAA compliance and
 | `MESSAGE_VIEWED` | INFO | PHI access — message content viewed (HIPAA audit) |
 | `MESSAGE_REPROCESSED` | INFO | Message reprocessed |
 | `MESSAGE_RESEND_QUEUED` | INFO | Message queued again for one destination |
+| `REPROCESS_JOB_STARTED`, `REPROCESS_JOB_ENDED` | INFO (WARN when it ended by itself or a message failed) | A reprocess job, with its numbers (D-680) |
 | `MESSAGE_DELETED`, `MESSAGES_DELETED` | WARN, INFO (WARN with unfinished ones) | Message(s) deleted, with the id of each |
 | `MESSAGES_PRUNED` | INFO | Data pruner removed messages |
 | `DICOM_IMAGES_REMOVED` | WARN (ERROR when they could not be removed) | Stored images of deleted messages deleted or moved, with the number and the message ids (D-559) |

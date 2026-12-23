@@ -31,7 +31,7 @@ test.afterAll(async () => {
   await api?.dispose();
 });
 
-test('MSG-REP-08, MSG-REP-10: the messages that a filter matches are reprocessed, after what it would do was shown', async ({ page }) => {
+test('MSG-REP-05, MSG-REP-07: the messages that a filter matches are reprocessed, after what it would do was shown', async ({ page }) => {
   await login(page);
   await page.goto(`/channels/${channelId}/messages`);
   await page.getByLabel('Search content').fill('E2E501');
@@ -59,7 +59,7 @@ test('MSG-REP-08, MSG-REP-10: the messages that a filter matches are reprocessed
   await expect(page.getByText(/^Reprocessed from/)).toBeVisible();
 });
 
-test('MSG-REP-09, MSG-REP-12: a second look leaves out what was reprocessed, and a slow job can be cancelled', async ({ page }) => {
+test('MSG-REP-05, MSG-REP-08: a second look leaves out what was reprocessed, and a slow job can be cancelled', async ({ page }) => {
   const { items } = await getData<{ items: readonly { readonly messageId: number }[] }>(api, `/channels/${channelId}/messages?sort=messageId&sortDir=asc`);
   await login(page);
   await page.goto(`/channels/${channelId}/messages`);
