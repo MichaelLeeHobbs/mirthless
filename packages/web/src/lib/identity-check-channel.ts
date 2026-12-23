@@ -1,4 +1,5 @@
 import { IDENTITY_CHECK_OUTCOME, type IdentityCheckOutcome } from '@galvanigraph/core-models';
+import { isPlainObject } from '@galvanigraph/core-util';
 
 /**
  * How the window at the sign-in provider tells the page that waits what came of
@@ -13,15 +14,23 @@ export function readOutcome(value: unknown): IdentityCheckOutcome {
   return OUTCOMES.includes(value) ? (value as IdentityCheckOutcome) : IDENTITY_CHECK_OUTCOME.FAILED;
 }
 
-export function tellOutcome(outcome: IdentityCheckOutcome): void {
+/** `check`: the id that the server gave it. */
+export interface EndedCheck {
+  readonly check: string;
+  readonly outcome: IdentityCheckOutcome;
+}
+
+export function tellOutcome(ended: EndedCheck): void {
   const channel = new BroadcastChannel(NAME);
-  channel.postMessage(outcome);
+  channel.postMessage(ended);
   channel.close();
 }
 
-/** Returns what stops it. */
-export function onOutcome(hear: (outcome: IdentityCheckOutcome) => void): () => void {
+/** Every page of the browser hears of every check, so whoever waits looks at the id. Returns what stops it. */
+export function onOutcome(hear: (ended: EndedCheck) => void): () => void {
   const channel = new BroadcastChannel(NAME);
-  channel.onmessage = (event: MessageEvent<unknown>) => { hear(readOutcome(event.data)); };
+  channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+    if (isPlainObject(data) && typeof data['check'] === 'string') hear({ check: data['check'], outcome: readOutcome(data['outcome']) });
+  };
   return () => { channel.close(); };
 }

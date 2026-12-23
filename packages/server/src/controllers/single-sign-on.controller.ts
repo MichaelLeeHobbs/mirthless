@@ -1,11 +1,11 @@
 import type { Request, Response } from 'express';
-import { IDENTITY_CHECK_OUTCOME, IDENTITY_CHECKED_PATH, SIGNED_IN_PATH, SINGLE_SIGN_ON_REFUSAL, type LinkIdentityInput, type SingleSignOnRefusal, type UpdateSingleSignOnInput } from '@galvanigraph/core-models';
+import { IDENTITY_CHECK_OUTCOME, IDENTITY_CHECKED_PATH, SIGNED_IN_PATH, SINGLE_SIGN_ON_REFUSAL, type LinkIdentityInput, type SingleSignOnRefusal, type StartedIdentityCheck, type UpdateSingleSignOnInput } from '@galvanigraph/core-models';
 import { config } from '../config/index.js';
 import { actorOf, errorResponse, mapErrorToStatus } from '../lib/controller-helpers.js';
 import { setRefreshTokenCookie } from '../lib/cookies.js';
 import logger from '../lib/logger.js';
 import { providerErrorInfo } from '../lib/oidc.js';
-import { clearSignInChecks, clearUnknownIdentity, readSignInChecks, readUnknownIdentity, setSignInChecks, setUnknownIdentity, type CheckedSession, type Checks } from '../lib/single-sign-on-cookies.js';
+import { clearSignInChecks, clearUnknownIdentity, readSignInChecks, readUnknownIdentity, setSignInChecks, setUnknownIdentity, type Checks } from '../lib/single-sign-on-cookies.js';
 import { deny, DENY_REASON } from '../middleware/permission.middleware.js';
 import { IdentityService } from '../services/identity.service.js';
 import { SingleSignOnService } from '../services/single-sign-on.service.js';
@@ -28,10 +28,10 @@ function backToSignIn(res: Response, why: SingleSignOnRefusal): void {
 }
 
 /** In a window of its own: the page that waits hears of it from there. */
-async function endCheck(req: Request, res: Response, checks: Checks, session: CheckedSession): Promise<void> {
-  const outcome = await SingleSignOnService.finishCheck(searchOf(req), checks, session, sessionMetadata(req));
+async function endCheck(req: Request, res: Response, check: string, checks: Checks | null): Promise<void> {
+  const outcome = await SingleSignOnService.finishCheck(searchOf(req), checks, sessionMetadata(req));
   if (!outcome.ok) logger.error(providerErrorInfo(outcome.error), 'A check at the sign-in provider could not be finished');
-  backTo(res, `${IDENTITY_CHECKED_PATH}?outcome=${outcome.ok ? outcome.value : IDENTITY_CHECK_OUTCOME.UNAVAILABLE}`);
+  backTo(res, `${IDENTITY_CHECKED_PATH}?${new URLSearchParams({ outcome: outcome.ok ? outcome.value : IDENTITY_CHECK_OUTCOME.UNAVAILABLE, check }).toString()}`);
 }
 
 function searchOf(req: Request): string {
@@ -64,20 +64,22 @@ export class SingleSignOnController {
     if (req.sessionId === undefined) { deny(req, res, DENY_REASON.NO_PERMISSION); return; }
     const started = await SingleSignOnService.startCheck({ userId: req.user!.id, sessionId: req.sessionId });
     if (!started.ok) { refuse(res, started.error, 'Could not start a check at the sign-in provider'); return; }
-    setSignInChecks(res, started.value.checks);
-    res.json({ success: true, data: { url: started.value.url } });
+    const { url, checks } = started.value;
+    setSignInChecks(res, checks);
+    res.json({ success: true, data: { url, id: checks.state } satisfies StartedIdentityCheck });
   }
 
   static async callback(req: Request, res: Response): Promise<void> {
     const checks = readSignInChecks(req);
     // Whatever comes of it, these checks are for one answer.
     clearSignInChecks(res);
-    if (checks === null) {
+    const check = SingleSignOnService.checkIn(searchOf(req));
+    if (check !== null) { await endCheck(req, res, check, checks); return; }
+    if (checks === null || checks.session !== null) {
       logger.warn('A single sign-on came back to a browser that did not start it, or too late');
       backToSignIn(res, SingleSignOnService.refuseUnstarted(sessionMetadata(req)).refused);
       return;
     }
-    if (checks.session !== null) { await endCheck(req, res, checks, checks.session); return; }
     const finished = await SingleSignOnService.finish(searchOf(req), checks, sessionMetadata(req));
     if (!finished.ok) {
       logger.error(providerErrorInfo(finished.error), 'A single sign-on could not be finished');

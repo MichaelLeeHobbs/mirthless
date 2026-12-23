@@ -212,11 +212,11 @@ export function generateOpenAPISpec(): OpenAPISpec {
         post: {
           tags: ['Auth'],
           summary: 'Start to confirm who you are at the single sign-on provider',
-          description: 'For a browser, in a window of its own. The provider sends it to /auth/oidc/callback, which marks your session and goes on to /identity-checked?outcome=confirmed, or another outcome that says why not.',
+          description: 'For a browser, in a window of its own. The provider sends it to /auth/oidc/callback, which marks your session and goes on to /identity-checked with the id of the check and the outcome: confirmed, or another one that says why not.',
           operationId: 'authOidcCheck',
           security: bearerSecurity,
           responses: {
-            '200': successResponse('Where the window goes', { type: 'object', properties: { url: { type: 'string', format: 'uri' } } }),
+            '200': successResponse('Where the window goes, and the id that comes back with the outcome', { type: 'object', properties: { url: { type: 'string', format: 'uri' }, id: { type: 'string' } } }),
             '401': openApiErrorResponse('Not authenticated'),
             '403': openApiErrorResponse('An API key, which cannot show that a person is there'),
             '404': openApiErrorResponse('Single sign-on is off'),

@@ -29,7 +29,7 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 **Forced password change.** The seed creates the first admin (`admin`) with a forced password change. Until that user changes the password, every API call except changing their own password (`POST /api/v1/users/me/password`) and logging out returns 403, and Socket.IO connections are refused. A user created by an admin, and a user whose password an admin resets, are not forced to change it.
 
-**Every rejected login is audited** as `USER_LOGIN_FAILED`, with the reason (unknown user, wrong password, locked, disabled, or a password changed while it was being checked) and the client address. A refused change of one's own password is audited as `PASSWORD_CHANGE_FAILED`, in the same way.
+**Every rejected login is audited** as `USER_LOGIN_FAILED`, with the reason (unknown user, wrong password, locked, disabled, an account without a password, or a password changed while it was being checked) and the client address. A refused change of one's own password is audited as `PASSWORD_CHANGE_FAILED`, in the same way.
 
 **A login already under way** when an admin resets the password or disables or deletes the user is refused once that change is saved, or its session is ended with the user's other sessions. The same holds for a token refresh. A change of one's own password that such a change overtakes is answered 409, and the password the admin set stays. A lock refuses a login or a change of one's own password that was still being checked (423 for the change), and leaves open sessions and their refreshes alone.
 
@@ -76,8 +76,8 @@ People can sign in with their account at an OpenID Connect provider, such as Mic
 - **Someone disabled at the provider keeps the session that is open here**, until it ends or you end it. Disable them here too: that works at once.
 - **A new password does not remove a link.** When someone else may have used an account, look at its links as well. Removing one ends the account's sessions.
 - **The lock after wrong passwords does not stop a single sign-on**, and a single sign-on does not end it.
-- **A client secret expires.** At Entra after 24 months at most. From that day nobody can sign in this way until a new one is entered, so write the date down. The passwords of the accounts still work.
-- **When the issuer changes, everyone needs a new link**, because the old ones are for the old issuer. The client secret has to be entered again too.
+- **A client secret expires.** At Entra after 24 months at most. From that day nobody can sign in this way until a new one is entered, so write the date down. Those who have a password here can still use it; [those who have none](#single-sign-on) cannot sign in at all.
+- **When the issuer changes, everyone needs a new link**, because the old ones are for the old issuer. The client secret has to be entered again too. Whoever has no password here cannot sign in until then, and not at all while single sign-on is off.
 - **The provider must be reachable** from the server and from the browsers. In production it must have an `https://` address with a certificate that Node trusts, and cannot be on the server itself.
 
 ## Confirming who you are
@@ -97,7 +97,7 @@ Disabling a user or an API key, revoking a key, removing a single sign-on link a
 
 The password goes to `POST /api/v1/auth/reauthenticate`. A wrong one answers 400 and counts towards the [account lockout](#signing-in); while the account is locked the right one is refused too, with 423. A right one does not start the count again. Each is in the audit log, as `REAUTHENTICATED` or `REAUTHENTICATION_FAILED` with the reason. A token refresh is no confirmation: the renewed session keeps the time of the last one.
 
-At the provider it goes through a window of its own, which `POST /api/v1/auth/oidc/check` gives the address for. The provider is told to ask for the sign-in again, and must say in its answer that it did (the `auth_time` claim), for an ID that is linked to the account. Without that the answer does not count. The lock after wrong passwords does not stop this way. A single sign-on is a confirmation too when the provider says that it asked the person in the last 5 minutes. `GET /api/v1/auth/reauthenticate` says which of the two ways someone has.
+At the provider it goes through a window of its own, which `POST /api/v1/auth/oidc/check` gives the address for. The provider is told to ask for the sign-in again, and must say in its answer that it did (the `auth_time` claim), for an ID that is linked to the account. Without that the answer does not count, nor when the clock of the provider is more than a minute ahead, or when the person needed more than 5 minutes there. The lock after wrong passwords does not stop this way. A single sign-on is a confirmation too when the provider says that it asked the person in the last 5 minutes. `GET /api/v1/auth/reauthenticate` says which of the two ways someone has.
 
 ## Sessions and tokens
 

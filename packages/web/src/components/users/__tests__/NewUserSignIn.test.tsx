@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@mui/material/styles';
 import { useAuthStore } from '../../../stores/auth.store.js';
@@ -15,16 +15,18 @@ const onSave = vi.fn();
 
 afterEach(() => { cleanup(); onSave.mockReset(); });
 
-function openNew(issuer: string | null): void {
+function openNew(issuer: string | null): QueryClient {
+  const client = new QueryClient();
   useAuthStore.getState().setAuth({ id: 'me', username: 'admin', email: 'a@example.test', role: 'admin', permissions: [] }, 'token');
   api.get.mockReset().mockResolvedValue({ success: true, data: { issuer, links: [] } });
   render(
-    <ThemeProvider theme={lightTheme}><QueryClientProvider client={new QueryClient()}>
+    <ThemeProvider theme={lightTheme}><QueryClientProvider client={client}>
       <UserDialog open user={null} isSelf={false} onClose={vi.fn()} onSave={onSave} error={null} saving={false} />
     </QueryClientProvider></ThemeProvider>,
   );
   fireEvent.change(screen.getByLabelText(/^Username/), { target: { value: 'kpatel' } });
   fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: 'k@example.test' } });
+  return client;
 }
 
 const create = (): HTMLButtonElement => screen.getByRole('button', { name: 'Create' });
@@ -51,8 +53,8 @@ it('asks for a password first, and sends no link then', async () => {
 });
 
 it('offers no choice while single sign-on is off', async () => {
-  openNew(null);
-  await vi.waitFor(() => { expect(api.get).toHaveBeenCalled(); }, { timeout: 5000 });
+  const client = openNew(null);
+  await waitFor(() => { expect(api.get).toHaveBeenCalledWith('/users/me/identities'); expect(client.isFetching()).toBe(0); });
   expect(screen.queryByRole('radio')).toBeNull();
   expect(screen.getByLabelText(/^Password/)).toBeTruthy();
 });

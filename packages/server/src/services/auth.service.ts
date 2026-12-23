@@ -7,7 +7,7 @@ import { db, type DbTransaction } from '../lib/db.js';
 import { users, sessions, userIdentities } from '../db/schema/index.js';
 import { queryUserStanding, roleLabel } from '../lib/principal.js';
 import { changedSince, lockedOutError, FAILED_ATTEMPT_REASON, recordFailedAttempt, stillAsChecked, type ChangedSince } from '../lib/account-lock.js';
-import { and, eq, or, type SQL } from 'drizzle-orm';
+import { and, eq, or, sql, type SQL } from 'drizzle-orm';
 import { signAccessToken, signRefreshToken, tokenExpiresAt, verifyRefreshToken } from '../lib/jwt.js';
 import { emitAuditEvent } from '../lib/event-emitter.js';
 import { AUDIT_ACTION, USER_KIND, serializeGrants, type GrantEntry } from '@galvanigraph/core-models';
@@ -203,9 +203,9 @@ export interface OpenSession {
   readonly sessionId: string;
 }
 
-/** False when the session is no longer there. */
+/** False when the session is no longer there. A later check that it has already stays. */
 async function markChecked(tx: DbTransaction, { userId, sessionId }: OpenSession, at: Date): Promise<boolean> {
-  const marked = await tx.update(sessions).set({ checkedAt: at })
+  const marked = await tx.update(sessions).set({ checkedAt: sql`GREATEST(${sessions.checkedAt}, ${at}::timestamptz)` })
     .where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId))).returning({ id: sessions.id });
   return marked.length > 0;
 }

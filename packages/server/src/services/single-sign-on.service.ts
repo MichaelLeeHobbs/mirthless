@@ -11,6 +11,7 @@ import { emitAuditEvent } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { beginSignIn, finishSignIn, issuerNameOf, issuerProblem, providerErrorInfo, providerFailure, type Provider, type VerifiedIdentity } from '../lib/oidc.js';
 import { NO_PASSWORD } from '../lib/password.js';
+import { isRecent } from '../lib/recent-check.js';
 import { ServiceError } from '../lib/service-error.js';
 import type { CheckedSession, Checks } from '../lib/single-sign-on-cookies.js';
 import { AuditService } from './audit.service.js';
@@ -111,12 +112,13 @@ interface About {
 /** Records why. */
 type Refuse = (reason: string, about?: About) => void;
 
-/** `session`: whose person was to be checked, or null for a sign-in. */
-function refusals({ ipAddress }: SessionMetadata, session: OpenSession | null): Refuse {
+type RefusedAction = typeof AUDIT_ACTION.USER_LOGIN_FAILED | typeof AUDIT_ACTION.REAUTHENTICATION_FAILED;
+
+/** `checked`: whose person was to be checked, where that is known. */
+function refusals(action: RefusedAction, { ipAddress }: SessionMetadata, checked: OpenSession | null = null): Refuse {
   return (reason, { userId = null, identity, providerCode } = {}) => {
     emitAuditEvent({
-      action: session === null ? AUDIT_ACTION.USER_LOGIN_FAILED : AUDIT_ACTION.REAUTHENTICATION_FAILED, outcome: 'FAILURE',
-      userId: session?.userId ?? userId, ipAddress: ipAddress ?? null,
+      action, outcome: 'FAILURE', userId: checked?.userId ?? userId, ipAddress: ipAddress ?? null,
       attributes: {
         method: 'oidc', reason,
         ...(identity ? { issuer: identity.issuer, subject: identity.subject } : {}),
@@ -135,7 +137,7 @@ async function verifiedBy(provider: Provider, search: string, checks: Checks, re
     return await finishSignIn(provider, address, checks);
   } catch (err) {
     const { unavailable, code } = providerFailure(err);
-    logger.warn({ ...providerErrorInfo(err), issuer: provider.issuer, providerCode: code }, 'A single sign-on could not be finished');
+    logger.warn({ ...providerErrorInfo(err), issuer: provider.issuer, providerCode: code }, 'An answer of the sign-in provider could not be used');
     refuse(unavailable ? 'provider_unavailable' : 'provider_answer_refused', { providerCode: code });
     return unavailable ? SINGLE_SIGN_ON_REFUSAL.UNAVAILABLE : SINGLE_SIGN_ON_REFUSAL.FAILED;
   }
@@ -157,14 +159,32 @@ async function personBack(search: string, checks: Checks, refuse: Refuse): Promi
 
 const identityOf = ({ issuer, subject }: VerifiedIdentity): Identity => ({ issuer, subject });
 
-async function begin(provider: InUse, askEachTime: boolean, session: CheckedSession | null): Promise<StartedSignIn> {
-  const { url, checks } = await beginSignIn(provider, redirectUri(), askEachTime)
+/**
+ * The state of a check. It says which page is told, also when the answer comes without its cookie,
+ * and it is what that page waits for. It is from an address, so it proves nothing.
+ */
+const CHECK_PREFIX = 'check.';
+const CHECK_ID = /^check\.[\w-]{1,100}$/;
+
+async function begin(provider: InUse, session: CheckedSession | null): Promise<StartedSignIn> {
+  const [askEachTime, prefix] = session === null ? [provider.askEachTime, ''] : [true, CHECK_PREFIX];
+  const { url, checks } = await beginSignIn(provider, redirectUri(), askEachTime, prefix)
     .catch((err: unknown) => { throw new ServiceError('UNAVAILABLE', 'The sign-in provider cannot be used right now', undefined, { cause: err }); });
   return { url, checks: { ...checks, issuer: provider.issuer, session } };
 }
 
-/** What the clock of a provider may be behind. */
+/** What the clock of a provider may be off. */
 const CLOCKS_DIFFER_MS = 60 * 1000;
+
+/** Then the time says nothing: an old sign-in would look like one of now. */
+const isAhead = (askedAt: Date): boolean => askedAt.getTime() > Date.now() + CLOCKS_DIFFER_MS;
+
+/** Why an answer does not show that the person was there just now, or null. The provider may answer from an old session of its own, whatever it was asked. */
+function notJustNow(askedAt: Date, startedAt: number): 'auth_time_ahead' | 'not_asked_now' | 'took_too_long' | null {
+  if (isAhead(askedAt)) return 'auth_time_ahead';
+  if (askedAt.getTime() < startedAt - CLOCKS_DIFFER_MS) return 'not_asked_now';
+  return isRecent(askedAt) ? null : 'took_too_long';
+}
 
 const OUTCOME: Readonly<Record<UnconfirmedBecause, IdentityCheckOutcome>> = {
   account_disabled: IDENTITY_CHECK_OUTCOME.REFUSED,
@@ -175,10 +195,10 @@ const OUTCOME: Readonly<Record<UnconfirmedBecause, IdentityCheckOutcome>> = {
 async function confirm(verified: VerifiedIdentity, session: CheckedSession, refuse: Refuse, metadata: SessionMetadata): Promise<IdentityCheckOutcome> {
   const identity = identityOf(verified);
   const askedAt = verified.authenticatedAt;
-  // The provider may answer from an old session of its own, whatever it was asked.
-  if (askedAt === null || askedAt.getTime() < session.startedAt - CLOCKS_DIFFER_MS) {
-    refuse(askedAt === null ? 'no_auth_time' : 'not_asked_now', { identity });
-    return IDENTITY_CHECK_OUTCOME.NOT_ASKED;
+  const doubt = askedAt === null ? 'no_auth_time' : notJustNow(askedAt, session.startedAt);
+  if (askedAt === null || doubt !== null) {
+    refuse(doubt ?? 'no_auth_time', { identity });
+    return doubt === 'took_too_long' ? IDENTITY_CHECK_OUTCOME.FAILED : IDENTITY_CHECK_OUTCOME.NOT_ASKED;
   }
   const confirmed = await AuthService.confirmLinked(identity, askedAt, session);
   if (!confirmed.ok) throw confirmed.error;
@@ -200,7 +220,8 @@ async function isLinked(userId: string, issuer: string): Promise<boolean> {
 
 async function openFor(verified: VerifiedIdentity, refuse: Refuse, metadata: SessionMetadata): Promise<LoginResult | RefusedSignIn> {
   const identity = identityOf(verified);
-  const opened = await AuthService.signInLinked(identity, verified.authenticatedAt, metadata);
+  const askedAt = verified.authenticatedAt;
+  const opened = await AuthService.signInLinked(identity, askedAt !== null && isAhead(askedAt) ? null : askedAt, metadata);
   if (!opened.ok) throw opened.error;
   if ('refused' in opened.value) {
     const { refused, userId } = opened.value;
@@ -261,7 +282,7 @@ export class SingleSignOnService {
     return tryCatch(async () => {
       const provider = await readInUse();
       if (provider === null) throw new ServiceError('NOT_FOUND', 'Single sign-on is off');
-      return begin(provider, provider.askEachTime, null);
+      return begin(provider, null);
     });
   }
 
@@ -282,13 +303,25 @@ export class SingleSignOnService {
       const provider = await readInUse();
       if (provider === null) throw new ServiceError('NOT_FOUND', 'Single sign-on is off');
       if (!(await isLinked(userId, provider.issuer))) throw new ServiceError('CONFLICT', 'Your account is not linked for single sign-on');
-      return begin(provider, true, { userId, sessionId, startedAt: Date.now() });
+      return begin(provider, { userId, sessionId, startedAt: Date.now() });
     });
   }
 
-  static async finishCheck(search: string, checks: Checks, session: CheckedSession, metadata: SessionMetadata): Promise<Result<IdentityCheckOutcome>> {
-    const refuse = refusals(metadata, session);
+  /** Which check an answer of the provider is for, or null when it is for a sign-in. */
+  static checkIn(search: string): string | null {
+    const state = new URLSearchParams(search).get('state');
+    return state !== null && CHECK_ID.test(state) ? state : null;
+  }
+
+  /** `checks`: null in a browser that did not start one, or started it too long ago. */
+  static async finishCheck(search: string, checks: Checks | null, metadata: SessionMetadata): Promise<Result<IdentityCheckOutcome>> {
+    const session = checks?.session ?? null;
+    const refuse = refusals(AUDIT_ACTION.REAUTHENTICATION_FAILED, metadata, session);
     const finished = await tryCatch(async () => {
+      if (checks === null || session === null) {
+        refuse('not_started_here');
+        return IDENTITY_CHECK_OUTCOME.FAILED;
+      }
       const person = await personBack(search, checks, refuse);
       return typeof person === 'string' ? person : confirm(person, session, refuse, metadata);
     });
@@ -298,13 +331,13 @@ export class SingleSignOnService {
 
   /** For an answer in a browser that did not start the sign-in, or started it too long ago. */
   static refuseUnstarted(metadata: SessionMetadata): RefusedSignIn {
-    refusals(metadata, null)('not_started_here');
+    refusals(AUDIT_ACTION.USER_LOGIN_FAILED, metadata)('not_started_here');
     return { refused: SINGLE_SIGN_ON_REFUSAL.FAILED };
   }
 
   /** `search`: the query the browser came back with. `checks`: from its own cookie, which says which provider it was sent to. */
   static async finish(search: string, checks: Checks, metadata: SessionMetadata): Promise<Result<LoginResult | RefusedSignIn>> {
-    const refuse = refusals(metadata, null);
+    const refuse = refusals(AUDIT_ACTION.USER_LOGIN_FAILED, metadata);
     const finished = await tryCatch(async (): Promise<LoginResult | RefusedSignIn> => {
       const person = await personBack(search, checks, refuse);
       return typeof person === 'string' ? { refused: person } : openFor(person, refuse, metadata);

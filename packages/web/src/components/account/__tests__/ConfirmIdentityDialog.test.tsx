@@ -6,7 +6,7 @@ import { ConfirmIdentityDialog } from '../ConfirmIdentityDialog.js';
 import { useAuthStore } from '../../../stores/auth.store.js';
 import { confirmIdentity } from '../../../stores/identity-check.store.js';
 import { signInSignal } from '../../../lib/sign-in-signal.js';
-import { tellOutcome } from '../../../lib/identity-check-channel.js';
+import { onOutcome, tellOutcome } from '../../../lib/identity-check-channel.js';
 
 const fetchMock = vi.fn();
 const PASSWORD_ONLY: IdentityProofs = { password: true, singleSignOn: null };
@@ -94,7 +94,7 @@ describe('ConfirmIdentityDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     expect(await outcome).toBe(false);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls).toEqual([['/api/v1/auth/reauthenticate', expect.objectContaining({ method: 'GET' })]]);
   });
 
   describe('at the provider', () => {
@@ -114,24 +114,62 @@ describe('ConfirmIdentityDialog', () => {
     it('sends a window of its own there, and answers yes when that one says so', async () => {
       const { answer } = await ask(PROVIDER_ONLY);
       expect(screen.queryByLabelText('Your password')).toBeNull();
-      answerWith(200, { success: true, data: { url: 'https://login.example/authorize?x=1' } });
+      answerWith(200, { success: true, data: { url: 'https://login.example/authorize?x=1', id: 'check.mine' } });
 
       start();
 
       await waitFor(() => { expect(opened.location.href).toBe('https://login.example/authorize?x=1'); });
       expect(opened.opener).toBeNull();
       expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/auth/oidc/check', expect.objectContaining({ method: 'POST' }));
-      tellOutcome('confirmed');
+      tellOutcome({ check: 'check.mine', outcome: 'confirmed' });
       expect(await answer).toBe(true);
+    });
+
+    it.each([['before it was asked for here', false], ['while this one waits for its own', true]])('takes no confirmation of another tab, %s', async (_when, waits) => {
+      const { answer } = await ask(BOTH);
+      const answered = vi.fn();
+      void answer.then(answered);
+      if (waits) {
+        answerWith(200, { success: true, data: { url: 'https://login.example/authorize', id: 'check.mine' } });
+        start();
+        await waitFor(() => { expect(opened.location.href).not.toBe(''); });
+      }
+
+      const heard = vi.fn();
+      const stop = onOutcome(heard);
+      for (const outcome of ['confirmed', 'other_person'] as const) tellOutcome({ check: 'check.theirs', outcome });
+      await waitFor(() => { expect(heard).toHaveBeenCalledTimes(2); });
+      stop();
+
+      expect(screen.queryByRole('dialog')).not.toBeNull();
+      expect(screen.queryByText(/somebody that your account is not linked to/)).toBeNull();
+      expect(answered).not.toHaveBeenCalled();
+    });
+
+    it('closes the window before when it is started again', async () => {
+      await ask(BOTH);
+      answerWith(200, { success: true, data: { url: 'https://login.example/authorize', id: 'check.first' } });
+      start();
+      await waitFor(() => { expect(opened.location.href).not.toBe(''); });
+      const second = { opener: {}, location: { href: '' }, close: vi.fn() };
+      openWindow.mockReturnValue(second);
+      answerWith(200, { success: true, data: { url: 'https://login.example/again', id: 'check.second' } });
+
+      start();
+
+      await waitFor(() => { expect(second.location.href).toBe('https://login.example/again'); });
+      expect(opened.close).toHaveBeenCalledTimes(1);
+      expect(second.close).not.toHaveBeenCalled();
     });
 
     it('says why it did not count, and still takes the password', async () => {
       const { answer } = await ask(BOTH);
-      answerWith(200, { success: true, data: { url: 'https://login.example/authorize' } });
+      answerWith(200, { success: true, data: { url: 'https://login.example/authorize', id: 'check.mine' } });
       start();
-      expect(await screen.findByText(/in the window that opened/)).toBeDefined();
+      await waitFor(() => { expect(opened.location.href).not.toBe(''); });
+      expect(screen.getByText(/in the window that opened/)).toBeDefined();
 
-      tellOutcome('other_person');
+      tellOutcome({ check: 'check.mine', outcome: 'other_person' });
 
       expect(await screen.findByText(/somebody that your account is not linked to/)).toBeDefined();
       expect(screen.queryByText(/in the window that opened/)).toBeNull();

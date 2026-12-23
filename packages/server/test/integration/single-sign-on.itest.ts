@@ -3,7 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { LinkedIdentities, SingleSignOnView, UpdateSingleSignOnInput } from '@galvanigraph/core-models';
 import { startProvider, type ProviderPerson, type TestProvider } from '../oidc-provider.js';
 import { apiCall, closeServer, describeIntegration, heldTransactions, issueKey, listen, loadServerModules, userWithRole, waitForBlocked, type ApiAnswer, type ServerModules, type TestUser } from './_setup.js';
@@ -75,7 +75,12 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
     return (await mods.pool.query<{ checked_at: Date | null }>('SELECT checked_at FROM sessions WHERE user_id = $1', [id])).rows;
   }
 
-  const checkedWith = (outcome: string): string => `http://localhost:5173/identity-checked?outcome=${outcome}`;
+  /** What the page of a check is told, and of which one. */
+  function told({ location }: Finished): { readonly outcome: string | null; readonly check: string | null } {
+    const { origin, pathname, searchParams } = new URL(location);
+    expect(origin + pathname).toBe('http://localhost:5173/identity-checked');
+    return { outcome: searchParams.get('outcome'), check: searchParams.get('check') };
+  }
   const now = (): number => Math.floor(Date.now() / 1000);
 
   /** An administrator with a link, whose session has no recent check. */
@@ -87,11 +92,11 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
     return { ...user, sub };
   }
 
-  async function startCheck(who: TestUser): Promise<{ readonly url: string; readonly checks: string }> {
+  async function startCheck(who: TestUser): Promise<{ readonly id: string; readonly url: string; readonly checks: string }> {
     const res = await fetch(`${base}/api/v1/auth/oidc/check`, { method: 'POST', headers: { authorization: `Bearer ${who.token}` } });
     expect(res.status).toBe(200);
-    const { data } = await res.json() as { data: { url: string } };
-    return { url: data.url, checks: cookiesOf(res).get('sso-checks') ?? '' };
+    const { data } = await res.json() as { data: { id: string; url: string } };
+    return { ...data, checks: cookiesOf(res).get('sso-checks') ?? '' };
   }
 
   async function check(who: TestUser, as: ProviderPerson): Promise<Finished> {
@@ -150,13 +155,15 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
     expect(await recorded(user.sub)).toEqual({ action: 'USER_LOGIN', user_id: user.id, reason: null });
   });
 
-  it('counts as a recent check from the time the provider asked the person, and not at all when it does not say', async () => {
+  it('counts as a recent check from the time the provider asked the person, and not at all when it does not say or its clock is far ahead', async () => {
     const user = await linked();
     const asked = Math.floor(Date.now() / 1000) - 120;
 
-    await signIn({ sub: user.sub });
-    expect(await sessionsOf(user.id)).toEqual([{ checked_at: null }]);
-    await mods.pool.query('DELETE FROM sessions WHERE user_id = $1', [user.id]);
+    for (const claims of [{}, { auth_time: asked + 240 }]) {
+      await signIn({ sub: user.sub, ...claims });
+      expect(await sessionsOf(user.id)).toEqual([{ checked_at: null }]);
+      await mods.pool.query('DELETE FROM sessions WHERE user_id = $1', [user.id]);
+    }
     await signIn({ sub: user.sub, auth_time: asked });
     expect(await sessionsOf(user.id)).toEqual([{ checked_at: new Date(asked * 1000) }]);
   });
@@ -268,29 +275,77 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
     const target = await person();
     const promote = (): Promise<ApiAnswer<unknown>> => call(user, 'PUT', `/users/${target.id}`, { role: 'developer' });
     expect((await promote()).json.error?.code).toBe('REAUTH_REQUIRED');
-    const { url, checks } = await startCheck(user);
+    const { id, url, checks } = await startCheck(user);
     expect(new URL(url).searchParams.get('max_age')).toBe('0');
     const asked = now() - 20;
     const answer = provider.signIn(url, { sub: user.sub, auth_time: asked });
 
     const finished = await comeBack(answer, checks);
 
-    expect(finished.location).toBe(checkedWith('confirmed'));
+    expect(told(finished)).toEqual({ outcome: 'confirmed', check: id });
     expect(finished.cookies.has('refreshToken')).toBe(false);
     expect(await sessionsOf(user.id)).toEqual([{ checked_at: new Date(asked * 1000) }]);
     expect((await promote()).status).toBe(200);
     expect(await checksRecorded(user)).toEqual([{ action: 'REAUTHENTICATED', reason: null }]);
-    expect((await comeBack(answer, checks)).location).toBe(checkedWith('failed'));
+    expect(told(await comeBack(answer, checks)).outcome).toBe('failed');
+  });
+
+  it('tells the page of a check, and not the sign-in page, when it comes back without its cookie or with that of a sign-in', async () => {
+    const user = await unchecked();
+    const unstarted = async (): Promise<number> => (await mods.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'REAUTHENTICATION_FAILED' AND attributes->>'reason' = 'not_started_here'`)).rows[0]!.n;
+    const before = await unstarted();
+    const { id, url } = await startCheck(user);
+    const other = await start();
+
+    for (const cookie of [null, other.checks]) {
+      expect(told(await comeBack(provider.signIn(url, { sub: user.sub, auth_time: now() }), cookie))).toEqual({ outcome: 'failed', check: id });
+    }
+
+    await expect.poll(unstarted).toBe(before + 2);
+    expect(await sessionsOf(user.id)).toEqual([{ checked_at: null }]);
+  });
+
+  it('opens no session for a sign-in that comes back with the cookie of a check', async () => {
+    const user = await unchecked();
+    const { url } = await start();
+    const { checks } = await startCheck(user);
+    expect((await comeBack(provider.signIn(url, { sub: user.sub, auth_time: now() }), checks)).location).toBe(refusedAs('failed'));
+    expect(await sessionsOf(user.id)).toEqual([{ checked_at: null }]);
+  });
+
+  it('does not take it when the person needed more than 5 minutes there', async () => {
+    const user = await unchecked();
+    const { url, checks } = await startCheck(user);
+    const answer = provider.signIn(url, { sub: user.sub, auth_time: now() });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5.5 * 60 * 1000 });
+    try {
+      expect(told(await comeBack(answer, checks)).outcome).toBe('failed');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await checksRecorded(user)).toEqual([{ action: 'REAUTHENTICATION_FAILED', reason: 'took_too_long' }]);
+    expect(await sessionsOf(user.id)).toEqual([{ checked_at: null }]);
+  });
+
+  it('keeps a later confirmation by password that was made meanwhile', async () => {
+    const user = await unchecked();
+    const { url, checks } = await startCheck(user);
+    await mods.pool.query(`UPDATE sessions SET checked_at = now() + interval '10 seconds' WHERE user_id = $1`, [user.id]);
+    const later = await sessionsOf(user.id);
+    expect(told(await comeBack(provider.signIn(url, { sub: user.sub, auth_time: now() }), checks)).outcome).toBe('confirmed');
+    expect(await sessionsOf(user.id)).toEqual(later);
   });
 
   it.each([
     ['as someone else, who has an account too', async () => ({ sub: (await linked()).sub, auth_time: now() }), 'other_person', 'other_person'],
     ['and the provider does not say when it asked them', () => Promise.resolve({}), 'not_asked', 'no_auth_time'],
     ['and the provider answers from before', () => Promise.resolve({ auth_time: now() - 120 }), 'not_asked', 'not_asked_now'],
+    ['and the clock of the provider is far ahead', () => Promise.resolve({ auth_time: now() + 120 }), 'not_asked', 'auth_time_ahead'],
+    ['and the provider sends milliseconds', () => Promise.resolve({ auth_time: Date.now() }), 'not_asked', 'auth_time_ahead'],
   ])('does not take it when they sign in there %s', async (_how, claims, outcome, reason) => {
     const user = await unchecked();
 
-    expect((await check(user, { sub: user.sub, ...await claims() })).location).toBe(checkedWith(outcome));
+    expect(told(await check(user, { sub: user.sub, ...await claims() })).outcome).toBe(outcome);
 
     expect(await sessionsOf(user.id)).toEqual([{ checked_at: null }]);
     expect(await checksRecorded(user)).toEqual([{ action: 'REAUTHENTICATION_FAILED', reason }]);
@@ -305,7 +360,7 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
     const { url, checks } = await startCheck(user);
     await mods.pool.query(change, [user.id]);
 
-    expect((await comeBack(provider.signIn(url, { sub: user.sub, auth_time: now() }), checks)).location).toBe(checkedWith(outcome));
+    expect(told(await comeBack(provider.signIn(url, { sub: user.sub, auth_time: now() }), checks)).outcome).toBe(outcome);
     expect(await sessionsOf(user.id)).toEqual([{ checked_at: null }]);
   });
 
@@ -345,8 +400,12 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
     expect((await call(who, 'GET', '/auth/reauthenticate')).json.data).toEqual({ password: false, singleSignOn: { label: 'Hospital account' } });
     expect((await call(who, 'POST', '/auth/reauthenticate', { password: '!' })).json.error).toMatchObject({ code: 'CONFLICT' });
     expect((await call(who, 'POST', '/users/me/password', { currentPassword: '!', newPassword: 'Another-horse-7' })).status).toBe(409);
-    expect((await check(who, { sub, auth_time: now() })).location).toBe(checkedWith('confirmed'));
+    expect(told(await check(who, { sub, auth_time: now() })).outcome).toBe('confirmed');
     expect((await call(who, 'POST', `/users/${admin.id}/identities`, { issuer: 'https://nowhere.example', subject: 'a-sub' })).json.error?.code).toBe('CONFLICT');
+
+    expect((await call(admin, 'POST', `/users/${id}/password`, { newPassword: 'Given-horse-7' })).json.error).toBeUndefined();
+    expect((await login('Given-horse-7')).status).toBe(200);
+    expect((await signIn({ sub })).location).toBe(SIGNED_IN);
   });
 
   it('leaves no account behind when its link cannot be made', async () => {

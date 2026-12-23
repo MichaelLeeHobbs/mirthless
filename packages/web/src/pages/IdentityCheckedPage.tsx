@@ -9,11 +9,12 @@ import { readOutcome, tellOutcome } from '../lib/identity-check-channel.js';
 export function IdentityCheckedPage(): ReactNode {
   const [params] = useSearchParams();
   const outcome = readOutcome(params.get('outcome'));
+  const check = params.get('check');
 
   useEffect(() => {
-    tellOutcome(outcome);
+    if (check !== null) tellOutcome({ check, outcome });
     window.close();
-  }, [outcome]);
+  }, [check, outcome]);
 
   const confirmed = outcome === IDENTITY_CHECK_OUTCOME.CONFIRMED;
   return (

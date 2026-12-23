@@ -50,7 +50,7 @@ Each merges by itself and leaves nothing unused.
 4. The account is the one linked to the identity. The session is opened under the user's row, for an enabled account, with the link **read again there**: a link removed meanwhile gives no session.
 5. The answer sets the refresh cookie and redirects to a fixed page of the web, which calls `/auth/refresh`. No token is ever in a URL, and there is no "return to" parameter.
 
-Every refusal redirects to the sign-in page with one of a few fixed codes. The reason is in the audit log. An error text of the provider is never shown.
+Every refusal redirects to the sign-in page with one of a few fixed codes, and that of a check of an open session to a page that tells the window waiting for it (D-634). The reason is in the audit log. An error text of the provider is never shown.
 
 **The provider asks each time** (`prompt=login`) unless a setting allows it not to. On a shared workstation the next person could otherwise be signed in as the last one with one click. It is a default, not a protection: the person at the browser can take it out of the address.
 

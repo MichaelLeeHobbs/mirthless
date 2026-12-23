@@ -76,6 +76,13 @@ export interface IdentityProofs {
   readonly singleSignOn: { readonly label: string } | null;
 }
 
+export interface StartedIdentityCheck {
+  /** Where its window goes. */
+  readonly url: string;
+  /** Comes back with the outcome: another window of the browser may be at a check too. */
+  readonly id: string;
+}
+
 /** What came of the check of a signed-in person at the provider. */
 export const IDENTITY_CHECK_OUTCOME = {
   CONFIRMED: 'confirmed',

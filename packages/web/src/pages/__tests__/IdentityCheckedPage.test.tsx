@@ -14,10 +14,10 @@ it.each([
   ['<b>anything</b>', 'failed', /did not work/],
 ])('tells the page that waits what the address %s says, and closes', async (inAddress, told, shown) => {
   const heard: string[] = [];
-  const stop = onOutcome((outcome) => { heard.push(outcome); });
-  render(<MemoryRouter initialEntries={[`/identity-checked?outcome=${encodeURIComponent(inAddress)}`]}><IdentityCheckedPage /></MemoryRouter>);
+  const stop = onOutcome(({ check, outcome }) => { heard.push(`${check} ${outcome}`); });
+  render(<MemoryRouter initialEntries={[`/identity-checked?outcome=${encodeURIComponent(inAddress)}&check=check.a1`]}><IdentityCheckedPage /></MemoryRouter>);
 
-  await waitFor(() => { expect(heard).toEqual([told]); });
+  await waitFor(() => { expect(heard).toEqual([`check.a1 ${told}`]); });
   stop();
   expect(closeWindow).toHaveBeenCalledTimes(1);
   expect(screen.getByText(shown)).toBeTruthy();

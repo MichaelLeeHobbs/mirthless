@@ -135,7 +135,7 @@ const PAGES = {
   // The same for someone who can confirm at the sign-in provider too, or only there (D-634).
   'confirm-identity-provider': { url: '/users', click: 'Enable svc-monitor', refused: NEEDS_IDENTITY, gets: { '/auth/reauthenticate': { password: true, singleSignOn: { label: 'Sign in with your hospital account' } } } },
   'confirm-identity-no-password': { url: '/users', click: 'Enable svc-monitor', refused: NEEDS_IDENTITY, gets: { '/auth/reauthenticate': { password: false, singleSignOn: { label: 'Sign in with your hospital account' } } } },
-  'identity-checked': '/identity-checked?outcome=confirmed',
+  'identity-checked': '/identity-checked?outcome=confirmed&check=check.1',
   'user-create-link': { url: '/users', click: [{ last: 'Create User' }, 'Single sign-on only'] },
   // A scoped user whose temporary access ends in half an hour: the banner, and My access.
   'my-access': {
