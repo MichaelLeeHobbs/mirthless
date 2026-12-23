@@ -116,6 +116,36 @@ describe('an SMTP destination whose mail server refuses one of two recipients (#
   });
 });
 
+describe('an SMTP destination with a recipient that cannot be read as an address (#822)', () => {
+  const HOW = [
+    ['sent at once, queuing on failure', 'smtpunread01', 'ON_FAILURE', 'ward@example.com, not-an-address'],
+    ['sent from the queue', 'smtpunread02', 'ALWAYS', 'ward@example.com, not-an-address'],
+    ['the next one has a name', 'smtpunread03', 'NEVER', 'not-an-address, Ward <ward@example.com>'],
+  ] as const;
+
+  it.each(HOW)('reads ERROR when %s, is not sent again, and keeps who got it', async (_how, id, queueMode, to) => {
+    mailServer = await startRefusingSmtpServer();
+
+    const channel = await deployMail(id, to, queueMode);
+    await vi.waitFor(() => { expect(statusOf(channel)).toBe('ERROR'); }, { timeout: 10_000, interval: 10 });
+
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.RESPONSE)).toContain('accepted=ward@example.com, rejected=, unread=not-an-address');
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toBe('1 of 2 recipients cannot be read as an address. The others got the email, so it is not sent again; the response names each');
+    expect(mailServer.taken.map((mail) => mail.recipients)).toEqual([['ward@example.com']]);
+  });
+
+  it('sends nothing, and does not queue, when no recipient can be read', async () => {
+    mailServer = await startRefusingSmtpServer();
+
+    const channel = await deployMail('smtpunread04', 'ward at example.com', 'ON_FAILURE');
+
+    expect(statusOf(channel)).toBe('ERROR');
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toBe('No recipient can be read as an address, so nothing was sent; the response names each');
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.RESPONSE)).toContain('unread=ward at example.com');
+    expect(mailServer.taken).toEqual([]);
+  });
+});
+
 describe('CPI-DST-22: an SMTP destination whose mail server refuses the email itself (#768)', () => {
   const send = async (content: string): ReturnType<SmtpDispatcher['send']> => {
     const dispatcher = mailTo('ward@example.com');

@@ -97,6 +97,7 @@ export {
 } from './javascript/index.js';
 export {
   SmtpDispatcher,
+  readRecipients,
   refusedMail,
   substituteTemplate,
   createNodemailerTransport,

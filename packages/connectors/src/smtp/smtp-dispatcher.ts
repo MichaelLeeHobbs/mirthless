@@ -1,8 +1,9 @@
 import { fillPlaceholders, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
 import { fillAddress } from '../address.js';
-import { attemptSend, RefusedError, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, RefusedError, UnsendableError, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { createRequire } from 'node:module';
 import { withTimeoutSignal } from '../timeout.js';
+import { readRecipients, type Recipients } from './recipients.js';
 
 // The package is ESM, so a bare `require` is undefined at runtime (vitest
 // injects one, which hid this). Load the CJS client library through createRequire.
@@ -44,9 +45,10 @@ export interface SmtpTransport {
 
 export interface SmtpMailOptions {
   readonly from: string;
-  readonly to: string;
-  readonly cc?: string;
-  readonly bcc?: string;
+  /** One recipient each, as nodemailer reads each by itself then. */
+  readonly to: readonly string[];
+  readonly cc?: readonly string[];
+  readonly bcc?: readonly string[];
   readonly subject: string;
   readonly text?: string;
   readonly html?: string;
@@ -76,22 +78,17 @@ export interface SmtpSendResult {
 export type TransportFactory = (config: SmtpDispatcherConfig) => SmtpTransport;
 
 /**
- * Some recipients got the email: a resend would mail them again, so the ERROR is final (D-398). The addresses
- * go only into the response, which is stored with the message as its content is: the error text also reaches
- * alerts and the log.
- */
-/**
  * nodemailer fails a send whose every recipient was refused with `EENVELOPE`, whose text quotes the server's reply,
  * which often holds the address. Nobody got it, so the ERROR is not final; the addresses go only into the response.
  */
-function allRefused(err: unknown): ConnectorResponse | null {
+function allRefused(err: unknown, unread: readonly string[]): ConnectorResponse | null {
   if (!(err instanceof Error) || (err as { code?: unknown }).code !== 'EENVELOPE') return null;
   const rejected = (err as { rejected?: unknown }).rejected;
   if (!Array.isArray(rejected) || !rejected.every((address) => typeof address === 'string')) return null;
   return {
     status: 'ERROR',
-    content: `accepted=, rejected=${rejected.join(', ')}`,
-    errorMessage: `The mail server refused all ${String(rejected.length)} recipients; the response names each`,
+    content: `accepted=, rejected=${rejected.join(', ')}${unreadPart(unread)}`,
+    errorMessage: `The mail server refused all ${String(rejected.length)} recipients${unread.length > 0 ? `, and ${String(unread.length)} more cannot be read as an address` : ''}; the response names each`,
   };
 }
 
@@ -109,13 +106,39 @@ export function refusedMail(err: unknown): RefusedError | null {
   return new RefusedError(err.message, { cause: err });
 }
 
-function partlyRefused(result: SmtpSendResult): ConnectorResponse {
-  const total = result.accepted.length + result.rejected.length;
+/** Who of so many recipients got nothing, and why. */
+function leftOut(rejected: number, unread: number, total: number): string {
+  if (unread === 0) return `The mail server refused ${String(rejected)} of ${String(total)} recipients`;
+  const cannotBeRead = `${String(unread)} of ${String(total)} recipients cannot be read as an address`;
+  return rejected === 0 ? cannotBeRead : `${cannotBeRead}, and the mail server refused ${String(rejected)}`;
+}
+
+function unreadPart(unread: readonly string[]): string {
+  return unread.length > 0 ? `, unread=${unread.join(', ')}` : '';
+}
+
+/**
+ * Some recipients got the email: a resend would mail them again, so the ERROR is final (D-398). The addresses
+ * go only into the response, which is stored with the message as its content is: the error text also reaches
+ * alerts and the log.
+ */
+function partlySent(result: SmtpSendResult, unread: readonly string[]): ConnectorResponse {
+  const total = result.accepted.length + result.rejected.length + unread.length;
   return {
     status: 'ERROR',
-    content: `messageId=${result.messageId}, accepted=${result.accepted.join(', ')}, rejected=${result.rejected.join(', ')}`,
-    errorMessage: `The mail server refused ${String(result.rejected.length)} of ${String(total)} recipients. `
+    content: `messageId=${result.messageId}, accepted=${result.accepted.join(', ')}, rejected=${result.rejected.join(', ')}${unreadPart(unread)}`,
+    errorMessage: `${leftOut(result.rejected.length, unread.length, total)}. `
       + 'The others got the email, so it is not sent again; the response names each',
+    final: true,
+  };
+}
+
+function nobodyToSendTo(unread: readonly string[]): ConnectorResponse {
+  if (unread.length === 0) throw new UnsendableError('The email has no recipient, so nothing was sent');
+  return {
+    status: 'ERROR',
+    content: `accepted=, rejected=${unreadPart(unread)}`,
+    errorMessage: 'No recipient can be read as an address, so nothing was sent; the response names each',
     final: true,
   };
 }
@@ -182,11 +205,16 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
       const body = substituteTemplate(this.config.bodyTemplate, message.content, message);
       const attachments = this.buildAttachments(message);
 
+      const read = (list: string): Recipients => readRecipients(fillAddress(list, message));
+      const [to, cc, bcc] = [read(this.config.to), read(this.config.cc), read(this.config.bcc)] as const;
+      const unread = [to, cc, bcc].flatMap((list) => list.unread);
+      if ([to, cc, bcc].every((list) => list.readable.length === 0)) return nobodyToSendTo(unread);
+
       const mailOptions: SmtpMailOptions = {
         from: fillAddress(this.config.from, message),
-        to: fillAddress(this.config.to, message),
-        ...(this.config.cc ? { cc: fillAddress(this.config.cc, message) } : {}),
-        ...(this.config.bcc ? { bcc: fillAddress(this.config.bcc, message) } : {}),
+        to: to.readable,
+        ...(cc.readable.length > 0 ? { cc: cc.readable } : {}),
+        ...(bcc.readable.length > 0 ? { bcc: bcc.readable } : {}),
         subject,
         ...(this.config.contentType === 'text/html' ? { html: body } : { text: body }),
         ...(attachments.length > 0 ? { attachments } : {}),
@@ -199,7 +227,7 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
         const result = await withTimeoutSignal(
           transport.sendMail(mailOptions), SEND_TIMEOUT_MS, 'SMTP sendMail', signal,
         ).catch((err: unknown) => {
-          const refused = allRefused(err);
+          const refused = allRefused(err, unread);
           if (refused === null) throw refusedMail(err) ?? err;
           return refused;
         });
@@ -215,7 +243,7 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
             errorMessage: 'All recipients rejected',
           };
         }
-        if (rejected > 0) return partlyRefused(result);
+        if (rejected + unread.length > 0) return partlySent(result, unread);
         return {
           status: 'SENT' as const,
           content: `messageId=${result.messageId}, accepted=${String(accepted)}, rejected=${String(rejected)}`,

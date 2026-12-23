@@ -177,7 +177,7 @@ describe('EmailService', () => {
 
       expect(mockSendMail).toHaveBeenCalledWith({
         from: 'alerts@example.com',
-        to: 'admin@example.com, ops@example.com',
+        to: ['admin@example.com', 'ops@example.com'],
         subject: 'Alert: Channel Down',
         text: 'The channel has stopped processing.',
       });
@@ -239,6 +239,29 @@ describe('EmailService', () => {
       expect(result.ok).toBe(false);
       expect(isRefused(result.error)).toBe(refused);
       expect(result.error?.message).toContain(text);
+    });
+
+    it('fails when a recipient cannot be read as an address, and sends to the others (#822)', async () => {
+      mockSmtpSettings();
+
+      const result = await EmailService.sendMail(['lab at example.com', 'Ops <ops@example.com>'], 'Test', 'Body');
+
+      expect(mockSendMail.mock.calls[0]?.[0]).toMatchObject({ to: ['Ops <ops@example.com>'] });
+      expect(isRefused(result.error)).toBe(true);
+      expect(result.error?.message).toBe('These recipients cannot be read as an address: lab at example.com. The other recipients got the email, so it is not sent again');
+    });
+
+    it.each([
+      ['no recipient can be read', ['lab at example.com'], 'These recipients cannot be read as an address: lab at example.com. Nothing was sent'],
+      ['there is none', [], 'The email has no recipient. Nothing was sent'],
+    ])('sends nothing and is not tried again when %s (#822)', async (_when, to, reason) => {
+      mockSmtpSettings();
+
+      const result = await EmailService.sendMail(to, 'Test', 'Body');
+
+      expect(mockSendMail).not.toHaveBeenCalled();
+      expect(isRefused(result.error)).toBe(true);
+      expect(result.error?.message).toBe(reason);
     });
 
     it('closes transport on success', async () => {
@@ -333,7 +356,7 @@ describe('EmailService', () => {
       });
       expect(realSendMail).toHaveBeenCalledWith({
         from: 'alerts@example.com',
-        to: 'admin@example.com',
+        to: ['admin@example.com'],
         subject: 'Subj',
         text: 'Body',
       });

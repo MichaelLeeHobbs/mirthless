@@ -1,5 +1,5 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { createNodemailerTransport, RefusedError, refusedMail, type SmtpTransport as ConnectorSmtpTransport } from '@galvanigraph/connectors';
+import { createNodemailerTransport, readRecipients, RefusedError, refusedMail, type SmtpTransport as ConnectorSmtpTransport } from '@galvanigraph/connectors';
 import { SettingsService } from './settings.service.js';
 import logger from '../lib/logger.js';
 
@@ -57,6 +57,15 @@ function asSwitch(key: SmtpKey, value: string): boolean {
   return value === 'true';
 }
 
+/** Why some recipients got nothing, or null when all of them got the email. */
+function leftOut(rejected: readonly string[], unread: readonly string[]): string | null {
+  const reasons = [
+    ...(rejected.length > 0 ? [`The mail server refused ${rejected.join(', ')}`] : []),
+    ...(unread.length > 0 ? [`These recipients cannot be read as an address: ${unread.join(', ')}`] : []),
+  ];
+  return reasons.length > 0 ? reasons.join('. ') : null;
+}
+
 export class EmailService {
   static async getSmtpConfig(): Promise<Result<SmtpConfig>> {
     return tryCatch(async () => {
@@ -91,13 +100,14 @@ export class EmailService {
       }
 
       const config = configResult.value;
+      const { readable, unread } = readRecipients(to.join(', '));
+      if (readable.length === 0) throw new RefusedError(`${leftOut([], unread) ?? 'The email has no recipient'}. Nothing was sent`);
       const transport = transportFactory(config);
       try {
-        const { rejected } = await transport.sendMail({ from: config.from, to: to.join(', '), subject, text: body, ...(signal && { signal }) })
+        const { rejected } = await transport.sendMail({ from: config.from, to: readable, subject, text: body, ...(signal && { signal }) })
           .catch((err: unknown) => { throw refusedMail(err) ?? err; });
-        if (rejected.length > 0) {
-          throw new RefusedError(`The mail server refused ${rejected.join(', ')}. The other recipients got the email, so it is not sent again`);
-        }
+        const reason = leftOut(rejected, unread);
+        if (reason !== null) throw new RefusedError(`${reason}. The other recipients got the email, so it is not sent again`);
         logger.info({ to }, 'Alert email sent');
       } finally {
         transport.close();
