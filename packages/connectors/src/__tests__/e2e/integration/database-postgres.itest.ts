@@ -522,6 +522,53 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
       expect(source.rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
     });
 
+    it('sends the rows of a query that writes what it returns once, when compareColumns leave that out (#881)', async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, version int NOT NULL DEFAULT 1, taken timestamptz, done boolean NOT NULL DEFAULT false)`);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const selectQuery = `UPDATE ${TABLE} SET taken = clock_timestamp() WHERE id IN (SELECT id FROM ${TABLE} WHERE NOT done ORDER BY id FOR UPDATE SKIP LOCKED) RETURNING id, version, taken`;
+      const updateQuery = `UPDATE ${TABLE} SET done = true WHERE id = \${id} AND version = \${version}`;
+      const source = await start({ selectQuery, updateQuery, compareColumns: 'id, version' }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      second.open();
+
+      await expect.poll(doneIds).toEqual([1, 2]);
+      expect(source.rows.map((row) => row['id'])).toEqual([1, 2]);
+      expect(source.log.warnings).toEqual([]);
+    });
+
+    it('leaves a corrected row for the next start when it is stopped as the connection breaks, for a query that may write (#881)', async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, note text, done boolean NOT NULL DEFAULT false)`);
+      await sql('CREATE OR REPLACE FUNCTION itest_db_due(id int) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$');
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const settings = {
+        selectQuery: `SELECT id, note, xmin::text AS version FROM ${TABLE} WHERE NOT done AND itest_db_due(id) ORDER BY id`,
+        updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id} AND xmin::text = \${version}`,
+        compareColumns: 'id, version',
+      };
+      const source = await start(settings, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const corrected = sql(`UPDATE ${TABLE} SET note = 'right' WHERE id = 1`);
+      await expect.poll(() => sql("SELECT 1 AS waits FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).toHaveLength(1);
+      const stopped = source.receiver.onStop();
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      second.open();
+      await corrected;
+      await stopped;
+
+      expect(await doneIds()).toEqual([2]);
+      expect(source.log.warnings.filter(({ msg }) => msg.startsWith('Rows were sent and are not marked')).map(({ obj }) => obj)).toEqual([expect.objectContaining({ rows: 1 })]);
+
+      const next = await start(settings);
+      await expect.poll(doneIds).toEqual([1, 2]);
+      expect(next.rows).toEqual([expect.objectContaining({ id: 1, note: 'right' })]);
+      expect(next.log.warnings).toEqual([]);
+    });
+
     it('fails the transaction that held it, and runs the next one', async () => {
       const lost = await lossy.transaction(async (tx) => {
         await end((await tx.query(PID, [])).rows[0]?.['pid']);

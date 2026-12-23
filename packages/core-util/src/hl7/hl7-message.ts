@@ -1,5 +1,5 @@
 import {
-  type Hl7Encoding, detectEncoding, encodingCharsString, splitSegments, escapeValue, unescapeValue, escapeStructural,
+  type Hl7Encoding, detectEncoding, isSameEncoding, splitSegments, escapeValue, unescapeValue, escapeStructural,
   hexEscapeCharset,
 } from './hl7-encoding.js';
 import { numbered, parsePath, type Hl7Path } from './hl7-path.js';
@@ -239,9 +239,7 @@ export class Hl7Message {
   }
 
   private textToCopy(segment: Hl7Segment): string {
-    const other = segment.owner.encoding;
-    const same = other.fieldSep === this._encoding.fieldSep && encodingCharsString(other) === encodingCharsString(this._encoding);
-    if (!same) throw new Error('The other message has other encoding characters: insert the name of the segment and set its fields');
+    if (!isSameEncoding(segment.owner.encoding, this._encoding)) throw new Error('The other message has other encoding characters: insert the name of the segment and set its fields');
     return segment.toString();
   }
 

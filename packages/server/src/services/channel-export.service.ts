@@ -1,7 +1,7 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { ALL_CHANNELS, toScriptLanguage, type ChannelExport, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
-import { db } from '../lib/db.js';
+import { db, type DbReader } from '../lib/db.js';
 import { nextNumber } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
@@ -113,13 +113,15 @@ function channelToExportEntry(detail: ChannelDetail, { nextMetaDataId, pending }
 
 const MAX_CHANNELS = 10000;
 
-/** Null: there is no such channel. In one snapshot, or a save meanwhile could give a mixture of two revisions. */
+/** Null: there is no such channel. The reader must see one revision only: a snapshot, or a transaction that has locked the channel. */
+export async function exportEntryOf(id: string, reader: DbReader): Promise<ChannelExportEntry | null> {
+  const detail = foundOrThrow(await ChannelService.getById(id, reader));
+  const state = foundOrThrow(await ChannelService.getImportState(id, reader));
+  return detail === null || state === null ? null : channelToExportEntry(detail, state);
+}
+
 function entryOf(id: string): Promise<ChannelExportEntry | null> {
-  return db.transaction(async (tx) => {
-    const detail = foundOrThrow(await ChannelService.getById(id, tx));
-    const state = foundOrThrow(await ChannelService.getImportState(id, tx));
-    return detail === null || state === null ? null : channelToExportEntry(detail, state);
-  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  return db.transaction((tx) => exportEntryOf(id, tx), { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
 /** Null: deleted after the list was read, so not missing from the export. */

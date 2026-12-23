@@ -247,6 +247,11 @@ const HL7_RAW = [
   'ZLB|ANALYZER 4^Bench B|OK',
 ].join('\r');
 
+/** What a transformer could make of it: a comment is gone, the results are numbered again, and a segment is new. */
+const HL7_TRANSFORMED = HL7_RAW.split('\r').filter((s) => !s.startsWith('OBX|2')).join('\r')
+  .replace('OBX|3|', 'OBX|2|').replace('|NORTH|EHR|', '|NORTH|EHR_PROD|').replace('^MR~900441^^^HOSP^PI', '^MR').replace('TESTPATIENT^ALEX^Q', 'TESTPATIENT^ALEX')
+  .replace('g/dL|13.0-17.0|', 'g/L|130-170|').replace('||9.1|', '||91|').replace('ANALYZER 4^Bench B', 'ANALYZER 4 ^Bench B') + '\rZDS|1.2.840.113619.2.55.3.604688119^NORTH';
+
 const SCRIPT_LOG = JSON.stringify({
   runsLeftOut: 0,
   runs: [
@@ -472,7 +477,7 @@ export function route(pathname, search) {
   if (p === '/channels/c7') return sftpDetail;
   if (p === '/channels/c1/messages' || p === '/channels/c5/messages') return { items: messages, total: 48211, limit: 25, offset: 0 };
   const opened = messages.find((m) => p === `/channels/c1/messages/${String(m.messageId)}` || p === `/channels/c5/messages/${String(m.messageId)}`);
-  if (opened) return { ...opened, serverId: 'server-01', lineage: { original: opened.messageId === 48211 ? { messageId: 48102, stored: true } : null, later: [], moreLater: false }, connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? (opened.messageId === 48211 ? { raw: HL7_RAW, scriptLog: SCRIPT_LOG } : { scriptLog: SCRIPT_LOG }) : STORED_ANSWER })) };
+  if (opened) return { ...opened, serverId: 'server-01', lineage: { original: opened.messageId === 48211 ? { messageId: 48102, stored: true } : null, later: [], moreLater: false }, connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? (opened.messageId === 48211 ? { raw: HL7_RAW, transformed: HL7_TRANSFORMED, scriptLog: SCRIPT_LOG } : { scriptLog: SCRIPT_LOG }) : STORED_ANSWER })) };
   if (p === '/messages') {
     const items = search.includes('status=ERROR') ? traffic.filter((t) => t.status === 'ERROR') : traffic;
     return { items, total: items.length, limit: 25, offset: 0 };
@@ -512,8 +517,9 @@ export function route(pathname, search) {
   if (p === '/collections/k1') return collection;
   if (p === '/collections/k1/records') return { items: collectionRecords, total: 214 };
   if (p === '/datasources') return [
-    { id: 'ds1', name: 'ehr-replica', description: 'Read-only EHR reporting replica', driver: 'postgres', host: 'ehr-replica.example.test', port: 5432, database: 'ehr', user: 'galvanigraph_ro', readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 10000, maxRows: 1000, createdAt: ago(90000), updatedAt: ago(9000) },
-    { id: 'ds2', name: 'lis-orders', description: 'Orders of the laboratory system', driver: 'sqlserver', host: 'lis-db.example.test\\LAB', port: 1433, database: 'lis', user: 'galvanigraph', readOnly: false, tls: true, maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
+    { id: 'ds3', name: 'billing', description: 'Billing codes', driver: 'mysql', host: 'billing-db.example.test', port: 3306, database: 'billing', user: 'galvanigraph_ro', readOnly: true, tls: false, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
+    { id: 'ds1', name: 'ehr-replica', description: 'Read-only EHR reporting replica', driver: 'postgres', host: 'ehr-replica.example.test', port: 5432, database: 'ehr', user: 'galvanigraph_ro', readOnly: true, tls: true, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 10000, maxRows: 1000, createdAt: ago(90000), updatedAt: ago(9000) },
+    { id: 'ds2', name: 'lis-orders', description: 'Orders of the laboratory system', driver: 'sqlserver', host: 'lis-db.example.test\\LAB', port: 1433, database: 'lis', user: 'galvanigraph', readOnly: false, tls: true, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
   ];
   if (p === '/global-map') return [
     { key: 'lastAdtSequence', value: '48211', updatedAt: ago(1) },

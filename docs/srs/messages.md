@@ -45,6 +45,7 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 | MSG-SRCH-09 | The system shall show a stored HL7 v2 message segment by segment, whatever its segment endings, delimiters or batch envelope, with the path and name of each field, and the path shown shall be the one a script reads that value by. | P2 | Test | Proposed |
 | MSG-SRCH-10 | The system shall let a reader of a stored HL7 v2 message find a field by its path, its name or its value, and copy its path in the form a script takes. | P2 | Test | Proposed |
 | MSG-SRCH-11 | The system shall show and copy the text of a stored HL7 v2 message exactly as it is stored, with the end of each line and every character that has no shape of its own made visible, also when the message is malformed or holds a value of 5 MB. | P2 | Test | Proposed |
+| MSG-SRCH-12 | The system shall compare any two stored stages of a message, also of two connectors: HL7 v2 by path, with one line for each value that differs and one for each segment that only one of them has, and any other content as text. | P2 | Test | Proposed |
 
 - MSG-SRCH-01: source: docs/user/capabilities.md "Browse and search a channel's messages" (Yes); D-027. The page limit of 100 is the API's and is left to the REST API area.
 - MSG-SRCH-02: source: ROADMAP N4; docs/user/capabilities.md "Search by regex, error and send attempts" (Partial); docs/design/13-non-connector-gap-analysis.md "Message search operators".
@@ -54,8 +55,9 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 - MSG-SRCH-06: source: D-156 (a content search cannot match inside encrypted content). The message browser turns text search off on a channel that encrypts; the API and a channel whose encryption setting was changed do not say it. The rule is from AGENTS.md "Fail safe, not silent".
 - MSG-SRCH-07: source: docs/design/18-voice-of-the-user.md "MSG1 search" (slow search is the theme); docs/srs/README.md "Find one message among millions". No source gives a number; 5 seconds and 10 million are placeholders.
 - MSG-SRCH-08: source: docs/design/06-web-admin.md "Message Browser"; docs/user/capabilities.md "View and download attachments" (Yes); docs/user/quickstart-first-channel.md step 7. Script log output in the browser (#164) is left to Monitoring and Scripting. Issue #838: JSON is laid out in lines, with every number, key and string as stored.
-- MSG-SRCH-09: source: issue #351; ROADMAP V10; D-578, which names the source of the field names and says which segments have none. The issue also asks for comparing two stages, which is issue #834.
+- MSG-SRCH-09: source: issue #351; ROADMAP V10; D-578, which names the source of the field names and says which segments have none. The issue also asks for comparing two stages, which is MSG-SRCH-12.
 - MSG-SRCH-10, MSG-SRCH-11: source: issue #351; D-578. The issue states no time for a 5 MB field; the test allows 2 seconds to open it.
+- MSG-SRCH-12: source: issue #834, split off from #351; D-646.
 
 ## Reprocess and resend (REP)
 
