@@ -58,6 +58,7 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-API-10 | A NaN, an infinite number or a date that is not valid that a script puts in a map, alone or inside an object or a list, shall reach every later script and destination as the text of its name, and never as null. | P1 | Test | Proposed |
 | SCR-API-11 | When a script gives a NaN, an infinite number or a date that is not valid in the options of an HTTP request, the parameters of a database query, or the fields, conditions, changes or options of a collection, the system shall fail the call with an error that names its place, and shall send, store and change nothing. | P1 | Test | Proposed |
 | SCR-API-12 | When a message or another value that a script returns holds a NaN, an infinite number or a date that is not valid, the system shall write null for it and name the place of the first one in the log of the script. | P2 | Test | Proposed |
+| SCR-API-13 | When the system cannot read the answer to a script's HTTP call as it was sent, the call shall return what could be read together with the reason, which holds none of the answer. | P1 | Test | Proposed |
 
 - SCR-API-01: source: docs/user/scripting-api.md "HL7 helpers"; docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes), "X12 messages read and edited by path" (Partial); D-218, D-224, D-244, D-258. Exact parsing rules are in Data types.
 - SCR-API-02: source: docs/user/capabilities.md "Channel, connector, response, global and configuration maps" (Yes); docs/user/scripting-api.md "Maps"; D-191. How long shared maps keep values is in Shared data.
@@ -71,6 +72,7 @@ What people can write inside a channel and what the system promises about it: la
 - SCR-API-10: source: #724, D-510; D-275 for the names in a filled `${name}`.
 - SCR-API-11: source: #727, D-542.
 - SCR-API-12: source: #727, D-542; null is what `JSON.stringify` writes.
+- SCR-API-13: source: #758; it applies D-514, which is for the answers that destinations get.
 
 ## Limits and isolation (ISO)
 
