@@ -136,6 +136,12 @@ export class MysqlPool implements DatabasePool {
   private connectMs = 0;
   /** Connections whose session limits are set, by their underlying connection. */
   private readonly sessions = new WeakMap<object, Session>();
+  /**
+   * What closes a connection that nobody used for a while, by its underlying connection. mysql2 does it itself only for
+   * a pool that keeps fewer idle connections than it may open, and then also closes some that were used a moment ago.
+   */
+  private readonly idle = new WeakMap<object, NodeJS.Timeout>();
+  private idleMs = 0;
   /** What runs on the pool. */
   private inUse = new Set<Promise<unknown>>();
 
@@ -143,6 +149,7 @@ export class MysqlPool implements DatabasePool {
     return tryCatch(async () => {
       this.serverMs = config.statementTimeoutMs ?? STOPPED_STATEMENT_TIMEOUT_MS;
       this.connectMs = config.connectionTimeoutMs;
+      this.idleMs = config.idleTimeoutMs;
       this.options = {
         host: config.host,
         port: config.port,
@@ -159,7 +166,7 @@ export class MysqlPool implements DatabasePool {
         dateStrings: true,
       };
       this.inUse = new Set();
-      this.pool = mysql.createPool({ ...this.options, connectionLimit: config.maxConnections, idleTimeout: config.idleTimeoutMs });
+      this.pool = mysql.createPool({ ...this.options, connectionLimit: config.maxConnections, gracefulEnd: true });
       await this.finish(await this.connection());
     });
   }
@@ -176,7 +183,7 @@ export class MysqlPool implements DatabasePool {
       return await withTimeout(asked, this.connectMs, 'MySQL connection');
     } catch (err) {
       if (!(err instanceof TimeoutError)) throw err;
-      asked.then((late) => { late.release(); }, () => undefined);
+      asked.then((late) => { this.release(late); }, () => undefined);
       throw new Error(`No connection to the MySQL server within ${plural(this.connectMs / 1_000, 'second')}, so the statement was not run`, { cause: err });
     }
   }
@@ -188,6 +195,7 @@ export class MysqlPool implements DatabasePool {
       throw text === undefined ? err : new Error(text, { cause: err });
     });
     const underlying = underlyingOf(connection);
+    clearTimeout(this.idle.get(underlying));
     const known = this.sessions.get(underlying);
     if (known) return { connection, session: known, lost: false, stopped: false, marked: false, otherRole: false };
     try {
@@ -225,7 +233,14 @@ export class MysqlPool implements DatabasePool {
     const close = on.lost || on.stopped || on.otherRole;
     if (on.marked && !close) await this.reset(on);
     if (close || on.lost) on.connection.destroy();
-    else on.connection.release();
+    else this.release(on.connection);
+  }
+
+  private release(connection: mysql.PoolConnection): void {
+    const underlying = underlyingOf(connection);
+    clearTimeout(this.idle.get(underlying));
+    this.idle.set(underlying, setTimeout(() => { void connection.end(); }, this.idleMs).unref());
+    connection.release();
   }
 
   /**
