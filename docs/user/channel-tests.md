@@ -32,7 +32,7 @@ Both versions get what the message had: its text, its source map, the time it wa
 
 - **A script that asks another system makes a message not comparable.** What `httpFetch`, `dbQuery`, `routeMessage`, `getResource` or a collection gave is not stored with a message. Save a test case for those, which says what they give. The same goes for a script that reads the HTTP status or headers of an answer.
 - **Changed connector settings are named, and not tested.** A new address or a changed login shows only when the channel is deployed.
-- **The channel has to keep its messages.** With a [storage mode](channel-storage.md) that does not store the source's raw message and source map, there is nothing to run.
+- **The channel has to keep its messages.** With a storage mode that does not store the source's raw message and source map, there is nothing to run.
 - **The page also says when the deployed channel gives something else now than what is stored.** The message may have gone through an earlier version, or a map has changed since.
 
 It needs `channels:write` and `messages:read` on the channel. What the channel uses of the configuration map and the global map is read only for someone who may read those (`config_map:read`, `global_map:read`).

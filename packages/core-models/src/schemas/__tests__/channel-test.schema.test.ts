@@ -37,6 +37,8 @@ describe('A case of a channel test', () => {
 
     expect(problems({ answers: [sent, sent] })).toEqual(['answers']);
     expect(problems({ answers: [{ ...sent, error: 'no' }] })).toEqual(['answers.0']);
+    expect(problems({ answers: [{ ...sent, statusCode: 201, headers: { location: '/7', 'set-cookie': ['a', 'b'] } }] })).toEqual([]);
+    expect(problems({ answers: [{ metaDataId: 1, status: 'ERROR', error: 'no', statusCode: 500 }] })).toEqual(['answers.0']);
     expect(problems({ answers: [{ metaDataId: 1, status: 'ERROR', error: 'no', final: true }] })).toEqual([]);
     expect(problems({ answers: [{ metaDataId: 0, status: 'SENT' }] })).toEqual(['answers.0.metaDataId']);
   });
