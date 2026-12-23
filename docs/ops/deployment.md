@@ -94,6 +94,11 @@ Source connectors (TCP/MLLP, DICOM, HTTP sources) open their own ports inside th
   `--stop-timeout 45` (the default is 10), and Kubernetes
   `terminationGracePeriodSeconds: 45` (the default is 30).
 - Capacity: [Soak test](soak-test.md) baseline (memory, latency, database growth at 100 msg/s).
+- When PostgreSQL runs on another machine and the network between them drops without an
+  error, a statement waits up to 60 seconds longer than `DATABASE_STATEMENT_TIMEOUT_MS`
+  (3 minutes by default) and then fails. A connection that only waits is given up after about
+  20 seconds. With the limit set to 0, a statement sent after the drop waits until TCP gives
+  up, about 15 minutes on Linux, as does one of the job queue, which has connections of its own.
 - Backups: [Backup & restore](backup-restore.md).
 - Before carrying PHI: work through the operator checklist in
   [HIPAA / security checklist](hipaa-security-checklist.md) and set up TLS per
