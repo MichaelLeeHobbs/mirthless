@@ -3,6 +3,7 @@
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { compileTransformerStepsToScript } from '@galvanigraph/engine';
+import { convertMapper, messageViews, pairList, type StepReading } from './mirth-mapper.js';
 import { getBoolean, getNestedRecord, getNumber, getString, toRecordList } from './mirth-xml.js';
 
 type TransformerStep = ChannelExportEntry['transformers'][number]['steps'][number];
@@ -54,7 +55,7 @@ function dataTypes(transformer: Record<string, unknown>): readonly [string, stri
 export function transforms(destination: Record<string, unknown>): boolean {
   const transformer = getNestedRecord(destination, 'transformer') ?? {};
   const [inbound, outbound] = dataTypes(transformer);
-  return inbound !== outbound || transformerSteps(transformer).some((s) => s.enabled);
+  return inbound !== outbound || scriptElements(transformer, 'steps', 'step').some(({ node }) => getBoolean(node, 'enabled', true));
 }
 
 function mapTransformerStepType(type: string | null): string {
@@ -64,13 +65,6 @@ function mapTransformerStepType(type: string | null): string {
   if (upper.includes('MAPPER') || upper === 'MAPPER') return 'MAPPER';
   if (upper.includes('MESSAGE_BUILDER') || upper === 'MESSAGEBUILDERSTEP') return 'MESSAGE_BUILDER';
   return upper;
-}
-
-/** A Mirth list of `Pair`s, whose elements are named by the pair's class. */
-function pairList(node: unknown): ReadonlyArray<readonly [string, string]> {
-  if (!isPlainObject(node)) return [];
-  return Object.values(node).flatMap(toRecordList)
-    .map((pair) => [getString(pair, 'left') ?? '', getString(pair, 'right') ?? ''] as const);
 }
 
 /**
@@ -85,31 +79,55 @@ function messageBuilderScript(step: Record<string, unknown>): string | null {
   return `${segment} = validate(${orEmptyText('mapping')}, ${orEmptyText('defaultValue')}, new Array(${replacements}));`;
 }
 
-function transformerStep({ className, node }: ScriptElement): TransformerStep {
+function plainStep({ className, node }: ScriptElement): TransformerStep {
   const type = mapTransformerStepType(className ?? getString(node, 'type'));
   return {
     enabled: getBoolean(node, 'enabled', true),
     name: getString(node, 'name'),
     type,
     script: getString(node, 'script') ?? (type === 'MESSAGE_BUILDER' ? messageBuilderScript(node) : null),
-    sourceField: getString(node, 'sourceField') ?? getString(node, 'field'),
-    targetField: getString(node, 'targetField') ?? getString(node, 'variable'),
-    defaultValue: getString(node, 'defaultValue'),
-    mapping: getString(node, 'mapping'),
+    sourceField: null,
+    targetField: null,
+    targetMap: null,
+    defaultValue: null,
+    replacements: null,
   };
 }
 
-export function transformerSteps(transformer: Record<string, unknown>): TransformerStep[] {
-  return scriptElements(transformer, 'steps', 'step').map(transformerStep);
+/** In the place of a step with no equivalent, so that it fails on every message instead of being skipped (D-207). */
+function failing(step: TransformerStep, what: string): TransformerStep {
+  return { ...step, type: 'JAVASCRIPT', script: `throw new Error(${JSON.stringify(`Not imported from Mirth: ${what}. Rewrite it here.`)});` };
 }
 
-function runnable(step: TransformerStep): boolean {
-  return compileTransformerStepsToScript([{ ...step, enabled: true }]).ok;
+export interface ConvertedSteps {
+  readonly steps: readonly TransformerStep[];
+  /** The enabled ones with no equivalent, and why: `the step "Id" (Mapper), which ...`. */
+  readonly refused: ReadonlyMap<TransformerStep, string>;
 }
 
-export function unrunnableStepWarnings(steps: readonly TransformerStep[], channelName: string): string[] {
+export function transformerSteps(transformer: Record<string, unknown>, reading: StepReading): ConvertedSteps {
+  const views = messageViews(transformer, dataTypes(transformer)[0], reading);
+  const refused = new Map<TransformerStep, string>();
+  const steps = scriptElements(transformer, 'steps', 'step').map((element) => {
+    const step = plainStep(element);
+    if (step.type !== 'MAPPER') return step;
+    const converted = convertMapper(element.node, views, reading.of === 'response');
+    if (typeof converted !== 'string') return { ...step, ...converted };
+    const what = `the step "${step.name ?? ''}" (Mapper), which GalvaniGraph cannot run: ${converted}`;
+    const replaced = failing(step, what);
+    if (step.enabled) refused.set(replaced, what);
+    return replaced;
+  });
+  return { steps, refused };
+}
+
+function runnable(step: TransformerStep, dataType: string): boolean {
+  return compileTransformerStepsToScript([{ ...step, enabled: true }], dataType).ok;
+}
+
+export function unrunnableStepWarnings(steps: readonly TransformerStep[], dataType: string, channelName: string): string[] {
   return steps
-    .filter((s) => s.enabled && !runnable(s))
+    .filter((s) => s.enabled && !runnable(s, dataType))
     .map((s) => `Channel "${channelName}": GalvaniGraph cannot run the transformer step "${s.name ?? ''}" (${s.type}); the channel will not deploy until it is rewritten or disabled`);
 }
 
@@ -129,23 +147,22 @@ const NO_RESPONSE_TRANSFORMER: ResponseTransformer = { script: null, holds: [], 
 const DECIDES_DELIVERY = ['responseStatus', 'throw'] as const;
 
 /** A destination has one response transformer script and no steps, so Mirth's enabled steps become one script. */
-export function responseTransformer(destination: Record<string, unknown>): ResponseTransformer {
+export function responseTransformer(destination: Record<string, unknown>, dataType: string): ResponseTransformer {
   const node = getNestedRecord(destination, 'responseTransformer');
-  const steps = node ? transformerSteps(node) : [];
+  const { steps, refused } = node ? transformerSteps(node, { dataType, rows: false, of: 'response' }) : { steps: [], refused: new Map<TransformerStep, string>() };
   const enabled = steps.filter((s) => s.enabled);
   if (!node || enabled.length === 0) return NO_RESPONSE_TRANSFORMER;
   const of = `the response transformer of "${getString(destination, 'name') ?? ''}"`;
-  const holds: string[] = [];
+  const holds = [...refused.values()].map((what) => `${of} has ${what}`);
   const parts = enabled.map((step) => {
-    if (runnable(step)) return step;
+    if (runnable(step, dataType)) return step;
     const what = `the step "${step.name ?? ''}" (${step.type})`;
     holds.push(`${of} has ${what}, which GalvaniGraph cannot run`);
-    // In its place, so that it fails on every answer instead of being skipped (D-207).
-    return { ...step, type: 'JAVASCRIPT', script: `throw new Error(${JSON.stringify(`Not imported from Mirth: ${what}. Rewrite it here.`)});` };
+    return failing(step, what);
   });
-  const decides = DECIDES_DELIVERY.filter((word) => enabled.some((step) => new RegExp(`\\b${word}\\b`).test(step.script ?? '')));
+  const decides = DECIDES_DELIVERY.filter((word) => enabled.some((step) => !refused.has(step) && new RegExp(`\\b${word}\\b`).test(step.script ?? '')));
   if (decides.length > 0) holds.push(`${of} uses ${decides.join(' and ')}, which decides in Mirth whether the message was delivered and cannot here`);
-  const compiled = compileTransformerStepsToScript(parts);
+  const compiled = compileTransformerStepsToScript(parts, dataType);
   return {
     script: compiled.ok ? compiled.value : null,
     holds,

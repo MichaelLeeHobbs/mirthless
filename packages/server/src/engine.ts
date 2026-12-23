@@ -1796,7 +1796,7 @@ export class EngineManager {
       );
     }
 
-    const sourceTransformerScript = unwrapGenerated(compileTransformerStepsToScript(ftData.sourceTransformerSteps), `${channel.name} source transformer`);
+    const sourceTransformerScript = unwrapGenerated(compileTransformerStepsToScript(ftData.sourceTransformerSteps, channel.inboundDataType), `${channel.name} source transformer`);
     if (sourceTransformerScript) {
       scripts['sourceTransformer'] = await this.compileWithTemplates(
         sourceTransformerScript, 'sourceTransformer', templates, `${channel.name}/sourceTransformer.ts`,
@@ -1853,7 +1853,7 @@ export class EngineManager {
 
       const destTransformerSteps = ftData.destinationTransformerSteps.get(d.id);
       if (destTransformerSteps) {
-        const txScript = unwrapGenerated(compileTransformerStepsToScript(destTransformerSteps), `${channel.name}/${d.name} transformer`);
+        const txScript = unwrapGenerated(compileTransformerStepsToScript(destTransformerSteps, channel.inboundDataType), `${channel.name}/${d.name} transformer`);
         if (txScript) {
           destScripts['transformer'] = await this.compileWithTemplates(
             txScript, 'destinationTransformer', templates, `${channel.name}/${d.name}/transformer.ts`,

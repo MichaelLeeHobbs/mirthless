@@ -548,7 +548,8 @@ async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: re
           sourceField: s.sourceField,
           targetField: s.targetField,
           defaultValue: s.defaultValue,
-          mapping: s.mapping,
+          targetMap: s.targetMap ?? null,
+          replacements: s.replacements ?? null,
         })),
       );
     }

@@ -97,7 +97,8 @@ function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
         sourceField: s.sourceField,
         targetField: s.targetField,
         defaultValue: s.defaultValue,
-        mapping: s.mapping,
+        targetMap: s.targetMap,
+        replacements: s.replacements === null ? null : [...s.replacements],
       })),
     })),
   };

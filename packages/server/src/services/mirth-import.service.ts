@@ -26,6 +26,7 @@ import { databaseReaderHold, databaseReaderWarnings } from './mirth-database-rea
 import { databaseUrlHolds, databaseUrlProperties, databaseUrlWarnings } from './mirth-database-url.js';
 import { dataTypeChanges, dataTypeWarnings } from './mirth-data-types.js';
 import { httpListenerHold, httpListenerProperties, httpListenerWarnings, httpSenderHold, httpSenderProperties, httpSenderWarnings } from './mirth-http.js';
+import type { StepReading } from './mirth-mapper.js';
 import { mirthOnlyWarning } from './mirth-only-constructs.js';
 import {
   ackWarnings, attachmentHolds, attachmentWarnings, backupHolds, backupWarnings, exportDataWarnings,
@@ -317,7 +318,8 @@ function convertChannel(
     batchRefusal({ inboundDataType, sourceConnectorType: sourceConnectorResult.type, sourceConnectorProperties }),
     storageRefusal({ messageStorageMode, responseMode: response.responseMode, destinations }),
   ];
-  const allHolds = [...disabling, ...refusals.filter((why) => why !== null)];
+  const { transformers, holds: stepHolds } = convertTransformers(mirthChannel, { dataType: inboundDataType, rows: sourceConnectorResult.type === 'DATABASE' });
+  const allHolds = [...disabling, ...stepHolds, ...refusals.filter((why) => why !== null)];
   const holds = channelEnabled(mirthChannel) ? allHolds : [];
   const enabled = channelEnabled(mirthChannel) && holds.length === 0;
   const description = withHoldNote(getString(mirthChannel, 'description'), holds);
@@ -325,8 +327,6 @@ function convertChannel(
   const outboundDataType = extractDataType(sourceConnector, 'outbound') ?? 'HL7V2';
 
   const filters = convertFilters(mirthChannel, { channelName: name, warnings });
-  const transformers = convertTransformers(mirthChannel).map((t) =>
-    ((t.metaDataId ?? null) === null && t.inboundDataType !== inboundDataType ? { ...t, inboundDataType } : t));
 
   const entry: ChannelExportEntry = {
     id,
@@ -354,7 +354,7 @@ function convertChannel(
   if (sourceConnector) warnings.push(...ackWarnings(sourceConnector, name));
   warnings.push(...attachmentWarnings(mirthChannel, name), ...exportDataWarnings(mirthChannel, name));
   warnings.push(...runWarnings(mirthChannel, destinationConnectorsById(mirthChannel).map(([, dest]) => dest), name));
-  warnings.push(...transformers.flatMap((t) => unrunnableStepWarnings(t.steps, name)));
+  warnings.push(...transformers.flatMap((t) => unrunnableStepWarnings(t.steps, inboundDataType, name)));
   warnings.push(...delimitedWarnings(entry));
   const scriptWarning = mirthOnlyWarning(`Channel "${name}": its scripts use`, channelScripts(entry));
   if (scriptWarning) warnings.push(scriptWarning);
@@ -788,7 +788,12 @@ function fileWriterWarnings(propsNode: Record<string, unknown>, properties: Reco
 function disablingSettings(mirthChannel: Record<string, unknown>): string[] {
   // A destination disabled in Mirth never sends, so nothing of it can lose or change data.
   const destinations = destinationConnectorsById(mirthChannel).map(([, dest]) => dest).filter((dest) => getBoolean(dest, 'enabled', true));
-  return [...sourceHolds(mirthChannel), ...storageHolds(mirthChannel), ...attachmentHolds(mirthChannel, destinations), ...destinations.flatMap(destinationHolds)];
+  const source = getNestedRecord(mirthChannel, 'sourceConnector');
+  const dataType = connectorType(source ?? {}) === 'DATABASE' ? 'JSON' : extractDataType(source, 'inbound') ?? 'HL7V2';
+  return [
+    ...sourceHolds(mirthChannel), ...storageHolds(mirthChannel), ...attachmentHolds(mirthChannel, destinations),
+    ...destinations.flatMap((dest) => [...destinationHolds(dest), ...responseTransformer(dest, dataType).holds]),
+  ];
 }
 
 const SOURCE_TRANSFORMER = 'its source transformer';
@@ -876,7 +881,7 @@ function destinationHolds(dest: Record<string, unknown>): string[] {
   if (changed) reasons.push(changed);
   reasons.push(...templateHolds(dest, propsNode, name), ...dataTypeChanges(dest, `the transformer of "${name}"`));
   if (connectorType(dest) === 'DATABASE') reasons.push(...databaseUrlHolds(propsNode, `Database Writer "${name}"`));
-  return [...reasons, ...destinationRunHolds(dest), ...responseTransformer(dest).holds];
+  return [...reasons, ...destinationRunHolds(dest)];
 }
 
 /** In the description, so the editor shows why the import disabled the channel and an export carries it. */
@@ -1255,7 +1260,7 @@ function convertDestination(dest: Record<string, unknown>, idx: number, context:
   warnings.push(...pluginWarnings(propsNode, label, channelName), ...dataTypeWarnings(dest, `the transformer of "${name}"`, channelName));
   warnings.push(...referenceWarnings({ type, direction: 'destination', label, properties }, channelName));
   warnings.push(...[...queueWarnings(type, queue), ...destinationRunWarnings(dest)].map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
-  const response = responseTransformer(dest);
+  const response = responseTransformer(dest, context.inboundDataType);
   warnings.push(...responseTransformerWarnings(response, {
     channelName, destination: name, dataType: context.inboundDataType,
   }));
@@ -1523,30 +1528,40 @@ function mirthRuleScript(field: string, condition: string, values: readonly stri
   return `if(${test}) {\n\treturn true;\n}\nreturn false;`;
 }
 
-function convertTransformers(mirthChannel: Record<string, unknown>): ChannelExportEntry['transformers'] {
+interface ConvertedTransformers {
+  readonly transformers: ChannelExportEntry['transformers'];
+  /** The steps with no equivalent here, but for those of a destination disabled in Mirth. */
+  readonly holds: readonly string[];
+}
+
+function convertTransformers(mirthChannel: Record<string, unknown>, channel: Omit<StepReading, 'of'>): ConvertedTransformers {
   const transformers: ChannelExportEntry['transformers'] = [];
-
-  const sourceTransformer = extractTransformerFromConnector(mirthChannel['sourceConnector'], null);
-  if (sourceTransformer) transformers.push(sourceTransformer);
-
-  for (const [metaDataId, conn] of destinationConnectorsById(mirthChannel)) {
-    const transformer = extractTransformerFromConnector(conn, metaDataId);
-    if (transformer) transformers.push(transformer);
+  const holds: string[] = [];
+  const source = extractTransformerFromConnector(mirthChannel['sourceConnector'], null, { ...channel, of: 'source' });
+  if (source) {
+    transformers.push({ ...source.transformer, inboundDataType: channel.dataType });
+    holds.push(...source.refused.map((what) => `${SOURCE_TRANSFORMER} has ${what}`));
   }
-
-  return transformers;
+  for (const [metaDataId, conn] of destinationConnectorsById(mirthChannel)) {
+    const found = extractTransformerFromConnector(conn, metaDataId, { ...channel, of: 'destination' });
+    if (!found) continue;
+    transformers.push(found.transformer);
+    if (getBoolean(conn, 'enabled', true)) holds.push(...found.refused.map((what) => `the transformer of "${getString(conn, 'name') ?? ''}" has ${what}`));
+  }
+  return { transformers, holds };
 }
 
 function extractTransformerFromConnector(
   connector: unknown,
   metaDataId: number | null,
-): ChannelExportEntry['transformers'][number] | null {
+  reading: StepReading,
+): { readonly transformer: ChannelExportEntry['transformers'][number]; readonly refused: readonly string[] } | null {
   if (!isPlainObject(connector)) return null;
 
   const transformer = connector['transformer'];
   if (!isPlainObject(transformer)) return null;
 
-  const steps = transformerSteps(transformer);
+  const { steps, refused } = transformerSteps(transformer, reading);
 
   const inboundDataType = mirthDataType(getString(transformer, 'inboundDataType')) ?? 'HL7V2';
   const outboundDataType = mirthDataType(getString(transformer, 'outboundDataType')) ?? 'HL7V2';
@@ -1555,7 +1570,7 @@ function extractTransformerFromConnector(
     return null;
   }
 
-  return {
+  const converted = {
     connectorId: null,
     metaDataId,
     inboundDataType,
@@ -1564,8 +1579,9 @@ function extractTransformerFromConnector(
     outboundProperties: extractDataTypeProperties(transformer, 'outboundProperties'),
     inboundTemplate: getString(transformer, 'inboundTemplate'),
     outboundTemplate: getString(transformer, 'outboundTemplate'),
-    steps,
+    steps: [...steps],
   };
+  return { transformer: converted, refused: [...refused.values()] };
 }
 
 function extractDataTypeProperties(transformer: Record<string, unknown>, key: string): Record<string, unknown> {

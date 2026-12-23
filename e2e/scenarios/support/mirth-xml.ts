@@ -46,13 +46,30 @@ function dataTypeProps(tag: string, type: DataType, delimited?: DelimitedOptions
   }
 }
 
-export interface Step { readonly name: string; readonly script: string }
+export interface ScriptStep { readonly name: string; readonly script: string }
+export interface MapperStep {
+  readonly name: string;
+  readonly variable: string;
+  readonly mapping: string;
+  readonly defaultValue?: string;
+  readonly replacements?: ReadonlyArray<readonly [string, string]>;
+  readonly scope?: 'CONNECTOR' | 'CHANNEL' | 'GLOBAL_CHANNEL' | 'GLOBAL' | 'RESPONSE';
+}
+export type Step = ScriptStep | MapperStep;
 export interface Rule { readonly name: string; readonly script: string; readonly operator?: 'NONE' | 'AND' | 'OR' }
+
+function step(s: Step, i: number): string {
+  const head = `<name>${esc(s.name)}</name><sequenceNumber>${String(i)}</sequenceNumber><enabled>true</enabled>`;
+  if ('script' in s) return `<com.mirth.connect.plugins.javascriptstep.JavaScriptStep version="${V}">${head}<script>${esc(s.script)}</script></com.mirth.connect.plugins.javascriptstep.JavaScriptStep>`;
+  const pair = 'org.apache.commons.lang3.tuple.ImmutablePair';
+  const replacements = (s.replacements ?? []).map(([from, to]) => `<${pair}><left>${esc(from)}</left><right>${esc(to)}</right></${pair}>`).join('');
+  return `<com.mirth.connect.plugins.mapper.MapperStep version="${V}">${head}<variable>${esc(s.variable)}</variable><mapping>${esc(s.mapping)}</mapping><defaultValue>${esc(s.defaultValue ?? '')}</defaultValue><replacements>${replacements}</replacements><scope>${s.scope ?? 'CHANNEL'}</scope></com.mirth.connect.plugins.mapper.MapperStep>`;
+}
 
 function steps(list: readonly Step[]): string {
   if (list.length === 0) return '<elements/>';
   return `<elements>${list.map((s, i) => `
-  <com.mirth.connect.plugins.javascriptstep.JavaScriptStep version="${V}"><name>${esc(s.name)}</name><sequenceNumber>${String(i)}</sequenceNumber><enabled>true</enabled><script>${esc(s.script)}</script></com.mirth.connect.plugins.javascriptstep.JavaScriptStep>`).join('')}
+  ${step(s, i)}`).join('')}
 </elements>`;
 }
 

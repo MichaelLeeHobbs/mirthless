@@ -2,6 +2,7 @@ import { transform, type TransformOptions } from 'esbuild';
 import type { Result } from '@galvanigraph/core-util';
 import { tryCatch } from '@galvanigraph/core-util';
 import { SCRIPT_BODY_OPEN, regexError, scriptBodyPosition, wrapScriptBody } from '@galvanigraph/core-models';
+import { mapperScript, type FieldStep } from './field-steps.js';
 import type { CompiledScript } from './sandbox-executor.js';
 
 export interface CompileOptions {
@@ -254,20 +255,27 @@ export function compileFilterRulesToScript(
   return okScript(`return ${parts.join('')};`);
 }
 
-export interface TransformerStepInput {
+export interface TransformerStepInput extends FieldStep {
   readonly enabled: boolean;
   readonly type: string;
   readonly script: string | null;
 }
 
-/** Null when there is nothing to run; an error when an enabled step cannot run. */
+/** Null when there is nothing to run; an error when an enabled step cannot run. `dataType` is what `msg` is parsed as. */
 export function compileTransformerStepsToScript(
   steps: ReadonlyArray<TransformerStepInput>,
+  dataType: string,
 ): Result<string | null> {
   const lines: string[] = [];
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i]!;
     if (!step.enabled) continue;
+    if (step.type === 'MAPPER') {
+      const mapper = mapperScript(step, dataType, i + 1);
+      if (!mapper.ok) return mapper;
+      lines.push(mapper.value);
+      continue;
+    }
     const script = step.script ?? '';
     if (script.trim() === '') {
       if (step.type === 'JAVASCRIPT') continue;

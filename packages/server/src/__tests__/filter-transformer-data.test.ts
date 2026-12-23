@@ -19,7 +19,7 @@ function rule(sequenceNumber: number, script: string, extra: Partial<ChannelFilt
 function step(sequenceNumber: number, script: string, enabled = true): ChannelTransformerStepDetail {
   return {
     id: `s${String(sequenceNumber)}`, sequenceNumber, enabled, name: null, type: 'JAVASCRIPT', script,
-    language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, mapping: null,
+    language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
   };
 }
 

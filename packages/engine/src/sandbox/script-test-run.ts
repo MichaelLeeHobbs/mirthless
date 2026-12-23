@@ -3,7 +3,7 @@
 
 import type { Result } from '@galvanigraph/core-util';
 import { tryCatch } from '@galvanigraph/core-util';
-import { CODE_TEMPLATE_CONTEXT, templateDeclarations, type ScriptSurface, type ScriptTestResult, type TemplateSource } from '@galvanigraph/core-models';
+import { CODE_TEMPLATE_CONTEXT, DATA_TYPE, templateDeclarations, type ScriptSurface, type ScriptTestResult, type TemplateSource } from '@galvanigraph/core-models';
 import { compileScript, compileFilterRulesToScript, compileTransformerStepsToScript } from './script-compiler.js';
 import { VmSandboxExecutor } from './sandbox-executor.js';
 import { createSandboxContext, type SandboxContext } from './sandbox-context.js';
@@ -75,7 +75,7 @@ function scriptBody(input: ScriptTestInput): Result<string> {
     return r.ok ? { ok: true, value: r.value ?? 'return true;', error: null } : r;
   }
   if (input.kind === 'transformer') {
-    const r = compileTransformerStepsToScript([{ enabled: true, type: 'JAVASCRIPT', script: input.script }]);
+    const r = compileTransformerStepsToScript([{ enabled: true, type: 'JAVASCRIPT', script: input.script }], input.surface.dataType ?? DATA_TYPE.RAW);
     return r.ok ? { ok: true, value: r.value ?? '', error: null } : r;
   }
   return { ok: true, value: input.script, error: null };

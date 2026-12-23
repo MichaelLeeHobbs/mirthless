@@ -164,7 +164,7 @@ describe('response transformers', () => {
 
   it('holds the channel for a step this engine cannot run, which fails loudly in its place', () => {
     const result = convert({ destinations: [{ response: { elements: jsStep('a();') + MAPPER } }] });
-    expectHeld(result, 'the response transformer of "Out" has the step "Map id" (MAPPER)');
+    expectHeld(result, 'the response transformer of "Out" has the step "Map id" (Mapper), which GalvaniGraph cannot run');
     expect(firstDest(result).responseTransformer).toMatch(/throw new Error\(.*Map id/);
   });
 
@@ -575,7 +575,7 @@ describe('a Message Builder step', () => {
     expect(steps(result)[0]?.script).toBe("tmp['PID']['PID.5'] = validate(msg['PID']['PID.5'].toString(), 'none', new Array());");
     const [warning] = warningsWith(result, 'Mirth-only constructs');
     expect(warning).toContain('validate(');
-    const compiled = compileTransformerStepsToScript(steps(result));
+    const compiled = compileTransformerStepsToScript(steps(result), 'HL7V2');
     expect(compiled.ok && compiled.value).toContain('validate(');
   });
 
@@ -587,7 +587,7 @@ describe('a Message Builder step', () => {
 
   it('with nothing to set is refused at deploy, with a warning, unless it is disabled', () => {
     const result = convert({ source: { transformer: { elements: builderStep('', "msg['PID']") } } });
-    expect(compileTransformerStepsToScript(steps(result))).toMatchObject({ ok: false });
+    expect(compileTransformerStepsToScript(steps(result), 'HL7V2')).toMatchObject({ ok: false });
     expect(warningsWith(result, 'step "Set name" (MESSAGE_BUILDER)', 'will not deploy')).toHaveLength(1);
     expect(convert({ source: { transformer: { elements: builderStep('', 'x', '', '<replacements/>', false) } } }).warnings).toEqual([]);
   });
@@ -597,11 +597,6 @@ describe('a Message Builder step', () => {
     const xml = (script: string): string => channelXml(legacy(script)).replace('<transformer version="4.5.0"><elements/>', '<transformer version="3.0.0">');
     expect(steps(convertRaw(xml('<script>tmp.a = 1;</script>')))[0]).toMatchObject({ type: 'MESSAGE_BUILDER', script: 'tmp.a = 1;' });
     expect(warningsWith(convertRaw(xml('')), 'step "Old" (MESSAGE_BUILDER)', 'will not deploy')).toHaveLength(1);
-  });
-
-  it('is not the only kind that is named when it cannot run', () => {
-    expect(warningsWith(convert({ source: { transformer: { elements: MAPPER } } }), 'step "Map id" (MAPPER)', 'will not deploy')).toHaveLength(1);
-    expect(warningsWith(convert({ destinations: [{ transformer: { elements: MAPPER } }] }), 'step "Map id" (MAPPER)')).toHaveLength(1);
   });
 
   it('is carried in a response transformer too', () => {

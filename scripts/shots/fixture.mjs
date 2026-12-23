@@ -61,6 +61,7 @@ const channelDetail = {
   ] }],
   transformers: [{ connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', steps: [
     { enabled: true, name: 'Normalize MRN', type: 'JAVASCRIPT', script: "const hl7 = parseHL7(rawData);\nconst mrn = hl7.get('PID.3.1') ?? '';\nchannelMap['mrn'] = mrn.padStart(10, '0');\n", language: 'TYPESCRIPT' },
+    { enabled: true, name: 'Ordering facility', type: 'MAPPER', script: null, sourceField: 'ORC.21.1', targetField: 'facility', targetMap: 'CHANNEL', defaultValue: 'MAIN', replacements: [{ pattern: '\\s+', replacement: ' ' }] },
   ] }],
 };
 

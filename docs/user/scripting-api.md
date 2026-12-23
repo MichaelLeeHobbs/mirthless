@@ -59,6 +59,19 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
   `JSON.stringify` makes them, and a warning in the [script log](#logging) names the first place,
   such as `msg.dose is NaN`.
 
+### Mapper steps
+
+A Mapper step puts one field of the message in a map without a script, for a template such as `${mrn}` or a later script to use.
+
+| Field | What it does |
+|---|---|
+| Source field | The path of the field: `PID.5.1` or `OBX[2].5.1` in HL7, `patient.id` in JSON, `order.id` or `order.@_code` in XML with the root element first, `0.column1` in Delimited, where rows count from 0. Of a field that repeats, with no number, it is the first. Without a source field the value is always the default. |
+| Default value | The value when the field is empty or missing. |
+| Variable, Save in | The name, and the map: channel, connector, global channel, global or response. |
+| Replacements | Regular expressions and the text that replaces each of their matches, run in order. They change the default value too. |
+
+The spaces around a field's text are left out, except in JSON and in an XML attribute. A JSON number or list stays what it is, and replacements change only text. A step without a variable, with a path the data type does not have, or on a message without fields (Raw) does not deploy.
+
 ### How a changed message is written back
 
 - **Delimited** rows keep their columns in the order they were read, and columns you add come

@@ -4,10 +4,10 @@ import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Switch from '@mui/material/Switch';
-import Alert from '@mui/material/Alert';
 import { ScriptEditor } from '../../editors/ScriptEditor.js';
 import { ItemOrderActions } from './ItemOrderActions.js';
 import { ItemCard } from './ItemCard.js';
+import { MapperStepFields } from './MapperStepFields.js';
 import { FILTER_TRANSFORMER_SURFACE, type ScriptStage } from '../../editors/script-context.js';
 import type { TransformerStepFormValues } from './types.js';
 
@@ -67,8 +67,7 @@ export function TransformerStepEditor({
           >
             {/* JAVASCRIPT is the stored name for any script step, JavaScript or TypeScript. */}
             <MenuItem value="JAVASCRIPT">Script</MenuItem>
-            {/* The engine cannot run Mapper steps, so it is only listed for a step that already is one. */}
-            {step.type === 'MAPPER' ? <MenuItem value="MAPPER">Mapper (not supported)</MenuItem> : null}
+            <MenuItem value="MAPPER">Mapper</MenuItem>
             <MenuItem value="MESSAGE_BUILDER">Message Builder</MenuItem>
           </TextField>
           <FormControlLabel
@@ -88,12 +87,6 @@ export function TransformerStepEditor({
   return (
     <ItemCard title={title} summary={summary} settings={settings}>
 
-        {step.type === 'MAPPER' && step.enabled ? (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            The engine cannot run Mapper steps, and the channel will not deploy while this step is enabled.
-            Change the type to Script and write the mapping as code, or disable the step.
-          </Alert>
-        ) : null}
         {step.type === 'JAVASCRIPT' || step.type === 'MESSAGE_BUILDER' ? (
           <ScriptEditor
             height="auto"
@@ -109,43 +102,7 @@ export function TransformerStepEditor({
             showLanguageToggle
           />
         ) : (
-          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-            <TextField
-              label="Source Field"
-              value={step.sourceField}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => { onChange({ sourceField: e.target.value }); }}
-              size="small"
-              placeholder='e.g. msg["PID"]["PID.3"]'
-              sx={{ flexGrow: 1, minWidth: 200 }}
-            />
-            <TextField
-              label="Target Field"
-              value={step.targetField}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => { onChange({ targetField: e.target.value }); }}
-              size="small"
-              placeholder='e.g. tmp["patientId"]'
-              sx={{ flexGrow: 1, minWidth: 200 }}
-            />
-            <TextField
-              label="Default Value"
-              value={step.defaultValue}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => { onChange({ defaultValue: e.target.value }); }}
-              size="small"
-              sx={{ minWidth: 150 }}
-            />
-            <TextField
-              label="Mapping"
-              value={step.mapping}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => { onChange({ mapping: e.target.value }); }}
-              select
-              size="small"
-              sx={{ minWidth: 120 }}
-            >
-              <MenuItem value="COPY">Copy</MenuItem>
-              <MenuItem value="SET">Set</MenuItem>
-              <MenuItem value="APPEND">Append</MenuItem>
-            </TextField>
-          </Box>
+          <MapperStepFields step={step} onChange={onChange} />
         )}
     </ItemCard>
   );
