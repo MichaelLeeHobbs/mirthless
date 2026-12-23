@@ -87,7 +87,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[N8] Pruner archiver + content/metadata-day split** — 🟡 `pruningArchiveEnabled` flag has no archiver (half-built); HIPAA retention.
 - [ ] **[N9] JS API breadth** — helpers GalvaniGraph's own API lacks (dates, attachments). Not a port of Mirth's userutil objects (D-244). 🟡
 - [ ] **[N10] Per-connector connection monitoring** (Mirth dashboardstatus) + per-channel Prometheus labels — 🔴 ops triage visibility.
-- [ ] **[N11] Iterator transformer step** (+ XSLT / External Script) — 🟡 repeating-segment mapping UX.
+- [ ] **[N11] Iterator transformer step** (+ XSLT / External Script) — 🟡 repeating-segment mapping UX. A Mirth Iterator runs after import as a script with a loop (D-523); a step of its own with an editor is what is left.
 - [x] **[N12] Code-template per-channel library scoping: editor control** — the engine, API, backup and Mirth import scope libraries to channels (2026-11-12, D-249); the library dialog of the Code Templates page sets the scope since #266.
 - [x] **[N13] Custom RBAC roles** (roles as permission sets vs 4 fixed), shipped in #265 (#280, #281 and the Roles screen) — 🟡 "dev who can't deploy to prod".
 - [x] **Channel-scoped permissions**, shipped in #266 as access by channel group (D-310, D-311). Scope is not a boundary for channel code; see [access control](../user/access-control.md).
@@ -159,6 +159,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] Run scripts off the main thread (worker threads). A tight loop in a script blocks every channel until its timeout fires (D-212): #348
 - [x] ~~Mapper transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-520)
 - [x] ~~Message Builder transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-522)
+- [x] ~~Iterator steps and rules from Mirth~~ run after import, as scripts with a loop, since 2026-12-23 (#800, D-523)
 - [ ] Attachment extraction and batch splitting: library code exists, no channel setting reaches it
 - [ ] `${originalFilename}` for file and SFTP destinations: needs the source map passed to destinations (D-219)
 - [x] ~~Outbound templates of transformers~~ are filled, sent and imported from Mirth, since 2026-12-23 (#801, D-521)
