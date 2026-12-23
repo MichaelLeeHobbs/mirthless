@@ -1,5 +1,5 @@
 {
-  "id": "edfaf089-db4f-4ca3-8836-711bf1d6880f",
+  "id": "4379a047-4981-4e8b-9585-20a575f5616f",
   "prevId": "70d6c94b-4159-4f6f-9ee0-42141b197947",
   "version": "7",
   "dialect": "postgresql",
@@ -1595,15 +1595,9 @@
           "primaryKey": false,
           "notNull": false
         },
-        "target_map": {
-          "name": "target_map",
+        "mapping": {
+          "name": "mapping",
           "type": "varchar(30)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "replacements": {
-          "name": "replacements",
-          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         }
@@ -4315,6 +4309,72 @@
           "nullsNotDistinct": false,
           "columns": [
             "name"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.image_removals": {
+      "name": "image_removals",
+      "schema": "",
+      "columns": {
+        "channel_id": {
+          "name": "channel_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "correlation_id": {
+          "name": "correlation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "looked_at": {
+          "name": "looked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "missing_since": {
+          "name": "missing_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "removing": {
+          "name": "removing",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "image_removals_channel_message_key": {
+          "name": "image_removals_channel_message_key",
+          "nullsNotDistinct": true,
+          "columns": [
+            "channel_id",
+            "message_id"
           ]
         }
       },

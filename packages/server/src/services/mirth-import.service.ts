@@ -1075,13 +1075,18 @@ function whyKeepImages(entry: ChannelExportEntry): string | null {
   return mayNotSend ? 'a filter or a destinationSet decides which of them are sent, and one written for Mirth finds no tags in the message here' : null;
 }
 
-/** Mirth writes no file for an image, whatever its `dest` says, so DELETE leaves what it leaves. */
-function imageAction(entry: ChannelExportEntry): { readonly postAction: 'DELETE' | 'NONE'; readonly warning: string } {
+/** How long the messages of the channel are kept, and so an image that goes with its message. */
+function keptFor({ pruningEnabled, pruningMaxAgeDays }: ChannelExportEntry): string {
+  return pruningEnabled && pruningMaxAgeDays !== null ? `the pruner deletes both once the message is ${String(pruningMaxAgeDays)} day(s) old, once pruning is switched on for the server, which it is not on a new install` : 'pruning is off for this channel, so both stay until someone deletes the message or turns pruning on';
+}
+
+/** Mirth writes no file for an image, whatever its `dest` says: it is part of the message there, and goes with it. */
+function imageAction(entry: ChannelExportEntry): { readonly postAction: 'DELETE' | 'WITH_MESSAGE'; readonly warning: string } {
   const says = `Channel "${entry.name}": the DICOM Listener writes each image to its storage folder, where Mirth writes none`;
   const why = whyKeepImages(entry);
   return why === null
-    ? { postAction: 'DELETE', warning: `${says}, and deletes it once every destination that is switched on has sent it (postAction DELETE). After that the message cannot be reprocessed; set NONE to keep the images, and remove them yourself` }
-    : { postAction: 'NONE', warning: `${says}, and they stay for ever (postAction NONE), because ${why}. Remove them yourself, or set DELETE once you are sure that nothing needs an image after its message has ended` };
+    ? { postAction: 'DELETE', warning: `${says}, and deletes it once every destination that is switched on has sent it (postAction DELETE). After that the message cannot be reprocessed; set WITH_MESSAGE to keep each image as long as its message` }
+    : { postAction: 'WITH_MESSAGE', warning: `${says}, and keeps it as long as its message, as Mirth does (postAction WITH_MESSAGE), because ${why}. Here ${keptFor(entry)}. Set DELETE once you are sure that nothing needs an image after its message has ended, or NONE when another system reads the folder` };
 }
 
 /** Kept so the DICOM schema refuses it: the connector has no TLS, so the channel must not run in plaintext (D-274). */

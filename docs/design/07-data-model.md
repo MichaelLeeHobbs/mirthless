@@ -606,6 +606,10 @@ export const configuration = pgTable('configuration', {
 ]);
 ```
 
+### image_removals
+
+The deleted messages whose stored DICOM images are still to be removed (D-559). The transaction that deletes a message of a channel with a DICOM source writes its row; a row without a message id stands for the purge of the whole channel. A job of the server carries the rows out and deletes them. No foreign key: the row outlives its message and its channel. See `packages/server/src/db/schema/image-removals.ts`.
+
 ### global_map_entries
 
 Persistent key-value store accessible from all channels via `globalMap`.
@@ -667,6 +671,7 @@ Audit log. Every significant operation creates an event for HIPAA compliance and
 | `MESSAGE_RESEND_QUEUED` | INFO | Message queued again for one destination |
 | `MESSAGE_DELETED`, `MESSAGES_DELETED` | WARN, INFO (WARN with unfinished ones) | Message(s) deleted, with the id of each |
 | `MESSAGES_PRUNED` | INFO | Data pruner removed messages |
+| `DICOM_IMAGES_REMOVED` | WARN (ERROR when they could not be removed) | Stored images of deleted messages deleted or moved, with the number and the message ids (D-559) |
 | `BACKUP_CREATED` | INFO | Server backup exported |
 | `BACKUP_RESTORED` | WARN | Server backup imported |
 | `EXTENSION_ENABLED` | INFO | Plugin enabled |
