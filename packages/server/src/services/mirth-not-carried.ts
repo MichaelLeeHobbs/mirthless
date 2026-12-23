@@ -3,7 +3,8 @@
 
 import { isPlainObject, serverTimeZone } from '@galvanigraph/core-util';
 import { connectorType } from './mirth-connectors.js';
-import { filterOf, scriptElements } from './mirth-steps.js';
+import { scriptElements } from './mirth-elements.js';
+import { filterOf } from './mirth-steps.js';
 import { destinationGroup, getBoolean, getNestedRecord, getString, sourceGroup, stringEntries, toRecordList } from './mirth-xml.js';
 
 /** Mirth's name for the channel's attachment handler, or null when it has none that does anything. */
