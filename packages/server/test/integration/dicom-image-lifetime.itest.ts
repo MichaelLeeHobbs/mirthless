@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { createChannelSchema } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
 import { DicomDispatcher } from '@galvanigraph/connectors';
 import { adminActor, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, lookedTwice, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 
@@ -139,6 +139,13 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
     await store();
     await isGone();
     expect(received).toHaveLength(1);
+  });
+
+  it('stores the tags of an image with its message, so that a filter reads them again after a server stop', async () => {
+    const { id, store } = await listener(toPartner('NEVER'));
+    await store();
+    const { rows } = await mods.pool.query<{ content: string }>('SELECT content FROM message_content WHERE channel_id = $1 AND meta_data_id = 0 AND content_type = $2', [id, CONTENT_TYPE.SOURCE_MAP]);
+    expect(rows.map(({ content }) => JSON.parse(content) as unknown)).toEqual([expect.objectContaining({ callingAE: 'SCANNER', SOPInstanceUID: expect.any(String), correlationId: expect.any(String) })]);
   });
 
   it('keeps the image while another channel has its path on a queue, and deletes it after that', async () => {

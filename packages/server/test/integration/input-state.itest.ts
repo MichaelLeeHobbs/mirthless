@@ -86,9 +86,14 @@ describeIntegration('The state of an input (real Postgres)', () => {
     ['another message with the id delivered what failed', [{ to: { 1: 'ERROR' } }, { to: { 1: 'SENT' } }], NEEDED],
     ['a reprocess delivered to another destination only', [{ to: { 1: 'SENT', 2: 'ERROR' } }, { to: { 1: 'SENT', 2: 'ERROR' }, rerun: true }], NEEDED],
     ['a reprocess filtered what failed', [{ to: { 1: 'ERROR' } }, { to: { 1: 'FILTERED' }, rerun: true }], NEEDED],
-    ['a reprocess failed what was delivered', [{ to: { 1: 'SENT' } }, { source: 'ERROR', to: { 1: 'ERROR' }, rerun: true }], DONE],
+    ['a reprocess failed what was delivered', [{ to: { 1: 'SENT' } }, { source: 'ERROR', to: { 1: 'ERROR' }, rerun: true }], NEEDED],
+    ['a reprocess filtered what was delivered', [{ to: { 1: 'SENT' } }, { to: { 1: 'FILTERED' }, rerun: true }], DONE],
     ['a reprocess is on a queue', [{ to: { 1: 'SENT' } }, { to: { 1: 'QUEUED' }, rerun: true }], NEEDED],
-    ['a reprocess gets past where the message failed', [{ source: 'ERROR', sourceError: true }, { source: 'SENT', to: { 1: 'SENT' }, rerun: true }], DONE],
+    ['a reprocess gets past where the message failed', [{ source: 'ERROR', sourceError: true }, { source: 'SENT', to: { 1: 'SENT', 2: 'SENT' }, rerun: true }], DONE],
+    ['a reprocess gets past where the message failed, by a resend', [{ source: 'ERROR', sourceError: true }, { source: 'ERROR', to: { 1: 'SENT' }, rerun: true }], DONE],
+    ['a reprocess gets past where the message failed, and a destination filters it', [{ source: 'ERROR', sourceError: true }, { to: { 1: 'SENT', 2: 'FILTERED' }, rerun: true }], NEEDED],
+    ['a reprocess gets past where the message failed, to no destination', [{ source: 'ERROR', sourceError: true }, { rerun: true }], NEEDED],
+    ['a reprocess of a message that failed is filtered', [{ source: 'ERROR', sourceError: true }, { source: 'FILTERED', rerun: true }], NEEDED],
   ])('when %s', async (_case, stored, state) => {
     let first: number | undefined;
     for (const each of stored) {

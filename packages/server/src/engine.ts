@@ -501,8 +501,8 @@ export interface StorageConfig {
   readonly removeContentOnCompletion: boolean;
   readonly removeAttachmentsOnCompletion: boolean;
   readonly encryptData: boolean;
-  /** Its source is a Channel Reader. */
-  readonly takesFromChannels?: boolean;
+  /** A message of its source is not run again as it was without its source map: that of a Channel Reader has the hops, that of a DICOM Listener the tags. */
+  readonly needsSourceMap?: boolean;
 }
 
 const OK_VOID = { ok: true as const, value: undefined, error: null } as Result<void>;
@@ -578,7 +578,7 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
   const keepsSourceMap = (stored: string): boolean => {
     if (!shouldStoreContent(mode, CONTENT_TYPE.RAW)) return false;
     const sourceMap = JSON.parse(stored) as Record<string, unknown>;
-    return config?.takesFromChannels === true || hopsIn(sourceMap) > 0 || Object.hasOwn(sourceMap, 'charsetError');
+    return config?.needsSourceMap === true || hopsIn(sourceMap) > 0 || Object.hasOwn(sourceMap, 'charsetError');
   };
   const removesOnCompletion = Boolean(config?.removeContentOnCompletion) || Boolean(config?.removeAttachmentsOnCompletion);
   const removeContent = async (channelId: string, messageId: number): Promise<Result<void>> => {
@@ -691,9 +691,13 @@ async function storedSourceMap(store: MessageStore, channelId: string, messageId
   }
 }
 
-/** `run` with the hops and the correlation id of a stored message, which is worked on after the hand-off that made it is over. */
+/**
+ * `run` with the hops and the correlation id of a stored message, which is worked on after the hand-off that
+ * made it is over. `withoutId` instead when the id cannot be read.
+ */
 async function onStoredHops<T>(
-  store: MessageStore, key: { readonly channelId: string; readonly messageId: number; readonly metaDataId: number }, run: () => Promise<T>,
+  store: MessageStore, key: { readonly channelId: string; readonly messageId: number; readonly metaDataId: number },
+  run: () => Promise<T>, withoutId: (why: Error) => Promise<T> = run,
 ): Promise<T> {
   const [sourceMap, row] = await Promise.all([
     storedSourceMap(store, key.channelId, key.messageId),
@@ -702,14 +706,21 @@ async function onStoredHops<T>(
   // The source map of a message that names a stored input has the id too.
   const inSourceMap = sourceMap.ok ? sourceMap.value['correlationId'] : undefined;
   const correlationId = row.ok ? row.value?.correlationId : inSourceMap;
-  if (!row.ok && typeof inSourceMap !== 'string') {
-    logger.error({ ...key, ...errorInfo(row.error) }, 'Could not read the correlation id of a message; what it hands on gets one of its own');
-  }
   if (!sourceMap.ok) {
     // Run all the same: a message that is not delivered is worse than a loop that is stopped some hops later.
     logger.error({ ...key, ...errorInfo(sourceMap.error) }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
   }
-  return withHopsOf(sourceMap.ok ? sourceMap.value : {}, () => withCorrelationId(typeof correlationId === 'string' ? correlationId : undefined, run));
+  const hops = sourceMap.ok ? sourceMap.value : {};
+  if (!row.ok && typeof correlationId !== 'string') {
+    logger.error({ ...key, ...errorInfo(row.error) }, 'Could not read the correlation id of a message, by which a source keeps what the message names');
+    return withHopsOf(hops, () => withoutId(row.error));
+  }
+  return withHopsOf(hops, () => withCorrelationId(typeof correlationId === 'string' ? correlationId : undefined, run));
+}
+
+/** A DICOM Listener would delete the image under a message that was handed on without the id (D-551). */
+function notHandedOn(why: Error): Promise<Result<DestinationResponse>> {
+  return tryCatch(() => { throw new Error(`Not sent: the correlation id of the message could not be read: ${why.message}`, { cause: why }); });
 }
 
 function toBridgeRecord(v: CollectionRecordResult): {
@@ -934,7 +945,7 @@ export class EngineManager {
       removeContentOnCompletion: channel.removeContentOnCompletion,
       removeAttachmentsOnCompletion: channel.removeAttachmentsOnCompletion,
       encryptData: channel.encryptData,
-      takesFromChannels: channel.sourceConnectorType === 'CHANNEL',
+      needsSourceMap: channel.sourceConnectorType === 'CHANNEL' || channel.sourceConnectorType === 'DICOM',
     });
 
     const { source, destinations } = await buildConnectors(channel);
@@ -1082,12 +1093,12 @@ export class EngineManager {
         return called.ok ? called.value : called;
       };
       const target = channelTargets.get(metaDataId);
-      if (target === undefined) return firstSend || !runsScript.has(metaDataId) ? send() : onStoredHops(store, key, send);
+      if (target === undefined) return firstSend || !runsScript.has(metaDataId) ? send() : onStoredHops(store, key, send, notHandedOn);
       const once = (to: string | null): Promise<Result<DestinationResponse>> =>
         sendOnce({ key, target: to, halt: signal, waitUntil: ending(), send }, this.handOffStore);
       if (firstSend) return once(null);
       const resolved = resolveTarget(target, sent);
-      return onStoredHops(store, key, () => once(resolved.includes('${') ? null : resolved));
+      return onStoredHops(store, key, () => once(resolved.includes('${') ? null : resolved), notHandedOn);
     };
     const sendFn = sendVia(false);
     const processor = new MessageProcessor(

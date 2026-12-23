@@ -164,8 +164,8 @@ describe('message store adapter — encryptData enabled', () => {
       { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: PHI, dataType: 'HL7V2' },
       { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: '{"connectorType":"CHANNEL"}', dataType: 'JSON' },
     ];
-    const production = (encryptData: boolean, takesFromChannels = true): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
-      messageStorageMode: 'PRODUCTION', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData, takesFromChannels,
+    const production = (encryptData: boolean, needsSourceMap = true): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
+      messageStorageMode: 'PRODUCTION', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData, needsSourceMap,
     });
     const storedTypes = (): unknown => (mockInitializeMessage.mock.calls[0]![3] as { contentType: number }[]).map((r) => r.contentType);
 
@@ -205,7 +205,7 @@ describe('message store adapter — encryptData enabled', () => {
 
     it('leaves the source map out where the storage mode keeps no raw content either', async () => {
       const store = createMessageStoreAdapter({
-        messageStorageMode: 'METADATA', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false, takesFromChannels: true,
+        messageStorageMode: 'METADATA', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false, needsSourceMap: true,
       });
       await store.initializeMessage!('ch1', 'srv', 'Source', rows);
 

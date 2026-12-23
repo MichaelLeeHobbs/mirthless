@@ -54,6 +54,8 @@ async function image({ id = randomUUID(), channelId = LISTENER_CHANNEL, uid = '1
 }
 
 interface Listening {
+  /** Whether it has its images named so that they stay for good. */
+  readonly keepsImages: boolean;
   readonly receiver: DicomReceiver;
   readonly take: (file: string) => Promise<void>;
   readonly associationEnds: (files: readonly string[]) => void;
@@ -70,22 +72,19 @@ interface Setup extends Partial<DicomReceiverConfig> {
 async function listen({ lookup = everyInput(), sweepMs = NEVER_MS, result = {}, dispatcher, health, ...overrides }: Setup = {}): Promise<Listening> {
   let onFile: (data: DcmtkFileData) => Promise<void> = async () => undefined;
   let onAssociation: (data: DcmtkAssociationData) => void = () => undefined;
+  let keepsImages = false;
   const receiver = new DicomReceiver({
     port: 4242, storageDir: dir, aeTitle: 'GALVANIGRAPH', connectionTimeoutMs: 10_000, maxInstanceBytes: 1_000_000,
     dispatchMode: 'PER_FILE', postAction: 'DELETE', moveToDirectory: '', channelId: LISTENER_CHANNEL,
     roots: { allowed: [dir], denied: [] }, ...overrides,
-  }, () => ({
-    ok: true,
-    error: null,
-    value: {
+  }, ({ keepsImages: keeps }) => { keepsImages = keeps; return { ok: true, error: null, value: {
       onFileReceived: (listener) => { onFile = listener; },
       onAssociationComplete: (listener) => { onAssociation = listener; },
       onEvent: () => undefined,
       start: async () => ({ ok: true, value: undefined, error: null }),
       stop: async () => undefined,
       halt: async () => undefined,
-    },
-  }), sweepMs);
+  } }; }, sweepMs);
   receiver.setDispatcher(dispatcher ?? (async () => ({ ok: true, value: { ...PROCESSED, ...result }, error: null })));
   receiver.setInputLookup(lookup);
   if (health) receiver.setHealthHandler(health);
@@ -94,6 +93,7 @@ async function listen({ lookup = everyInput(), sweepMs = NEVER_MS, result = {}, 
   const association = { associationId: `assoc-${randomUUID()}`, associationDir: dir, callingAE: 'SCANNER', calledAE: 'GALVANIGRAPH', source: '127.0.0.1:4242' };
   return {
     receiver,
+    keepsImages,
     take: (file) => onFile({ ...association, filePath: file, instance: { dataset: {} } }),
     associationEnds: (files) => { onAssociation({ ...association, files, durationMs: 1, released: true }); },
   };
@@ -204,6 +204,24 @@ describe('at the end of a run', () => {
     expect(await exists(file)).toBe(true);
   });
 
+  it('deletes nothing when the lookup answers after a halt', async () => {
+    let answer = (): void => undefined;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const { file } = await image({ keep: false });
+    const lookup = vi.fn<InputLookup>(async (ids) => { if (lookup.mock.calls.length > 1) await answered; return everyInput(lookup.mock.calls.length > 1 ? INPUT_STATE.DONE : INPUT_STATE.NEEDED)(ids); });
+    const { receiver, take } = await listen({ lookup });
+    await waitFor(() => { expect(lookup).toHaveBeenCalledTimes(1); });
+    await passes();
+    await take(file);
+    await waitFor(() => { expect(lookup).toHaveBeenCalledTimes(2); });
+    expect((await receiver.onHalt()).ok).toBe(true);
+
+    answer();
+    await passes();
+
+    expect(await exists(file)).toBe(true);
+  });
+
   it('asks nothing about a run that ends after a halt', async () => {
     let end = (): void => undefined;
     const ended = new Promise<void>((resolve) => { end = resolve; });
@@ -296,9 +314,10 @@ describe('a pass over the directory', () => {
     const { file } = await image();
     const { lookup, asked } = states(new Map());
 
-    await listen({ ...setup, moveToDirectory: dir, lookup, sweepMs: SOON_MS });
+    const { keepsImages } = await listen({ ...setup, moveToDirectory: dir, lookup, sweepMs: SOON_MS });
     await passes();
 
+    expect(keepsImages).toBe(true);
     expect(asked).toEqual([]);
     expect(await exists(file)).toBe(true);
   });

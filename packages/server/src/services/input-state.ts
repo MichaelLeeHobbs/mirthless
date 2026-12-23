@@ -18,10 +18,11 @@ interface Family extends Record<string, unknown> {
 
 /**
  * The messages with each of these ids in these channels. They are done when each has ended, nothing waits on a
- * queue, and every destination that failed one has delivered it since, by a resend or in a reprocess of that
- * same message: a channel can be handed several messages with one id. A failed source counts as a destination
- * does, unless a destination of its message is why: then a resend of that one is enough. What the source has
- * stored tells which, so without its raw content it counts.
+ * queue, and every destination that failed one has delivered it since, by a resend or in a later reprocess of
+ * that same message: a channel can be handed several messages with one id. A source fails as a destination does,
+ * unless a destination of its message is why: then a resend of that one is enough. What the source has stored
+ * tells which, so without its raw content it has failed. It has got past that once every destination has a
+ * reprocess, since one that a destination filtered may have been filtered for want of its source map (#756).
  *
  * It names `messages` first, as a new channel's partitions are made (D-434). `OFFSET 0` and `LIMIT 1` keep the
  * planner from reading whole partitions of the later tables: it does not know how few messages the first gives.
@@ -34,7 +35,8 @@ export function familiesQuery(correlationIds: readonly string[], channelIds: rea
       SELECT channel_id, id, coalesce(original_message_id, id) AS original_id, correlation_id, processed FROM messages WHERE channel_id IN (${named}) AND correlation_id IN (${ids})
     ), by_connector AS (
       SELECT found.correlation_id,
-        bool_or(sent.waiting) OR (bool_or(sent.failed) AND NOT bool_or(sent.status = 'SENT')) AS open
+        bool_or(sent.waiting)
+          OR coalesce(max(found.id) FILTER (WHERE sent.failed), 0) > coalesce(max(found.id) FILTER (WHERE sent.delivered AND NOT sent.failed), 0) AS open
       FROM found CROSS JOIN LATERAL (
         SELECT cm.meta_data_id, cm.status, cm.status IN ('QUEUED', 'PENDING') AS waiting,
           CASE
@@ -44,7 +46,12 @@ export function familiesQuery(correlationIds: readonly string[], channelIds: rea
                 AND c.message_id = found.id AND c.meta_data_id = 0 AND c.content_type IN (${CONTENT_TYPE.RAW}, ${CONTENT_TYPE.PROCESSING_ERROR}))
               OR (SELECT true FROM connector_messages d WHERE d.channel_id IN (${named}) AND d.channel_id = found.channel_id
                 AND d.message_id = found.id AND d.meta_data_id > 0 LIMIT 1) IS NULL
-          END AS failed
+          END AS failed,
+          CASE
+            WHEN cm.meta_data_id > 0 THEN cm.status = 'SENT'
+            ELSE coalesce((SELECT bool_and(d.status = 'SENT') FROM connector_messages d WHERE d.channel_id IN (${named}) AND d.channel_id = found.channel_id
+              AND d.message_id = found.id AND d.meta_data_id > 0), false)
+          END AS delivered
         FROM connector_messages cm
         WHERE cm.channel_id IN (${named}) AND cm.channel_id = found.channel_id AND cm.message_id = found.id
         OFFSET 0

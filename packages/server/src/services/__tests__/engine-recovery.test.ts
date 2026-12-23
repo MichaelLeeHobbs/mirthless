@@ -381,9 +381,9 @@ describe('EngineManager recovery', () => {
     });
 
     it.each([
-      ['source map', 'its hops are counted from the start'],
-      ['correlation id', 'what it hands on gets one of its own'],
-    ])('is sent all the same when that %s cannot be read, and the log says so', async (what, text) => {
+      ['is sent all the same when that source map', 'source map', 'its hops are counted from the start', 'SENT'],
+      ['is not sent when that correlation id', 'correlation id', 'by which a source keeps what the message names', 'ERROR'],
+    ])('%s cannot be read, and the log says so', async (_case, what, text, status) => {
       const logger = (await import('../../lib/logger.js')).default;
       unfinished([0, 'TRANSFORMED'], [1, 'RECEIVED']);
       const load = stored({ [SENT]: 'payload' });
@@ -392,9 +392,9 @@ describe('EngineManager recovery', () => {
 
       const engine = await deployAndRecover(TO_CHANNEL);
 
-      expect(mockSend).toHaveBeenCalledOnce();
-      expect(ms.updateConnectorMessageStatus).toHaveBeenCalledWith(CHANNEL_ID, 7, 1, 'SENT', undefined);
-      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      expect(mockSend).toHaveBeenCalledTimes(status === 'SENT' ? 1 : 0);
+      expect(ms.updateConnectorMessageStatus).toHaveBeenCalledWith(CHANNEL_ID, 7, 1, status, undefined);
+      expect(logger.error).toHaveBeenCalledWith(
         expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, metaDataId: 1, errMsg: 'cannot decrypt' }), expect.stringContaining(text),
       );
       await engine.dispose();

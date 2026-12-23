@@ -140,6 +140,8 @@ export class DicomReceiver implements SourceConnectorRuntime {
   private receiver: DcmtkReceiver | null = null;
   private readonly pending: PendingAssociations;
   private stopping = false;
+  /** A lookup that a halt or a stop did not wait for may answer after the channel got another post-action. */
+  private over = false;
   private sweeping = false;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private lookup: InputLookup = () => Promise.resolve(tryCatch((): never => { throw new Error('Nothing tells which images are done with'); }));
@@ -210,7 +212,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
         connectionTimeoutMs: this.config.connectionTimeoutMs,
         maxInstanceBytes: this.config.maxInstanceBytes,
         dispatchMode: this.config.dispatchMode,
-        keepsImages: this.config.postAction === DICOM_POST_ACTION.NONE,
+        keepsImages: await this.imagesStay(),
         channelId: this.config.channelId,
         roots: this.config.roots,
       });
@@ -227,6 +229,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
       });
 
       this.stopping = false;
+      this.over = false;
       this.listed = false;
       for (const files of [this.known, this.failing, this.withoutMessage]) files.clear();
       this.receiver.onFileReceived((data) => this.takeFile(data));
@@ -275,6 +278,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
       // The process may end after the stop, and the channel may not start again.
       this.endedSoon.cancel();
       await settleWithin(this.settleEnded(), STOP_LOOKUP_MS);
+      this.over = true;
       await Promise.all([...acting.values()].filter(({ channelId }) => channelId === this.config.channelId).map(({ work }) => work));
     });
   }
@@ -282,6 +286,8 @@ export class DicomReceiver implements SourceConnectorRuntime {
   async onHalt(): Promise<Result<void>> {
     return tryCatch(async () => {
       this.endSweeps();
+      this.endedSoon.cancel();
+      this.over = true;
       if (this.receiver) {
         await this.receiver.halt();
       }
@@ -494,7 +500,8 @@ export class DicomReceiver implements SourceConnectorRuntime {
       this.ended.clear();
       if (files.length === 0 || this.config.postAction === DICOM_POST_ACTION.NONE) return;
       try {
-        await this.applyPostActions((await this.lookUp(this.byMessage(files))).done);
+        const { done } = await this.lookUp(this.byMessage(files));
+        if (!this.over) await this.applyPostActions(done);
       } catch (err) {
         this.logger.error(this.failed(err), 'Whether DICOM images are done with could not be read; they are kept, and it is tried again');
       }
@@ -529,13 +536,18 @@ export class DicomReceiver implements SourceConnectorRuntime {
     }
   }
 
+  /** Also with a move into the directory where they are. One that cannot be resolved fails each image, which raises the alert. */
+  private async imagesStay(): Promise<boolean> {
+    const { postAction, storageDir, moveToDirectory, roots } = this.config;
+    if (postAction !== DICOM_POST_ACTION.MOVE) return postAction === DICOM_POST_ACTION.NONE;
+    const [from, to] = await Promise.all([storageDir, moveToDirectory].map((dir) => resolveWithinRoots(dir, roots).catch(() => null)));
+    return from !== null && from === to;
+  }
+
   /** The images of this channel in the storage directory, by the correlation id of their message. */
   private async waitingImages(): Promise<(readonly [string, readonly string[]])[]> {
-    const { postAction, storageDir, moveToDirectory, roots } = this.config;
-    if (postAction === DICOM_POST_ACTION.NONE) return [];
-    const dir = await resolveWithinRoots(storageDir, roots);
-    // One that cannot be resolved fails each image, which raises the alert.
-    if (postAction === DICOM_POST_ACTION.MOVE && await resolveWithinRoots(moveToDirectory, roots).catch(() => null) === dir) return [];
+    if (await this.imagesStay()) return [];
+    const dir = await resolveWithinRoots(this.config.storageDir, this.config.roots);
     // The first image makes the directory.
     const names = await fs.readdir(dir).catch((err: unknown) => {
       if (isMissing(err)) return [];
