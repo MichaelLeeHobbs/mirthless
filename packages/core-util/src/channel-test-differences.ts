@@ -50,8 +50,10 @@ function withAllOf(given: Given, other: Given): Given {
 const NOT_THERE: Omit<TestedDestination, 'metaDataId' | 'name'> = { status: 'NOT_ROUTED', content: null, variables: {}, response: null, error: null };
 
 function destinationDifferences(metaDataId: number, before: ChannelTestResult, after: ChannelTestResult): readonly TestDifference[] {
-  const of = ({ destinations }: ChannelTestResult): typeof NOT_THERE => destinations.find((d) => d.metaDataId === metaDataId) ?? NOT_THERE;
-  const [{ variables: had, ...was }, { variables: has, ...is }] = [of(before), of(after)];
+  const [a, b] = [before, after].map(({ destinations }) => destinations.find((d) => d.metaDataId === metaDataId));
+  // Its filter left the message out, so it is as if it were not there.
+  if ((a === undefined && b?.status === 'FILTERED') || (b === undefined && a?.status === 'FILTERED')) return [];
+  const [{ variables: had, ...was }, { variables: has, ...is }] = [a ?? NOT_THERE, b ?? NOT_THERE];
   const pick = ({ status, content, response, error }: typeof was): Given => ({ status, content, response, error });
   const variables = had === null || has === null
     ? differing(metaDataId, { variables: had }, { variables: has })
@@ -59,7 +61,11 @@ function destinationDifferences(metaDataId: number, before: ChannelTestResult, a
   return [...differing(metaDataId, pick(was), pick(is)), ...variables];
 }
 
-const NO_REPLY = { status: null, response: null, queued: null };
+function replyDifferences(before: ChannelTestResult['reply'], after: ChannelTestResult['reply']): readonly TestDifference[] {
+  const pick = (reply: ChannelTestResult['reply']): Given => ({ status: reply?.status ?? null, response: reply?.response ?? null, queued: reply?.queued ?? null });
+  const [had, has] = [before?.variables ?? {}, after?.variables ?? {}];
+  return [...differing(null, pick(before), pick(after), 'reply.'), ...differing(null, withAllOf(had, has), has, 'reply.variables.')];
+}
 
 /** All that one version of a channel gives otherwise than another for the same message, but for what its scripts log. `expected` is what `before` has. */
 export function resultDifferences(before: ChannelTestResult, after: ChannelTestResult): readonly TestDifference[] {
@@ -67,7 +73,7 @@ export function resultDifferences(before: ChannelTestResult, after: ChannelTestR
   const whole = ({ outcome, error, calls }: ChannelTestResult): Given => ({ outcome, error, calls });
   return [
     ...differing(null, whole(before), whole(after)),
-    ...differing(null, before.reply ?? NO_REPLY, { ...after.reply }, 'reply.'),
+    ...replyDifferences(before.reply, after.reply),
     ...numbers.flatMap((n) => destinationDifferences(n, before, after)),
     ...differing(null, withAllOf(before.metadata, after.metadata), after.metadata, 'metadata.'),
   ];

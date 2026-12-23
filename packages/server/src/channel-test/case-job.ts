@@ -1,6 +1,7 @@
 // What the process of a test is given: the channel, compiled as a deploy compiles it, with the case's values.
 
 import { createDestinationConnector, type DestinationConnectorRuntime } from '@galvanigraph/connectors';
+import { placeholderNames } from '@galvanigraph/core-util';
 import { tryCatch } from 'stderr-lib';
 import type { ChannelTestCase, MessageStorageMode } from '@galvanigraph/core-models';
 import type { ChannelDestination, ChannelDetail } from '../services/channel.service.js';
@@ -49,6 +50,7 @@ export async function caseJob(bundle: DeploymentBundle, given: ChannelTestCase, 
       responseMode: channel.responseMode,
       messageStorageMode: channel.messageStorageMode as MessageStorageMode,
       encryptData: channel.encryptData,
+      sourceVariables: placeholderNames(JSON.stringify(channel.sourceConnectorProperties)),
       destinations: await Promise.all(channel.destinations.map(async (d) => ({
         metaDataId: d.metaDataId, retryCount: d.retryCount, variables: await variablesOf(channel.id, d),
       }))),

@@ -61,8 +61,19 @@ describe('The results of two versions', () => {
   it('take a destination that one does not have for one that gets nothing', () => {
     const off = { metaDataId: 3, name: 'New', status: 'NOT_ROUTED', content: null, variables: {}, response: null, error: null } as const;
     expect(between({ destinations: [LAB!, off] })).toEqual([]);
+    const filtered = { destinations: [LAB!, { ...off, status: 'FILTERED' }] } as const;
+    expect(between(filtered)).toEqual([]);
+    expect(between({}, filtered)).toEqual([]);
+    expect(between(filtered, { destinations: [LAB!, off] })).toEqual([[3, 'status']]);
     expect(between({ destinations: [LAB!, { ...off, status: 'SENT', content: 'a' }] })).toEqual([[3, 'status'], [3, 'content']]);
     expect(between({ destinations: [] })).toEqual([[2, 'status'], [2, 'content'], [2, 'variables.mrn']]);
+  });
+
+  it('differ in what the source makes its answer of', () => {
+    const with500 = { reply: { ...RESULT.reply!, variables: { code: 500 } } };
+    expect(between(with500, { reply: { ...RESULT.reply!, variables: { code: 200, note: 'x' } } })).toEqual([[null, 'reply.variables.code'], [null, 'reply.variables.note']]);
+    expect(between(with500)).toEqual([[null, 'reply.variables.code']]);
+    expect(between(with500, with500)).toEqual([]);
   });
 
   it('differ when the variables can be read in one of them only', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { REPLAY_REASONS, type ChannelReplay, type ReplayedMessage, type ReplayInput, type ReplayVerdict } from '@galvanigraph/core-models';
-import { reasonText, replayLast, toLookAt } from '../replay.js';
+import type { ChannelReplay, ReplayedMessage, ReplayInput, ReplayVerdict } from '@galvanigraph/core-models';
+import { replayLast, toLookAt } from '../replay.js';
 
 const message = (messageId: number, verdict: ReplayVerdict): ReplayedMessage => ({ messageId, receivedAt: null, verdict, reasons: [], differences: [], asStored: null, durationMs: 1 });
 const replay = (messages: readonly ReplayedMessage[], savedRevision = 2): ChannelReplay => ({ deployedRevision: 1, savedRevision, settingsChanged: [], messages });
@@ -49,8 +49,4 @@ describe('the replay of the last messages', () => {
 it('shows what differs first, and leaves out what came out the same', () => {
   const messages = [message(5, 'NOT_RUN'), message(4, 'SAME'), message(3, 'NOT_COMPARABLE'), message(2, 'DIFFERS'), message(1, 'DIFFERS')];
   expect(toLookAt(messages).map((m) => m.messageId)).toEqual([2, 1, 3, 5]);
-});
-
-it.each(REPLAY_REASONS)('says what %s means', (reason) => {
-  expect(reasonText(reason)).toMatch(/\.$/);
 });

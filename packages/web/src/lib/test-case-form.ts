@@ -43,6 +43,8 @@ export function blankTestCase(now: Date): TestCaseForm {
 
 const VARIABLES = 'variables.';
 const METADATA = 'metadata.';
+/** Of a comparison only: a case cannot expect one. */
+const REPLY_VARIABLES = 'reply.variables.';
 const REPLY = 'reply.';
 
 function checksOf(metaDataId: number | null, values: Readonly<Record<string, unknown>>, prefix = ''): readonly TestCheck[] {
@@ -200,6 +202,7 @@ const PLAIN_LABELS: Readonly<Record<string, string>> = {
 export function checkLabel(what: string): string {
   if (what.startsWith(VARIABLES)) return `Variable ${what.slice(VARIABLES.length)}`;
   if (what.startsWith(METADATA)) return `Metadata column ${what.slice(METADATA.length)}`;
+  if (what.startsWith(REPLY_VARIABLES)) return `Variable ${what.slice(REPLY_VARIABLES.length)}, which the source's settings name`;
   return PLAIN_LABELS[what] ?? what;
 }
 

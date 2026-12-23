@@ -504,7 +504,7 @@ const REPLAYED_VERSIONS = { deployedRevision: 6, savedRevision: 7, settingsChang
 export const REPLAY = {
   ...REPLAYED_VERSIONS,
   messages: [
-    replayed(48213, 'SAME'), replayed(48212, 'NOT_COMPARABLE', { reasons: ['CALL'], asStored: false }), DIFFERENT,
+    replayed(48213, 'SAME'), replayed(48212, 'NOT_COMPARABLE', { reasons: ['CALL'], asStored: null }), DIFFERENT,
     ...Array.from({ length: 17 }, (_, i) => replayed(48210 - i, 'SAME')),
   ],
 };

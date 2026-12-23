@@ -6,8 +6,9 @@ import { ServiceError } from '../../lib/service-error.js';
 const runSaved = vi.fn();
 const replay = vi.fn();
 const recordReadOrRefuse = vi.fn();
+const recordReadBestEffort = vi.fn();
 vi.mock('../../services/channel-replay.service.js', () => ({ ChannelReplayService: { replay } }));
-vi.mock('../../lib/audited-read.js', () => ({ recordReadOrRefuse }));
+vi.mock('../../lib/audited-read.js', () => ({ recordReadBestEffort, recordReadOrRefuse }));
 vi.mock('../../services/channel-test.service.js', () => ({ ChannelTestService: { runSaved } }));
 vi.mock('../../services/channel-test-case.service.js', () => ({ ChannelTestCaseService: {} }));
 vi.mock('../../lib/logger.js', () => ({ default: { error: vi.fn() } }));
@@ -57,6 +58,7 @@ describe('a replay of stored messages', () => {
   beforeEach(() => {
     replay.mockReset().mockResolvedValue({ ok: true, value: VALUE, error: null });
     recordReadOrRefuse.mockReset().mockResolvedValue(true);
+    recordReadBestEffort.mockReset();
   });
 
   it('is recorded as a read of those that were reached, before it is answered', async () => {
@@ -69,6 +71,14 @@ describe('a replay of stored messages', () => {
   it('is withheld when it cannot be recorded', async () => {
     recordReadOrRefuse.mockResolvedValue(false);
     expect((await asked([])).body).toBeUndefined();
+  });
+
+  it('is recorded as a read of the maps too, whose values a script can put in the answer', async () => {
+    const recorded = (): readonly unknown[] => recordReadBestEffort.mock.calls.map(([, read]) => (read as { action: string }).action);
+    await asked([]);
+    expect(recorded()).toEqual([]);
+    await asked(['global_map:read', 'config_map:read']);
+    expect(recorded()).toEqual(['CONFIG_MAP_READ', 'GLOBAL_MAP_READ']);
   });
 
   it('reads the maps that the caller may read', async () => {

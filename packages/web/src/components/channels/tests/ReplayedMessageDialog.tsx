@@ -55,6 +55,7 @@ function Detail({ detail, destinations }: { readonly detail: ReplayedMessageDeta
           {reasons.map((reason) => <Box key={reason}>{reasonText(reason)}</Box>)}
         </Alert>
       ) : null}
+      {verdict === 'NOT_RUN' ? <Alert severity="info" sx={{ mb: 1 }}>The server was too busy to run it. Close this and open the message again.</Alert> : null}
       {stopped.map(([name, result]) => <Alert key={name} severity="error" sx={{ mb: 1, overflowWrap: 'anywhere' }}>{name}: {result?.error}</Alert>)}
       {asStored === false ? <Alert severity="info" sx={{ mb: 1 }}>The deployed channel gives something else now than what is stored of this message.</Alert> : null}
       {differences.map((difference) => <Difference key={`${String(difference.metaDataId)} ${difference.what}`} difference={difference} destinations={destinations} />)}

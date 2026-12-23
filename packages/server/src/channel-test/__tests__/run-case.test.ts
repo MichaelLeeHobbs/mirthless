@@ -70,6 +70,13 @@ describe('A message through a whole channel', () => {
     expect(result.destinations).toMatchObject([{ status: 'SENT', response: '201 /orders/7' }]);
   });
 
+  it('says what the settings of the source name, which it makes its answer of', async () => {
+    const source = { transformer: "$c('code', 201);" };
+    const sourceConnectorProperties = { responseStatusCode: '${code}', responseHeaders: { 'X-Note': '${gone}' } };
+    expect((await run({ channel: { sourceConnectorProperties }, source, destinations: [{}] })).reply).toEqual({ status: 'PROCESSED', response: null, queued: false, variables: { code: 201 } });
+    expect((await run({ channel: { sourceConnectorProperties, responseMode: 'AUTO_BEFORE' }, source, destinations: [{}] })).reply).not.toHaveProperty('variables');
+  });
+
   it('has the ids of the message that is replayed', async () => {
     const result = await run({ destinations: [{ connectorType: 'JAVASCRIPT', properties: { script: "return connectorMessage.messageId + ' ' + connectorMessage.correlationId;" } }] }, {}, {}, { messageId: 41, correlationId: 'corr' });
     expect(result.destinations[0]).toMatchObject({ response: '41 corr', error: null });

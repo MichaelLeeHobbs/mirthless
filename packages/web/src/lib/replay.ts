@@ -36,6 +36,7 @@ const REASONS: Readonly<Record<ReplayReason, string>> = {
   ANSWER_STATUS: 'A script may read the HTTP status or headers of an answer, which are not stored.',
   CONFIGURATION: 'The channel uses a configuration entry that is not there, or that you may not read.',
   GLOBAL_MAP: 'A script may read the global map, which you may not.',
+  GLOBAL_CHANNEL_MAP: 'A script uses what earlier messages left in the global channel map, which is not known.',
   SETTINGS: 'The settings of a destination cannot be read.',
   STOPPED: 'It could not be run to its end.',
 };

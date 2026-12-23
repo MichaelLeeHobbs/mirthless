@@ -163,7 +163,13 @@ export interface ChannelTestResult {
   readonly outcome: 'PROCESSED' | 'FILTERED' | 'ERROR' | 'NOT_RUN';
   readonly error: string | null;
   /** What the source tells its sender; null when nothing was. */
-  readonly reply: { readonly status: 'PROCESSED' | 'FILTERED' | 'ERROR'; readonly response: string | null; readonly queued: boolean } | null;
+  readonly reply: {
+    readonly status: 'PROCESSED' | 'FILTERED' | 'ERROR';
+    readonly response: string | null;
+    readonly queued: boolean;
+    /** Those that the source's settings name, such as for the HTTP status of its answer, and that the message had. */
+    readonly variables?: Readonly<Record<string, unknown>>;
+  } | null;
   readonly destinations: readonly TestedDestination[];
   /** The channel's metadata columns that have a value. */
   readonly metadata: Readonly<Record<string, unknown>>;

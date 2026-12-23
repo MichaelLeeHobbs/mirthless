@@ -27,6 +27,8 @@ export interface TestedChannel {
   readonly responseMode: string;
   readonly messageStorageMode: MessageStorageMode;
   readonly encryptData: boolean;
+  /** The names in its source's settings: the source asks for their values once the message has run. */
+  readonly sourceVariables: readonly string[];
   readonly destinations: ReadonlyArray<{
     readonly metaDataId: number;
     readonly retryCount: number;
@@ -204,7 +206,8 @@ class CaseRun {
       if (!taken.ok) return { reply: null, processed: null, error: `The message was not taken: ${taken.error.message}` };
       received = taken.value;
     }
-    const result = await processor.processMessage({ rawContent: input, sourceMap, correlationId: this.correlationId, received }, this.signal);
+    const variablesWanted = onReceipt || channel.sourceVariables.length === 0 ? undefined : channel.sourceVariables;
+    const result = await processor.processMessage({ rawContent: input, sourceMap, correlationId: this.correlationId, received, variablesWanted }, this.signal);
     if (!result.ok) return { reply: null, processed: null, error: result.error.message };
     const outcome = isHandedOn(sourceMap) ? toHandOffOutcome : toSourceOutcome;
     // Its sender was answered before any of this.
@@ -245,7 +248,7 @@ class CaseRun {
     return {
       outcome: stoppedAtTestLimit === null ? outcome : 'NOT_RUN',
       error: stoppedAtTestLimit ?? this.store.contentOf(0, CONTENT_TYPE.PROCESSING_ERROR),
-      reply: reply && { status: reply.status, response: reply.response ?? null, queued: reply.queued === true },
+      reply: reply && { status: reply.status, response: reply.response ?? null, queued: reply.queued === true, ...(reply.variables === undefined ? {} : { variables: reply.variables }) },
       destinations: this.program.pipeline.destinations.map(({ metaDataId, name }) => this.destination(metaDataId, name)),
       metadata: this.store.metadata,
       calls: inPlace(this.calls.calls),

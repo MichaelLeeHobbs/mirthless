@@ -28,18 +28,18 @@ Before you deploy a change, see what it does to the messages that really came in
 | Not comparable | Nothing differs, but the page names what is not known, so it proves nothing |
 | Not run | The comparison ended before it. Press **Compare** again |
 
-Both versions get what the message had: its text, its source map, the time it was received and what each destination was answered then. The configuration map and the global map are as they are now. The global channel map holds only what the deploy scripts put there.
+Both versions get what the message had: its text, its source map, the time it was received and what each destination was answered then. The configuration map and the global map are as they are now. The global channel map holds only what the deploy scripts put there, so a channel whose other scripts write to it, or read an entry that no deploy script names, is not comparable.
 
 - **A script that asks another system makes a message not comparable.** What `httpFetch`, `dbQuery`, `routeMessage`, `getResource` or a collection gave is not stored with a message. Save a test case for those, which says what they give. The same goes for a script that reads the HTTP status or headers of an answer.
-- **Changed connector settings are named, and not tested.** A new address or a changed login shows only when the channel is deployed.
+- **Changed connector settings and queue modes are named, and not tested.** A new address, a changed login or a switched off queue shows only when the channel is deployed. The variables that the source's settings name, such as for the status of an HTTP answer, are compared.
 - **The channel has to keep its messages.** With a storage mode that does not store the source's raw message and source map, there is nothing to run.
-- **The page also says when the deployed channel gives something else now than what is stored.** The message may have gone through an earlier version, or a map has changed since.
+- **The page also says when the deployed channel gives something else now than what is stored.** The message may have gone through an earlier version, or a map has changed since. For a message that is not comparable it says nothing about that.
 
 It needs `channels:write` and `messages:read` on the channel. What the channel uses of the configuration map and the global map is read only for someone who may read those (`config_map:read`, `global_map:read`).
 
-Over the API, `POST /api/v1/channels/<id>/replay` takes `{ "last": 50 }` or `{ "messageIds": [812, 815] }`, 100 at most. For each message the answer has the `verdict`, the `reasons` and where it `differs`, but not what the message holds. `settingsChanged` has the numbers of the destinations whose connector settings changed, and 0 for the source. A request ends within about 50 seconds; ask again for those that are `NOT_RUN`. `POST /api/v1/channels/<id>/replay/<messageId>` gives all that came out of both versions for one message.
+Over the API, `POST /api/v1/channels/<id>/replay` takes `{ "last": 50 }` or `{ "messageIds": [812, 815] }`, 100 at most. For each message the answer has the `verdict`, the `reasons` and where it `differs`, but not what the message holds. `settingsChanged` has the numbers of the destinations whose connector settings or queue mode changed, and 0 for the source. A request ends within about 50 seconds; ask again for those that are `NOT_RUN`. `POST /api/v1/channels/<id>/replay/<messageId>` gives all that came out of both versions for one message.
 
-The audit log records which messages were read, and how many came out the same (`MESSAGES_REPLAYED`).
+The audit log records which messages were read, and how many came out the same (`MESSAGES_REPLAYED`). The maps that you may read are recorded as read too.
 
 ## Try a case
 

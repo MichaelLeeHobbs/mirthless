@@ -16,8 +16,8 @@ const handOffSchema = z.object({ channelId: idSchema, messageId: positiveWholeNu
 const handedToSchema = z.object({ channelId: idSchema, messageId: positiveWholeNumber });
 type HandedTo = z.infer<typeof handedToSchema>;
 
-/** The source statuses the pipeline writes only when it is done with the message. */
-const FINISHED: ReadonlySet<string> = new Set(['SENT', 'FILTERED', 'ERROR']);
+/** The statuses the pipeline writes only when it is done with the message. */
+export const FINISHED: ReadonlySet<string> = new Set(['SENT', 'FILTERED', 'ERROR']);
 const POLL_MS = 1_000;
 
 /** The send a Channel Writer's source map names (channel-dispatcher.ts), or null. */

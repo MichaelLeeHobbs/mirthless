@@ -30,10 +30,12 @@ export const REPLAY_REASONS = [
   'ANSWER',
   /** A script may read the HTTP status or headers of an answer, which are not stored. */
   'ANSWER_STATUS',
-  /** The caller may not read the configuration map, and the channel uses it. */
+  /** The channel uses entries of the configuration map that are not there or that the caller may not read. */
   'CONFIGURATION',
   /** The caller may not read the global map. */
   'GLOBAL_MAP',
+  /** A script reads what an earlier message may have left in the global channel map, or writes to it. */
+  'GLOBAL_CHANNEL_MAP',
   /** The settings of a destination cannot be read. */
   'SETTINGS',
   /** A run did not get to its end. */
@@ -58,7 +60,7 @@ export interface ReplayedMessage {
 export interface ReplayedVersions {
   readonly deployedRevision: number;
   readonly savedRevision: number;
-  /** The destinations, and 0 for the source, whose connector settings differ. No connector runs, so a replay does not show what that changes. */
+  /** The destinations, and 0 for the source, whose connector settings or queue mode differ. No connector runs and nobody knows how often a partner refused, so a replay does not show what that changes. */
   readonly settingsChanged: readonly number[];
 }
 

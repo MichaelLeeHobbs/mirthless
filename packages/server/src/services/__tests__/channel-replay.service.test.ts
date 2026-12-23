@@ -97,9 +97,33 @@ describe('A replay of stored messages', () => {
     ['a destination without an answer', { missing: { ...NOTHING_MISSING, answers: [1] } }, ['ANSWER']],
     ['settings that cannot be read', { destinations: [{ ...SENT, variables: null }] }, ['SETTINGS']],
     ['a run that was stopped', { outcome: 'NOT_RUN', error: 'It took too long' }, ['STOPPED']],
-  ])('does not say that it is the same after %s', async (_what, both, reasons) => {
+  ])('says neither that it is the same nor that it is as stored after %s', async (_what, both, reasons) => {
     gives(both, both);
-    expect((await replay()).messages).toMatchObject([{ verdict: 'NOT_COMPARABLE', reasons, differences: [] }]);
+    expect((await replay()).messages).toMatchObject([{ verdict: 'NOT_COMPARABLE', reasons, differences: [], asStored: null }]);
+  });
+
+  it.each<[string, DetailFields, boolean]>([
+    ['counts in it', { source: { transformer: "$gc('n', ($gc('n') || 0) + 1);" } }, false],
+    ['reads an entry that no deploy script fills', { source: { transformer: "if ($gc('last')) throw new Error('twice');" } }, false],
+    ['reads an entry by a name that it puts together', { scripts: { DEPLOY: "$gc('lab', 1);" }, source: { transformer: "msg = $gc('la' + 'b');" } }, false],
+    ['reads what a deploy script fills', { scripts: { DEPLOY: "$gc('lab', 1);" }, source: { transformer: `msg = $gc('lab') + globalChannelMap.get("lab");` } }, true],
+    ['only empties it at the end', { scripts: { UNDEPLOY: 'globalChannelMap.clear();' } }, true],
+  ])('knows the global channel map only from the deploy scripts: a channel that %s', async (_what, fields, isKnown) => {
+    versions({ destinations: [{}] }, { destinations: [{}], ...fields });
+    expect((await replay()).messages).toMatchObject([isKnown ? { verdict: 'SAME', reasons: [] } : { verdict: 'NOT_COMPARABLE', reasons: ['GLOBAL_CHANNEL_MAP'] }]);
+  });
+
+  it('takes a refusal for the last word only where a queue gave up on it', async () => {
+    getMessageDetail.mockResolvedValue(ok({
+      messageId: 7, correlationId: 'corr', receivedAt: '2026-12-01T10:00:00.000Z', processed: true, processedAt: null, serverId: null,
+      connectors: [
+        { metaDataId: 0, status: 'TRANSFORMED', content: { raw: 'x', sourceMap: '{}' } },
+        ...[1, 2].map((metaDataId) => ({ metaDataId, status: 'ERROR', content: { sent: 'a', error: 'refused' } })),
+      ],
+    }));
+    versions({ destinations: [{}, { queueMode: 'ON_FAILURE' }] }, { destinations: [{ queueMode: 'ON_FAILURE' }, { queueMode: 'ON_FAILURE' }] });
+    expect((await replay()).settingsChanged).toEqual([1]);
+    expect(runCaseInProcess.mock.calls[0]![0].case.answers).toMatchObject([{ metaDataId: 1, final: false }, { metaDataId: 2, final: true }]);
   });
 
   it('does not call a difference what a stopped run did not get to', async () => {
@@ -113,8 +137,17 @@ describe('A replay of stored messages', () => {
     expect((await replay(undefined, { configuration: false, globalMap: false })).messages).toMatchObject([{ verdict: 'NOT_COMPARABLE', reasons: ['CONFIGURATION', 'GLOBAL_MAP'] }]);
     expect(runCaseInProcess.mock.calls[0]![0].case.maps).toEqual({ configuration: {}, global: {}, globalChannel: {} });
 
+    // A name that a script puts together.
+    versions({ destinations: [{ transformer: "msg = $cfg('lab.' + msg);" }] });
+    expect((await replay(undefined, { configuration: false, globalMap: true })).messages).toMatchObject([{ verdict: 'NOT_COMPARABLE', reasons: ['CONFIGURATION'] }]);
+
     globalMap.mockResolvedValue(ok([]));
     expect((await replay(undefined, { configuration: true, globalMap: false })).messages).toMatchObject([{ verdict: 'SAME' }]);
+  });
+
+  it('cannot give an entry of the configuration map that has no value', async () => {
+    versions({ destinations: [{ transformer: "msg = $cfg('lab.unset');" }] });
+    expect((await replay()).messages).toMatchObject([{ verdict: 'NOT_COMPARABLE', reasons: ['CONFIGURATION'] }]);
   });
 
   it('does not say that it is the same when a script may read the status of an HTTP answer, which is not stored', async () => {

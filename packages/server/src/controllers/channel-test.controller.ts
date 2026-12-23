@@ -4,7 +4,7 @@ import { AUDIT_ACTION, holdsPermission, type CreateTestCaseInput, type ReplaceTe
 import { ChannelReplayService, type MapsToRead } from '../services/channel-replay.service.js';
 import { ChannelTestCaseService } from '../services/channel-test-case.service.js';
 import { ChannelTestService } from '../services/channel-test.service.js';
-import { recordReadOrRefuse } from '../lib/audited-read.js';
+import { recordReadBestEffort, recordReadOrRefuse } from '../lib/audited-read.js';
 import { auditContext, errorResponse, mapErrorToStatus, untilCallerLeaves } from '../lib/controller-helpers.js';
 import { junitReport } from '../lib/junit-report.js';
 import logger from '../lib/logger.js';
@@ -28,9 +28,19 @@ function mapsToRead(req: Request): MapsToRead {
   return { configuration: holdsPermission(held, 'config_map:read'), globalMap: holdsPermission(held, 'global_map:read') };
 }
 
+/** The scripts of a saved channel get the maps, and what they make of them is in the answer. */
+function recordMapReads(req: Request): void {
+  const { configuration, globalMap } = mapsToRead(req);
+  const channelId = channelOf(req);
+  for (const [action, isRead] of [[AUDIT_ACTION.CONFIG_MAP_READ, configuration], [AUDIT_ACTION.GLOBAL_MAP_READ, globalMap]] as const) {
+    if (isRead) recordReadBestEffort(req, { action, channelId, attributes: { replay: true }, dedupe: { key: `${action}|replay|${channelId}`, ids: [] } });
+  }
+}
+
 /** Also a message that was not run was read, but for one that was not reached. */
 function recordReplay(req: Request, res: Response, messages: readonly ReplayedMessage[]): Promise<boolean> {
   const read = messages.filter((m) => m.receivedAt !== null);
+  if (read.length > 0) recordMapReads(req);
   const count = (verdict: ReplayedMessage['verdict']): number => messages.filter((m) => m.verdict === verdict).length;
   return recordReadOrRefuse(req, res, {
     action: AUDIT_ACTION.MESSAGES_REPLAYED, channelId: channelOf(req), rows: read.length,

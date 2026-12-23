@@ -15,7 +15,7 @@ import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
-import type { ChannelReplay, ReplayedMessage } from '@galvanigraph/core-models';
+import { MAX_REPLAYED_MESSAGES, type ChannelReplay, type ReplayedMessage } from '@galvanigraph/core-models';
 import { useChannelReplay, useReplayedMessage } from '../../../hooks/use-channel-replay.js';
 import { formatTimestamp, humanize, plural } from '../../../lib/format.js';
 import { reasonText, toLookAt } from '../../../lib/replay.js';
@@ -26,7 +26,7 @@ import { ErrorState } from '../../common/states/ErrorState.js';
 import { ReplayedMessageDialog } from './ReplayedMessageDialog.js';
 import { destinationName, whatDiffers, type TestedChannel } from './tested-channel.js';
 
-const HOW_MANY = [20, 50, 100] as const;
+const HOW_MANY = [20, 50, MAX_REPLAYED_MESSAGES] as const;
 
 const count = (messages: readonly ReplayedMessage[], verdict: ReplayedMessage['verdict']): number => messages.filter((m) => m.verdict === verdict).length;
 
@@ -52,7 +52,7 @@ function Notes({ channel, replay }: { readonly channel: TestedChannel; readonly 
         <Alert severity="info" sx={{ mb: 1 }}>The deployed channel is the saved one. Only a code template or a global script that changed since can make a difference.</Alert>
       ) : null}
       {names.length > 0 ? (
-        <Alert severity="warning" sx={{ mb: 1 }}>The connector settings of {names.join(', ')} changed. The connectors do not run here, so what that changes is not shown.</Alert>
+        <Alert severity="warning" sx={{ mb: 1 }}>The connector settings or the queue of {names.join(', ')} changed. The connectors do not run here, so what that changes is not shown.</Alert>
       ) : null}
       {otherwise > 0 ? (
         <Alert severity="info" sx={{ mb: 1 }}>

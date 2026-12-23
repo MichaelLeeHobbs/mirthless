@@ -88,7 +88,7 @@ describe('a comparison of the last messages', () => {
 
   it('names the connectors whose settings changed, which it does not test', async () => {
     await compare(replay([message(42, 'SAME')], { settingsChanged: [0, 1] }));
-    expect(screen.getByRole('alert').textContent).toContain('The connector settings of the source, To the lab changed.');
+    expect(screen.getByRole('alert').textContent).toContain('The connector settings or the queue of the source, To the lab changed.');
   });
 
   it('says when the deployed channel gives something else than what is stored', async () => {
@@ -154,10 +154,19 @@ describe('one message of a comparison', () => {
     expect(within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: 'Sent to To the lab' }).value).toBe('new');
   });
 
-  it('says why it proves nothing, and that it is not what is stored', async () => {
-    const dialog = await openMessage({ message: message(41, 'NOT_COMPARABLE', { reasons: ['ANSWER'], asStored: false }) });
-    expect(within(dialog).getByText(/^It cannot be told whether/).textContent).toContain('What a destination was answered then is not stored.');
+  it('says that it is not what is stored', async () => {
+    const dialog = await openMessage({ message: message(41, 'DIFFERS', { asStored: false }) });
     expect(within(dialog).getByText(/^The deployed channel gives something else now/)).not.toBeNull();
+  });
+
+  it('says that the server had no time for it', async () => {
+    const dialog = await openMessage({ message: message(41, 'NOT_RUN', { asStored: null }), differences: [], deployed: null, saved: null });
+    expect(within(dialog).getByText(/^The server was too busy to run it/)).not.toBeNull();
+  });
+
+  it('says why it proves nothing', async () => {
+    const dialog = await openMessage({ message: message(41, 'NOT_COMPARABLE', { reasons: ['ANSWER'], asStored: null }) });
+    expect(within(dialog).getByText(/^It cannot be told whether/).textContent).toContain('What a destination was answered then is not stored.');
   });
 
   it('says which version could not be run', async () => {
