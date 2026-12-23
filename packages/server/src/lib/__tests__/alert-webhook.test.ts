@@ -91,6 +91,14 @@ describe('sending a webhook', () => {
     expect(partner.requests.map(({ body }) => JSON.parse(body) as unknown)).toEqual([{ event: 'trigger', incident: 'alert-1:ch-1' }, { event: 'resolve', incident: 'alert-1:ch-1' }]);
   });
 
+  it('SEC-CRT-02: leads to the certificates for an alert on one, and gives each time that one is told of an incident of its own', async () => {
+    partner = await startPartner({});
+    const delivery = deliveryOf(inputOf({ url: nameOf(partner.url), body: '{"link":"${link}","incident":"${dedupKey}"}' }));
+    await sendWebhook({ ...delivery, channelId: null, certificateId: 'cert-1', occasion: 'cert-1:ab12:7' }, AbortSignal.timeout(10_000));
+
+    expect(JSON.parse(partner.requests[0]?.body ?? '')).toEqual({ link: 'https://engine.example.org/certificates', incident: 'alert-1:cert-1:ab12:7' });
+  });
+
   it('sends for an action that was saved before it could say that an alert is over', async () => {
     partner = await startPartner({});
     const delivery = deliveryOf(inputOf({ url: nameOf(partner.url) }));

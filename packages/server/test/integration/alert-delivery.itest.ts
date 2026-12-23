@@ -36,7 +36,7 @@ describeIntegration('what became of the deliveries of an alert (#336, real Postg
   });
 
   /** The first action's, or the one that has the recipient. */
-  function deliveryOf(recipient = 'oncall@example.test'): AlertDelivery {
+  function deliveryOf(recipient = 'oncall@example.test'): AlertDelivery & { readonly channelId: string } {
     const action = alert.actions.find(({ recipients }) => recipients.includes(recipient))!;
     return {
       id: randomUUID(), alert: { id: alert.id, name: alert.name }, channelId: randomUUID(), cleared: false, subject: 'MRN-8675309', body: 'MRN-8675309',

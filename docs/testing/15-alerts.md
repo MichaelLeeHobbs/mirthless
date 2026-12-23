@@ -58,6 +58,13 @@
 | 23 | Channels section | View alert editor | Asks for every channel or chosen channels, and for which. An alert with chosen channels and none of them is not saved. A chosen channel that is deleted, or outside your access, is counted under the field and kept | |
 | 24 | Actions section | View alert editor | Action type selector for adding actions | |
 
+## A Certificate That Expires Soon
+
+| # | Scenario | Steps | Expected | Pass? |
+|---|---|---|---|---|
+| 24a | The trigger explains itself | New alert, choose the trigger "A certificate expires soon" | A text says when it is sent and for which certificates. No re-alert interval, no max alerts, and a webhook has no "Also send when it is over" | |
+| 24b | Sent once | Add a certificate with 5 days left, deploy a channel that uses it, save such an alert with an email action, restart the server twice | One email, which names the certificate, the days left, the time and the channel | |
+
 ## Unsaved Changes
 
 | # | Scenario | Steps | Expected | Pass? |

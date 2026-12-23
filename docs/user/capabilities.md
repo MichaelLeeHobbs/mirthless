@@ -94,7 +94,7 @@ Mirth Connect sells certificate management as its SSL Manager extension. Galvani
 | Capability | Status | Limits | Plan | Docs | Mirth | Proof |
 |---|---|---|---|---|---|---|
 | Certificate store with issuer and expiry | Yes | The HTTP, Kafka and AMQP connectors pick certificates from the store, and SMTP, EMAIL and alert email a CA; TCP/MLLP takes raw PEM and DICOM has no TLS. Private keys are stored in plaintext in the database and left out of API responses, which only say whether there is one. | | [../ops/tls-and-phi.md](../ops/tls-and-phi.md) | SSL Manager (paid in Mirth) | `packages/server/src/services/__tests__/certificate.service.test.ts`<br>`packages/web/src/lib/__tests__/certificate-expiry.test.ts`<br>`packages/web/src/pages/__tests__/CertificatesPage.test.tsx`<br>`e2e/certificates.spec.ts` |
-| Alert before a certificate expires | No | The Certificates page marks certificates that expire soon. | [#204](https://github.com/MichaelLeeHobbs/mirthless/issues/204) | | | |
+| Alert before a certificate expires | Yes | An alert 30 days before, 7 days before and once it has expired, for each certificate of the store that a deployed channel or the alert email uses, naming those channels (D-661). It does not see the PEM of a TCP/MLLP connector, a CA of the system or the certificate of a partner. | | [../ops/resource-and-observability.md](../ops/resource-and-observability.md#alert-before-a-certificate-expires) | | `packages/server/test/integration/certificate-notice.itest.ts`<br>`packages/engine/src/alerts/__tests__/action-dispatcher.test.ts` |
 
 ## Data types
 

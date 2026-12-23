@@ -214,11 +214,11 @@ export function isQueueCheckSeconds(value: string): boolean {
  */
 export const ALERT_TEMPLATE_VARIABLES = [
   { name: 'alertName', description: 'Name of the alert' },
-  { name: 'channelName', description: 'Name of the channel that raised the error' },
-  { name: 'channelId', description: 'ID of the channel that raised the error' },
-  { name: 'errorType', description: 'What failed, e.g. SOURCE_FILTER, DESTINATION_CONNECTOR, NO_MESSAGES or QUEUE_DEPTH' },
+  { name: 'channelName', description: 'Name of the channel the alert is about, or of those that use the certificate' },
+  { name: 'channelId', description: 'ID of the channel the alert is about, or of those that use the certificate' },
+  { name: 'errorType', description: 'What failed, e.g. SOURCE_FILTER, DESTINATION_CONNECTOR, NO_MESSAGES, QUEUE_DEPTH or CERTIFICATE_EXPIRY' },
   { name: 'summary', description: 'What happened, without any text of a message' },
-  { name: 'errorMessage', description: 'The error message, which can quote the message, or what a queue, an error rate or a silence came to' },
+  { name: 'errorMessage', description: 'The error message, which can quote the message, or what a queue, an error rate, a silence or a certificate came to' },
   { name: 'timestamp', description: 'When the error happened (ISO 8601, UTC)' },
 ] as const;
 export type AlertTemplateVariable = (typeof ALERT_TEMPLATE_VARIABLES)[number]['name'];

@@ -1,3 +1,5 @@
+import { CERTIFICATE_NOTICE_DAYS } from '@galvanigraph/core-models';
+
 const DAY_MS = 1000 * 60 * 60 * 24;
 
 export function expiryDays(notAfter: string, now: number = Date.now()): number {
@@ -5,7 +7,7 @@ export function expiryDays(notAfter: string, now: number = Date.now()): number {
 }
 
 export function expiryColor(days: number): 'error' | 'warning' | 'success' {
-  if (days < 30) return 'error';
+  if (days < CERTIFICATE_NOTICE_DAYS[0]) return 'error';
   if (days < 90) return 'warning';
   return 'success';
 }
