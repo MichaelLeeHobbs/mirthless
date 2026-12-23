@@ -30,7 +30,8 @@ describeIntegration('A channel that sends no response (real Postgres)', () => {
 
   afterEach(async () => {
     for (const id of created.splice(0)) {
-      await deployment.undeploy(id, actor);
+      await deployment.stop(id, actor);
+      unwrap(await deployment.undeploy(id, actor));
       await deleteTestChannel(mods, id);
     }
   });

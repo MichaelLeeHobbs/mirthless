@@ -22,7 +22,8 @@ describeIntegration('What a target channel answers to the channel that hands it 
 
   afterEach(async () => {
     for (const id of created.splice(0).reverse()) {
-      await deployment.undeploy(id, actor);
+      await deployment.stop(id, actor);
+      unwrap(await deployment.undeploy(id, actor));
       await deleteTestChannel(mods, id);
     }
   });
