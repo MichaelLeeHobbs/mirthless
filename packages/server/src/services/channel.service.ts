@@ -1130,15 +1130,16 @@ export class ChannelService {
    */
   static async setEnabled(id: string, enabled: boolean, context?: AuditContext): Promise<Result<ChannelDetail>> {
     return tryCatch(async () => {
-      const existing = await findChannel(id);
-      if (enabled) refuseDrafts(assembleDetail(existing, await fetchChannelRelations(id)));
+      await findChannel(id);
 
       const detail = await db.transaction(async (tx) => {
         await tx
           .update(channels)
           .set({ enabled, revision: sql`${channels.revision} + 1`, updatedAt: new Date() })
           .where(eq(channels.id, id));
-        return ChannelService.keepRevision(tx, id, enabled ? 'Enabled' : 'Disabled', context);
+        const after = await ChannelService.keepRevision(tx, id, enabled ? 'Enabled' : 'Disabled', context);
+        if (enabled) refuseDrafts(after);
+        return after;
       });
       emitEvent({
         level: 'INFO', name: enabled ? EVENT_NAME.CHANNEL_ENABLED : EVENT_NAME.CHANNEL_DISABLED, outcome: 'SUCCESS',

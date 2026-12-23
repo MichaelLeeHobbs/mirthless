@@ -21,7 +21,7 @@ export interface RevisionDetail extends RevisionSummary {
 
 interface ChannelToKeep {
   readonly detail: ChannelDetail;
-  /** What an export of the channel has and its detail has not. */
+  /** What an export of the channel has and its detail has not, but for its test cases (D-604). */
   readonly importState: ChannelImportState;
 }
 

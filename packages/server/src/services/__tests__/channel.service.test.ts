@@ -540,7 +540,7 @@ describe('ChannelService', () => {
       const channel = makeChannel({ enabled: false });
       const updatedChannel = makeChannel({ enabled: true });
 
-      setupGetByIdMocks(channel);
+      pushResponse([channel]);
       setupGetByIdMocks(updatedChannel);
 
       const result = await ChannelService.setEnabled(CHANNEL_ID, true);
@@ -552,7 +552,7 @@ describe('ChannelService', () => {
     });
 
     it('raises the revision, so an editor opened before the change cannot save the old flag back', async () => {
-      setupGetByIdMocks(makeChannel({ enabled: false }));
+      pushResponse([makeChannel({ enabled: false })]);
       setupGetByIdMocks(makeChannel({ enabled: true }));
 
       await ChannelService.setEnabled(CHANNEL_ID, true);
@@ -589,10 +589,11 @@ describe('ChannelService', () => {
     const REFUSED = 'Channel Test Channel cannot be enabled: Source transformer step "Map" is a draft made from a Mirth script, which nobody has accepted. Read each in the channel editor, and accept it there';
 
     it('keep the channel from being enabled', async () => {
-      setupGetByIdMocks(makeChannel({ enabled: false }), withStep(DRAFT));
+      pushResponse([makeChannel({ enabled: false })]);
+      setupGetByIdMocks(makeChannel({ enabled: true }), withStep(DRAFT));
       const result = await ChannelService.setEnabled(CHANNEL_ID, true);
       expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message: REFUSED });
-      expect(mockUpdate).not.toHaveBeenCalled();
+      expect(mockEmitEvent).not.toHaveBeenCalled();
     });
 
     it('do not keep it from being disabled', async () => {
@@ -610,7 +611,6 @@ describe('ChannelService', () => {
 
     const save = async (script: string): ReturnType<typeof ChannelService.update> => {
       setupGetByIdMocks(makeChannel(), withStep(DRAFT));
-      setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(script));
       setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(script));
       return ChannelService.update(CHANNEL_ID, { revision: 1 }, { userId: 'user-1', ipAddress: '10.0.0.1' });
     };

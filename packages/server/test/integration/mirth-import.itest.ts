@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { acceptMirthDraft, isOpenMirthDraft, readMirthDraft, updateChannelSchema } from '@galvanigraph/core-models';
+import { acceptMirthDraft, isOpenMirthDraft, mirthDraftText, readMirthDraft, updateChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 
 interface Stored {
@@ -162,6 +162,9 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
     return rows.map(({ user_id: userId, attributes }) => ({ userId, ...attributes }));
   }
 
+  const kept = async (channelId: string): Promise<readonly number[]> =>
+    (await mods.pool.query<{ revision: number }>('SELECT revision FROM channel_revisions WHERE channel_id = $1 ORDER BY revision', [channelId])).rows.map((r) => r.revision);
+
   it('keeps a channel off while its script is a draft, records who accepts it, and keeps that script when the file comes again', async () => {
     const id = randomUUID();
     const file = channelXml(id, 'Drafted', CHANNEL_READER + JS_STEP);
@@ -171,7 +174,11 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
     expect(channel.enabled).toBe(false);
     expect(step!.key).toMatch(/^[a-z0-9]{8}$/);
     expect(readMirthDraft(step!.script!)).toMatchObject({ script: "$c('a', 'b');", original: "channelMap.put('a', 'b');" });
-    expect((await mods.ChannelService.setEnabled(id, true)).error?.message).toContain('Source transformer step "Map" is a draft made from a Mirth script');
+    for (const enable of [() => mods.ChannelService.setEnabled(id, true, actor), () => mods.ChannelService.update(id, { revision: channel.revision, enabled: true, description: 'mine' }, actor)]) {
+      expect((await enable()).error?.message).toContain('Source transformer step "Map" is a draft made from a Mirth script');
+      expect(unwrap(await mods.ChannelService.getById(id))).toEqual(channel);
+      expect(await kept(id)).toEqual([channel.revision]);
+    }
 
     const mine = acceptMirthDraft(step!.script!).replace("'b');", "'mine');");
     const transformers = channel.transformers.map((t) => ({ connectorId: t.connectorId, metaDataId: null, inboundDataType: t.inboundDataType, outboundDataType: t.outboundDataType, inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null, steps: t.steps.map(({ id: _id, ...s }) => ({ ...s, script: mine })) }));
@@ -204,5 +211,21 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
     const transformers = entry.transformers.map((t) => ({ ...t, steps: t.steps.map((s) => ({ ...s, script: acceptMirthDraft(s.script!) })) }));
     unwrap(await ChannelImportService.importChannels([{ ...entry, transformers }], 'OVERWRITE', actor));
     expect(await accepted(id)).toMatchObject([{ userId: actor.userId, revision: 2 }]);
+    expect(await kept(id)).toEqual([1, 2]);
+  });
+
+  it('records it for a destination that has another number in the file than here', async () => {
+    const id = randomUUID();
+    await importXml(channelXml(id, 'Renumbered', CHANNEL_READER, channelWriter(1, randomUUID())), 'SKIP');
+    const entry = unwrap(await ChannelExportService.exportChannel(id)).channels[0]!;
+    const withResponse = (metaDataId: number, responseTransformer: string): typeof entry => ({ ...entry, destinations: entry.destinations.map((d) => ({ ...d, metaDataId, responseTransformer })) });
+    const draft = mirthDraftText({ script: "$c('a', 'b');", notes: [], original: "channelMap.put('a', 'b');" });
+    unwrap(await ChannelImportService.importChannels([withResponse(1, draft)], 'OVERWRITE', actor));
+    expect(await accepted(id)).toEqual([]);
+
+    expect(unwrap(await ChannelImportService.importChannels([withResponse(5, "$c('a', 'b');")], 'OVERWRITE', actor))).toMatchObject({ updated: 1, errors: [] });
+
+    expect(unwrap(await mods.ChannelService.getById(id)).destinations).toMatchObject([{ metaDataId: 1 }]);
+    expect(await accepted(id)).toMatchObject([{ userId: actor.userId, revision: 3 }]);
   });
 });
