@@ -1,6 +1,6 @@
 import { CONTENT_TYPE, MESSAGE_STORAGE_MODE, RESPONSE_MODE, type MessageStorageMode } from '@galvanigraph/core-models';
 
-export const ERROR_CONTENT_TYPES: ReadonlySet<number> = new Set([
+const ERROR_CONTENT_TYPES: ReadonlySet<number> = new Set([
   CONTENT_TYPE.ERROR, CONTENT_TYPE.RESPONSE_ERROR, CONTENT_TYPE.PROCESSING_ERROR,
 ]);
 
@@ -25,6 +25,15 @@ const PRODUCTION_CONTENT_TYPES: ReadonlySet<number> = new Set([
 const RAW_CONTENT_TYPES: ReadonlySet<number> = new Set([
   CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP, CONTENT_TYPE.SCRIPT_LOG, ...ERROR_CONTENT_TYPES,
 ]);
+
+const READ_ONLY_CONTENT_TYPES: ReadonlySet<number> = new Set([
+  CONTENT_TYPE.RESPONSE, CONTENT_TYPE.RESPONSE_TRANSFORMED, ...ERROR_CONTENT_TYPES,
+]);
+
+/** Kept for people to read. Nothing sends or runs it again, so it may differ from the original where the original cannot be stored. */
+export function isReadOnlyContent(contentType: number): boolean {
+  return READ_ONLY_CONTENT_TYPES.has(contentType);
+}
 
 export function shouldStoreContent(mode: MessageStorageMode, contentType: number): boolean {
   if (mode === MESSAGE_STORAGE_MODE.DEVELOPMENT) return true;

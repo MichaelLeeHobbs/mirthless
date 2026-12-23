@@ -90,7 +90,7 @@ import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { outboundTemplatesOf } from './lib/outbound-template.js';
 import { batchRefusal } from './lib/batch-source.js';
-import { ERROR_CONTENT_TYPES, shouldStoreContent, storageRefusal } from './lib/storage-mode.js';
+import { isReadOnlyContent, shouldStoreContent, storageRefusal } from './lib/storage-mode.js';
 import { whyNotTaking } from './lib/taking-messages.js';
 import { handOffIn, pauseBeforeNextLook, sendOnce, type HandOffStore } from './lib/channel-hand-off.js';
 import { safeHttpFetch } from './lib/safe-http-fetch.js';
@@ -358,11 +358,6 @@ function fail<T>(error: Error): Result<T> {
   return { ok: false, value: null, error } as Result<T>;
 }
 
-/** Kept for people to read. Nothing sends or runs it again, so it may differ from the original where the original cannot be stored. */
-const READ_ONLY_CONTENT_TYPES: ReadonlySet<number> = new Set([
-  CONTENT_TYPE.RESPONSE, CONTENT_TYPE.RESPONSE_TRANSFORMED, ...ERROR_CONTENT_TYPES,
-]);
-
 /** Never for what is sent on, or run again, from the store (D-367). */
 function shownNul(text: string): string {
   return text.replaceAll('\u0000', '\u2400');
@@ -393,7 +388,7 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
       // Fail loud: never fall back to storing plaintext when encryption is on.
       if (!enc.ok) return Promise.resolve(fail<void>(enc.error));
       toStore = enc.value;
-    } else if (READ_ONLY_CONTENT_TYPES.has(contentType) && content.includes('\u0000')) {
+    } else if (isReadOnlyContent(contentType) && content.includes('\u0000')) {
       logger.warn({ channelId, messageId, metaDataId, contentType }, 'A response or error holds U+0000, which PostgreSQL cannot store as text: U+2400 is stored for each');
       toStore = shownNul(content);
     }
