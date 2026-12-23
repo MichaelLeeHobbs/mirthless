@@ -151,6 +151,22 @@ async function sentToTarget(): Promise<string> {
 }
 
 describe('EngineManager alerts', () => {
+  it.each([
+    ['DEPLOY', 'DEPLOY_SCRIPT', 'the deploy script failed'],
+    ['UNDEPLOY', 'UNDEPLOY_SCRIPT', 'the undeploy script failed'],
+  ])('a %s script that fails raises an alert for %s', async (scriptType, errorType, text) => {
+    alerts.listEnabled.mockResolvedValue(ok([{ ...alertDetail(EMAIL), trigger: { type: 'CHANNEL_ERROR', errorTypes: [errorType], regex: null } }]));
+    const engine = new EngineManager('test-server');
+    const channel = makeChannel({ ...FAILING, scripts: [{ scriptType, script: 'throw new Error("boom");' }] });
+
+    const deployed = await engine.deploy(bundleOf(channel)).then(() => true, () => false);
+    if (deployed) await engine.undeploy(CHANNEL_ID);
+
+    expect(deployed).toBe(scriptType === 'UNDEPLOY');
+    await vi.waitFor(() => { expect(alerts.sendMail).toHaveBeenCalledExactlyOnceWith(EMAIL.recipients, expect.any(String), expect.stringContaining(text)); }, WAIT);
+    await engine.dispose();
+  });
+
   it('does not hold a message up while the alert email is being sent', async () => {
     alertWith({ actionType: 'EMAIL', recipients: ['oncall@example.org'] });
     alerts.sendMail.mockImplementation(() => new Promise(() => undefined)); // SMTP server that never answers

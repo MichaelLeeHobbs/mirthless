@@ -761,6 +761,12 @@ interface SourceFailureReport {
   readonly raiseAlert: (event: Parameters<AlertManager['handleEvent']>[0]) => Promise<void>;
 }
 
+interface DeployScriptRun {
+  readonly name: string;
+  readonly errorType: 'DEPLOY_SCRIPT' | 'UNDEPLOY_SCRIPT';
+  readonly raiseAlert: AlertEventHandler;
+}
+
 export class EngineManager {
   private readonly runtimes = new Map<string, DeployedChannel>();
   private readonly sandbox: SandboxExecutor;
@@ -946,12 +952,7 @@ export class EngineManager {
 
     // Alerts are sent in the background. Awaiting them made every failing
     // message wait on the mail server, and the sender on the message.
-    const raiseAlert: AlertEventHandler = (event) => {
-      alertManager.handleEvent(event).catch((error: unknown) => {
-        logger.error({ channelId: channel.id, ...errorInfo(error) }, 'Alert handling failed');
-      });
-      return Promise.resolve();
-    };
+    const raiseAlert = alertRaiser(alertManager);
 
     // A Kafka or AMQP source stops itself when a message keeps failing to store;
     // the channel must not then look STARTED while nothing is read.
@@ -974,10 +975,10 @@ export class EngineManager {
     // Deploy scripts set the channel up (lookup tables, counters), so a channel
     // whose deploy script failed must not start half-configured: fail the deploy.
     if (scripts.globalDeploy) {
-      await this.runDeployScript(scripts.globalDeploy, channel, maps, 'Global deploy');
+      await this.runDeployScript(scripts.globalDeploy, channel, maps, { name: 'Global deploy', errorType: 'DEPLOY_SCRIPT', raiseAlert });
     }
     if (scripts.deploy) {
-      await this.runDeployScript(scripts.deploy, channel, maps, 'Deploy');
+      await this.runDeployScript(scripts.deploy, channel, maps, { name: 'Deploy', errorType: 'DEPLOY_SCRIPT', raiseAlert });
     }
 
     const messageFor = (metaDataId: number, messageId: number, content: string): ConnectorMessage => ({
@@ -1131,7 +1132,7 @@ export class EngineManager {
         return result;
       }
       logger.error({ channelId: channel.id, ...errorInfo(result.error) }, 'HL7 batch not recorded whole');
-      await raiseAlert({ channelId: channel.id, errorType: 'SOURCE_CONNECTOR', errorMessage: `HL7 batch not recorded whole: ${result.error.message}`, timestamp: Date.now() });
+      await raiseAlert({ channelId: channel.id, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `HL7 batch not recorded whole: ${result.error.message}`, timestamp: Date.now() });
       return result;
     };
 
@@ -1222,7 +1223,7 @@ export class EngineManager {
     }
     // One alert: an alert is sent at most once a minute.
     if (held.length > 0) {
-      await raiseAlert({ channelId: channel.id, errorType: 'DESTINATION_CONNECTOR', errorMessage: `Messages wait on a queue and are kept, not sent: ${held.join('; ')}`, timestamp: Date.now() });
+      await raiseAlert({ channelId: channel.id, errorTypes: ['DESTINATION_CONNECTOR'], errorMessage: `Messages wait on a queue and are kept, not sent: ${held.join('; ')}`, timestamp: Date.now() });
     }
     return true;
   }
@@ -1289,7 +1290,7 @@ export class EngineManager {
       if (runSignal.aborted) return false;
       const errorMessage = `${waiting}. If that never ends, restart the server`;
       logger.error({ channelId }, errorMessage);
-      await raiseAlert({ channelId, errorType: 'DESTINATION_CONNECTOR', errorMessage, timestamp: Date.now() });
+      await raiseAlert({ channelId, errorTypes: ['DESTINATION_CONNECTOR'], errorMessage, timestamp: Date.now() });
     }
     return true;
   }
@@ -1314,7 +1315,7 @@ export class EngineManager {
       level: 'ERROR', name: 'CHANNEL_STOPPED', outcome: 'FAILURE', userId: null, channelId,
       serverId: null, ipAddress: null, attributes: { reason: 'SOURCE_FAILED', error: error.message },
     });
-    await raiseAlert({ channelId, errorType: 'SOURCE_CONNECTOR', errorMessage: error.message, timestamp: Date.now() });
+    await raiseAlert({ channelId, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: error.message, timestamp: Date.now() });
 
     const stopped = await deployed.runtime.stop();
     if (!stopped.ok) {
@@ -1442,7 +1443,7 @@ export class EngineManager {
     for (const [script, name] of [[deployed.scripts.undeploy, 'Undeploy'], [deployed.scripts.globalUndeploy, 'Global undeploy']] as const) {
       if (!script) continue;
       try {
-        await this.runDeployScript(script, deployed.config, maps, name);
+        await this.runDeployScript(script, deployed.config, maps, { name, errorType: 'UNDEPLOY_SCRIPT', raiseAlert: alertRaiser(deployed.alertManager) });
       } catch (error) {
         logger.error({ ...errorInfo(error), channelId }, 'Undeploy script failed; continuing with undeploy');
       }
@@ -1518,7 +1519,7 @@ export class EngineManager {
         if (!toldOfUnstored) {
           toldOfUnstored = true;
           await recovery.raiseAlert({
-            channelId, errorType: 'SOURCE_CONNECTOR', timestamp: Date.now(),
+            channelId, errorTypes: ['SOURCE_CONNECTOR'], timestamp: Date.now(),
             errorMessage: `Crash recovery marked message ${String(messageId)} ERROR; the server log names each one it does that to. ${RAW_NOT_STORED}`,
           });
         }
@@ -1584,7 +1585,7 @@ export class EngineManager {
     const given = await this.giveUp(recovery, messageId, refusal);
     if (!given.ok) return given;
     await recovery.raiseAlert({
-      channelId: recovery.channel.id, errorType: 'SOURCE_CONNECTOR', timestamp: Date.now(),
+      channelId: recovery.channel.id, errorTypes: ['SOURCE_CONNECTOR'], timestamp: Date.now(),
       errorMessage: `Crash recovery marked message ${String(messageId)} ERROR: ${refusal}`,
     });
     return OK_VOID;
@@ -1870,10 +1871,12 @@ export class EngineManager {
     return result;
   }
 
-  private async runDeployScript(script: CompiledScript, channel: ChannelDetail, maps: ChannelMaps, name: string): Promise<void> {
+  private async runDeployScript(script: CompiledScript, channel: ChannelDetail, maps: ChannelMaps, { name, errorType, raiseAlert }: DeployScriptRun): Promise<void> {
     const result = await this.runChannelScript(script, channel, maps, { content: '' }, {}, serverScriptLog({ channelId: channel.id, script: name }));
     if (!result.ok) {
-      throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: the ${name.toLowerCase()} script failed: ${result.error.message}`);
+      const errorMessage = `Channel ${channel.name}: the ${name.toLowerCase()} script failed: ${result.error.message}`;
+      await raiseAlert({ channelId: channel.id, errorTypes: [errorType], errorMessage, timestamp: Date.now() });
+      throw new ServiceError('INVALID_INPUT', errorMessage);
     }
   }
 
@@ -1920,6 +1923,15 @@ export class EngineManager {
   }
 }
 
+function alertRaiser(alertManager: AlertManager): AlertEventHandler {
+  return (event) => {
+    alertManager.handleEvent(event).catch((error: unknown) => {
+      logger.error({ channelId: event.channelId, ...errorInfo(error) }, 'Alert handling failed');
+    });
+    return Promise.resolve();
+  };
+}
+
 function alertOnOutages(source: SourceConnectorRuntime, { channelId, runtime, raiseAlert }: Omit<SourceFailureReport, 'error'>): void {
   let run: { readonly signal: AbortSignal; readonly health: SourceHealth } | null = null;
   source.setHealthHandler?.((failure) => {
@@ -1929,7 +1941,7 @@ function alertOnOutages(source: SourceConnectorRuntime, { channelId, runtime, ra
     if (run?.signal !== runSignal) run = { signal: runSignal, health: new SourceHealth() };
     const timestamp = Date.now();
     if (!run.health.report(failure, timestamp) || failure === null) return;
-    void raiseAlert({ channelId, errorType: 'SOURCE_CONNECTOR', errorMessage: `The source cannot receive, and goes on trying: ${failure.message}`, timestamp });
+    void raiseAlert({ channelId, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `The source cannot receive, and goes on trying: ${failure.message}`, timestamp });
   });
 }
 

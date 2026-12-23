@@ -191,7 +191,7 @@ describe('QueueConsumer', () => {
       );
       expect(onError).toHaveBeenCalledWith(expect.objectContaining({
         channelId: '00000000-0000-0000-0000-000000000001',
-        errorType: 'DESTINATION_CONNECTOR',
+        errorTypes: ['DESTINATION_CONNECTOR'],
         errorMessage: expect.stringContaining('Connection refused') as unknown as string,
       }));
     });
@@ -1110,7 +1110,7 @@ describe('QueueConsumer runs of a script', () => {
     expect(sendFn).not.toHaveBeenCalled();
     expect(store.storeContent).toHaveBeenCalledWith(CHANNEL, 10, 1, 11, expect.stringContaining('stopped 3 times'), 'TEXT');
     expect(store.release).toHaveBeenCalledExactlyOnceWith(CHANNEL, 10, 1, 'ERROR');
-    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorType: 'DESTINATION_CONNECTOR', errorMessage: expect.stringContaining('stopped 3 times') }));
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errorTypes: ['DESTINATION_CONNECTOR'], errorMessage: expect.stringContaining('stopped 3 times') }));
   });
 
   it('does not run one that it cannot count: it stays queued', async () => {

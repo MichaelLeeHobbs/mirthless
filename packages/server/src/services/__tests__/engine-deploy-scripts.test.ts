@@ -3,7 +3,7 @@ import { bundleOf } from '../../../test/deployment-bundle.js';
 
 const mockAlertManager = {
   loadAlerts: vi.fn(),
-  handleEvent: vi.fn(),
+  handleEvent: vi.fn().mockResolvedValue(undefined),
   clearThrottleState: vi.fn(),
   getAlerts: vi.fn().mockReturnValue([]),
 };

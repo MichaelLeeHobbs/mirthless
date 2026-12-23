@@ -5,6 +5,7 @@ import type { SandboxContext } from '../sandbox/sandbox-context.js';
 import { createSandboxContext } from '../sandbox/sandbox-context.js';
 import { scriptReturnText } from '../sandbox/sandbox-value.js';
 import { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from '../sandbox/script-run-log.js';
+import type { ChannelErrorEvent, RaisedErrorType } from '../alerts/alert-evaluator.js';
 import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
 import { DestinationSet, createDestinationSetProxy } from './destination-set.js';
@@ -212,14 +213,11 @@ export interface DestinationResult {
   readonly metaDataId: number;
   readonly status: 'SENT' | 'FILTERED' | 'QUEUED' | 'ERROR';
   readonly response?: string;
+  /** With ERROR. */
+  readonly errorType?: RaisedErrorType;
 }
 
-export type AlertEventHandler = (event: {
-  readonly channelId: string;
-  readonly errorType: string;
-  readonly errorMessage: string;
-  readonly timestamp: number;
-}) => Promise<void>;
+export type AlertEventHandler = (event: ChannelErrorEvent) => Promise<void>;
 
 export interface StageTiming {
   readonly stage: string;
@@ -295,6 +293,16 @@ interface RunFor {
   readonly metaDataId: number;
   readonly script: string;
 }
+
+/** Of the stages that run a script; any other is the connector's. */
+const SCRIPT_ERROR_TYPE: Readonly<Partial<Record<string, RaisedErrorType>>> = {
+  globalPreprocessor: 'PREPROCESSOR_SCRIPT',
+  preprocessor: 'PREPROCESSOR_SCRIPT',
+  sourceFilter: 'SOURCE_FILTER',
+  sourceTransformer: 'SOURCE_TRANSFORMER',
+  destinationFilter: 'DESTINATION_FILTER',
+  destinationTransformer: 'DESTINATION_TRANSFORMER',
+};
 
 interface PipelineMapState {
   channelMap: Record<string, unknown>;
@@ -401,7 +409,7 @@ export class MessageProcessor {
         await this.recordSourceError(messageId, errMsg);
         mark(stage);
         if (this.config.onError) {
-          await this.config.onError({ channelId, errorType: 'SOURCE_CONNECTOR', errorMessage: alertText, timestamp: Date.now() });
+          await this.config.onError({ channelId, errorTypes: [SCRIPT_ERROR_TYPE[stage] ?? 'SOURCE_CONNECTOR'], errorMessage: alertText, timestamp: Date.now() });
         }
         if (timing) timing(messageId, stages.reduce((s, t) => s + t.durationMs, 0), stages);
         return { messageId, correlationId, status: 'ERROR' as const, errorStage: 'SOURCE' as const, destinationResults: [] };
@@ -419,27 +427,20 @@ export class MessageProcessor {
         errorOut(stage, invalid === null ? errMsg : `${errMsg} (as received: ${invalid})`);
 
       if (this.config.scripts.globalPreprocessor) {
-        const gpreResult = await this.runScript(
+        const gpreResult = await this.rewrite(
           { messageId, metaDataId: 0, script: 'Global preprocessor' }, this.config.scripts.globalPreprocessor, content, input, signal, mapState,
         );
         if (!gpreResult.ok) return preprocessorFailed('globalPreprocessor', gpreResult.error.message);
-        const gpreVal = scriptReplacement(gpreResult.value.returnValue, gpreResult.value.msg);
-        // A preprocessor that changed nothing leaves the text exactly as received.
-        if (gpreVal != null) {
-          content = serializeTransformed(gpreVal, content, dataType, this.config.dataTypeOptions);
-        }
+        content = gpreResult.value ?? content;
         mark('globalPreprocessor');
       }
 
       if (this.config.scripts.preprocessor) {
-        const preResult = await this.runScript(
+        const preResult = await this.rewrite(
           { messageId, metaDataId: 0, script: 'Preprocessor' }, this.config.scripts.preprocessor, content, input, signal, mapState,
         );
         if (!preResult.ok) return preprocessorFailed('preprocessor', preResult.error.message);
-        const preVal = scriptReplacement(preResult.value.returnValue, preResult.value.msg);
-        if (preVal != null) {
-          content = serializeTransformed(preVal, content, dataType, this.config.dataTypeOptions);
-        }
+        content = preResult.value ?? content;
         mark('preprocessor');
       }
 
@@ -471,12 +472,11 @@ export class MessageProcessor {
       }
 
       if (this.config.scripts.sourceTransformer) {
-        const txResult = await this.runScript(
+        const txResult = await this.rewrite(
           { messageId, metaDataId: 0, script: 'Source transformer' }, this.config.scripts.sourceTransformer, content, input, signal, mapState, destSetExtras,
         );
         if (!txResult.ok) return errorOut('sourceTransformer', txResult.error.message);
-        const transformed = scriptReplacement(txResult.value.returnValue, txResult.value.msg);
-        content = serializeTransformed(transformed, content, dataType, this.config.dataTypeOptions);
+        content = txResult.value ?? '';
         mark('sourceTransformer');
       }
 
@@ -578,7 +578,7 @@ export class MessageProcessor {
       if (destHasError && this.config.onError) {
         await this.config.onError({
           channelId,
-          errorType: 'DESTINATION_CONNECTOR',
+          errorTypes: [...new Set(destResults.flatMap((r) => (r.status === 'ERROR' ? [r.errorType ?? 'DESTINATION_CONNECTOR'] : [])))],
           errorMessage: `Destination error in message ${String(messageId)}`,
           timestamp: Date.now(),
         });
@@ -657,7 +657,7 @@ export class MessageProcessor {
       `${delivered.error.message}. If it has, the source's after-processing action and content removal will not run.`;
     this.config.onReadFailure?.({ channelId, messageId, errorMessage, error: delivered.error });
     if (this.config.onError) {
-      await this.config.onError({ channelId, errorType: 'DESTINATION_CONNECTOR', errorMessage, timestamp: Date.now() });
+      await this.config.onError({ channelId, errorTypes: ['DESTINATION_CONNECTOR'], errorMessage, timestamp: Date.now() });
     }
     return false;
   }
@@ -668,7 +668,7 @@ export class MessageProcessor {
     const errorMessage = `Unexpected error while processing: ${reason}`;
     await this.recordSourceError(messageId, errorMessage);
     if (this.config.onError) {
-      await this.config.onError({ channelId, errorType: 'SOURCE_CONNECTOR', errorMessage, timestamp: Date.now() });
+      await this.config.onError({ channelId, errorTypes: ['SOURCE_CONNECTOR'], errorMessage, timestamp: Date.now() });
     }
   }
 
@@ -725,14 +725,13 @@ export class MessageProcessor {
 
       // Never send untransformed content downstream on a transformer failure.
       if (dest.scripts.transformer) {
-        const txResult = await this.runScript(
+        const txResult = await this.rewrite(
           { messageId, metaDataId: dest.metaDataId, script: 'Destination transformer' }, dest.scripts.transformer, destContent, input, signal, destMaps,
         );
         if (!txResult.ok) {
           return this.destErrorOut(messageId, dest, 'destinationTransformer', txResult.error.message);
         }
-        const transformed = scriptReplacement(txResult.value.returnValue, txResult.value.msg);
-        destContent = serializeTransformed(transformed, destContent, dataType, this.config.dataTypeOptions);
+        destContent = txResult.value ?? '';
       }
 
       // What scripts put in this message's maps travels with the send (and is
@@ -921,7 +920,7 @@ export class MessageProcessor {
     ]);
     if (this.config.onError) {
       await this.config.onError({
-        channelId, errorType: 'DESTINATION_CONNECTOR', errorMessage: `Response transformer error in message ${String(messageId)}: ${reason}`, timestamp: Date.now(),
+        channelId, errorTypes: ['DESTINATION_TRANSFORMER'], errorMessage: `Response transformer error in message ${String(messageId)}: ${reason}`, timestamp: Date.now(),
       });
     }
   }
@@ -985,7 +984,7 @@ export class MessageProcessor {
         this.store.incrementStats(channelId, dest.metaDataId, serverId, 'errored'),
       ]),
     ]);
-    return { metaDataId: dest.metaDataId, status: 'ERROR' as const };
+    return { metaDataId: dest.metaDataId, status: 'ERROR' as const, errorType: SCRIPT_ERROR_TYPE[stage] ?? 'DESTINATION_CONNECTOR' };
   }
 
   private async storeAndAlertPostError(messageId: number, errorMessage: string): Promise<void> {
@@ -994,7 +993,7 @@ export class MessageProcessor {
       this.store.storeContent(channelId, messageId, 0, CONTENT_TYPE.PROCESSING_ERROR, errorMessage, 'TEXT'),
     ]);
     if (this.config.onError) {
-      await this.config.onError({ channelId, errorType: 'SOURCE_CONNECTOR', errorMessage, timestamp: Date.now() });
+      await this.config.onError({ channelId, errorTypes: ['POSTPROCESSOR_SCRIPT'], errorMessage, timestamp: Date.now() });
     }
   }
 
@@ -1060,6 +1059,23 @@ export class MessageProcessor {
     await this.saved(at.messageId, at.metaDataId, 'what a script logged', [
       this.store.storeScriptLog(this.config.channelId, at.messageId, at.metaDataId, run),
     ]);
+  }
+
+  /**
+   * The content as the script leaves it, or null when it leaves none. What cannot be written in the
+   * channel's data type is the script's failure too.
+   */
+  private async rewrite(
+    at: RunFor, script: CompiledScript, content: string, input: PipelineInput, signal: AbortSignal, maps: PipelineMapState,
+    extras?: Readonly<Record<string, unknown>>,
+  ): Promise<Result<string | null>> {
+    const run = await this.runScript(at, script, content, input, signal, maps, extras);
+    if (!run.ok) return run;
+    return tryCatch(async () => {
+      const replacement = scriptReplacement(run.value.returnValue, run.value.msg);
+      if (replacement == null) return null;
+      return serializeTransformed(replacement, content, this.config.dataType, this.config.dataTypeOptions);
+    });
   }
 
   private async runScript(

@@ -83,7 +83,7 @@ export class AlertManager {
       this.silenceAlertedFor.set(alert.id, lastActivityAt);
       await dispatchActions(alert, {
         channelId,
-        errorType: 'NO_MESSAGES',
+        errorTypes: ['NO_MESSAGES'],
         errorMessage: `No messages received in the last ${String(windowMinutes)} minutes`,
         timestamp: now,
       }, this.deps);

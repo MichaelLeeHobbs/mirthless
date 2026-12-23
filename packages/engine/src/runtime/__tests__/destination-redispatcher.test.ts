@@ -251,7 +251,7 @@ describe('DestinationRedispatcher', () => {
       expect(statuses()).toEqual([[7, DESTINATION, 'ERROR']]);
       expect(store.incrementStats).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, DESTINATION, 'server-01', 'errored');
       expect(onError).toHaveBeenCalledExactlyOnceWith({
-        channelId: CHANNEL_ID, errorType: 'DESTINATION_CONNECTOR', timestamp: expect.any(Number),
+        channelId: CHANNEL_ID, errorTypes: ['DESTINATION_CONNECTOR'], timestamp: expect.any(Number),
         errorMessage: `Crash recovery could not deliver message 7 to destination 2: ${reason}`,
       });
     });

@@ -185,7 +185,7 @@ async function deployAndRecover(destination: Record<string, unknown> = DEST): Pr
   const engine = new EngineManager('test-server');
   await engine.deploy(bundleOf(makeChannel({ inboundDataType: 'RAW', outboundDataType: 'RAW', destinations: [destination] })));
   const deployed = engine.getRuntime(CHANNEL_ID)!;
-  vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorType, event.errorMessage); });
+  vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorTypes.join(), event.errorMessage); });
   await deployed.runtime.start();
   await deployed.recoverOnce();
   return engine;
@@ -630,7 +630,7 @@ describe('EngineManager recovery', () => {
       const logger = (await import('../../lib/logger.js')).default;
       const { engine, answer, live } = await redeployedDuringASend();
       const deployed = engine.getRuntime(CHANNEL_ID)!;
-      vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorType, event.errorMessage); });
+      vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorTypes.join(), event.errorMessage); });
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const recovering = deployed.recoverOnce();
       try {
@@ -833,7 +833,7 @@ describe('EngineManager recovery', () => {
         const engine = new EngineManager('test-server');
         await engine.deploy(bundleOf(makeChannel({ inboundDataType: 'RAW', outboundDataType: 'RAW', destinations: [DEST] })));
         const deployed = engine.getRuntime(CHANNEL_ID)!;
-        vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorType, event.errorMessage); });
+        vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorTypes.join(), event.errorMessage); });
         await deployed.runtime.start();
 
         const recovering = deployed.recoverOnce();
@@ -1347,7 +1347,7 @@ describe('EngineManager recovery', () => {
       const logger = (await import('../../lib/logger.js')).default;
       const { engine, release } = await heldRelease();
       const deployed = engine.getRuntime(CHANNEL_ID)!;
-      vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorType, event.errorMessage); });
+      vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorTypes.join(), event.errorMessage); });
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const waiting = deployed.resetClaimsOnce();
       try {
@@ -1399,7 +1399,7 @@ describe('EngineManager recovery', () => {
       destinations: [queues, { ...queues, id: 'd2', metaDataId: 2, name: 'Clinic', enabled: false }, { ...DEST, id: 'd3', metaDataId: 3, name: 'Ward' }, { ...queues, id: 'd5', metaDataId: 5, name: 'Archive' }],
     })));
     const deployed = engine.getRuntime(CHANNEL_ID)!;
-    vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorType, event.errorMessage); });
+    vi.spyOn(deployed.alertManager, 'handleEvent').mockImplementation(async (event) => { alerts(event.errorTypes.join(), event.errorMessage); });
     ms.getUnprocessedMessages.mockResolvedValueOnce({ ok: false, value: null, error: new Error('db gone') });
 
     await deployed.runtime.start();

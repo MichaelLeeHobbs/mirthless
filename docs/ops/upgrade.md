@@ -1078,6 +1078,10 @@ An MLLP source of such a channel answered like "After destinations" and now writ
 
 Crash recovery ran it again at every start. Reprocess it yourself once you know why the server stopped. Migration `0032_interrupted_runs` adds a column to `connector_messages`.
 
+## An alert can be for one stage of a channel (D-497, #417)
+
+The page offered Source filter, Preprocessor script and the other stages, and no failure was ever raised under them. Alerts for those stages now fire. An alert for Source connector or Destination connector is for the scripts of that connector too, as before. In an email, `${errorType}` is the stage, such as `SOURCE_FILTER`, and with several destinations that failed it can be more than one.
+
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 
 An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose compressed data is damaged, is not stored, and the message is an ERROR: final after a 2xx, retried after any other status. All HTTP and FHIR destinations now send the same way, so a failed send names its cause (`connect ECONNREFUSED ...`) in place of `fetch failed`. See [HTTP](../user/connector-reference.md#http).
