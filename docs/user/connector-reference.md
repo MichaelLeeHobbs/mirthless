@@ -377,7 +377,9 @@ Setting `strictHostKey` to false turns the check off and lets anyone who can int
 
 The source runs `selectQuery` on each poll and sends every row as a JSON message, at most 1,000 rows per poll; it can then run `updateQuery` to mark rows as read. The destination runs `query` once per message. `${name}` parameters in a query are sent as bound parameters, never pasted into the SQL.
 
-The name in `${name}` is everything between the braces, without surrounding spaces, and is one key, never a path: `${patient-id}` and `${a.b}` are the columns or variables with exactly those names. A name with only letters, digits and underscores that the row or message lacks is bound as NULL. Any other missing name is left as written, which the database refuses as SQL; between quotes it is text like any other.
+The name in `${name}` is everything between the braces, without surrounding spaces, and is one key, never a path: `${patient-id}` and `${a.b}` are the columns or variables with exactly those names. A null is a value and is written as NULL: a null field of JSON content, or a variable that a script set to null.
+
+A destination whose query names something the message does not have sends nothing. It ends in ERROR, which names the variable, and no queue retries it. A variable set to `undefined` is not set, so give a field that a message may lack a null: `$c('middleName', msg.get('PID.5.3') ?? null)`. An `updateQuery` that names a column the row does not have marks nothing: each poll logs an error that names the column.
 
 It talks to PostgreSQL and to MySQL or MariaDB, picked with `vendor` (D-259 in [DECISIONS.md](../progress/DECISIONS.md)). Any other vendor, such as SQL Server or Oracle, refuses to deploy. No test has run against MariaDB.
 

@@ -8,13 +8,12 @@ export interface TemplateMessage {
   readonly messageId: number;
 }
 
-/** For a name in several maps, the first map's value wins. A null stays, as one a script set on purpose (D-485). */
+/** For a name in several maps, the first map's value wins, as in a script's `$()`. A null is a value: a script set it on purpose (D-485). */
 export function mergeVariables(maps: readonly Readonly<Record<string, unknown>>[]): Record<string, unknown> {
   const merged: Record<string, unknown> = {};
   for (let i = maps.length - 1; i >= 0; i--) {
     for (const [key, value] of Object.entries(maps[i] ?? {})) {
-      if (value !== undefined && value !== null) merged[key] = value;
-      else if (value === null && !Object.hasOwn(merged, key)) merged[key] = null;
+      if (value !== undefined) merged[key] = value;
     }
   }
   return merged;

@@ -1,5 +1,4 @@
-// Crash recovery with a real database destination (#390). A message whose variables were lost
-// bound NULL in the partner's table and read SENT.
+// Crash recovery with a real database destination (#390).
 
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';

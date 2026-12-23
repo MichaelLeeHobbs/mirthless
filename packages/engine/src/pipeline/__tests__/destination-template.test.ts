@@ -38,7 +38,7 @@ describe('a destination with a template', () => {
     release: vi.fn().mockResolvedValue(ok(undefined)),
   });
 
-  it('sends and stores a null a script set, unless another map has a value, and nothing for an undefined (#411)', async () => {
+  it('sends and stores a null a script set, also over a value of a later map, and nothing for an undefined (#411)', async () => {
     const s = store();
     const send = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: '' }));
     const config: PipelineConfig = {
@@ -49,7 +49,7 @@ describe('a destination with a template', () => {
 
     await new MessageProcessor(new VmSandboxExecutor(), s, send, config, DEFAULT_EXECUTION_OPTIONS).processMessage({ rawContent: 'A', sourceMap: {} }, noDeadline());
 
-    const variables = { middle: null, mrn: 'M1' };
+    const variables = { middle: null, mrn: null };
     expect(send.mock.calls[0]?.[5]).toStrictEqual(variables);
     const stored = vi.mocked(s.storeContent).mock.calls.find(([, , metaDataId, type]) => metaDataId === 1 && type === CONTENT_TYPE.CHANNEL_MAP);
     expect(JSON.parse(String(stored?.[4]))).toStrictEqual(variables);

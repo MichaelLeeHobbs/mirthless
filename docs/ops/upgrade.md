@@ -737,6 +737,10 @@ WHERE c.inbound_data_type = 'DELIMITED' AND c.deleted_at IS NULL
   AND coalesce(t.inbound_properties->'delimited'->'columnNames', '[]') <> '[]';
 ```
 
+## A database query that names a variable the message lacks is an error (#411)
+
+A DATABASE destination wrote NULL for a `${name}` that the message did not have, and read SENT. It now sends nothing and ends in ERROR, which names the variable (D-485). A field that a message may lack needs a null from a script: `$c('middleName', msg.get('PID.5.3') ?? null)`.
+
 ## A refused redeploy keeps the channel running (#480)
 
 A redeploy of a running channel used to check only its scripts before it stopped the running version. A destination setting the deploy refused, a configuration map reference that filled a setting with a value it refused, or Delimited or HL7 v2 settings that did not validate stopped and undeployed the channel, and then the redeploy failed. Now the redeploy checks all of these first, with the certificates from the store and each connector's own deploy check, answers with the refusal, and leaves the running channel as it was (D-397). A deploy script that fails and a port the new version cannot open are still found only after the stop, and leave the channel undeployed until it is deployed again or the server restarts.

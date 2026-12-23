@@ -14,11 +14,12 @@ const PER_MESSAGE: Readonly<Record<string, Readonly<Record<string, readonly stri
   DATABASE: { query: [] },
 };
 
-/** Of those, the ones that decide where the message goes: a send whose message cannot fill one is refused (D-482). */
-const ADDRESSES: Readonly<Record<string, readonly string[]>> = {
+/** Of those, the ones a send is refused for when its message cannot fill one: where the message goes (D-482), and SQL (D-485). */
+const REFUSED_UNFILLED: Readonly<Record<string, readonly string[]>> = {
   HTTP: ['url', 'parameters'],
   SMTP: ['from', 'to', 'cc', 'bcc'],
   CHANNEL: ['targetChannelId'],
+  DATABASE: ['query'],
 };
 
 /** A value that starts a URL goes in as it is, as in Mirth. Any other is kept in its part of the URL (D-482). */
@@ -123,7 +124,7 @@ export function referenceWarnings(connector: ImportedConnector, channelName: str
     for (const reference of references(value)) {
       if (builtIns === null && !isFixedSql(connector, key) && !reference.quiet) add(atDeploy, reference.text, key);
       else if (builtIns !== null && fillable(reference, builtIns)) continue;
-      else add(!reference.quiet && ADDRESSES[connector.type]?.includes(key) === true ? refused : unfilled, reference.text, key);
+      else add(!reference.quiet && REFUSED_UNFILLED[connector.type]?.includes(key) === true ? refused : unfilled, reference.text, key);
     }
   }
   const prefix = `Channel "${channelName}": the ${connector.label} uses`;
@@ -132,7 +133,9 @@ export function referenceWarnings(connector: ImportedConnector, channelName: str
     warnings.push(`${prefix} ${named(unfilled)}, which GalvaniGraph cannot fill and sends as written; where Mirth filled it, set a map variable in a script and write it \${name}`);
   }
   if (refused.size > 0) {
-    warnings.push(`${prefix} ${named(refused)}, which GalvaniGraph fills only when it names a configuration map entry, and otherwise every send is an error; where Mirth filled it, set a map variable in a script and write it \${name}`);
+    // SQL is never filled from the configuration map.
+    const filled = connector.type === 'DATABASE' ? 'cannot fill, so every send is an error' : 'fills only when it names a configuration map entry, and otherwise every send is an error';
+    warnings.push(`${prefix} ${named(refused)}, which GalvaniGraph ${filled}; where Mirth filled it, set a map variable in a script and write it \${name}`);
   }
   if (connector.type === 'HTTP' && connector.direction === 'destination' && fillsPartOfUrl(connector.properties['url'])) {
     warnings.push(`${prefix} \${...} after the start of its URL, where Mirth puts a value in as it is. GalvaniGraph percent-encodes one from a message in the path or query, and makes the send an error when one in the host holds a /, ? or @: take out encoding that a script does itself, and give a value that holds a host and a path, or several path parts or parameters, a \${...} for each`);

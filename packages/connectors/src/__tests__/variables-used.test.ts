@@ -3,7 +3,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { variableNames, type ConnectorMessage, type DestinationConnectorRuntime } from '../base.js';
+import { variableNames, type ConnectorMessage, type ConnectorResponse, type DestinationConnectorRuntime } from '../base.js';
 import { AmqpDispatcher } from '../amqp/amqp-dispatcher.js';
 import { ChannelDispatcher } from '../channel/channel-dispatcher.js';
 import { DatabaseDispatcher, type DatabaseDispatcherConfig } from '../database/database-dispatcher.js';
