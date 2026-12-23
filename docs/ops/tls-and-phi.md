@@ -69,7 +69,7 @@ Individual connectors carry their own optional TLS configuration, independent of
 | Kafka and AMQP source and destination | `useTls: true` | Optional certificate store ids in `tls`: `caCertId`, `clientCertId`, `rejectUnauthorized` (default `true`) |
 | DATABASE source and destination | `tls: true` | None to set: the server certificate is always verified against the system's trusted CAs, and must be for the `host` |
 | SMTP destination | `secure: true` (TLS from connect, usually port 465) or `requireTLS: true` (STARTTLS required before sending, usually port 587) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
-| Alert email (system settings, not a connector) | `smtp.secure: true` (TLS from connect) or `smtp.require_tls: true` (STARTTLS required before sending). With `smtp.auth_user` set, STARTTLS is required even with both off | The Node runtime's trust store |
+| Alert email (system settings, not a connector) | `smtp.secure: true` (TLS from connect) or `smtp.require_tls: true` (STARTTLS required before sending). With `smtp.auth_user` set, STARTTLS is required even with both off | Optional certificate store id in `smtp.ca_cert_id`; the Node runtime's trust store otherwise. A certificate that is no longer stored fails the email |
 | EMAIL source | `secure` (default `true`), or `requireTLS: true` (STARTTLS required before the sign-in, usually port 143) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
 | Alert webhook | An `https://` URL | The Node runtime's trust store |
 | FHIR destination | An `https://` base URL | The Node runtime's trust store |
@@ -112,7 +112,7 @@ They take a CA from the certificate store and no client certificate, and have no
 
 ### Connectors with a TLS switch but no certificate options
 
-DATABASE (`tls: true`) verifies the server certificate against the system's trusted CAs, checks that it is for the `host` the connector is set to, and has no option to add a CA or a client certificate. FHIR and alert email use the Node runtime's trust store. To trust a private CA for these, give it to the runtime (for example `NODE_EXTRA_CA_CERTS`).
+DATABASE (`tls: true`) verifies the server certificate against the system's trusted CAs, checks that it is for the `host` the connector is set to, and has no option to add a CA or a client certificate. FHIR and alert webhooks use the Node runtime's trust store. To trust a private CA for these, give it to the runtime (for example `NODE_EXTRA_CA_CERTS`).
 
 ### Connectors without TLS options today
 

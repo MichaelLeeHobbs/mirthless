@@ -63,7 +63,7 @@ export function CertificateSelect({
   return (
     <Autocomplete<CertificateSummary>
       {...(id === undefined ? {} : { id })}
-      fullWidth
+      fullWidth={labelElsewhere}
       disabled={disabled}
       value={selected}
       options={[...options]}
