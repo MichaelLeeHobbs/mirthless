@@ -3,7 +3,7 @@ import { regexError } from '../regex-error.js';
 import { idSchema } from './id.schema.js';
 import { withoutDefaults } from './without-defaults.js';
 
-export const ALERT_TRIGGER_TYPES = ['CHANNEL_ERROR', 'NO_MESSAGES', 'QUEUE_DEPTH', 'ERROR_RATE'] as const;
+export const ALERT_TRIGGER_TYPES = ['CHANNEL_ERROR', 'NO_MESSAGES', 'QUEUE_DEPTH', 'ERROR_RATE', 'CERTIFICATE_EXPIRY'] as const;
 export type AlertTriggerType = (typeof ALERT_TRIGGER_TYPES)[number];
 
 export const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
@@ -93,11 +93,17 @@ export const errorRateTriggerSchema = z.object({
   percent: z.object({ moreThan: z.number().min(0).max(99), ofAtLeast: z.number().int().min(1) }).nullable(),
 }).refine((t) => t.moreThan !== null || t.percent !== null, 'Set how many messages may fail, what percentage may, or both');
 
+/** Days before a certificate expires at which its alert is sent. */
+export const CERTIFICATE_NOTICE_DAYS = [30, 7, 0] as const;
+
+export const certificateExpiryTriggerSchema = z.object({ type: z.literal('CERTIFICATE_EXPIRY') });
+
 export const alertTriggerSchema = z.discriminatedUnion('type', [
   channelErrorTriggerSchema,
   noMessagesTriggerSchema,
   queueDepthTriggerSchema,
   errorRateTriggerSchema,
+  certificateExpiryTriggerSchema,
 ]);
 
 export type AlertTriggerInput = z.infer<typeof alertTriggerSchema>;
@@ -137,7 +143,7 @@ const webhookActionSchema = z.object({
   signingSecret: z.string().refine(isSigningSecret, 'A signing secret is whsec_ and then 24 to 64 random bytes in base64').nullable().optional(),
   /** It can quote a message, and so hold PHI. */
   includeErrorText: z.boolean(),
-  /** Also sends once the alert is over (D-529). A channel error has no end, so nothing is sent for one. */
+  /** Also sends once the alert is over (D-529). A channel error has no end, and a certificate is replaced by who reads the alert, so nothing is sent for those. */
   whenCleared: z.boolean(),
   body: z.string().min(1).max(10_000),
 });
@@ -193,6 +199,7 @@ export type CreateAlertInput = z.infer<typeof createAlertSchema>;
 export const updateAlertSchema = withoutDefaults(createAlertSchema).partial().extend({
   trigger: z.discriminatedUnion('type', [
     withoutDefaults(channelErrorTriggerSchema), withoutDefaults(noMessagesTriggerSchema), queueDepthTriggerSchema, errorRateTriggerSchema,
+    certificateExpiryTriggerSchema,
   ]).optional(),
   revision: z.number().int().positive(),
 });

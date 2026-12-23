@@ -8,7 +8,7 @@ import { errorInfo, plural } from '@galvanigraph/core-util';
 import { db, type DbTransaction } from '../lib/db.js';
 import { emitAuditEvent } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
-import { alertActions, alertDeliveries, alerts } from '../db/schema/index.js';
+import { alertActions, alertCertificateNotices, alertDeliveries, alerts } from '../db/schema/index.js';
 import { EventService } from './event.service.js';
 
 function causeOf({ error, cleared }: FailedDelivery): string {
@@ -51,8 +51,8 @@ async function markFailed(tx: DbTransaction, delivery: FailedDelivery): Promise<
 
 export class AlertDeliveryService {
   /** The delivery holds the text of the alert, which can hold PHI: never log it whole. */
-  static report({ alert, action, channelId, cleared, attempts, error }: FailedDelivery, last: boolean): void {
-    const line = { ...errorInfo(error), alertId: alert.id, alertName: alert.name, channelId, actionType: action.actionType, ...targetOf(action), cleared, attempts };
+  static report({ alert, action, channelId, certificateId, cleared, attempts, error }: FailedDelivery, last: boolean): void {
+    const line = { ...errorInfo(error), alertId: alert.id, alertName: alert.name, channelId, certificateId, actionType: action.actionType, ...targetOf(action), cleared, attempts };
     if (last) logger.error(line, 'An alert was not delivered');
     else logger.warn(line, 'An alert was not delivered yet: it is tried again');
   }
@@ -67,11 +67,16 @@ export class AlertDeliveryService {
 
   static async delivered(delivery: DeliveryRecord): Promise<void> {
     auditSent(delivery, 'SUCCESS');
+    const { action, certificateId } = delivery;
+    if (certificateId !== undefined) {
+      await db.update(alertCertificateNotices).set({ deliveredAt: new Date() })
+        .where(and(eq(alertCertificateNotices.actionId, action.id), eq(alertCertificateNotices.certificateId, certificateId)));
+    }
     await db.delete(alertDeliveries).where(settledBy(delivery));
   }
 
   static async failed(delivery: FailedDelivery): Promise<void> {
-    const { alert, action, channelId, cleared, attempts } = delivery;
+    const { alert, action, channelId, certificateId, cleared, attempts } = delivery;
     auditSent(delivery, 'FAILURE');
     await db.transaction(async (tx) => {
       await markFailed(tx, delivery);
@@ -79,6 +84,7 @@ export class AlertDeliveryService {
         level: 'ERROR', name: EVENT_NAME.ALERT_DELIVERY_FAILED, outcome: 'FAILURE', userId: null, channelId, serverId: null, ipAddress: null,
         attributes: {
           alertId: alert.id, alertName: alert.name, actionType: action.actionType, cleared, attempts, error: causeOf(delivery), ...targetOf(action),
+          ...(certificateId === undefined ? {} : { certificateId }),
         },
       });
     });

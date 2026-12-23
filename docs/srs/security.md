@@ -35,7 +35,7 @@ How the product keeps secrets, encrypts traffic, limits what it can reach and wh
 | SEC-CRT-03 | The system shall keep a stored certificate's private key through every change to the certificate that neither supplies another private key nor removes the stored one by an action of its own. | P1 | Test | Proposed |
 
 - SEC-CRT-01: source: docs/user/capabilities.md "Certificate store with issuer and expiry" (HTTP, Kafka and AMQP, the CA of SMTP and EMAIL since D-596, and that of alert email since D-598); docs/ops/tls-and-phi.md "Connector-level TLS" (inline certificates for TCP/MLLP, and none for DATABASE and FHIR); D-274 calls a store lookup for TCP/MLLP a feature to add. Which protocols have TLS at all is in Connectors.
-- SEC-CRT-02: source: docs/user/capabilities.md "Alert before a certificate expires" (No); #204. 30 days is where the Certificates page turns red today; 7 days and at expiry are the drafter's numbers. How an alert is delivered is in Monitoring and alerts.
+- SEC-CRT-02: source: docs/user/capabilities.md "Alert before a certificate expires"; #204; D-661, which says which certificates it does not see, that the CA of the alert email counts too, that one found late is told of only at the latest of the three times, and that one which did not arrive is sent again. 30 days is where the Certificates page turns red; 7 days and at expiry are the drafter's numbers. How an alert is delivered is in Monitoring and alerts.
 - SEC-CRT-03: source: discovered while fixing #645, D-443. The Certificates page deleted the key with every change, and it can be brought back only from a database backup or from whoever issued it.
 
 ## Encryption in transit (TLS)

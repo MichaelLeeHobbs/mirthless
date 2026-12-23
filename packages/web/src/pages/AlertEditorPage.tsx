@@ -65,7 +65,8 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
   /** Of the alert the form was filled from. */
   const [revision, setRevision] = useState(0);
   const [trigger, setTrigger] = useState<TriggerFormValues>(DEFAULT_TRIGGER);
-  const canEnd = trigger.type !== 'CHANNEL_ERROR';
+  const hasLimits = trigger.type !== 'CERTIFICATE_EXPIRY';
+  const canEnd = trigger.type !== 'CHANNEL_ERROR' && trigger.type !== 'CERTIFICATE_EXPIRY';
   // null: every channel. The API says that with an empty list, which here means that none is chosen yet.
   const [channelIds, setChannelIds] = useState<readonly string[] | null>(null);
   const [actions, setActions] = useState<readonly ActionFormValues[]>([]);
@@ -167,6 +168,8 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
       return;
     }
 
+    // They are not on screen for this one, so what they held before is not sent.
+    const { reAlertIntervalMs, maxAlerts } = hasLimits ? templates : { reAlertIntervalMs: null, maxAlerts: null };
     try {
       if (isEditMode) {
         const updated = await updateAlert.mutateAsync({
@@ -180,8 +183,8 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
             actions: actionsPayload,
             subjectTemplate: templates.subjectTemplate || null,
             bodyTemplate: templates.bodyTemplate || null,
-            reAlertIntervalMs: templates.reAlertIntervalMs,
-            maxAlerts: templates.maxAlerts,
+            reAlertIntervalMs,
+            maxAlerts,
             revision,
           },
         });
@@ -199,8 +202,8 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
           actions: actionsPayload,
           subjectTemplate: templates.subjectTemplate || null,
           bodyTemplate: templates.bodyTemplate || null,
-          reAlertIntervalMs: templates.reAlertIntervalMs,
-          maxAlerts: templates.maxAlerts,
+          reAlertIntervalMs,
+          maxAlerts,
         });
         question.leaveSaved(`/alerts/${created.id}`, { replace: true });
       }
@@ -320,7 +323,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
         <ActionsSection actions={actions} failures={alert?.failures ?? []} canEnd={canEnd} onChange={handleActionsChange} />
 
         <Divider sx={{ my: 3 }} />
-        <TemplatesSection values={templates} onChange={handleTemplatesChange} />
+        <TemplatesSection values={templates} hasLimits={hasLimits} onChange={handleTemplatesChange} />
       </Paper>
 
       <Dialog open={question.asked}>

@@ -384,12 +384,23 @@ export const alertDeliveries = pgTable('alert_deliveries', {
   id: uuid('id').primaryKey(),
   alertId: uuid('alert_id').notNull().references(() => alerts.id, { onDelete: 'cascade' }),
   actionId: uuid('action_id').notNull().references(() => alertActions.id, { onDelete: 'cascade' }),
-  channelId: uuid('channel_id').notNull(),
+  channelId: uuid('channel_id'), // null: about a certificate, which several channels can use (D-661)
   attempts: integer('attempts').notNull().default(0),
   lastError: text('last_error'),
   startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
   failedAt: timestamp('failed_at', { withTimezone: true }),
 });
+
+/** What each action last said of a certificate (D-661). */
+export const alertCertificateNotices = pgTable('alert_certificate_notices', {
+  actionId: uuid('action_id').notNull().references(() => alertActions.id, { onDelete: 'cascade' }),
+  certificateId: uuid('certificate_id').notNull().references(() => certificates.id, { onDelete: 'cascade' }),
+  alertRevision: integer('alert_revision').notNull(),
+  fingerprint: varchar('fingerprint', { length: 95 }).notNull(),
+  days: integer('days').notNull(),
+  takenAt: timestamp('taken_at', { withTimezone: true }).notNull(),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+}, (table) => [primaryKey({ columns: [table.actionId, table.certificateId] })]);
 ```
 
 ---

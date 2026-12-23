@@ -12,7 +12,7 @@ import { runCaseInProcess } from '../channel-test/case-process.js';
 import { notRun } from '../channel-test/run-case.js';
 import { config } from '../config/index.js';
 import type { AuditContext } from '../lib/event-emitter.js';
-import { ServiceError } from '../lib/service-error.js';
+import { ServiceError, valueOrThrow } from '../lib/service-error.js';
 import { CASE_LIMIT_MS, CASES_RUN_LIMIT_MS } from '../lib/test-run-limits.js';
 import { inTestTurn, TEST_TURN_WAIT_MS } from '../lib/test-turn.js';
 import { AuditService } from './audit.service.js';
@@ -26,14 +26,9 @@ const NO_TIME = 'The run had no time left for it. Run it by its id.';
 /** Enough to say what happened. */
 const SHOWN_ERROR = 1_000;
 
-function valueOf<T>(result: Result<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
-
 async function bundleFor(channelId: string, version: TestChannelVersion): Promise<DeploymentBundle> {
-  if (version === 'SAVED') return valueOf(await DeploymentRecordService.loadSaved(channelId));
-  const recorded = valueOf(await DeploymentRecordService.listRecorded([channelId])).get(channelId);
+  if (version === 'SAVED') return valueOrThrow(await DeploymentRecordService.loadSaved(channelId));
+  const recorded = valueOrThrow(await DeploymentRecordService.listRecorded([channelId])).get(channelId);
   if (recorded?.kind === 'deployed') return recorded.bundle;
   const why = recorded !== undefined && 'reason' in recorded ? recorded.reason : 'it is not deployed';
   throw new ServiceError('CONFLICT', `The deployed version of the channel cannot be tested: ${why}`);
@@ -41,7 +36,7 @@ async function bundleFor(channelId: string, version: TestChannelVersion): Promis
 
 /** Withholds a result that is not recorded (D-312). */
 async function audit(channelId: string, context: AuditContext | undefined, failed: boolean, attributes: Readonly<Record<string, unknown>>): Promise<void> {
-  valueOf(await AuditService.recordOrRefuse({
+  valueOrThrow(await AuditService.recordOrRefuse({
     action: AUDIT_ACTION.CHANNEL_TEST_RUN, outcome: failed ? 'FAILURE' : 'SUCCESS',
     userId: context?.userId ?? null, channelId, ipAddress: context?.ipAddress ?? null, attributes: { ...attributes },
   }));
@@ -53,7 +48,7 @@ interface Tested {
 }
 
 async function tested(channelId: string, version: TestChannelVersion): Promise<Tested> {
-  return { bundle: await bundleFor(channelId, version), entries: valueOf(await ConfigMapService.list()) };
+  return { bundle: await bundleFor(channelId, version), entries: valueOrThrow(await ConfigMapService.list()) };
 }
 
 async function runOne({ bundle, entries }: Tested, given: ChannelTestCase, signal: AbortSignal, waitMs?: number): Promise<ChannelTestResult> {
@@ -107,7 +102,7 @@ export class ChannelTestService {
   /** Saved cases, one after the other. Each waits its turn, so another person's test runs between two of them. */
   static async runSaved(channelId: string, { version, ids }: RunTestCasesInput, context: AuditContext | undefined, signal: AbortSignal): Promise<Result<TestCasesRun>> {
     return tryCatch(async () => {
-      const stored = valueOf(await ChannelTestCaseService.listWhole(channelId));
+      const stored = valueOrThrow(await ChannelTestCaseService.listWhole(channelId));
       const gone = ids?.find((id) => !stored.some((one) => one.id === id));
       if (gone !== undefined) throw new ServiceError('NOT_FOUND', `Test case ${gone} not found`);
       const channel = await tested(channelId, version);

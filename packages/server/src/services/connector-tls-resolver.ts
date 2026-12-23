@@ -86,14 +86,36 @@ export async function assertCertificatesInScope(grants: FoldedGrants | undefined
   }
 }
 
+const overHttps = (props: Readonly<Record<string, unknown>>): boolean => props['scheme'] === 'HTTPS';
+const withTls = (props: Readonly<Record<string, unknown>>): boolean => props['useTls'] === true;
+const always = (): boolean => true;
+
+/** The OAuth2 server of an HTTP destination is an HTTPS one whatever the partner is, and takes the CA too. */
+function oauth2Ca(props: Readonly<Record<string, unknown>>): string | undefined {
+  const { auth } = props;
+  return isPlainObject(auth) && auth['type'] === 'OAUTH2' ? optionalId(readTlsBag(props), 'caCertId') : undefined;
+}
+
+/** By connector type: whether the resolver of its type, below, takes every certificate its settings name. */
+export const TAKES_CERTIFICATES: Readonly<Record<string, (props: Readonly<Record<string, unknown>>) => boolean>> = {
+  HTTP: overHttps, EMAIL: always, SMTP: always, KAFKA: withTls, AMQP: withTls,
+};
+
+/** Of the store, those that a connector connects with. Settings keep the ids of a TLS that is switched off. */
+export function certificatesInUse(type: string, props: Readonly<Record<string, unknown>>): readonly string[] {
+  const bag = props['tls'];
+  if (!isPlainObject(bag)) return [];
+  if (TAKES_CERTIFICATES[type]?.(props) === true) return [...PRIVATE_KEY_CERT_KEYS, 'caCertId'].flatMap((key) => optionalId(bag, key) ?? []);
+  const ca = type === 'HTTP' ? oauth2Ca(props) : undefined;
+  return ca === undefined ? [] : [ca];
+}
+
 export async function resolveHttpDestinationTls(
   props: Readonly<Record<string, unknown>>,
 ): Promise<Result<Record<string, unknown>>> {
   return tryCatch(async () => {
-    if (props['scheme'] === 'HTTPS') return resolveClientTls(props);
-    // Its OAuth2 server is an HTTPS one whatever the partner is, and takes this CA too.
-    const { auth } = props;
-    const caCertId = isPlainObject(auth) && auth['type'] === 'OAUTH2' ? optionalId(readTlsBag(props), 'caCertId') : undefined;
+    if (overHttps(props)) return resolveClientTls(props);
+    const caCertId = oauth2Ca(props);
     return caCertId === undefined ? { ...props } : { ...props, tls: { ...readTlsBag(props), ca: await loadCa(caCertId) } };
   });
 }
@@ -102,7 +124,7 @@ export async function resolveHttpDestinationTls(
 export async function resolveQueueTls(
   props: Readonly<Record<string, unknown>>,
 ): Promise<Result<Record<string, unknown>>> {
-  return tryCatch(async () => (props['useTls'] === true ? resolveClientTls(props) : { ...props }));
+  return tryCatch(async () => (withTls(props) ? resolveClientTls(props) : { ...props }));
 }
 
 /** Whether or not `secure` is on: an EMAIL source and an SMTP destination take STARTTLS wherever it is offered. */
@@ -136,7 +158,7 @@ export async function resolveHttpSourceTls(
   props: Readonly<Record<string, unknown>>,
 ): Promise<Result<Record<string, unknown>>> {
   return tryCatch(async () => {
-    if (props['scheme'] !== 'HTTPS') {
+    if (!overHttps(props)) {
       return { ...props };
     }
     const bag = readTlsBag(props);
