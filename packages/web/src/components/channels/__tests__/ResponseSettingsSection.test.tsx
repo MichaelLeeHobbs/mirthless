@@ -3,11 +3,12 @@ import { render, screen } from '@testing-library/react';
 import { useForm } from 'react-hook-form';
 import type { ReactNode } from 'react';
 import { ResponseSettingsSection } from '../source/ResponseSettingsSection.js';
+import { NO_RESPONSE_DESTINATION } from '../../../lib/response-destination.js';
 import type { ChannelFormData } from '../../../pages/ChannelEditorPage.js';
 
 function Section({ mode }: { readonly mode: string }): ReactNode {
-  const { control, formState } = useForm<ChannelFormData>({ defaultValues: { responseMode: mode } as Partial<ChannelFormData> as ChannelFormData });
-  return <ResponseSettingsSection control={control} errors={formState.errors} />;
+  const { control, formState } = useForm<ChannelFormData>({ defaultValues: { responseMode: mode, responseDestination: NO_RESPONSE_DESTINATION } as Partial<ChannelFormData> as ChannelFormData });
+  return <ResponseSettingsSection control={control} errors={formState.errors} destinations={[]} />;
 }
 
 describe('the response mode of a channel', () => {
@@ -18,7 +19,7 @@ describe('the response mode of a channel', () => {
 
   it.each([
     ['POSTPROCESSOR', 'Postprocessor (what the script returns)', 'Errors are reported to the sender as with After destinations.'],
-    ['DESTINATION', 'Destination (the answer that one destination got)', 'Without one the channel does not deploy.'],
+    ['DESTINATION', 'Destination (the answer that one destination got)', 'Errors are reported to the sender as with After destinations.'],
     ['AUTO_BEFORE', 'On receipt', 'The answer still comes after the destinations.'],
   ])('%s is shown as "%s", with what it does', (mode, label, help) => {
     render(<Section mode={mode} />);

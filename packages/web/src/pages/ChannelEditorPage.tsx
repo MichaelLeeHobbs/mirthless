@@ -42,6 +42,7 @@ import { NEW_CHANNEL_SCRIPT_LANGUAGES, loadedScriptLanguage } from '../lib/scrip
 import { RevisionHistoryDialog } from '../components/channels/RevisionHistoryDialog.js';
 import { ScriptDataTypeContext, ScriptTestSampleContext } from '../components/editors/script-context.js';
 import { PageHeader } from '../components/common/PageHeader.js';
+import { chosenResponseDestination, followedResponseDestination, NO_RESPONSE_DESTINATION, responseDestinationProblem, storedResponseDestination, type ResponseDestination } from '../lib/response-destination.js';
 import { ChannelHealth } from '../components/channels/ChannelHealth.js';
 import Chip from '@mui/material/Chip';
 
@@ -55,6 +56,7 @@ export interface ChannelFormData {
   sourceConnectorProperties: Record<string, unknown>;
   initialState: string;
   responseMode: string;
+  responseDestination: ResponseDestination;
 }
 
 const DEFAULT_VALUES: ChannelFormData = {
@@ -67,6 +69,7 @@ const DEFAULT_VALUES: ChannelFormData = {
   sourceConnectorProperties: {},
   initialState: 'STOPPED',
   responseMode: 'AUTO_AFTER_DESTINATIONS',
+  responseDestination: NO_RESPONSE_DESTINATION,
 };
 
 const DEFAULT_SCRIPTS: ScriptsFormValues = {
@@ -136,6 +139,8 @@ function openingTab(state: unknown): number {
   return isPlainObject(state) && typeof state['tab'] === 'number' ? state['tab'] : 0;
 }
 
+const SOURCE_TAB = 1;
+
 function writeRefusal(mayWrite: boolean | undefined, isEditMode: boolean, groupsFailed: boolean, action: string): string {
   if (!isEditMode) return mayWrite === true ? '' : 'Requires channels:write permission';
   return refusedOnChannel(PERMISSION.CHANNELS_WRITE, mayWrite, groupsFailed, action);
@@ -185,6 +190,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     reset,
     watch,
     setValue,
+    getValues,
     formState: { errors, isDirty: formDirty },
   } = useForm<ChannelFormData>({ defaultValues: DEFAULT_VALUES });
 
@@ -219,6 +225,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
       sourceConnectorProperties: channel.sourceConnectorProperties,
       initialState: channel.initialState,
       responseMode: channel.responseMode,
+      responseDestination: storedResponseDestination(channel.responseConnectorName, channel.destinations),
     });
 
     setDestinations(channel.destinations.map((d) => {
@@ -336,8 +343,9 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
 
   const handleDestinationsChange = useCallback((updated: readonly DestinationFormValues[]): void => {
     setDestinations(updated);
+    setValue('responseDestination', followedResponseDestination(getValues('responseDestination'), updated), { shouldDirty: true });
     setExtraDirty(true);
-  }, []);
+  }, [setValue, getValues]);
 
   const handleScriptsChange = useCallback((updated: typeof DEFAULT_SCRIPTS): void => {
     setScripts(updated);
@@ -513,6 +521,9 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const onSubmit = async (data: ChannelFormData): Promise<void> => {
     setSaveError(null);
     setSaveSuccess(false);
+    const { responseDestination: choice } = data;
+    // A name that is no destination's is kept: the deploy refuses it, where an answer from another one would go unseen.
+    const responseConnectorName = (chosenResponseDestination(choice, destinations) ?? choice).name || null;
 
     try {
       if (isEditMode) {
@@ -527,6 +538,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
             sourceConnectorType: data.sourceConnectorType as 'TCP_MLLP',
             sourceConnectorProperties: data.sourceConnectorProperties,
             responseMode: data.responseMode as 'AUTO_AFTER_DESTINATIONS',
+            responseConnectorName,
             properties: {
               initialState: data.initialState as 'STOPPED',
               messageStorageMode: advanced.messageStorageMode as 'DEVELOPMENT',
@@ -553,7 +565,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
           },
         });
         // What was sent, not the answer, which masks the credentials.
-        reset(data);
+        reset({ ...data, responseDestination: storedResponseDestination(responseConnectorName, updated.destinations) });
         // They come in the order sent. A new one sent again under its temporary id would be another destination.
         setDestinations((sent) => sent.map((d, i) => {
           const stored = updated.destinations[i];
@@ -572,6 +584,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
           sourceConnectorType: data.sourceConnectorType as 'TCP_MLLP',
           sourceConnectorProperties: data.sourceConnectorProperties,
           responseMode: data.responseMode as 'AUTO_AFTER_DESTINATIONS',
+          responseConnectorName,
           destinations: buildDestinationsPayload(),
           metadataColumns: buildMetadataPayload(),
           filters: buildFiltersPayload() as CreateChannelInput['filters'],
@@ -618,6 +631,10 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     );
   }
 
+  // On the Source tab the choice itself shows it.
+  const responseProblem = watch('responseMode') === 'DESTINATION' && activeTab !== SOURCE_TAB
+    ? responseDestinationProblem(watch('responseDestination'), destinations)
+    : null;
   const pageTitle = isEditMode ? (nameValue || 'Edit Channel') : 'New Channel';
 
   return (
@@ -668,6 +685,16 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         </Alert>
       ) : null}
 
+      {responseProblem ? (
+        <Alert
+          severity={responseProblem.severity}
+          sx={{ mb: 2 }}
+          action={<Button color="inherit" size="small" onClick={() => { setActiveTab(SOURCE_TAB); }}>Choose</Button>}
+        >
+          {responseProblem.text}
+        </Alert>
+      ) : null}
+
       <Tabs value={activeTab} onChange={handleTabChange} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
         <Tab label="Settings" />
         <Tab label="Source" />
@@ -693,7 +720,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
             onAdvancedChange={handleAdvancedChange}
           />
         </TabPanel>
-        <TabPanel value={activeTab} index={1}>
+        <TabPanel value={activeTab} index={SOURCE_TAB}>
           <SourceTab
             control={control}
             errors={errors}
@@ -704,6 +731,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
             onSourceFilterChange={handleSourceFilterChange}
             sourceTransformer={sourceTransformer}
             onSourceTransformerChange={handleSourceTransformerChange}
+            destinations={destinations}
           />
         </TabPanel>
         <TabPanel value={activeTab} index={2}>
