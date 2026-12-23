@@ -8,6 +8,7 @@ import type {
   DispatchResult,
 } from '../base.js';
 import { DISPATCH_STATUS } from '../base.js';
+import { charsetFlag, warnOfCharset, type DecodedPayload } from '../encoding.js';
 import { MllpParser, frameBytes, wrapMllp, type Framing } from '../transmission/mllp-mode.js';
 import type { TlsServerOptions } from '../tls.js';
 import { buildAck, classifyAckResponse, type AckCode } from './ack-builder.js';
@@ -248,9 +249,9 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
   private receive(run: Run, connection: Connection, parser: MllpParser, chunk: Buffer): void {
     // Read and dropped: unread, it would reset the connection, and the answer to the message in hand be lost.
     if (!run.live) return;
-    let msgs: readonly string[];
+    let msgs: readonly DecodedPayload[];
     try {
-      msgs = parser.parse(chunk);
+      msgs = parser.read(chunk);
     } catch (err) {
       this.logger.error(
         { ...errorInfo(err), remoteAddress: connection.socket.remoteAddress },
@@ -259,14 +260,14 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
       connection.socket.destroy();
       return;
     }
-    for (const content of msgs) this.enqueue(run, connection, content);
+    for (const message of msgs) this.enqueue(run, connection, message);
   }
 
   /** One after the other: HL7 senders assume strict request and response, so answers must not interleave. */
-  private enqueue(run: Run, connection: Connection, content: string): void {
+  private enqueue(run: Run, connection: Connection, message: DecodedPayload): void {
     connection.waiting += 1;
     const work = connection.answered
-      .then(() => this.takeMessage(run, connection, content))
+      .then(() => this.takeMessage(run, connection, message))
       .catch((err: unknown) => {
         this.logger.error(errorInfo(err), 'Unexpected error processing MLLP message');
       })
@@ -275,7 +276,7 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
     connection.answered = work;
   }
 
-  private async takeMessage(run: Run, connection: Connection, content: string): Promise<void> {
+  private async takeMessage(run: Run, connection: Connection, message: DecodedPayload): Promise<void> {
     if (!run.live) {
       if (connection.waiting === 0) return;
       this.logger.warn(
@@ -290,19 +291,21 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
     connection.waiting -= 1;
     connection.inHand = true;
     try {
-      await this.processMessage(run, content, connection);
+      await this.processMessage(run, message, connection);
     } finally {
       connection.inHand = false;
     }
   }
 
-  private async processMessage(run: Run, content: string, connection: Connection): Promise<void> {
+  private async processMessage(run: Run, message: DecodedPayload, connection: Connection): Promise<void> {
     if (!this.dispatcher) return;
     const { socket } = connection;
 
+    warnOfCharset(this.logger, message, { remoteAddress: socket.remoteAddress, port: this.config.port });
     const raw: RawMessage = {
-      content,
+      content: message.text,
       sourceMap: {
+        ...charsetFlag(message),
         remoteAddress: socket.remoteAddress,
         remotePort: socket.remotePort,
         localPort: this.config.port,
@@ -317,7 +320,7 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
       else this.logger.warn(entry, 'Pipeline did not take the MLLP message while the source was stopping');
     }
     if (this.config.noResponse) return;
-    const answer = this.passthroughFrame(result) ?? this.ackFrame(content, result);
+    const answer = this.passthroughFrame(result) ?? this.ackFrame(message.text, result);
     if (!socket.writable) return;
     socket.write(answer);
     connection.hasAnswered = true;

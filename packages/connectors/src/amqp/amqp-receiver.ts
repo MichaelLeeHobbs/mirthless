@@ -6,7 +6,7 @@ import type { SourceConnectorRuntime, SourceFatalHandler, SourceHealthHandler, M
 import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { HALT_CLOSE_MS, STOP_CLOSE_MS } from '../client-lifecycle.js';
-import { decodePayload, INVALID_UTF8_MESSAGE } from '../encoding.js';
+import { charsetFlag, decodePayload, warnOfCharset } from '../encoding.js';
 import { DEFAULT_MAX_STORE_ATTEMPTS, type QueueCharset } from '@galvanigraph/core-models';
 import { consumeAmqp, headersToRecord, type AmqpConnectionConfig, type AmqpConsume, type AmqpConsumer, type AmqpDelivery } from './amqp-client.js';
 
@@ -26,7 +26,7 @@ export function toRawMessage(delivery: AmqpDelivery, queue: string, charset: Que
   return {
     content: decoded.text,
     sourceMap: {
-      ...(decoded.replaced ? { charsetError: INVALID_UTF8_MESSAGE } : {}),
+      ...charsetFlag(decoded),
       queue,
       exchange: delivery.exchange,
       routingKey: delivery.routingKey,
@@ -192,9 +192,7 @@ export class AmqpReceiver implements SourceConnectorRuntime {
   private async dispatchDelivery(dispatcher: MessageDispatcher, delivery: AmqpDelivery, where: Readonly<Record<string, unknown>>, onStored: RawMessage['onStored']): Promise<Result<DispatchResult>> {
     return tryCatch(async () => {
       const raw = { ...toRawMessage(delivery, this.config.queue, this.config.charset), onStored };
-      if (raw.sourceMap['charsetError']) {
-        this.logger.warn(where, 'AMQP message body is not valid UTF-8; invalid bytes were replaced and the message is flagged (charsetError in the source map)');
-      }
+      warnOfCharset(this.logger, raw.sourceMap, where);
       const result = await dispatcher(raw);
       if (!result.ok) throw result.error;
       return result.value;

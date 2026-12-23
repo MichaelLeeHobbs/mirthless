@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
-import { normalizeEncoding, isKnownEncoding, unknownEncodingMessage } from '../encoding.js';
+import { charsetFlag, decodePayload, normalizeEncoding, isKnownEncoding, unknownEncodingMessage, warnOfCharset, type DecodedPayload } from '../encoding.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import {
   QUARANTINE_LEDGER_NAME,
@@ -353,11 +353,9 @@ export class FileReceiver implements SourceConnectorRuntime {
 
   /** Null for an unreadable file: reported and skipped, then tried again next poll. */
   private async readMessage(entry: FileEntry, version: FileVersion): Promise<RawMessage | null> {
-    let content: string;
+    let decoded: DecodedPayload;
     try {
-      content = this.config.binary
-        ? (await fs.readFile(entry.fullPath)).toString('base64')
-        : await fs.readFile(entry.fullPath, { encoding: normalizeEncoding(this.config.charset) });
+      decoded = decodePayload(await fs.readFile(entry.fullPath), this.config.binary ? 'base64' : normalizeEncoding(this.config.charset));
     } catch (err) {
       this.logger.error(
         { ...errorInfo(err), file: entry.fullPath },
@@ -365,9 +363,11 @@ export class FileReceiver implements SourceConnectorRuntime {
       );
       return null;
     }
+    warnOfCharset(this.logger, decoded, { file: entry.fullPath });
     return {
-      content,
+      content: decoded.text,
       sourceMap: {
+        ...charsetFlag(decoded),
         originalFilename: entry.name,
         directory: this.config.directory,
         fileSize: version.size,

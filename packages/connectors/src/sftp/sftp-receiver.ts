@@ -1,7 +1,7 @@
 // The quarantine ledger lives as a sidecar in the remote directory so a restart
 // (new instance) does not re-dispatch an already-dispatched file.
 
-import { normalizeEncoding, isKnownEncoding, unknownEncodingMessage } from '../encoding.js';
+import { charsetFlag, decodePayload, normalizeEncoding, isKnownEncoding, unknownEncodingMessage, warnOfCharset } from '../encoding.js';
 import { settleUnlessAborted, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
@@ -304,9 +304,12 @@ export class SftpReceiver implements SourceConnectorRuntime {
   private async downloadMessage(client: SftpClient, name: string, version: FileVersion): Promise<RawMessage> {
     const remotePath = joinRemote(this.config.remoteDirectory, name);
     const buffer = await withTimeout(client.get(remotePath), SFTP_OP_TIMEOUT_MS, 'SFTP get');
+    const decoded = decodePayload(buffer, normalizeEncoding(this.config.charset));
+    warnOfCharset(this.logger, decoded, { file: remotePath });
     return {
-      content: buffer.toString(normalizeEncoding(this.config.charset)),
+      content: decoded.text,
       sourceMap: {
+        ...charsetFlag(decoded),
         originalFilename: name,
         remoteDirectory: this.config.remoteDirectory,
         fileSize: version.size,

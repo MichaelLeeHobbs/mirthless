@@ -531,6 +531,23 @@ describe('robustness', () => {
     expect(seen).toEqual(['PID|1||Müller']);
   });
 
+  it('sends on a file with bytes that are not in its charset, says so in the source map and the log, and settles it as usual (#415)', async () => {
+    const state = new RemoteState();
+    state.addFile('a.hl7', 'x', Date.now() - 10_000);
+    state.files.get('a.hl7')!.bytes = Buffer.from('PID|1||M\u00fcller', 'latin1');
+    const log = makeMockLogger();
+    const seen: RawMessage[] = [];
+    receiver = new SftpReceiver(makeConfig({ afterProcessing: SFTP_POST_ACTION.DELETE }), factoryFor(state), log.logger);
+    receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw); return { messageId: 1 }; }));
+    await receiver.onStart();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(seen).toMatchObject([{ content: 'PID|1||M\ufffdller', sourceMap: { originalFilename: 'a.hl7', charsetError: expect.stringContaining('not valid UTF-8') as string } }]);
+    expect(log.warnings).toEqual([{ obj: { file: expect.stringContaining('a.hl7') as string }, msg: expect.stringContaining('charsetError') as string }]);
+    expect(state.deleted).toHaveLength(1);
+  });
+
   it('keeps going when one file cannot be downloaded', async () => {
     const state = new RemoteState();
     state.addFile('a.hl7', 'A', Date.now() - 10_000);

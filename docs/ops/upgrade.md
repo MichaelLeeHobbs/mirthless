@@ -737,6 +737,10 @@ WHERE c.inbound_data_type = 'DELIMITED' AND c.deleted_at IS NULL
   AND coalesce(t.inbound_properties->'delimited'->'columnNames', '[]') <> '[]';
 ```
 
+## A database query that names a variable the message lacks is an error (#411)
+
+A DATABASE destination wrote NULL for a `${name}` that the message did not have, and read SENT. It now sends nothing and ends in ERROR, which names the variable (D-485). A field that a message may lack needs a null from a script: `$c('middleName', msg.get('PID.5.3') || null)`.
+
 ## A refused redeploy keeps the channel running (#480)
 
 A redeploy of a running channel used to check only its scripts before it stopped the running version. A destination setting the deploy refused, a configuration map reference that filled a setting with a value it refused, or Delimited or HL7 v2 settings that did not validate stopped and undeployed the channel, and then the redeploy failed. Now the redeploy checks all of these first, with the certificates from the store and each connector's own deploy check, answers with the refusal, and leaves the running channel as it was (D-397). A deploy script that fails and a port the new version cannot open are still found only after the stop, and leave the channel undeployed until it is deployed again or the server restarts.
@@ -757,7 +761,7 @@ A FHIR destination posted whatever the message held to `<baseUrl>/<resourceType>
 
 ## A server stop no longer delivers a send to another channel twice (#401)
 
-A CHANNEL destination waits for its target's pipeline, so a stop in between left a message open in each channel: the next start ran the target's and sent again, and the target delivered both. A send now finds the message the target recorded for it and reads what the target's response mode answers for that message (D-403, D-480). This works for sends made after the upgrade: a message left open by a stop before it is sent again once, as before. Give each channel that sends to another a dependency on it, so the target starts first. A target channel whose storage mode keeps raw content (Development, Production or Raw) now keeps the source map of a message it receives from a Channel Writer as well: one small row (channel and message ids, no message content) for each message.
+A CHANNEL destination waits for its target's pipeline, so a stop in between left a message open in each channel: the next start ran the target's and sent again, and the target delivered both. A send now finds the message the target recorded for it and reads what the target's response mode answers for that message (D-403, D-480). One that the target has not finished after 5 minutes is not sent again: the destination looks again from its queue, or ends in ERROR without one (D-506). This works for sends made after the upgrade: a message left open by a stop before it is sent again once, as before. Give each channel that sends to another a dependency on it, so the target starts first. A target channel whose storage mode keeps raw content (Development, Production or Raw) now keeps the source map of a message it receives from a Channel Writer as well: one small row (channel and message ids, no message content) for each message.
 
 ## A DATABASE source warns when its lock may hold nothing (#445)
 
@@ -1085,6 +1089,10 @@ An entry of the channel, connector or response map that a later script deleted o
 `NaN`, `Infinity` and a date that is not valid became null when the script ended. They are now the text of their name (`NaN`, `Invalid Date`), in the global maps too, and a destination sends that text. Look for scripts that put the result of `parseFloat`, `Number` or `new Date` in a map: a check such as `$c('dose') || 0` in a later script saw null and used 0, and now gets `'NaN'`. Check the number before you store it.
 
 A script that writes to `sourceMap` now fails with an error; the write was lost before. Use `channelMap`.
+
+## Text in another charset is marked, and read the same on every Node (D-483, D-484, #415, #427)
+
+A TCP/MLLP, File or SFTP source marks a message with bytes that are not valid in its `charset` (`charsetError` in the source map, a warning in the log). With `ascii`, a byte above 0x7F was read as another letter and is U+FFFD now. An HL7 v2 message that a script changes keeps its trailing empty fields and components, and `getRaw` and `getSegmentString` return them too. On Node 24.13 and earlier, text in KOI8-U, IBM866, Windows-1253, Windows-1255, windows-874 or GBK was read with some wrong characters; it is now read as later versions do.
 
 ## Standard upgrade (Docker)
 

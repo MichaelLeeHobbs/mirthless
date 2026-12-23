@@ -3,7 +3,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { variableNames, type ConnectorMessage, type DestinationConnectorRuntime } from '../base.js';
+import { variableNames, type ConnectorMessage, type ConnectorResponse, type DestinationConnectorRuntime } from '../base.js';
 import { AmqpDispatcher } from '../amqp/amqp-dispatcher.js';
 import { ChannelDispatcher } from '../channel/channel-dispatcher.js';
 import { DatabaseDispatcher, type DatabaseDispatcherConfig } from '../database/database-dispatcher.js';
@@ -100,23 +100,18 @@ describe('variablesUsed names every variable that a send looks up', () => {
 
   describe('Database', () => {
     const QUERY = 'INSERT INTO t VALUES (${mrn}, ${name}, ${content}, ${messageId}, ${channelId}, ${metaDataId}, ${dataType}, ${mrn}, ${dob})';
-    const queryNames = ['mrn', 'name', 'content', 'messageId', 'channelId', 'metaDataId', 'dataType', 'mrn', 'dob'];
 
-    /** The connector, and the names its query bound no value for when the message has no variables. */
-    async function sent(content: string): Promise<{ readonly connector: DatabaseDispatcher; readonly unbound: readonly string[] }> {
-      const params: unknown[] = [];
+    async function sent(content: string, variables: Readonly<Record<string, unknown>>): Promise<{ readonly connector: DatabaseDispatcher; readonly response: ConnectorResponse | null }> {
       const pool = {
         create: async () => ({ ok: true, value: undefined, error: null }),
-        query: async (_sql: string, values: readonly unknown[]) => { params.push(...values); return { ok: true, value: { rows: [], rowCount: 1 }, error: null }; },
+        query: async () => ({ ok: true, value: { rows: [], rowCount: 1 }, error: null }),
       } as unknown as DatabasePool;
       const config: DatabaseDispatcherConfig = {
         host: 'h', port: 1, database: 'd', username: 'u', password: 'p', query: QUERY, useTransaction: false, returnGeneratedKeys: false, vendor: DATABASE_VENDOR.MYSQL,
       };
       const connector = new DatabaseDispatcher(config, pool);
       await connector.onStart();
-      expect((await connector.send(message({ content }), signal())).ok).toBe(true);
-      expect(params).toHaveLength(queryNames.length);
-      return { connector, unbound: [...new Set(queryNames.filter((_name, index) => params[index] === undefined))] };
+      return { connector, response: (await connector.send(message({ content, variables }), signal())).value };
     }
 
     it.each([
@@ -124,10 +119,14 @@ describe('variablesUsed names every variable that a send looks up', () => {
       ['JSON content that holds some of them', '{"name":"A","dob":null}', ['mrn']],
       ['JSON content that is a list', '["mrn"]', ['mrn', 'name', 'dob']],
     ])('%s', async (_what, content, expected) => {
-      const { connector, unbound } = await sent(content);
+      const { connector, response } = await sent(content, Object.fromEntries(expected.map((name) => [name, 'x'])));
+      expect(response?.status).toBe('SENT');
       expect(connector.variablesUsed(message({ content }))).toEqual(expected);
-      expect(unbound).toEqual(expected);
       expect(connector.variablesUsed(message({ content, variables: { mrn: '1' } }))).toEqual(expected);
+      for (const left of expected) {
+        const without = await sent(content, Object.fromEntries(expected.filter((name) => name !== left).map((name) => [name, 'x'])));
+        expect(without.response?.errorMessage).toContain(`\${${left}}`);
+      }
     });
 
     it('a query without placeholders uses none', () => {

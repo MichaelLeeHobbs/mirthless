@@ -107,7 +107,7 @@ export class Hl7Message {
     if (p.segment === 'MSH' && p.field <= 2) return asString(segment[String(p.field)]);
 
     const fieldObj = segment[String(p.field)] as Record<string, unknown> | undefined;
-    if (!fieldObj) return undefined;
+    if (!fieldObj || numericKeys(fieldObj).length === 0) return undefined;
     if (p.fieldRepetition === undefined) return serializeFieldRepetitions(fieldObj, this._encoding);
 
     const repObj = fieldObj[String(p.fieldRepetition)] as Record<string, unknown> | undefined;
@@ -274,9 +274,7 @@ function parseSegment(line: string, enc: Hl7Encoding): SegmentData {
   const result: SegmentData = { '0': name };
 
   for (let i = 0; i < fields.length; i++) {
-    const fieldStr = fields[i]!;
-    if (fieldStr === '') continue;
-    result[String(i + 1)] = parseFieldRepetitions(fieldStr, enc);
+    result[String(i + 1)] = parseField(fields[i]!, enc);
   }
 
   return result;
@@ -294,12 +292,15 @@ function parseMshSegment(line: string, enc: Hl7Encoding): SegmentData {
   result['2'] = { '1': { '1': { '1': encodingField } } };
 
   for (let i = 0; i < fields.length; i++) {
-    const fieldStr = fields[i]!;
-    if (fieldStr === '') continue;
-    result[String(i + 3)] = parseFieldRepetitions(fieldStr, enc);
+    result[String(i + 3)] = parseField(fields[i]!, enc);
   }
 
   return result;
+}
+
+/** An empty field has no value to read, but keeps its place, so that a trailing one is written back. */
+function parseField(fieldStr: string, enc: Hl7Encoding): Record<string, unknown> {
+  return fieldStr === '' ? {} : parseFieldRepetitions(fieldStr, enc);
 }
 
 function parseFieldRepetitions(fieldStr: string, enc: Hl7Encoding): Record<string, unknown> {
@@ -333,15 +334,10 @@ function serializeSegment(segment: SegmentData, enc: Hl7Encoding): string {
   const name = segment['0'] as string;
   const isMsh = name === 'MSH';
 
-  const keys: number[] = [];
-  for (const k of Object.keys(segment)) {
-    if (k === '0') continue;
-    const n = parseInt(k, 10);
-    if (!isNaN(n)) keys.push(n);
-  }
-  if (keys.length === 0) return name;
+  // Not Math.max(...keys): a call takes only so many arguments, and an empty field is a key too.
+  const maxField = numericKeys(segment).reduce((max, key) => Math.max(max, key), 0);
+  if (maxField === 0) return name;
 
-  const maxField = Math.max(...keys);
   const startField = isMsh ? 1 : 1;
   const parts: string[] = [name];
 
@@ -386,9 +382,6 @@ function serializeComponents(repObj: Record<string, unknown>, enc: Hl7Encoding):
     const compObj = repObj[String(c)] as Record<string, string> | undefined;
     comps.push(compObj ? serializeSubComponents(compObj, enc) : '');
   }
-  while (comps.length > 1 && comps[comps.length - 1] === '') {
-    comps.pop();
-  }
   return comps.join(enc.componentSep);
 }
 
@@ -399,9 +392,6 @@ function serializeSubComponents(compObj: Record<string, string>, enc: Hl7Encodin
   const subs: string[] = [];
   for (let s = 1; s <= maxSub; s++) {
     subs.push(compObj[String(s)] ?? '');
-  }
-  while (subs.length > 1 && subs[subs.length - 1] === '') {
-    subs.pop();
   }
   return subs.join(enc.subComponentSep);
 }

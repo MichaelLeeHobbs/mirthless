@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { prepare } from '../query-builder.js';
+import { prepare as prepareWith, type PlaceholderStyle, type PreparedQuery } from '../query-builder.js';
+
+function prepare(template: string, context: Readonly<Record<string, unknown>>, style?: PlaceholderStyle): PreparedQuery {
+  return prepareWith(template, context, (name) => new Error(`no ${name}`), style);
+}
 
 describe('prepare', () => {
   it('replaces single placeholder with positional param', () => {
@@ -39,14 +43,8 @@ describe('prepare', () => {
     expect(result.params).toEqual([]);
   });
 
-  it('passes undefined for missing context variables', () => {
-    const result = prepare(
-      'INSERT INTO t (a) VALUES (${missing})',
-      {},
-    );
-
-    expect(result.sql).toBe('INSERT INTO t (a) VALUES ($1)');
-    expect(result.params).toEqual([undefined]);
+  it.each(['missing', 'patient-id', 'a.b', 'toString', ''])('throws for a name the context lacks: "%s" (#411)', (name) => {
+    expect(() => prepare(`INSERT INTO t (a, b) VALUES (\${x}, \${ ${name} })`, { x: 1, a: { b: 1 } })).toThrow(new Error(`no ${name}`));
   });
 
   it('handles null values in context', () => {
@@ -145,14 +143,6 @@ describe('prepare', () => {
     expect(result).toEqual({ sql: 'UPDATE t SET a = $1 WHERE b = $1', params: ['x'] });
   });
 
-  it('reads a dotted name as one key, not as a path', () => {
-    expect(prepare('SELECT ${a.b}', { a: { b: 1 } })).toEqual({ sql: 'SELECT ${a.b}', params: [] });
-  });
-
-  it('leaves a name that is not a plain one and that the context lacks as written, so the database refuses it', () => {
-    expect(prepare('SELECT ${patient-id}, ${}, ${x}', { x: 1 })).toEqual({ sql: 'SELECT ${patient-id}, ${}, $1', params: [1] });
-  });
-
   it('binds null under any name the context has', () => {
     expect(prepare('SELECT ${patient-id}', { 'patient-id': null })).toEqual({ sql: 'SELECT $1', params: [null] });
   });
@@ -161,17 +151,13 @@ describe('prepare', () => {
     expect(prepare('SELECT ${ x }, ${x}', { x: 1 })).toEqual({ sql: 'SELECT $1, $1', params: [1] });
   });
 
-  it('does not find an inherited name', () => {
-    expect(prepare('SELECT ${toString}', {}).params).toEqual([undefined]);
-  });
-
   it('never reads a bound value as a placeholder', () => {
     expect(prepare('SELECT ${x}', { x: '${y}', y: 'no' })).toEqual({ sql: 'SELECT $1', params: ['${y}'] });
   });
 
   it('writes ? per use in question style, passing a repeated name once per use', () => {
-    const result = prepare('UPDATE t SET a = ${x}, b = ${y} WHERE a <> ${x} AND c = ${missing}', { x: 1, y: 2 }, 'question');
+    const result = prepare('UPDATE t SET a = ${x}, b = ${y} WHERE a <> ${x} AND c = ${z}', { x: 1, y: 2, z: null }, 'question');
     expect(result.sql).toBe('UPDATE t SET a = ?, b = ? WHERE a <> ? AND c = ?');
-    expect(result.params).toEqual([1, 2, 1, undefined]);
+    expect(result.params).toEqual([1, 2, 1, null]);
   });
 });

@@ -42,7 +42,7 @@ const SHARED_HELPERS = [
   { names: 'regexError|firstInvalidRegex', home: '@galvanigraph/core-models (regex-error.ts)' },
   { names: 'createThrottle|throttle', home: '@galvanigraph/core-util (throttle.ts, D-306)' },
   { names: 'createSlots|withSlot|withHashSlot', home: '@galvanigraph/core-util (slots.ts)' },
-  { names: 'decodeWindows1252|windows1252Decoder', home: '@galvanigraph/core-util (windows-1252.ts, D-351)' },
+  { names: 'decodeWindows1252|windows1252Decoder|singleByteDecoder|decodeAscii', home: '@galvanigraph/core-util (single-byte.ts, D-351, D-484)' },
   { names: 'settleWithin', home: '@galvanigraph/core-util (settle-within.ts)' },
   { names: 'trimEndOf', home: '@galvanigraph/core-util (trim-end-of.ts)' },
   { names: 'routeTemplate|routeLabel', home: 'packages/server/src/lib/route-template.ts' },

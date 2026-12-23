@@ -5,8 +5,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, deleteTestChannel, describeIntegration, heldTransactions, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
+import { SEND_BACKSTOP_MS } from '../../src/lib/send-backstop.js';
 import { START_TIMEOUT_MS, startAndDie, WAITS_FOR_THE_LOCK } from './support/killed-server.js';
 
 describeIntegration('A send to another channel that a server stop interrupts (real Postgres, killed processes)', () => {
@@ -20,6 +21,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
   let reprocess: typeof import('../../src/services/message-reprocess.service.js');
   const created: string[] = [];
   const silent = { error: (): void => {} };
+  const held = heldTransactions(() => mods.pool);
 
   beforeAll(async () => {
     mods = await loadServerModules();
@@ -37,6 +39,8 @@ describeIntegration('A send to another channel that a server stop interrupts (re
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
+    await held.endAll();
     await shutdown.undeployAll(engineMod.getEngine(), silent);
     // Gone, not only disabled: a suite after this one lists channels a page at a time.
     for (const id of created.splice(0).reverse()) await deleteTestChannel(mods, id);
@@ -206,6 +210,59 @@ describeIntegration('A send to another channel that a server stop interrupts (re
       { message: messageId, connector: 0, status: 'ERROR' }, { message: messageId, connector: 1, status: 'ERROR' },
     ]);
     expect(unwrap(await mods.MessageService.loadContent(found.sender, messageId, 1, CONTENT_TYPE.ERROR))).toContain(`recorded message ${String(handed)}, from a send a server stop interrupted`);
+  });
+
+  /** So a wait of 5 minutes ends while the test runs. */
+  function endWaitsAfter(ms: number): void {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((limit) => timeout(limit === SEND_BACKSTOP_MS ? ms : limit));
+  }
+
+  const whyNotDelivered = async (channelId: string, messageId: number): Promise<string | null> =>
+    unwrap(await mods.MessageService.loadContent(channelId, messageId, 1, CONTENT_TYPE.ERROR));
+
+  /** The target takes longer over the message than the sender waits for it (#716). */
+  async function outlastsTheWait(senderQueue: string): Promise<{ readonly found: Pair; readonly messageId: number; readonly handed: number; readonly partnerAnswers: () => Promise<void> }> {
+    const found = await pair({ senderQueue });
+    const messageId = await received(found.sender);
+    await startAndDie(mods.pool);
+    const handed = await stoppedInTheTarget(found, senderQueue === 'ALWAYS' ? ['SENT', 'PENDING'] : ROUTED);
+    const partner = await held.hold(`LOCK TABLE ${TABLE} IN EXCLUSIVE MODE`);
+    endWaitsAfter(1_500);
+
+    await restart();
+    await vi.waitFor(async () => {
+      expect((await messagesOf(found.target)).length > 1 || await whyNotDelivered(found.sender, messageId) !== null).toBe(true);
+    }, WAIT);
+
+    expect(await messagesOf(found.target)).toEqual([{ id: handed, processed: false }]);
+    expect(await whyNotDelivered(found.sender, messageId)).toContain(`Target channel ${found.target} has not finished message ${String(handed)}`);
+    return { found, messageId, handed, partnerAnswers: () => held.end(partner, 'ROLLBACK') };
+  }
+
+  it.each(['ALWAYS', 'ON_FAILURE'])('delivers once when the target takes longer than the sender waits, and the sender queues %s: the queue looks again', { timeout: 3 * START_TIMEOUT_MS }, async (senderQueue) => {
+    const { found, messageId, handed, partnerAnswers } = await outlastsTheWait(senderQueue);
+
+    await partnerAnswers();
+    await finished(found);
+    await vi.waitFor(async () => { expect(await statusesOf(found.sender)).toContainEqual({ message: messageId, connector: 1, status: 'SENT' }); }, WAIT);
+
+    expect(await delivered()).toEqual([{ messageId: handed, content: 'order' }]);
+    expect(await messagesOf(found.target)).toHaveLength(1);
+    expect(await whyNotDelivered(found.sender, messageId)).toBeNull();
+  });
+
+  it('delivers once when the target takes longer than the sender waits, and the sender has no queue: its ERROR names the message', { timeout: 3 * START_TIMEOUT_MS }, async () => {
+    const { found, messageId, handed, partnerAnswers } = await outlastsTheWait('NEVER');
+
+    await partnerAnswers();
+    await finished(found);
+
+    expect(await delivered()).toEqual([{ messageId: handed, content: 'order' }]);
+    expect(await messagesOf(found.target)).toHaveLength(1);
+    expect(await statusesOf(found.sender)).toEqual([
+      { message: messageId, connector: 0, status: 'ERROR' }, { message: messageId, connector: 1, status: 'ERROR' },
+    ]);
   });
 
   const REFUSES_ALL = `ALTER TABLE ${TABLE} ADD CONSTRAINT refuses CHECK (false)`;
