@@ -767,6 +767,8 @@ function whyQueueHeld(dest: ChannelDetail['destinations'][number] | undefined): 
 const SILENCE_CHECK_INTERVAL_MS = 30_000;
 /** A read on a dead connection would keep every later change from the running channels. */
 const ALERTS_READ_MS = 30_000;
+/** How long a server that stops waits for them: its undeploy scripts have just run. */
+const ALERTS_SENT_MS = 5_000;
 /** How often a start that waits for the claim reset says so. */
 const CLAIM_RESET_REPORT_MS = 60_000;
 const RAW_NOT_STORED = 'Not finished after a server stop: its raw content is not stored, so it cannot be run again. '
@@ -789,6 +791,7 @@ interface DeployScriptRun {
 
 export class EngineManager {
   private readonly runtimes = new Map<string, DeployedChannel>();
+  private readonly alertsUnderWay = new Set<Promise<void>>();
   private readonly sandbox: SandboxExecutor;
   private readonly serverId: string;
   private silenceTimer: ReturnType<typeof setInterval> | undefined;
@@ -972,7 +975,7 @@ export class EngineManager {
 
     // Alerts are sent in the background. Awaiting them made every failing
     // message wait on the mail server, and the sender on the message.
-    const raiseAlert = alertRaiser(alertManager);
+    const raiseAlert = this.alertRaiser(alertManager);
 
     // A Kafka or AMQP source stops itself when a message keeps failing to store;
     // the channel must not then look STARTED while nothing is read.
@@ -1463,7 +1466,7 @@ export class EngineManager {
     for (const [script, name] of [[deployed.scripts.undeploy, 'Undeploy'], [deployed.scripts.globalUndeploy, 'Global undeploy']] as const) {
       if (!script) continue;
       try {
-        await this.runDeployScript(script, deployed.config, maps, { name, errorType: 'UNDEPLOY_SCRIPT', raiseAlert: alertRaiser(deployed.alertManager) });
+        await this.runDeployScript(script, deployed.config, maps, { name, errorType: 'UNDEPLOY_SCRIPT', raiseAlert: this.alertRaiser(deployed.alertManager) });
       } catch (error) {
         logger.error({ ...errorInfo(error), channelId }, 'Undeploy script failed; continuing with undeploy');
       }
@@ -1931,7 +1934,22 @@ export class EngineManager {
     }
   }
 
+  private alertRaiser(alertManager: AlertManager): AlertEventHandler {
+    return (event) => {
+      const sending = alertManager.handleEvent(event)
+        .catch((error: unknown) => {
+          logger.error({ channelId: event.channelId, ...errorInfo(error) }, 'Alert handling failed');
+        })
+        .finally(() => { this.alertsUnderWay.delete(sending); });
+      this.alertsUnderWay.add(sending);
+      return Promise.resolve();
+    };
+  }
+
   async dispose(): Promise<void> {
+    if (!(await settleWithin(Promise.all(this.alertsUnderWay), ALERTS_SENT_MS))) {
+      logger.error({ alerts: this.alertsUnderWay.size }, 'The server stops before these alerts were sent');
+    }
     if (this.silenceTimer) clearInterval(this.silenceTimer);
     this.silenceTimer = undefined;
     if (this.globalMap) {
@@ -1941,15 +1959,6 @@ export class EngineManager {
     }
     this.sandbox.dispose();
   }
-}
-
-function alertRaiser(alertManager: AlertManager): AlertEventHandler {
-  return (event) => {
-    alertManager.handleEvent(event).catch((error: unknown) => {
-      logger.error({ channelId: event.channelId, ...errorInfo(error) }, 'Alert handling failed');
-    });
-    return Promise.resolve();
-  };
 }
 
 function alertOnOutages(source: SourceConnectorRuntime, { channelId, runtime, raiseAlert }: Omit<SourceFailureReport, 'error'>): void {

@@ -213,7 +213,7 @@ export interface DestinationResult {
   readonly metaDataId: number;
   readonly status: 'SENT' | 'FILTERED' | 'QUEUED' | 'ERROR';
   readonly response?: string;
-  /** With ERROR. */
+  /** Of a script that failed; a failed send has none. */
   readonly errorType?: RaisedErrorType;
 }
 

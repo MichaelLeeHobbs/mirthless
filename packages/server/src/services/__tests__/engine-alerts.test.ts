@@ -382,3 +382,40 @@ describe('a change to an alert, on a channel that is running (#417)', () => {
     expect(alerts.listEnabled).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('an alert of an undeploy script while the server stops', () => {
+  async function stopping(): Promise<{ readonly ended: () => boolean; readonly answer: () => void }> {
+    alerts.listEnabled.mockResolvedValue(ok([{ ...alertDetail(EMAIL), trigger: { type: 'CHANNEL_ERROR', errorTypes: ['UNDEPLOY_SCRIPT'], regex: null } }]));
+    let answer = (): void => undefined;
+    alerts.sendMail.mockImplementation(() => new Promise((resolve) => { answer = () => { resolve(OK); }; }));
+    const engine = new EngineManager('test-server');
+    await engine.deploy(bundleOf(makeChannel({ ...FAILING, scripts: [{ scriptType: 'UNDEPLOY', script: 'throw new Error("boom");' }] })));
+    await engine.undeploy(CHANNEL_ID);
+    await vi.waitFor(() => { expect(alerts.sendMail).toHaveBeenCalledOnce(); }, WAIT);
+    let ended = false;
+    vi.useFakeTimers();
+    void engine.dispose().then(() => { ended = true; });
+    return { ended: () => ended, answer: () => { answer(); } };
+  }
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is waited for', async () => {
+    const { ended, answer } = await stopping();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ended()).toBe(false);
+
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(ended()).toBe(true);
+  });
+
+  it('does not hold up the stop when the mail server never answers', async () => {
+    const { ended } = await stopping();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(ended()).toBe(true);
+  });
+});

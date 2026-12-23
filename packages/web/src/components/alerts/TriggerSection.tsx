@@ -111,7 +111,7 @@ function ChannelErrorFields({ values, onChange }: TriggerSectionProps): ReactNod
         ))}
       </FormGroup>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Source connector and Destination connector include the scripts that run for them. Choose a script alone to be told only of that one.
+        Source connector and Destination connector include the scripts that run for them, and Destination transformer includes the response transformer. Choose a script alone to be told only of that one.
       </Typography>
 
       <TextField
