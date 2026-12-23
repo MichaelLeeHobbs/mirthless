@@ -479,11 +479,13 @@ The original NextGen Connect source is at `reference/connect/` for architecture 
 | Doc | Purpose | When to Update |
 |-----|---------|---------------|
 | [`docs/progress/ROADMAP.md`](docs/progress/ROADMAP.md) | What's planned, not started | Check off items as they ship, add new items as they emerge |
-| [`docs/progress/DECISIONS.md`](docs/progress/DECISIONS.md) | Why we chose X over Y | Add whenever a non-obvious architectural or design choice is made |
+| [`docs/progress/decisions/`](docs/progress/decisions/) | Why we chose X over Y | Add a file whenever a non-obvious architectural or design choice is made |
 
 **Do NOT duplicate what git tracks.** These docs capture what git cannot: plans and rationale. What was built, what was checked and what was left out go in the pull request description, not a log file (D-291).
 
-Add a decision at the end of `DECISIONS.md` with the next `D-NNN` number. Git merges the file with `merge=union`, so two branches that add a decision both keep theirs, and a test in `pnpm gate` (`packages/server/src/__tests__/docs/decisions.test.ts`) fails when two decisions share a number. The branch that merges second renumbers its decision and every place that cites it.
+A decision is a file of its own, `docs/progress/decisions/D-NNN.md`, which starts with `# D-NNN: ` and what was decided. Take the next number after those in the folder. The branch that merges second renumbers its decision and every place that cites it. [`DECISIONS.md`](docs/progress/DECISIONS.md) has most of the older ones, and is closed.
+
+Do not make a file that every change adds to: GitHub does not merge two additions at the same place, so each merge would put every other open pull request in conflict (D-593). An upgrade note is a file of its own too, `docs/ops/upgrade-notes/<issue>-<few-words>.md`. The SRS README takes no counts, and its change log only what the developer accepted, deferred or rejected.
 
 When a decision sets how the app should behave, update or add the SRS row at decision time, in the same change as the decision record, even if the build comes later: add a row or reword a Proposed one, and supersede an Accepted one with a new ID, as the conventions in [`docs/srs/README.md`](docs/srs/README.md) say, which also say who may accept a row. The row's source note cites the decision; the decision record keeps the why.
 
