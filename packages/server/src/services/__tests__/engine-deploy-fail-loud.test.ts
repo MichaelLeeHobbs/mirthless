@@ -1,7 +1,8 @@
 // A channel must never start with fewer scripts than it was configured with.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { isServiceError } from '../../lib/service-error.js';
+import { errorResponse, mapErrorToStatus } from '../../lib/controller-helpers.js';
+import { ServiceError, isServiceError } from '../../lib/service-error.js';
 import type { DeploymentBundle } from '../deployment-record.service.js';
 import { bundleOf, deployedTemplate } from '../../../test/deployment-bundle.js';
 
@@ -151,6 +152,12 @@ beforeEach(() => {
   mockConfigMapList.mockResolvedValue(OK_EMPTY);
   mockResolveTls.mockImplementation(async (props: Record<string, unknown>) => ({ ok: true, value: props, error: null }));
 });
+
+/** What the API answers a deploy of this bundle. */
+async function deployAnswer(bundle: DeploymentBundle): Promise<{ readonly status: number; readonly message: string }> {
+  const err: unknown = await new EngineManager('test-server').deploy(bundle).then(() => undefined, (e: unknown) => e);
+  return { status: mapErrorToStatus(err), message: errorResponse(err).message };
+}
 
 async function deployError(bundle: DeploymentBundle = bundleOf(makeChannel())): Promise<string> {
   const engine = new EngineManager('test-server');
@@ -350,7 +357,7 @@ describe('EngineManager.deploy with a connector that cannot be built', () => {
 
     const { createSourceConnector } = await import('@galvanigraph/connectors');
     vi.mocked(createSourceConnector).mockImplementationOnce((type, p) => actual.createSourceConnector(type, p));
-    expect(await deployError(bundleOf(makeChannel({ sourceConnectorProperties: props })))).toBe(factoryError);
+    expect(await deployError(bundleOf(makeChannel({ sourceConnectorProperties: props })))).toBe(`Channel ${CHANNEL_ID} source: ${factoryError}`);
   });
 });
 
@@ -421,6 +428,44 @@ describe('EngineManager.checkDeploy', () => {
     const source = vi.mocked(createSourceConnector).mock.results.at(-1)?.value as { onDeploy: ReturnType<typeof vi.fn>; onStart: ReturnType<typeof vi.fn> };
     expect(source.onDeploy).toHaveBeenCalledOnce();
     expect(source.onStart).not.toHaveBeenCalled();
+  });
+});
+
+describe('What the API answers when a deploy is refused (#503)', () => {
+  it.each<[string, Record<string, unknown>, string]>([
+    ['encryption without a key', { encryptData: true }, 'CONTENT_ENCRYPTION_KEY is not configured'],
+    ['a queued destination on storage that cannot queue', { messageStorageMode: 'RAW', destinations: [tcpDestination({ queueMode: 'ALWAYS' })] }, 'has a queued destination but message storage mode is RAW'],
+  ])('400 with the reason for %s', async (_what, overrides, reason) => {
+    expect(await deployAnswer(bundleOf(makeChannel(overrides)))).toEqual({ status: 400, message: expect.stringContaining(reason) });
+  });
+
+  it('400 with the reason when a connector refuses its settings, at its deploy check or when it is built', async () => {
+    const { createSourceConnector, createDestinationConnector } = await import('@galvanigraph/connectors');
+    const built = vi.mocked(createDestinationConnector)('TCP_MLLP', {});
+    vi.mocked(createDestinationConnector).mockReturnValueOnce({
+      ...built, onDeploy: vi.fn().mockResolvedValue({ ok: false, value: null, error: new Error('Host is required') }),
+    });
+    expect(await deployAnswer(bundleOf(makeChannel({ destinations: [tcpDestination()] })))).toEqual({ status: 400, message: expect.stringContaining('Destination 1 deploy failed: Host is required') });
+
+    vi.mocked(createSourceConnector).mockImplementationOnce(() => { throw new Error('TLS configuration is invalid'); });
+    expect(await deployAnswer(bundleOf(makeChannel()))).toEqual({ status: 400, message: `Channel ${CHANNEL_ID} source: TLS configuration is invalid` });
+  });
+
+  it('500 without the path when a connector could not look up a file root', async () => {
+    const { createDestinationConnector } = await import('@galvanigraph/connectors');
+    const built = vi.mocked(createDestinationConnector)('FILE', {});
+    const down = Object.assign(new Error("EIO: i/o error, realpath '/mnt/other-lab'"), { code: 'EIO', syscall: 'realpath' });
+    vi.mocked(createDestinationConnector).mockReturnValueOnce({ ...built, onDeploy: vi.fn().mockResolvedValue({ ok: false, value: null, error: down }) });
+
+    expect(await deployAnswer(bundleOf(makeChannel({ destinations: [tcpDestination()] })))).toEqual({ status: 500, message: 'Internal server error' });
+  });
+
+  it('400 for a certificate the store does not have, and 500 without details when the store cannot be read', async () => {
+    mockResolveTls.mockResolvedValueOnce({ ok: false, value: null, error: new ServiceError('INVALID_INPUT', 'Certificate 7 not found') });
+    expect(await deployAnswer(bundleOf(makeChannel({ sourceConnectorType: 'HTTP' })))).toEqual({ status: 400, message: expect.stringContaining('source TLS resolution failed: Certificate 7 not found') });
+
+    mockResolveTls.mockResolvedValueOnce(DB_DOWN);
+    expect(await deployAnswer(bundleOf(makeChannel({ sourceConnectorType: 'HTTP' })))).toEqual({ status: 500, message: 'Internal server error' });
   });
 });
 
