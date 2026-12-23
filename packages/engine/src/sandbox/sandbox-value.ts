@@ -40,3 +40,19 @@ export function isHostValue(value: unknown): boolean {
   }
   return false;
 }
+
+/** A result leaves the sandbox as JSON data, except a parsed message, whose text its own `toString` gives. */
+export function isMessageObject(value: object): value is { toString(): string } {
+  return Object.hasOwn(value, 'toString') && typeof (value as { toString?: unknown }).toString === 'function';
+}
+
+/**
+ * What a script returned, as text, or undefined when it returned nothing.
+ * A parsed message uses its own `toString`; any other object leaves the sandbox as JSON data.
+ */
+export function scriptReturnText(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object') return isMessageObject(value) ? value.toString() : JSON.stringify(value);
+  return String(value);
+}
