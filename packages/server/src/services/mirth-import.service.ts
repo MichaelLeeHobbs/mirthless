@@ -7,8 +7,11 @@ import {
   charsetSchema,
   idSchema,
   type ChannelExportEntry,
-  type ImportResult,
+  type ChannelImportOutcome,
+  type MirthChannelReport,
+  type MirthImportAnswer,
   type MirthImportInput,
+  type MirthImportReport,
   type SourceConnectorType,
   type DestinationConnectorType,
 } from '@galvanigraph/core-models';
@@ -26,6 +29,7 @@ import { databaseReaderHold, databaseReaderWarnings } from './mirth-database-rea
 import { databaseUrlHolds, databaseUrlProperties, databaseUrlWarnings } from './mirth-database-url.js';
 import { dataTypeChanges, dataTypeWarnings } from './mirth-data-types.js';
 import { httpListenerHold, httpListenerProperties, httpListenerWarnings, httpSenderHold, httpSenderProperties, httpSenderWarnings } from './mirth-http.js';
+import { channelReport, withoutName } from './mirth-import-report.js';
 import type { StepReading } from './mirth-mapper.js';
 import { mirthOnlyWarning } from './mirth-only-constructs.js';
 import {
@@ -48,9 +52,10 @@ import { storageRefusal } from '../lib/storage-mode.js';
 import { errorInfo, isPlainObject, placeholderNames, unescapeControlChars } from '@galvanigraph/core-util';
 import { DATABASE_VENDOR, unknownPlaceholders } from '@galvanigraph/connectors';
 
-export interface MirthConvertResult {
+export interface MirthConvertResult extends MirthImportReport {
   readonly channels: readonly ChannelExportEntry[];
   readonly codeTemplateLibraries: readonly MirthCodeTemplateLibrary[];
+  /** All there are, those of `reports` and `general` too. */
   readonly warnings: readonly string[];
   /** Why a channel may not run until someone decides (D-301), by channel id; a channel disabled in Mirth included. */
   readonly holds: Readonly<Record<string, readonly string[]>>;
@@ -58,10 +63,8 @@ export interface MirthConvertResult {
   readonly isBackup: boolean;
 }
 
-export interface MirthImportResult {
+export interface MirthImportResult extends MirthImportAnswer {
   readonly convertResult: MirthConvertResult;
-  readonly importResult: ImportResult;
-  readonly codeTemplates: CodeTemplateImportCounts;
 }
 
 function createParser(): XMLParser {
@@ -101,8 +104,10 @@ export class MirthImportService {
         throw new Error('Invalid XML: parsed result is not an object');
       }
 
-      const warnings: string[] = [];
+      const general: string[] = [];
       const channels: ChannelExportEntry[] = [];
+      const reports: MirthChannelReport[] = [];
+      const ofChannels: string[] = [];
 
       const mirthChannels = extractChannels(parsed);
 
@@ -110,21 +115,25 @@ export class MirthImportService {
         throw new Error('No channels found in XML');
       }
 
+      general.push(...groupWarnings(parsed));
       const backup = getNestedRecord(parsed, 'serverConfiguration');
-      if (backup) warnings.push(...backupWarnings(backup));
+      if (backup) general.push(...backupWarnings(backup));
       const backupHeld = backup ? backupHolds(backup) : [];
       const holds: Record<string, readonly string[]> = {};
       for (const mirthChannel of mirthChannels) {
         const channelHolds = [...backupHeld, ...disablingSettings(mirthChannel)];
         // With what the conversion adds, so an OVERWRITE of an enabled channel is refused for it too.
+        const warnings: string[] = [];
         const converted = convertChannel(mirthChannel, channelHolds, warnings);
         channels.push(converted.channel);
+        reports.push(channelReport({ ...converted, disabledInMirth: !channelEnabled(mirthChannel) }, warnings));
+        ofChannels.push(...warnings);
         if (converted.holds.length > 0) holds[converted.channel.id] = converted.holds;
       }
-      const codeTemplateLibraries = extractCodeTemplateLibraries(parsed, mirthChannels, warnings);
-      warnings.push(...timeZoneWarnings([...channels.flatMap(channelScripts), ...codeTemplateLibraries.flatMap((l) => l.templates.map((t) => t.code))]));
+      const codeTemplateLibraries = extractCodeTemplateLibraries(parsed, mirthChannels, general);
+      general.push(...timeZoneWarnings([...channels.flatMap(channelScripts), ...codeTemplateLibraries.flatMap((l) => l.templates.map((t) => t.code))]));
 
-      return { channels, codeTemplateLibraries, warnings, holds, isBackup: backup !== null };
+      return { channels, codeTemplateLibraries, warnings: [...general, ...ofChannels], holds, isBackup: backup !== null, reports, general };
     });
   }
 
@@ -153,14 +162,22 @@ export class MirthImportService {
       }
 
       const converted = collisionMode === 'RENAME' ? await asCopies(convertResult.value) : convertResult.value;
-      const { warnings, ...result } = await importConverted(converted, options, context);
+      const { warnings, outcomes, ...result } = await importConverted(converted, options, context);
 
       logger.info(
         { channelCount: converted.channels.length, warnings: converted.warnings.length + warnings.length },
         'Mirth Connect XML import completed',
       );
 
-      return { convertResult: { ...converted, warnings: [...converted.warnings, ...warnings] }, ...result };
+      return {
+        convertResult: {
+          ...converted,
+          warnings: [...converted.warnings, ...warnings],
+          general: [...converted.general, ...warnings],
+          reports: converted.reports.map((report, i) => ({ ...report, outcome: outcomes[i] ?? null })),
+        },
+        ...result,
+      };
     });
   }
 }
@@ -172,11 +189,13 @@ async function asCopies(converted: MirthConvertResult): Promise<MirthConvertResu
   const channels = withCopies(converted.channels, ids);
   const newId = (id: string): string => ids.get(id) ?? id;
   const copied = converted.channels.filter((c) => ids.has(c.id)).map((c) => c.name);
+  const named = channels.map((c) => copiedNameWarnings(c, copied));
   return {
     ...converted,
     channels,
     codeTemplateLibraries: converted.codeTemplateLibraries.map((l) => ({ ...l, channelIds: l.channelIds?.map(newId) ?? null })),
-    warnings: [...converted.warnings, ...channels.flatMap((c) => copiedNameWarnings(c, copied))],
+    warnings: [...converted.warnings, ...named.flat()],
+    reports: converted.reports.map((report, i) => ({ ...report, id: newId(report.id), warnings: [...report.warnings, ...withoutName(report.name, named[i] ?? [])] })),
     holds: Object.fromEntries(Object.entries(converted.holds).map(([id, holds]) => [newId(id), holds])),
   };
 }
@@ -190,6 +209,8 @@ function copiedNameWarnings(channel: ChannelExportEntry, copied: readonly string
 
 interface ImportedFile extends Pick<MirthImportResult, 'importResult' | 'codeTemplates'> {
   readonly warnings: readonly string[];
+  /** One for each channel. */
+  readonly outcomes: readonly ChannelImportOutcome[];
 }
 
 /**
@@ -203,11 +224,12 @@ async function importConverted(
   { collisionMode, groupId }: Pick<MirthImportInput, 'collisionMode' | 'groupId'>,
   context: AuditContext | undefined,
 ): Promise<ImportedFile> {
+  const outcomes: ChannelImportOutcome[] = [];
   const imported = await ChannelImportService.importChannels(
     converted.channels,
     collisionMode === 'RENAME' ? 'CREATE_NEW' : collisionMode,
     context,
-    { ...(groupId === undefined ? {} : { groupId }), holds: converted.holds },
+    { ...(groupId === undefined ? {} : { groupId }), holds: converted.holds, onOutcome: (outcome) => { outcomes.push(outcome); } },
   );
   if (!imported.ok) throw imported.error;
 
@@ -219,6 +241,7 @@ async function importConverted(
     importResult: { ...imported.value, errors: [...imported.value.errors, ...libraries.errors] },
     codeTemplates: libraries.counts,
     warnings: libraries.warnings,
+    outcomes,
   };
 }
 
@@ -252,40 +275,16 @@ async function importLibraries(converted: MirthConvertResult, overwrite: boolean
   };
 }
 
+/** Of an export of one channel, of a channel group, of several channels, or of the whole server. */
 function extractChannels(parsed: Record<string, unknown>): readonly Record<string, unknown>[] {
-  if (isPlainObject(parsed['channel'])) {
-    return [parsed['channel'] as Record<string, unknown>];
-  }
+  const roots = [parsed, ...['serverConfiguration', 'channelGroup', 'list'].map((root) => getNestedRecord(parsed, root) ?? {})];
+  const found = roots.flatMap((root) => [toRecordList(root['channel']), toRecordList(getNestedRecord(root, 'channels')?.['channel'])]);
+  return found.find((channels) => channels.length > 0) ?? [];
+}
 
-  const serverConfig = parsed['serverConfiguration'] ?? parsed['list'];
-  if (isPlainObject(serverConfig)) {
-    const channelsNode = serverConfig['channels'] ?? serverConfig['channel'];
-    if (isPlainObject(channelsNode)) {
-      const inner = channelsNode['channel'];
-      if (Array.isArray(inner)) {
-        return inner.filter(isPlainObject);
-      }
-      if (isPlainObject(inner)) {
-        return [inner];
-      }
-    }
-    if (Array.isArray(channelsNode)) {
-      return channelsNode.filter(isPlainObject);
-    }
-  }
-
-  const channelsRoot = parsed['channels'];
-  if (isPlainObject(channelsRoot)) {
-    const inner = channelsRoot['channel'];
-    if (Array.isArray(inner)) {
-      return inner.filter(isPlainObject);
-    }
-    if (isPlainObject(inner)) {
-      return [inner];
-    }
-  }
-
-  return [];
+function groupWarnings(parsed: Record<string, unknown>): readonly string[] {
+  const group = getNestedRecord(parsed, 'channelGroup');
+  return group === null ? [] : [`The channel group "${getString(group, 'name') ?? ''}" is not made here: its channels join the group that new channels go to`];
 }
 
 function convertChannel(

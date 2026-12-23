@@ -13,6 +13,7 @@ import {
   repeatedColumnIndex,
   toScriptLanguage,
   type ChannelExportEntry,
+  type ChannelImportOutcome,
   type CollisionMode,
   type ImportResult,
 } from '@galvanigraph/core-models';
@@ -54,8 +55,14 @@ import {
  *
  * `holds`: why a channel may not run until someone decides, by its id in the file (D-301).
  * An overwrite leaves the stored enabled flag alone (D-328), so one over an enabled channel is refused.
+ *
+ * `onOutcome` is called for each entry, in their order.
  */
-export type ImportPlacement = { readonly groupId?: string; readonly holds?: Readonly<Record<string, readonly string[]>> } | 'restore';
+export type ImportPlacement = {
+  readonly groupId?: string;
+  readonly holds?: Readonly<Record<string, readonly string[]>>;
+  readonly onOutcome?: (outcome: ChannelImportOutcome) => void;
+} | 'restore';
 
 export class ChannelImportService {
   static async importChannels(
@@ -86,6 +93,7 @@ export class ChannelImportService {
         else if (result === 'updated') updated++;
         else if (result === 'skipped') skipped++;
         else errors.push(result);
+        if (placement !== 'restore') placement.onOutcome?.(isDone(result) ? result : 'failed');
       }
 
       emitEvent({
@@ -108,7 +116,12 @@ export class ChannelImportService {
   }
 }
 
+/** Another text is why it failed. */
 type ImportOutcome = 'created' | 'updated' | 'skipped' | string;
+
+function isDone(outcome: ImportOutcome): outcome is Exclude<ChannelImportOutcome, 'failed'> {
+  return outcome === 'created' || outcome === 'updated' || outcome === 'skipped';
+}
 
 /**
  * Checked per channel (#109), so one bad channel in a backup is reported while
