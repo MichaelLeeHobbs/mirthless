@@ -59,7 +59,7 @@ const channelDetail = {
   filters: [{ connectorId: null, rules: [
     { enabled: true, name: 'Only inpatient ADT', operator: 'AND', type: 'JAVASCRIPT', script: "const hl7 = parseHL7(rawData);\nreturn hl7.get('PV1.2') === 'I';\n", language: 'TYPESCRIPT' },
   ] }],
-  transformers: [{ connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', steps: [
+  transformers: [{ connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundProperties: {}, outboundProperties: {}, steps: [
     { enabled: true, name: 'Normalize MRN', type: 'JAVASCRIPT', script: "const hl7 = parseHL7(rawData);\nconst mrn = hl7.get('PID.3.1') ?? '';\nchannelMap['mrn'] = mrn.padStart(10, '0');\n", language: 'TYPESCRIPT' },
     { enabled: true, name: 'Ordering facility', type: 'MAPPER', script: null, sourceField: 'ORC.21.1', targetField: 'facility', targetMap: 'CHANNEL', defaultValue: 'MAIN', replacements: [{ pattern: '\\s+', replacement: ' ' }] },
   ] }, {
@@ -126,7 +126,7 @@ const databaseSourceDetail = {
   ...channelDetail,
   id: 'c10', name: 'Orders from the LIS', inboundDataType: 'JSON', sourceConnectorType: 'DATABASE',
   sourceConnectorProperties: {
-    vendor: 'mysql', host: 'lis-db.example.test', port: 3306, database: 'lis', username: 'galvanigraph', password: '', tls: true, serverPublicKey: '',
+    vendor: 'sqlserver', host: 'lis-db.example.test\\LIS', port: 1433, database: 'lis', username: 'galvanigraph', password: '', tls: true, serverPublicKey: '',
     selectQuery: 'SELECT id, mrn, code FROM orders WHERE sent = 0 ORDER BY id', updateQuery: 'UPDATE orders SET sent = 1 WHERE sent = 0', updateMode: 'ONCE',
     pollingIntervalMs: 60000, rowFormat: 'JSON',
   },
@@ -198,6 +198,68 @@ const billingDetail = {
   }],
 };
 
+// Two steps as the import makes them of Mirth's (#819): one to check, one with a piece to write.
+const DRAFT_TO_CHECK = [
+  '// MIRTH DRAFT: made from the Mirth script below, and not in use until someone has checked and accepted it.',
+  '// What differs from Mirth:',
+  '// - PID.3.1, PID.7.1, OBX.8.1, OBX.5.1: where the field or its segment is there more than once, or has subcomponents, Mirth has the XML of all of it, and this the first text that is not blank',
+  '// - $c(\'results\'): Mirth writes a number from a map with its decimals, as 1.0, and GalvaniGraph as 1',
+  '// - OBX.5.1: Mirth fails the message when it is there more than once, and this writes the first',
+  'var obx;',
+  'var pid /* msg[\'PID\'], written out where it is used */;',
+  '$c(\'mrn\', (msg.find(\'PID.3.1\') ?? \'\').trim());',
+  '$c(\'born\', Dates.convert((msg.find(\'PID.7.1\') ?? \'\').trim(), \'yyyyMMdd\', \'MM/dd/yyyy\', { ignoreRest: true }));',
+  '$c(\'results\', msg.segments(\'OBX\').length);',
+  'msg.segments(\'ZBD\').forEach((segment) => segment.remove());',
+  '',
+  'for (obx of msg.segments(\'OBX\')) {',
+  '\tif ((obx.find(\'OBX.8.1\') ?? \'\').trim() == \'H\') {',
+  '\t\tobx.set(\'OBX.5.1\', \'*\' + (obx.find(\'OBX.5.1\') ?? \'\').trim());',
+  '\t}',
+  '}',
+  '// The script in Mirth:',
+  '//| var pid = msg[\'PID\'];',
+  '//| channelMap.put(\'mrn\', pid[\'PID.3\'][\'PID.3.1\'].toString());',
+  '//| channelMap.put(\'born\', DateUtil.convertDate(\'yyyyMMdd\', \'MM/dd/yyyy\', pid[\'PID.7\'][\'PID.7.1\'].toString()));',
+  '//| channelMap.put(\'results\', msg[\'OBX\'].length());',
+  '//| delete msg[\'ZBD\'];',
+  '//|',
+  '//| for each (obx in msg[\'OBX\']) {',
+  '//| \tif (obx[\'OBX.8\'][\'OBX.8.1\'].toString() == \'H\') {',
+  '//| \t\tobx[\'OBX.5\'][\'OBX.5.1\'] = \'*\' + obx[\'OBX.5\'][\'OBX.5.1\'].toString();',
+  '//| \t}',
+  '//| }',
+].join('\n');
+
+const DRAFT_TO_WRITE = [
+  '// MIRTH DRAFT: made from the Mirth script below, and not in use until someone has checked and accepted it.',
+  '// What differs from Mirth:',
+  '// - OBX.6.1: where the field or its segment is there more than once, or has subcomponents, Mirth has the XML of all of it, and this the first text that is not blank',
+  '// - OBX.6.1: Mirth fails the message when it is there more than once, and this writes the first',
+  'var seg;',
+  'var units = notConverted(\'new Packages.com.example.UnitTable()\', \'a Java class: use JavaScript, or Dates, Base64, Hex, Hash and newUUID\');',
+  'for (seg of msg.segments(\'OBX\')) {',
+  '\tseg.set(\'OBX.6.1\', units.lookup((seg.find(\'OBX.6.1\') ?? \'\').trim()));',
+  '}',
+  '// The script in Mirth:',
+  '//| var units = new Packages.com.example.UnitTable();',
+  '//| for each (seg in msg[\'OBX\']) {',
+  '//| \tseg[\'OBX.6\'][\'OBX.6.1\'] = units.lookup(seg[\'OBX.6\'][\'OBX.6.1\'].toString());',
+  '//| }',
+].join('\n');
+
+const mirthDetail = {
+  ...channelDetail,
+  id: 'c12', name: 'Lab Results from Mirth', enabled: false,
+  transformers: [{
+    id: 'x8', connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundTemplate: null, outboundTemplate: null,
+    inboundProperties: {}, outboundProperties: {},
+    steps: [['s81', 'Demographics', DRAFT_TO_CHECK], ['s82', 'Units', DRAFT_TO_WRITE]].map(([id, name, script], sequenceNumber) => ({
+      id, sequenceNumber, enabled: true, name, type: 'JAVASCRIPT', script, language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
+    })),
+  }],
+};
+
 const messages = Array.from({ length: 14 }, (_, i) => ({
   messageId: 48211 - i, correlationId: `corr-${String(48211 - i)}`, receivedAt: ago(i * 3 + 1), processed: true,
   processedAt: ago(i * 3), connectors: [
@@ -211,6 +273,17 @@ const STORED_ANSWER = {
   responseError: "The answer could not be read as it was sent: it is not valid in the connector's charset, utf8. Bytes that could not be read are U+FFFD.",
   responseTransformed: 'MSH|^~\\&|EHR|HOSP|ADT|HOSP|20261223091400||ACK^A08|ACK48210|P|2.5\rMSA|AA|48210|Accepted by the EHR',
 };
+
+const HL7_RAW = [
+  'MSH|^~\\&|LAB|NORTH|EHR|HOSP|20261223091400||ORU^R01^ORU_R01|LAB48211|P|2.5.1|||AL|NE',
+  'PID|1||4821193^^^NORTH&2.16.840.1.113883.19.4&ISO^MR~900441^^^HOSP^PI||TESTPATIENT^ALEX^Q^^MX||19840511|U|||100 EXAMPLE ST&EXAMPLE ST^APT 4^SPRINGFIELD^ZZ^00000||^PRN^PH^^1^555^0100',
+  'PV1|1|I|ICU^7B^2^NORTH||||1234^EXAMPLE^DOCTOR^^^DR',
+  'OBR|1|ORD448^EHR|LAB48211^LAB|57021-8^CBC W Auto Differential^LN|||20261223081000',
+  'OBX|1|NM|718-7^Hemoglobin^LN||9.1|g/dL|13.0-17.0|L|||F',
+  'OBX|2|TX|8251-1^Comment^LN||Low since last visit.\\.br\\Repeat \\T\\ confirm \\H\\before\\N\\ transfusion.||||||F',
+  `OBX|3|ED|PDF^Report||^AP^PDF^Base64^${'JVBERi0xLjcK'.repeat(4000)}||||||F`,
+  'ZLB|ANALYZER 4^Bench B|OK',
+].join('\r');
 
 const SCRIPT_LOG = JSON.stringify({
   runsLeftOut: 0,
@@ -391,6 +464,12 @@ const alertsOnOtherThings = [
   alertOn('a3', 'No traffic for 30 minutes', { type: 'NO_MESSAGES', windowMinutes: 30, activeHours: { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], start: '07:00', end: '19:00', timeZone: 'America/Chicago' } }),
   alertOn('a4', 'Failures of the lab feed', { type: 'ERROR_RATE', windowMinutes: 15, moreThan: 10, percent: { moreThan: 5, ofAtLeast: 20 } }),
 ];
+const webhook = { method: 'POST', host: 'events.pagerduty.com', headerNames: ['X-Site'], hasKey: true, hasSigningSecret: false, includeErrorText: true, whenCleared: true, body: '{\n  "routing_key": "${key}",\n  "event_action": "${event}",\n  "dedup_key": "${dedupKey}",\n  "payload": {\n    "summary": "${alertName} on ${channelName}: ${errorMessage}",\n    "source": "${channelName}",\n    "severity": "error"\n  }\n}' };
+alertsOnOtherThings.push({
+  ...alertOn('a5', 'Page the on-call', alertsOnOtherThings[0].trigger),
+  actions: [{ id: 'aa5', actionType: 'WEBHOOK', recipients: [], properties: webhook }],
+  failures: [{ actionId: 'aa5', at: ago(25), attempts: 4, error: 'HTTP 503 from events.pagerduty.com' }],
+});
 
 const collection = { id: 'k1', name: 'pending-orders', description: 'Orders waiting for a result, by accession', indexedFields: ['accession', 'facility'], defaultTtlSeconds: 2592000, revision: 1, createdAt: ago(90000), updatedAt: ago(100) };
 
@@ -422,6 +501,7 @@ export function route(pathname, search) {
 
   if (p === '/channels/c8') return queueChannelDetail;
   if (p === '/channels/c6') return billingDetail;
+  if (p === '/channels/c12') return mirthDetail;
   if (p === '/channels/c9') return scriptedDetail;
   if (p === '/channels/c10') return databaseSourceDetail;
   if (p === '/channels/c5') return dicomDetail;
@@ -429,7 +509,7 @@ export function route(pathname, search) {
   if (p === '/channels/c7') return sftpDetail;
   if (p === '/channels/c1/messages' || p === '/channels/c5/messages') return { items: messages, total: 48211, limit: 25, offset: 0 };
   const opened = messages.find((m) => p === `/channels/c1/messages/${String(m.messageId)}` || p === `/channels/c5/messages/${String(m.messageId)}`);
-  if (opened) return { ...opened, serverId: 'server-01', connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? { scriptLog: SCRIPT_LOG } : STORED_ANSWER })) };
+  if (opened) return { ...opened, serverId: 'server-01', connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? (opened.messageId === 48211 ? { raw: HL7_RAW, scriptLog: SCRIPT_LOG } : { scriptLog: SCRIPT_LOG }) : STORED_ANSWER })) };
   if (p === '/messages') {
     const items = search.includes('status=ERROR') ? traffic.filter((t) => t.status === 'ERROR') : traffic;
     return { items, total: items.length, limit: 25, offset: 0 };
@@ -470,6 +550,7 @@ export function route(pathname, search) {
   if (p === '/collections/k1/records') return { items: collectionRecords, total: 214 };
   if (p === '/datasources') return [
     { id: 'ds1', name: 'ehr-replica', description: 'Read-only EHR reporting replica', driver: 'postgres', host: 'ehr-replica.example.test', port: 5432, database: 'ehr', user: 'galvanigraph_ro', readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 10000, maxRows: 1000, createdAt: ago(90000), updatedAt: ago(9000) },
+    { id: 'ds2', name: 'lis-orders', description: 'Orders of the laboratory system', driver: 'sqlserver', host: 'lis-db.example.test\\LAB', port: 1433, database: 'lis', user: 'galvanigraph', readOnly: false, tls: true, maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
   ];
   if (p === '/global-map') return [
     { key: 'lastAdtSequence', value: '48211', updatedAt: ago(1) },

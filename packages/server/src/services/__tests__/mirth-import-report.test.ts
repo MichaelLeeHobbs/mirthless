@@ -77,6 +77,25 @@ describe('the preview of a Mirth import', () => {
     expect(preview(list({ id: A, name: 'Off', time: true, enabled: false })).reports[0]).toMatchObject({ disabledInMirth: true, holds: [expect.stringContaining('schedule')] });
   });
 
+  it('says in the description of a channel that is disabled in Mirth what else to decide, and leaves one without a reason alone', () => {
+    const result = MirthImportService.convertXml(list({ id: A, name: 'Off', time: true, enabled: false }, { id: B, name: 'Plain', enabled: false }));
+    if (!result.ok) throw result.error;
+    expect(result.value.channels).toMatchObject([
+      { enabled: false, description: expect.stringMatching(/^Disabled in Mirth, and the import would have disabled it too: .*schedule/) },
+      { enabled: false, description: null },
+    ]);
+    expect(result.value.warnings.filter((w) => w.includes('imported disabled because'))).toEqual([]);
+  });
+
+  it('lists the scripts that are drafts with what is left to write, and not a second time among what differs', () => {
+    const { reports: [drafted, plain], warnings } = preview(list({ id: A, name: 'Drafted', script: "globalMap.put('t', new Packages.a.B());" }, { id: B, name: 'Plain' }));
+    expect(drafted?.drafts).toEqual([{ name: 'Channel deploy script', left: 1 }]);
+    expect(drafted?.holds).toEqual([expect.stringContaining('drafts made from')]);
+    expect(drafted?.warnings).toEqual([]);
+    expect(warnings).toEqual(expect.arrayContaining([expect.stringContaining('Channel deploy script (1 piece to write)')]));
+    expect(plain).toMatchObject({ drafts: [], holds: [] });
+  });
+
   it('does not repeat a reason of a connector that has several among what differs', () => {
     const { reports: [report] } = convertChannel({ transport: 'HTTP Listener', className: 'http.HttpReceiverProperties', properties: '<sourceConnectorProperties version="4.5.0"><responseVariable>Auto-generate (After source transformer)</responseVariable></sourceConnectorProperties><xmlBody>true</xmlBody><responseDataTypeBinary>true</responseDataTypeBinary>' });
     expect(report?.holds).toEqual([expect.stringMatching(/^its HTTP Listener gives the channel an XML document .*; it decodes its answer from base64/)]);

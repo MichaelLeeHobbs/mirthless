@@ -35,7 +35,8 @@
     "nodemailer": "^10.6.8",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
-    "ssh2-sftp-client": "^13.0.1"
+    "ssh2-sftp-client": "^13.0.1",
+    "tedious": "20.4.4"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

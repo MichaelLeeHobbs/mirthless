@@ -1,6 +1,7 @@
 import * as http from 'node:http';
 import * as https from 'node:https';
 import * as net from 'node:net';
+import type { LookupFunction } from 'node:net';
 import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exchange, type OutboundRequest, type SendContext } from '../http-exchange.js';
@@ -237,6 +238,30 @@ describe('a send that fails', () => {
     partner = await startPartner();
     await expect(send({ headers: { Authorization: 'Bearer hunter2\nline2' } })).rejects.toThrow(/^(?!.*hunter2).*Authorization/s);
     expect(partner.requests).toEqual([]);
+  });
+});
+
+describe('a request that finds the address of its host itself', () => {
+  const byName = (): URL => new URL('/in', (partner?.url ?? '').replace('127.0.0.1', 'partner.test'));
+  const finds: LookupFunction = (_host, { all }, callback) => {
+    if (all) callback(null, [{ address: '127.0.0.1', family: 4 }]);
+    else callback(null, '127.0.0.1', 4);
+  };
+  const refuses: LookupFunction = (host, _options, callback) => { callback(new Error(`${host} is not allowed`), '', 0); };
+
+  it.each([['HTTP', false], ['HTTPS', true]])('goes to the address it found, over %s', async (_scheme, secure) => {
+    partner = await startPartner({ body: 'found' }, { secure });
+
+    expect((await send({ url: byName(), lookup: finds })).response).toMatchObject({ status: 'SENT', content: '200 null found' });
+    expect(partner.requests).toHaveLength(1);
+  });
+
+  it.each([['HTTP', false], ['HTTPS', true]])('is not sent when it refuses the address, whatever it found just before, over %s', async (_scheme, secure) => {
+    partner = await startPartner({}, { secure });
+    await send({ url: byName(), lookup: finds });
+
+    await expect(send({ url: byName(), lookup: refuses })).rejects.toThrow('partner.test is not allowed');
+    expect(partner.requests).toHaveLength(1);
   });
 });
 

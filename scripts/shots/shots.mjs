@@ -23,9 +23,12 @@ const mirthAnswer = (reports, more = {}) => ({
   importResult: { created: 0, updated: 0, skipped: 0, errors: [], notices: [] }, codeTemplates: { created: 0, updated: 0, skipped: 0 }, ...more,
 });
 const MIRTH_HELD = {
-  holds: ['the source polls at a time of day in Mirth (03:00); set a polling interval here, then enable the channel'],
+  holds: [
+    'the source polls at a time of day in Mirth (03:00); set a polling interval here, then enable the channel',
+    "scripts of it are drafts made from Mirth's, and someone has to check and accept each in the channel editor",
+  ],
   warnings: ['its source reads text without a charset as UTF-8', 'the destination "Archive" keeps its connections open, where Mirth opens a new one for each message'],
-  drafts: [{ name: 'To EHR, transformer step 2', left: 3 }, { name: 'Preprocessor', left: 0 }],
+  drafts: [{ name: 'Destination "To EHR" transformer step "Units"', left: 3 }, { name: 'Channel preprocessor script', left: 0 }],
 };
 const MIRTH_FILE = { upload: 'Lab Results.xml', text: '<channelGroup/>' };
 
@@ -79,6 +82,9 @@ const PAGES = {
   'channel-editor': '/channels/c1',
   // Imported from Mirth and held, with the reasons in its description.
   'channel-held': '/channels/c6',
+  'channel-drafts': { url: '/channels/c12', click: ['Source', 'Source Transformer'] },
+  'channel-draft-notice': { url: '/channels/c12', click: ['Source', 'Source Transformer', 'Units'] },
+  'channel-draft-review': { url: '/channels/c12', click: ['Source', 'Source Transformer', 'Demographics', 'Review'] },
   'channel-storage': { url: '/channels/c1', click: 'Message Storage', scrollTo: 'Message Storage' },
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
   'channel-access': { url: '/channels/c1', click: 'Access' },
@@ -110,6 +116,10 @@ const PAGES = {
   'destination-dicom': { url: '/channels/c5', click: 'Destinations', scrollTo: 'Connector Settings' },
   'destination-sftp': { url: '/channels/c7', click: 'Destinations', scrollTo: 'Connector Settings' },
   'message-browser': '/channels/c1/messages',
+  // Names, escapes for what they mean, a Z segment and an embedded document (#351).
+  'message-hl7': { url: '/channels/c1/messages', click: ['48211'], scrollTo: 'Fields' },
+  'message-hl7-find': { url: '/channels/c1/messages', click: ['48211'], fill: { 'Find a field': 'OBX.5' }, scrollTo: 'Fields' },
+  'message-hl7-text': { url: '/channels/c1/messages', click: ['48211', 'Text'], scrollTo: 'Fields' },
   'message-script-log': { url: '/channels/c1/messages', click: ['48210'] },
   'message-delete': { url: '/channels/c1/messages', click: ['48210', 'Delete'] },
   'message-delete-dicom': { url: '/channels/c5/messages', click: ['48210', 'Delete'] },
@@ -181,6 +191,7 @@ const PAGES = {
   'alert-error-rate': { url: '/alerts/a4', scrollTo: 'Trigger' },
   'alert-channels': { url: '/alerts/a1', scrollTo: 'Trigger' },
   'alert-actions': { url: '/alerts/a1', scrollTo: 'Actions' },
+  'alert-webhook': { url: '/alerts/a5', scrollTo: 'Actions' },
   'alert-templates': { url: '/alerts/a1', keys: 'End' },
   'code-templates': '/code-templates',
   'code-templates-failed': { url: '/code-templates', fail: '/code-templates/libraries' },

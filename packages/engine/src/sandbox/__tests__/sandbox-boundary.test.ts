@@ -64,7 +64,7 @@ describe('what the helpers give a script', () => {
 
   it.each([
     "Dates.parse('x', 'yyyy')", "Dates.now('yyyy', { zone: 'x' })", "Dates.now('yyyy', 'x')", "Dates.format(1, 'yyyy')", "Base64.decode('!')", "Hex.decode('zz')",
-    "Hash.sha256('a', 'x')", "msg.segments('x')", "msg.groups('PID', { until: 5 })", "msg.repetitions('PID')", "msg.insertSegment('')", "msg.segments('MSH')[0].remove()",
+    "Hash.sha256('a', 'x')", "msg.segments('x')", "msg.groups('PID', { until: 5 })", "msg.repetitions('PID')", "msg.insertSegment('')", "msg.segments('MSH')[0].remove()", "notConverted('x', 'y')",
   ])('the error of %s belongs to the sandbox', async (code) => {
     const value = await run(`${FOREIGN} try { ${code}; } catch (e) { return [e instanceof Error, foreign(e), reach(e.constructor.constructor)]; } return 'no error';`);
     expect(value.returnValue).toEqual([true, 0, 'undefined']);

@@ -14,7 +14,7 @@ let manager: AlertManager;
 beforeEach(() => {
   sent.mockReset();
   warn.mockReset();
-  manager = new AlertManager({ logger: { warn }, deliver: ({ action, subject, body }) => { sent(action.recipients, subject, body); } });
+  manager = new AlertManager({ logger: { warn }, takeBack: () => false, deliver: ({ action, subject, body }) => { sent(action.recipients, subject, body); } });
 });
 
 function alertOn(trigger: AlertTriggerInput, over: Partial<LoadedAlert> = {}): LoadedAlert {

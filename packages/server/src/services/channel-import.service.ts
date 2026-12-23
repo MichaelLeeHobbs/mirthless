@@ -18,10 +18,11 @@ import {
   type ImportResult,
 } from '@galvanigraph/core-models';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
-import { db } from '../lib/db.js';
+import { db, type DbReader } from '../lib/db.js';
 import logger from '../lib/logger.js';
 import { holdsMessageRows, messageCounts, type MessageCountRow } from '../lib/message-counts.js';
 import { PartitionManagerService } from './partition-manager.service.js';
+import { ChannelService, recordAccepted, type ChannelDetail } from './channel.service.js';
 import { GrantService } from './grant.service.js';
 import { assertCertificatesInScope } from './connector-tls-resolver.js';
 import { queryUserStanding } from '../lib/principal.js';
@@ -115,6 +116,19 @@ export class ChannelImportService {
   /** The ids of the entries whose channel is here and not deleted. */
   static async idsHere(entries: readonly ChannelExportEntry[]): Promise<ReadonlySet<string>> {
     return new Set((await channelsOf(entries)).filter((c) => c.deletedAt === null).map((c) => c.id));
+  }
+
+  /** The channels here, as they are, that an overwrite with these entries replaces, but for those the importer may not change. */
+  static async overwritten(entries: readonly ChannelExportEntry[], context?: AuditContext): Promise<ReadonlyMap<string, ChannelDetail>> {
+    const ids = entries.flatMap((e) => idSchema.safeParse(e.id).data ?? []);
+    if (ids.length === 0) return new Map();
+    const existing = await db.select({ id: channels.id }).from(channels).where(and(inArray(channels.id, ids), isNull(channels.deletedAt)));
+    const found = new Map<string, ChannelDetail>();
+    for (const { id } of existing) {
+      if (!(await mayOverwrite(db, id, { context, placement: {} }))) continue;
+      found.set(id, await detailOf(id, db));
+    }
+    return found;
   }
 }
 
@@ -268,12 +282,12 @@ async function createPartitions(tx: ImportTx, channelId: string): Promise<void> 
   }
 }
 
-async function groupsOf(tx: ImportTx, channelId: string): Promise<readonly ChannelGroupId[]> {
+async function groupsOf(tx: DbReader, channelId: string): Promise<readonly ChannelGroupId[]> {
   const rows = await tx.select({ id: channelGroupMembers.channelGroupId }).from(channelGroupMembers).where(eq(channelGroupMembers.channelId, channelId));
   return rows.map((r) => r.id as ChannelGroupId);
 }
 
-async function mayOverwrite(tx: ImportTx, channelId: string, run: ImportRun): Promise<boolean> {
+async function mayOverwrite(tx: DbReader, channelId: string, run: Pick<ImportRun, 'placement' | 'context'>): Promise<boolean> {
   if (run.placement === 'restore') return true;
   const userId = run.context?.userId;
   const standing = userId ? await queryUserStanding(tx, userId) : null;
@@ -407,6 +421,12 @@ function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt,
   });
 }
 
+async function detailOf(channelId: string, tx: DbReader): Promise<ChannelDetail> {
+  const detail = await ChannelService.getById(channelId, tx);
+  if (!detail.ok) throw detail.error;
+  return detail.value;
+}
+
 /** `deletedAt`: when the channel was deleted, for one that this brings back, or null. */
 async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedAt: Date | null): Promise<ImportOutcome> {
   const now = new Date();
@@ -415,6 +435,7 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
     const refusal = await replaceRefusal(tx, file.id, run, deletedAt !== null);
     if (refusal !== null) return `Channel "${file.name}": not imported; ${refusal}`;
     const overwritten = await readOverwritten(tx, file.id);
+    const before = deletedAt === null ? await detailOf(file.id, tx) : null;
     // Before numbersWaitedFor: it names `messages` first (D-434).
     const kept = deletedAt === null ? null : await keptMessages(tx, file.id);
     const plan = importPlan(file, {
@@ -441,6 +462,7 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
     await insertRelations(tx, entry, plan.rows);
+    if (before !== null) await recordAccepted(tx, { before, after: file, revision: before.revision + 1 }, run.context);
     return deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept) };
   });
 

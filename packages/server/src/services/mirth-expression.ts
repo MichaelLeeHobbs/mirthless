@@ -74,10 +74,10 @@ const CONDITIONAL: ReadonlySet<string> = new Set(['&&', '||', '?']);
 /** Whose fields a loop can number. */
 const NUMBERED: ReadonlySet<MessageView['kind']> = new Set(['hl7', 'xml', 'object', 'rows']);
 
-const MAP_SHORTCUTS: Readonly<Record<string, string>> = {
+export const MAP_SHORTCUTS: Readonly<Record<string, string>> = {
   $: '$', $c: '$c', $co: '$co', $g: '$g', $gc: '$gc', $r: '$r', $s: '$s', $cfg: '$cfg',
 };
-const MAP_OBJECTS: Readonly<Record<string, string>> = {
+export const MAP_OBJECTS: Readonly<Record<string, string>> = {
   channelMap: '$c', connectorMap: '$co', globalMap: '$g', globalChannelMap: '$gc', responseMap: '$r', sourceMap: '$s', configurationMap: '$cfg',
 };
 
@@ -97,7 +97,7 @@ export function isKnownName(name: string): boolean {
   return isLookup(name) || Object.hasOwn(FUNCTIONS, name) || CONSTANTS.has(name);
 }
 
-function isMirthSource(shortcut: string, variable: string): boolean {
+export function isMirthSource(shortcut: string, variable: string): boolean {
   return shortcut === '$s' ? !SHARED_SOURCE_NAMES.has(variable) : shortcut === '$' && MIRTH_SOURCE_NAMES.has(variable);
 }
 

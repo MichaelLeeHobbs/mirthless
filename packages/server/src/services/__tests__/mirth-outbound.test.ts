@@ -2,7 +2,7 @@
 // JavaScriptScopeUtil.getTransformedDataFromScope. A template that is not blank is sent as the steps leave it, without a step as well (D-521).
 
 import { describe, expect, it, vi } from 'vitest';
-import type { ChannelExportEntry } from '@galvanigraph/core-models';
+import { readMirthDraft, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileScript, createSandboxContext, parseForSandbox } from '@galvanigraph/engine';
 
 vi.mock('../../lib/db.js', () => ({ db: {} }));
@@ -102,12 +102,10 @@ describe('an outbound template of a Mirth transformer', () => {
     expect(reasons(convert({ destination: spec, enabled: false }))).toEqual([]);
   });
 
-  it('comes with a warning for a step that returns a value, which Mirth ignores and is sent here', () => {
-    const warned = (script: string, template = ADT): readonly string[] =>
-      convert({ source: { template, steps: jsStep(script) } }).warnings.filter((warning) => warning.includes('returns a value'));
-    expect(warned("tmp.set('PID.3', '1'); return msg;")).toEqual([expect.stringContaining('the step "s" returns a value')]);
-    expect(warned("if (msg.get('PID.3')) { return } return;")).toEqual([]);
-    expect(warned('return msg;', '')).toEqual([]);
+  it('is sent when a step returns a value, which Mirth ignores', () => {
+    const steps = jsStep("tmp['PID']['PID.3']['PID.3.1'] = '1'; return msg;");
+    const [step] = transformerFor(convert({ source: { template: ADT, steps } }), null)!.steps;
+    expect(readMirthDraft(step?.script ?? '')?.script).toMatch(/^tmp\.set\('PID\.3\.1', '1'\); \{ .*; return; \}$/);
   });
 
   it('is what a Mapper step reads as tmp, and no template is no message to read', () => {
@@ -161,15 +159,15 @@ describe('an outbound template of a response transformer', () => {
   }
 
   it('is filled by the one script it becomes', async () => {
-    const steps = jsStep("tmp.set('PID.3', msg.get('MSA.2'));");
+    const steps = jsStep("tmp['PID']['PID.3']['PID.3.1'] = msg['MSA']['MSA.2']['MSA.2.1'].toString();");
     const result = convert({ response: { template: ADT, steps } });
-    expect(reasons(result)).toEqual([]);
+    expect(reasons(result)).toEqual([expect.stringContaining('drafts')]);
     expect(await answerOf(scriptOf(result))).toBe('MSH|^~\\&|||||||ADT^A08||P|2.5\rPID|1||7||');
   });
 
   it('is the answer without a step as well, and when a step ends them early', async () => {
     expect(await answerOf(scriptOf(convert({ response: { template: ADT } })))).toBe(ADT);
-    const steps = jsStep("tmp = 'done'; if (msg.get('MSA.1') === 'AA') return; tmp = 'not reached';");
+    const steps = jsStep("tmp = 'done'; if (msg['MSA']['MSA.1']['MSA.1.1'].toString() == 'AA') return; tmp = 'not reached';");
     expect(await answerOf(scriptOf(convert({ response: { types: ['HL7V2', 'RAW'], template: 'x', steps } })))).toBe('done');
   });
 

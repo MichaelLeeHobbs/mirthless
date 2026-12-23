@@ -29,9 +29,9 @@ vi.mock('../../../api/client.js', () => ({ api: { get: () => Promise.resolve({ s
 const { MessageDetailPanel } = await import('../MessageDetail.js');
 
 const client = new QueryClient();
-const panel = (channelDeleted: boolean): ReactElement => (
+const panel = (channelDeleted: boolean, codePoints = false): ReactElement => (
   <QueryClientProvider client={client}>
-    <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={channelDeleted} /></ThemeProvider>
+    <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={channelDeleted} codePoints={codePoints} /></ThemeProvider>
   </QueryClientProvider>
 );
 
@@ -58,6 +58,44 @@ describe('the resend of a destination', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'HL7 out' }));
 
     expect(screen.getByRole('button', { name: 'Resend' })).toHaveProperty('disabled', disabled);
+  });
+});
+
+describe('MSG-SRCH-09: the stages of an HL7 message', () => {
+  const CAFE = 'MSH|^~\\&|A\rNTE|1||caf\\X00E9\\';
+  const comment = (): string | null => screen.getByRole('button', { name: 'Copy path NTE.3' }).closest('tr')!.querySelector('.value')!.textContent;
+
+  it('are read with the setting of the sender, but the answer of a partner is not', () => {
+    content = { raw: CAFE, sent: CAFE, response: CAFE, responseTransformed: CAFE };
+    render(panel(false, true));
+
+    const shown = ['Raw', 'Sent', 'Response', 'Transformed Response'].map((name) => {
+      fireEvent.click(screen.getByRole('tab', { name }));
+      return comment()?.split('as sent')[0];
+    });
+
+    expect(shown).toEqual(['café', 'café', `caf${String.fromCharCode(0)}é`, `caf${String.fromCharCode(0)}é`].map((t) => t.replaceAll(String.fromCharCode(0), String.fromCharCode(0x2400))));
+  });
+
+  it('keep what is looked for, and an error is never split into fields', () => {
+    open({ raw: CAFE, transformed: CAFE, error: 'MSH-2 names no separators' });
+    fireEvent.change(screen.getByLabelText('Find a field'), { target: { value: 'NTE.3' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Transformed' }));
+    expect(screen.getByLabelText('Find a field')).toHaveProperty('value', 'NTE.3');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Error' }));
+    expect(screen.getByText('MSH-2 names no separators')).toBeTruthy();
+    expect(screen.queryByLabelText('Find a field')).toBeNull();
+  });
+});
+
+describe('MSG-SRCH-08: a stored JSON message', () => {
+  it('has every number and key on screen as they are stored (#838)', () => {
+    open({ raw: '{"mrn":12345678901234567890,"dose":1.10,"dose":2.50}' });
+    const shown = screen.getByRole('group', { name: 'Stored text' }).textContent;
+    expect(shown).toContain('"mrn": 12345678901234567890,');
+    expect(shown).toMatch(/"dose": 1\.10,.*"dose": 2\.50/);
   });
 });
 

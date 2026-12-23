@@ -4,6 +4,7 @@ import { checkScriptTypesBatch, onlySyntaxWhileBroken, type ScriptTypeError } fr
 import { builtDataType, CODE_TEMPLATE_CONTEXT, toScriptLanguage, type ScriptSurface, type TemplateSource } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { routedDataType } from '../lib/outbound-template.js';
+import { CHANNEL_SCRIPT_NAMES, JAVASCRIPT_SOURCE_NAME, javascriptDestinationName, responseTransformerName, ruleName, stageName, stepName } from '../lib/script-names.js';
 import type { ChannelDetail } from './channel.service.js';
 import type { GlobalScriptsData } from './global-script.service.js';
 
@@ -37,11 +38,11 @@ function single(label: string, code: string, surface: ScriptSurface): TypedScrip
   return { code, surface, segments: [{ label, startLine: 1, lineCount: lineCount(code), typescript: true }] };
 }
 
-const CHANNEL_SCRIPTS: Readonly<Record<string, { readonly name: string; readonly context: string; readonly message: boolean }>> = {
-  DEPLOY: { name: 'Channel deploy script', context: CODE_TEMPLATE_CONTEXT.CHANNEL_DEPLOY, message: false },
-  UNDEPLOY: { name: 'Channel undeploy script', context: CODE_TEMPLATE_CONTEXT.CHANNEL_UNDEPLOY, message: false },
-  PREPROCESSOR: { name: 'Channel preprocessor', context: CODE_TEMPLATE_CONTEXT.CHANNEL_PREPROCESSOR, message: true },
-  POSTPROCESSOR: { name: 'Channel postprocessor', context: CODE_TEMPLATE_CONTEXT.CHANNEL_POSTPROCESSOR, message: true },
+const CHANNEL_SCRIPTS: Readonly<Record<string, { readonly context: string; readonly message: boolean }>> = {
+  DEPLOY: { context: CODE_TEMPLATE_CONTEXT.CHANNEL_DEPLOY, message: false },
+  UNDEPLOY: { context: CODE_TEMPLATE_CONTEXT.CHANNEL_UNDEPLOY, message: false },
+  PREPROCESSOR: { context: CODE_TEMPLATE_CONTEXT.CHANNEL_PREPROCESSOR, message: true },
+  POSTPROCESSOR: { context: CODE_TEMPLATE_CONTEXT.CHANNEL_POSTPROCESSOR, message: true },
 };
 
 const GLOBAL_SCRIPTS = [
@@ -50,13 +51,6 @@ const GLOBAL_SCRIPTS = [
   { key: 'preprocessor', name: 'Global preprocessor', context: CODE_TEMPLATE_CONTEXT.GLOBAL_PREPROCESSOR, message: true },
   { key: 'postprocessor', name: 'Global postprocessor', context: CODE_TEMPLATE_CONTEXT.GLOBAL_POSTPROCESSOR, message: true },
 ] as const;
-
-/** "the source" or `destination "To EHR"` for a filter or transformer's connector. */
-function stageName(channel: ChannelDetail, connectorId: string | null): string {
-  if (connectorId === null) return 'Source';
-  const dest = channel.destinations.find((d) => d.id === connectorId);
-  return `Destination "${dest?.name ?? connectorId}"`;
-}
 
 /**
  * Joined in order into one body, as the engine runs them
@@ -71,7 +65,7 @@ function joinedSteps(prefix: string, steps: ChannelDetail['transformers'][number
     const script = step.script ?? '';
     if (!step.enabled || script.trim() === '') continue;
     const count = lineCount(script);
-    segments.push({ label: `${prefix} transformer step "${step.name ?? `Step ${String(i + 1)}`}"`, startLine: next, lineCount: count, typescript: step.language === 'TYPESCRIPT' });
+    segments.push({ label: stepName(prefix, step.name, i), startLine: next, lineCount: count, typescript: step.language === 'TYPESCRIPT' });
     bodies.push(script);
     next += count;
   }
@@ -92,16 +86,16 @@ function connectorScripts(channel: ChannelDetail): TypedScript[] {
   for (const filter of channel.filters) {
     for (const [i, rule] of filter.rules.entries()) {
       if (!rule.enabled || rule.type !== 'JAVASCRIPT' || !isTypeScript(rule.language, rule.script)) continue;
-      out.push(single(`${stageName(channel, filter.connectorId)} filter rule "${rule.name ?? `Rule ${String(i + 1)}`}"`, rule.script, stageSurface(filter.connectorId)));
+      out.push(single(ruleName(stageName(channel.destinations, filter), rule.name, i), rule.script, stageSurface(filter.connectorId)));
     }
   }
   for (const transformer of channel.transformers) {
-    const joined = joinedSteps(stageName(channel, transformer.connectorId), transformer.steps, stageSurface(transformer.connectorId));
+    const joined = joinedSteps(stageName(channel.destinations, transformer), transformer.steps, stageSurface(transformer.connectorId));
     if (joined) out.push(joined);
   }
   for (const dest of channel.destinations) {
     if (!isTypeScript(dest.responseTransformerLanguage, dest.responseTransformer)) continue;
-    out.push(single(`Response transformer of destination "${dest.name}"`, dest.responseTransformer, { dataType, templateContext: CODE_TEMPLATE_CONTEXT.DESTINATION_RESPONSE_TRANSFORMER }));
+    out.push(single(responseTransformerName(dest.name), dest.responseTransformer, { dataType, templateContext: CODE_TEMPLATE_CONTEXT.DESTINATION_RESPONSE_TRANSFORMER }));
   }
   return out;
 }
@@ -115,11 +109,11 @@ function javascriptConnectorScripts(channel: ChannelDetail): TypedScript[] {
   const out: TypedScript[] = [];
   const source = channel.sourceConnectorProperties;
   if (channel.sourceConnectorType === 'JAVASCRIPT' && isTypeScript(toScriptLanguage(source['scriptLanguage']), connectorScript(source))) {
-    out.push(single('JavaScript source polling script', connectorScript(source), { message: false, templateContext: CODE_TEMPLATE_CONTEXT.SOURCE_RECEIVER }));
+    out.push(single(JAVASCRIPT_SOURCE_NAME, connectorScript(source), { message: false, templateContext: CODE_TEMPLATE_CONTEXT.SOURCE_RECEIVER }));
   }
   for (const dest of channel.destinations) {
     if (dest.connectorType !== 'JAVASCRIPT' || !isTypeScript(toScriptLanguage(dest.properties['scriptLanguage']), connectorScript(dest.properties))) continue;
-    out.push(single(`Script of JavaScript destination "${dest.name}"`, connectorScript(dest.properties), {
+    out.push(single(javascriptDestinationName(dest.name), connectorScript(dest.properties), {
       dataType: builtDataType(channel.transformers.find((t) => t.connectorId === dest.id)) ?? routedDataType(channel), connectorMessage: true, templateContext: CODE_TEMPLATE_CONTEXT.DESTINATION_DISPATCHER,
     }));
   }
@@ -138,7 +132,7 @@ export function typeScriptScripts(channel: ChannelDetail): TypedScript[] {
     const surface: ScriptSurface = meta.message
       ? { dataType: s.scriptType === 'POSTPROCESSOR' ? routedDataType(channel) : channel.inboundDataType, templateContext: meta.context }
       : { message: false, templateContext: meta.context };
-    return [single(meta.name, s.script, surface)];
+    return [single(CHANNEL_SCRIPT_NAMES[s.scriptType] ?? s.scriptType, s.script, surface)];
   });
   return [...own, ...connectorScripts(channel), ...javascriptConnectorScripts(channel)];
 }

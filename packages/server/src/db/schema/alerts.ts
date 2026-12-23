@@ -36,6 +36,8 @@ export const alertActions = pgTable('alert_actions', {
   actionType: varchar('action_type', { length: 30 }).notNull(),
   recipients: jsonb('recipients').notNull().$type<ReadonlyArray<string>>(),
   properties: jsonb('properties').$type<Record<string, unknown>>(),
+  /** The URL and the secrets of a webhook, encrypted. Only the engine reads it (D-528). */
+  sealed: text('sealed'),
   /** Its place in the editor's list. */
   position: integer('position').notNull().default(0),
 });

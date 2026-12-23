@@ -1,7 +1,7 @@
 // D-301 for the settings #418 found dropped: each is carried, or the preview names it.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChannelExportEntry } from '@galvanigraph/core-models';
+import { acceptMirthDraft, readMirthDraft, type ChannelExportEntry } from '@galvanigraph/core-models';
 
 vi.mock('../../lib/db.js', () => ({ db: { select: () => ({ from: () => ({ where: async () => [] }) }) } }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
@@ -147,13 +147,14 @@ describe('MIG-SCR-04: the time zone of local times', () => {
 describe('response transformers', () => {
   it('carries the enabled JavaScript steps, in order, as the destination\'s response transformer, and says what differs', () => {
     const result = convert({ destinations: [{ response: { elements: jsStep('second();', 1) + jsStep('first();', 0) } }] });
-    const script = firstDest(result).responseTransformer ?? '';
+    const { script, original } = readMirthDraft(firstDest(result).responseTransformer ?? '')!;
+    expect(original).toBe('// Step "Step"\nfirst();\n// Step "Step"\nsecond();');
     expect(script.indexOf('first();')).toBeGreaterThanOrEqual(0);
     expect(script.indexOf('first();')).toBeLessThan(script.indexOf('second();'));
     expect(script.trimEnd().endsWith('return msg;')).toBe(true);
     const [warning] = warningsWith(result, 'Channel "C"', '"Out"', 'response transformer');
     expect(warning).toContain('cannot change whether the message counts as delivered');
-    expectNotHeld(result);
+    expectHeld(result, "scripts of it are drafts made from Mirth's");
   });
 
   it('carries none, without a warning, when Mirth has no steps', () => {
@@ -210,9 +211,12 @@ describe('response transformers', () => {
     expect(firstDest(result).responseTransformer).toContain('responseStatus = ERROR;');
   });
 
-  it('reads the response transformer for Mirth-only constructs', () => {
-    const result = convert({ destinations: [{ response: { elements: jsStep("var code = msg['MSA']['MSA.1'].toString();") } }] });
-    expect(warningsWith(result, 'Mirth-only constructs', 'E4X')).toHaveLength(1);
+  it('converts the response transformer, as one draft', () => {
+    const result = convert({ destinations: [{ response: { elements: jsStep("var code = msg['MSA']['MSA.1']['MSA.1.1'].toString();") + jsStep("$c('code', code);", 1) } }] });
+    const draft = readMirthDraft(firstDest(result).responseTransformer ?? '')!;
+    expect(draft.script).toContain("var code = (msg.find('MSA.1.1') ?? '').trim();");
+    expect(draft.script).toContain("$c('code', code);");
+    expect(warningsWith(result, 'converted from Mirth, as drafts', 'Response transformer of destination "Out"')).toHaveLength(1);
   });
 
   it('writes a step name as text, never as code', () => {
@@ -514,6 +518,7 @@ describe('code template libraries in a channel export', () => {
     const stored = { id: 'l', name: 'Globals', revision: 1, channelIds: ['5c000418-0000-4000-8000-0000000000ee'] };
     async function importOver(xml: string, collisionMode: 'SKIP' | 'OVERWRITE', channelIds: readonly string[] | null = stored.channelIds): Promise<{ readonly warnings: readonly string[]; readonly rescoped: number; readonly updated: number }> {
       vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 1, updated: 0, skipped: 0, errors: [], notices: [] }, error: null });
+      vi.spyOn(ChannelImportService, 'overwritten').mockResolvedValue(new Map());
       vi.spyOn(CodeTemplateService, 'listLibraries').mockResolvedValue({ ok: true, value: [{ ...stored, channelIds }], error: null } as never);
       vi.spyOn(CodeTemplateService, 'assertCanWriteLinks').mockResolvedValue({ ok: true, value: undefined, error: null });
       vi.spyOn(CodeTemplateService, 'listTemplates').mockResolvedValue({ ok: true, value: [{ id: 't', name: 'f', revision: 1 }], error: null } as never);
@@ -584,11 +589,12 @@ describe('Mirth-only constructs in a connector\'s script', () => {
     expect(convert({ destinations: [{ props: '<script>var responseStatus = 2; return responseStatus;</script>' }] }).warnings).toEqual([]);
   });
 
-  it('are named for a JavaScript Reader and a JavaScript Writer', () => {
+  it('are marked in the drafts of a JavaScript Reader and a JavaScript Writer', () => {
     const reader = convert({ source: { transport: 'JavaScript Reader', className: 'js.JavaScriptReceiverProperties', props: '<script>return new java.util.ArrayList();</script>' } });
-    expect(warningsWith(reader, 'Mirth-only constructs', 'Java classes')).toHaveLength(1);
+    expect(warningsWith(reader, 'converted from Mirth, as drafts', 'JavaScript source polling script (1 piece to write)')).toHaveLength(1);
+    expect(readMirthDraft(String(only(reader).sourceConnectorProperties['script']))?.script).toMatch(/^return notConverted\('new java.util.ArrayList\(\)', /);
     const writer = convert({ destinations: [{ props: '<script>router.routeMessage(&apos;x&apos;, msg);</script>' }] });
-    expect(warningsWith(writer, 'Mirth-only constructs', 'user API')).toHaveLength(1);
+    expect(warningsWith(writer, 'converted from Mirth, as drafts', 'Script of JavaScript destination "Out" (1 piece to write)')).toHaveLength(1);
   });
 });
 
@@ -752,7 +758,7 @@ describe('${...} references', () => {
   });
 
   it('in a script are code, and in a file name are reported once, by the file name check', () => {
-    expect(convert({ destinations: [{ props: '<script>var t = `${x.y}`;</script>' }] }).warnings).toEqual([]);
+    expect(warningsWith(convert({ destinations: [{ props: '<script>var t = `${x.y}`;</script>' }] }), 'x.y')).toEqual([]);
     const file = convert({ destinations: [{ transport: 'File Writer', className: 'file.FileDispatcherProperties', props: '<scheme>FILE</scheme><host>/out</host><outputPattern>${UUID}.txt</outputPattern>' }] });
     expect(warningsWith(file, '${UUID}')).toHaveLength(1);
   });
@@ -934,11 +940,28 @@ describe('MIG-SAFE-03: a connector\'s sign-in and plugin settings', () => {
 describe('importing over a channel (OVERWRITE)', () => {
   it('passes on why each channel may not run, one disabled in Mirth included', async () => {
     const importChannels = vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 0, updated: 1, skipped: 0, errors: [], notices: [] }, error: null });
+    vi.spyOn(ChannelImportService, 'overwritten').mockResolvedValue(new Map());
     const props = '<scheme>FILE</scheme><host>/data/in</host><fileFilter>*</fileFilter><fileSizeMinimum>100</fileSizeMinimum>';
     const xml = channelXml({ source: { transport: 'File Reader', className: 'file.FileReceiverProperties', props }, exportData: '<metadata><enabled>false</enabled></metadata>' });
     const result = await MirthImportService.importFromXml(xml, { collisionMode: 'OVERWRITE', dryRun: false });
     expect(result.ok).toBe(true);
     const placement = importChannels.mock.calls[0]?.[3];
     expect(placement).toMatchObject({ holds: { [ID]: [expect.stringContaining('file size range')] } });
+  });
+
+  it('keeps the scripts that someone accepted here, and holds the channel only for what is still open', async () => {
+    const importChannels = vi.spyOn(ChannelImportService, 'importChannels').mockResolvedValue({ ok: true, value: { created: 0, updated: 1, skipped: 0, errors: [], notices: [] }, error: null });
+    const xml = channelXml({ source: { transformer: { elements: jsStep("channelMap.put('a', 'b');") } } });
+    const here = only(convertRaw(xml));
+    const accept = (script: string | null | undefined): string => acceptMirthDraft((script ?? '').replace("$c('a', 'b')", "$c('a', 'mine')"));
+    const accepted = { ...here, transformers: here.transformers.map((t) => ({ ...t, steps: t.steps.map((s) => ({ ...s, script: accept(s.script) })) })) };
+    vi.spyOn(ChannelImportService, 'overwritten').mockResolvedValue(new Map([[ID, accepted as never]]));
+    expect(here.enabled).toBe(false);
+
+    const result = await MirthImportService.importFromXml(xml, { collisionMode: 'OVERWRITE', dryRun: false });
+    if (!result.ok) throw result.error;
+    expect(importChannels.mock.calls[0]?.[0][0]).toMatchObject({ enabled: true, description: '', transformers: accepted.transformers });
+    expect(importChannels.mock.calls[0]?.[3]).toMatchObject({ holds: {} });
+    expect(result.value.convertResult.warnings).toEqual(['Channel "C": kept 1 script as someone has left it here, because Mirth\'s script is still the same']);
   });
 });

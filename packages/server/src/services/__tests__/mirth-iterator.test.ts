@@ -61,15 +61,21 @@ function elementXml({ className, body, name = '', enabled = true, operator, chil
   return `<${tag} version="4.5.0"><name>${esc(name)}</name><sequenceNumber>${position}</sequenceNumber><enabled>${String(enabled)}</enabled>${operator === undefined ? '' : `<operator>${operator}</operator>`}${inside}</${tag}>`;
 }
 
+type Elements = Element | readonly Element[];
+
+function elementsXml(elements: Elements = []): string {
+  return [elements].flat().map((element, at) => elementXml(element, String(at))).join('');
+}
+
 interface Spec {
-  readonly step?: Element;
-  readonly rule?: Element;
+  readonly step?: Elements;
+  readonly rule?: Elements;
   readonly type?: string;
   readonly template?: string | undefined;
 }
 
 function transformer({ step, type = 'HL7V2', template = '' }: Spec): string {
-  return `<elements>${step ? elementXml(step, '0') : ''}</elements><outboundTemplate encoding="base64">${Buffer.from(template).toString('base64')}</outboundTemplate><inboundDataType>${type}</inboundDataType><outboundDataType>${type}</outboundDataType>`;
+  return `<elements>${elementsXml(step)}</elements><outboundTemplate encoding="base64">${Buffer.from(template).toString('base64')}</outboundTemplate><inboundDataType>${type}</inboundDataType><outboundDataType>${type}</outboundDataType>`;
 }
 
 interface Destination extends Spec {
@@ -79,17 +85,23 @@ interface Destination extends Spec {
 
 function convert(source: Spec, { enabled = true, response, ...destination }: Destination = {}): MirthConvertResult {
   return convertChannel(
-    { transport: 'Channel Reader', className: 'vm.VmReceiverProperties', properties: '', transformer: transformer(source), rules: source.rule ? elementXml(source.rule, '0') : '' },
+    { transport: 'Channel Reader', className: 'vm.VmReceiverProperties', properties: '', transformer: transformer(source), rules: elementsXml(source.rule) },
     {
       transport: 'Channel Writer', className: 'vm.VmDispatcherProperties', enabled,
       properties: '<channelId>5c000801-0000-4000-8000-000000000009</channelId><channelTemplate>${message.encodedData}</channelTemplate>',
-      transformer: transformer({ type: source.type ?? 'HL7V2', ...destination }), rules: destination.rule ? elementXml(destination.rule, '0') : '',
+      transformer: transformer({ type: source.type ?? 'HL7V2', ...destination }), rules: elementsXml(destination.rule),
       ...(response ? { responseTransformer: transformer({ step: response }) } : {}),
     },
   );
 }
 
-const reasons = (result: MirthConvertResult): readonly string[] => Object.values(result.holds).flat();
+/** Why it is held, but for a script that is a draft. */
+const reasons = (result: MirthConvertResult): readonly string[] => Object.values(result.holds).flat().filter((why) => !why.includes('drafts made from Mirth'));
+
+function scriptsOf(result: MirthConvertResult): readonly string[] {
+  const { transformers, filters, destinations } = channelOf(result);
+  return [...transformers.flatMap((t) => t.steps), ...filters.flatMap((f) => f.rules)].map(({ script: text }) => text ?? '').concat(destinations.map((d) => d.responseTransformer ?? ''));
+}
 
 async function run(generated: ReturnType<typeof compileFilterRulesToScript>, message: string, type: string, template?: string): Promise<ExecutionResult> {
   if (!generated.ok) throw generated.error;
@@ -107,21 +119,21 @@ interface Sample {
   readonly template?: string;
 }
 
-async function ran(step: Element, { message = HL7, type = 'HL7V2', template }: Sample = {}): Promise<ExecutionResult> {
+async function ran(step: Elements, { message = HL7, type = 'HL7V2', template }: Sample = {}): Promise<ExecutionResult> {
   const result = convert({ step, type, template });
   expect(reasons(result)).toEqual([]);
   const { steps: imported } = channelOf(result).transformers.find((t) => (t.metaDataId ?? null) === null)!;
   return run(compileTransformerStepsToScript(imported, type, template === undefined ? undefined : { dataType: type }), message, type, template);
 }
 
-const mapped = async (step: Element, sample?: Sample): Promise<unknown> => (await ran(step, sample)).mapUpdates.channelMap;
+const mapped = async (step: Elements, sample?: Sample): Promise<unknown> => (await ran(step, sample)).mapUpdates.channelMap;
 
 async function sent(step: Element, sample: Sample = { template: TEMPLATE }): Promise<unknown> {
   const { returnValue } = await ran(step, sample);
   return (sample.type ?? 'HL7V2') === 'HL7V2' ? String(returnValue) : returnValue;
 }
 
-async function accepts(element: Element, { message = HL7, type = 'HL7V2' }: Sample = {}): Promise<unknown> {
+async function accepts(element: Elements, { message = HL7, type = 'HL7V2' }: Sample = {}): Promise<unknown> {
   const result = convert({ rule: element, type });
   expect(reasons(result)).toEqual([]);
   return (await run(compileFilterRulesToScript(channelOf(result).filters[0]!.rules), message, type)).returnValue;
@@ -169,7 +181,7 @@ describe('the Message Builder steps in a Mirth Iterator', () => {
   });
 
   it('run beside a script, in the order they have in Mirth', async () => {
-    const step = steps("msg['OBX']", 'i', script(`var code = msg.get('OBX[' + (i + 1) + '].3.1');\n$c('last', code + i); // the last one`), builder("tmp['PID']['PID.5']['PID.5.1']", "$('last')"));
+    const step = steps("msg['OBX']", 'i', script(`var code = msg['OBX'][i]['OBX.3']['OBX.3.1'].toString();\n$c('last', code + i); // the last one`), builder("tmp['PID']['PID.5']['PID.5.1']", "$('last')"));
     expect(await sent(step)).toBe(`${TEMPLATE}||||NOTE2`);
   });
 });
@@ -180,11 +192,11 @@ describe('a Mirth Iterator step that fails the message in Mirth', () => {
     ['goes through a list below a name that is not there', steps("msg['zz']['y']", 'i', mapper('v', 'i')), 'undefined', { type: 'JSON', message: '{}' }],
     ['has a default value that names what is not there', steps("msg['OBX']", 'i', mapper('v', "'x'", "msg['OBX'][i]['OBX.5'][1]['OBX.5.1'].toString()")), 'The message has not all that'],
     ['leaves a repetition out', steps("msg['OBX']", 'i', steps("msg['OBX'][i]['OBX.5']", 'j', builder("tmp['OBX'][j]['OBX.1'][i]['OBX.1.1']", "'x'"))), 'the field has too few repetitions before it', { template: TEMPLATE }],
-    ['leaves a segment out', steps("msg['OBX']", 'i', builder("tmp['NTE'][i]['NTE.1']['NTE.1.1']", "'x'"), steps("msg['PID']['PID.3']", 'j', { ...builder("tmp['NTE'][j]['NTE.1']['NTE.1.1']", "'x'"), enabled: false }), script("tmp = parseHL7('" + MSH.replace(/\\/g, '\\\\') + "');")), 'the message has too few NTE before it', { template: TEMPLATE }],
+    ['leaves a segment out', steps("msg['OBX']", 'i', builder("tmp['NTE'][i]['NTE.1']['NTE.1.1']", "'x'"), steps("msg['PID']['PID.3']", 'j', { ...builder("tmp['NTE'][j]['NTE.1']['NTE.1.1']", "'x'"), enabled: false }), script("delete tmp['NTE'];")), 'the message has too few NTE before it', { template: TEMPLATE }],
     ['does not say which of several segments', steps("msg['PID']['PID.3']", 'i', builder("tmp['OBX']['OBX.5'][i]['OBX.5.1']", "'x'")), 'the message has more than one OBX, and it does not say which', { template: HL7 }],
     ['sets a segment that is not there by a number', steps("msg['PID']['PID.3']", 'i', builder("tmp['OBX'][3]['OBX.5'][i]['OBX.5.1']", "'x'")), 'the message has no OBX[3]', { template: HL7 }],
     ['does not say which of several repetitions', steps("msg['OBX']", 'i', builder("tmp['OBX'][i]['OBX.5']['OBX.5.1']", "'x'")), 'the field repeats, and it does not say which repetition', { template: HL7 }],
-    ['leaves a row out', steps("msg['row']", 'i', builder("tmp['row'][i]['column1']", "'x'"), script('tmp.length = 0;')), 'the message has too few rows before it', { type: 'DELIMITED', message: 'a,b\nc,d', template: 'x,y' }],
+    ['leaves a row out', steps("msg['row']", 'i', builder("tmp['row'][i]['column1']", "'x'"), script('i++;')), 'the message has too few rows before it', { type: 'DELIMITED', message: 'a\nb\nc\nd\ne', template: 'x' }],
     ['numbers the root of an XML message past the first', steps("msg['l']", 'i', builder("tmp[i]['n']", "msg['l'][i]['s'].toString()")), 'the message has no element with that number', { type: 'XML', message: XML_LIST, template: '<t/>' }],
     ['sets a repetition that is not there by a number', steps("msg['OBX']", 'i', builder("tmp['OBX'][i]['OBX.1'][0]['OBX.1.1']", "'x'")), 'the field has no repetition 1', { template: TEMPLATE }],
     ['sets a name of a list, which Mirth sends without it', steps("msg['l']", 'i', builder("tmp['x']['y']", "'v'")), 'what holds it is a list', { type: 'JSON', message: JSON_LIST, template: '{"x":[]}' }],
@@ -327,11 +339,9 @@ describe('the script of a Mirth Iterator', () => {
     expect(await mapped(steps("msg['OBX']", 'i', { ...mapper('v', 'i'), name }))).toEqual({ v: [0, 1, 2] });
   });
 
-  it('is not said to return a value, which only its own functions do', () => {
-    const step = steps("msg['l']", 'i', mapper('v', "msg['l'][i]['s'].toString()"));
-    expect(convert({ step, type: 'XML', template: '<t/>' }).warnings.join('\n')).not.toContain('returns a value');
-    const own = steps("msg['l']", 'i', script("return 'x';"));
-    expect(convert({ step: own, type: 'XML', template: '<t/>' }).warnings.join('\n')).toContain('the step "Each" returns a value');
+  it('returns nothing where a script in it returns a value, so that the template is sent as in Mirth', async () => {
+    const result = await ran(steps("msg['OBX']", 'i', script("$c('at', i); return 'x';")), { template: TEMPLATE });
+    expect([result.returnValue, result.mapUpdates.channelMap]).toEqual([undefined, { at: 0 }]);
   });
 
   it('is part of the script of a response transformer', () => {
@@ -346,27 +356,66 @@ describe('the script of a Mirth Iterator', () => {
     expect(reasons(convert({}, { response: response("$c('n', i);") }))).toEqual([]);
   });
 
-  const constructs = 'Mirth-only constructs';
   const own = (text: string): Element => steps("msg['OBX']", 'i', script(text), builder("tmp['OBX'][i]['OBX.3']['OBX.3.1']", CODE));
   it.each<[string, MirthConvertResult]>([
-    ['a step', convert({ step: own("$c('n', i);"), template: TEMPLATE })],
+    ['a step', convert({ step: own("$c('n', 'x');"), template: TEMPLATE })],
     ['a step that a disabled Iterator in it has a script of', convert({ step: steps("msg['OBX']", 'i', { ...steps("msg['l']", 'j', script("msg['PID']")), enabled: false }) })],
+    ['a step for the rows of a Delimited message', convert({ step: steps("msg['row']", 'i', builder("msg['row'][i]['column1']", "'x'")), type: 'DELIMITED' })],
     ['a rule', convert({ rule: rules("msg['OBX']", 'i', {}, rule("msg['OBX'][i]['OBX.5'][1]['OBX.5.1'].toString()", 'EXISTS')) })],
     ['a response transformer', convert({}, { response: steps("msg['ERR']", 'i', builder("msg['ERR'][i]['ERR.3']['ERR.3.1']", "'x'")) })],
-  ])('is not said to use Mirth-only constructs for what the errors of %s name', (_what, { warnings }) => {
-    expect(warnings.join('\n')).not.toContain(constructs);
+  ])('is no draft when %s has nothing to convert', (_what, result) => {
+    expect(result.holds).toEqual({});
+    expect(scriptsOf(result).join('\n')).not.toContain('MIRTH DRAFT');
   });
 
   it.each<[string, MirthConvertResult]>([
-    ['step', convert({ step: own("var a = msg['PID']['PID.3'];"), template: TEMPLATE })],
-    ['rule', convert({ rule: rules("msg['OBX']", 'i', {}, scriptRule("return msg['PID']['PID.3'] == i;")) })],
-    ['response transformer', convert({}, { response: steps("msg['ERR']", 'i', script("var a = msg['PID']['PID.3'];")) })],
-  ])('is said to use those in a script someone wrote in a %s', (_what, { warnings }) => {
-    expect(warnings.join('\n')).toContain(constructs);
+    ['step', convert({ step: own("var a = msg['PID']['PID.3']['PID.3.1'].toString();"), template: TEMPLATE })],
+    ['rule', convert({ rule: rules("msg['OBX']", 'i', {}, scriptRule("var a = msg['PID']['PID.3']['PID.3.1'].toString(); return a == i;")) })],
+    ['response transformer', convert({}, { response: steps("msg['ERR']", 'i', script("var a = msg['PID']['PID.3']['PID.3.1'].toString();")) })],
+  ])('is a draft when a script in a %s is converted, with the settings of all of it in Mirth', (_what, result) => {
+    expect(Object.values(result.holds).flat()).toEqual([expect.stringContaining('drafts made from Mirth')]);
+    const draft = scriptsOf(result).find((text) => text !== '') ?? '';
+    expect(draft).toContain("var a = (msg.find('PID.3.1') ?? '').trim();");
+    expect(draft).toMatch(/^\/\/ MIRTH DRAFT[^]*\n\/\/\| Goes through: msg\['(?:OBX|ERR)'\]\n\/\/\| Index variable: i\n[^]*\n\/\/\| +var a = msg\['PID'\]\['PID.3'\]\['PID.3.1'\].toString\(\);/m);
+  });
+});
+
+describe('a script of Mirth beside an Iterator that counts with the same name', () => {
+  const counting = "for (i = 0; i < 2; i++) { $c('n' + i, 'x'); }";
+
+  it('has a variable of its own when the Iterator is off', async () => {
+    const off = { ...steps("msg['OBX']", 'i', script("$c('at', i);")), enabled: false };
+    expect(await mapped([off, script(counting)])).toEqual({ n0: 'x', n1: 'x' });
   });
 
-  it('is not said to read the rows of a Delimited message as Mirth does', () => {
-    const step = steps("msg['row']", 'i', builder("msg['row'][i]['column1']", "'x'"));
-    expect(convert({ step, type: 'DELIMITED' }).warnings.join('\n')).not.toContain('read msg[0].column');
+  it('counts on where the Iterator stopped, as in Mirth', async () => {
+    expect(await mapped([steps("msg['OBX']", 'i', script("$c('at', i);")), script("$c('after', i);")])).toEqual({ at: 2, after: 3 });
+  });
+
+  it('has a variable of its own in another rule of the filter', async () => {
+    expect(await accepts([rules("msg['OBX']", 'i', {}, scriptRule('return i == 1;')), { ...scriptRule(`${counting} return true;`), operator: 'AND' }])).toBe(true);
+  });
+});
+
+describe('a script of Mirth in an Iterator', () => {
+  const read = "msg['OBX'][i]['OBX.5'][j]['OBX.5.1'].toString()";
+  it.each<[string, Element, unknown, Sample?]>([
+    ['reads the element of an XML message with its number', steps("msg['l']", 'i', steps("msg['l'][i]['q']", 'j', script("$c(i + '/' + j, msg['l'][i]['q'][j].toString());"))), { '0/0': '1', '1/0': '2', '1/1': '3' }, { type: 'XML', message: XML_LIST }],
+    ['reads the row of a Delimited message with its number', steps("msg['row']", 'i', script("$c('r' + i, msg['row'][i]['column2'].toString());")), { r0: 'b', r1: 'd' }, { type: 'DELIMITED', message: 'a,b\nc,d' }],
+    ['reads the entry of a JSON list with its number', steps("msg['l']", 'i', script("$c('r' + i, msg['l'][i]['s'] + '!');")), { r0: 'A!', r1: 'B!' }, { type: 'JSON', message: JSON_LIST }],
+    ['reads the segment with its number', steps("msg['OBX']", 'i', script(`if (${CODE} == 'HGB') channelMap.put('at', i + 1);`)), { at: 2 }],
+    ['reads by the numbers of two Iterators', steps("msg['OBX']", 'i', steps("msg['OBX'][i]['OBX.5']", 'j', script(`$c(i + '/' + j, ${read});`))), { '0/0': '4', '1/0': '13.5', '1/1': '14', '2/0': '' }],
+    ['keeps a variable that Mirth made by itself from turn to turn', steps("msg['OBX']", 'i', script("if (i == 0) all = ''; all += msg['OBX'][i]['OBX.3']['OBX.3.1'].toString(); $c('all', all);")), { all: 'WBCHGBNOTE' }],
+    ['skips a turn', steps("msg['OBX']", 'i', script('i++;'), mapper('v', 'i')), { v: [1, 3] }],
+  ])('%s', async (_what, step, expected, sample) => {
+    expect(await mapped(step, sample)).toEqual(expected);
+  });
+
+  it.each<[string, Element, boolean]>([
+    ['one of them matches', scriptRule(`return ${VALUE} == '13.5';`), true],
+    ['none of them matches', scriptRule(`return ${VALUE} == '99';`), false],
+    ['it changes the number itself', scriptRule(`i++; return ${CODE} == 'HGB';`), true],
+  ])('decides as a rule when %s', async (_what, element, expected) => {
+    expect(await accepts(rules("msg['OBX']", 'i', {}, element))).toBe(expected);
   });
 });

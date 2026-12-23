@@ -33,6 +33,8 @@ The `then`, `catch` and `finally` of a promise subclass give a plain promise, no
 
 The word `import` in a script shows up as `i\u006dport` where a script reads source text: `regex.source`, a function's `toString()`, and the raw strings of a tag function of its own. `String.raw` gives it back unchanged.
 
+`notConverted(mirth, why)` is in the drafts that the import makes of Mirth's scripts, for each piece that you have to write. It throws, and a script with one does not deploy. See [Scripts from Mirth](mirth-scripts.md).
+
 ### What a script returns
 
 - **Filter.** Return `true` to accept the message. Anything else rejects it: `false`,
@@ -105,6 +107,17 @@ A step that cannot set its field fails the message. It never leaves the field ou
 - **XML** keeps the original document's element order, comments, CDATA sections and
   whitespace. Elements you add are appended to their parent; elements you remove are
   dropped. Values are always text, never converted to numbers.
+- **XML references** reach your script as their characters: `Jos&#233;`, `Jos&#xE9;` and
+  `José` are all `José`, and `&amp;` is `&`. Text and attributes you leave alone go out as
+  they were written, `&#233;` included. Those you change are written as characters, with
+  `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` where XML needs them, so give the text
+  itself and not a reference: `&#233;` in your text is sent as those six characters. A
+  message with a reference to a character that XML does not allow, such as `&#0;` or
+  `&#1;`, cannot be read and is stored as ERROR, as in Mirth. White space between two
+  elements (`<b>5</b> <i>mg</i>`, `&#32;` too) is kept but not shown to your script.
+- **XML with a DOCTYPE** is read, but an entity that the DOCTYPE declares is never
+  expanded: a message that uses one is stored as ERROR. The DOCTYPE itself is left out of a
+  message that your script changes.
 - **JSON** numbers you leave alone are written exactly as they arrived (`1.50` stays `1.50`).
   A number a double cannot hold exactly, such as an integer above 2^53, reaches your script
   as a string so no digit is lost, and goes back out as a number if you leave it at the same
@@ -291,6 +304,17 @@ Some senders write a hex escape as a Unicode code point instead: `\X2019\` for `
 
 Every number in a path counts from 1, as in the HL7 spec: `PID.3[2]` is the 2nd repetition and `OBX[2]` the 2nd OBX segment. Mirth's E4X indexes count from 0, so when porting a script, Mirth's `[n]` becomes `[n+1]`: `msg['PID']['PID.3'][1]` is `msg.getRaw('PID.3[2]')`, and `msg['OBX'][1]['OBX.5']` is `msg.get('OBX[2].5')`.
 
+### Find the path of a value
+
+The message browser shows a stored HL7 message field by field, each with the path that `get`, `getRaw` and `getText` take, and the source field of a [Mapper](#mapper-steps) or [Message Builder](#message-builder-steps) step. Open a message, choose the stage (**Raw**, **Transformed**, **Sent**) and:
+
+- Type in **Find a field**: a path (`PID.5`, `OBX[2].5.1`, also `PID-5`), a part of a field's name (`birth`), or a part of a value.
+- Select a path to copy it. The button at the end of a row copies the value as `getText` returns it; on a row whose components follow in rows of their own, it copies what `getRaw` returns.
+- Turn on **Empty fields** to see the fields between the filled ones too.
+- Choose **Text** for the message as it is stored, with the end of each line, and any character that would not be seen, made visible. The copy button there copies it unchanged.
+
+Of 33 segments, the viewer shows the names of the fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
+
 ### `createACK(originalRaw, ackCode, textMessage?)`
 Builds an HL7 ACK for the original message. `ackCode` is the acknowledgment code
 (e.g. `AA`, `AE`, `AR`); `textMessage` is optional and goes in MSA-3. The ACK swaps the
@@ -349,8 +373,8 @@ Check the number first, and pass `null` for an empty value. A parameter of `dbQu
 ## Data Sources
 
 `dbQuery(dataSourceName, sql, params?)` runs a parameterized query against a **Data Source** —
-a database connection profile an admin defines under **Data Sources** in the admin UI (host,
-port, database, user, password). Credentials live server-side, encrypted at rest; scripts never
+a database connection profile an admin defines under **Data Sources** in the admin UI (database
+type, host, port, database, user, password). The database is PostgreSQL or Microsoft SQL Server. Credentials live server-side, encrypted at rest; scripts never
 see them and can only reach configured sources.
 
 ```js
@@ -359,13 +383,32 @@ const [order] = await dbQuery('reporting-db',
   [accession]);
 ```
 
-- **Parameterized only** — pass values as `params` (`$1, $2, …`); never build SQL by string
-  concatenation.
+- **Parameterized only** — pass values as `params` (`$1, $2, …` for PostgreSQL, `@p1, @p2, …` for
+  SQL Server); never build SQL by string concatenation.
 - **Read-only by default** — a data source rejects writes unless an admin marks it read-write.
 - Bounded by a per-source statement timeout and a max-rows cap (a larger result set fails loud).
 - Dates, times and large numbers come back as text, as they stand in a DATABASE source's message
   ([connector reference](connector-reference.md#database-what-it-does)).
-- PostgreSQL only in v1.
+
+On SQL Server:
+
+```js
+const [order] = await dbQuery('lis-orders',
+  'SELECT TOP (1) id, status FROM orders WHERE accession = @p1 ORDER BY created_at DESC',
+  [accession]);
+```
+
+- The login is a SQL Server login, not a Windows one. For a named instance, the host is `server\INSTANCE`.
+- A read-only data source takes one `SELECT`, which may start with `WITH`. It refuses a stored procedure, several statements and
+  `DECLARE`, also when they only read, and `NEXT VALUE FOR`, `OPENQUERY`, `OPENROWSET` and `OPENDATASOURCE`, which can change
+  something from inside a `SELECT`: mark the data source read-write for those, and give it a login that may do no more
+  than it needs. `FOR JSON` and `FOR XML` go in a subquery: `SELECT (SELECT id FROM orders FOR JSON PATH) AS orders`.
+- A value arrives as text, but for `true` and `false`, and SQL Server converts it to the type of the column it is
+  compared with. Where it must be a whole number, say so: `TOP (CAST(@p1 AS int))`.
+  Bytes go as hex text: `CONVERT(varbinary(max), @p1, 2)`.
+- A parameter that the SQL does not use is an error, so `'@p1'` in quotes is one too.
+- A read-write data source runs a text of several statements without a transaction, unless the text begins and ends one.
+  It returns the rows of the first result.
 
 ## Collections
 
