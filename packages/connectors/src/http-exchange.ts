@@ -7,6 +7,7 @@ import * as https from 'node:https';
 import type { Duplex } from 'node:stream';
 import { trimEndOf } from '@galvanigraph/core-util';
 import { readAnswer } from './answer.js';
+import { unreadAnswer } from './encoding.js';
 import type { ConnectorMessage, ConnectorResponse } from './base.js';
 import type { ConnectorLogger } from './logger.js';
 import { connectFailureText } from './nested-errors.js';
@@ -193,5 +194,5 @@ export async function exchange(request: OutboundRequest, context: SendContext, o
     { channelId, messageId, metaDataId, status: answer.status, contentType, problem },
     'The answer to a message could not be read as it was sent; it is stored flagged (charsetError), with U+FFFD for bytes that could not be read',
   );
-  return { ...response, charsetError: `The answer could not be read as it was sent: ${problem}. Bytes that could not be read are U+FFFD.` };
+  return { ...response, ...unreadAnswer(problem) };
 }

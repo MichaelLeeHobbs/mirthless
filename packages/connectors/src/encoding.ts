@@ -51,7 +51,7 @@ const STRICT_UTF16LE = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: tru
 const UTF16LE = new TextDecoder('utf-16le', { ignoreBOM: true });
 
 function replaced(text: string, charset: string): DecodedPayload {
-  return { text, charsetError: `Payload is not valid ${charset}; invalid bytes were replaced with U+FFFD. Set the connector's charset to match the sender.` };
+  return { text, charsetError: `Payload is not valid ${charset}; invalid bytes were replaced with U+FFFD. Set the source charset to match the sender.` };
 }
 
 function decodeStrictly(bytes: Buffer, strict: InstanceType<typeof TextDecoder>, otherwise: () => DecodedPayload): DecodedPayload {
@@ -62,7 +62,7 @@ function decodeStrictly(bytes: Buffer, strict: InstanceType<typeof TextDecoder>,
   }
 }
 
-/** What a connector set to a charset reads as text. */
+/** What a source reads as text. A destination says {@link unreadAnswer} instead: its charset is also what it sends in, so the advice for a source would garble what it sends. */
 export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncoding): DecodedPayload {
   switch (charset) {
     case 'utf-8':
@@ -81,9 +81,19 @@ export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncod
   }
 }
 
+/** Why a partner's answer is flagged (D-514). `problem` holds none of the answer. */
+export function unreadAnswer(problem: string): { readonly charsetError: string } {
+  return { charsetError: `The answer could not be read as it was sent: ${problem}. Bytes that could not be read are U+FFFD.` };
+}
+
 /** `where` names the input, never its content. */
-export function warnOfCharset(logger: Pick<ConnectorLogger, 'warn'>, { charsetError }: { readonly charsetError?: unknown }, where: Readonly<Record<string, unknown>>): void {
-  if (typeof charsetError === 'string') logger.warn({ ...where }, `${charsetError} The message is flagged with this in its source map (charsetError)`);
+export function warnOfCharset(
+  logger: Pick<ConnectorLogger, 'warn'>,
+  { charsetError }: { readonly charsetError?: unknown },
+  where: Readonly<Record<string, unknown>>,
+  flagged = 'The message is flagged with this in its source map (charsetError)',
+): void {
+  if (typeof charsetError === 'string') logger.warn({ ...where }, `${charsetError} ${flagged}`);
 }
 
 export interface CharsetDecoder {

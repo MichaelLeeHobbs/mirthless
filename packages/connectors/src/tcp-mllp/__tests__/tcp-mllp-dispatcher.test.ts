@@ -856,6 +856,9 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
 });
 
 describe('CONN-DST-17: an answer in another charset than the destination is set to (#722)', () => {
+  // No advice to change the charset: it is also what the destination sends in.
+  const UNREAD = `The answer could not be read as it was sent: it is not valid in the connector's charset, ${makeConfig().charset}. Bytes that could not be read are U+FFFD.`;
+
   async function answering(code: string, text: string): Promise<{ readonly answers: () => Promise<Result<ConnectorResponse>>; readonly log: MockLogger }> {
     const server = net.createServer((socket) => {
       const parser = new MllpParser();
@@ -880,8 +883,8 @@ describe('CONN-DST-17: an answer in another charset than the destination is set 
 
     const result = await answers();
 
-    expect(result.value).toMatchObject({ status, content: `${ackFrame(code)}|Pati\ufffdnt`, charsetError: expect.stringContaining('not valid UTF-8') as string });
-    expect(log.warnings).toEqual([{ obj: { channelId: makeMessage().channelId, messageId: 1, metaDataId: 1 }, msg: expect.stringContaining('charsetError') as string }]);
+    expect(result.value).toMatchObject({ status, content: `${ackFrame(code)}|Pati\ufffdnt`, charsetError: UNREAD });
+    expect(log.warnings).toEqual([{ obj: { channelId: makeMessage().channelId, messageId: 1, metaDataId: 1 }, msg: `${UNREAD} The answer is stored flagged with this (charsetError)` }]);
     expect(JSON.stringify(log.warnings)).not.toContain('Pati');
   });
 

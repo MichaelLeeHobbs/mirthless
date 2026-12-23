@@ -20,7 +20,7 @@ describeIntegration('CONN-DST-17: an answer that could not be read as it was sen
 
   const IN_LATIN1 = wrapMllp('MSA|AA|1|Pati\u00ebnt', 'latin1');
   const STORED = 'MSA|AA|1|Pati\ufffdnt';
-  const FLAG = expect.stringMatching(/^Payload is not valid UTF-8; /) as string;
+  const FLAG = expect.stringMatching(/^The answer could not be read as it was sent: it is not valid in the connector's charset, /) as string;
 
   beforeAll(async () => {
     mods = await loadServerModules();
@@ -79,15 +79,21 @@ describeIntegration('CONN-DST-17: an answer that could not be read as it was sen
   const kept = async (channelId: string, messageId: number, contentType: ContentType): Promise<string | null> =>
     unwrap(await mods.MessageService.loadContent(channelId, messageId, 1, contentType));
 
-  it.each(['NEVER', 'ALWAYS'])('is flagged on the message and for its response transformer, and no longer once a resend is answered readably (queue mode %s)', async (queueMode) => {
-    const { id } = await toPartner(queueMode);
+  async function flagged(id: string): Promise<number> {
     const messageId = await send(id);
-
     await vi.waitFor(async () => { expect(await kept(id, messageId, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toEqual(FLAG); }, WAIT);
     expect(await kept(id, messageId, CONTENT_TYPE.RESPONSE)).toBe(STORED);
     expect(await kept(id, messageId, CONTENT_TYPE.RESPONSE_ERROR)).toEqual(FLAG);
-    if (queueMode === 'NEVER') return;
+    return messageId;
+  }
 
+  it('is flagged on the message and for its response transformer when it is sent at once', async () => {
+    await flagged((await toPartner('NEVER')).id);
+  });
+
+  it('is flagged when it is sent from the queue, and no longer once a resend is answered readably', async () => {
+    const { id } = await toPartner('ALWAYS');
+    const messageId = await flagged(id);
     await vi.waitFor(async () => {
       expect(unwrap(await mods.MessageService.getConnectorMessages(id, messageId)).find((c) => c.metaDataId === 1)?.status).toBe('SENT');
     }, WAIT);

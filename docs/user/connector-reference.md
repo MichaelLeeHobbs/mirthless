@@ -105,12 +105,12 @@ A send is also refused, for good, when the URL is not valid once the values are 
 
 A TCP_MLLP, HTTP or FHIR destination reads its partner's answer as text. An answer with bytes that could not be read still decides whether the message is SENT, as any other does, because a partner that took the message must not get it again. It is stored as far as it could be read, with U+FFFD for the rest, and marked, so that nobody takes it for what the partner wrote (D-514):
 
-- The message browser shows the reason under Response Error, beside the response.
-- The destination's entry in the `responseMap` has the reason as `charsetError`, for a response transformer and the postprocessor.
+- The message browser shows the reason under Response Error. A storage mode that keeps no responses keeps it too.
+- The destination's entry in the `responseMap` has the reason as `charsetError`, for a response transformer, the postprocessor and the scripts of a later destination that waits for this one.
 - When the channel answers with that response, a CHANNEL destination with `waitForResponse` marks its own response the same way, and the result of a script's `routeMessage` has `charsetError`. A response that the postprocessor gives has no mark.
 - A warning in the log names the message, and none of the answer.
 
-Only the partner still has the bytes. For TCP_MLLP, set `charset` to what the partner answers in. An HTTP or FHIR server has to declare the charset and compression it uses. When a later answer to the same message, after a Resend, could be read, the mark goes.
+Only the partner still has the bytes. A TCP_MLLP destination reads the answer in its `charset`, which is also what it sends in. So change that only for a partner that uses the other charset both ways, or it reads your messages wrong; otherwise have it answer in the charset it is sent. An HTTP or FHIR server has to declare the charset and compression it uses. When a later answer to the same message, after a Resend, could be read, the mark goes.
 
 ## TCP_MLLP
 

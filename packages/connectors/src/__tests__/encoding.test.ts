@@ -84,7 +84,7 @@ describe('decodePayload (#415)', () => {
     ['utf16le', [0x4d, 0x00, 0x00, 0xd8, 0x41, 0x00], 'M\ufffdA', 'UTF-16LE'],
     ['utf16le', [0x4d, 0x00, 0x41], 'M\ufffd', 'UTF-16LE'],
   ] as const)('marks what is not %s: %j', (charset, bytes, text, name) => {
-    expect(decodePayload(Buffer.from(bytes), charset)).toEqual({ text, charsetError: `Payload is not valid ${name}; invalid bytes were replaced with U+FFFD. Set the connector's charset to match the sender.` });
+    expect(decodePayload(Buffer.from(bytes), charset)).toEqual({ text, charsetError: `Payload is not valid ${name}; invalid bytes were replaced with U+FFFD. Set the source charset to match the sender.` });
   });
 
   it.each([

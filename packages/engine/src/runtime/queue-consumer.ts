@@ -328,7 +328,7 @@ export class QueueConsumer {
     const { channelId, serverId } = this.config;
     // Keep the destination's response, as the direct-send path does, so the
     // message browser shows it for queued deliveries too.
-    const [stored] = await Promise.all([
+    const [stored, marked] = await Promise.all([
       this.saved(msg, 'the response of a delivered destination',
         this.store.storeContent(channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, delivered.content, 'TEXT')),
       this.saveAnswerFault(msg, delivered),
@@ -348,6 +348,12 @@ export class QueueConsumer {
           `${stored.error.message}. A response the message shows is from an earlier attempt.`,
         );
       }
+      if (!marked.ok) {
+        await this.alert(
+          `Queued destination ${String(msg.metaDataId)} delivered message ${String(msg.messageId)}, but whether its response could be ` +
+          `read as it was sent could not be saved: ${marked.error.message}. The Response Error the message shows, or its absence, may be wrong.`,
+        );
+      }
       if (cleared && !cleared.ok) {
         await this.alert(
           `Queued destination ${String(msg.metaDataId)} delivered message ${String(msg.messageId)}, but the reason an ` +
@@ -361,9 +367,9 @@ export class QueueConsumer {
     });
   }
 
-  private async saveAnswerFault(msg: QueuedMessage, { charsetError }: DestinationResponse): Promise<void> {
+  private saveAnswerFault(msg: QueuedMessage, { charsetError }: DestinationResponse): Promise<Result<void>> {
     const at = { channelId: this.config.channelId, messageId: msg.messageId, metaDataId: msg.metaDataId };
-    await this.saved(msg, ANSWER_FAULT, recordAnswerFault(this.store, at, charsetError));
+    return this.saved(msg, ANSWER_FAULT, recordAnswerFault(this.store, at, charsetError));
   }
 
   /** Tell the source when this delivery was the last one the message waited for. */
