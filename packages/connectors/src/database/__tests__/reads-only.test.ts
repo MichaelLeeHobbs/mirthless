@@ -51,10 +51,20 @@ describe('readsOnly', () => {
     ['a function elsewhere', 'SELECT id FROM t WHERE NOT done AND mark(id)'],
     ['a function elsewhere', 'SELECT id FROM t WHERE id IN (SELECT take(1))'],
     ['a function elsewhere', 'SELECT id FROM t ORDER BY prénom(id)'],
+    ['a name that is not all letters', 'SELECT id FROM t WHERE 2mark(id) = 1'],
+    ['a name that is not all letters', 'SELECT id FROM t WHERE $take(id)'],
+    ['a name that is not all letters', `SELECT id FROM t WHERE marque${String.fromCharCode(0x301)}(id)`],
     ['a function of a schema with a common name', 'SELECT hospital.lower(id) FROM t'],
     ['quotes that do not end', "SELECT 'a FROM t"],
     ['a comment that does not end', 'SELECT id /* FROM t'],
   ].map(([what = '', query = '']) => [what, vendor, query] as const)))('is in doubt about %s (%s): %s', (_what, vendor, query) => {
+    expect(readsOnly(query, vendor)).toBe(false);
+  });
+
+  it.each([
+    ['postgresql', 'SELECT match(id) FROM t'],
+    ['mysql', 'SELECT age(id) FROM t'],
+  ] as const)('is in doubt about a name that is a common function only of the other database (%s): %s', (vendor, query) => {
     expect(readsOnly(query, vendor)).toBe(false);
   });
 

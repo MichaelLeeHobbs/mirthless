@@ -300,6 +300,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       if (first.ok || !isWriteRefused(first.error)) return first;
       // A view that writes, say. Nothing is marked yet, so the query can run again.
       this.readsOnly = false;
+      if (!session.live) return { ok: true, value: [], error: null };
     }
     const all = await session.pool.query(selectQuery, []);
     return all.ok ? { ...all, value: all.value.rows } : all;

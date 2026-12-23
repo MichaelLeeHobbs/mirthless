@@ -919,6 +919,22 @@ describe('DatabaseReceiver row limit', () => {
     expect(asked).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['onStop', 'onHalt'] as const)('does not start a query that writes once the source has ended (%s)', async (end) => {
+    const { pool, queryFn } = makeMockPool();
+    let ended: Promise<unknown> = Promise.resolve();
+    const source = new DatabaseReceiver(makeConfig({ selectQuery: 'SELECT * FROM a_view' }), Object.assign(pool, {
+      firstReadOnly: async () => {
+        ended = source[end]();
+        return { ok: false, value: null, error: Object.assign(new Error('read-only transaction'), { code: '25006' }) };
+      },
+    }), makeMockLogger().logger);
+    source.setDispatcher(makeDispatcher());
+    await source.onStart();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await ended;
+    expect(queryFn).not.toHaveBeenCalled();
+  });
+
   it('does not run a query again that failed for another reason', async () => {
     const { pool, queryFn } = makeMockPool();
     const asked = vi.fn(async () => ({ ok: false, value: null, error: Object.assign(new Error('no such table'), { code: '42P01' }) }));
@@ -1082,6 +1098,29 @@ describe('DatabaseReceiver when a row cannot be marked', () => {
 
     it('is looked for behind them, also without SKIP LOCKED, and is not dispatched again', async () => {
       expect((await pushedOut(null)).sent).toBe(1);
+    });
+
+    it('stays remembered when the source is stopped before the search has found it', async () => {
+      const table = makeTable([{ id: 1 }]);
+      table.fails.add(1);
+      const dispatched = await run(table.pool, UPDATE_MODE.ON_SUCCESS, makeMockLogger().logger, OWN_LOCK);
+      await poll();
+      table.rows = [...others, { id: 1 }];
+      let stopped: Promise<unknown> = Promise.resolve();
+      const scan = table.pool.scanReadOnly.bind(table.pool);
+      table.pool.scanReadOnly = (sql, fn) => scan(sql, async (batches) => fn((async function* () {
+        for await (const batch of batches) {
+          yield batch;
+          stopped = receiver?.onStop() ?? stopped;
+        }
+      })()));
+      await poll();
+      await stopped;
+      table.pool.scanReadOnly = scan;
+      table.rows = [{ id: 1 }];
+      await receiver?.onStart();
+      await poll();
+      expect(dispatched).toEqual([{ id: 1 }]);
     });
 
     it('stays remembered when the database refuses to look, which is said', async () => {

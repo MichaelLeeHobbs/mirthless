@@ -266,9 +266,24 @@ describeMysql('DATABASE on a real MySQL', () => {
       expect(source.log.errors).toEqual([]);
     });
 
-    it('is told by the database when a query writes or locks, before it does', async () => {
+    it('is told by the database when a query locks or a view in it writes, before it does', async () => {
       expect(await limited.firstReadOnly(waiting, 10)).toMatchObject({ ok: true, value: Array.from({ length: 10 }, (_, i) => ({ id: i + 1 })) });
       expect(await limited.firstReadOnly(`${waiting} FOR UPDATE`, 10)).toMatchObject({ ok: false, error: { code: 'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION' } });
+
+      // With a binary log only root may create a function that writes.
+      const root = new MysqlPool();
+      expect((await root.create({ ...requireMysql(), user: 'root', password: mysqlRootPassword })).ok).toBe(true);
+      try {
+        await root.query(`DROP FUNCTION IF EXISTS ${TABLE}_mark`, []);
+        await root.query(`CREATE FUNCTION ${TABLE}_mark(n INT) RETURNS INT DETERMINISTIC MODIFIES SQL DATA BEGIN INSERT INTO ${TABLE} (id) VALUES (n + 5000); RETURN n; END`, []);
+        await sql(`CREATE OR REPLACE VIEW ${TABLE}_view AS SELECT ${TABLE}_mark(id) AS id FROM ${TABLE} WHERE id <= 3`);
+        expect(await limited.firstReadOnly(`SELECT * FROM ${TABLE}_view`, 10)).toMatchObject({ ok: false, error: { code: 'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION' } });
+        expect(await sql(`SELECT id FROM ${TABLE} WHERE id > 5000`)).toEqual([]);
+      } finally {
+        await root.query(`DROP VIEW IF EXISTS ${TABLE}_view`, []);
+        await root.query(`DROP FUNCTION IF EXISTS ${TABLE}_mark`, []);
+        await root.destroy();
+      }
     });
 
     it('gives the connection back without the limit', async () => {
