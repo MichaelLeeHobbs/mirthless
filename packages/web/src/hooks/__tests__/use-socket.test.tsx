@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 type Listener = (arg: Error) => void;
 
@@ -64,7 +65,7 @@ describe('useSocketConnection', () => {
 
     act(() => { fakeSocket.listeners.get('connect_error')?.(new Error('Authentication required')); });
 
-    await vi.waitFor(() => { expect(useAuthStore.getState().isAuthenticated).toBe(false); });
+    await vi.waitFor(() => { expect(useAuthStore.getState().isAuthenticated).toBe(false); }, UNIT_WAIT);
   });
 
   it('signs out rather than refreshing again when the token a refresh just gave is refused too', async () => {
@@ -72,7 +73,7 @@ describe('useSocketConnection', () => {
     useAuthStore.getState().setAuth(USER, 'token', false);
     renderHook(() => { useSocketConnection(); });
     act(() => { fakeSocket.listeners.get('connect_error')?.(new Error('Authentication required')); });
-    await vi.waitFor(() => { expect(useAuthStore.getState().accessToken).toBe('fresh-token'); });
+    await vi.waitFor(() => { expect(useAuthStore.getState().accessToken).toBe('fresh-token'); }, UNIT_WAIT);
 
     act(() => { fakeSocket.listeners.get('connect_error')?.(new Error('Authentication required')); });
 
@@ -143,7 +144,7 @@ describe('useSocketConnection', () => {
 
     act(() => { fakeSocket.listeners.get('connect_error')?.(new Error('Authentication required')); });
 
-    await vi.waitFor(() => { expect(useAuthStore.getState().accessToken).toBe('fresh-token'); });
+    await vi.waitFor(() => { expect(useAuthStore.getState().accessToken).toBe('fresh-token'); }, UNIT_WAIT);
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
   });
 });

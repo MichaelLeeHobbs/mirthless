@@ -3,7 +3,15 @@ import { regexError } from '../regex-error.js';
 import { idSchema } from './id.schema.js';
 import { withoutDefaults } from './without-defaults.js';
 
-export const ALERT_TRIGGER_TYPES = ['CHANNEL_ERROR', 'NO_MESSAGES'] as const;
+export const ALERT_TRIGGER_TYPES = ['CHANNEL_ERROR', 'NO_MESSAGES', 'QUEUE_DEPTH', 'ERROR_RATE'] as const;
+export type AlertTriggerType = (typeof ALERT_TRIGGER_TYPES)[number];
+
+export const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+
+export const MAX_ALERT_WINDOW_MINUTES = 10_080;
+/** An error rate is counted in memory. */
+export const MAX_ERROR_RATE_MINUTES = 1_440;
 
 export const ERROR_EVENT_TYPES = [
   'ANY',
@@ -34,14 +42,57 @@ export const channelErrorTriggerSchema = z.object({
   regex: alertRegexSchema.nullable().default(null),
 });
 
+function isTimeZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const clockTimeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'Use a time as HH:MM, from 00:00 to 23:59');
+
+/** An end at or before the start is on the next day, and those hours belong to the day they start on. The same time twice is a whole day. */
+export const activeHoursSchema = z.object({
+  days: z.array(z.enum(WEEKDAYS)).min(1, 'Choose at least one day'),
+  start: clockTimeSchema,
+  end: clockTimeSchema,
+  timeZone: z.string().refine(isTimeZone, 'Not a time zone, such as America/Chicago'),
+});
+
+export type ActiveHours = z.infer<typeof activeHoursSchema>;
+
+const windowMinutesSchema = z.number().int().min(1).max(MAX_ALERT_WINDOW_MINUTES);
+
 export const noMessagesTriggerSchema = z.object({
   type: z.literal('NO_MESSAGES'),
-  windowMinutes: z.number().int().min(1).max(10_080),
+  windowMinutes: windowMinutesSchema,
+  /** Silence counts only inside them. Null: always. */
+  activeHours: activeHoursSchema.nullable().default(null),
 });
+
+export const queueDepthTriggerSchema = z.object({
+  type: z.literal('QUEUE_DEPTH'),
+  depth: z.object({ moreThan: z.number().int().min(0), forMinutes: windowMinutesSchema }).nullable(),
+  /** The longest that a message may wait. */
+  oldestMinutes: windowMinutesSchema.nullable(),
+  /** A destination's `metaDataId`, of the one channel that the alert is for. Null: every queue of the channel. */
+  destination: z.number().int().positive().nullable(),
+}).refine((t) => t.depth !== null || t.oldestMinutes !== null, 'Set how many messages may be queued, how long one may wait, or both');
+
+export const errorRateTriggerSchema = z.object({
+  type: z.literal('ERROR_RATE'),
+  windowMinutes: z.number().int().min(1).max(MAX_ERROR_RATE_MINUTES),
+  moreThan: z.number().int().min(0).nullable(),
+  percent: z.object({ moreThan: z.number().min(0).max(99), ofAtLeast: z.number().int().min(1) }).nullable(),
+}).refine((t) => t.moreThan !== null || t.percent !== null, 'Set how many messages may fail, what percentage may, or both');
 
 export const alertTriggerSchema = z.discriminatedUnion('type', [
   channelErrorTriggerSchema,
   noMessagesTriggerSchema,
+  queueDepthTriggerSchema,
+  errorRateTriggerSchema,
 ]);
 
 export type AlertTriggerInput = z.infer<typeof alertTriggerSchema>;
@@ -76,7 +127,9 @@ export const createAlertSchema = z.object({
 export type CreateAlertInput = z.infer<typeof createAlertSchema>;
 
 export const updateAlertSchema = withoutDefaults(createAlertSchema).partial().extend({
-  trigger: z.discriminatedUnion('type', [withoutDefaults(channelErrorTriggerSchema), noMessagesTriggerSchema]).optional(),
+  trigger: z.discriminatedUnion('type', [
+    withoutDefaults(channelErrorTriggerSchema), withoutDefaults(noMessagesTriggerSchema), queueDepthTriggerSchema, errorRateTriggerSchema,
+  ]).optional(),
   revision: z.number().int().positive(),
 });
 

@@ -199,6 +199,15 @@ export const CODE_TEMPLATE_CONTEXT = {
 export type CodeTemplateContext =
   (typeof CODE_TEMPLATE_CONTEXT)[keyof typeof CODE_TEMPLATE_CONTEXT];
 
+/** The setting for how often the message queues are read for the alerts on them, and what it may be. */
+export const QUEUE_CHECK_SETTING = 'alerts.queue_check_seconds';
+export const QUEUE_CHECK_SECONDS = { min: 10, default: 30, max: 3_600 } as const;
+
+export function isQueueCheckSeconds(value: string): boolean {
+  const seconds = Number(value);
+  return Number.isInteger(seconds) && seconds >= QUEUE_CHECK_SECONDS.min && seconds <= QUEUE_CHECK_SECONDS.max;
+}
+
 /**
  * Placeholders an alert's subject and body templates may use, written `${name}`.
  * The engine substitutes exactly these and the editor lists exactly these.
@@ -207,8 +216,8 @@ export const ALERT_TEMPLATE_VARIABLES = [
   { name: 'alertName', description: 'Name of the alert' },
   { name: 'channelName', description: 'Name of the channel that raised the error' },
   { name: 'channelId', description: 'ID of the channel that raised the error' },
-  { name: 'errorType', description: 'What failed, e.g. SOURCE_FILTER, DESTINATION_CONNECTOR or NO_MESSAGES' },
-  { name: 'errorMessage', description: 'The error message' },
+  { name: 'errorType', description: 'What failed, e.g. SOURCE_FILTER, DESTINATION_CONNECTOR, NO_MESSAGES or QUEUE_DEPTH' },
+  { name: 'errorMessage', description: 'The error message, or what a queue, an error rate or a silence came to' },
   { name: 'timestamp', description: 'When the error happened (ISO 8601, UTC)' },
 ] as const;
 export type AlertTemplateVariable = (typeof ALERT_TEMPLATE_VARIABLES)[number]['name'];

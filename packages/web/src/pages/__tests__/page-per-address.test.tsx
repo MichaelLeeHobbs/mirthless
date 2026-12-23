@@ -25,7 +25,7 @@ const AT = '2026-11-25T12:00:00Z';
 const ALERT = {
   id: A, name: 'Lab feed errors', description: 'For the lab team', enabled: true, revision: 1, channelIds: [A],
   actions: [{ id: 'x', actionType: 'EMAIL', recipients: ['lab@example.org'], properties: null }],
-  trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null },
+  trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null },
   subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
 };
 const collection = (id: string, name: string): Record<string, unknown> => (

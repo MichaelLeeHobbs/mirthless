@@ -1,4 +1,4 @@
-import { ALL_CHANNELS, type ApiResponse, type GrantEntry } from '@galvanigraph/core-models';
+import { ALL_CHANNELS, type AlertTriggerInput, type ApiResponse, type GrantEntry } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { useAuthStore, type AuthUser } from '../stores/auth.store.js';
 import { useNotificationStore } from '../stores/notification.store.js';
@@ -379,13 +379,7 @@ export interface AlertSummary {
 }
 
 export interface AlertDetail extends AlertSummary {
-  readonly trigger: {
-    readonly type: string;
-    readonly errorTypes: ReadonlyArray<string>;
-    readonly regex: string | null;
-    /** NO_MESSAGES triggers only. */
-    readonly windowMinutes: number | null;
-  };
+  readonly trigger: AlertTriggerInput;
   readonly channelIds: ReadonlyArray<string>;
   readonly actions: ReadonlyArray<AlertActionDetail>;
   readonly subjectTemplate: string | null;

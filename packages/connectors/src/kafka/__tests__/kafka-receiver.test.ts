@@ -5,6 +5,7 @@ import { DISPATCH_STATUS } from '../../base.js';
 import { KafkaReceiver, toRawMessage, type KafkaReceiverConfig } from '../kafka-receiver.js';
 import { FakeKafkaTopic } from '../../__fixtures__/fake-kafka.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const config: KafkaReceiverConfig = {
   brokers: 'kafka:9092',
@@ -63,7 +64,7 @@ async function startHeld(topic: FakeKafkaTopic, recoverable = true): Promise<{
     raw.onStored?.({ recoverable });
     return answer;
   });
-  await vi.waitFor(() => { expect(offered).toHaveLength(1); });
+  await vi.waitFor(() => { expect(offered).toHaveLength(1); }, UNIT_WAIT);
   return { log, held: { offered, letGo: (result) => { letGo(result); } } };
 }
 
@@ -95,9 +96,9 @@ describe('consuming', () => {
     topic.produce('MSH|2');
     const p = pipeline();
     await start(topic, p.dispatch);
-    await vi.waitFor(() => { expect(topic.committed).toBe(2); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(2); }, UNIT_WAIT);
     topic.produce('MSH|3');
-    await vi.waitFor(() => { expect(topic.committed).toBe(3); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(3); }, UNIT_WAIT);
     expect(p.offered).toEqual(['MSH|1', 'MSH|2', 'MSH|3']);
   });
 
@@ -110,7 +111,7 @@ describe('consuming', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(topic.committed).toBe(0);
     release?.();
-    await vi.waitFor(() => { expect(topic.committed).toBe(1); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(1); }, UNIT_WAIT);
   });
 
   it('reads a record again when the pipeline did not store it, and keeps order', async () => {
@@ -119,7 +120,7 @@ describe('consuming', () => {
     topic.produce('MSH|2');
     const p = pipeline((_raw, attempt) => (attempt === 1 ? notStored('database unavailable') : stored(attempt)));
     const { log } = await start(topic, p.dispatch);
-    await vi.waitFor(() => { expect(topic.committed).toBe(2); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(2); }, UNIT_WAIT);
     expect(p.offered).toEqual(['MSH|1', 'MSH|1', 'MSH|2']);
     expect(topic.subscribeCount).toBe(2);
     expect(log.errors.some((e) => e.msg.includes('will be read again'))).toBe(true);
@@ -131,7 +132,7 @@ describe('consuming', () => {
     topic.produce('good');
     const p = pipeline((raw, n) => stored(n, raw.content === 'bad' ? DISPATCH_STATUS.ERROR : DISPATCH_STATUS.PROCESSED));
     const { log } = await start(topic, p.dispatch);
-    await vi.waitFor(() => { expect(topic.committed).toBe(2); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(2); }, UNIT_WAIT);
     expect(p.offered).toEqual(['bad', 'good']);
     expect(log.errors.some((e) => e.msg.includes('ERROR status'))).toBe(true);
   });
@@ -143,7 +144,7 @@ describe('consuming', () => {
     topic.produce('MSH|2');
     const p = pipeline();
     const { log } = await start(topic, p.dispatch);
-    await vi.waitFor(() => { expect(topic.committed).toBe(2); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(2); }, UNIT_WAIT);
     expect(p.offered).toEqual(['MSH|1', 'MSH|2']);
     expect(log.errors.some((e) => e.msg.includes('commit failed'))).toBe(true);
   });
@@ -162,7 +163,7 @@ describe('a record the pipeline never stores', () => {
     receiver.setFatalHandler((error) => { fatal.push(error); });
     await receiver.onStart();
 
-    await vi.waitFor(() => { expect(fatal).toHaveLength(1); });
+    await vi.waitFor(() => { expect(fatal).toHaveLength(1); }, UNIT_WAIT);
     await new Promise((r) => setTimeout(r, 30));
     expect(p.offered).toEqual(['MSH|poison', 'MSH|poison', 'MSH|poison']);
     expect(topic.committed).toBe(0);
@@ -193,7 +194,7 @@ describe('a record the pipeline never stores', () => {
     receiver.setDispatcher(p.dispatch);
     receiver.setFatalHandler((error) => { fatal.push(error); });
     await receiver.onStart();
-    await vi.waitFor(() => { expect(fatal).toHaveLength(1); });
+    await vi.waitFor(() => { expect(fatal).toHaveLength(1); }, UNIT_WAIT);
     expect(fatal[0]?.message).toContain('decoder unavailable');
     expect(p.offered).toEqual([]);
     expect(topic.committed).toBe(0);
@@ -206,7 +207,7 @@ describe('a record the pipeline never stores', () => {
     let fatal = 0;
     await start(topic, p.dispatch);
     receiver?.setFatalHandler(() => { fatal += 1; });
-    await vi.waitFor(() => { expect(fatal).toBe(1); });
+    await vi.waitFor(() => { expect(fatal).toBe(1); }, UNIT_WAIT);
     expect(p.offered).toHaveLength(5);
   });
 
@@ -227,7 +228,7 @@ describe('a record the pipeline never stores', () => {
     receiver.setDispatcher(p.dispatch);
     receiver.setFatalHandler(() => { fatal += 1; });
     await receiver.onStart();
-    await vi.waitFor(() => { expect(topic.committed).toBe(2); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(2); }, UNIT_WAIT);
     expect(fatal).toBe(0);
     expect(p.offered).toEqual(['MSH|1', 'MSH|1', 'MSH|1', 'MSH|2', 'MSH|2', 'MSH|2']);
   });
@@ -244,7 +245,7 @@ describe('a record the pipeline never stores', () => {
     receiver.setDispatcher(async () => { entered = true; await held; return notStored('database closed during shutdown'); });
     receiver.setFatalHandler(() => { fatal += 1; });
     await receiver.onStart();
-    await vi.waitFor(() => { expect(entered).toBe(true); });
+    await vi.waitFor(() => { expect(entered).toBe(true); }, UNIT_WAIT);
 
     const stopping = receiver.onStop();
     release?.();
@@ -273,17 +274,17 @@ describe('a record the pipeline never stores', () => {
     });
     receiver.setFatalHandler(() => { fatal += 1; });
     await receiver.onStart();
-    await vi.waitFor(() => { expect(calls).toBe(1); });
+    await vi.waitFor(() => { expect(calls).toBe(1); }, UNIT_WAIT);
     await receiver.onHalt();
     const starting = receiver.onStart();
     releaseFirst?.();
     await starting;
     // Not stored, so it is read again.
-    await vi.waitFor(() => { expect(topic.committed).toBe(1); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(1); }, UNIT_WAIT);
     expect(calls).toBe(2);
     expect(fatal).toBe(0);
     topic.produce('MSH|2');
-    await vi.waitFor(() => { expect(topic.committed).toBe(2); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(2); }, UNIT_WAIT);
   });
 
   it('gives a record a fresh count after the channel is started again', async () => {
@@ -297,12 +298,12 @@ describe('a record the pipeline never stores', () => {
     receiver.setDispatcher(p.dispatch);
     receiver.setFatalHandler(() => { fatal += 1; });
     await receiver.onStart();
-    await vi.waitFor(() => { expect(fatal).toBe(1); });
+    await vi.waitFor(() => { expect(fatal).toBe(1); }, UNIT_WAIT);
     await receiver.onStop();
 
     fail = false;
     await receiver.onStart();
-    await vi.waitFor(() => { expect(topic.committed).toBe(1); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(1); }, UNIT_WAIT);
     expect(p.offered).toEqual(['MSH|poison', 'MSH|poison', 'MSH|poison']);
   });
 });
@@ -313,12 +314,12 @@ describe('broker disconnect', () => {
     topic.produce('MSH|1');
     const p = pipeline();
     const { log } = await start(topic, p.dispatch);
-    await vi.waitFor(() => { expect(topic.committed).toBe(1); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(1); }, UNIT_WAIT);
 
     topic.failSubscribes = 2;
     topic.disconnect();
     topic.produce('MSH|2');
-    await vi.waitFor(() => { expect(topic.committed).toBe(2); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(2); }, UNIT_WAIT);
 
     expect(p.offered).toEqual(['MSH|1', 'MSH|2']);
     expect(topic.subscribeCount).toBe(4);
@@ -331,7 +332,7 @@ describe('broker disconnect', () => {
     const { log } = await start(topic, p.dispatch);
     // Closing the subscription from outside ends the stream, as a rebalance away from every partition can.
     await (topic as unknown as { active: { close(f: boolean): Promise<void> } }).active.close(false);
-    await vi.waitFor(() => { expect(topic.subscribeCount).toBe(2); });
+    await vi.waitFor(() => { expect(topic.subscribeCount).toBe(2); }, UNIT_WAIT);
     expect(log.warnings.some((w) => w.msg.includes('stream ended'))).toBe(true);
   });
 });
@@ -344,7 +345,7 @@ describe('stop and halt', () => {
     const held = new Promise<void>((resolve) => { release = resolve; });
     let entered = false;
     await start(topic, async () => { entered = true; await held; return stored(1); });
-    await vi.waitFor(() => { expect(entered).toBe(true); });
+    await vi.waitFor(() => { expect(entered).toBe(true); }, UNIT_WAIT);
 
     const stopping = receiver?.onStop();
     release?.();
@@ -398,7 +399,7 @@ describe('stop and halt', () => {
     expect((await receiver?.onHalt())?.ok).toBe(true);
     expect(topic.committed).toBe(0);
     held.letGo(stored(1));
-    await vi.waitFor(() => { expect(topic.isSubscribed).toBe(false); });
+    await vi.waitFor(() => { expect(topic.isSubscribed).toBe(false); }, UNIT_WAIT);
 
     expect(topic.committed).toBe(1);
     expect(held.offered).toEqual(['MSH|1']);
@@ -415,7 +416,7 @@ describe('stop and halt', () => {
 
     await receiver?.onHalt();
     held.letGo(stored(1, DISPATCH_STATUS.ERROR));
-    await vi.waitFor(() => { expect(topic.isSubscribed).toBe(false); });
+    await vi.waitFor(() => { expect(topic.isSubscribed).toBe(false); }, UNIT_WAIT);
 
     expect(topic.committed).toBe(committed);
     receiver = null;
@@ -431,7 +432,7 @@ describe('stop and halt', () => {
     receiver.setDispatcher(p.dispatch);
 
     const starting = receiver.onStart();
-    await vi.waitFor(() => { expect(topic.subscribeCount).toBe(1); });
+    await vi.waitFor(() => { expect(topic.subscribeCount).toBe(1); }, UNIT_WAIT);
     await receiver[action]();
     connected();
 
@@ -465,7 +466,7 @@ describe('stop and halt', () => {
 
     await receiver?.onHalt();
     held.letGo({ ok: true, value: { messageId: 1, destinationFailed: true }, error: null });
-    await vi.waitFor(() => { expect(topic.isSubscribed).toBe(false); });
+    await vi.waitFor(() => { expect(topic.isSubscribed).toBe(false); }, UNIT_WAIT);
 
     expect(topic.committed).toBe(0);
     receiver = null;
@@ -480,7 +481,7 @@ describe('stop and halt', () => {
     await receiver?.onHalt();
     expect((await stopping)?.ok).toBe(true);
     held.letGo(stored(1));
-    await vi.waitFor(() => { expect(topic.committed).toBe(1); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(1); }, UNIT_WAIT);
     receiver = null;
   });
 });
@@ -499,13 +500,13 @@ describe('halt then start again', () => {
       return stored(calls);
     };
     await start(topic, dispatch);
-    await vi.waitFor(() => { expect(calls).toBe(1); });
+    await vi.waitFor(() => { expect(calls).toBe(1); }, UNIT_WAIT);
     await receiver?.onHalt();
     const starting = receiver?.onStart();
     releaseFirst?.();
     expect((await starting)?.ok).toBe(true);
     topic.produce('MSH|2');
-    await vi.waitFor(() => { expect(topic.committed).toBe(2); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(2); }, UNIT_WAIT);
     await new Promise((r) => setTimeout(r, 20));
     expect(offered).toEqual(['MSH|1', 'MSH|2']);
   });
@@ -527,10 +528,10 @@ describe('halt then start again', () => {
     } finally {
       vi.useRealTimers();
     }
-    await vi.waitFor(() => { expect(held.offered).toEqual(['MSH|1', 'MSH|1']); });
+    await vi.waitFor(() => { expect(held.offered).toEqual(['MSH|1', 'MSH|1']); }, UNIT_WAIT);
     expect(log.warnings.some((w) => w.msg.includes('may be read again'))).toBe(true);
     held.letGo(stored(1));
-    await vi.waitFor(() => { expect(topic.committed).toBe(1); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(1); }, UNIT_WAIT);
   });
 
   it('an undeploy waits for the record a halt left in hand, which another deployment would read', async () => {
@@ -653,7 +654,7 @@ describe('charset', () => {
     receiver = new KafkaReceiver(config, subscribe, log.logger, 5);
     receiver.setDispatcher(p.dispatch);
     await receiver.onStart();
-    await vi.waitFor(() => { expect(topic.committed).toBe(1); });
+    await vi.waitFor(() => { expect(topic.committed).toBe(1); }, UNIT_WAIT);
     const warning = log.warnings.find((w) => w.msg.includes('not valid UTF-8'));
     expect(warning).toBeDefined();
     expect(JSON.stringify(warning)).not.toContain('P�');

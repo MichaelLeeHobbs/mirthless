@@ -1,4 +1,9 @@
+import { configure } from '@testing-library/react';
 import { vi } from 'vitest';
+import { UNIT_WAIT_MS } from '../../test-limits.js';
+
+// For `waitFor` and every `findBy` query, which give up after one second otherwise (#786).
+configure({ asyncUtilTimeout: UNIT_WAIT_MS });
 
 // Monaco cannot run in jsdom (it needs real layout and web workers). Components
 // that contain an editor still render: the editor itself stays on its loading
