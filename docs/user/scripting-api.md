@@ -300,7 +300,7 @@ The returned object exposes:
 | `getText(path)` | Like `get`, but decodes HL7 escape sequences: `Smith \T\ Sons` is returned as `Smith & Sons`, and the line break `\.br\` as a line feed. Use it to read free text. `get` returns the value as it is encoded in the message. |
 | `set(path, value)` | Replace whatever the path names: `set('PID.5', 'SMITH^ANNA')` replaces the whole field with every repetition and component, `set('PID.3[2]', ...)` one repetition, `set('PID.5.2', ...)` one component. Nothing that was there before is left behind, and `set('PID.5', '')` empties the field. `^`, `~` and `&` in the value are kept, so a composite can be set in one call (`msg.set('OBX.3', 'CODE^Text')`). A `|` or a line break is always encoded so it cannot add fields or segments. |
 | `setText(path, value)` | Store free text: every delimiter in the value is encoded, so it stays one value whatever it contains. |
-| `isNull(path)` | Whether everything at the path is the explicit null `""`. In HL7 that says "delete what you have", where an empty field says "no change". `get` gives `""` for it, the two quotes. |
+| `isNull(path)` | Whether everything at the path is the explicit null `""`. In HL7 that says "delete what you have", where an empty field says "no change". `get` and `find` give `""` for it, the two quotes. |
 | `setNull(path)` | Write the explicit null, in place of everything at the path: `msg.setNull('PID.13')`. |
 | `delete(path)` | Remove a field. |
 | `toString()` | Serialize back to an HL7 string. |
