@@ -17,7 +17,8 @@ export interface PoolLimits {
 const MEMORY_LIMIT_MB = { MIN: 256, MAX: 1_024 } as const;
 const PER_CHANNEL = { MIN: 2, MAX: 6 } as const;
 const CHANNELS_AT_FULL_USE = 3;
-/** Resident, once warm, with its guard. */
+/** What the server needs for itself. Both are resident memory from the soak test. */
+const SERVER_MB = 448;
 const PROCESS_MB = 96;
 const MAX_CROSSING_MB = 256;
 /** One script may fill no more of the server's heap, and all that one channel can compute at once no more than half. */
@@ -46,7 +47,7 @@ function clamp(value: number, { MIN, MAX }: { readonly MIN: number; readonly MAX
 
 export function poolLimits({ cores, memoryMb, heapMb }: Machine, memoryLimitMb?: number): PoolLimits {
   const wanted = CHANNELS_AT_FULL_USE * clamp(cores - 1, PER_CHANNEL);
-  const processes = Math.max(CHANNELS_AT_FULL_USE, Math.min(wanted, Math.floor(memoryMb / PROCESS_MB)));
+  const processes = Math.max(CHANNELS_AT_FULL_USE, Math.min(wanted, Math.floor((memoryMb - SERVER_MB) / PROCESS_MB)));
   const perChannel = Math.floor(processes / CHANNELS_AT_FULL_USE);
   return {
     memoryLimitMb: memoryLimitMb ?? Math.floor(clamp(memoryMb / 4, MEMORY_LIMIT_MB)),

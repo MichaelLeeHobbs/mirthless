@@ -7,7 +7,8 @@ const process = (...runs: readonly string[]): PooledProcess => ({
 
 describe('poolLimits', () => {
   it.each([
-    ['a small container', { cores: 1, memoryMb: 512, heapMb: 256 }, { memoryLimitMb: 256, processes: 5, perChannel: 1, crossingMb: 64 }],
+    ['a small container', { cores: 1, memoryMb: 512, heapMb: 256 }, { memoryLimitMb: 256, processes: 3, perChannel: 1, crossingMb: 64 }],
+    ['one with room for more', { cores: 4, memoryMb: 1_024, heapMb: 560 }, { memoryLimitMb: 256, processes: 6, perChannel: 2, crossingMb: 140 }],
     ['one with less memory than that', { cores: 1, memoryMb: 200, heapMb: 100 }, { memoryLimitMb: 256, processes: 3, perChannel: 1, crossingMb: 25 }],
     ['a server of 4 cores', { cores: 4, memoryMb: 2_048, heapMb: 1_024 }, { memoryLimitMb: 512, processes: 9, perChannel: 3, crossingMb: 170 }],
     ['a large one', { cores: 64, memoryMb: 65_536, heapMb: 4_144 }, { memoryLimitMb: 1_024, processes: 18, perChannel: 6, crossingMb: 256 }],
