@@ -9,7 +9,7 @@ export type {
   ConnectorMessage,
   ConnectorResponse,
 } from './base.js';
-export { DISPATCH_STATUS } from './base.js';
+export { DISPATCH_STATUS, UnsendableError } from './base.js';
 
 export { readAnswer } from './answer.js';
 

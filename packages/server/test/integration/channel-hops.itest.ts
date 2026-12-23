@@ -95,7 +95,7 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
       properties: { initialState: 'STARTED', messageStorageMode: 'PRODUCTION' }, sourceConnectorType: source,
       sourceConnectorProperties: source === 'CHANNEL' ? {} : { script: 'return null;', pollingIntervalMs: 3_600_000 },
       transformers: transformer === undefined ? [] : [{ inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', steps: [{ type: 'JAVASCRIPT', script: transformer }] }],
-      destinations: [{ name: 'Next', retryIntervalMs: 100, retryCount: 1, ...destination }],
+      destinations: [{ name: 'Next', retryIntervalMs: 100, retryCount: 0, ...destination }],
     }), actor));
     created.push(id);
     return id;
@@ -145,6 +145,30 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     unwrap(await engineMod.getEngine().sendMessage(id, HL7));
 
     await endsAtTheLimit([id]);
+  });
+
+  it('does not hold the queue of a JavaScript destination that is refused, which gives up at once (#588)', async () => {
+    const id = await createRouted({
+      name: `itest-588-held-${randomUUID()}`, source: 'JAVASCRIPT',
+      destination: { connectorType: 'JAVASCRIPT', queueMode: 'ALWAYS', properties: { script: "if (rawData === 'refused') await routeMessage('anywhere', rawData);" } },
+    });
+    const { MessageService } = mods;
+    for (const [content, sourceMap] of [['refused', { connectorType: 'SCRIPT', channelHops: MAX_HOPS }], ['behind it', {}]] as const) {
+      const { messageId } = unwrap(await MessageService.initializeMessage(id, 'itest', 'Source', [
+        { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content, dataType: 'HL7V2' },
+        { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: JSON.stringify(sourceMap), dataType: 'JSON' },
+      ]));
+      unwrap(await MessageService.createConnectorMessage(id, messageId, 1, 'Next', 'QUEUED'));
+      unwrap(await MessageService.storeContent(id, messageId, 1, CONTENT_TYPE.SENT, content, 'HL7V2'));
+      unwrap(await MessageService.storeContent(id, messageId, 1, CONTENT_TYPE.CHANNEL_MAP, '{}', 'JSON'));
+      unwrap(await MessageService.markProcessed(id, messageId));
+    }
+
+    unwrap(await deployment.DeploymentService.deploy(id, actor));
+
+    await vi.waitFor(async () => {
+      expect(await sends([id])).toEqual([{ status: 'ERROR', error: expect.stringContaining('routing loop') }, { status: 'SENT', error: null }]);
+    }, WAIT);
   });
 
   /** A channel that takes plain text and passes it on to another, which ends there. */

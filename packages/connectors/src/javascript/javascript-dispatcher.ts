@@ -1,12 +1,12 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
+import { isUnsendable, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { scriptText } from './script-text.js';
 
 export interface JavaScriptDispatcherConfig {
   readonly script: string;
 }
 
-/** Supplied by the engine: runs the script in its sandbox. */
+/** Supplied by the engine: runs the script in its sandbox. An `UnsendableError` says that no other run can do better. */
 export type DestScriptRunner = (
   script: string,
   content: string,
@@ -66,6 +66,7 @@ export class JavaScriptDispatcher implements DestinationConnectorRuntime {
           status: 'ERROR' as const,
           content: '',
           errorMessage: result.error.message,
+          ...(isUnsendable(result.error) ? { final: true as const } : {}),
         };
       }
 

@@ -38,7 +38,9 @@ import {
   type QueueConsumerConfig,
   type LoadedAlert,
   type ResponseSource,
+  isRefusedCall,
   parseForSandbox,
+  RefusedCallError,
   reportUnsaved,
   ScriptRunLog,
   type ScriptLogSink,
@@ -59,6 +61,7 @@ import {
   hopsIn,
   onNextHop,
   SCRIPT_HAND_OFF,
+  UnsendableError,
   withHopsOf,
   type DispatchStatus,
   type ConnectorMessage,
@@ -635,7 +638,7 @@ function forScript<T>(call: string, result: Result<T>): T {
   if (result.ok) return result.value;
   const record = errorInfo(result.error);
   if (record['statement'] !== undefined) logger.error({ ...record, call }, 'A call that a script made failed in the database');
-  throw new Error(result.error.message);
+  throw isRefusedCall(result.error) ? result.error : new Error(result.error.message);
 }
 
 /** Validates script input with Zod; service errors are thrown into the script. */
@@ -764,7 +767,7 @@ export class EngineManager {
   async routeMessage(channelName: string, rawData: string): Promise<Result<SourceDispatchOutcome>> {
     return tryCatch(async () => {
       const refusal = hopRefusal(channelName);
-      if (refusal !== null) throw new Error(refusal);
+      if (refusal !== null) throw new RefusedCallError(refusal);
       const targetId = this.resolveChannelIdByName(channelName);
       if (!targetId) {
         throw new Error(`routeMessage: no deployed channel named "${channelName}"`);
@@ -1711,6 +1714,8 @@ export class EngineManager {
         if (run !== null && store.storeScriptLog) {
           await reportUnsaved([store.storeScriptLog(channel.id, messageId, metaDataId, run)], { channelId: channel.id, messageId, metaDataId, what: 'what a script logged' }, logStoreFailure);
         }
+        // Refused again at each retry, it would hold the queue for good (D-468).
+        if (!execResult.ok && isRefusedCall(execResult.error)) return tryCatch(() => { throw new UnsendableError(execResult.error.message); });
         if (!execResult.ok) return execResult;
         return { ok: true as const, value: execResult.value.returnValue, error: null };
       }, reads.value);

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { stderr } from '@galvanigraph/core-util';
-import type { ConnectorMessage } from '../../base.js';
+import { stderr, tryCatch } from '@galvanigraph/core-util';
+import { UnsendableError, type ConnectorMessage } from '../../base.js';
 import { JavaScriptDispatcher, type JavaScriptDispatcherConfig, type DestScriptRunner } from '../javascript-dispatcher.js';
 
 function makeConfig(overrides?: Partial<JavaScriptDispatcherConfig>): JavaScriptDispatcherConfig {
@@ -150,6 +150,17 @@ describe('JavaScriptDispatcher.send', () => {
       expect(result.value.status).toBe('ERROR');
       expect(result.value.errorMessage).toBe('bad script');
     }
+  });
+
+  it('says that no retry can help only when the engine says so (D-468)', async () => {
+    const dispatcher = new JavaScriptDispatcher(makeConfig());
+    await dispatcher.onStart();
+
+    dispatcher.setScriptRunner(async () => tryCatch(() => { throw new UnsendableError('routing loop'); }));
+    expect(await dispatcher.send(makeMessage(), makeSignal())).toMatchObject({ value: { status: 'ERROR', errorMessage: 'routing loop', final: true } });
+
+    dispatcher.setScriptRunner(makeFailingRunner('routing loop'));
+    expect((await dispatcher.send(makeMessage(), makeSignal())).value).not.toHaveProperty('final');
   });
 
   it('fails when not started', async () => {

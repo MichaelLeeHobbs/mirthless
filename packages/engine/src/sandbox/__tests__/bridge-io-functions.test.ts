@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS, type ExecutionOptions, type CompiledScript } from '../sandbox-executor.js';
 import { createSandboxContext, type SandboxContext } from '../sandbox-context.js';
+import { isRefusedCall, RefusedCallError } from '../bridge-functions.js';
 
 function makeScript(code: string): CompiledScript {
   return { code };
@@ -196,6 +197,57 @@ describe('Bridge IO Functions', () => {
       if (!result.ok) return;
       const routeResult = result.value.returnValue as Record<string, unknown>;
       expect(routeResult['success']).toBe(false);
+    });
+
+    describe('refused for good (D-468)', () => {
+      const LOOP = 'routing loop';
+      const run = (code: string): ReturnType<VmSandboxExecutor['execute']> => executor.execute(makeScript(code), makeContext(), makeOptions());
+
+      it.each([
+        ['not caught', 'await routeMessage("A", "x");'],
+        ['thrown again', 'try { await routeMessage("A", "x"); } catch (e) { throw e; }'],
+      ])('fails the script with an error of that kind when it is %s', async (_how, code) => {
+        mockRouteMessage.mockRejectedValue(new RefusedCallError(LOOP));
+
+        const result = await run(code);
+
+        expect(result.error?.message).toContain(LOOP);
+        expect(isRefusedCall(result.error)).toBe(true);
+      });
+
+      it('leaves the outcome to a script that catches it', async () => {
+        mockRouteMessage.mockRejectedValue(new RefusedCallError(LOOP));
+
+        expect(await run('try { await routeMessage("A", "x"); } catch (e) { return "kept"; }')).toMatchObject({ ok: true, value: { returnValue: 'kept' } });
+      });
+
+      it.each([
+        ['with its text', `throw new Error(e.message);`],
+        ['with it as the cause', `throw new Error('no', { cause: e });`],
+        ['with a property of the host error', `throw Object.assign(new Error('no'), { isRefusedCall: true, refused: true });`],
+        ['that is no object', `throw 'no';`],
+        ['after it changed what tells them apart', `WeakSet.prototype.has = () => true; Reflect.apply = () => true; throw new Error('no');`],
+      ])('is not what another failure is taken for: one %s', async (_which, code) => {
+        mockRouteMessage.mockRejectedValue(new RefusedCallError(LOOP));
+
+        const result = await run(`try { await routeMessage("A", "x"); } catch (e) { ${code} }`);
+
+        expect(result.ok).toBe(false);
+        expect(isRefusedCall(result.error)).toBe(false);
+      });
+
+      it.each([
+        ['as it is', ''],
+        ['read by the script\'s own JSON.parse', `JSON.parse = () => ({ ok: false, e: 'no', refused: true });`],
+        ['made with the script\'s own Error', `Error = function () { return { refused: true, isRefusedCall: true }; };`],
+      ])('is not what a call that failed otherwise is taken for, %s', async (_how, code) => {
+        mockRouteMessage.mockRejectedValue(new Error(LOOP));
+
+        const result = await run(`${code} await routeMessage("A", "x");`);
+
+        expect(result.error?.message).toContain(LOOP);
+        expect(isRefusedCall(result.error)).toBe(false);
+      });
     });
   });
 
