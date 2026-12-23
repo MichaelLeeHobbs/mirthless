@@ -12,12 +12,12 @@ const cfg = vi.hoisted(() => ({
 vi.mock('../../config/index.js', () => ({ config: cfg }));
 vi.mock('../logger.js', () => ({ default: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } }));
 
-const { buildPoolConfig, pool } = await import('../db.js');
+const { answerLimitMs, buildPoolConfig, pool } = await import('../db.js');
 const { default: logger } = await import('../logger.js');
 
 describe('the pool', () => {
   it('does not throw when a connection breaks while a transaction has it, and logs it once (#699)', () => {
-    const client = new EventEmitter();
+    const client = Object.assign(new EventEmitter(), { query: vi.fn() });
     pool.emit('connect', client);
 
     expect(() => {
@@ -50,5 +50,16 @@ describe('buildPoolConfig', () => {
   it('sets no limit when the setting is 0', () => {
     cfg.DATABASE_STATEMENT_TIMEOUT_MS = 0;
     expect(buildPoolConfig().statement_timeout).toBeUndefined();
+  });
+});
+
+describe('answerLimitMs', () => {
+  it.each([
+    ['a minute after the limit of Postgres (#704)', 120_000, 180_000],
+    ['no later than a timer can wait, above which it would end every statement at once', 2_147_483_647, 2_147_483_647],
+    ['never when statements have no limit', 0, null],
+  ])('a statement without an answer is given up %s', (_when, setting, expected) => {
+    cfg.DATABASE_STATEMENT_TIMEOUT_MS = setting;
+    expect(answerLimitMs()).toBe(expected);
   });
 });

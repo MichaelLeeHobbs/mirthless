@@ -140,7 +140,7 @@ describe('ChannelDispatcher.send', () => {
 
     const result = await dispatcher.send(makeMessage({ variables: {} }), makeSignal());
 
-    expect(result.ok && result.value).toMatchObject({ status: 'ERROR', errorMessage: expect.stringContaining('${destinationChannelId}') });
+    expect(result.ok && result.value).toMatchObject({ status: 'ERROR', errorMessage: expect.stringContaining('${destinationChannelId}'), final: true });
   });
 
   it('breaks a channel routing loop instead of recursing forever', async () => {

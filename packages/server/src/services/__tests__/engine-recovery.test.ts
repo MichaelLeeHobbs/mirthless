@@ -1020,6 +1020,19 @@ describe('EngineManager recovery', () => {
       }
     });
 
+    it('a send is left to the timeout set on its destination', async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        const { engine, deployed, done } = await recovering({ connectorType: 'HTTP' });
+        expect(timeout).not.toHaveBeenCalled();
+        await deployed.runtime.halt();
+        await done;
+        await engine.dispose();
+      } finally {
+        timeout.mockRestore();
+      }
+    });
+
     it.each([
       ['delivered', ok({ status: 'SENT', content: 'ACK' }), 'SENT'],
       ['refused', ok({ status: 'ERROR', content: 'NAK', errorMessage: 'refused' }), 'ERROR'],

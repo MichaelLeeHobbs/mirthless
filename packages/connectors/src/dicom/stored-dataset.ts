@@ -1,14 +1,15 @@
 import * as fs from 'node:fs/promises';
 import pkg from 'dcmjs-dimse';
 import { UnsendableError } from '../base.js';
-import { explicitToImplicit, MAX_UID_LENGTH, readDicomFile, readableDataset } from './dicom-file.js';
+import { explicitToImplicit, imageUids, MAX_UID_LENGTH, readableDataset, readDicomFile } from './dicom-file.js';
 import { fileHash, withoutPath } from './image-path.js';
 
 const { Dataset, constants } = pkg;
 const { TransferSyntax } = constants;
 
-/** The library cuts a longer one in the C-STORE command, which then names another instance than the dataset does (#482). */
-function checkLength(name: string, uid: string): void {
+/** The library cuts a longer one in the C-STORE command, and drops the characters a UID may not hold, so the command would name another instance than the dataset does (#482, #565). */
+function checkUid(name: string, uid: string): void {
+  if (/[^0-9.]/.test(uid)) throw new UnsendableError(`The image's ${name} holds other characters than digits and dots; the image was not sent`);
   if (uid.length <= MAX_UID_LENGTH) return;
   throw new UnsendableError(`The image's ${name} is longer than the ${String(MAX_UID_LENGTH)} characters DICOM allows; the image was not sent`);
 }
@@ -27,14 +28,10 @@ export class StoredDataset extends Dataset {
       throw new Error(`DICOM file ${fileHash(filePath)} cannot be read: ${withoutPath(err, []).message}`);
     });
     const { dataset, transferSyntax } = readDicomFile(bytes);
-    const head = new Dataset(readableDataset(dataset, transferSyntax), transferSyntax, { untilTag: '00080018', includeUntilTagValue: true });
-    const { SOPClassUID, SOPInstanceUID } = head.getElements();
-    if (typeof SOPClassUID !== 'string' || typeof SOPInstanceUID !== 'string' || SOPClassUID === '' || SOPInstanceUID === '') {
-      throw new Error('The DICOM file has no SOP Class UID or no SOP Instance UID');
-    }
-    checkLength('SOP Class UID', SOPClassUID);
-    checkLength('SOP Instance UID', SOPInstanceUID);
-    return new StoredDataset(dataset, transferSyntax, { SOPClassUID, SOPInstanceUID });
+    const { sopClass, sopInstance } = imageUids(readableDataset(dataset, transferSyntax), transferSyntax);
+    checkUid('SOP Class UID', sopClass);
+    checkUid('SOP Instance UID', sopInstance);
+    return new StoredDataset(dataset, transferSyntax, { SOPClassUID: sopClass, SOPInstanceUID: sopInstance });
   }
 
   override getDenaturalizedDataset(): Buffer {

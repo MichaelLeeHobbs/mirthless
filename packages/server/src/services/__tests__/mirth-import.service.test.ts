@@ -645,7 +645,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     ['Auto-generate (Before processing)', 'AUTO_BEFORE'],
     ['Auto-generate (After source transformer)', 'AUTO_AFTER_TRANSFORMER'],
     ['Auto-generate (Destinations completed)', 'AUTO_AFTER_DESTINATIONS'],
-  ])('maps "Respond from" %s to %s with the listener sending its own ACK', (variable, mode) => {
+  ])('maps "Respond from" %s to %s, with a listener that relays no response', (variable, mode) => {
     const channel = convert4x((x) => x.replace('<responseVariable>Postprocessor</responseVariable>', `<responseVariable>${variable}</responseVariable>`));
     expect(channel.responseMode).toBe(mode);
     expect(channel.sourceConnectorProperties['responseMode']).toBe('AUTO_ACK');
@@ -706,7 +706,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       vendor: 'postgresql', host: 'db.example.org', port: 5433, database: 'partner', tls: true, username: 'mirth', password: '0123', query: 'INSERT INTO t (a) VALUES (${mrn})',
     });
     expect(channel.sourceConnectorProperties).toEqual({
-      vendor: 'postgresql', host: 'db.example.org', database: 'orders', username: 'mirth', password: 'pw',
+      vendor: 'postgresql', host: 'db.example.org', database: 'orders', tls: true, username: 'mirth', password: 'pw',
       selectQuery: 'SELECT id FROM o', updateQuery: 'UPDATE o SET s = 1 WHERE id = ${id}', updateMode: 'ON_SUCCESS',
       pollingIntervalMs: 2000, processBatch: true,
     });
@@ -740,15 +740,15 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
   });
 
   it.each([
-    ['jdbc:mysql://partner.example.org:3307/results', 'mysql', { host: 'partner.example.org', port: 3307, database: 'results' }],
+    ['jdbc:mysql://partner.example.org:3307/results', 'mysql', { host: 'partner.example.org', port: 3307, database: 'results', tls: true }],
     ['jdbc:mariadb://partner.example.org/results', 'mysql', { host: 'partner.example.org', database: 'results' }],
     ['jdbc:sqlserver://partner.example.org:1433;databaseName=results', 'sqlserver', { host: 'partner.example.org', port: 1433, database: 'results' }],
     ['jdbc:sqlserver://partner.example.org;encrypt=true;database=results', 'sqlserver', { host: 'partner.example.org', database: 'results' }],
     ['jdbc:sqlserver://partner.example.org\\LAB:1433', 'sqlserver', { host: 'partner.example.org\\LAB', port: 1433 }],
     // Configuration map references stay as written for the deploy to resolve (#227).
-    ['jdbc:postgresql://${DB_HOST}:${DB_PORT}/lab', 'postgresql', { host: '${DB_HOST}', port: '${DB_PORT}', database: 'lab' }],
-    ['jdbc:postgresql://dbhost:${DB_PORT}/orders', 'postgresql', { host: 'dbhost', port: '${DB_PORT}', database: 'orders' }],
-    ['jdbc:mysql://${DB_HOST}/${DB_NAME}', 'mysql', { host: '${DB_HOST}', database: '${DB_NAME}' }],
+    ['jdbc:postgresql://${DB_HOST}:${DB_PORT}/lab', 'postgresql', { host: '${DB_HOST}', port: '${DB_PORT}', database: 'lab', tls: true }],
+    ['jdbc:postgresql://dbhost:${DB_PORT}/orders', 'postgresql', { host: 'dbhost', port: '${DB_PORT}', database: 'orders', tls: true }],
+    ['jdbc:mysql://${DB_HOST}/${DB_NAME}', 'mysql', { host: '${DB_HOST}', database: '${DB_NAME}', tls: true }],
     ['jdbc:sqlserver://${DB_HOST}:${DB_PORT};databaseName=results', 'sqlserver', { host: '${DB_HOST}', port: '${DB_PORT}', database: 'results' }],
   ])('takes the database vendor from the JDBC URL %s', (url, vendor, location) => {
     const writer = `<properties class="com.mirth.connect.connectors.jdbc.DatabaseDispatcherProperties" version="4.5.0"><url>${url}</url><query>INSERT INTO t (a) VALUES (\${mrn})</query></properties>`;
@@ -770,7 +770,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.js\.JavaScriptDispatcherProperties"[\s\S]*?<\/properties>/, () => xml);
     const withReader = (xml: string) => (x: string): string =>
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, () => xml);
-    const databaseWarnings = (warnings: readonly string[]): readonly string[] => warnings.filter((w) => /Database (Reader|Writer)/.test(w) && !/rows arrive as JSON|uses TLS in Mirth when/.test(w));
+    const databaseWarnings = (warnings: readonly string[]): readonly string[] => warnings.filter((w) => /Database (Reader|Writer)/.test(w) && !/rows arrive as JSON|TLS in Mirth when/.test(w));
 
     it.each([
       ['jdbc:sqlserver://db:1433;databaseName=lab', 'sqlserver'],

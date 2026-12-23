@@ -2,6 +2,7 @@
 
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
+import { fillAddress } from '../address.js';
 import { attemptSend, fillVariables, variableNames } from '../base.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { withTimeoutSignal } from '../timeout.js';
@@ -59,10 +60,7 @@ export class KafkaDispatcher implements DestinationConnectorRuntime {
       if (!producer) throw new Error('Dispatcher not started');
       if (signal.aborted) throw new Error('Send aborted');
 
-      const topic = fillVariables(this.config.topic, message);
-      if (topic.includes('${')) {
-        return { status: 'ERROR' as const, content: '', errorMessage: `Topic ${this.config.topic} names a variable this message does not have` };
-      }
+      const topic = fillAddress(this.config.topic, message);
       const key = this.config.messageKey ? fillVariables(this.config.messageKey, message) : '';
       const headers: Record<string, Buffer> = {};
       for (const [name, value] of Object.entries(this.config.headers)) {

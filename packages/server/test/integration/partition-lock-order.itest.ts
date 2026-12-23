@@ -124,6 +124,14 @@ describeIntegration('A new channel and what reads or writes several message tabl
     expect(found.map((m) => [m.id, m.interruptedRuns])).toEqual([[messageId, 0]]);
   });
 
+  it('a channel that handed a message on reads what became of it', async () => {
+    const messageId = await message('SENT', 'ERROR');
+
+    const state = unwrap(await duringCreation('messages', () => mods.MessageService.sourceState(channelId, messageId)));
+
+    expect(state).toMatchObject({ status: 'SENT', routed: true });
+  });
+
   it('messages are deleted', async () => {
     const { deleteMessagesByIds } = await import('../../src/services/message-delete-helper.js');
     const messageId = await message('SENT');

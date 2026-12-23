@@ -159,20 +159,17 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     try {
       const { id } = await stoppedChannel({}, {
         transformers: [],
-        destinations: [{ name: 'Partner', connectorType: 'JAVASCRIPT', properties: { script: `${guard.replaceAll('Lab Results', target.name)}\n${WAITS_FOR_THE_LOCK} return result.response;` } }],
+        destinations: [{ name: 'Partner', connectorType: 'JAVASCRIPT', queueMode: 'ALWAYS', properties: { script: `${guard.replaceAll('Lab Results', target.name)}\n${WAITS_FOR_THE_LOCK} return result.response;` } }],
       });
       const { ChannelDependencyService } = await import('../../src/services/channel-dependency.service.js');
       unwrap(await ChannelDependencyService.setDependencies(id, { dependsOnChannelIds: [target.id] }));
       const messageId = await unfinishedMessage(id);
-      unwrap<unknown>(await MessageService.updateConnectorMessageStatus(id, messageId, 0, 'TRANSFORMED'));
-      unwrap(await MessageService.createConnectorMessage(id, messageId, 1, 'Partner', 'RECEIVED'));
-      unwrap(await MessageService.storeContent(id, messageId, 1, CONTENT_TYPE.SENT, 'order', 'RAW'));
 
       await startAndDie(mods.pool);
       expect(await messagesOf(target.id)).toHaveLength(1);
       expect(await restart()).toBeNull();
 
-      await vi.waitFor(async () => { expect(await messagesOf(id)).toEqual([{ id: messageId, processed: true }]); }, WAIT);
+      await vi.waitFor(async () => { expect(await connectorsOf(id)).toContainEqual({ message: messageId, connector: 1, status: 'SENT' }); }, WAIT);
       expect(await messagesOf(target.id)).toHaveLength(1);
       expect(unwrap(await MessageService.loadContent(id, messageId, 1, CONTENT_TYPE.RESPONSE))).toBe('filed');
     } finally {

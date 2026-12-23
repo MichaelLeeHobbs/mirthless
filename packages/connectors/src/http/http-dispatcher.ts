@@ -1,4 +1,5 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
+import { fillAddress, fillUrl } from '../address.js';
 import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { exchange, type Answer, type OutboundRequest } from '../http-exchange.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
@@ -64,9 +65,9 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
 
   /** Holds the credentials: never log it. */
   private requestFor(message: ConnectorMessage): OutboundRequest {
-    const url = new URL(fillVariables(this.config.url, message));
+    const url = new URL(fillUrl(this.config.url, message));
     for (const [name, value] of Object.entries(this.config.parameters ?? {})) {
-      url.searchParams.append(name, fillVariables(value, message));
+      url.searchParams.append(name, fillAddress(value, message));
     }
     const isHttps = this.config.scheme === 'HTTPS';
     if (isHttps && url.protocol !== 'https:') throw new Error('The mode is HTTPS, so the URL must start with https://');

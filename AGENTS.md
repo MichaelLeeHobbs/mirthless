@@ -58,7 +58,7 @@ Do NOT build features, abstractions, or flexibility that aren't explicitly requi
   - `redirectMessage` in `connectors/src/redirect.ts`: the ERROR text for a 3xx answer, which the HTTP and FHIR destinations never follow.
   - `createNodemailerTransport` in `connectors/src/smtp/smtp-dispatcher.ts` (exported from `@galvanigraph/connectors`): builds a nodemailer transport for the SMTP connector and the server's own mail. SMTP Test Connection (`connection-test.service.ts`) builds its options with `buildNodemailerOptions` from the same file, so it logs in as the connector does.
   - `unescapeControlChars` (typed `\n`, `\r`, `\t`, `\\` to the characters) and `isSecretSetting` (which settings hold secrets) in `core-util`. The web depends on core-util.
-  - `fillPlaceholders`, `recordLookup` and `placeholderNames` in `core-util/src/placeholders.ts`: every `${name}` template (D-275). A template with built-in names looks those up first and passes the rest to it.
+  - `fillPlaceholders`, `recordLookup` and `placeholderNames` in `core-util/src/placeholders.ts`: every `${name}` template (D-275). A template with built-in names looks those up first and passes the rest to it. In a setting that decides where a message goes, a destination fills with `fillAddress` or `fillUrl` in `connectors/src/address.ts`, which refuse the send for a name the message lacks (D-482).
   - `plural` in `web/src/lib/format.ts`: a number with its word.
   - `formatTimestampWith` in `web/src/lib/format.ts`: the missing/unparseable rule for any time on screen, with the screen's own view of a valid time (D-278).
   - `toDateTimeLocal` and `fromDateTimeLocal` in `web/src/lib/datetime-local.ts`: an ISO time as a `datetime-local` input's value and back. Pass the stored time as `saved`, so one nobody changed is sent back as stored. `sentDateTimeLocal` there is what to send: a value it cannot read goes as typed, for the server to refuse.
@@ -484,3 +484,10 @@ When creating diagrams, use **Mermaid** format with dark-mode-friendly colors.
 
 - CLI on Michael's Windows machine: `"/c/Program Files/GitHub CLI/gh.exe"`. Elsewhere use `gh` from the PATH, or the GitHub tools the session provides.
 - Account: MichaelLeeHobbs
+
+## Factory profile
+
+```
+tracker: github-issues
+host: github MichaelLeeHobbs/mirthless
+```

@@ -60,8 +60,8 @@ describe('toSourceOutcome', () => {
 });
 
 describe('toHandOffOutcome', () => {
-  it.each(['SOURCE', 'DESTINATION'] as const)('tells of no failure and gives no response under NONE (%s)', (errorStage) => {
-    expect(toHandOffOutcome({ messageId: 7, status: 'ERROR', errorStage, response: 'MSA|AE' }, 'NONE'))
+  it.each(['SOURCE', 'DESTINATION'] as const)('tells of no failure under NONE (%s)', (errorStage) => {
+    expect(toHandOffOutcome({ messageId: 7, status: 'ERROR', errorStage }, 'NONE'))
       .toEqual({ messageId: 7, status: 'PROCESSED', destinationFailed: true });
   });
 
@@ -102,7 +102,11 @@ describe('toResponseSource', () => {
     expect(toResponseSource('DESTINATION', 'To LIS')).toEqual({ kind: 'DESTINATION', destinationName: 'To LIS' });
   });
 
-  it.each([['DESTINATION', null], ['AUTO_AFTER_DESTINATIONS', null], ['NONE', 'To LIS']] as const)(
+  it('takes no response in NONE mode', () => {
+    expect(toResponseSource('NONE', 'To LIS')).toEqual({ kind: 'NONE' });
+  });
+
+  it.each([['DESTINATION', null], ['AUTO_AFTER_DESTINATIONS', null], ['AUTO_BEFORE', 'To LIS']] as const)(
     'leaves the default (first destination response) for %s with destination %s',
     (mode, name) => {
       expect(toResponseSource(mode, name)).toBeUndefined();

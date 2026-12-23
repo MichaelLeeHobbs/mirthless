@@ -3,7 +3,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
-import { MessageProcessor, type DestinationConfig, type MessageStore, type PipelineConfig } from '../message-processor.js';
+import { MessageProcessor, type DestinationConfig, type MessageStore, type PipelineConfig, type StoreReadFailure } from '../message-processor.js';
 import { QueueConsumer } from '../../runtime/queue-consumer.js';
 import { DestinationRedispatcher } from '../../runtime/destination-redispatcher.js';
 import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor } from '../../sandbox/sandbox-executor.js';
@@ -84,6 +84,9 @@ type Delivery = 'direct' | 'from the queue' | 'after a server stop';
 interface Run {
   readonly store: Kept;
   readonly alerts: string[];
+  readonly unread: StoreReadFailure[];
+  readonly send: ReturnType<typeof vi.fn>;
+  readonly halt: () => Promise<void>;
   readonly deliver: () => Promise<void>;
 }
 
@@ -91,15 +94,16 @@ interface Run {
 async function routed(delivery: Delivery, destination: DestinationConfig, overrides: Partial<PipelineConfig> = {}): Promise<Run> {
   const store = memoryStore();
   const alerts: string[] = [];
+  const unread: StoreReadFailure[] = [];
   const onError: PipelineConfig['onError'] = async ({ errorMessage }) => { alerts.push(errorMessage); };
   const destinations = [{ ...destination, queueMode: delivery === 'from the queue' ? 'ALWAYS' as const : 'NEVER' as const }];
   const send = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: 'ACK' }));
   if (delivery === 'after a server stop') send.mockImplementationOnce(() => { throw new Error('the server stopped'); });
   const processor = new MessageProcessor(new VmSandboxExecutor(), store, send, {
-    channelId: CHANNEL, serverId: 's', dataType: 'RAW', scripts: { sourceTransformer: { code: "channelMap.mrn = 'of the source';" } }, destinations, onError, ...overrides,
+    channelId: CHANNEL, serverId: 's', dataType: 'RAW', scripts: { sourceTransformer: { code: "channelMap.mrn = 'of the source';" } }, destinations, onError, onReadFailure: (failure) => { unread.push(failure); }, ...overrides,
   }, DEFAULT_EXECUTION_OPTIONS);
   await processor.processMessage({ rawContent: 'the message', sourceMap: { from: 'clinic' } }, noDeadline());
-  alerts.length = 0;
+  if (delivery !== 'direct') alerts.length = 0;
   const { transformLaterResponse: transformResponse } = processor;
   const queue = new QueueConsumer(
     { channelId: CHANNEL, metaDataId: LAB, serverId: 's', retryCount: 0, retryIntervalMs: 0, batchSize: 1, pollIntervalMs: 1, onError, transformResponse }, store, send,
@@ -112,7 +116,7 @@ async function routed(delivery: Delivery, destination: DestinationConfig, overri
     if (delivery === 'from the queue') await queue.poll();
     if (delivery === 'after a server stop') expect(await recovery.redispatch({ messageId: MESSAGE, metaDataId: LAB, status: 'RECEIVED' })).toMatchObject({ ok: true, value: 'SENT' });
   };
-  return { store, alerts, deliver };
+  return { store, alerts, unread, send, halt: () => queue.halt(), deliver };
 }
 
 const LATER = ['from the queue', 'after a server stop'] as const;
@@ -130,7 +134,6 @@ describe('A response transformer', () => {
 
   it.each(['direct', ...LATER] as const)('that fails leaves the message delivered, with the reason and an alert: %s', async (delivery) => {
     const { store, alerts, deliver } = await routed(delivery, lab("throw new Error('no such code');"));
-    if (delivery === 'direct') return expect(store.of(LAB, CONTENT_TYPE.PROCESSING_ERROR)).toContain('no such code');
     await deliver();
 
     expect(store.status.get(LAB)).toBe('SENT');
@@ -156,6 +159,41 @@ describe('A response transformer', () => {
     await deliver();
 
     expect(store.of(LAB, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('read ACK');
+  });
+
+  it('runs before the message reads SENT, from the queue', async () => {
+    const { store, deliver } = await routed('from the queue', lab('return msg;'));
+    const { storeContent } = store;
+    let during: string | undefined;
+    store.storeContent = async (c, m, metaDataId, contentType, content, dataType) => {
+      if (contentType === CONTENT_TYPE.RESPONSE_TRANSFORMED) during = store.status.get(LAB);
+      return storeContent(c, m, metaDataId, contentType, content, dataType);
+    };
+    await deliver();
+
+    expect(during).toBe('QUEUED');
+    expect(store.status.get(LAB)).toBe('SENT');
+  });
+
+  it('that a halt ends leaves the message delivered, and sent once', async () => {
+    const { store, send, halt, deliver } = await routed('from the queue', lab('await new Promise(() => {});'));
+    const delivering = deliver();
+    await vi.waitFor(() => { expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('ACK'); });
+    await halt();
+    await delivering;
+
+    expect(store.status.get(LAB)).toBe('SENT');
+    expect(store.of(LAB, CONTENT_TYPE.PROCESSING_ERROR)).toContain('responseTransformer');
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('that runs removes why an earlier delivery of the same message failed', async () => {
+    const { store, deliver } = await routed('from the queue', lab('return msg;'));
+    await store.storeContent(CHANNEL, MESSAGE, LAB, CONTENT_TYPE.PROCESSING_ERROR, 'of the first delivery', 'TEXT');
+    await deliver();
+
+    expect(store.of(LAB, CONTENT_TYPE.PROCESSING_ERROR)).toBeUndefined();
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('ACK');
   });
 
   it('replaces what it left at an earlier delivery of the same message', async () => {
@@ -193,13 +231,15 @@ describe('A response transformer', () => {
   });
 
   it('that cannot read what is stored says so, and the message is not sent again', async () => {
-    const { store, deliver } = await routed('from the queue', lab(READS_ALL));
+    const { store, unread, deliver } = await routed('from the queue', lab(READS_ALL));
     const { loadContent } = store;
+    const down = failed('db down');
     store.loadContent = async (c, m, metaDataId, contentType) =>
-      (contentType === CONTENT_TYPE.RAW ? failed('db down') : loadContent(c, m, metaDataId, contentType));
+      (contentType === CONTENT_TYPE.RAW ? down : loadContent(c, m, metaDataId, contentType));
     await deliver();
 
-    expect(store.of(LAB, CONTENT_TYPE.PROCESSING_ERROR)).toContain('the raw message could not be read: db down');
+    expect(store.of(LAB, CONTENT_TYPE.PROCESSING_ERROR)).toBe('The responseTransformer did not run: the raw message could not be read: db down');
+    expect(unread).toEqual([expect.objectContaining({ messageId: MESSAGE, metaDataId: LAB, error: down.error, errorMessage: expect.stringContaining('the raw message could not be read') })]);
     expect(store.status.get(LAB)).toBe('SENT');
   });
 

@@ -1140,7 +1140,7 @@ function databaseWarnings(propsNode: Record<string, unknown>, vendor: unknown, c
   const warnings: string[] = [];
   const unreadable = unreadableUrl(getString(propsNode, 'url') ?? '');
   if (unreadable) {
-    warnings.push(`Channel "${channelName}": the ${connector}'s ${unreadable}; fill in the database type, host, port and database by hand before deploying, and TLS if the URL asks for it`);
+    warnings.push(`Channel "${channelName}": the ${connector}'s ${unreadable}; fill in the database type, host, port and database by hand before deploying, and check what the URL says of TLS`);
   }
   if (typeof vendor === 'string' && !RUNNABLE_DB_VENDORS.has(vendor)) {
     warnings.push(`Channel "${channelName}": the ${connector} uses ${vendor}, which GalvaniGraph cannot connect to (PostgreSQL and MySQL/MariaDB only); it will not deploy`);
@@ -1238,7 +1238,7 @@ function convertDestination(dest: Record<string, unknown>, idx: number, context:
   warnings.push(...[...queueWarnings(type, queue), ...destinationRunWarnings(dest)].map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
   const response = responseTransformer(dest);
   warnings.push(...responseTransformerWarnings(response, {
-    channelName, destination: name, queued, dataType: context.inboundDataType,
+    channelName, destination: name, dataType: context.inboundDataType,
   }));
   return {
     metaDataId: destinationMetaDataId(dest, idx),

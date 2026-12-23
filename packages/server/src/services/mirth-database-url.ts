@@ -1,4 +1,4 @@
-// The options after the `?` of a Mirth database URL (D-426), read as the drivers Mirth brings read them
+// The options after the `?` of a Mirth database URL (D-426, D-476), read as the drivers Mirth brings read them
 // (PostgreSQL 42.6.0, MySQL Connector/J 8.3.0). A value can be a credential, so no text here quotes one.
 
 import { getBoolean, getString } from './mirth-xml.js';
@@ -8,7 +8,8 @@ type Vendor = 'postgresql' | 'mysql' | 'mariadb' | 'UNKNOWN';
 
 const RUNS_HERE = /^jdbc:(postgresql|mysql|mariadb)(?:\+srv)?:/i;
 const NAMES_ITS_TYPE = /^jdbc:\w+:/i;
-const THIS_MACHINE = /^jdbc:\w+:\/\/(?:localhost|127\.[\d.]+|\[::1\])?(?::\d+)?(?:[/?]|$)/i;
+/** PostgreSQL's driver takes a URL without `//` for a database here. */
+const THIS_MACHINE = /^jdbc:(?:postgresql:(?!\/\/|\$)|\w+:\/\/(?:localhost|127\.[\d.]+|\[::1\])?(?::(?:\d+|\$\{[^}]+\}))?(?:[/?]|$))/i;
 const REFERENCE = /^\$\{[\w.-]+\}$/;
 
 /** Both drivers skip a name in another case. MariaDB's own takes any. */
@@ -40,7 +41,7 @@ function urlOptions(propsNode: Record<string, unknown>): UrlOptions | null {
   const start = url.indexOf('?');
   const known = RUNS_HERE.exec(url)?.[1]?.toLowerCase() as Vendor | undefined;
   if (getBoolean(propsNode, 'useScript', false)) return null;
-  if (known === undefined && (NAMES_ITS_TYPE.test(url) || start === -1)) return null;
+  if (known === undefined && (NAMES_ITS_TYPE.test(url) || !/[?]|\$\{/.test(url))) return null;
   const vendor = known ?? 'UNKNOWN';
   const values = new Map<string, string | null>();
   for (const option of start === -1 ? [] : url.slice(start + 1).split('&').filter((text) => text !== '')) {
@@ -93,13 +94,26 @@ function tlsOf({ vendor, values }: UrlOptions): Tls {
     case 'postgresql': return postgresTls(values);
     case 'mysql': return mysqlTls(values);
     case 'mariadb': return mariadbTls(values);
-    default: return [postgresTls(values), mysqlTls(values)].includes('ASKED') ? 'ASKED' : 'OFFERED';
+    default: return (['ASKED', 'NONE'] as const).find((tls) => [postgresTls(values), mysqlTls(values)].includes(tls)) ?? 'OFFERED';
   }
+}
+
+/** An option of PostgreSQL's driver can name another host than the one before the `?`. */
+function onThisMachine({ url, vendor, values }: UrlOptions): boolean {
+  const elsewhere = (vendor === 'postgresql' || vendor === 'UNKNOWN') && (values.has('host') || values.has('PGHOST'));
+  return THIS_MACHINE.test(url) && !elsewhere;
+}
+
+/** Why the connector is imported with TLS on. With what is only offered, the data went out encrypted from Mirth, or could have. */
+function tlsOn(options: UrlOptions): 'ASKED' | 'OFFERED' | null {
+  const tls = tlsOf(options);
+  if (tls === 'NONE' || (tls === 'OFFERED' && onThisMachine(options))) return null;
+  return tls;
 }
 
 export function databaseUrlProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const options = urlOptions(propsNode);
-  return options !== null && tlsOf(options) === 'ASKED' ? { tls: true } : {};
+  return options !== null && tlsOn(options) !== null ? { tls: true } : {};
 }
 
 function setsSchema(vendor: Vendor, name: string, value: string | null): boolean {
@@ -121,17 +135,17 @@ export function databaseUrlHolds(propsNode: Record<string, unknown>, connector: 
 }
 
 function tlsWarnings(options: UrlOptions, prefix: string): string[] {
-  const { url, vendor, values } = options;
-  const tls = tlsOf(options);
+  const { vendor, values } = options;
+  const tls = tlsOn(options);
+  if (tls === 'OFFERED') {
+    return [`${prefix} ${vendor === 'UNKNOWN' ? 'may use' : 'uses'} TLS in Mirth when the database server offers it, and is imported with TLS on, so it cannot connect when the database server has no TLS, or has a certificate that Node does not trust or that is for another host name. Without TLS, set it up on the database server, or turn TLS off for the connector to send in the clear. For a certificate of a private CA, set NODE_EXTRA_CA_CERTS for the GalvaniGraph server. For one of another name, set Host to a name it has, or give the database server a certificate for its host name`];
+  }
   if (tls === 'ASKED') {
-    return [`${prefix} asks for TLS in its URL and is imported with TLS on, which refuses a server certificate that Node does not trust or that is for another host name. For one of a private CA, set NODE_EXTRA_CA_CERTS for the server`];
+    return [`${prefix} asks for TLS in its URL and is imported with TLS on, which refuses a server certificate that Node does not trust or that is for another host name. For one of a private CA, set NODE_EXTRA_CA_CERTS for the GalvaniGraph server`];
   }
   const value = (name: string): string | null | undefined => values.get(vendor === 'mariadb' ? name.toLowerCase() : name);
   const publicKey = vendor !== 'postgresql' && (isOn(value('allowPublicKeyRetrieval')) || value('serverRSAPublicKeyFile') !== undefined);
-  return [
-    ...(tls === 'OFFERED' && !THIS_MACHINE.test(url) ? [`${prefix} uses TLS in Mirth when the database server offers it, and here only when TLS is on for the connector: turn it on if the server has it`] : []),
-    ...(publicKey ? [`${prefix} gets the server's public key for its login by an option of its URL; here a login can need the key in Server public key, or TLS on`] : []),
-  ];
+  return publicKey ? [`${prefix} gets the server's public key for its login by an option of its URL; here a login can need the key in Server public key, or TLS on`] : [];
 }
 
 /** An option without a `=` can be the rest of a password with an `&`, so only a reference is named. */

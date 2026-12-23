@@ -29,7 +29,7 @@ vi.mock('pg-boss', () => ({
 }));
 vi.mock('../../config/index.js', () => ({ config: { DATABASE_URL: 'postgresql://user@localhost:5432/test' } }));
 vi.mock('../../db/runtime-role.js', () => ({ PG_BOSS_SCHEMA: 'pgboss' }));
-vi.mock('../db.js', () => ({ buildDbSslConfig: () => undefined }));
+vi.mock('../db.js', () => ({ buildDbSslConfig: () => undefined, DB_KEEP_ALIVE: {} }));
 vi.mock('../logger.js', () => ({ default: { info: vi.fn(), warn: mockWarn, error: vi.fn(), debug: vi.fn() } }));
 
 const { startQueue, stopQueue, getBoss } = await import('../queue.js');

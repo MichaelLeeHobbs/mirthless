@@ -63,12 +63,13 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DST-13 | An HTTP or FHIR destination shall store a gzip, deflate or br answer decompressed, and an answer in a coding or charset it does not know, or not valid in its charset, shall not change whether the message counts as sent: it shall be stored as far as it could be read, with a warning in the log. | P1 | Test | Proposed |
 | CONN-DST-14 | An HTTP or FHIR destination shall record a message as an error, whatever the status of the answer, when the connection ends before the end of an answer whose length or chunks say where it ends. | P1 | Test | Proposed |
 | CONN-DST-15 | An HTTP or FHIR destination shall store no part of an answer that is larger than a limit, 50 MiB unless set otherwise, as received or once decompressed, or that is not valid HTTP, or whose compressed data is damaged or ends too early; it shall then record the message as an error that gives the status of the answer and the reason, and that no queue sends again when that status is a success. | P1 | Test | Proposed |
+| CONN-DST-16 | When a message's value is filled into the URL of an HTTP or FHIR destination after its start, the system shall keep the value inside the part of the URL it was put in: percent-encoded in the path or query, and otherwise refused, as CONN-DST-05 says, when it would end or move that part. | P1 | Test | Proposed |
 
 - CONN-DST-01: source: docs/user/connector-reference.md "what it does" of each type; D-136, D-227, D-231, D-266. From reading `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`, the DICOM Sender does not read the C-STORE status (CONN-DCM-04).
 - CONN-DST-02: source: D-212 (a five-minute limit behind each connector's own); docs/user/connector-reference.md `responseTimeout`, `timeout`, "A send that takes over 30 seconds is an ERROR"; docs/standards/CodingStandard.md as summarised in AGENTS.md "All async operations need timeouts". A file write and a send to another channel have no limit of their own. Reworded 2026-12-22 (D-492): the developer decided that a limit set above 5 minutes decides.
 - CONN-DST-03: source: D-227; docs/user/connector-reference.md "HTTP limits", "FHIR: what it does"; #163. How the error names an address with a resource's id in it: D-416.
 - CONN-DST-04: source: D-246, D-247, D-252, D-275; docs/user/connector-reference.md "Every destination".
-- CONN-DST-05: source: docs/user/connector-reference.md `targetChannelId`, Kafka `topic`; D-252; #390 (NULL written and read as SENT). conflict: D-252 and D-275 leave an unknown name as written in an HTTP URL and an email address, and `packages/connectors/src/database/query-builder.ts` binds NULL; the stricter rule D-252 itself sets for a target channel is kept for all three.
+- CONN-DST-05: source: docs/user/connector-reference.md `targetChannelId`, Kafka `topic`; D-252; #390 (NULL written and read as SENT). D-482, decided on 2026-12-22 on #414: the URL with its path and query parameters, and the From, To, Cc and Bcc of an email; headers, subject and body keep the name as written. conflict: `packages/connectors/src/database/query-builder.ts` binds NULL (#411); the stricter rule is kept.
 - CONN-DST-06: source: AGENTS.md "Data integrity is non-negotiable"; D-219 (a character set that cannot be used refuses to deploy), D-334, D-358, D-419 (half of a surrogate pair, which no character set has).
 - CONN-DST-07: source: D-342, #377; docs/user/connector-reference.md TCP_MLLP `acquireTimeoutMs`; docs/design/18-voice-of-the-user.md CON18. The 10 seconds is D-342's wait for a stop that is ending. D-342 lets a database query, file write, DICOM send, script and send to another channel run to their end.
 - CONN-DST-08: source: srs-debate 2026-11-24, finding C1 (Domain 1; Contractor, Customer and Scope agree). Mirth ends a refusal in error and goes on, and queues only missing or unreadable answers. conflict: D-210 and PIPE-QUE-01 queue any failed send; parity kept. Decision D-C1.
@@ -79,6 +80,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DST-13: source: D-358, D-422, D-474, #441. What becomes of an answer that is not valid in its coding is CONN-DST-15.
 - CONN-DST-14: source: #562, D-473. PIPE-QUE-09 says that a queue then sends the message again, which the partner can get twice. An answer with neither a length nor chunks cannot be told from one cut short.
 - CONN-DST-15: source: D-474, #561, #577. A message refused with such an answer is retried as any refused one.
+- CONN-DST-16: source: #512, D-482. A value that starts the URL is a script's choice of the whole address and goes in as it is.
 
 ## Configuration and Test Connection (CFG)
 
@@ -270,7 +272,8 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DCM-10 | The DICOM source shall refuse an instance larger than its limit, 2 GB unless set otherwise, and shall keep nothing of it. | P1 | Test | Proposed |
 | CONN-DCM-11 | The DICOM source shall give scripts each instance's calling and called AE titles. | P1 | Test | Proposed |
 | CONN-DCM-12 | The DICOM source shall answer a C-STORE with success only after the instance is flushed to storage so that it survives a power loss, and shall record one message for every instance so answered, also when the channel stops or the server process is killed in between. | P1 | Test | Proposed |
-| CONN-DCM-13 | The DICOM destination shall refuse an image whose SOP Instance UID or SOP Class UID is longer than 64 characters: it shall send nothing, record an error that says which UID is too long and does not quote it, and not send the message again unless a person resends it. | P2 | Test | Proposed |
+| CONN-DCM-13 | The DICOM destination shall refuse an image whose SOP Instance UID or SOP Class UID is longer than 64 characters or holds, before the padding at its end, any other character than digits and dots: it shall send nothing, record an error that says which UID is wrong and does not quote it, and not send the message again unless a person resends it. | P2 | Test | Proposed |
+| CONN-DCM-14 | The DICOM source shall answer with a failure, and store nothing of, an instance whose SOP Instance UID or SOP Class UID is longer than 64 characters or is not, but for the padding at its end, groups of digits with single dots between them. | P1 | Test | Proposed |
 
 - CONN-DCM-01: source: D-088, D-181; docs/user/connector-reference.md "DICOM: what it does". The list of transfer syntaxes is from `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`.
 - CONN-DCM-02: source: docs/user/connector-reference.md "DICOM: what it does"; D-211, D-325; interfaces/connector.md CPI-SRC-04. From code: success follows the file write, the message is recorded after it, and a file whose message was not recorded stays on disk with a log line and is not taken up again.
@@ -284,7 +287,8 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DCM-10: source: srs-debate 2026-11-24, finding C9 (Contractor 8; Customer and Domain want a limit; Scope: the number has no source). Decision D-C3. Built with 2 GB, about the largest file the DICOM destination can send on (D-407), which the developer confirmed as the default on 2026-12-22.
 - CONN-DCM-11: source: srs-debate 2026-11-24, finding C32 (Customer 10, reduced by Scope; reading tags is DATA-OTH-03). Decision D-C9 asks whether DATA-OTH-03 becomes P1.
 - CONN-DCM-12: source: srs-debate 2026-11-24, finding C33 (Tester 7; Contractor, Customer and Scope agree). Replaces CONN-DCM-02: when this row is accepted, that row becomes Superseded by CONN-DCM-12.
-- CONN-DCM-13: source: D-423, #482; DICOM PS3.5 9.1. Characters a UID may not hold are not counted yet (#565). CONN-DST-06 is the same rule for text.
+- CONN-DCM-13: source: D-423, #482, D-475, #565; DICOM PS3.5 9.1. The source's own row is CONN-DCM-14. CONN-DST-06 is the same rule for text.
+- CONN-DCM-14: source: D-326, D-475, #565; DICOM PS3.5 9.1. The UID names the stored file.
 
 ## Kafka (KFK)
 
