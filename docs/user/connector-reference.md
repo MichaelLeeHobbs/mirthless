@@ -12,7 +12,7 @@ Every property below is the key the connector reads from the channel's saved pro
 | [HTTP](#http) | Yes | Yes | HTTP and HTTPS requests in either direction | `scheme` HTTPS with certificates from the certificate store. An HTTPS source with no server certificate refuses to deploy. A destination verifies the server certificate by default | Source: Basic or bearer token (API only), client certificates. Destination: Basic, custom headers, client certificate | HTTP Listener / HTTP Sender |
 | [FILE](#file) | Yes | Yes | Local disk and OS mounts only. No SMB, S3, FTP or WebDAV | None in the connector; protect the mount | Only directories under `FILE_CONNECTOR_ROOTS`, never the server's own; then the server process's file permissions | File Reader / File Writer |
 | [SFTP](#sftp) | Yes | Yes | Files on a remote SFTP server | SSH, with host key checking on by default; an empty `hostKey` refuses to deploy while it is on | Password or private key | File Reader / File Writer with the sftp scheme, imported automatically by the Mirth importer |
-| [DATABASE](#database) | Yes | Yes | PostgreSQL and MySQL/MariaDB only. No SQL Server or Oracle | `tls` flag; when on, the server certificate and its host name are verified | Database username and password | Database Reader / Database Writer |
+| [DATABASE](#database) | Yes | Yes | PostgreSQL, MySQL/MariaDB and Microsoft SQL Server. No Oracle | `tls` flag; when on, the server certificate and its host name are verified | Database username and password | Database Reader / Database Writer |
 | [JAVASCRIPT](#javascript) | Yes | Yes | Whatever a sandboxed script can produce or reach through the script bridges | Not applicable (runs in the server) | Not applicable | JavaScript Reader / JavaScript Writer |
 | [CHANNEL](#channel) | Yes | Yes | Another GalvaniGraph channel on the same server | Not applicable (in memory) | Not applicable | Channel Reader / Channel Writer |
 | [DICOM](#dicom) | Yes | Yes | DICOM C-STORE in and out | No TLS | None. The listener accepts any calling and called AE title. Files only under `FILE_CONNECTOR_ROOTS` | DICOM Listener / DICOM Sender |
@@ -401,7 +401,7 @@ Setting `strictHostKey` to false turns the check off and lets anyone who can int
 
 The source runs `selectQuery` on each poll and sends every row as a JSON message, at most 1,000 rows per poll ([some queries send all of them](#database-limits)); it can then run `updateQuery` to mark rows as read. The destination runs `query` once per message. `${name}` parameters in a query are sent as bound parameters, never pasted into the SQL. A `selectQuery` takes none.
 
-The name in `${name}` is everything between the braces, without surrounding spaces, and is one key, never a path: `${patient-id}` and `${a.b}` are the columns or variables with exactly those names. A name between quotes is a parameter too. A null is a value and is written as NULL: a null field of JSON content, or a variable that a script set to null.
+The name in `${name}` is everything between the braces, without surrounding spaces, and is one key, never a path: `${patient-id}` and `${a.b}` are the columns or variables with exactly those names. A name between quotes is a parameter too, but [not on SQL Server](#database-on-sql-server). A null is a value and is written as NULL: a null field of JSON content, or a variable that a script set to null.
 
 A destination whose query names something the message does not have sends nothing. It ends in ERROR, which names the variable, and no queue retries it. For a field that a message may lack or leave empty, have a script set a null: `$c('middleName', msg.get('PID.5.3') || null)`. Without the `|| null`, a field that is absent gives `undefined`, which takes the variable away if it was set before, and an empty one gives an empty text. A variable set to `NaN`, `Infinity` or a date that is not valid is bound as its name in text (`NaN`, `Invalid Date`), never as NULL. A text column stores that text, a PostgreSQL floating-point or `numeric` column takes `NaN` and `Infinity` (`numeric` takes `Infinity` from version 14), and a column that refuses it ends the destination in ERROR. A MySQL server that does not run in strict mode refuses nothing and stores 0 in a column of numbers. So check a number before you put it in a map.
 
@@ -412,7 +412,7 @@ A name in `updateQuery` is looked up in this order (D-516), with `updateMode` `A
 
 When nothing has it, the row is not marked. Each poll that returns the row logs an ERROR which names it, and does not send the row again until the server restarts or the channel is deployed again. So set the variable for every message, in the preprocessor or before the filter decides when a message can be filtered, and set it to null where the column should become NULL. A message that a script failed on has what the scripts before it set. A channel that answers on receipt marks a row before its message runs, so it can only name columns.
 
-It talks to PostgreSQL and to MySQL or MariaDB, picked with `vendor` (D-259 in [DECISIONS.md](../progress/DECISIONS.md)). Any other vendor, such as SQL Server or Oracle, refuses to deploy. No test has run against MariaDB.
+It talks to PostgreSQL, to MySQL or MariaDB and to Microsoft SQL Server, picked with `vendor` (D-259, D-588 in [DECISIONS.md](../progress/DECISIONS.md)). What is different on SQL Server is in [DATABASE on SQL Server](#database-on-sql-server). Any other vendor, such as Oracle, refuses to deploy. No test has run against MariaDB.
 
 With `updateMode` `ONCE`, `updateQuery` runs once per poll and marks all rows, as "Once" does in Mirth (D-518). Choose it for a statement that does not name the row, such as `UPDATE orders SET sent = true WHERE sent = false`:
 
@@ -436,6 +436,69 @@ How a value stands in a message (D-365):
 
 A statement that takes too long is stopped by the database, so a failed statement does not take effect later. PostgreSQL gives it 30 seconds. MySQL gives it 25: the server ends a wait for a lock and a long SELECT by itself, and for any other statement the connector sends `KILL QUERY` on a second connection as the same user. A statement that ends all the same is reported as it ended. The `KILL` is not sent when the server behind the second connection is another one, or a proxy numbers the connections itself. When the server gives no answer for 30 seconds (for PostgreSQL, 35), or the connection is lost, nobody knows whether the statement took effect; on MySQL the error then says that it may. What a stopped MySQL statement had already done stays only where MySQL cannot undo it: in a table without transactions, such as MyISAM, and, unless `useTransaction` is on, in the statements a stored procedure had finished.
 
+#### DATABASE on SQL Server
+
+`vendor` `sqlserver` talks to Microsoft SQL Server (D-588, D-589, D-590). The tests run against SQL Server 2022. What this page says of all databases holds here too, except as follows.
+
+**Connecting**
+
+- `host` can name an instance: `server\LAB`. The server is then asked for the port of the instance (SQL Server Browser, UDP port 1434), and `port` is not used. If a firewall blocks that, give `host` without the instance and its port.
+- The user must be a SQL Server login. A Windows login (`DOMAIN\user`) is refused, and there is no sign-in with Microsoft Entra.
+- With `tls` on, the certificate must be one that Node trusts and that is for `host`. There is no setting to trust any certificate, as Mirth's `trustServerCertificate`. A SQL Server that nobody gave a certificate makes one for itself, which is refused: [give it one](https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/configure-sql-server-encryption). For one of a private CA, set `NODE_EXTRA_CA_CERTS` for the GalvaniGraph server.
+- With `tls` off, everything is readable on the network, the password too: the login only obscures it. Mirth's driver encrypts the login even then. A server that takes encrypted connections only refuses, and the error says to turn on `tls`.
+
+**Parameters**
+
+- A `${name}` becomes `@p1`, `@p2` and so on. Do not put it in quotes: `'${mrn}'` would store the text `@p1`, so the deploy refuses it.
+- Text, numbers and times are sent as text (`nvarchar`), and SQL Server converts them to the type of the column. Where it wants a number and has no column to go by, convert it: `TOP (CAST(${n} AS int))`. A search in an indexed `varchar` column can miss the index unless you write `CAST(${mrn} AS varchar(20))`, with the length of the column.
+
+**Values in a message**
+
+| Type | In the message |
+|---|---|
+| `date` | `2026-01-15` |
+| `datetime`, `smalldatetime`, `datetime2` | `2026-01-15T00:30:00.123`, in no time zone, with three to seven digits of a second |
+| `datetimeoffset` | `2026-01-15T00:30:00.123+05:30`, with the offset that was stored |
+| `time` | `00:30:00.000` |
+| `bigint`, `decimal`, `numeric`, `money`, `smallmoney` | Text, with every digit |
+| `int`, `smallint`, `tinyint`, `float`, `real` | A number |
+| `bit` | `true` or `false` |
+| `binary`, `varbinary`, `rowversion` | `{"type": "Buffer", "data": [...]}`; for text, select `CONVERT(varchar(max), photo, 2)`, which is hex |
+| `uniqueidentifier`, `xml`, `char`, `nvarchar` and other text | Text |
+
+A column without a name, such as `count(*)`, is `column1`, by its place in the query. What `FOR JSON` or `FOR XML` returns is one row with one `column1`.
+
+**What `selectQuery` can be**
+
+- One `SELECT`, also with `WITH` queries. With `NEVER`, `ALWAYS` and `ON_SUCCESS` a poll takes at most 1,000 rows of it. A function that it calls does not change that, because functions cannot write in SQL Server.
+- A procedure (`EXEC due_orders`) or several statements (`DECLARE @day date = GETDATE(); SELECT ... WHERE day = @day`), with any `updateMode`. All rows of the first result are sent, and read into memory. The deploy refuses a text in which two statements, parted by a `;`, each return rows.
+- `UPDATE TOP (100) orders SET sent = 1 OUTPUT inserted.* WHERE sent = 0`, with `NEVER`, takes and marks rows in one step. On a table with a trigger SQL Server wants `OUTPUT ... INTO`.
+
+**Locks, with `ALWAYS` and `ON_SUCCESS`**
+
+- The source adds `WITH (UPDLOCK, ROWLOCK)` to each table whose rows the query returns, also in a `WITH` query, a subquery in `FROM` and each part of a `UNION`. It also holds the rows of a query with `GROUP BY` or `DISTINCT`. A query with `UPDLOCK`, `XLOCK` or `TABLOCKX` of its own is sent as written.
+- A second source on the table waits for the first, up to 25 seconds, and then takes the rows after it. It does not skip the locked rows, because SQL Server leaves them out of each table by itself, before it joins them: an order whose patient is locked would come without the patient. For sources that work side by side on one table, write `WITH (UPDLOCK, READPAST, ROWLOCK)` on it yourself.
+- Give the query an index for its `ORDER BY`. Without one, SQL Server reads and locks every row that the condition finds, or the whole table, so writers wait until the poll is done.
+- The deploy logs a WARN when the lock may hold none of the rows: for a query with `NOLOCK`, `READUNCOMMITTED` or `SNAPSHOT`, for one that reads only a function or a table of another server, and for a procedure or several statements.
+- When `updateQuery` fails for a row, SQL Server can end the transaction of the whole poll. The rows after it then wait for the next poll. From then on that row is marked by itself, and holds up no other.
+
+**`ONCE`**
+
+- When the database allows snapshots, `ONCE` works as on PostgreSQL: a row that was added while the poll ran waits for the next one, and when one was changed, nothing is marked and the poll runs again. Ask for `ALTER DATABASE lab SET ALLOW_SNAPSHOT_ISOLATION ON`.
+- Otherwise a row that is added or changed while the poll runs can be marked without being sent, as in Mirth. The same holds for a query that reads a second database which does not allow snapshots.
+- The deploy refuses a query with `READPAST`.
+
+**The destination**
+
+- The response is the number of rows that the last statement wrote, without those of a trigger. It is `0` when the text has `SET NOCOUNT ON`.
+- With `returnGeneratedKeys` it is the rows of the first result: write `INSERT INTO orders (mrn) OUTPUT inserted.id VALUES (${mrn})`, or, on a table with a trigger, end the text with `; SELECT SCOPE_IDENTITY() AS id`.
+- `query` can be several statements. They are all or nothing only with `useTransaction`. A text that begins a transaction and does not end it is undone, and the message ends in ERROR.
+- A procedure is called as `EXEC store_result ${mrn}, ${value}`, not `{call store_result(...)}`.
+
+**Time limit**
+
+A statement is stopped after 25 seconds, also while it waits for a lock. What it did is then undone, except for the statements before it in a text without a transaction. When the server does not confirm the stop within 5 seconds, or the connection is lost, the error says that the statement may still take effect. A commit is not stopped.
+
 ### DATABASE security
 
 Set `tls` to true to connect over TLS. The database server's certificate is then verified against the Node trust store, and an untrusted one fails the connection. So does one that is not for `host`: set `host` to a name (or an address) the certificate has. With `tls` off the connection, and the PHI in it, is plaintext.
@@ -446,41 +509,42 @@ MySQL 8 keeps the logins it has seen in memory, and forgets them when it restart
 
 | Property | Required | Notes |
 |---|---|---|
-| `vendor` | No | `postgresql` (default) or `mysql`. MariaDB uses `mysql`. Any other value refuses to deploy. |
-| `host` | Yes | Database server. |
-| `port` | No | 1 to 65535. Defaults to the vendor's port, 5432 or 3306; the editor fills it in. |
+| `vendor` | No | `postgresql` (default), `mysql` or `sqlserver`. MariaDB uses `mysql`. Any other value refuses to deploy. |
+| `host` | Yes | Database server. For SQL Server also `server\INSTANCE`. |
+| `port` | No | 1 to 65535. Defaults to the vendor's port, 5432, 3306 or 1433; the editor fills it in. |
 | `database` | Yes | Database name. |
-| `username` | No | Database user. Deploy does not check it. Left empty, PostgreSQL connects as the `PGUSER` environment variable or the server process's operating system user, and MySQL connects with no user name. Set it. |
+| `username` | No | Database user. Deploy does not check it. Left empty, PostgreSQL connects as the `PGUSER` environment variable or the server process's operating system user, and MySQL and SQL Server connect with no user name. Set it. |
 | `password` | No | Password, if the database asks for one. |
-| `selectQuery` | Yes | Query that returns the rows to send. With `ALWAYS` or `ON_SUCCESS` it is sent with `FOR UPDATE SKIP LOCKED`, so two sources cannot take the same row of a table it reads; a query with a `FOR UPDATE` of its own is sent as written, and `FOR SHARE` becomes `FOR UPDATE`. With `OF`, either locks only the tables it names. |
+| `selectQuery` | Yes | Query that returns the rows to send. With `ALWAYS` or `ON_SUCCESS` it is sent with `FOR UPDATE SKIP LOCKED`, so two sources cannot take the same row of a table it reads; a query with a `FOR UPDATE` of its own is sent as written, and `FOR SHARE` becomes `FOR UPDATE`. With `OF`, either locks only the tables it names. SQL Server has [other locks](#database-on-sql-server). |
 | `updateQuery` | No | Statement that marks rows as processed, run when `updateMode` says. With `ALWAYS` and `ON_SUCCESS` it can name the row's columns and what scripts set for the message; with `ONCE` it can name nothing ([above](#database-what-it-does)). Required unless `updateMode` is `NEVER`. |
 | `updateMode` | No | When `updateQuery` runs: `NEVER` (default), after each row (`ALWAYS`), after each row that was stored (`ON_SUCCESS`), or once after all rows of a poll were stored (`ONCE`, [above](#database-what-it-does)). With `NEVER`, the next poll returns the same rows again unless `selectQuery` excludes them. |
 | `pollingIntervalMs` | No | Milliseconds between polls, a whole number from 100 to 2147483647 (about 24.8 days). Defaults to 5000. |
 | `rowFormat` | No | `JSON`, the only format. |
 | `tls` | No | `true` connects over TLS with certificate verification. `true` or `false` only. |
-| `serverPublicKey` | No | MySQL without `tls` only: the public key of the server, in PEM form, which a login needs after the server restarts. See [DATABASE security](#database-security). PostgreSQL ignores it, and so does a connection with `tls` on. |
+| `serverPublicKey` | No | MySQL without `tls` only: the public key of the server, in PEM form, which a login needs after the server restarts. See [DATABASE security](#database-security). The other databases ignore it, and so does a connection with `tls` on. |
 
 ### DATABASE as a destination
 
 | Property | Required | Notes |
 |---|---|---|
-| `vendor` | No | `postgresql` (default) or `mysql`. MariaDB uses `mysql`. |
-| `host` | Yes | Database server. |
+| `vendor` | No | `postgresql` (default), `mysql` or `sqlserver`. MariaDB uses `mysql`. |
+| `host` | Yes | Database server. For SQL Server also `server\INSTANCE`. |
 | `port` | No | 1 to 65535. Defaults to the vendor's port; the editor fills it in. |
 | `database` | Yes | Database name. |
 | `username` | No | Database user. Deploy does not check it; left empty, the drivers fall back as for the source. Set it. |
 | `password` | No | Password, if the database asks for one. |
 | `query` | Yes | Statement run for each message. |
 | `useTransaction` | No | `true` runs the statement in a transaction. |
-| `returnGeneratedKeys` | No | `true` makes the response a JSON array instead of the affected row count, which for a `CALL` that returns a result is the number of rows in the first one. On PostgreSQL it holds the rows the statement returns, which is `[]` unless the query has a `RETURNING` clause (such as `RETURNING id`). On MySQL a write gives `[{"insertId": <n>}]` with the first generated id, or `[]` when no id was generated; a `SELECT` gives its rows, and a `CALL` those of the first result of the procedure. |
+| `returnGeneratedKeys` | No | `true` makes the response a JSON array instead of the affected row count, which for a `CALL` that returns a result is the number of rows in the first one. On PostgreSQL it holds the rows the statement returns, which is `[]` unless the query has a `RETURNING` clause (such as `RETURNING id`). On MySQL a write gives `[{"insertId": <n>}]` with the first generated id, or `[]` when no id was generated; a `SELECT` gives its rows, and a `CALL` those of the first result of the procedure. For SQL Server see [above](#database-on-sql-server). |
 | `tls` | No | `true` connects over TLS with certificate verification. `true` or `false` only. |
-| `serverPublicKey` | No | MySQL without `tls` only: the public key of the server, in PEM form, which a login needs after the server restarts. See [DATABASE security](#database-security). PostgreSQL ignores it, and so does a connection with `tls` on. |
+| `serverPublicKey` | No | MySQL without `tls` only: the public key of the server, in PEM form, which a login needs after the server restarts. See [DATABASE security](#database-security). The other databases ignore it, and so does a connection with `tls` on. |
 
 A key neither table lists refuses to deploy, naming the key.
 
 ### DATABASE limits
 
-- PostgreSQL and MySQL/MariaDB only. A Mirth channel on SQL Server or Oracle imports with a warning but refuses to deploy.
+- No Oracle. A Mirth channel on it imports with a warning but refuses to deploy.
+- What these limits say of locks, `CALL` and queries that write is for PostgreSQL and MySQL. [DATABASE on SQL Server](#database-on-sql-server) has its own.
 - One poll sends at most 1,000 rows of a query that only reads; the rest wait for the next poll. PostgreSQL neither sends the rest to GalvaniGraph nor locks it, but for the search described below for a row that could not be marked. MySQL and MariaDB send no more than 1,000 either, unless the query has a higher `LIMIT` of its own: then all of those are read into memory and locked. They can also lock rows that are not sent, as when no index gives the order the query sorts by. With `NEVER` the query must leave out the rows that were sent, or each poll sends the same 1,000 and the rows after them never go; the log has a WARN for the first poll after a start that reads 1,000.
 - A query that may mark rows itself is not cut, because a row it marked and did not send would be lost (D-563): the poll sends every row it returns, and GalvaniGraph holds them all in memory. That is a query with another first word than `SELECT`, `WITH`, `TABLE` or `VALUES` (`UPDATE ... RETURNING`), one with the word `INSERT`, `UPDATE`, `DELETE`, `MERGE` or `INTO` in it (a `WITH` that writes, `SELECT ... INTO`), and one that calls a function which is not a common one of the database, such as `SELECT * FROM take_orders()`. This is read from the text, so a harmless query can count as one too, for example one with a function of your own, a list of columns (`WITH due (id) AS`) or a column named `update`. With `NEVER` the database has a say as well: a query whose text only reads runs in a read-only transaction, and one that the database refuses there, because a view in it calls a function that writes or because it has a `FOR UPDATE` of its own, runs again outside of one and is not cut. With `ALWAYS` and `ON_SUCCESS` the added lock rules that out, and a function that only a view, an operator or a cast calls is not noticed: call it in the query, or put the limit in it. A function that catches the refusal and goes on, as with `EXCEPTION WHEN OTHERS`, marks nothing with `NEVER`, and its rows are sent at every poll: call that one in the query too. For the first poll after a start that returns more than 1,000 rows the log has a WARN. Put a limit inside the statement or the function that marks the rows: `UPDATE orders SET sent = true WHERE id IN (SELECT id FROM orders WHERE NOT sent ORDER BY id LIMIT 1000 FOR UPDATE SKIP LOCKED) RETURNING *`.
 - The deploy refuses a `selectQuery` of more than one statement.

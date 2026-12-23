@@ -27,7 +27,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 
 > `pnpm test:scenarios` (D-237, `docs/testing/migration-scenarios.md`) scores 65/65, all 28 scenarios, on 2026-11-25, with S06's and S11's conditions made independent of the host's speed (D-374). It scored the same on 2026-11-15, with S28 (File Reader after-processing action, #178) and S29 (DICOM router, #171) added that day. It scored 55/60 on 2026-11-13; the three gaps that failed then were decided in [`docs/design/17-remaining-migration-gaps.md`](../design/17-remaining-migration-gaps.md) and built as S15, S19 and S20 below.
 
-- [x] **S15** Database Reader and Writer talk to MySQL as well as PostgreSQL (D-259). SQL Server and Oracle are still open under [1] below.
+- [x] **S15** Database Reader and Writer talk to MySQL as well as PostgreSQL (D-259). Oracle is still open under [1] below.
 - [x] **S19** Delimited data is an array of row objects keyed by column name (D-257). Not yet: fixed-width columns, Process Batch per row. The source transformer edits the settings (2026-11-14).
 - [x] **S20** X12 data type on the HL7 path API (D-258). Not yet: envelope validation, 999/TA1 acknowledgements, X12 batch splitting.
 - [x] S08, S09, S11, S12, S14, S16, S17, S18, S21, S26 pass since 2026-11-13 (D-250 to D-255).
@@ -38,7 +38,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 > Full analysis + fix specs + migration matrix: [`docs/design/12-connector-parity-gap-analysis.md`](../design/12-connector-parity-gap-analysis.md).
 > The connectors above exist but several are **partial** — these gaps block whole classes of channel migration. Ranked by channels unblocked, not effort.
 
-- [ ] **[1] Multi-vendor Database connector** — SQL Server (`tedious`) and Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle/SQL Server DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
+- [ ] **[1] Multi-vendor Database connector** — Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259), SQL Server 2026-12-23 (D-588, #833; its `dbQuery` data sources and the options of its JDBC URL are still open there); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
 - [ ] **[2] File scheme abstraction** — FTP/FTPS, SMB, S3; fold standalone SFTP in as a scheme. 🔴 Local-disk-only today.
 - [x] **[3] Configurable TCP framing + Basic mode** — `frameStart`/`frameEnd` hex bytes on TCP listeners and senders, imported from Mirth (2026-11-13, D-253). No form field yet.
 - [x] **[4] Surface hidden runtime options in forms** — surfaced TCP responseMode/charset/maxFrameBytes/acquireTimeoutMs, HTTP-source errorStatusCode/maxBodyBytes, SMTP requireTLS (2026-07-15). TCP TLS deferred to the rank-8 cert-resolver work (not surfacing-only); HTTP inbound auth folded into rank 5. 🟡 cheapest wins.
