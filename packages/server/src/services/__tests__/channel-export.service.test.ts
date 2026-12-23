@@ -215,7 +215,7 @@ describe('ChannelExportService.exportChannel', () => {
         inboundDataType: 'HL7V2', outboundDataType: 'HL7V2',
         inboundProperties: {}, outboundProperties: {},
         inboundTemplate: null, outboundTemplate: null,
-        steps: [{ id: 's1', sequenceNumber: 0, enabled: true, name: 'Step 1', type: 'JAVASCRIPT', script: 'return msg;', sourceField: null, targetField: null, defaultValue: null, mapping: null }],
+        steps: [{ id: 's1', sequenceNumber: 0, enabled: true, name: 'Step 1', type: 'JAVASCRIPT', script: 'return msg;', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null }],
       }],
     });
     mockGetById.mockResolvedValue({ ok: true, value: detail as never, error: null });

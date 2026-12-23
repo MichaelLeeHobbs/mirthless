@@ -32,9 +32,11 @@
           <name>Set patient name</name>
           <enabled>true</enabled>
           <type>Mapper</type>
-          <script>var patientName = msg['PID']['PID.5']['PID.5.1'].toString();</script>
-          <field>PID.5.1</field>
-          <variable>patientName</variable>
+          <script>var mapping;</script>
+          <data class="map">
+            <entry><string>Variable</string><string>patientName</string></entry>
+            <entry><string>Mapping</string><string>msg['PID']['PID.5']['PID.5.1'].toString()</string></entry>
+          </data>
         </step>
         <step>
           <name>Add timestamp</name>

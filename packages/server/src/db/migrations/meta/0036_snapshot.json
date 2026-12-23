@@ -1,5 +1,5 @@
 {
-  "id": "393d0318-255b-48a5-856a-d3440ed952ea",
+  "id": "0a4f36fa-d885-4d59-9588-7b32b37cbb33",
   "prevId": "bf2d6824-f6a0-4a9f-b7da-6d431d8c6ed8",
   "version": "7",
   "dialect": "postgresql",
@@ -1595,9 +1595,15 @@
           "primaryKey": false,
           "notNull": false
         },
-        "mapping": {
-          "name": "mapping",
+        "target_map": {
+          "name": "target_map",
           "type": "varchar(30)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "replacements": {
+          "name": "replacements",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         }
@@ -2290,12 +2296,6 @@
         "properties": {
           "name": "properties",
           "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "sealed": {
-          "name": "sealed",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

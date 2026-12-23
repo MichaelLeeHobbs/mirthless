@@ -3,14 +3,14 @@
 
 import type { Result } from '@galvanigraph/core-util';
 import { tryCatch } from '@galvanigraph/core-util';
-import { CODE_TEMPLATE_CONTEXT, templateDeclarations, type ScriptSurface, type ScriptTestResult, type TemplateSource } from '@galvanigraph/core-models';
+import { CODE_TEMPLATE_CONTEXT, DATA_TYPE, templateDeclarations, type ScriptSurface, type ScriptTestResult, type TemplateSource } from '@galvanigraph/core-models';
 import { compileScript, compileFilterRulesToScript, compileTransformerStepsToScript } from './script-compiler.js';
 import { VmSandboxExecutor } from './sandbox-executor.js';
 import { createSandboxContext, type SandboxContext } from './sandbox-context.js';
 import { scriptReturnText } from './sandbox-value.js';
 import { ScriptRunLog } from './script-run-log.js';
 import type { BridgeDependencies, CollectionBridge } from './bridge-functions.js';
-import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, type DataTypeOptions } from '../pipeline/data-type-handler.js';
+import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, type DataTypeOptions, type TypedText } from '../pipeline/data-type-handler.js';
 import { DestinationSet, createDestinationSetProxy, type DestinationInfo } from '../pipeline/destination-set.js';
 
 /** Also caps the returned value. */
@@ -31,6 +31,8 @@ export interface ScriptTestInput {
   readonly surface: ScriptSurface;
   /** The channel's settings for that data type, as the pipeline is given them. */
   readonly dataTypeOptions?: DataTypeOptions | undefined;
+  /** What `tmp` starts as, in a filter or transformer that has one. */
+  readonly outboundTemplate?: TypedText | undefined;
   readonly templates: readonly TemplateSource[];
   readonly sample: string;
   /** The channel's destinations, for destinationSet in source scripts. */
@@ -69,13 +71,34 @@ function dryBridges(readers: ScriptTestReaders | undefined, skipped: string[]): 
   };
 }
 
+/** `msg` and `tmp` as the script starts with them, or why it cannot. */
+function messages(input: ScriptTestInput, options: DataTypeOptions | undefined): { readonly msg: unknown; readonly tmp: unknown } | { readonly problem: string } {
+  const { surface: { dataType, templateContext }, sample, outboundTemplate } = input;
+  const notValid = (what: string, type: string, err: unknown): { problem: string } => ({ problem: `${what} is not valid ${type}: ${err instanceof Error ? err.message : String(err)}` });
+  let msg: unknown = sample;
+  if (dataType !== undefined) {
+    try {
+      msg = parseForSandbox(sample, dataType, options);
+    } catch (err: unknown) {
+      // A preprocessor gets it as text, and may repair it.
+      if (!PREPROCESSORS.has(templateContext ?? '')) return notValid('The sample', dataType, err);
+    }
+  }
+  if (!outboundTemplate) return { msg, tmp: msg };
+  try {
+    return { msg, tmp: parseForSandbox(outboundTemplate.content, outboundTemplate.dataType, outboundTemplate.options) };
+  } catch (err: unknown) {
+    return notValid('The outbound template', outboundTemplate.dataType, err);
+  }
+}
+
 function scriptBody(input: ScriptTestInput): Result<string> {
   if (input.kind === 'filter') {
     const r = compileFilterRulesToScript([{ enabled: true, type: 'JAVASCRIPT', operator: 'AND', script: input.script }]);
     return r.ok ? { ok: true, value: r.value ?? 'return true;', error: null } : r;
   }
   if (input.kind === 'transformer') {
-    const r = compileTransformerStepsToScript([{ enabled: true, type: 'JAVASCRIPT', script: input.script }]);
+    const r = compileTransformerStepsToScript([{ enabled: true, type: 'JAVASCRIPT', script: input.script }], input.surface.dataType ?? DATA_TYPE.RAW, input.outboundTemplate);
     return r.ok ? { ok: true, value: r.value ?? '', error: null } : r;
   }
   return { ok: true, value: input.script, error: null };
@@ -109,15 +132,8 @@ export async function runScriptTest(input: ScriptTestInput): Promise<Result<Scri
     const dataType = input.surface.dataType;
     const options = sampleOptions(input);
 
-    let parsed: unknown = input.sample;
-    if (dataType !== undefined) {
-      try {
-        parsed = parseForSandbox(input.sample, dataType, options);
-      } catch (err: unknown) {
-        // A preprocessor gets it as text, and may repair it.
-        if (!PREPROCESSORS.has(input.surface.templateContext ?? '')) return errorResult(`The sample is not valid ${dataType}: ${err instanceof Error ? err.message : String(err)}`, started);
-      }
-    }
+    const given = messages(input, options);
+    if ('problem' in given) return errorResult(given.problem, started);
 
     const body = scriptBody(input);
     if (!body.ok) return errorResult(body.error.message, started);
@@ -126,14 +142,14 @@ export async function runScriptTest(input: ScriptTestInput): Promise<Result<Scri
     if (!compiled.ok) return errorResult(compiled.error.message, started);
 
     const destSet = input.surface.destinationSet === true ? new DestinationSet(input.destinations ?? []) : null;
-    const base = createSandboxContext(parsed, input.sample, parsed);
+    const base = createSandboxContext(given.msg, input.sample, given.tmp);
     const context: SandboxContext = destSet ? { ...base, extras: { destinationSet: createDestinationSetProxy(destSet) } } : base;
 
     const skipped: string[] = [];
     const sandbox = new VmSandboxExecutor(dryBridges(input.readers, skipped));
     input.onCompiled?.();
     const log = new ScriptRunLog('Test run');
-    const result = await sandbox.execute(compiled.value, context, { timeout: input.timeoutMs, log });
+    const result = await sandbox.execute(compiled.value, context, { timeout: input.timeoutMs, log, builds: input.outboundTemplate ? 'tmp' : 'msg' });
     const logLines = loggedLines(log);
     if (!result.ok) return errorResult(result.error.message, started, logLines, skipped);
 
@@ -142,7 +158,8 @@ export async function runScriptTest(input: ScriptTestInput): Promise<Result<Scri
     let output: string | null = null;
     if (!filter && dataType !== undefined) {
       const value = replacement(returnValue, msg);
-      output = value == null ? null : serializeFromSandbox(value, dataType, input.sample, options);
+      const written: TypedText = input.outboundTemplate ?? { content: input.sample, dataType, options };
+      output = value == null ? null : serializeFromSandbox(value, written.dataType, written.content, written.options);
     }
     // A script can build a huge message.
     if (output !== null && output.length > MAX_TEST_OUTPUT_CHARS) {

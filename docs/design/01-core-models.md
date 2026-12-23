@@ -449,9 +449,11 @@ interface JavaScriptTransformerStep extends TransformerStepBase {
 
 interface MapperStep extends TransformerStepBase {
   readonly type: typeof TRANSFORMER_STEP_TYPE.MAPPER;
-  readonly variable: string;
-  readonly mapping: string; // Expression like msg['PID']['PID.3']
+  readonly sourceField: string | null; // A path like PID.3.1 (D-520)
+  readonly targetField: string; // The variable
+  readonly targetMap: MapperTargetMap | null; // The channel map when null
   readonly defaultValue: string | null;
+  readonly replacements: readonly TextReplacement[] | null;
 }
 
 interface MessageBuilderStep extends TransformerStepBase {

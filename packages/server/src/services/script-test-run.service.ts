@@ -2,10 +2,11 @@
 // records only who ran a script for which channel.
 
 import { tryCatch, type Result } from 'stderr-lib';
-import { runScriptTestIsolated, type ScriptTestResult } from '@galvanigraph/engine';
+import { runScriptTestIsolated, type ScriptTestResult, type TypedText } from '@galvanigraph/engine';
 import { AUDIT_ACTION, type ScriptTestRunInput, type TemplateSource } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { dataTypeOptionsFrom } from '../lib/data-type-options.js';
+import { readOutboundTemplate } from '../lib/outbound-template.js';
 import { emitAuditEvent, type AuditContext } from '../lib/event-emitter.js';
 import { AuditService } from './audit.service.js';
 import { ChannelService } from './channel.service.js';
@@ -42,6 +43,17 @@ async function channelScope(channelId: string | undefined): Promise<ChannelScope
     destinations: channel.value.destinations.map((d) => ({ name: d.name, metaDataId: d.metaDataId, enabled: d.enabled })),
     timeoutMs: Math.min(TEST_RUN_TIMEOUT_MS, channel.value.scriptTimeoutSeconds * 1000),
   };
+}
+
+/** None for a blank one, as in the channel. */
+function templateToFill(template: ScriptTestRunInput['outboundTemplate']): TypedText | undefined {
+  if (template === undefined || template.content.trim() === '') return undefined;
+  try {
+    return readOutboundTemplate(template.content, template.dataType, template.properties);
+  } catch (error: unknown) {
+    if (!(error instanceof ServiceError)) throw error;
+    throw new ServiceError(error.code, `The outbound template cannot be used: ${error.message}`);
+  }
 }
 
 let running = false;
@@ -84,6 +96,7 @@ export class ScriptTestRunService {
       let result: ScriptTestResult | undefined;
       try {
         const dataTypeOptions = dataTypeOptionsFrom(input.dataType, input.dataTypeProperties ?? {});
+        const outboundTemplate = templateToFill(input.outboundTemplate);
         const scope = await channelScope(input.channelId);
         const collections = createCollectionBridge();
         // Audited from here on, whatever happens: the script is about to run.
@@ -92,8 +105,9 @@ export class ScriptTestRunService {
             {
               script: input.script,
               kind: input.kind,
-              surface: { dataType: input.dataType, destinationSet: input.destinationSet, templateContext: input.templateContext },
+              surface: { dataType: input.dataType, destinationSet: input.destinationSet, templateContext: input.templateContext, outboundDataType: outboundTemplate?.dataType },
               dataTypeOptions,
+              outboundTemplate,
               templates: scope.templates,
               sample: input.sample,
               destinations: input.destinations ?? scope.destinations,

@@ -5,6 +5,7 @@ import type { SourceTabProps } from './source/types.js';
 import { ConnectorSettingsSection } from './source/ConnectorSettingsSection.js';
 import { SourceFilterSection } from './source/SourceFilterSection.js';
 import { SourceTransformerSection } from './source/SourceTransformerSection.js';
+import { OutboundTemplateContext, outboundTemplateOf } from '../editors/script-context.js';
 import { ResponseSettingsSection } from './source/ResponseSettingsSection.js';
 
 export function SourceTab({
@@ -31,8 +32,10 @@ export function SourceTab({
 
       {/* Filter and transformer are bordered cards: a gap separates them, not a divider. */}
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <SourceFilterSection filter={sourceFilter} onChange={onSourceFilterChange} />
-        <SourceTransformerSection transformer={sourceTransformer} onChange={onSourceTransformerChange} />
+        <OutboundTemplateContext.Provider value={outboundTemplateOf(sourceTransformer)}>
+          <SourceFilterSection filter={sourceFilter} onChange={onSourceFilterChange} />
+          <SourceTransformerSection transformer={sourceTransformer} onChange={onSourceTransformerChange} />
+        </OutboundTemplateContext.Provider>
       </Box>
 
       <Divider sx={{ my: 2 }} />
