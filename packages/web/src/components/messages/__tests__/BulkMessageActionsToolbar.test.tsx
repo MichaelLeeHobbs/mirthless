@@ -77,7 +77,8 @@ describe('BulkMessageActionsToolbar', () => {
     renderToolbar(<Page />);
     fireEvent.click(screen.getByRole('button', { name: /reprocess/i }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reprocess' }));
-    await waitFor(() => { expect(screen.queryByRole('toolbar')).toBeNull(); });
+    // Behind the confirm dialog the toolbar is hidden from a query by role.
+    await waitFor(() => { expect(screen.queryByRole('toolbar', { hidden: true })).toBeNull(); });
   }
 
   it('lists each message that was not reprocessed with its reason, until it is closed (#769)', async () => {
@@ -88,7 +89,7 @@ describe('BulkMessageActionsToolbar', () => {
       { messageId: 4, error: 'Internal server error', code: 'INTERNAL' },
     ] }, new Set([1, 2, 3, 4]));
 
-    const dialog = await screen.findByRole('dialog', { name: 'Not every message was reprocessed' });
+    const dialog = await screen.findByRole('dialog', { name: 'Messages to check' });
     expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       '#2: Raw content was pruned',
       '#3: The image is gone; put it back',
@@ -103,7 +104,7 @@ describe('BulkMessageActionsToolbar', () => {
   it('lists nothing when every message was reprocessed', async () => {
     await reprocess({ requested: 1, reprocessed: 1, results: [{ messageId: 1, newMessageId: 9 }] }, new Set([1]));
 
-    expect(screen.queryByRole('dialog', { name: 'Not every message was reprocessed' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Messages to check' })).toBeNull();
     expect(useNotificationStore.getState().notifications).toEqual([expect.objectContaining({ severity: 'success', message: 'Reprocessed 1/1' })]);
   });
 

@@ -13,8 +13,8 @@ interface ReprocessProblemsDialogProps {
 
 export function ReprocessProblemsDialog({ problems, onClose }: ReprocessProblemsDialogProps): ReactNode {
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="reprocess-problems-title">
-      <DialogTitle id="reprocess-problems-title">Not every message was reprocessed</DialogTitle>
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Messages to check</DialogTitle>
       <DialogContent dividers><MessageList messages={problems} /></DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
     </Dialog>

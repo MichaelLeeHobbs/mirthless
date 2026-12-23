@@ -22,7 +22,7 @@ export function bulkReprocessFailure(error: Error, count: number): string {
 }
 
 function mayBeReprocessed({ code, error }: BulkReprocessItemResult): boolean {
-  return code !== undefined && mayBeDone(changeError({ code, message: error ?? '' }));
+  return code === undefined || mayBeDone(changeError({ code, message: error ?? '' }));
 }
 
 /** Each message that was not reprocessed, or may not have been, with why. */
@@ -38,6 +38,11 @@ export function reprocessNotice({ requested, reprocessed, results }: BulkReproce
   const unknown = missed.filter(mayBeReprocessed).map((r) => r.messageId);
   const failed = missed.filter((r) => !mayBeReprocessed(r)).map((r) => r.messageId);
   const done = `Reprocessed ${String(reprocessed)}/${String(requested)}${failed.length > 0 ? `; ${String(failed.length)} failed: ${namedMessages(failed)}` : ''}`;
-  if (unknown.length > 0) return [`${done}. It is not known whether these were reprocessed: ${namedMessages(unknown)}. ${LOOK_FIRST}`, 'warning'];
+  const unnamed = requested - results.length;
+  const notKnown = [
+    ...(unknown.length > 0 ? [`It is not known whether these were reprocessed: ${namedMessages(unknown)}.`] : []),
+    ...(unnamed > 0 ? [`It is not known whether ${String(unnamed)} more were reprocessed.`] : []),
+  ];
+  if (notKnown.length > 0) return [[`${done}.`, ...notKnown, LOOK_FIRST].join(' '), 'warning'];
   return [done, failed.length > 0 ? 'warning' : 'success'];
 }
