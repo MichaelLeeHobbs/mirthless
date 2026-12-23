@@ -1078,6 +1078,14 @@ An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose c
 
 A `${name}` that the message has no value for, in an HTTP or FHIR URL, a query parameter or an email address, is now an ERROR and nothing is sent. No queue retries it, nor one for a Kafka topic, an AMQP routing key or a target channel. A value filled into the path or query of a URL is percent-encoded: take out encoding that a script does itself. See [the connector reference](../user/connector-reference.md#variables-that-decide-where-a-message-goes).
 
+## A value a script takes out of a map stays out, and `NaN` is no longer null (D-509, D-510, #724)
+
+An entry of the channel, connector or response map that a later script deleted or set to `undefined` kept its earlier value, and the destinations sent it. It is gone now for every later script and destination. A script that relied on the old value coming back has to leave the entry alone.
+
+`NaN`, `Infinity` and a date that is not valid became null when the script ended. They are now the text of their name (`NaN`, `Invalid Date`), in the global maps too, and a destination sends that text. Look for scripts that put the result of `parseFloat`, `Number` or `new Date` in a map: a check such as `$c('dose') || 0` in a later script saw null and used 0, and now gets `'NaN'`. Check the number before you store it.
+
+A script that writes to `sourceMap` now fails with an error; the write was lost before. Use `channelMap`.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

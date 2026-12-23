@@ -116,7 +116,7 @@ describe('SCR-API-09: a value that a script takes out of a map', () => {
   it('stays away when a slower destination, which started with it, ends later', async () => {
     let answer: () => void = () => undefined;
     const answered = new Promise<void>((resolve) => { answer = resolve; });
-    const executor = new VmSandboxExecutor({ httpFetch: async () => { await answered; return { status: 200, headers: {}, body: '' }; } });
+    const executor = new VmSandboxExecutor({ httpFetch: async () => { await answered; return { status: 200, statusText: 'OK', headers: {}, body: '' }; } });
     const ran = await run({
       scripts: { sourceTransformer: { code: "$c('x', 'OLD'); $c('y', 'OLD');" } },
       destinations: [
