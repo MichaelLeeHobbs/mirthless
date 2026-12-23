@@ -23,12 +23,12 @@ export interface DetailFields {
 const destinationId = (metaDataId: number): string => `00000000-0000-4000-8000-0000000001${String(metaDataId).padStart(2, '0')}`;
 
 function rule(script: string): ChannelFilterRuleDetail {
-  return { id: 'r', sequenceNumber: 0, enabled: true, name: null, operator: 'AND', type: 'JAVASCRIPT', script, language: 'JAVASCRIPT', field: null, condition: null, values: null };
+  return { id: 'r', key: 'r', sequenceNumber: 0, enabled: true, name: null, operator: 'AND', type: 'JAVASCRIPT', script, language: 'JAVASCRIPT', field: null, condition: null, values: null };
 }
 
 function step(script: string): ChannelTransformerStepDetail {
   return {
-    id: 's', sequenceNumber: 0, enabled: true, name: null, type: 'JAVASCRIPT', script, language: 'JAVASCRIPT',
+    id: 's', key: 's', sequenceNumber: 0, enabled: true, name: null, type: 'JAVASCRIPT', script, language: 'JAVASCRIPT',
     sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
   };
 }
