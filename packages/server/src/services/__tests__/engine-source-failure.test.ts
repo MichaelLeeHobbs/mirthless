@@ -170,6 +170,15 @@ describe('a source that cannot poll, or has lost its partner (#417)', () => {
     expect(alerts.sendMail).toHaveBeenCalledTimes(2);
   });
 
+  it('raises one for a source that says so while it starts', async () => {
+    sourceMock.onStart.mockImplementation(async () => { source.health?.(DOWN); return OK_RESULT; });
+
+    await running();
+    await polls();
+
+    expect(alerts.sendMail).toHaveBeenCalledTimes(1);
+  });
+
   it('raises none once the channel is stopped, or while it stops', async () => {
     const { runtime } = await running();
     sourceMock.onStop.mockImplementation(async () => { source.health?.(DOWN); return OK_RESULT; });

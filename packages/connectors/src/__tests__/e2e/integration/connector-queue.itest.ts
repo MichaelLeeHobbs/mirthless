@@ -445,7 +445,9 @@ describeAmqp('AMQP connectors (real RabbitMQ)', () => {
       await dispatcher.onStart();
       const sent = await dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content: 'x', dataType: 'RAW' }, AbortSignal.timeout(30_000));
       expect(sent.ok && sent.value.status).toBe('SENT');
+      const attempt = new Promise<Error | null>((resolve) => { receiver.setHealthHandler(resolve); });
       expect((await receiver.onStart()).ok).toBe(true);
+      expect(await attempt).toBeNull();
       expect(relay.openClients()).toBe(2);
       relay.freeze();
 

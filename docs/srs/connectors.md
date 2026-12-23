@@ -15,7 +15,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-SRC-07 | When a source loses its partner or a poll fails, it shall log the cause, raise a source error that an alert can act on, and try again at every poll, or at least every 10 seconds when it does not poll, without an operator, until it succeeds or the channel is stopped. | P1 | Test | Proposed |
 | CONN-SRC-08 | When a channel is stopped or paused, its source shall take no new message from that moment, and shall either finish and answer each message already being processed or leave it unacknowledged, so that its sender keeps it. | P1 | Test | Proposed |
 | CONN-SRC-09 | A source that polls shall be able to poll at set times of day, by a cron expression, and only within chosen days and hours, as well as at an interval. | P2 | Test | Proposed |
-| CONN-SRC-10 | When a source cannot reach its partner at its start, loses it later, or fails a poll, it shall log the cause, raise a source error that an alert can act on, and try again at every poll, or at least every 10 seconds when it does not poll, without an operator, until it succeeds or the channel is stopped. | P1 | Test | Proposed |
+| CONN-SRC-10 | When a source cannot reach its partner at its start, loses it later, or fails a poll, it shall log the cause, raise a source error that an alert can act on, and try again after a wait that grows from its polling interval, or from 5 seconds when it does not poll, to no more than a minute or that interval, whichever is longer, without an operator, until it succeeds or the channel is stopped. | P1 | Test | Proposed |
 | CONN-SRC-11 | The TCP/MLLP, HTTP and FHIR sources shall refuse a message over their limit, 50 MiB unless set otherwise, measured as received and, for HTTP and FHIR, again after decompression, and shall store nothing of it. | P1 | Test | Proposed |
 | CONN-SRC-12 | A channel shall be able to set a listening source that reads text to store a message it cannot fully decode, marked with the fault and with its received bytes kept, instead of refusing it. | P2 | Test | Proposed |
 | CONN-SRC-13 | When a channel is stopped or paused, its source shall take no new message from that moment and shall finish and answer every message already recorded; only a halt, a crash or a server stop that reached its limit (OPS-RUN-05) may leave one unanswered. | P1 | Test | Proposed |
@@ -31,10 +31,10 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-SRC-04: source: D-158, D-168 (file and SFTP quarantine survives a restart), D-195 (email), D-216, D-231, D-266 (a Kafka record stored with an error is committed, an AMQP message is rejected without requeue, to the dead-letter exchange if there is one); docs/user/connector-reference.md "SFTP: what it does". The email source keeps it as a keyword on the mail server (D-382).
 - CONN-SRC-05: source: D-270, D-334, #335, #87, #369; AGENTS.md "Data integrity is non-negotiable". D-483 (#415), the developer's decision of 2026-12-22: TCP/MLLP, File and SFTP store it marked as Kafka and AMQP do, although an MLLP sender waits, because a refusal would hold what is behind it.
 - CONN-SRC-06: source: D-139, D-334; docs/user/connector-reference.md `maxFrameBytes`, `maxBodyBytes`. No source gives a figure for DICOM.
-- CONN-SRC-07: source: D-137, D-266; ROADMAP N10 and V15; AGENTS.md "Fail safe, not silent". Today a failed poll is logged and retried (SFTP, email, Kafka and AMQP reconnect by themselves), and raises one alert for the outage (D-391); a source that stops itself raises one too (D-271). The 10 seconds is assumed; the code waits 5.
+- CONN-SRC-07: source: D-137, D-266; ROADMAP N10 and V15; AGENTS.md "Fail safe, not silent". Today a failed poll is logged and retried (SFTP, email, Kafka and AMQP reconnect by themselves), and raises one alert for the outage (D-391); a source that stops itself raises one too (D-271). The 10 seconds is assumed; the wait in the code grows to a minute (D-498).
 - CONN-SRC-08: source: D-341 (HTTP), D-342; docs/user/connector-reference.md "HTTP: what it does"; `packages/connectors/src/tcp-mllp/tcp-mllp-receiver.ts`. The HTTP source waits for the pipeline without a limit, the MLLP source 5 seconds, after which it closes unacknowledged; the row allows both.
 - CONN-SRC-09: source: docs/design/03-connectors.md "Polling Scheduler" (interval, time, cron); docs/user/capabilities.md "Polling by time of day or cron, or on some days or hours only"; D-301; docs/design/18-voice-of-the-user.md CON14.
-- CONN-SRC-10: source: srs-debate 2026-11-24, finding C5 (Customer 1, Scope). Replaces CONN-SRC-07: when this row is accepted, that row becomes Superseded by CONN-SRC-10.
+- CONN-SRC-10: source: srs-debate 2026-11-24, finding C5 (Customer 1, Scope); D-498 for the wait. Replaces CONN-SRC-07: when this row is accepted, that row becomes Superseded by CONN-SRC-10.
 - CONN-SRC-11: source: srs-debate 2026-11-24, finding C9 (Tester 6, Contractor 8). Replaces CONN-SRC-06: when this row is accepted, that row becomes Superseded by CONN-SRC-11.
 - CONN-SRC-12: source: srs-debate 2026-11-24, finding C15 (Customer 4; Scope keeps).
 - CONN-SRC-13: source: srs-debate 2026-11-24, finding C17 (Domain 2; Contractor, Customer, Scope agree). D-341 kept over the 5 and 30 second drains of MLLP, Kafka and AMQP. Decision D-C6. Replaces CONN-SRC-08: when this row is accepted, that row becomes Superseded by CONN-SRC-13.
@@ -160,6 +160,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-FILE-08 | A File or SFTP source shall delete, move or leave each file whose message is recorded without an error, as set. | P1 | Test | Proposed |
 | CONN-FILE-09 | A File or SFTP source shall be able to move a file whose message is recorded with an error to a folder set for failures. | P2 | Test | Proposed |
 | CONN-FILE-10 | A File or SFTP destination whose append fails shall restore the file's earlier length, or end the message in error, unqueued, naming the file. | P1 | Test | Proposed |
+| CONN-FILE-11 | A File or DICOM connector whose delete or move of a local file fails because another program has the file open shall try again for at least 1 second before it counts as failed, and shall not, in those tries, delete, move or replace a file that was written in the meantime. | P2 | Test | Proposed |
 
 - CONN-FILE-01: source: D-304, D-315 (links are skipped); docs/user/connector-reference.md "FILE: what it does", `fileFilter`, `ignoreDot`. Which folders a File connector may use is SEC-PRV-02.
 - CONN-FILE-02: source: docs/user/connector-reference.md `checkFileAge`, `fileAgeMs`, `minFileAgeMs`.
@@ -171,6 +172,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-FILE-08: source: srs-debate 2026-11-24, finding C25 (Customer 9; Scope keeps).
 - CONN-FILE-09: source: srs-debate 2026-11-24, finding C25 (Customer 9 at P1; Scope at P2). Mirth has an error folder; the importer warns today.
 - CONN-FILE-10: source: srs-debate 2026-11-24, finding C29 (Domain 10, reworded by Tester; Scope cut the "until a person clears it" clause).
+- CONN-FILE-11: source: D-504, #709. Not SFTP: a server does not say that a file is in use.
 
 ## SFTP (SFTP)
 

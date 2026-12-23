@@ -5,6 +5,7 @@ import { FileReceiver, matchGlob, FILE_SORT_BY, FILE_POST_ACTION, type FileRecei
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
 
 vi.mock('node:fs/promises', () => ({
+  access: vi.fn(),
   readdir: vi.fn(),
   readFile: vi.fn(),
   writeFile: vi.fn(),
@@ -876,6 +877,29 @@ describe('FileReceiver', () => {
       expect(dispatchCount).toBe(0);
     });
 
+    it('honours the ledger of a directory that could not be reached at the start', async () => {
+      const mtime = Date.now() - 5_000;
+      const gone = enoent();
+      let away = true;
+      mockReaddir.mockImplementation((async () => { if (away) throw gone; return [makeDirent('a.hl7', true), makeDirent('b.hl7', true)]; }) as never);
+      mockStat.mockResolvedValue(makeStatResult(mtime, 100) as never);
+      mockReadFile.mockImplementation((async (p: unknown) => {
+        if (away || isLegacyLedger(p)) throw gone;
+        return String(p).endsWith(QUARANTINE_LEDGER) ? JSON.stringify([`a.hl7:${String(mtime)}`]) : Buffer.from(path.basename(String(p)));
+      }) as never);
+      const seen: string[] = [];
+      receiver = new FileReceiver(makeConfig(), makeMockLogger().logger);
+      receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw.content); return { messageId: seen.length }; }));
+      await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      away = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(seen).toContain('b.hl7');
+      expect(seen).not.toContain('a.hl7');
+    });
+
     it.each(LEGACY_LEDGERS)('honours the pre-rename ledger %s: a key quarantined there is not re-dispatched', async (legacy) => {
       const { logger } = makeMockLogger();
       const mtime = Date.now() - 5_000;
@@ -940,6 +964,7 @@ describe('FileReceiver', () => {
       receiver = new FileReceiver(makeConfig(), logger);
       receiver.setDispatcher(makeDispatcher());
       const started = await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(10_000);
 
       expect(started.ok).toBe(true);
       expect(errors).toHaveLength(1);

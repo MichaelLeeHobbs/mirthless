@@ -137,6 +137,7 @@ describe('consumeAmqp', () => {
     });
 
     // amqplib closes the channel when its consume callback throws.
+    await vi.waitFor(() => { expect(lastModel().channel.consumer).toBeTypeOf('function'); });
     const channel = lastModel().channel;
     expect(() => channel.consumer?.(message('deep', { site: 'north', x: nestedTables(5_000) }))).not.toThrow();
     channel.consumer?.(message('behind', { site: 'south' }));

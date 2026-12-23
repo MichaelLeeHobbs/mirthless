@@ -5,6 +5,7 @@ import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { withTimeout } from '../timeout.js';
 import { connectFresh, closeQuietly } from '../client-lifecycle.js';
+import { PollBackoff } from '../retry-wait.js';
 import { countAttachments } from './attachments.js';
 import {
   createImapClient,
@@ -54,8 +55,10 @@ export type ImapClientFactory = (options: ImapConnectionOptions) => ImapClient;
 /** One start of the source and its connection. A cycle that outlives a halt keeps its own, not a later start's. */
 interface Session {
   client: ImapClient | null;
-  /** Of a connect in the poll cycle that has not ended. */
+  /** Of a connect that has not ended. */
   connecting: ImapClient | null;
+  /** Of the connect at its start, which no earlier cycle holds up: a partner that is away is told of at once. */
+  opening: boolean;
   /** False once stop or halt is asked for: the cycle in flight takes no more emails. */
   live: boolean;
   /** An email is being dispatched, marked or post-processed. */
@@ -81,6 +84,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
   private dispatcher: MessageDispatcher | null = null;
   private health: SourceHealthHandler = () => undefined;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly backoff: PollBackoff;
   private session: Session | null = null;
   /** Of the latest start: a halt aborts it, which ends what a stop waits for. */
   private halted = new AbortController();
@@ -110,6 +114,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
     this.config = config;
     this.createClient = createClient ?? createImapClient;
     this.logger = logger ?? createConnectorLogger('EMAIL');
+    this.backoff = new PollBackoff(config.pollingIntervalMs);
   }
 
   setDispatcher(dispatcher: MessageDispatcher): void {
@@ -148,13 +153,14 @@ export class EmailReceiver implements SourceConnectorRuntime {
         throw new Error('Dispatcher not set — call setDispatcher before start');
       }
 
-      const session: Session = { client: null, connecting: null, live: true, inHand: false, closed: Promise.resolve() };
-      await this.connect(session);
+      const session: Session = { client: null, opening: true, connecting: null, live: true, inHand: false, closed: Promise.resolve() };
       this.session = session;
       this.halted = new AbortController();
+      this.backoff.worked();
+      void this.attempt(session, async () => { await this.connect(session); }).finally(() => { session.opening = false; });
 
       this.pollTimer = setInterval(() => {
-        void this.pollCycle(session);
+        if (!this.polling && !session.opening && this.backoff.due()) void this.pollCycle(session, () => this.takeEmails(session));
       }, this.config.pollingIntervalMs);
     });
   }
@@ -198,20 +204,28 @@ export class EmailReceiver implements SourceConnectorRuntime {
     });
   }
 
-  private async pollCycle(session: Session): Promise<void> {
+  private async pollCycle(session: Session, work: () => Promise<void>): Promise<void> {
     if (this.polling || !this.dispatcher) return;
     this.polling = true;
     try {
-      await this.takeEmails(session);
+      await this.attempt(session, work);
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  private async attempt(session: Session, work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
     } catch (err) {
       // Otherwise a dropped connection leaves the channel STARTED but silently idle.
       if (session.live) {
         this.logger.error(errorInfo(err), 'Email poll cycle failed; will reconnect');
+        this.backoff.failed();
         this.health(stderr(err));
       }
       await this.disconnect(session);
     } finally {
-      this.polling = false;
       if (!session.live) await this.disconnect(session);
     }
   }
@@ -219,6 +233,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
   private async takeEmails(session: Session): Promise<void> {
     const { client, unread } = await this.list(session);
     if (!session.live) return;
+    this.backoff.worked();
     this.forgetGone(unread);
     if (this.failed.size === 0) this.health(null);
     const left: LeftEmails = { unreadable: [], notDeleted: [], held: [], failure: null };

@@ -38,7 +38,7 @@ A **CollectionRecord** is one stored row:
 | `collectionId` | FK to the collection |
 | `fields` | jsonb — the indexed field values supplied at write time |
 | `payload` | the stored value (HL7 text, JSON, whatever) |
-| `expireAt` | timestamptz, nullable — from then on scripts do not find it, and the pruner may remove it |
+| `expireAt` | timestamptz, nullable — from then on scripts do not find it, and the daily cleanup deletes it |
 | `createdAt` | timestamptz — drives newest-wins ordering |
 
 `store()` always inserts, never upserts. "Newest wins" is a query result
@@ -68,7 +68,7 @@ collection_records(
 )
   index gin (fields)                              -- @> containment (equality match)
   index btree (collection_id, created_at desc)    -- newest-wins hot path
-  index btree (expire_at) where expire_at is not null  -- pruner scan
+  index btree (expire_at) where expire_at is not null  -- daily cleanup
 ```
 
 ## Query surface (bounded — not a query language)
@@ -96,9 +96,7 @@ not per-message). At `store()`:
   expires.
 - Override is an optional `{ expireAt }` (or `{ ttlSeconds }`) on the write.
 
-Pruning reuses the existing data-pruner scheduler, which is off until an
-administrator turns it on: each run deletes expired records in batches (D-390).
-Until then an expired record stays stored and does not match (D-377).
+A cleanup of their own deletes expired records in batches, when the server starts and every 24 hours after, whatever the data pruner's switch says (D-499). Until then an expired record stays stored and does not match (D-377).
 
 ## Script bridge
 
@@ -158,7 +156,8 @@ Separate DB tables, services, routes, bridges, and pages. Wiring `getResource`
    branded `CollectionId`, field-value canonicalization.
 2. **server** — `collections` + `collection_records` tables + migration;
    `CollectionService` (define/list/delete; `store`/`find` parameterized);
-   routes + RBAC (`collections:read/write/delete`); pruner hook.
+   routes + RBAC (`collections:read/write/delete`); cleanup of
+   expired records.
 3. **engine** — inject `getCollection` into `VmSandboxExecutor`; in-sandbox
    global; `.d.ts` for script IntelliSense.
 4. **web** — Collections page (define fields + TTL) and a records grid per

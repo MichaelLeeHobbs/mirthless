@@ -11,8 +11,7 @@ import { PrunerSection } from '../PrunerSection.js';
 interface Schedule { readonly enabled: boolean; readonly cronExpression: string }
 
 const RUN = {
-  channelsPruned: 2, totalDeleted: 9, expiredRecordsDeleted: 4, failed: false, failedChannelIds: [],
-  expiredRecordsComplete: true, expiredRecordsFailed: false, completedAt: '2026-11-25T03:00:00Z',
+  channelsPruned: 2, totalDeleted: 9, failed: false, failedChannelIds: [], completedAt: '2026-11-25T03:00:00Z',
 };
 const ok = (data: unknown): Response => Response.json({ success: true, data });
 
@@ -65,7 +64,7 @@ it('keeps an unsaved schedule when a run ends, and saves it', async () => {
   stored = { ...stored, lastRunResult: RUN };
   await readAgain();
 
-  expect(await screen.findByText(/9 messages and 4 expired/)).toBeTruthy();
+  expect(await screen.findByText(/9 messages deleted/)).toBeTruthy();
   expect(cron().value).toBe('0 1 * * *');
   expect(enabled().checked).toBe(false);
   save();

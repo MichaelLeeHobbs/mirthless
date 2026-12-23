@@ -62,20 +62,23 @@ function makeReceiver(): EmailReceiver {
 }
 
 describe('an IMAP server that stops answering during the connect', () => {
-  it.each(['GREETING', 'CAPABILITY', 'LOGIN', 'NAMESPACE'])('has no connection left once the source has failed to start (%s)', async (step) => {
+  it.each(['GREETING', 'CAPABILITY', 'LOGIN', 'NAMESPACE'])('has no connection left once the source has given up (%s)', async (step) => {
     hangsAt = step;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const starting = makeReceiver().onStart();
+    const receiver = makeReceiver();
+    const failures: Array<Error | null> = [];
+    receiver.setHealthHandler((failure) => { failures.push(failure); });
+    await receiver.onStart();
     await hung;
     expect(open.size).toBe(1);
 
     // The connect (the library itself gives up the greeting sooner), then the 10 s it waits
     // for the answer to a LOGOUT on a signed-in connection.
     await vi.advanceTimersByTimeAsync(30_000 + 11_000);
-    const started = await starting;
     vi.useRealTimers();
+    await vi.waitFor(() => { expect(failures.some((failure) => failure !== null)).toBe(true); });
+    await receiver.onHalt();
 
-    expect(started.ok).toBe(false);
     await vi.waitFor(() => { expect(open.size).toBe(0); }, { timeout: 5_000 });
   });
 
@@ -83,7 +86,11 @@ describe('an IMAP server that stops answering during the connect', () => {
     ['onStop', 'GREETING'], ['onStop', 'LOGIN'], ['onHalt', 'GREETING'], ['onHalt', 'LOGIN'],
   ] as const)('has no connection left at once when %s comes during a reconnect (%s, #484)', async (end, step) => {
     const receiver = makeReceiver();
+    let connected = (): void => undefined;
+    const working = new Promise<void>((resolve) => { connected = resolve; });
+    receiver.setHealthHandler((failure) => { if (failure === null) connected(); });
     expect((await receiver.onStart()).ok).toBe(true);
+    await working;
     hangsAt = step;
     for (const socket of open) socket.destroy();
     await hung;

@@ -7,6 +7,7 @@ import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
+import { PollBackoff } from '../retry-wait.js';
 
 const UPDATE_MODE = {
   NEVER: 'NEVER',
@@ -59,6 +60,9 @@ function withoutText(error: Error): Error {
 /** One start of the source. A cycle that outlives a halt keeps its own pool, not a later start's. */
 interface Session {
   readonly pool: DatabasePool;
+  /** Of the connect at its start, which no earlier cycle holds up: a partner that is away is told of at once. */
+  opening: boolean;
+  connected: boolean;
   readonly dispatcher: MessageDispatcher;
   /** False once stop or halt is asked for: the cycle in flight takes no more rows. */
   live: boolean;
@@ -76,6 +80,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private dispatcher: MessageDispatcher | null = null;
   private health: SourceHealthHandler = () => undefined;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly backoff: PollBackoff;
   private session: Session | null = null;
   /** The poll cycle in flight, of this session or of one that was halted; there is never a second. */
   private cycle: { readonly session: Session; readonly ended: Promise<void> } | null = null;
@@ -84,6 +89,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
 
   constructor(config: DatabaseReceiverConfig, pool?: DatabasePool, logger?: ConnectorLogger) {
     this.config = config;
+    this.backoff = new PollBackoff(config.pollingIntervalMs);
     this.openPool = (): DatabasePool => pool ?? createPool(this.vendor);
     this.claimQuery = appendLockClause(config.selectQuery, this.vendor);
     this.logger = logger ?? createConnectorLogger('DATABASE');
@@ -147,16 +153,13 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       if (!this.dispatcher) {
         throw new Error('Dispatcher not set — call setDispatcher before start');
       }
-      const session: Session = { pool: this.openPool(), dispatcher: this.dispatcher, live: true };
-
-      const createResult = await session.pool.create(toPoolConfig(this.config, STATEMENT_TIMEOUT_MS));
-      if (!createResult.ok) {
-        throw createResult.error;
-      }
-
+      const session: Session = { pool: this.openPool(), opening: true, connected: false, dispatcher: this.dispatcher, live: true };
       this.session = session;
+      this.backoff.worked();
+      // Not a poll: with updateMode NEVER each start would send the rows again.
+      void this.attempt(session, () => this.connect(session)).finally(() => { session.opening = false; });
       this.pollTimer = setInterval(() => {
-        this.poll(session);
+        if (this.cycle === null && !session.opening && this.backoff.due()) this.poll(session);
       }, this.config.pollingIntervalMs);
     });
   }
@@ -167,8 +170,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       const session = this.endSession();
       const { cycle } = this;
       // Not only this session's: after a halt the session is gone, and its row may be in flight.
-      if (cycle !== null) await cycle.ended;
-      if (session !== null && session !== cycle?.session) await this.drainPool(session);
+      if (cycle?.session.connected === true) await cycle.ended;
+      if (session !== null && !session.opening && session !== cycle?.session) await this.drainPool(session);
     });
   }
 
@@ -176,7 +179,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   async onHalt(): Promise<Result<void>> {
     return tryCatch(async () => {
       const session = this.endSession();
-      if (session !== null && session !== this.cycle?.session) await this.drainPool(session);
+      if (session !== null && !session.opening && session !== this.cycle?.session) await this.drainPool(session);
     });
   }
 
@@ -195,32 +198,47 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   }
 
   private poll(session: Session): void {
-    if (this.cycle !== null) return;
-    const ended = this.pollCycle(session).finally(async () => {
-      this.cycle = null;
-      if (!session.live) await this.drainPool(session);
-    });
+    const ended = this.attempt(session, () => this.takeAll(session)).finally(() => { this.cycle = null; });
     this.cycle = { session, ended };
   }
 
-  private async pollCycle(session: Session): Promise<void> {
+  private async connect(session: Session): Promise<void> {
+    if (session.connected) return;
+    const created = await session.pool.create(toPoolConfig(this.config, STATEMENT_TIMEOUT_MS));
+    if (!created.ok) {
+      // The next try opens another in its place.
+      await this.drainPool(session);
+      throw created.error;
+    }
+    session.connected = true;
+  }
+
+  private async takeAll(session: Session): Promise<void> {
+    await this.connect(session);
+    if (!session.live) return;
+    if (this.config.updateMode === UPDATE_MODE.NEVER) await this.pollNoAck(session);
+    else await this.pollWithClaim(session);
+  }
+
+  private async attempt(session: Session, work: () => Promise<void>): Promise<void> {
     try {
-      if (this.config.updateMode === UPDATE_MODE.NEVER) {
-        await this.pollNoAck(session);
-      } else {
-        await this.pollWithClaim(session);
-      }
+      await work();
     } catch (err) {
       this.logger.error(
         { ...errorInfo(err), database: this.config.database },
         'Database poll cycle failed',
       );
       this.reportHealth(session, stderr(err));
+    } finally {
+      if (!session.live) await this.drainPool(session);
     }
   }
 
   private reportHealth(session: Session, failure: Error | null): void {
-    if (session.live) this.health(failure === null ? null : withoutText(failure));
+    if (!session.live) return;
+    if (failure === null) this.backoff.worked();
+    else this.backoff.failed();
+    this.health(failure === null ? null : withoutText(failure));
   }
 
   /** Nothing to lock or ack: the query's own WHERE must exclude processed rows. */
