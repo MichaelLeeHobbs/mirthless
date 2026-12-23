@@ -25,13 +25,16 @@ interface CachedPool {
   /** Kept from its start, so that everyone who needs the pool meanwhile waits for this one. */
   readonly opened: Promise<DatabasePool>;
   readonly signature: string;
+  /** The queries that need this pool, also those that wait for it to open. */
+  readonly running: Set<Promise<unknown>>;
 }
 
 const IDLE_TIMEOUT_MS = 30_000;
 const CONNECT_TIMEOUT_MS = 10_000;
 
-/** Also a pool that is still opening. One that did not open has nothing to close. */
-async function close({ opened }: CachedPool): Promise<void> {
+/** Once nobody needs it: a pool that is closed serves none that still waits. One that did not open has nothing to close. */
+async function close({ opened, running }: CachedPool): Promise<void> {
+  await Promise.allSettled(running);
   const pool = await opened.catch(() => null);
   await pool?.destroy();
 }
@@ -44,20 +47,16 @@ export class DataSourcePoolManager {
     return [s.driver, s.host, s.port, s.database, s.user, s.password, s.tls, s.serverPublicKey, s.maxConnections, s.statementTimeoutMs].join('\0');
   }
 
-  private async getPool(s: PooledDataSource): Promise<DatabasePool> {
+  private poolOf(s: PooledDataSource): CachedPool {
     const signature = this.signatureOf(s);
     const cached = this.pools.get(s.id);
-    if (cached?.signature === signature) return cached.opened;
+    if (cached?.signature === signature) return cached;
     const opened = cached ? close(cached).then(() => this.open(s)) : this.open(s);
-    const entry: CachedPool = { opened, signature };
+    const entry: CachedPool = { opened, signature, running: new Set() };
     this.pools.set(s.id, entry);
-    try {
-      return await opened;
-    } catch (err) {
-      // The next query tries again.
-      if (this.pools.get(s.id) === entry) this.pools.delete(s.id);
-      throw err;
-    }
+    // The next query tries again.
+    opened.catch(() => { if (this.pools.get(s.id) === entry) this.pools.delete(s.id); });
+    return entry;
   }
 
   private async open(s: PooledDataSource): Promise<DatabasePool> {
@@ -81,8 +80,10 @@ export class DataSourcePoolManager {
   }
 
   async runQuery(s: PooledDataSource, sql: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> {
-    const pool = await this.getPool(s);
-    const rows = s.readOnly ? await this.runReadOnly(pool, sql, params) : await this.runReadWrite(pool, sql, params);
+    const { opened, running } = this.poolOf(s);
+    const query = opened.then((pool) => (s.readOnly ? this.runReadOnly(pool, sql, params) : this.runReadWrite(pool, sql, params)));
+    running.add(query);
+    const rows = await query.finally(() => running.delete(query));
     if (rows.length > s.maxRows) {
       throw new Error(`Query returned ${String(rows.length)} rows, exceeding maxRows=${String(s.maxRows)} for this data source`);
     }

@@ -15,6 +15,10 @@ interface MockState {
 const state: MockState = { rows: [], created: [], configs: [], opening: async () => undefined, destroyed: 0, txStatements: [], directStatements: [], readOnlyStatements: [] };
 
 class MockPool {
+  private closed = false;
+  private inUse(): void {
+    if (this.closed) throw new Error('The pool is closed');
+  }
   constructor(private readonly vendor: string) {}
   async create(config: unknown): Promise<{ ok: true; value: void } | { ok: false; error: Error }> {
     state.created.push(this.vendor);
@@ -36,14 +40,17 @@ class MockPool {
     return { ok: true, value: await fn(tx) };
   }
   async queryReadOnly(sql: string): Promise<{ ok: true; value: { rows: Record<string, unknown>[]; rowCount: number } }> {
+    this.inUse();
     state.readOnlyStatements.push(sql);
     return { ok: true, value: { rows: state.rows, rowCount: state.rows.length } };
   }
   async query(sql: string): Promise<{ ok: true; value: { rows: Record<string, unknown>[]; rowCount: number } }> {
+    this.inUse();
     state.directStatements.push(sql);
     return { ok: true, value: { rows: state.rows, rowCount: state.rows.length } };
   }
   async destroy(): Promise<{ ok: true; value: void }> {
+    this.closed = true;
     state.destroyed += 1;
     return { ok: true, value: undefined };
   }
@@ -155,13 +162,15 @@ describe('DataSourcePoolManager', () => {
     it.each([
       ['invalidate', (mgr: InstanceType<typeof DataSourcePoolManager>): Promise<void> => mgr.invalidate('ds-1')],
       ['shutdown', (mgr: InstanceType<typeof DataSourcePoolManager>): Promise<void> => mgr.shutdown()],
-    ])('%s closes it once it is open', async (_name, end) => {
+    ])('%s closes it once everyone who waited has an answer', async (_name, end) => {
       const mgr = new DataSourcePoolManager();
-      const asked = mgr.runQuery(makeSource(), 'SELECT 1', []);
+      state.rows = [{ id: 1 }];
+      const asked = [mgr.runQuery(makeSource(), 'SELECT 1', []), mgr.runQuery(makeSource({ readOnly: false }), 'SELECT 2', [])];
       const ended = end(mgr);
       open();
-      await Promise.all([asked, ended]);
 
+      expect(await Promise.all(asked)).toEqual([[{ id: 1 }], [{ id: 1 }]]);
+      await ended;
       expect(state.destroyed).toBe(1);
     });
 

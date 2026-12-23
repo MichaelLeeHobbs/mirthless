@@ -75,7 +75,7 @@ describe('MysqlPool', () => {
     await created();
     expect(createPool).toHaveBeenCalledWith(expect.objectContaining({
       host: 'db', port: 3306, database: 'partner', connectionLimit: 5,
-      supportBigNumbers: true, bigNumberStrings: true, dateStrings: true,
+      supportBigNumbers: true, bigNumberStrings: true, dateStrings: true, gracefulEnd: true,
     }));
     expect(createPool.mock.calls[0]![0]).not.toHaveProperty('ssl');
     expect(connection.release).toHaveBeenCalledTimes(1);
