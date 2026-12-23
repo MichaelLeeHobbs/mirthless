@@ -75,7 +75,7 @@ async function deleteUnused(channelId: string, messageIds: readonly number[], re
   throw new ServiceError('CONFLICT', `${what} still being processed or sent. Try again once that has ended. If it does not end, stop the channel first.`);
 }
 
-/** As it was stored, so that filters and scripts do what they did the first time (D-566). Never the hops: a loop that is gone is over (D-433). */
+/** As it was stored, so that filters and scripts do what they did the first time (D-567). Never the hops: a loop that is gone is over (D-433). */
 function sourceMapAgain(messageId: number, stored: string | null): Readonly<Record<string, unknown>> {
   const decrypted = decryptIfEncrypted(stored);
   if (!decrypted.ok) throw decrypted.error;
