@@ -136,13 +136,13 @@ function Outcome({ channel, form, result, isStale, onChange }: OutcomeProps): Re
             ) : null}
             {hasRun ? (
               <Button size="small" variant={checks.length === 0 ? 'contained' : 'text'} onClick={() => { onChange({ ...form, checks: checksOfResult(result) }); }}>
-                {checks.length === 0 ? 'Expect this result' : 'Check everything that came out'}
+                {checks.length === 0 ? 'Expect this result' : 'Check everything'}
               </Button>
             ) : null}
           </Box>
           {checks.length === 0
             ? <Typography variant="body2" sx={{ color: 'text.secondary' }}>If the result below is right, expect it. Then take out what you do not want to check.</Typography>
-            : <ExpectedChecks destinations={destinations} checks={checks} found={hasRun ? found : null} onChange={(next) => { onChange({ ...form, checks: next }); }} />}
+            : <ExpectedChecks destinations={destinations} checks={checks} found={hasRun && expected !== null ? found : null} onChange={(next) => { onChange({ ...form, checks: next }); }} />}
         </Box>
       ) : null}
 

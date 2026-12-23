@@ -60,7 +60,7 @@ function LongValue({ label, check, difference, onChange }: ValueProps & { readon
       {isDiff ? (
         <>
           <CodeDiffEditor
-            label={`${label}, expected and came out`} originalLabel="Expected" modifiedLabel="Came out"
+            label={`${label}, expected and came out`} originalLabel="− Expected" modifiedLabel="+ Came out"
             original={value} modified={actual} language={textLanguage(value)} height="200px"
           />
           <LineEndNote expected={value} actual={actual} />
@@ -117,13 +117,14 @@ function CheckRow({ check, name, found, checks, onChange }: Omit<ExpectedChecksP
         {found === null ? null : <StatusDot level={differs ? 'critical' : 'healthy'} />}
         <Typography variant="body2" sx={{ fontWeight: 600 }}>{checkLabel(check.what)}</Typography>
         {found === null ? null : <Typography variant="body2" sx={{ color: 'text.secondary' }}>{differs ? 'differs' : 'same'}</Typography>}
-        <Box sx={{ flexGrow: 1 }} />
-        {difference?.what === check.what ? (
-          <Button size="small" aria-label={`Expect the new value of ${label}`} onClick={() => { onChange(withValue(checks, check, difference.actual)); }}>Expect the new value</Button>
-        ) : null}
-        <Tooltip title="Do not check this">
-          <IconButton size="small" aria-label={`Do not check ${label}`} onClick={() => { onChange(withoutCheck(checks, check)); }}><DeleteIcon fontSize="small" /></IconButton>
-        </Tooltip>
+        <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center' }}>
+          {difference?.what === check.what ? (
+            <Button size="small" aria-label={`Expect the new value of ${label}`} onClick={() => { onChange(withValue(checks, check, difference.actual)); }}>Expect the new value</Button>
+          ) : null}
+          <Tooltip title="Do not check this">
+            <IconButton size="small" aria-label={`Do not check ${label}`} onClick={() => { onChange(withoutCheck(checks, check)); }}><DeleteIcon fontSize="small" /></IconButton>
+          </Tooltip>
+        </Box>
       </Box>
       <Value label={label} check={check} difference={difference} onChange={(value) => { onChange(withValue(checks, check, value)); }} />
     </Box>

@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { chromium } from '@playwright/test';
 // The built package, which `pnpm dev:web` already needs.
 import { PERMISSIONS } from '../../packages/core-models/dist/index.js';
-import { route } from './fixture.mjs';
+import { route, TEST_CASES_RUN, TRIED_TEST_CASE, TRIED_WITHOUT_ALL } from './fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -57,6 +57,13 @@ const PAGES = {
   'channel-storage': { url: '/channels/c1', click: 'Message Storage', scrollTo: 'Message Storage' },
   'channel-metadata-columns': { url: '/channels/c1', click: 'Metadata Columns (3)', scrollTo: 'Metadata Columns (3)' },
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
+  'channel-tests': { url: '/channels/c1', click: ['Tests', 'Run all'], posts: TEST_CASES_RUN },
+  'channel-tests-empty': { url: '/channels/c4', click: 'Tests' },
+  'channel-tests-failed': { url: '/channels/c1', click: 'Tests', fail: '/channels/c1/test-cases' },
+  'channel-test-case': { url: '/channels/c1', click: ['Tests', 'Update of an inpatient', 'Run'], posts: TRIED_TEST_CASE },
+  'channel-test-result': { url: '/channels/c1', click: ['Tests', 'Update of an inpatient', 'Run'], posts: TRIED_TEST_CASE, scrollTo: 'What has to come out' },
+  'channel-test-missing': { url: '/channels/c1', click: ['Tests', 'New test case', 'Run'], posts: TRIED_WITHOUT_ALL, scrollTo: 'Result' },
+  'channel-test-made-up': { url: '/channels/c1', click: ['Tests', 'Update of an inpatient', 'Run', 'Expect the new value of To EHR: Content', 'Save test case'], posts: TRIED_TEST_CASE },
   'channel-access': { url: '/channels/c1', click: 'Access' },
   'destination-queue': { url: '/channels/c1', click: 'Destinations', scrollTo: 'Queue Settings' },
   'source-kafka': { url: '/channels/c8', click: 'Source' },

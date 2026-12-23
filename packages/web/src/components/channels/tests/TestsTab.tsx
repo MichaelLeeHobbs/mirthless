@@ -47,7 +47,7 @@ function RunSummary({ channel, run }: { readonly channel: TestedChannel; readonl
   if (run === undefined) return <Typography variant="body2" sx={{ color: 'text.secondary' }}>Not run yet</Typography>;
   const detail = [
     whatDiffers(channel.destinations, run.differences),
-    run.missing > 0 ? `lacks ${plural(run.missing, 'thing')} that the channel asks for` : '',
+    run.missing > 0 ? `Lacks ${plural(run.missing, 'thing')} that the channel asks for` : '',
     run.error ?? '',
   ].filter((part) => part !== '').join('. ');
   return (

@@ -447,6 +447,46 @@ const collectionRecords = Array.from({ length: 12 }, (_, i) => ({
   createdAt: ago(i * 7 + 2),
 }));
 
+const TEST_INPUT = 'MSH|^~\\&|EPIC|MAIN|HUB|MAIN|20261026091400||ADT^A08|TEST0001|T|2.5\rEVN|A08|20261026091400\rPID|1||4821^^^MAIN^MR||TESTPATIENT^ADA||19700101|F|||1 TEST STREET^^TESTVILLE\rPV1|1|I|ICU^2^1\r';
+const TEST_SENT = 'MSH|^~\\&|GALVANI|HUB|EHR|MAIN|||ADT^A08|TEST0001|P|2.5\rEVN|A08\rPID|1||0000004821||TESTPATIENT\r';
+
+const testCases = [
+  { id: 't1', name: 'Update of an inpatient', description: 'The MRN goes out with 10 digits.', revision: 2, updatedAt: ago(1500) },
+  { id: 't2', name: 'Outpatients are left out', description: '', revision: 1, updatedAt: ago(1510) },
+  { id: 't3', name: 'The EHR refuses the message', description: 'It waits in the queue and is sent again.', revision: 1, updatedAt: ago(1520) },
+  { id: 't4', name: 'A facility the lookup does not know', description: '', revision: 1, updatedAt: ago(1530) },
+];
+const testCaseDetail = {
+  ...testCases[0],
+  case: {
+    input: TEST_INPUT, sourceMap: {}, time: '2026-10-26T09:14:00.000Z', maps: { global: {}, globalChannel: {}, configuration: { 'epic.facility': 'MAIN' } },
+    answers: [{ metaDataId: 1, status: 'SENT', content: 'MSH|^~\\&|EHR|MAIN|HUB|MAIN|20261026091401||ACK^A08|1|P|2.5\rMSA|AA|TEST0001\r', final: false }], calls: [],
+  },
+  expected: { outcome: 'PROCESSED', destinations: [{ metaDataId: 1, status: 'SENT', content: TEST_SENT, variables: { mrn: '0000004821' } }], metadata: { MRN: '0000004821' } },
+};
+
+const testResult = {
+  outcome: 'PROCESSED', error: null, reply: { status: 'PROCESSED', response: 'MSH|^~\\&|HUB|MAIN|EPIC|MAIN|20261026091400||ACK^A08|1|T|2.5\rMSA|AA|TEST0001\r', queued: false },
+  destinations: [{ metaDataId: 1, name: 'To EHR', status: 'SENT', content: TEST_SENT.replace('0000004821', '4821'), variables: { mrn: '4821' }, response: 'MSA|AA|TEST0001', error: null }],
+  metadata: { MRN: '4821' }, calls: [{ at: 0, kind: 'collectionFind', target: 'facilities', passed: {} }],
+  logs: [{ at: 'DEPLOY', script: 'Deploy script', level: 'INFO', text: 'ADT channel deployed' }],
+  missing: { calls: [], answers: [], configuration: [] }, timeZone: 'America/Chicago', durationMs: 214,
+};
+/** What the server answers a try of one test case with. */
+export const TRIED_TEST_CASE = { verdict: 'FAILED', differences: [], result: testResult };
+export const TRIED_WITHOUT_ALL = {
+  verdict: null, differences: [],
+  result: { ...testResult, missing: { calls: [{ at: 0, kind: 'collectionFind', target: 'facilities' }, { at: 1, kind: 'httpFetch', target: 'GET https://codes.example.test/v2/facilities' }], answers: [1], configuration: ['epic.facility'] } },
+};
+const ran = (i, verdict, more = {}) => ({ id: testCases[i].id, name: testCases[i].name, verdict, error: null, differences: [], missing: 0, durationMs: 200, ...more });
+export const TEST_CASES_RUN = {
+  passed: false,
+  cases: [
+    ran(0, 'FAILED', { differences: [{ metaDataId: 1, what: 'content' }, { metaDataId: 1, what: 'variables.mrn' }, { metaDataId: null, what: 'metadata.MRN' }] }), ran(1, 'PASSED'),
+    ran(2, 'NOT_RUN', { error: 'The time for all the cases was used up' }), ran(3, 'INCOMPLETE', { missing: 2 }),
+  ],
+};
+
 const page = (data) => ({ data, pagination: { page: 1, pageSize: 25, total: data.length, totalPages: 1 } });
 
 /** The `data` to answer a GET with; `undefined` answers an empty list. */
@@ -457,6 +497,8 @@ export function route(pathname, search) {
   if (p === '/channels/status') return status;
   if (p === '/channels/c1') return channelDetail;
   if (p === '/channels/c1/revisions') return revisions;
+  if (p === '/channels/c1/test-cases') return testCases;
+  if (p === '/channels/c1/test-cases/t1') return testCaseDetail;
   const rev = /^\/channels\/c1\/revisions\/(\d)$/.exec(p);
   if (rev) return revisionDetail(Number(rev[1]));
 
