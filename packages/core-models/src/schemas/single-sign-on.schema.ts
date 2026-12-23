@@ -29,7 +29,11 @@ export interface SingleSignOnView extends Omit<UpdateSingleSignOnInput, 'clientS
 /** What names a person at the provider: `sub`, or for Microsoft Entra ID the object id. */
 export const identitySubjectSchema = trimmedTextSchema.max(255);
 
-export const linkIdentitySchema = z.object({ subject: identitySubjectSchema });
+export const linkIdentitySchema = z.object({
+  /** The provider that its maker saw: another person may have set another one meanwhile. */
+  issuer: trimmedTextSchema.max(500),
+  subject: identitySubjectSchema,
+});
 
 export type LinkIdentityInput = z.infer<typeof linkIdentitySchema>;
 
@@ -41,6 +45,12 @@ export interface LinkedIdentity {
   readonly subject: string;
   readonly linkedBy: string | null;
   readonly createdAt: string;
+}
+
+export interface LinkedIdentities {
+  /** Where a new link would be made, or null while single sign-on is off. */
+  readonly issuer: string | null;
+  readonly links: readonly LinkedIdentity[];
 }
 
 /** Why a single sign-on ended at the sign-in page. Nothing else about it is in an address. */

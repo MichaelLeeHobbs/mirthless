@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { LinkedIdentity, SingleSignOnView, UpdateSingleSignOnInput } from '@galvanigraph/core-models';
+import type { LinkIdentityInput, LinkedIdentities, LinkedIdentity, SingleSignOnView, UpdateSingleSignOnInput } from '@galvanigraph/core-models';
 import { api } from '../api/client.js';
 
 const KEYS = {
@@ -54,15 +54,15 @@ export function useSetSingleSignOn(): ReturnType<typeof useMutation<SingleSignOn
   });
 }
 
-export function useIdentities(userId: string): ReturnType<typeof useQuery<readonly LinkedIdentity[]>> {
-  return useQuery({ queryKey: KEYS.links(userId), queryFn: () => read<readonly LinkedIdentity[]>(`/users/${userId}/identities`), staleTime: 0 });
+export function useIdentities(userId: string): ReturnType<typeof useQuery<LinkedIdentities>> {
+  return useQuery({ queryKey: KEYS.links(userId), queryFn: () => read<LinkedIdentities>(`/users/${userId}/identities`), staleTime: 0 });
 }
 
-export function useLinkIdentity(userId: string): ReturnType<typeof useMutation<void, Error, string>> {
+export function useLinkIdentity(userId: string): ReturnType<typeof useMutation<void, Error, LinkIdentityInput>> {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (subject: string) => {
-      const result = await api.post(`/users/${userId}/identities`, { subject });
+    mutationFn: async (input: LinkIdentityInput) => {
+      const result = await api.post(`/users/${userId}/identities`, input);
       if (!result.success) throw new Error(result.error.message);
     },
     // Also after a failure: another administrator may have changed the list.

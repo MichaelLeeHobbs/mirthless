@@ -28,6 +28,7 @@ import { CodeTemplateController } from '../../controllers/code-template.controll
 import { AuditController } from '../../controllers/audit.controller.js';
 import { RoleController } from '../../controllers/role.controller.js';
 import { ApiKeyController } from '../../controllers/api-key.controller.js';
+import { SingleSignOnController } from '../../controllers/single-sign-on.controller.js';
 import { CrossChannelSearchController } from '../../controllers/cross-channel-search.controller.js';
 
 interface Endpoint extends ApiRoute {
@@ -63,6 +64,9 @@ const ENDPOINTS: readonly Endpoint[] = [
   { method: 'PUT', path: '/api/v1/users/:id', permission: 'users:write', handler: UserController.update },
   { method: 'PUT', path: '/api/v1/users/:id/assignments', permission: 'users:write', handler: UserController.setAssignments },
   { method: 'POST', path: '/api/v1/users/:id/password', permission: 'users:write', handler: UserController.changePassword },
+  { method: 'POST', path: '/api/v1/users/:id/identities', permission: 'users:write', handler: SingleSignOnController.link },
+  { method: 'DELETE', path: '/api/v1/users/:id/identities/:identityId', permission: 'users:write', handler: SingleSignOnController.unlink },
+  { method: 'PUT', path: '/api/v1/single-sign-on', permission: 'settings:write', handler: SingleSignOnController.set },
   { method: 'DELETE', path: '/api/v1/users/:id', permission: 'users:delete', handler: UserController.delete },
   { method: 'PUT', path: '/api/v1/settings/bulk', permission: 'settings:write', handler: SettingsController.bulkUpsert },
   { method: 'POST', path: '/api/v1/admin/prune', permission: 'settings:write', handler: DataPrunerController.pruneAll },

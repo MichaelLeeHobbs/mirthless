@@ -28,6 +28,10 @@ interface Wrongs {
   issuer?: string;
   /** Answers every request with a 503. */
   away?: boolean;
+  /** Takes the client secret only in the Authorization header, and says so. */
+  basicOnly?: boolean;
+  /** Answers with this text, which is no JSON. */
+  text?: string;
 }
 
 export interface TestProvider {
@@ -65,8 +69,13 @@ export async function startProvider(named?: string): Promise<TestProvider> {
   const asked = new Map<string, Asked>();
   let issuer = '';
 
-  function tokens(form: URLSearchParams): { readonly status: number; readonly body: unknown } {
-    if (form.get('client_id') !== clientId || form.get('client_secret') !== clientSecret) return { status: 401, body: { error: 'invalid_client' } };
+  function knows(form: URLSearchParams, authorization = ''): boolean {
+    if (wrong.basicOnly) return !form.has('client_secret') && decodeURIComponent(Buffer.from(authorization.replace(/^Basic /, ''), 'base64').toString()) === `${clientId}:${clientSecret}`;
+    return form.get('client_id') === clientId && form.get('client_secret') === clientSecret;
+  }
+
+  function tokens(form: URLSearchParams, authorization?: string): { readonly status: number; readonly body: unknown } {
+    if (!knows(form, authorization)) return { status: 401, body: { error: 'invalid_client' } };
     const code = form.get('code') ?? '';
     const request = asked.get(code);
     // A code works once.
@@ -82,16 +91,17 @@ export async function startProvider(named?: string): Promise<TestProvider> {
     const answer = (status: number, body: unknown): void => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body)); };
     requests.push(`${req.method ?? ''} ${req.url ?? ''}`);
     if (wrong.away) { answer(503, {}); return; }
+    if (wrong.text !== undefined) { res.writeHead(200).end(wrong.text); return; }
     if (req.url?.endsWith('/.well-known/openid-configuration')) {
       answer(200, {
         issuer: wrong.issuer ?? issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/keys`,
         response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'],
-        token_endpoint_auth_methods_supported: ['client_secret_post'], code_challenge_methods_supported: ['S256'],
+        ...(wrong.basicOnly ? {} : { token_endpoint_auth_methods_supported: ['client_secret_post'] }), code_challenge_methods_supported: ['S256'],
       });
     } else if (req.url?.endsWith('/keys')) {
       answer(200, { keys: [{ ...createPublicKey(privateKey).export({ format: 'jwk' }), kid: 'test', alg: 'RS256', use: 'sig' }] });
     } else if (req.url?.endsWith('/token')) {
-      void readForm(req).then((form) => { const { status, body } = tokens(form); answer(status, body); });
+      void readForm(req).then((form) => { const { status, body } = tokens(form, req.headers.authorization); answer(status, body); });
     } else {
       answer(404, {});
     }

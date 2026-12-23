@@ -493,7 +493,7 @@ export function route(pathname, search) {
   if (p === '/auth/methods') return { singleSignOn: { label: singleSignOn.label } };
   if (p === '/auth/oidc/identity') return { issuer: ISSUER, subject: identities[0].subject };
   if (p === '/single-sign-on') return singleSignOn;
-  if (/^\/users\/[^/]+\/identities$/.test(p)) return identities;
+  if (/^\/users\/[^/]+\/identities$/.test(p)) return { issuer: ISSUER, links: identities };
   if (/^\/users\/[^/]+\/assignments$/.test(p)) return assignments;
   if (/^\/channels\/[^/]+\/access$/.test(p)) return channelAccess;
   if (p === '/roles') return roles;

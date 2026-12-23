@@ -23,7 +23,7 @@ describe('a signed value', () => {
     const text = signValue('a-purpose', { who: 'pat' }, 1_000);
     const [payload = '', signature = ''] = text.split('.');
     const other = Buffer.from(JSON.stringify({ value: { who: 'admin' }, expiresAt: Date.now() + 1_000 })).toString('base64url');
-    for (const bad of [`${other}.${signature}`, `${payload}.`, payload, `${text}.x`, `${payload}.AAAA`, '', undefined]) {
+    for (const bad of [`${other}.${signature}`, `${payload}.`, payload, `${text}.x`, `${payload}.AAAA`, '', undefined, { cookie: 'as JSON' }]) {
       expect(readSignedValue('a-purpose', bad, schema)).toBeNull();
     }
   });

@@ -30,7 +30,7 @@ router.post('/logout', authenticate, AuthController.logout);
 
 router.get('/methods', SingleSignOnController.methods);
 
-// A POST, so that no link or image of another site starts one.
+// A POST, so that no link or image of another site starts one. A form there can, but cannot finish it.
 router.post('/oidc/start', singleSignOnRateLimiter, SingleSignOnController.start);
 
 router.get('/oidc/callback', singleSignOnRateLimiter, SingleSignOnController.callback);

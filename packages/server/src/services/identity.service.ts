@@ -3,7 +3,7 @@
 import { and, asc, eq } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { tryCatch, type Result } from 'stderr-lib';
-import { AUDIT_ACTION, PERMISSIONS, USER_KIND, type AuditAction, type LinkedIdentity } from '@galvanigraph/core-models';
+import { AUDIT_ACTION, PERMISSIONS, USER_KIND, type AuditAction, type LinkIdentityInput, type LinkedIdentities, type LinkedIdentity } from '@galvanigraph/core-models';
 import { singleSignOnSettings, userIdentities, users } from '../db/schema/index.js';
 import { db, type DbReader, type DbTransaction } from '../lib/db.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
@@ -34,7 +34,7 @@ function refuseSelf(userId: string, actor: Actor): void {
 
 function asTaken(err: unknown): unknown {
   const constraint = uniqueConstraint(err);
-  if (constraint === 'user_identities_identity_unique') return new ServiceError('CONFLICT', 'This ID is linked to another account already');
+  if (constraint === 'user_identities_identity_unique') return new ServiceError('CONFLICT', 'This ID is linked to another account already. A disabled account keeps its link too');
   if (constraint === 'user_identities_user_issuer_unique') return new ServiceError('CONFLICT', 'This account is linked at this provider already. Remove that link first');
   return err;
 }
@@ -49,16 +49,18 @@ function record(tx: DbTransaction, action: AuditAction, actor: Actor, attributes
 }
 
 export class IdentityService {
-  static async list(userId: string): Promise<Result<readonly LinkedIdentity[]>> {
+  static async list(userId: string): Promise<Result<LinkedIdentities>> {
     return tryCatch(async () => {
       const [user] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, userId), eq(users.kind, USER_KIND.PERSON)));
       if (!user) throw new ServiceError('NOT_FOUND', `User not found: ${userId}`);
-      return (await linksOf(db, userId)).map((link) => ({ ...link, createdAt: link.createdAt.toISOString() }));
+      const [provider] = await db.select({ issuer: singleSignOnSettings.issuer }).from(singleSignOnSettings).where(eq(singleSignOnSettings.enabled, true));
+      const links = (await linksOf(db, userId)).map((link) => ({ ...link, createdAt: link.createdAt.toISOString() }));
+      return { issuer: provider?.issuer ?? null, links };
     });
   }
 
-  /** At the provider that is set now. Whoever makes one could sign in as the account, so the rule is that of a password reset. */
-  static async link(userId: string, subject: string, actor: Actor): Promise<Result<void>> {
+  /** Whoever makes one could sign in as the account, so the rule is that of a password reset. */
+  static async link(userId: string, { issuer, subject }: LinkIdentityInput, actor: Actor): Promise<Result<void>> {
     return tryCatch(() => db.transaction(async (tx) => {
       await lockAccessFor(tx, actor.userId, PERMISSIONS.USERS_WRITE);
       refuseSelf(userId, actor);
@@ -66,7 +68,7 @@ export class IdentityService {
       await lockPerson(tx, userId);
       const [provider] = await tx.select({ issuer: singleSignOnSettings.issuer }).from(singleSignOnSettings);
       if (!provider) throw new ServiceError('CONFLICT', 'Set up single sign-on first: a link is made at its provider');
-      const { issuer } = provider;
+      if (provider.issuer !== issuer) throw new ServiceError('CONFLICT', `Single sign-on is set to ${provider.issuer} now, and not to ${issuer}. Check the ID with that provider`);
       await tx.insert(userIdentities).values({ userId, issuer, subject, linkedBy: actor.userId }).catch((err: unknown) => { throw asTaken(err); });
       await record(tx, AUDIT_ACTION.IDENTITY_LINKED, actor, { targetUserId: userId, issuer, subject });
     }));

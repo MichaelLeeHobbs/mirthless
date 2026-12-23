@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
-import type { LinkedIdentity, SingleSignOnView, UpdateSingleSignOnInput } from '@galvanigraph/core-models';
+import type { LinkedIdentities, SingleSignOnView, UpdateSingleSignOnInput } from '@galvanigraph/core-models';
 import { startProvider, type ProviderPerson, type TestProvider } from '../oidc-provider.js';
 import { apiCall, closeServer, describeIntegration, heldTransactions, listen, loadServerModules, userWithRole, waitForBlocked, type ApiAnswer, type ServerModules, type TestUser } from './_setup.js';
 
@@ -38,7 +38,7 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
   async function linked(role: string | null = 'viewer'): Promise<TestUser & { readonly sub: string }> {
     const user = await person(role);
     const sub = `sub-${randomUUID()}`;
-    expect((await call(admin, 'POST', `/users/${user.id}/identities`, { subject: sub })).status).toBe(204);
+    expect((await call(admin, 'POST', `/users/${user.id}/identities`, { issuer: provider.issuer, subject: sub })).status).toBe(204);
     // Only what a single sign-on opens is counted.
     await mods.pool.query('DELETE FROM sessions WHERE user_id = $1', [user.id]);
     return { ...user, sub };
@@ -265,12 +265,15 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
   it('makes a link only for an identity and an account that have none, never one\'s own, and not for someone with more access', async () => {
     const user = await linked();
     const other = await person();
-    const link = (who: TestUser, id: string, subject: string): Promise<ApiAnswer<unknown>> => call(who, 'POST', `/users/${id}/identities`, { subject });
+    const link = (who: TestUser, id: string, subject: string): Promise<ApiAnswer<unknown>> => call(who, 'POST', `/users/${id}/identities`, { issuer: provider.issuer, subject });
 
     expect((await link(admin, other.id, user.sub)).json.error).toMatchObject({ code: 'CONFLICT', message: expect.stringContaining('another account') as unknown });
     expect((await link(admin, user.id, 'another-sub')).json.error).toMatchObject({ code: 'CONFLICT', message: expect.stringContaining('already') as unknown });
     expect((await link(admin, admin.id, 'my-own-sub')).json.error?.code).toBe('SELF_ACTION');
     expect((await link(other, user.id, 'a-sub')).status).toBe(403);
+    const forAnHour = await person('admin');
+    await mods.pool.query(`UPDATE assignments SET expires_at = now() + interval '1 hour' WHERE user_id = $1`, [forAnHour.id]);
+    expect((await link(forAnHour, other.id, 'a-sub')).json.error).toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('link a single sign-on') as unknown });
 
     const { rows: [role] } = await mods.pool.query<{ id: string }>(`INSERT INTO roles (name) VALUES ($1) RETURNING id`, [`itest-helpdesk-${randomUUID().slice(0, 8)}`]);
     try {
@@ -285,11 +288,41 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
     }
   });
 
+  it('makes a link only at the provider that its maker was shown', async () => {
+    const user = await person();
+    const path = `/users/${user.id}/identities`;
+    expect((await call<LinkedIdentities>(admin, 'GET', path)).json.data).toEqual({ issuer: provider.issuer, links: [] });
+    const other = await startProvider();
+    try {
+      expect((await save({ issuer: other.issuer })).status).toBe(200);
+      expect((await call(admin, 'POST', path, { issuer: provider.issuer, subject: 'a-sub' })).json.error).toMatchObject({ code: 'CONFLICT', message: expect.stringContaining(other.issuer) as unknown });
+      expect((await call<LinkedIdentities>(admin, 'GET', path)).json.data).toEqual({ issuer: other.issuer, links: [] });
+    } finally {
+      await other.close();
+    }
+    expect((await save({ enabled: false })).status).toBe(200);
+    expect((await call<LinkedIdentities>(admin, 'GET', path)).json.data).toEqual({ issuer: null, links: [] });
+  });
+
+  it('records an answer that comes to a browser which did not start the sign-in', async () => {
+    const read = async (): Promise<number> => (await mods.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'USER_LOGIN_FAILED' AND attributes->>'reason' = 'not_started_here'`)).rows[0]!.n;
+    const before = await read();
+    const { url } = await start();
+    await comeBack(provider.signIn(url, { sub: 'a-sub' }), null);
+    await expect.poll(read).toBeGreaterThan(before);
+  });
+
+  it('can be turned off with an issuer that is not taken any more', async () => {
+    await mods.pool.query(`UPDATE single_sign_on_settings SET issuer = 'ftp://old.example'`);
+    expect((await save({ issuer: 'ftp://old.example', clientSecret: undefined, enabled: false })).status).toBe(200);
+    expect((await save({ issuer: 'ftp://old.example' })).json.error?.code).toBe('INVALID_INPUT');
+  });
+
   it('ends the person\'s sessions with the link, and records who made and removed it', async () => {
     const user = await linked();
     await signIn({ sub: user.sub });
-    const links = await call<readonly LinkedIdentity[]>(admin, 'GET', `/users/${user.id}/identities`);
-    const [link] = links.json.data ?? [];
+    const links = await call<LinkedIdentities>(admin, 'GET', `/users/${user.id}/identities`);
+    const [link] = links.json.data?.links ?? [];
     expect(link).toMatchObject({ issuer: provider.issuer, subject: user.sub, linkedBy: expect.stringContaining('itest-user-') as unknown });
 
     expect((await call(admin, 'DELETE', `/users/${user.id}/identities/${link!.id}`)).status).toBe(204);

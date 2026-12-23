@@ -6,7 +6,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import type { LinkedIdentity } from '@galvanigraph/core-models';
-import { useIdentities, useLinkIdentity, useSignInMethods, useUnlinkIdentity } from '../../hooks/use-single-sign-on.js';
+import { useIdentities, useLinkIdentity, useUnlinkIdentity } from '../../hooks/use-single-sign-on.js';
 import { errorMessage } from '../../lib/error-message.js';
 import { formatTimestamp } from '../../lib/format.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
@@ -26,13 +26,14 @@ function Link({ link, onRemove }: { readonly link: LinkedIdentity; readonly onRe
   );
 }
 
-function AddLink({ userId }: { readonly userId: string }): ReactNode {
-  const link = useLinkIdentity(userId);
+function AddLink({ issuer, link }: { readonly issuer: string; readonly link: ReturnType<typeof useLinkIdentity> }): ReactNode {
   const [subject, setSubject] = useState('');
-  const add = (): void => { link.mutate(subject.trim(), { onSuccess: () => { setSubject(''); } }); };
+  const add = (): void => { link.mutate({ issuer, subject: subject.trim() }, { onSuccess: () => { setSubject(''); } }); };
   return (
     <>
-      {link.error ? <Alert severity="error">{errorMessage(link.error, 'Not linked')}</Alert> : null}
+      <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+        A new link is for an ID at <Box component="span" sx={{ fontFamily: FONT_FAMILY_MONO }}>{issuer}</Box>
+      </Typography>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'flex-start' } }}>
         <TextField
           size="small" fullWidth label="ID at the provider" value={subject} onChange={(e) => { setSubject(e.target.value); }} disabled={link.isPending}
@@ -46,12 +47,12 @@ function AddLink({ userId }: { readonly userId: string }): ReactNode {
 
 /** Its changes take effect at once, apart from the dialog's own Save. Nothing while single sign-on is off and nobody is linked. */
 export function LinkedIdentities({ userId, username }: { readonly userId: string; readonly username: string }): ReactNode {
-  const methods = useSignInMethods();
-  const links = useIdentities(userId);
+  const identities = useIdentities(userId);
+  const link = useLinkIdentity(userId);
   const unlink = useUnlinkIdentity(userId);
   const [removing, setRemoving] = useState<LinkedIdentity | null>(null);
-  const on = methods.data?.singleSignOn != null;
-  if (!on && !links.isError && (links.data ?? []).length === 0) return null;
+  const { issuer = null, links = [] } = identities.data ?? {};
+  if (issuer === null && !identities.isError && links.length === 0) return null;
 
   const remove = (): void => {
     if (removing) unlink.mutate(removing.id, { onSettled: () => { setRemoving(null); } });
@@ -62,10 +63,12 @@ export function LinkedIdentities({ userId, username }: { readonly userId: string
       <Typography variant="body2" sx={{ color: 'text.secondary' }}>
         Whoever has a linked ID signs in as {username}, without the password. Linking and removing take effect at once. A new password does not remove a link.
       </Typography>
-      {links.isError ? <Alert severity="error">The links of this user could not load.</Alert> : null}
+      {identities.isError ? <Alert severity="error">The links of this user could not load.</Alert> : null}
       {unlink.error ? <Alert severity="error">{errorMessage(unlink.error, 'Not removed')}</Alert> : null}
-      {(links.data ?? []).map((link) => <Link key={link.id} link={link} onRemove={() => { setRemoving(link); }} />)}
-      {on ? <AddLink userId={userId} /> : null}
+      {link.error ? <Alert severity="error">{errorMessage(link.error, 'Not linked')}</Alert> : null}
+      {links.map((each) => <Link key={each.id} link={each} onRemove={() => { setRemoving(each); }} />)}
+      {/* A key, so that an ID typed for one provider is not sent for another. */}
+      {issuer === null ? null : <AddLink key={issuer} issuer={issuer} link={link} />}
       <ConfirmDialog
         open={removing !== null}
         title="Remove link"

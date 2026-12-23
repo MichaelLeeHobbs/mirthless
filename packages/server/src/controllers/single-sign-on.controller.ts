@@ -1,22 +1,18 @@
 import type { Request, Response } from 'express';
-import { errorInfo } from '@galvanigraph/core-util';
 import { SIGNED_IN_PATH, SINGLE_SIGN_ON_REFUSAL, type LinkIdentityInput, type SingleSignOnRefusal, type UpdateSingleSignOnInput } from '@galvanigraph/core-models';
 import { config } from '../config/index.js';
-import { errorResponse, mapErrorToStatus } from '../lib/controller-helpers.js';
+import { actorOf, errorResponse, mapErrorToStatus } from '../lib/controller-helpers.js';
 import { setRefreshTokenCookie } from '../lib/cookies.js';
 import logger from '../lib/logger.js';
+import { providerErrorInfo } from '../lib/oidc.js';
 import { clearSignInChecks, clearUnknownIdentity, readSignInChecks, readUnknownIdentity, setSignInChecks, setUnknownIdentity } from '../lib/single-sign-on-cookies.js';
 import { IdentityService } from '../services/identity.service.js';
 import { SingleSignOnService } from '../services/single-sign-on.service.js';
 import { sessionMetadata } from './auth.controller.js';
 
-function actorOf(req: Request): { readonly userId: string; readonly ipAddress: string | null } {
-  return { userId: req.user!.id, ipAddress: req.ip ?? null };
-}
-
 function refuse(res: Response, error: unknown, what: string): void {
   const status = mapErrorToStatus(error);
-  logger.warn({ ...errorInfo(error) }, what);
+  logger.warn(providerErrorInfo(error), what);
   res.status(status).json({ success: false, error: errorResponse(error) });
 }
 
@@ -51,12 +47,12 @@ export class SingleSignOnController {
     clearSignInChecks(res);
     if (checks === null) {
       logger.warn('A single sign-on came back to a browser that did not start it, or too late');
-      backToSignIn(res, SINGLE_SIGN_ON_REFUSAL.FAILED);
+      backToSignIn(res, SingleSignOnService.refuseUnstarted(sessionMetadata(req)).refused);
       return;
     }
     const finished = await SingleSignOnService.finish(new URL(req.originalUrl, 'http://localhost').search, checks, sessionMetadata(req));
     if (!finished.ok) {
-      logger.error(errorInfo(finished.error), 'A single sign-on could not be finished');
+      logger.error(providerErrorInfo(finished.error), 'A single sign-on could not be finished');
       backToSignIn(res, SINGLE_SIGN_ON_REFUSAL.UNAVAILABLE);
       return;
     }
@@ -96,8 +92,7 @@ export class SingleSignOnController {
   }
 
   static async link(req: Request, res: Response): Promise<void> {
-    const { subject } = req.body as LinkIdentityInput;
-    const linked = await IdentityService.link(req.params['id'] as string, subject, actorOf(req));
+    const linked = await IdentityService.link(req.params['id'] as string, req.body as LinkIdentityInput, actorOf(req));
     if (!linked.ok) { refuse(res, linked.error, 'A single sign-on link was not made'); return; }
     res.status(204).send();
   }

@@ -70,6 +70,7 @@ test.describe('Single sign-on', () => {
     await page.goto('/users');
     await page.getByRole('row').filter({ has: page.getByText(USERNAME, { exact: true }) }).getByRole('button', { name: 'Edit user' }).click();
     const links = page.getByRole('dialog', { name: 'Edit User' }).getByRole('region', { name: 'Single sign-on' });
+    await expect(links.getByText(`A new link is for an ID at ${provider.issuer}`)).toBeVisible();
     await links.getByLabel('ID at the provider').fill(SUBJECT);
     await links.getByRole('button', { name: 'Link', exact: true }).click();
     await expect(links.getByText(SUBJECT)).toBeVisible();
@@ -82,7 +83,7 @@ test.describe('Single sign-on', () => {
     await links.getByRole('button', { name: 'Remove', exact: true }).click();
     await page.getByRole('dialog', { name: 'Remove link' }).getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(links.getByText(SUBJECT)).toBeHidden();
-    await expect.poll(async () => (await getData<readonly unknown[]>(api, `/users/${userId}/identities`)).length).toBe(0);
+    await expect.poll(async () => (await getData<{ readonly links: readonly unknown[] }>(api, `/users/${userId}/identities`)).links.length).toBe(0);
     await context.close();
   });
 });

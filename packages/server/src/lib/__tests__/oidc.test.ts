@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { exchange as Exchange } from '@galvanigraph/connectors';
 import { startProvider, type ProviderPerson, type TestProvider } from '../../../test/oidc-provider.js';
 import { config } from '../../config/index.js';
-import { beginSignIn, finishSignIn, issuerNameOf, issuerProblem, providerFailure, type VerifiedIdentity } from '../oidc.js';
+import { beginSignIn, finishSignIn, issuerNameOf, issuerProblem, providerErrorInfo, providerFailure, type VerifiedIdentity } from '../oidc.js';
 
 const TENANT = '11111111-2222-3333-4444-555555555555';
 const ENTRA = `https://login.microsoftonline.com/${TENANT}/v2.0`;
@@ -129,6 +129,29 @@ describe('the sign-in provider', () => {
     }
 
     expect(network.sent).toHaveLength(1);
+  });
+
+  it('that lists no way to send the client secret gets it in the header, as the standard says', async () => {
+    const there = await at('https://login.example.org');
+    there.wrong.basicOnly = true;
+
+    expect(await signedIn(there, { sub: 'the-sub' })).toMatchObject({ subject: 'the-sub' });
+  });
+
+  it('that cannot be reached is logged, and at the settings shown, with why', async () => {
+    const failure = await issuerNameOf('https://away.example.org', 'a-client').then(() => null, (err: unknown) => err);
+
+    expect(failure).toMatchObject({ code: 'UNAVAILABLE', message: expect.stringContaining('connect ECONNREFUSED') as unknown });
+    expect(providerErrorInfo(failure)['causes']).toContain('connect ECONNREFUSED');
+  });
+
+  it('whose answer is no JSON is logged without a word of it', async () => {
+    const there = await at('https://login.example.org');
+    there.wrong.text = '{"id_token":"a-token"';
+
+    const failure = await issuerNameOf(there.issuer, 'a-client').then(() => null, (err: unknown) => err);
+
+    expect(JSON.stringify([failure instanceof Error ? failure.message : '', providerErrorInfo(failure)])).toMatch(/^(?!.*a-token).*is not JSON/);
   });
 
   it('that refuses the client secret is told apart by its code', async () => {

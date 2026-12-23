@@ -30,7 +30,7 @@ function keep(res: Response, purpose: string, value: unknown): void {
 }
 
 function kept<T>(req: Request, purpose: string, schema: z.ZodType<T>): T | null {
-  return readSignedValue(purpose, (req.cookies as Record<string, string | undefined>)[nameOf(purpose)], schema);
+  return readSignedValue(purpose, (req.cookies as Record<string, unknown>)[nameOf(purpose)], schema);
 }
 
 const CHECKS = 'sso-checks';

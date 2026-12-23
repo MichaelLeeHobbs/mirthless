@@ -1,7 +1,6 @@
 // Whether people may sign in at an OpenID Connect provider, at which one, and the sign-in itself (D-633).
 
 import { tryCatch, type Result } from 'stderr-lib';
-import { errorInfo } from '@galvanigraph/core-util';
 import { AUDIT_ACTION, PERMISSIONS, SINGLE_SIGN_ON_REFUSAL, type SingleSignOnRefusal, type SingleSignOnView, type UpdateSingleSignOnInput } from '@galvanigraph/core-models';
 import { config } from '../config/index.js';
 import { singleSignOnSettings } from '../db/schema/index.js';
@@ -9,7 +8,7 @@ import { decryptContent, encryptContent, isContentEncryptionConfigured } from '.
 import { db } from '../lib/db.js';
 import { emitAuditEvent } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
-import { beginSignIn, finishSignIn, issuerNameOf, issuerProblem, providerFailure, type Provider, type SignInChecks, type VerifiedIdentity } from '../lib/oidc.js';
+import { beginSignIn, finishSignIn, issuerNameOf, issuerProblem, providerErrorInfo, providerFailure, type Provider, type SignInChecks, type VerifiedIdentity } from '../lib/oidc.js';
 import { ServiceError } from '../lib/service-error.js';
 import { AuditService } from './audit.service.js';
 import { AuthService, type Identity, type LoginResult, type SessionMetadata } from './auth.service.js';
@@ -74,7 +73,8 @@ async function readInUse(): Promise<InUse | null> {
   const stored = await readStored();
   if (!stored?.enabled || stored.clientSecret === null) return null;
   const secret = decryptContent(stored.clientSecret);
-  if (!secret.ok) throw new ServiceError('CONFIG_ERROR', 'The client secret of single sign-on cannot be decrypted with the CONTENT_ENCRYPTION_KEY of this server', undefined, { cause: secret.error });
+  // Anyone may start a sign-in, so what is wrong with the server is only in its log.
+  if (!secret.ok) throw new ServiceError('CONFIG_ERROR', 'Single sign-on does not work right now', undefined, { cause: new Error('Its client secret cannot be decrypted with the CONTENT_ENCRYPTION_KEY of this server', { cause: secret.error }) });
   const { issuer, clientId, label, askEachTime, allowedDomains } = stored;
   return { issuer, clientId, clientSecret: secret.value, label, askEachTime, allowedDomains };
 }
@@ -117,7 +117,7 @@ async function verifiedBy(provider: Provider, search: string, checks: SignInChec
     return await finishSignIn(provider, address, checks);
   } catch (err) {
     const { unavailable, code } = providerFailure(err);
-    logger.warn({ ...errorInfo(err), issuer: provider.issuer, providerCode: code }, 'A single sign-on could not be finished');
+    logger.warn({ ...providerErrorInfo(err), issuer: provider.issuer, providerCode: code }, 'A single sign-on could not be finished');
     auditRefusal(unavailable ? 'provider_unavailable' : 'provider_answer_refused', metadata, { providerCode: code });
     return { refused: unavailable ? SINGLE_SIGN_ON_REFUSAL.UNAVAILABLE : SINGLE_SIGN_ON_REFUSAL.FAILED };
   }
@@ -159,12 +159,13 @@ export class SingleSignOnService {
 
   static async set(input: UpdateSingleSignOnInput, actor: GrantActor & { readonly userId: string }): Promise<Result<SingleSignOnView>> {
     return tryCatch(async () => {
-      const problem = issuerProblem(input.issuer);
-      if (problem !== null) throw invalid(problem);
       refuseWithoutServerSettings(input);
-      // Not under the lock: the provider may take its time. Turning it off never needs the provider.
-      const kept = (await readStored())?.issuer === input.issuer;
-      const issuer = kept && !input.enabled ? input.issuer : await issuerNameOf(input.issuer, input.clientId);
+      // Turning it off never needs the provider, nor an issuer that would be taken today.
+      const turnsOff = !input.enabled && (await readStored())?.issuer === input.issuer;
+      const problem = turnsOff ? null : issuerProblem(input.issuer);
+      if (problem !== null) throw invalid(problem);
+      // Not under the lock: the provider may take its time.
+      const issuer = turnsOff ? input.issuer : await issuerNameOf(input.issuer, input.clientId);
 
       return db.transaction(async (tx) => {
         await lockAccessFor(tx, actor.userId, PERMISSIONS.SETTINGS_WRITE);
@@ -195,9 +196,15 @@ export class SingleSignOnService {
     });
   }
 
+  /** For an answer in a browser that did not start the sign-in, or started it too long ago. */
+  static refuseUnstarted(metadata: SessionMetadata): RefusedSignIn {
+    auditRefusal('not_started_here', metadata);
+    return { refused: SINGLE_SIGN_ON_REFUSAL.FAILED };
+  }
+
   /** `search`: the query the browser came back with. `checks`: from its own cookie, which says which provider it was sent to. */
   static async finish(search: string, checks: StartedSignIn['checks'], metadata: SessionMetadata): Promise<Result<LoginResult | RefusedSignIn>> {
-    return tryCatch(async () => {
+    const finished = await tryCatch(async (): Promise<LoginResult | RefusedSignIn> => {
       const provider = await readInUse();
       // The code of one provider is never sent to another.
       if (provider?.issuer !== checks.issuer) {
@@ -207,5 +214,7 @@ export class SingleSignOnService {
       const verified = await verifiedBy(provider, search, checks, metadata);
       return 'refused' in verified ? verified : openFor(verified, provider.allowedDomains, metadata);
     });
+    if (!finished.ok) auditRefusal('server_error', metadata);
+    return finished;
   }
 }

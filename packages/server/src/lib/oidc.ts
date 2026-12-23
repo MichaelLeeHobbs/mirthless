@@ -2,7 +2,8 @@
 
 import { createHash } from 'node:crypto';
 import * as client from 'openid-client';
-import { exchange, type HttpAnswer } from '@galvanigraph/connectors';
+import { exchange, nestedErrorMessages, type HttpAnswer } from '@galvanigraph/connectors';
+import { errorInfo } from '@galvanigraph/core-util';
 import { isReservedAddress, isReservedHostname } from '@galvanigraph/engine';
 import { config } from '../config/index.js';
 import { guardedLookup } from './guarded-lookup.js';
@@ -67,7 +68,16 @@ export function issuerProblem(issuer: string): string | null {
 const providerLookup = guardedLookup((address) => isReservedAddress(address), (hostname) => new Error(`${hostname} has a loopback or reserved address`));
 
 function unavailable(host: string, cause: unknown): ServiceError {
-  return new ServiceError('UNAVAILABLE', `The sign-in provider ${host} did not answer`, undefined, { cause });
+  return new ServiceError('UNAVAILABLE', `The sign-in provider ${host} cannot be reached, or does not work`, undefined, { cause });
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The provider's own metadata names the other addresses, so each one is held to the same rules. */
@@ -87,7 +97,8 @@ const providerFetch: client.CustomFetch = async (address, { method, headers, bod
   const [answer] = answers;
   if (answer === undefined || outcome.errorMessage !== undefined) throw new Error(`The answer of ${url.host} could not be read: ${outcome.errorMessage ?? ''}`);
   if (answer.status >= 500 || answer.status === 429) throw unavailable(url.host, new Error(`HTTP ${String(answer.status)}`));
-  // Every answer that is read here is JSON; one that is not fails when it is parsed.
+  // Here and not in the library, whose error quotes the answer: it may hold a token.
+  if (answer.content !== '' && !isJson(answer.content)) throw new Error(`${url.host} answered HTTP ${String(answer.status)} with what is not JSON`);
   return new Response(answer.content === '' ? null : answer.content, { status: answer.status, headers: { 'content-type': 'application/json' } });
 };
 
@@ -146,6 +157,11 @@ export function providerFailure(err: unknown): { readonly unavailable: boolean; 
   return { unavailable: false, code: err instanceof client.ClientError ? err.code ?? null : null };
 }
 
+/** With why, such as a certificate that is not trusted. Messages only: the causes of the library's errors can hold tokens and claims. */
+export function providerErrorInfo(err: unknown): Readonly<Record<string, unknown>> {
+  return { ...errorInfo(err), causes: err instanceof Error ? nestedErrorMessages(err) : [] };
+}
+
 /** The provider's own name for itself, which its answers carry. Asks it anew. Throws UNAVAILABLE, or INVALID_INPUT for what is not a provider. */
 export async function issuerNameOf(issuer: string, clientId: string): Promise<string> {
   const host = new URL(issuer).host;
@@ -153,9 +169,10 @@ export async function issuerNameOf(issuer: string, clientId: string): Promise<st
     return (await discover({ issuer, clientId, clientSecret: 'not sent here' })).serverMetadata().issuer;
   } catch (err) {
     const away = providerFailure(err).unavailable;
+    const why = err instanceof Error ? [err.message, ...nestedErrorMessages(err)].at(-1) ?? '' : '';
     throw new ServiceError(away ? 'UNAVAILABLE' : 'INVALID_INPUT', away
-      ? `The sign-in provider ${host} did not answer, so nothing was saved`
-      : `${host} does not describe an OpenID Connect provider with this issuer. Check the issuer, letter by letter`, undefined, { cause: err });
+      ? `The sign-in provider ${host} cannot be reached, or does not work, so nothing was saved: ${why}`
+      : `${host} does not describe an OpenID Connect provider with this issuer. Check the issuer, letter by letter: ${why}`, undefined, { cause: err });
   }
 }
 
