@@ -257,3 +257,22 @@ describe('CHAN-EDIT-10: a problem with that destination', () => {
     expect(screen.queryByText(/Gone/)).toBeNull();
   });
 });
+
+describe('the key of a rule and of a step', () => {
+  it('goes back to the server with a save, so that their files keep their names in Git (#337)', async () => {
+    const part = { sequenceNumber: 0, enabled: true, name: null, type: 'JAVASCRIPT', script: 'return true;', language: 'JAVASCRIPT' };
+    const rule = { ...part, id: 'r', key: 'aa11', operator: 'AND', field: null, condition: null, values: null };
+    const step = { ...part, id: 's', key: 'bb22', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null };
+    const types = { inboundDataType: 'RAW', outboundDataType: 'RAW', inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null };
+    await open({
+      filters: [{ id: 'f1', connectorId: null, rules: [rule] }, { id: 'f2', connectorId: 'd1', rules: [{ ...rule, key: 'cc33' }] }],
+      transformers: [{ ...types, id: 't1', connectorId: null, steps: [step] }, { ...types, id: 't2', connectorId: 'd1', steps: [{ ...step, key: 'dd44' }] }],
+    });
+    tab('Destinations');
+    rename('Lab 2');
+
+    const body = await saved();
+    expect(body['filters']).toMatchObject([{ rules: [{ key: 'aa11' }] }, { rules: [{ key: 'cc33' }] }]);
+    expect(body['transformers']).toMatchObject([{ steps: [{ key: 'bb22' }] }, { steps: [{ key: 'dd44' }] }]);
+  });
+});

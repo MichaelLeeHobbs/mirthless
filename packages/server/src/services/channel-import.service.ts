@@ -518,6 +518,7 @@ async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: re
       await tx.insert(filterRules).values(
         filter.rules.map((r, idx) => ({
           filterId: inserted.id,
+          key: r.key,
           sequenceNumber: idx,
           enabled: r.enabled,
           name: r.name,
@@ -552,6 +553,7 @@ async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: re
       await tx.insert(transformerSteps).values(
         transformer.steps.map((s, idx) => ({
           transformerId: inserted.id,
+          key: s.key,
           sequenceNumber: idx,
           enabled: s.enabled,
           name: s.name,

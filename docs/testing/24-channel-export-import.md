@@ -10,11 +10,11 @@
 |---|---|---|---|---|
 | 1 | Export all channels | Click Export All button in channels list header (or GET /api/channels/export) | JSON response with version=1, exportedAt timestamp, and channels array containing all channels. If one channel cannot be read, the export fails and names it instead of leaving it out | |
 | 2 | Export single channel | Select a channel, click Export (or GET /api/channels/:id/export) | JSON response with version=1 and channels array containing one channel | |
-| 3 | Exported JSON structure | Export a channel, inspect JSON | Contains id, name, description, enabled, revision, inboundDataType, outboundDataType, sourceConnectorType, sourceConnectorProperties, responseMode, initialState, scriptTimeoutSeconds, scripts, destinations, metadataColumns, filters, transformers | |
+| 3 | Exported JSON structure | Export a channel, inspect JSON | Contains id, name, description, enabled, revision, inboundDataType, outboundDataType, sourceConnectorType, sourceConnectorProperties, responseMode, initialState, scriptTimeoutSeconds, nextMetaDataId, scripts, destinations, metadataColumns, filters, transformers | |
 | 4 | Destinations included | Export channel with 3 destinations | All 3 destinations in export with id, metaDataId, name, connectorType, properties, queue settings | |
 | 5 | Scripts included | Export channel with deploy/undeploy scripts | Scripts array contains scriptType and script content | |
-| 6 | Filters included | Export channel with filter rules | Filters array contains connectorId and rules with enabled, name, operator, type, script, field, condition, values | |
-| 7 | Transformers included | Export channel with transformer steps | Transformers array contains connectorId, data types, templates, and steps with enabled, name, type, script, sourceField, targetField | |
+| 6 | Filters included | Export channel with filter rules | Filters array contains connectorId and rules with key, enabled, name, operator, type, script, field, condition, values | |
+| 7 | Transformers included | Export channel with transformer steps | Transformers array contains connectorId, data types, templates, and steps with key, enabled, name, type, script, sourceField, targetField | |
 | 8 | Metadata columns included | Export channel with custom metadata columns | metadataColumns array contains name, dataType, mappingExpression | |
 | 8a | Test cases included | Export channel with a saved test case | testCases array contains name, description, case, expected | |
 | 9 | Export non-existent channel | GET /api/channels/{invalid-uuid}/export | 404 response with NOT_FOUND error | |

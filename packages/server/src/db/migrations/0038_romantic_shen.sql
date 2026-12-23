@@ -1,0 +1,2 @@
+ALTER TABLE "filter_rules" ADD COLUMN "key" varchar(8) DEFAULT substr(gen_random_uuid()::text, 1, 8) NOT NULL;--> statement-breakpoint
+ALTER TABLE "transformer_steps" ADD COLUMN "key" varchar(8) DEFAULT substr(gen_random_uuid()::text, 1, 8) NOT NULL;

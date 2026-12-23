@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { pgTable, uuid, varchar, text, boolean, integer, jsonb, index } from 'drizzle-orm/pg-core';
 import { channels } from './channels.js';
 import { channelConnectors } from './channel-connectors.js';
@@ -17,6 +18,8 @@ export const filterRules = pgTable('filter_rules', {
   filterId: uuid('filter_id')
     .notNull()
     .references(() => channelFilters.id, { onDelete: 'cascade' }),
+  /** Which one it is, wherever its channel goes: a save and an import keep it (D-621). */
+  key: varchar('key', { length: 8 }).notNull().default(sql`substr(gen_random_uuid()::text, 1, 8)`),
   sequenceNumber: integer('sequence_number').notNull(),
   enabled: boolean('enabled').notNull().default(true),
   operator: varchar('operator', { length: 10 }).notNull().default('AND'),
