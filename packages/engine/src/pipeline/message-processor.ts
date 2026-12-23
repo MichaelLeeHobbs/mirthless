@@ -471,10 +471,7 @@ export class MessageProcessor {
       const stillInvalid = invalid === null ? null : this.whyInvalid(content);
       if (stillInvalid !== null) return failSource('parseInbound', stillInvalid, stillInvalid);
 
-      const enabledDests = this.config.destinations.filter((d) => d.enabled);
-      const destSet = new DestinationSet(
-        enabledDests.map((d) => ({ name: d.name, metaDataId: d.metaDataId })),
-      );
+      const destSet = new DestinationSet(this.config.destinations);
       const destSetExtras = { destinationSet: createDestinationSetProxy(destSet) };
 
       if (this.config.scripts.sourceFilter) {

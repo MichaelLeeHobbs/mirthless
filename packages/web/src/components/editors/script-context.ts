@@ -2,6 +2,7 @@
 // from it. No Monaco import, so pages can provide it without loading the editor.
 
 import { createContext, useContext } from 'react';
+import type { ScriptTestRunInput } from '@galvanigraph/core-models';
 
 export const ScriptDataTypeContext = createContext<string | undefined>(undefined);
 
@@ -23,6 +24,8 @@ export interface ScriptTestSample {
   readonly setSample: (sample: string) => void;
   /** The source transformer's inbound properties as edited, so a test run reads the sample as the channel would deploy (#474). */
   readonly dataTypeProperties: Readonly<Record<string, unknown>>;
+  /** As edited, for a source script that routes by them. One that is not saved has no number. */
+  readonly destinations: NonNullable<ScriptTestRunInput['destinations']>;
   readonly mayRun: boolean;
   /** Why not, for the tooltip; empty while that is not known. */
   readonly refusal: string;

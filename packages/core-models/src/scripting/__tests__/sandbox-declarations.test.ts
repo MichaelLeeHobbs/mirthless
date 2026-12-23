@@ -85,6 +85,11 @@ describe('scriptDeclarations', () => {
     expect(check('logger.info(connectorMessage.content);', { dataType: 'HL7V2' })).toEqual(["/script.ts: Cannot find name 'connectorMessage'. Did you mean 'connectorMap'?"]);
   });
 
+  it('takes a list in contains too, and the routing example of the scripting page', () => {
+    const script = "const path = String($s('contextPath')); if (destinationSet.contains([path, 2])) { destinationSet.removeAllExcept(path); } else { destinationSet.removeAll(); }";
+    expect(check(script, { dataType: 'HL7V2', destinationSet: true })).toEqual([]);
+  });
+
   it('declares destinationSet only for source filters and transformers', () => {
     expect(check("destinationSet.remove('To EHR');", { dataType: 'HL7V2', destinationSet: true })).toEqual([]);
     expect(check("destinationSet.remove('To EHR');", { dataType: 'HL7V2' })).toEqual(["/script.ts: Cannot find name 'destinationSet'."]);

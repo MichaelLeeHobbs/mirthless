@@ -17,6 +17,13 @@ describe('scriptTestRunSchema', () => {
     expect(scriptTestRunSchema.safeParse({ ...base, dataTypeProperties: 'delimited' }).success).toBe(false);
   });
 
+  it('takes the destinations as the editor has them, one that is not saved without a number', () => {
+    const base = { script: 'x', kind: 'filter', sample: '' } as const;
+    const destinations = [{ name: 'Lab', metaDataId: 1, enabled: true }, { name: 'New', metaDataId: null, enabled: false }];
+    expect(scriptTestRunSchema.parse({ ...base, destinations }).destinations).toEqual(destinations);
+    expect(scriptTestRunSchema.safeParse({ ...base, destinations: [{ name: 'Lab', metaDataId: '1', enabled: true }] }).success).toBe(false);
+  });
+
   it('allows a script with no message: no data type', () => {
     expect(scriptTestRunSchema.safeParse({ script: 'x', kind: 'script', sample: '' }).success).toBe(true);
   });

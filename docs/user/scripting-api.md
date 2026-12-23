@@ -154,6 +154,44 @@ down the list decides.
 These match Mirth Connect's shortcuts, so ported scripts read the same maps. Before
 2026-10, `$gc` read `configMap`; scripts written against that must use `$cfg`.
 
+## Choosing destinations
+
+A source filter or a source transformer chooses with `destinationSet` which destinations get the message. At first it holds every destination of the channel that is switched on.
+
+| Function | Behavior |
+|---|---|
+| `destinationSet.removeAll()` | Sends to no destination. |
+| `destinationSet.remove(target)` | Takes these destinations out. |
+| `destinationSet.removeAllExcept(target)` | Keeps only these destinations. An empty list keeps none. |
+| `destinationSet.add(target)` | Puts destinations back that were taken out. |
+| `destinationSet.contains(target)` | Whether the message still goes to all of these destinations. False for one that the channel does not have or that is switched off. |
+| `destinationSet.getConnectorNames()` | The names of the destinations that the message still goes to. |
+
+A target is the name of a destination, its number (`1` for `#1` in the channel editor), or a list of either. A name has to match exactly.
+
+A message that goes to no destination is delivered nowhere and counts as done, so the calls that change the set tell you of a wrong target (D-549):
+
+- **A target without a value** (`undefined`, `null`, `NaN` or an infinite number, also in a list) is a script error in `remove`, `removeAllExcept` and `add`: `destinationSet.removeAllExcept: the target is undefined, which names no destination`. It is mostly a lookup that found nothing.
+- **`removeAllExcept` with only targets that the channel does not have** is a script error that names them and the destinations the channel has. The message ends in ERROR, and an alert can tell you.
+- **Any other target that the channel does not have** is ignored, with a warning in the [script log](#logging).
+
+A destination that is switched off is no wrong target. Naming it gives no error and no warning, and nothing is sent to it, so `removeAllExcept` with only that one sends to no destination.
+
+An error or a warning quotes up to 100 characters of each target. An error is also in the alert, so do not route by something that identifies a patient.
+
+When a target comes from the message and may be unknown, say what happens then:
+
+```js
+const path = String($s('contextPath'));
+if (destinationSet.contains(path)) {
+  destinationSet.removeAllExcept(path);
+} else {
+  destinationSet.removeAll(); // no destination handles this path
+}
+```
+
+Mirth Connect has no error or warning for any of these. There, `removeAllExcept` with one name that the channel does not have takes out nothing, so the message goes to **every** destination, and with a list of such names, or a number, it goes to none.
+
 ## Logging
 
 `logger` is available to every script. The message browser shows what a script wrote on the message it ran for, on the connector it ran for, under **Script Log**: the script, and the time, level and text of each line. A run keeps its first 200 lines. A line keeps its first 10,000 characters, or its first 100 once the lines before it hold 100,000. A connector keeps its first 5 runs and its last 15, or as many of those as 1,000,000 characters have room for. What was left out is said. It is content of the message: the same people may read it, it is encrypted, pruned and removed with the rest, and a channel whose storage mode keeps no content keeps none of it. The text search of the message browser does not look in it. A script that fails or runs out of time keeps what it wrote before.
