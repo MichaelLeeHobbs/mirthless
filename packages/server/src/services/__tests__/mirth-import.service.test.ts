@@ -551,6 +551,17 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     expect(warning).not.toContain("'message' variable");
   });
 
+  it.each([
+    ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", true],
+    ["channelMap.where = connectorMap.get('responseHeaders').get('Location').get(0);", true],
+    ["var where = $co('responseHeaders').get('Location');", true],
+    ["$c('responseHeaders', { Location: '/orders/7' });", false],
+  ])('says where a script finds the status and headers of an HTTP answer: %s (#342)', (code, says) => {
+    const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace(/<script>[^<]*channelMap\.put[^<]*<\/script>/, () => `<script>${code.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</script>`));
+    if (!result.ok) throw result.error;
+    expect(result.value.warnings.some((w) => w.includes("$r('<destination>').statusCode"))).toBe(says);
+  });
+
   it('says so for a JavaScript step that holds what Mirth made of a Message Builder step', () => {
     const code = "tmp['PID']['PID.5']['PID.5.1'] = validate(msg['PID']['PID.5']['PID.5.1'].toString(), '', new Array());";
     const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace(/<script>[^<]*channelMap\.put[^<]*<\/script>/, () => `<script>${code}</script>`));

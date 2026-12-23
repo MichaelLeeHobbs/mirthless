@@ -30,6 +30,7 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
 
   const scheme = getStr(properties, 'scheme', 'HTTP');
   const isHttps = scheme === 'HTTPS';
+  const accepted = properties['acceptedStatusCodes'];
 
   return (
     <Grid container spacing={3}>
@@ -119,6 +120,16 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           fullWidth
           sx={{ mb: 2 }}
           slotProps={{ htmlInput: { min: 1, max: MAX_RESPONSE_BYTES_LIMIT } }}
+        />
+
+        <TextField
+          label="Accepted Status Codes"
+          value={Array.isArray(accepted) ? accepted.join(', ') : getStr(properties, 'acceptedStatusCodes', '')}
+          onChange={handleText('acceptedStatusCodes')}
+          placeholder="404, 409"
+          helperText="4xx and 5xx answers that count as sent, beside every 2xx; separate them with commas. A redirect never counts."
+          fullWidth
+          sx={{ mb: 2 }}
         />
       </Grid>
 

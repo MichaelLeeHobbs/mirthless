@@ -13,6 +13,8 @@ export interface HttpDispatcherConfig {
   readonly contentType: string;
   readonly responseTimeout: number;
   readonly maxResponseBytes: number;
+  /** 4xx and 5xx that count as sent. */
+  readonly acceptedStatusCodes?: readonly number[] | undefined;
   /** Values, the URL and header values may hold `${name}` message variables. */
   readonly parameters?: Readonly<Record<string, string>> | undefined;
   readonly basicAuth?: { readonly username: string; readonly password: string } | undefined;
@@ -22,8 +24,8 @@ export interface HttpDispatcherConfig {
   readonly tls?: TlsClientOptions | undefined;
 }
 
-function outcomeOf({ status, location, content }: Answer): ConnectorResponse {
-  if (status >= 200 && status < 300) return { status: 'SENT', content };
+function outcomeOf({ status, location, content }: Answer, accepted: readonly number[]): ConnectorResponse {
+  if ((status >= 200 && status < 300) || accepted.includes(status)) return { status: 'SENT', content };
   const isRedirect = status >= 300 && status < 400;
   return { status: 'ERROR', content, errorMessage: isRedirect ? redirectMessage(status, location) : `HTTP ${String(status)}` };
 }
@@ -99,7 +101,7 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
         logger: this.logger,
         signal: AbortSignal.any([signal, AbortSignal.timeout(this.config.responseTimeout)]),
         maxResponseBytes: this.config.maxResponseBytes,
-      }, outcomeOf);
+      }, (answer) => outcomeOf(answer, this.config.acceptedStatusCodes ?? []));
     });
   }
 

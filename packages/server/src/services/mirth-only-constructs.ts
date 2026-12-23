@@ -15,6 +15,7 @@ const MIRTH_ONLY_CONSTRUCTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(?:ResponseFactory|DateUtil|FileUtil|SerializerFactory|ACKGenerator|ChannelUtil|AttachmentUtil|stringUtils|router)\./, 'Mirth user API objects: use the GalvaniGraph scripting API'],
   [/\b(?:return|String\()\s*message\b/, MESSAGE_VARIABLE],
   // Bounded, so that a script of many calls is not read to its end from each.
+  [/\bresponseStatusLine\b|(?:\$co\s*\(|\bconnectorMap\s*(?:\.\s*get\s*\(|\[))\s*['"]responseHeaders['"]/, "the status and headers of an HTTP answer in the connector map: use $r('<destination>').statusCode and .headers, whose names are in lower case"],
   [/\bvalidate\s*\([^;]{0,1000}?\bnew\s+Array\s*\(/, "Mirth's validate(value, default, replacements): use value || default, and String.replace for each replacement"],
 ];
 

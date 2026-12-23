@@ -360,6 +360,7 @@ export async function deployChannel(spec: ChannelSpec): Promise<DeployedChannel>
       retryIntervalMs: d.retryIntervalMs ?? 200,
       batchSize: 10,
       pollIntervalMs: 100,
+      transformResponse: processor.transformLaterResponse,
     }, store, sendFn));
 
   const runtimeConfig: ChannelRuntimeConfig = {

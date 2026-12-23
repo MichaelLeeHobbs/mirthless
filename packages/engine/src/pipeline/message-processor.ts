@@ -101,6 +101,9 @@ export interface DestinationResponse {
   readonly errorMessage?: string;
   /** Why `content` may not be what the partner answered. Holds none of the content (D-514). */
   readonly charsetError?: string;
+  /** Of a SENT over HTTP: the status and the headers of the answer (D-582). */
+  readonly statusCode?: number;
+  readonly headers?: Readonly<Record<string, string | readonly string[]>>;
   /** Sending it again would do harm or cannot help: no queue sends it again (D-393, D-401). */
   readonly final?: true;
   /** Of an ERROR without content: the partner did answer, so its earlier answer is no longer the latest (D-557). */

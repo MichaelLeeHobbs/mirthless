@@ -52,6 +52,12 @@ const method = z.preprocess(
 /** Node refuses to write a status outside 100-999. */
 const statusCode = wholeNumberSchema(100, 599);
 
+/** Typed as `404, 409` in the editor. Never a redirect: the message did not arrive. */
+const acceptedStatusCodes = z.preprocess(
+  (value) => (typeof value === 'string' ? value.split(/[\s,]+/).filter((code) => code !== '') : value),
+  z.array(wholeNumberSchema(400, 599)),
+);
+
 /** Values may use `${name}`. */
 const textMap = z.record(z.string(), z.string());
 
@@ -103,6 +109,8 @@ export const httpDestinationObjectSchema = z.strictObject({
   /** Milliseconds; 0 would abort every send at once. */
   responseTimeout: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
   maxResponseBytes: maxResponseBytesSchema,
+  /** Refusals that count as sent, for the response transformer to judge by `statusCode` (D-582). */
+  acceptedStatusCodes: acceptedStatusCodes.optional(),
   scheme: z.enum(HTTP_SCHEMES).optional(),
   /** Certificate-store IDs: a CA to trust and a client certificate for mutual TLS. */
   tls: optionalTlsSchema(clientTlsRefSchema.shape),

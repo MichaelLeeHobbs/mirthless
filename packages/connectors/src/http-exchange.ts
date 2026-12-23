@@ -9,6 +9,7 @@ import { trimEndOf } from '@galvanigraph/core-util';
 import { readAnswer } from './answer.js';
 import { unreadAnswer } from './encoding.js';
 import { partnerAnswer, type ConnectorMessage, type ConnectorResponse } from './base.js';
+import { answerHeaders } from './http-headers.js';
 import type { ConnectorLogger } from './logger.js';
 import { connectFailureText } from './nested-errors.js';
 import type { TlsClientOptions } from './tls.js';
@@ -157,13 +158,13 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
 type Outcome = (answer: Answer) => ConnectorResponse;
 
 /**
- * After a 2xx the partner has the message, so a queue that sent it again would give it a second
- * copy. With any other status it was refused, and the status alone says what comes of it (D-474).
+ * After an answer that counts as sent the partner has the message, so a queue that sent it again would
+ * give it a second copy. With any other status it was refused, and the status alone says what comes of it (D-474).
  */
 function notStored(answer: Omit<Answer, 'content'>, why: string, outcome: Outcome): ConnectorResponse {
   const { status } = answer;
-  if (status < 200 || status >= 300) {
-    const refused = outcome({ ...answer, content: '' });
+  const refused = outcome({ ...answer, content: '' });
+  if (refused.status !== 'SENT') {
     const said = trimEndOf(refused.errorMessage ?? `HTTP ${String(status)}`, '.');
     return { ...refused, errorMessage: `${said}. The answer ${why}, and none of it was stored.` };
   }
@@ -191,7 +192,8 @@ async function answerTo(request: OutboundRequest, context: SendContext, outcome:
   const { text, problem, lost } = await readAnswer(bytes, { contentType, contentEncoding }, maxResponseBytes);
   if (lost === 'tooLarge') return notStored(answer, tooLarge(maxResponseBytes), outcome);
   if (lost === 'damaged') return notStored(answer, `is compressed (${contentEncoding ?? ''}) and is damaged or ends too early`, outcome);
-  const response = outcome({ ...answer, content: text });
+  const made = outcome({ ...answer, content: text });
+  const response = made.status === 'SENT' ? { ...made, statusCode: answer.status, headers: answerHeaders(res) } : made;
   if (problem === null) return response;
   const { channelId, messageId, metaDataId } = message;
   logger.warn(

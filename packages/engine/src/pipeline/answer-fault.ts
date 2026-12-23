@@ -8,8 +8,9 @@ export const EARLIER_ANSWER = 'the flag of a response and the removal of what an
 const DONE = { ok: true, value: undefined, error: null } as Result<void>;
 
 /** What `responseMap` holds for a destination that delivered. */
-export function answerEntry(response: DestinationResponse): Pick<DestinationResponse, 'status' | 'content' | 'charsetError'> {
-  return { status: response.status, content: response.content, ...charsetFlag(response) };
+export function answerEntry(response: DestinationResponse): Pick<DestinationResponse, 'status' | 'content' | 'charsetError' | 'statusCode' | 'headers'> {
+  const { status, content, statusCode, headers } = response;
+  return { status, content, ...charsetFlag(response), ...(statusCode !== undefined && { statusCode }), ...(headers && { headers }) };
 }
 
 /** For a refusal without content that is the partner's answer: the message shows its latest answer, which is not the earlier one (D-557). */

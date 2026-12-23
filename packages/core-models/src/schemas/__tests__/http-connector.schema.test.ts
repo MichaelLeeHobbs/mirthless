@@ -121,6 +121,7 @@ describe('httpDestinationPropertiesSchema', () => {
       url: 'https://lis/${accession}', method: 'PATCH', headers: { 'X-Site': '${site}' }, parameters: { a: 'b' },
       basicAuth: { username: 'u', password: 'p' }, contentType: 'application/json', responseTimeout: 5000, maxResponseBytes: 268_435_456,
       scheme: 'HTTPS', tls: { caCertId: 'ca', clientCertId: 'client', rejectUnauthorized: false }, template: '${message.encodedData}',
+      acceptedStatusCodes: [404, 409],
     };
     expect(httpDestinationPropertiesSchema.parse(all)).toEqual(all);
   });
@@ -140,8 +141,22 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', tls: { caCertId: 'ca', serverCertId: 'srv' } }],
     [{ url: 'http://lis', tls: { ca: '-----BEGIN CERTIFICATE-----' } }],
     [{ url: 'http://lis', timeout: 5 }],
+    [{ url: 'http://lis', acceptedStatusCodes: [302] }],
+    [{ url: 'http://lis', acceptedStatusCodes: [200] }],
+    [{ url: 'http://lis', acceptedStatusCodes: [600] }],
+    [{ url: 'http://lis', acceptedStatusCodes: '404, 4xx' }],
+    [{ url: 'http://lis', acceptedStatusCodes: 404 }],
   ])('rejects %j', (props) => {
     expect(httpDestinationPropertiesSchema.safeParse(props).success).toBe(false);
+  });
+
+  it.each([
+    ['404', [404]],
+    [' 404, 409,', [404, 409]],
+    ['404 409', [404, 409]],
+    [' ', []],
+  ])('reads the accepted statuses a person types: %j', (typed, codes) => {
+    expect(httpDestinationPropertiesSchema.parse({ url: 'http://lis', acceptedStatusCodes: typed }).acceptedStatusCodes).toEqual(codes);
   });
 
   // ea01d81 to 349a666: the form saved headers as text and a charset nothing read.

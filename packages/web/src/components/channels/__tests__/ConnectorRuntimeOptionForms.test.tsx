@@ -116,6 +116,18 @@ describe.each([
   });
 });
 
+describe('HttpDestinationForm — accepted statuses', () => {
+  it('shows none, those the API stored as a list, and those typed, and writes what is typed', () => {
+    renderForm(HttpDestinationForm as unknown as FormLike, { url: 'http://lis' });
+    expect(screen.getByLabelText('Accepted Status Codes')).toHaveProperty('value', '');
+    cleanup();
+    renderForm(HttpDestinationForm as unknown as FormLike, { url: 'http://lis', acceptedStatusCodes: [404, 409] });
+    expect(screen.getByLabelText('Accepted Status Codes')).toHaveProperty('value', '404, 409');
+    typeNumber('Accepted Status Codes', '404,');
+    expect(lastProps['acceptedStatusCodes']).toBe('404,');
+  });
+});
+
 describe('HttpSourceForm — error/body-size options', () => {
   it('renders the error status and max-body controls', () => {
     renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {}, errorStatusCode: 500, maxBodyBytes: 52428800 });
