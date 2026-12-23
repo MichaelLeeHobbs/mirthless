@@ -139,6 +139,15 @@ describe('CONN-HTTP-11 and 12: the binary settings of HTTP', () => {
     fireEvent.change(screen.getByLabelText(field), { target: { value: 'image/.*' } });
     expect(lastProps).toMatchObject({ [flag]: true, [pattern]: 'image/.*' });
   });
+
+  it.each([
+    ['source', HttpSourceForm, 'Binary Content Types', 'binaryContentTypes'],
+    ['destination', HttpDestinationForm, 'Binary Response Types', 'responseBinaryContentTypes'],
+  ])('say what is wrong with a pattern of a %s that does not compile', (_what, Form, field, pattern) => {
+    renderForm(Form as unknown as FormLike, { scheme: 'HTTP', url: 'http://lis', [pattern]: 'image/(' });
+    expect(screen.getByLabelText(field).getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText(/Unterminated group/)).toBeDefined();
+  });
 });
 
 describe('HttpSourceForm — error/body-size options', () => {

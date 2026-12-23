@@ -16,6 +16,7 @@ export * from './csv.js';
 export * from './plural.js';
 export * from './single-byte.js';
 export * from './trim-end-of.js';
+export * from './escape-regex.js';
 export * from './charset-flag.js';
 export * from './lone-surrogate.js';
 export * from './dates/index.js';

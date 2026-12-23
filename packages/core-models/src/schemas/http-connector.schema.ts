@@ -16,7 +16,7 @@ import {
   sourceCommonProperties,
   destinationCommonProperties,
 } from './connector-property-fields.js';
-import { regexError } from '../regex-error.js';
+import { regexSchema } from './regex.schema.js';
 import { clientTlsRefSchema, queueCharsetSchema } from './queue-connector.schema.js';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
@@ -100,7 +100,7 @@ const replyHeaderMap = headerMapSchema
   });
 
 /** For the media type as a whole, without its parameters; blank for none (D-585). */
-const contentTypePattern = z.string().trim().refine((pattern) => regexError(pattern) === null, { error: 'This is not a valid regular expression' });
+const contentTypePattern = z.string().trim().pipe(regexSchema);
 
 /** The source's keys; the docs guard compares them with the connector reference. */
 export const httpSourceObjectSchema = z.strictObject({

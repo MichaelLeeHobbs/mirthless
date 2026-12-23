@@ -2,7 +2,7 @@
 // What would change a message, or an answer that says whether it was taken, holds the channel.
 
 import { HTTP_SOURCE_METHODS, isServerReplyHeader } from '@galvanigraph/core-models';
-import { isPlainObject, trimEndOf } from '@galvanigraph/core-util';
+import { escapeRegex, isPlainObject, trimEndOf } from '@galvanigraph/core-util';
 import { answerWait, type AnswerWait } from './mirth-answer-wait.js';
 import { httpListenerAuth } from './mirth-not-carried.js';
 import { asPlaceholders } from './mirth-references.js';
@@ -47,9 +47,9 @@ function linkedMap(node: unknown): Record<string, string> {
 function binaryTypes(propsNode: Record<string, unknown>, setting: 'binaryMimeTypes' | 'responseBinaryMimeTypes'): { readonly pattern: string } | string | null {
   const types = text(propsNode, setting);
   if (types === '') return null;
-  if (types.includes('${')) return `${types}, which is filled in Mirth`;
+  if (types.includes('${') || asPlaceholders(types) !== types) return `${types}, which is filled in Mirth`;
   if (getBoolean(propsNode, `${setting}Regex`, false)) return convertPattern(types);
-  const starts = types.split(',').map((type) => type.trim()).filter((type) => type !== '').map((type) => type.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+  const starts = types.split(',').map((type) => type.trim()).filter((type) => type !== '').map(escapeRegex);
   return starts.length === 0 ? null : { pattern: `(?:${starts.join('|')}).*` };
 }
 
@@ -309,7 +309,7 @@ function answerWarnings(propsNode: Record<string, unknown>, prefix: string): rea
   }
   const charset = getBoolean(propsNode, 'responseDataTypeBinary', false) ? null : otherCharset(getString(propsNode, 'charset')?.trim() ?? null);
   if (charset !== null) warnings.push(`${prefix} answers in ${charset === SERVER_DEFAULT ? 'the Mirth server\'s default charset' : charset}; GalvaniGraph answers in UTF-8 and says so`);
-  if (answersBinary(propsNode)) warnings.push(`${prefix} decodes its answer from base64. ${LENIENT_BASE64}; GalvaniGraph answers 500 (errorStatusCode) to such a one`);
+  if (answersBinary(propsNode)) warnings.push(`${prefix} decodes its answer from base64. ${LENIENT_BASE64}; GalvaniGraph answers 500 (errorStatusCode) to such a one, also when it has processed the message, which the caller may then send again`);
   const paths = staticPaths(propsNode);
   if (paths.length > 0) warnings.push(`${prefix} serves static resources (${paths.join(', ')}) in Mirth; GalvaniGraph serves none, so serve them elsewhere`);
   return warnings;

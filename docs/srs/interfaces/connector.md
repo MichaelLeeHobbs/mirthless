@@ -121,7 +121,7 @@ type InputLookup = (correlationIds: readonly string[]) => Promise<Result<Readonl
 | CPI-SRC-18 | On `{ ok: false }` a source shall not acknowledge, commit, delete, move or mark its input, and shall offer it again, tell the waiting sender it failed (MLLP `AE`, the HTTP `errorStatusCode`, a C-STORE failure), or, for a JAVASCRIPT source, call `reportError`. | P1 | Test | Proposed |
 | CPI-SRC-19 | A source that decodes bytes to text shall, on a byte it cannot decode, refuse the input when it is an HTTP source, unless CONN-SRC-12 applies, and otherwise dispatch it with `sourceMap.charsetError` set to the reason. | P1 | Test | Proposed |
 | CPI-SRC-20 | A source shall give the acceptance CONN-SRC-01 names only after the dispatcher resolved ok, except as CONN-DCM-12 says. | P1 | Test | Proposed |
-| CPI-SRC-21 | A source set to binary shall give `content` as base64 of the exact bytes with `sourceMap.contentEncoding` `base64`, and a destination set to binary shall write the decoded bytes and fail the send on invalid base64. | P2 | Test | Proposed |
+| CPI-SRC-21 | A source set to binary shall give `content` as base64 of the exact bytes, and a destination set to binary shall write the decoded bytes and fail the send on invalid base64. | P2 | Test | Proposed |
 | CPI-SRC-22 | For a source that gives `RawMessage.variablesWanted`, `DispatchResult.variables` shall hold those of the names, and no others, that the message's response, channel or connector map, or else the global channel, global or configuration map, has after the message's last script, also for a filtered message and one with status `ERROR`; it shall be absent when the message has yet to run. | P2 | Test | Proposed |
 
 - CPI-SRC-01: source: `dispatchFailure` in `packages/connectors/src/base.ts` ("Nothing was recorded"), `processMessage` in `message-processor.ts` ("refuse it: the sender gets an error and resends"), D-211. Conflict: `processBatch` in `packages/server/src/engine.ts` (D-254) returns the first part's failure, so `{ ok: false }` can follow parts that were recorded, and the source then offers them again; D-254 accepts that for an MLLP sender, and the row keeps the rule in `base.ts`.
@@ -144,7 +144,7 @@ type InputLookup = (correlationIds: readonly string[]) => Promise<Result<Readonl
 - CPI-SRC-18: source: srs-debate 2026-11-24, finding C11 (Tester 2). Replaces CPI-SRC-02: when this row is accepted, that row becomes Superseded by CPI-SRC-18.
 - CPI-SRC-19: source: srs-debate 2026-11-24, finding C15 (Contractor 14, Customer 4). Replaces CPI-SRC-11: when this row is accepted, that row becomes Superseded by CPI-SRC-19.
 - CPI-SRC-20: source: srs-debate 2026-11-24, finding C16 (Scope 1). Replaces CPI-SRC-04: when this row is accepted, that row becomes Superseded by CPI-SRC-20.
-- CPI-SRC-21: source: srs-debate 2026-11-24, finding C31 (Tester 10, Domain 13). D-419 says what a File destination takes as base64.
+- CPI-SRC-21: source: srs-debate 2026-11-24, finding C31 (Tester 10, Domain 13). D-419 says what a File destination takes as base64. D-585: no mark in the source map says that content is base64, because the channel has the setting and the script has the content type.
 
 ## Polling sources (POL)
 

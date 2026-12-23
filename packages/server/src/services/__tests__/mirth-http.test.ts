@@ -73,7 +73,7 @@ describe('an HTTP Sender', () => {
     expect(sent(result)['responseBinaryContentTypes']).toBe(pattern);
   });
 
-  it.each([['image/\\p{Alpha}+', 'means something else in Java'], ['${types}', 'filled in Mirth'], ['image/(', 'does not compile here']])('says that it reads binary answers as text when the pattern cannot be carried: %s', (responseBinaryMimeTypes, why) => {
+  it.each([['image/\\p{Alpha}+', 'means something else in Java'], ['${types}', 'filled in Mirth'], ['$types', 'filled in Mirth'], ['$!{types}', 'filled in Mirth'], ['image/(', 'does not compile here']])('says that it reads binary answers as text when the pattern cannot be carried: %s', (responseBinaryMimeTypes, why) => {
     const result = sender({ responseBinaryMimeTypes });
     expectWarned(result, 'reads them as text until responseBinaryContentTypes is set');
     expectWarned(result, why);
@@ -208,6 +208,12 @@ describe('an HTTP Listener', () => {
     expect(answered(listener())).toMatchObject({ binaryContentTypes: BINARY_TYPES });
     expect(answered(listener({ binaryMimeTypes: '' }))).not.toHaveProperty('binaryContentTypes');
     expectWarned(listener({ binaryMimeTypes: 'image/\\p{Alpha}+' }), 'refuses them (415) until binaryContentTypes is set');
+  });
+
+  it.each(['true', 'false'])('refuses binary bodies, and says so, when its binary types are filled in Mirth: regular expression %s', (binaryMimeTypesRegex) => {
+    const result = listener({ binaryMimeTypes: '$types', binaryMimeTypesRegex });
+    expectWarned(result, 'refuses them (415) until binaryContentTypes is set');
+    expect(answered(result)).not.toHaveProperty('binaryContentTypes');
   });
 
   it.each(['${status}', '$status', '$!{status}'])('whose status a message fills has it filled here: %s', (status) => {

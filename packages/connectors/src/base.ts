@@ -191,7 +191,7 @@ export interface ConnectorResponse {
   readonly status: 'SENT' | 'ERROR';
   readonly content: string;
   readonly errorMessage?: string;
-  /** Why `content` may not be what the partner answered: bytes that could not be read are U+FFFD in it. Holds none of the content (D-514). */
+  /** Why `content` may not be what the partner answered: bytes that could not be read are U+FFFD in it, or it is the base64 of an answer in an unknown coding. Holds none of the content (D-514). */
   readonly charsetError?: string;
   /** Of a SENT over HTTP: the status and the headers of the answer (D-582). */
   readonly statusCode?: number;

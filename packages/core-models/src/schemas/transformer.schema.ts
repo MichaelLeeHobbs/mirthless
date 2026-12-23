@@ -1,14 +1,14 @@
 import { z } from 'zod/v4';
 import { MAPPER_TARGET_MAP } from '../constants.js';
-import { regexError } from '../regex-error.js';
 import { connectorRefFields } from './filter.schema.js';
+import { regexSchema } from './regex.schema.js';
 import { scriptLanguageSchema } from './script-language.schema.js';
 
 export const TRANSFORMER_STEP_TYPES = ['JAVASCRIPT', 'MAPPER', 'MESSAGE_BUILDER'] as const;
 
 /** Every match of `pattern`, a regular expression, becomes `replacement`, where `$1` is what its first group matched. */
 export const textReplacementSchema = z.object({
-  pattern: z.string().refine((pattern) => regexError(pattern) === null, { error: 'This is not a valid regular expression' }),
+  pattern: regexSchema,
   replacement: z.string(),
 });
 

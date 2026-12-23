@@ -1315,6 +1315,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
         expect(warnings).toHaveLength(1);
         expect(warnings[0]).toContain('Channel "4x Listener"');
         expect(warnings[0]).toContain('ISO-8859-1');
+        expect(warnings[0]).toContain('bodyCharset');
       });
 
       // Mirth encodes responses in it; a latin1 bodyCharset would garble the UTF-8 JSON Mirth reads correctly.

@@ -1,3 +1,4 @@
+import { escapeRegex } from '../escape-regex.js';
 import { loneSurrogate } from '../lone-surrogate.js';
 import { trimEndOf } from '../trim-end-of.js';
 import { decodeWindows1252 } from '../single-byte.js';
@@ -43,10 +44,6 @@ export function detectEncoding(mshSegment: string): Hl7Encoding {
 export function encodingCharsString(enc: Hl7Encoding): string {
   const sub = enc.subComponentSep === enc.fieldSep ? '' : enc.subComponentSep;
   return `${enc.componentSep}${enc.repetitionSep}${enc.escapeChar}${sub}`;
-}
-
-function escapeRegex(char: string): string {
-  return char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**

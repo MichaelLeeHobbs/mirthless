@@ -14,6 +14,7 @@ import { HTTP_SOURCE_DEFAULTS } from './connector-defaults.js';
 import { HeadersEditor, coerceHeaders } from '../../common/HeadersEditor.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { CertificateSelect } from '../common/CertificateSelect.js';
+import { ContentTypePatternField } from '../common/ContentTypePatternField.js';
 import { QUEUE_CHARSET_OPTIONS } from '../common/charset-options.js';
 import { getBool, getStr, getNum, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
 import { HTTP_SCHEMES as SCHEMES, HTTP_SOURCE_METHODS } from '@galvanigraph/core-models';
@@ -135,14 +136,11 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
           ))}
         </TextField>
 
-        <TextField
+        <ContentTypePatternField
           label="Binary Content Types"
           value={getStr(properties, 'binaryContentTypes', '')}
           onChange={handleText('binaryContentTypes')}
-          placeholder="application/pdf|image/.*"
-          helperText="Optional: a regular expression for the whole content type. A body of such a type reaches the channel as base64, and any other as text."
-          fullWidth
-          sx={{ mb: 2 }}
+          effect="A body of such a type reaches the channel as base64, and any other as text."
         />
       </Grid>
 

@@ -11,6 +11,7 @@ import { HTTP_DEST_DEFAULTS } from './connector-defaults.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { HeadersEditor, coerceHeaders } from '../../common/HeadersEditor.js';
 import { CertificateSelect } from '../common/CertificateSelect.js';
+import { ContentTypePatternField } from '../common/ContentTypePatternField.js';
 import { getStr, getNum, getBool, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
 import { DEFAULT_MAX_BODY_BYTES, HTTP_METHODS, HTTP_SCHEMES as SCHEMES, MAX_RESPONSE_BYTES_LIMIT } from '@galvanigraph/core-models';
 
@@ -137,14 +138,11 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           sx={{ mb: 2 }}
         />
 
-        <TextField
+        <ContentTypePatternField
           label="Binary Response Types"
           value={getStr(properties, 'responseBinaryContentTypes', '')}
           onChange={handleText('responseBinaryContentTypes')}
-          placeholder="application/pdf|image/.*"
-          helperText="Optional: a regular expression for the whole content type. An answer of such a type is stored as base64, and any other as text."
-          fullWidth
-          sx={{ mb: 2 }}
+          effect="An answer of such a type is stored as base64, and any other as text."
         />
       </Grid>
 
