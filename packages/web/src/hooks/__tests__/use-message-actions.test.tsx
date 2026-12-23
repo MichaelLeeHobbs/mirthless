@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
-import { useBulkReprocessMessages, useResendDestination } from '../use-message-actions.js';
+import { useResendDestination } from '../use-message-actions.js';
 
 const postMock = vi.fn();
 
@@ -17,31 +17,6 @@ function wrapper({ children }: { children: ReactNode }): ReactNode {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return createElement(QueryClientProvider, { client }, children);
 }
-
-describe('useBulkReprocessMessages', () => {
-  beforeEach(() => { postMock.mockReset(); });
-
-  it('POSTs the messageIds to the bulk-reprocess endpoint and returns the summary', async () => {
-    postMock.mockResolvedValue({
-      success: true,
-      data: { requested: 2, reprocessed: 1, results: [{ messageId: 1, newMessageId: 5 }, { messageId: 2, error: 'boom' }] },
-    });
-    const { result } = renderHook(() => useBulkReprocessMessages(), { wrapper });
-
-    const summary = await result.current.mutateAsync({ channelId: 'c1', messageIds: [1, 2] });
-
-    expect(postMock).toHaveBeenCalledWith('/channels/c1/messages/bulk-reprocess', { messageIds: [1, 2] });
-    expect(summary.requested).toBe(2);
-    expect(summary.reprocessed).toBe(1);
-    expect(summary.results).toHaveLength(2);
-  });
-
-  it('throws with the server message on failure', async () => {
-    postMock.mockResolvedValue({ success: false, error: { code: 'X', message: 'nope' } });
-    const { result } = renderHook(() => useBulkReprocessMessages(), { wrapper });
-    await expect(result.current.mutateAsync({ channelId: 'c1', messageIds: [1] })).rejects.toThrow('nope');
-  });
-});
 
 describe('useResendDestination', () => {
   beforeEach(() => { postMock.mockReset(); });

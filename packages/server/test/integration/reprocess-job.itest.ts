@@ -14,6 +14,8 @@ import { startAndDie, WAITS_FOR_THE_LOCK, withDeaths } from './support/killed-se
 const FASTEST = 6_000;
 const LAB = 1;
 const BILLING = 2;
+/** For that many messages, which took 100 s on a busy host. */
+const TWO_THOUSAND_MS = 240_000;
 
 describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
   let mods: ServerModules;
@@ -367,7 +369,7 @@ describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
     ]);
   });
 
-  it('MSG-REP-06: of 2,000 messages reprocesses each once and in order, though the server dies in the middle', { timeout: withDeaths(1) + 60_000 }, async () => {
+  it('MSG-REP-06: of 2,000 messages reprocesses each once and in order, though the server dies in the middle', { timeout: withDeaths(1) + TWO_THOUSAND_MS }, async () => {
     const MESSAGES = 2_000;
     const DIES_AT = 400;
     const id = await channel({ script: `if (msg === 'order ${String(DIES_AT)}') { ${WAITS_FOR_THE_LOCK} }`, overrides: { destinations: [{ name: 'Billing', connectorType: 'JAVASCRIPT', properties: { script: 'return msg;' } }] } });
@@ -384,7 +386,7 @@ describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
     expect(await latest(id)).toMatchObject({ state: 'RUNNING', done: DIES_AT });
     unwrap(await deployment.autoDeployChannels());
 
-    await expect.poll(() => latest(id), { timeout: 60_000 }).toMatchObject({ state: 'DONE', done: MESSAGES, failed: 0, ended: { error: 0, underWay: 0 } });
+    await expect.poll(() => latest(id), { timeout: TWO_THOUSAND_MS }).toMatchObject({ state: 'DONE', done: MESSAGES, failed: 0, ended: { error: 0, underWay: 0 } });
     const { rows } = await mods.pool.query<{ content: string; processed: boolean }>(`
       SELECT c.content, m.processed FROM messages m JOIN message_content c ON c.channel_id = m.channel_id AND c.message_id = m.id AND c.meta_data_id = 0 AND c.content_type = 1
       WHERE m.channel_id = $1 AND m.original_message_id IS NOT NULL ORDER BY m.id`, [id]);

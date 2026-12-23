@@ -25,7 +25,8 @@ const READS: Readonly<Record<string, unknown>> = {
   '/messages': FOUND,
   [`/channels/${CHANNEL}`]: storedChannel(CHANNEL, 'lab-feed'),
   [`/channels/${CHANNEL}/messages`]: FOUND,
-  [`/channels/${CHANNEL}/messages/7`]: { messageId: 7, receivedAt: AT, processedAt: null, processed: true, connectors: [{ ...connector, sendAttempts: 1, content: {} }] },
+  [`/channels/${CHANNEL}/reprocess-jobs/latest`]: null,
+  [`/channels/${CHANNEL}/messages/7`]: { messageId: 7, receivedAt: AT, processedAt: null, processed: true, lineage: { original: null, later: [], moreLater: false }, connectors: [{ ...connector, sendAttempts: 1, content: {} }] },
 };
 
 const refusal = (code: string, text: string, status: number): (() => Promise<Response>) => () => Promise.resolve(Response.json({ success: false, error: { code, message: text } }, { status }));
@@ -45,7 +46,7 @@ beforeEach(() => {
     if (init?.method === 'POST' || init?.method === 'DELETE') return change();
     const path = input.replace('/api/v1', '').split('?')[0] ?? '';
     reads.push(path);
-    return Promise.resolve(Response.json({ success: true, data: READS[path] ?? [] }));
+    return Promise.resolve(Response.json({ success: true, data: path in READS ? READS[path] : [] }));
   });
 });
 afterEach(() => {
@@ -94,15 +95,12 @@ async function fromTraffic(): Promise<void> {
   await pressInTraffic(7);
 }
 
-async function pressForTheSelection(name: string): Promise<void> {
+async function deleteTheSelection(): Promise<void> {
   await openBrowser();
   for (const id of [7, 8, 9]) fireEvent.click(screen.getByRole('checkbox', { name: `Select message ${String(id)}` }));
-  fireEvent.click(within(screen.getByRole('toolbar', { name: 'Bulk message actions' })).getByRole('button', { name }));
-  await confirm(name);
+  fireEvent.click(within(screen.getByRole('toolbar', { name: 'Bulk message actions' })).getByRole('button', { name: 'Delete' }));
+  await confirm('Delete');
 }
-
-const fromTheSelection = (): Promise<void> => pressForTheSelection('Reprocess');
-const deleteTheSelection = (): Promise<void> => pressForTheSelection('Delete');
 
 const said = (): readonly string[] => useNotificationStore.getState().notifications.map((n) => `${n.severity}: ${n.message}`);
 /** What is said, once whatever else would be said has had its time. */
@@ -113,12 +111,10 @@ async function saidInAll(): Promise<readonly string[]> {
 }
 
 const NOT_KNOWN = 'error: It is not known whether message 7 was reprocessed. Look for a new message in the channel before you reprocess it again.';
-const NONE_KNOWN = 'error: It is not known which of the 3 messages were reprocessed. Look for new messages in the channel before you reprocess them again.';
 
 describe.each([
   ['the message browser', fromTheBrowser, `/channels/${CHANNEL}/messages`, NOT_KNOWN, 'error: Message 7 was not reprocessed: Channel is STOPPED.'],
   ['Traffic', fromTraffic, '/messages', NOT_KNOWN, 'error: Message 7 was not reprocessed: Channel is STOPPED.'],
-  ['a selection', fromTheSelection, `/channels/${CHANNEL}/messages`, NONE_KNOWN, 'error: Bulk reprocess failed: Channel is STOPPED.'],
 ])('reprocessing from %s', (_from, start, list, notKnown, refused) => {
   it.each([['the server failed', FAILED], ['nobody answered', LOST]])('says that it is not known, and reads the list again, when %s', async (_when, answer) => {
     change = (): Promise<Response> => { reads = []; return answer(); };
@@ -142,16 +138,6 @@ function heldAnswers(data: unknown): () => void {
   change = (): Promise<Response> => new Promise((resolve) => { release.push(() => { resolve(Response.json({ success: true, data })); }); });
   return () => { for (const answer of release) answer(); };
 }
-
-it.each([['is still open', false], ['was left before the answer', true]])('names the messages of a selection of which it is not known, apart from those that failed, when the page %s', async (_when, left) => {
-  const results = [{ messageId: 7, newMessageId: 10 }, { messageId: 8, error: 'The server failed.', code: 'INTERNAL' }, { messageId: 9, error: 'Raw content not found', code: 'NOT_FOUND' }];
-  const answer = heldAnswers({ requested: 3, reprocessed: 1, results });
-  await fromTheSelection();
-  if (left) cleanup();
-  await act(async () => { answer(); await Promise.resolve(); });
-
-  expect(await saidInAll()).toEqual(['warning: Reprocessed 1/3; 1 failed: #9. It is not known whether these were reprocessed: #8. Look for new messages in the channel before you reprocess them again.']);
-});
 
 it('says of each of two messages reprocessed at once in Traffic that it was', async () => {
   const answer = heldAnswers({ messageId: 7, newMessageId: 10 });

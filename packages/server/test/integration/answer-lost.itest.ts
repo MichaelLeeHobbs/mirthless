@@ -184,18 +184,20 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
     expect(answer).toMatchObject({ status: 500, json: { error: LOOK_FIRST } });
   });
 
-  it('reprocessed with others, it is the one listed as not known, and the others are reprocessed', async () => {
-    const first = (await send()).json.data!.messageId;
-    const second = (await send()).json.data!.messageId;
+  it('reprocessed by a job, the new message that was stored runs once, and the job goes on (#339)', async () => {
+    const { ReprocessJobService: jobs } = await import('../../src/services/reprocess-job.service.js');
+    for (const _message of ['first', 'second']) await send();
+    const delivered = async (): Promise<number> => (await mods.pool.query(`SELECT 1 FROM ${TABLE}`)).rowCount ?? 0;
+    expect(await delivered()).toBe(2);
+    const input = { filter: { status: ['SENT' as const] }, again: false };
+    const { confirmed } = unwrap(await jobs.preview(channelId, input));
     proxy.breakNext('after its commit');
 
-    const answer = await apiCall(base, sender.token, 'POST', `/channels/${channelId}/messages/bulk-reprocess`, { messageIds: [first, second] });
+    unwrap(await jobs.start(channelId, { ...input, ratePerMinute: 6_000, confirmed }, { userId: sender.id, ipAddress: null }));
 
-    expect(await stored()).toBe(4);
-    expect(answer.json.data).toEqual({
-      requested: 2, reprocessed: 1,
-      results: [{ messageId: first, error: LOOK_FIRST.message, code: LOOK_FIRST.code }, { messageId: second, newMessageId: expect.any(Number) as number }],
-    });
+    await expect.poll(async () => unwrap(await jobs.latest(channelId))).toMatchObject({ state: 'DONE', done: 2, failed: 0, ended: { error: 0, underWay: 0 } });
+    expect(proxy.broken).toBe(true);
+    expect([await stored(), await delivered()]).toEqual([4, 4]);
   });
 
   it('refused because the channel is stopped, it is a conflict and nothing is stored', async () => {

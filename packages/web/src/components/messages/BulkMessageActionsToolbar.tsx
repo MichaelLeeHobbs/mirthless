@@ -7,53 +7,42 @@ import IconButton from '@mui/material/IconButton';
 import ReplayIcon from '@mui/icons-material/Replay';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CloseIcon from '@mui/icons-material/Close';
-import { useBulkReprocessMessages, useBulkDeleteMessages } from '../../hooks/use-message-actions.js';
+import { useBulkDeleteMessages } from '../../hooks/use-message-actions.js';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
 import { missingOnChannel, useChannelPermissions } from '../../hooks/use-channel-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
 import { useDeleteWarning } from '../../hooks/use-delete-warning.js';
-import { reprocessProblems } from '../../lib/message-reprocess.js';
-import { ReprocessProblemsDialog } from './ReprocessProblemsDialog.js';
 
 interface BulkMessageActionsToolbarProps {
   readonly channelId: string;
   readonly selectedIds: ReadonlySet<number>;
   /** Of a deleted channel: there is nothing to reprocess them with. */
   readonly channelDeleted: boolean;
+  /** Whether the reader may reprocess here: undefined while that is not known. */
+  readonly mayReprocess: boolean | undefined;
+  readonly onReprocess: () => void;
   readonly onClear: () => void;
 }
 
-export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDeleted, onClear }: BulkMessageActionsToolbarProps): ReactNode {
+export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDeleted, mayReprocess, onReprocess, onClear }: BulkMessageActionsToolbarProps): ReactNode {
   const { may } = useChannelPermissions();
-  const reprocess = useBulkReprocessMessages();
   const bulkDelete = useBulkDeleteMessages();
   const deleteWarning = useDeleteWarning(channelId);
-  const [confirmReprocess, setConfirmReprocess] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const mayReprocess = may(PERMISSION.MESSAGES_REPROCESS, channelId);
   const mayDelete = may(PERMISSION.MESSAGES_DELETE, channelId);
   const canReprocess = mayReprocess === true && !channelDeleted;
   const canDelete = mayDelete === true;
   const count = selectedIds.size;
 
-  const problems = reprocess.data ? reprocessProblems(reprocess.data) : [];
-  const problemsDialog = problems.length > 0 ? <ReprocessProblemsDialog problems={problems} onClose={reprocess.reset} /> : null;
-  if (count === 0) return problemsDialog;
-
-  const ids = [...selectedIds];
-
-  const handleReprocess = (): void => {
-    setConfirmReprocess(false);
-    reprocess.mutate({ channelId, messageIds: ids }, { onSuccess: onClear });
-  };
+  if (count === 0) return null;
 
   const handleDelete = (): void => {
     setConfirmDelete(false);
-    bulkDelete.mutate({ channelId, messageIds: ids }, { onSuccess: onClear });
+    bulkDelete.mutate({ channelId, messageIds: [...selectedIds] }, { onSuccess: onClear });
   };
 
-  const pending = reprocess.isPending || bulkDelete.isPending;
+  const pending = bulkDelete.isPending;
 
   return (
     <>
@@ -83,7 +72,7 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
             <Button
               size="small"
               startIcon={<ReplayIcon />}
-              onClick={() => { setConfirmReprocess(true); }}
+              onClick={onReprocess}
               disabled={pending || !canReprocess}
             >
               Reprocess
@@ -109,16 +98,6 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
       </Paper>
 
       <ConfirmDialog
-        open={confirmReprocess}
-        title="Reprocess Messages"
-        message={`Re-inject ${String(count)} selected message(s) into this channel's pipeline?`}
-        confirmLabel="Reprocess"
-        severity="warning"
-        isPending={reprocess.isPending}
-        onConfirm={handleReprocess}
-        onCancel={() => { setConfirmReprocess(false); }}
-      />
-      <ConfirmDialog
         open={confirmDelete}
         title="Delete Messages"
         message={`Delete ${String(count)} selected message(s)? ${deleteWarning}`}
@@ -128,7 +107,6 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
         onConfirm={handleDelete}
         onCancel={() => { setConfirmDelete(false); }}
       />
-      {problemsDialog}
     </>
   );
 }

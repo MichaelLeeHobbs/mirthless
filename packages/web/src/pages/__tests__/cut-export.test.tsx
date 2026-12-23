@@ -30,6 +30,7 @@ beforeEach(() => {
     if (path.endsWith('/export')) return new Response('x', { headers: answers.shift()! });
     if (path === `/channels/${A}`) return ok({ ...storedChannel(A, 'Orders'), metadataColumns: [] });
     if (path === `/channels/${A}/messages`) return ok({ items: [], channelDeleted: false, total: 0, limit: 25, offset: 0 });
+    if (path.endsWith('/reprocess-jobs/latest')) return ok(null);
     if (path === '/events') return ok({ data: [], pagination: { page: 1, pageSize: 25, total: 0 } });
     return ok([]);
   }));

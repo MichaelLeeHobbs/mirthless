@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { PERMISSION_CATALOG, PERMISSION_CLASS, type Permission } from '@galvanigraph/core-models';
-import { permissionsOfGuard, requirePermission } from '../../middleware/permission.middleware.js';
+import { needsAllPermissions, permissionsOfGuard, requirePermission } from '../../middleware/permission.middleware.js';
 import { isRecentCheck } from '../../middleware/recent-check.middleware.js';
 import { walkApiRoutes, isPublic, SESSION_ONLY_ROUTES, type ApiRoute, type WalkedRoute } from './api-routes.js';
 import { ROUTE_TREE_LOAD_MS } from '../../../test/time-budgets.js';
@@ -26,6 +26,7 @@ import { CollectionController } from '../../controllers/collection.controller.js
 import { DataPrunerController } from '../../controllers/data-pruner.controller.js';
 import { CodeTemplateController } from '../../controllers/code-template.controller.js';
 import { AuditController } from '../../controllers/audit.controller.js';
+import { ReprocessJobController } from '../../controllers/reprocess-job.controller.js';
 import { RoleController } from '../../controllers/role.controller.js';
 import { ApiKeyController } from '../../controllers/api-key.controller.js';
 import { CrossChannelSearchController } from '../../controllers/cross-channel-search.controller.js';
@@ -33,6 +34,8 @@ import { CrossChannelSearchController } from '../../controllers/cross-channel-se
 interface Endpoint extends ApiRoute {
   /** The permission docs/user/access-control.md says guards it. */
   readonly permission: Permission;
+  /** Needed too. */
+  readonly and?: Permission;
   readonly handler: unknown;
 }
 
@@ -47,7 +50,11 @@ const ENDPOINTS: readonly Endpoint[] = [
   { method: 'DELETE', path: `${C}/messages/:msgId`, permission: 'messages:delete', handler: MessageController.delete },
   { method: 'DELETE', path: `${C}/messages/bulk`, permission: 'messages:delete', handler: MessageReprocessController.bulkDelete },
   { method: 'POST', path: `${C}/messages/:msgId/reprocess`, permission: 'messages:reprocess', handler: MessageReprocessController.reprocess },
-  { method: 'POST', path: `${C}/messages/bulk-reprocess`, permission: 'messages:reprocess', handler: MessageReprocessController.bulkReprocess },
+  { method: 'POST', path: `${C}/reprocess-jobs/preview`, permission: 'messages:reprocess', and: 'messages:read', handler: ReprocessJobController.preview },
+  { method: 'POST', path: `${C}/reprocess-jobs`, permission: 'messages:reprocess', and: 'messages:read', handler: ReprocessJobController.start },
+  { method: 'GET', path: `${C}/reprocess-jobs/latest`, permission: 'messages:reprocess', and: 'messages:read', handler: ReprocessJobController.latest },
+  { method: 'GET', path: `${C}/reprocess-jobs/:jobId/items`, permission: 'messages:reprocess', and: 'messages:read', handler: ReprocessJobController.items },
+  { method: 'POST', path: `${C}/reprocess-jobs/:jobId/cancel`, permission: 'messages:reprocess', and: 'messages:read', handler: ReprocessJobController.cancel },
   { method: 'POST', path: `${C}/messages/:msgId/connectors/:metaDataId/resend`, permission: 'messages:reprocess', handler: MessageReprocessController.resend },
   { method: 'POST', path: `${C}/send-message`, permission: 'channels:deploy', handler: DeploymentController.sendMessage },
   { method: 'POST', path: `${C}/test-cases/run`, permission: 'channels:write', handler: ChannelTestController.run },
@@ -168,7 +175,8 @@ describe('PHI and destructive endpoints', () => {
   it.each(ENDPOINTS.map((e) => [label(e), e] as const))('%s is guarded as the access doc says', (_name, e) => {
     const route = routes.find(same(e));
     expect(route).toBeDefined();
-    expect(permissionsOfGuard(route?.handlers[0])).toEqual([e.permission]);
+    expect(permissionsOfGuard(route?.handlers[0])).toEqual(e.and ? [e.permission, e.and] : [e.permission]);
+    expect(needsAllPermissions(route?.handlers[0])).toBe(e.and !== undefined);
     expect(route?.handlers.at(-1)).toBe(e.handler);
   });
 });

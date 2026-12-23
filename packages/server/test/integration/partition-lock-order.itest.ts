@@ -104,6 +104,19 @@ describeIntegration('A new channel and what reads or writes several message tabl
     expect(found.items.map((m) => m.messageId)).toEqual([messageId]);
   });
 
+  it.each([['whole', undefined], ['for a destination', [1]]])('the messages to reprocess are chosen, %s', async (_what, destinations) => {
+    const { selectForReprocess, deliveredTo } = await import('../../src/services/reprocess-selection.js');
+    const messageId = await message('SENT', 'ERROR');
+    unwrap(await mods.MessageService.storeContent(channelId, messageId, destinations === undefined ? 0 : 1, destinations === undefined ? CONTENT_TYPE.RAW : CONTENT_TYPE.SENT, 'x', 'RAW'));
+    unwrap(await mods.MessageService.markProcessed(channelId, messageId));
+    const query = { channelId, input: { filter: { status: undefined }, destinations, again: false }, throughId: messageId, queuing: [1] };
+
+    const { items } = await duringCreation('messages', () => selectForReprocess(mods.db, query));
+
+    expect(items.map((i) => i.messageId)).toEqual([messageId]);
+    expect(await duringCreation('messages', () => deliveredTo(mods.db, channelId, items))).toEqual(new Map());
+  });
+
   it('a message is received', async () => {
     const { messageId } = unwrap(await duringCreation('messages', () =>
       mods.MessageService.initializeMessage(channelId, 'itest', 'Source', [{ metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'PHI', dataType: 'RAW' }])));

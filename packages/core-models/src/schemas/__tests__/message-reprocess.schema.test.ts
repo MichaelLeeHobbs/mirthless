@@ -1,43 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import {
-  bulkReprocessInputSchema,
-  resendParamsSchema,
-} from '../message-reprocess.schema.js';
+import { resendParamsSchema } from '../message-reprocess.schema.js';
 import { messageSearchQuerySchema } from '../message.schema.js';
-
-describe('bulkReprocessInputSchema', () => {
-  it('accepts a valid array of message ids', () => {
-    const result = bulkReprocessInputSchema.safeParse({ messageIds: [1, 2, 3] });
-    expect(result.success).toBe(true);
-  });
-
-  it('rejects an empty array', () => {
-    const result = bulkReprocessInputSchema.safeParse({ messageIds: [] });
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects more than 500 ids', () => {
-    const ids = Array.from({ length: 501 }, (_, i) => i + 1);
-    const result = bulkReprocessInputSchema.safeParse({ messageIds: ids });
-    expect(result.success).toBe(false);
-  });
-
-  it('accepts exactly 500 ids', () => {
-    const ids = Array.from({ length: 500 }, (_, i) => i + 1);
-    const result = bulkReprocessInputSchema.safeParse({ messageIds: ids });
-    expect(result.success).toBe(true);
-  });
-
-  it('rejects non-positive ids', () => {
-    const result = bulkReprocessInputSchema.safeParse({ messageIds: [0] });
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects non-integer ids', () => {
-    const result = bulkReprocessInputSchema.safeParse({ messageIds: [1.5] });
-    expect(result.success).toBe(false);
-  });
-});
 
 describe('resendParamsSchema', () => {
   it('accepts a valid uuid, msgId, and metaDataId', () => {

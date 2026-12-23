@@ -51,6 +51,7 @@ const isGuardRefusal = (a: Answer): boolean => a.status === 403 && a.code === 'F
 describeIntegration('route walk per principal (real authenticate)', () => {
   let pool: typeof import('../../src/lib/db.js').pool;
   let permissionsOfGuard: typeof import('../../src/middleware/permission.middleware.js').permissionsOfGuard;
+  let needsAllPermissions: typeof import('../../src/middleware/permission.middleware.js').needsAllPermissions;
   let isValidator: typeof import('../../src/middleware/validate.middleware.js').isValidator;
   let server: Server;
   let base: string;
@@ -85,7 +86,7 @@ describeIntegration('route walk per principal (real authenticate)', () => {
     // Over a thousand requests from one address: lift the API limiter for this file only.
     process.env['API_RATE_LIMIT_MAX'] = '1000000';
     ({ pool } = await import('../../src/lib/db.js'));
-    ({ permissionsOfGuard } = await import('../../src/middleware/permission.middleware.js'));
+    ({ permissionsOfGuard, needsAllPermissions } = await import('../../src/middleware/permission.middleware.js'));
     ({ isValidator } = await import('../../src/middleware/validate.middleware.js'));
     const { walkApiRoutes, isPublic, SESSION_ONLY_ROUTES } = await import('../../src/routes/__tests__/api-routes.js');
     const app = (await import('../../src/app.js')).default;
@@ -133,7 +134,10 @@ describeIntegration('route walk per principal (real authenticate)', () => {
   }
 
   const guardOf = (r: WalkedRoute): readonly string[] => permissionsOfGuard(r.handlers[0]) ?? [];
-  const holds = (role: string, r: WalkedRoute): boolean => guardOf(r).some((p) => permissionsOf(role).some((held) => held === p));
+  const holds = (role: string, r: WalkedRoute): boolean => {
+    const isHeld = (p: string): boolean => permissionsOf(role).some((held) => held === p);
+    return needsAllPermissions(r.handlers[0]) ? guardOf(r).every(isHeld) : guardOf(r).some(isHeld);
+  };
   /** A non-GET route the walk may call as a role that passes its guard: one whose validator refuses the walk's input first. */
   const safeToPass = (r: WalkedRoute): boolean =>
     r.method === 'GET' || (r.handlers.some((h) => isValidator(h)) && !NOT_CALLED_WHEN_ALLOWED.some(same(r)));

@@ -27,7 +27,7 @@ const message = (channelId: string, channelName: string, messageId: number): obj
   channelId, channelName, messageId, receivedAt: AT, processed: true, metaDataId: 1, connectorName: 'HL7 out', status: 'ERROR', channelDeleted: false,
   connectors: [{ metaDataId: 1, connectorName: 'HL7 out', status: 'ERROR' }],
 });
-const detail = { messageId: 7, receivedAt: AT, processedAt: null, processed: true, connectors: [{ metaDataId: 1, connectorName: 'HL7 out', status: 'ERROR', sendAttempts: 1, content: {} }] };
+const detail = { messageId: 7, receivedAt: AT, processedAt: null, processed: true, lineage: { original: null, later: [], moreLater: false }, connectors: [{ metaDataId: 1, connectorName: 'HL7 out', status: 'ERROR', sendAttempts: 1, content: {} }] };
 const page = (items: readonly object[]): object => ({ items, total: items.length, limit: 25, offset: 0, channelDeleted: false });
 
 const ANSWERS: Readonly<Record<string, unknown>> = {
@@ -38,6 +38,7 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
     [`/channels/${id}`, { ...storedChannel(id, name), sourceConnectorType: 'HTTP', sourceConnectorProperties: {} }],
     [`/channels/${id}/messages`, page([message(id, name, 7)])],
     [`/channels/${id}/messages/7`, detail],
+    [`/channels/${id}/reprocess-jobs/latest`, null],
   ])),
 };
 let failing: readonly string[] = [];
@@ -48,7 +49,7 @@ function answer(input: string): Promise<Response> {
   asked.push(path);
   return Promise.resolve(failing.includes(path)
     ? Response.json({ success: false, error: { code: 'INTERNAL', message: 'The server failed.' } }, { status: 500 })
-    : Response.json({ success: true, data: ANSWERS[path] ?? [] }));
+    : Response.json({ success: true, data: path in ANSWERS ? ANSWERS[path] : [] }));
 }
 
 function open(path: string, address: string, element: ReactElement): void {
@@ -70,7 +71,7 @@ const enabled = (name: string, within_ = screen as Pick<typeof screen, 'getByRol
 const UNKNOWN = "Couldn't load the channel groups, so what you may do with these messages is not known";
 
 describe('the message browser', () => {
-  const ACTIONS = ['Reprocess', 'Delete', 'Delete message', 'Resend'];
+  const ACTIONS = ['Reprocess matching', 'Reprocess', 'Delete', 'Delete message', 'Resend'];
 
   /** Opens message 7 of a channel and ticks it, and gives what is offered for it: at the top, in its details and for the selection. */
   async function offered(channelId: string): Promise<() => readonly boolean[]> {
@@ -93,7 +94,7 @@ describe('the message browser', () => {
   it('offers them none in the channels of another group, and says what is missing', async () => {
     signIn({ 'messages:read': ALL_CHANNELS, 'messages:reprocess': ['g1'], 'messages:delete': ['g1'] });
     const now = await offered(OTHER);
-    expect(await screen.findAllByLabelText('Requires messages:reprocess permission on this channel')).toHaveLength(3);
+    expect(await screen.findAllByLabelText('Requires messages:reprocess permission on this channel')).toHaveLength(4);
     expect(screen.getAllByLabelText('Requires messages:delete permission on this channel')).toHaveLength(3);
     expect(now()).toEqual(all(false));
   });

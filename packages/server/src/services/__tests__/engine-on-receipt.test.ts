@@ -121,7 +121,7 @@ describe('a reprocess', () => {
     ms.receiveMessages.mockResolvedValue(ok([{ messageId: 9, correlationId: 'a' }]));
     await started();
 
-    await engine.getRuntime(CHANNEL_ID)!.processMessage('/in/1.dcm', { reprocessedFrom: 4, correlationId: 'a' }, 3);
+    await engine.getRuntime(CHANNEL_ID)!.processMessage('/in/1.dcm', { reprocessedFrom: 4, correlationId: 'a' }, { originalMessageId: 3 });
 
     expect(ms.receiveMessages.mock.calls[0]![2]).toEqual([expect.objectContaining({ correlationId: 'a', origin: { originalMessageId: 3 } })]);
   });

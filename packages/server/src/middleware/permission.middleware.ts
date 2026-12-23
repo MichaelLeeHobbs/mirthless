@@ -130,9 +130,15 @@ export function deny(req: Request, res: Response, reason: DenyReason, userId: st
 }
 
 const guardPermissions = new WeakMap<object, readonly Permission[]>();
+const guardsThatNeedAll = new WeakSet<object>();
 
 export function permissionsOfGuard(handler: unknown): readonly Permission[] | undefined {
   return typeof handler === 'function' ? guardPermissions.get(handler) : undefined;
+}
+
+/** Whether a guard needs every one of `permissionsOfGuard`, and not any one. */
+export function needsAllPermissions(handler: unknown): boolean {
+  return typeof handler === 'function' && guardsThatNeedAll.has(handler);
 }
 
 type Guard = (req: Request, res: Response, next: NextFunction) => void;
@@ -172,11 +178,13 @@ export function requirePermission(...permissions: readonly Permission[]): Guard 
 
 /** Needs every one of `permissions`; on a route that names a channel, held on that channel. */
 export function requireAllPermissions(...permissions: readonly Permission[]): Guard {
-  return guard(
+  const check = guard(
     permissions,
     (held) => permissions.every((p) => holdsPermission(held, p)),
     (grants, groupIds) => permissions.every((p) => can(grants, p, { groupIds })),
   );
+  guardsThatNeedAll.add(check);
+  return check;
 }
 
 /**
