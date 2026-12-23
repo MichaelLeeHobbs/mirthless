@@ -26,7 +26,7 @@ Michael's direction of 2026-12-22 (D-519):
 What is built, in this order:
 
 1. The transformer steps Mirth's own editor makes: Mapper, Message Builder and Iterator (#800, #801).
-2. Contain a bad script (#402, #348).
+2. Contain a bad script (#402, #348): done 2026-12-23.
 3. Script helpers (#343) and the draft conversion of Mirth scripts (#819): built (D-530 to D-534).
 4. Whole-channel tests and replay (#345). A run of one case over the API is in (D-603); saved cases, the editor, CI and replay are not.
 5. Alerts (#338, #336).
