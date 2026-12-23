@@ -199,9 +199,6 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
-      '@types/ssh2-sftp-client':
-        specifier: ^9.0.6
-        version: 9.0.6
       '@typescript-eslint/eslint-plugin':
         specifier: 8.76.0
         version: 8.76.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3))(eslint@10.17.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)
@@ -233,8 +230,8 @@ importers:
         specifier: 3.10.3
         version: 3.10.3
       ssh2-sftp-client:
-        specifier: ^12.1.1
-        version: 12.1.1
+        specifier: ^13.0.1
+        version: 13.0.1
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -284,8 +281,8 @@ importers:
         specifier: ^10.4.0
         version: 10.4.0
       ssh2-sftp-client:
-        specifier: ^12.1.1
-        version: 12.1.1
+        specifier: ^13.0.1
+        version: 13.0.1
     devDependencies:
       '@types/node':
         specifier: 24.19.5
@@ -296,9 +293,6 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
-      '@types/ssh2-sftp-client':
-        specifier: ^9.0.6
-        version: 9.0.6
       '@vitest/coverage-v8':
         specifier: 5.1.2
         version: 5.1.2(vitest@5.1.2)
@@ -1844,11 +1838,8 @@ packages:
   '@types/serve-static@2.2.0':
     resolution: {integrity: sha512-8mam4H1NHLtu7nmtalF7eyBH14QyOASmcxHhSfEoRyr0nP/YdoesEtU+uSRvMe96TW/HPTtkoKqQLl53N7UXMQ==}
 
-  '@types/ssh2-sftp-client@9.0.6':
-    resolution: {integrity: sha512-4+KvXO/V77y9VjI2op2T8+RCGI/GXQAwR0q5Qkj/EJ5YSeyKszqZP6F8i3H3txYoBqjc7sgorqyvBP3+w1EHyg==}
-
-  '@types/ssh2@1.15.5':
-    resolution: {integrity: sha512-N1ASjp/nXH3ovBHddRJpli4ozpk6UdDYIX4RJWFa9L1YKnzdhTlVmiGHm4DZnj/jLbqZpes4aeR30EFGQtvhQQ==}
+  '@types/ssh2@1.15.6':
+    resolution: {integrity: sha512-oGdxhBqcRTwSTKFm+9EiKzkNVYRLEFkcW44lhguvBalGJbWfGnDt/ezwSUZc+SF9m9bMc3VyklNAtp7zICjS5w==}
 
   '@types/swagger-ui-express@4.1.8':
     resolution: {integrity: sha512-AhZV8/EIreHFmBV5wAs0gzJUNq9JbbSXgJLQubCC0jtIo6prnI9MIRRxnU4MZX9RB9yXxF1V4R7jtLl/Wcj31g==}
@@ -3897,9 +3888,9 @@ packages:
     resolution: {integrity: sha512-DotNgN3M23/3vqZnryYwphKRx5gzKLgc/9jVQ73ZaD3JkgTvqLJh2dc+pXH//EbLbvORU9ibedWFbKUN389EFg==}
     engines: {bun: '>=1.0.0', deno: '>=2.0.0', node: '>=12.0.0'}
 
-  ssh2-sftp-client@12.1.1:
-    resolution: {integrity: sha512-wYVDgwkpcKG2iPGQQ+QR33xkWqLFIaVrYvA+uON4pmxTPaPuB81f1aooUEPN75e/9DCK6rrKYXb6zR6zP3+EtA==}
-    engines: {node: '>=18.20.4'}
+  ssh2-sftp-client@13.0.1:
+    resolution: {integrity: sha512-xbCr6jKoPsVRP66lbSS/7QDAGVHz991HUyrrWixb1kS0INeOPP882xY2VYEAIs9E0SnFxzl9igAw7wgJHcso+A==}
+    engines: {node: '>=22.12'}
 
   ssh2@1.17.0:
     resolution: {integrity: sha512-wPldCk3asibAjQ/kziWQQt1Wh3PgDFpC0XpwclzKcdT1vql6KeYxf5LIt4nlFkUeR8WuphYMKqUA56X4rjbfgQ==}
@@ -5327,11 +5318,7 @@ snapshots:
       '@types/http-errors': 2.0.5
       '@types/node': 24.19.5
 
-  '@types/ssh2-sftp-client@9.0.6':
-    dependencies:
-      '@types/ssh2': 1.15.5
-
-  '@types/ssh2@1.15.5':
+  '@types/ssh2@1.15.6':
     dependencies:
       '@types/node': 18.19.130
 
@@ -7605,8 +7592,9 @@ snapshots:
 
   sql-escaper@1.10.5: {}
 
-  ssh2-sftp-client@12.1.1:
+  ssh2-sftp-client@13.0.1:
     dependencies:
+      '@types/ssh2': 1.15.6
       concat-stream: 2.0.0
       ssh2: 1.17.0
 
