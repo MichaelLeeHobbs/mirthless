@@ -283,6 +283,44 @@ describe('a Database Reader', () => {
       }
     });
 
+    describe('with one statement for all rows of a poll (#775)', () => {
+      const once = (update: string, changed: Changes = {}): MirthConvertResult => databaseReader({ select: 'SELECT id FROM t WHERE done = 0', update, updateMode: '2', ...changed });
+
+      it('imports as the mode that sends every row first, and names the safe one', () => {
+        const result = once('UPDATE t SET done = 1 WHERE done = 0');
+        expect(result.channels[0]!.sourceConnectorProperties).toMatchObject({ updateMode: 'ONCE', updateQuery: 'UPDATE t SET done = 1 WHERE done = 0' });
+        expect(result).toMatchObject({ holds: {}, warnings: [
+          expect.stringMatching(/marks all rows of a poll with one statement.*query did not return is never sent\. Unlike in Mirth.*ON_SUCCESS/),
+          expect.stringMatching(/sends a row again when a column of its query changes.*leave the columns it writes out/),
+        ] });
+      });
+
+      it('says that MySQL marks a row that changes meanwhile too', () => {
+        expect(once('UPDATE t SET done = 1', { url: 'jdbc:mysql://localhost/d?useSSL=false' }).warnings).toContainEqual(expect.stringContaining('never sent, and so is one that is added, changed or falls due while the poll runs.'));
+      });
+
+      it('says that MySQL gives all rows at once, and what to do with very many', () => {
+        const memory = expect.stringMatching(/reads all rows of a poll into memory at once.*work them off.*LIMIT/);
+        expect(once('UPDATE t SET done = 1', { url: 'jdbc:mysql://localhost/d?useSSL=false' }).warnings).toContainEqual(memory);
+        expect(once('UPDATE t SET done = 1').warnings).not.toContainEqual(memory);
+      });
+
+      it('says that the deploy refuses a name in it, a column too', () => {
+        expect(once('UPDATE t SET note = ${note} WHERE id = ${id}').warnings).toContainEqual(expect.stringMatching(/names \$\{note\}, \$\{id\} in an update statement that runs once.*the deploy refuses it/));
+      });
+
+      it('says that the deploy refuses a query that skips locked rows', () => {
+        const refused = expect.stringMatching(/SKIP LOCKED.*the deploy refuses it/i);
+        expect(once('UPDATE t SET done = 1', { select: 'SELECT id FROM t FOR UPDATE SKIP LOCKED' }).warnings).toContainEqual(refused);
+        expect(once('UPDATE t SET done = 1', { select: "SELECT id, 'skip locked' AS note FROM t" }).warnings).not.toContainEqual(refused);
+      });
+
+      it('does not speak of a row limit, which that mode does not have', () => {
+        const warnings = once('UPDATE t SET done = 1', { retryCount: '9' }).warnings;
+        expect(warnings.find((w) => w.includes('retryCount 9'))).not.toContain('row limit');
+      });
+    });
+
     it('says nothing of a statement that never runs', () => {
       expect(databaseReader({ select: 'SELECT id FROM t', update: NOTE, updateMode: '1' }).warnings).toEqual([]);
     });

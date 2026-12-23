@@ -6,7 +6,7 @@ import { checkServerIdentity, type PeerCertificate } from 'node:tls';
 import mysql from 'mysql2/promise';
 import { settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
 import { TimeoutError, withTimeout } from '../timeout.js';
-import type { DatabasePool, PoolConfig, QueryResult, TxQuery } from './connection-pool.js';
+import type { DatabasePool, PoolConfig, QueryResult, ReadingTx, TxQuery } from './connection-pool.js';
 
 const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
 /** How much sooner the server gives up than the client, so the server's error is the one that arrives. */
@@ -100,6 +100,14 @@ function wrongNameText(err: unknown, host: string): string | undefined {
   if (!cert || checkServerIdentity(host, cert) === undefined) return undefined;
   return `The certificate of the MySQL server is not for ${host}, but for ${cert.subjectaltname ?? cert.subject.CN ?? 'no name'}. `
     + 'Set host to a name the certificate has, or give the server a certificate for this one';
+}
+
+/**
+ * Not mysql2's stream: while messages are processed it stands still, the server then cuts the connection or stops the
+ * query, and mysql2 ends the stream with no error, so the poll would never end (D-518).
+ */
+async function* readWhole(tx: TxQuery, sql: string): AsyncGenerator<QueryResult['rows']> {
+  yield (await tx.query(sql, [])).rows;
 }
 
 export class MysqlPool implements DatabasePool {
@@ -258,6 +266,10 @@ export class MysqlPool implements DatabasePool {
 
   async transaction<T>(fn: (tx: TxQuery) => Promise<T>): Promise<Result<T>> {
     return tryCatch(() => this.track(this.runTransaction('START TRANSACTION', fn)));
+  }
+
+  async readingTransaction<T>(fn: (tx: ReadingTx) => Promise<T>): Promise<Result<T>> {
+    return this.transaction((tx) => fn({ ...tx, batches: (sql) => readWhole(tx, sql) }));
   }
 
   async queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>> {
