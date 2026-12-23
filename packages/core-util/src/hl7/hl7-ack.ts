@@ -7,6 +7,10 @@ export interface AckOptions {
   readonly textMessage?: string;
   /** An HL7 table 0357 error code (`207` application internal error), written to ERR on AE/AR: ERR-1 before v2.5, ERR-3 from v2.5. */
   readonly errorCode?: string;
+  /** The instant in MSH-7. The clock's when not given. */
+  readonly at?: number;
+  /** MSH-10. A new one when not given. */
+  readonly controlId?: string;
 }
 
 let controlIdSequence = 0;
@@ -32,7 +36,7 @@ export function createAck(original: Hl7Message, options: AckOptions): string {
   // MSH-12 echoed whole (VID: version, then internationalization codes), so the sender reads the ACK by its own version's rules.
   const version = original.getRaw('MSH.12') ?? '2.5.1';
 
-  const timestamp = formatTimestamp(new Date(), { utcOffset: true });
+  const timestamp = formatTimestamp(new Date(options.at ?? Date.now()), { utcOffset: true });
 
   const msh = [
     'MSH',
@@ -45,7 +49,7 @@ export function createAck(original: Hl7Message, options: AckOptions): string {
     timestamp,
     '',
     ['ACK', original.get('MSH.9.2') ?? '', 'ACK'].join(enc.componentSep),
-    newControlId(),
+    options.controlId ?? newControlId(),
     original.getRaw('MSH.11') ?? 'P',
     version,
   ].join(enc.fieldSep);

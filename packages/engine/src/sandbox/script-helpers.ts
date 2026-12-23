@@ -1,12 +1,13 @@
 // The host's half of Dates, Base64, Hex, Hash and newUUID (script-helpers-source.ts is the sandbox's).
 // Every argument and result is a string, a number or undefined; bytes cross as one character each.
 
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import {
   DATE_UNITS, HL7_PRECISIONS, addToDate, ageAt, decodeWindows1252, formatDate, formatHl7Instant, formatHl7Time, halfCharacter,
   isPlainObject, loneSurrogate, parseDate, parseHl7Time, type DateAmounts, type Hl7FormatOptions, type Hl7Precision,
 } from '@galvanigraph/core-util';
 import { decodeBase64 } from '../base64.js';
+import type { RunClock } from './run-clock.js';
 
 /** Room for the base64, in lines, of the largest message a source takes by default (`DEFAULT_MAX_BODY_BYTES`). */
 export const MAX_HELPER_CHARS = 72 * 1024 * 1024;
@@ -118,18 +119,18 @@ function formatHl7(at: unknown, read: unknown, options: Options): string {
   return formatHl7Time({ instant: instant(at), precision: precisionOf(time['precision']), hasOffset: time['hasOffset'] === true, zone: text(time['zone']) }, wanted);
 }
 
-const CALLS: Readonly<Record<string, readonly [name: string, run: (args: Args) => string | number]>> = {
-  'help.now': ['Dates.now', ([pattern, options]) => formatDate(Date.now(), text(pattern), zoneOf(readOptions(options, ZONE)))],
-  'help.parse': ['Dates.parse', ([value, pattern, options]) => parseDate(text(value), text(pattern), readOptions(options, { zone: 'text', ignoreRest: 'true or false' }))],
+const CALLS: Readonly<Record<string, readonly [name: string, run: (args: Args, clock: RunClock) => string | number]>> = {
+  'help.now': ['Dates.now', ([pattern, options], clock) => formatDate(clock.now(), text(pattern), zoneOf(readOptions(options, ZONE)))],
+  'help.parse': ['Dates.parse', ([value, pattern, options], clock) => parseDate(text(value), text(pattern), { ...readOptions(options, { zone: 'text', ignoreRest: 'true or false' }), now: clock.now() })],
   'help.format': ['Dates.format', ([at, pattern, options]) => formatDate(instant(at), text(pattern), zoneOf(readOptions(options, ZONE)))],
-  'help.convert': ['Dates.convert', ([value, from, to, given]) => {
+  'help.convert': ['Dates.convert', ([value, from, to, given], clock) => {
     const options = readOptions(given, { zone: 'text', toZone: 'text', ignoreRest: 'true or false' });
-    return formatDate(parseDate(text(value), text(from), options), text(to), (options['toZone'] ?? options['zone']) as string | undefined);
+    return formatDate(parseDate(text(value), text(from), { ...options, now: clock.now() }), text(to), (options['toZone'] ?? options['zone']) as string | undefined);
   }],
   'help.parseHL7': ['Dates.parseHL7', ([value, options]) => parseHl7(value, readOptions(options, ZONE))],
   'help.formatHL7': ['Dates.formatHL7', ([at, read, options]) => formatHl7(at, read, readOptions(options, HL7_FORMAT))],
   'help.add': ['Dates.add', ([at, amounts, options]) => addToDate(instant(at), readOptions(amounts, AMOUNTS) as DateAmounts, zoneOf(readOptions(options, ZONE)))],
-  'help.age': ['Dates.age', ([birth, at, zone]) => JSON.stringify(ageAt(text(birth), at === undefined ? Date.now() : instant(at), zone === undefined ? undefined : text(zone)))],
+  'help.age': ['Dates.age', ([birth, at, zone], clock) => JSON.stringify(ageAt(text(birth), at === undefined ? clock.now() : instant(at), zone === undefined ? undefined : text(zone)))],
   'help.base64': ['Base64.encode', ([kind, data]) => toBytes(kind, data).toString('base64')],
   'help.hex': ['Hex.encode', ([kind, data]) => toBytes(kind, data).toString('hex')],
   'help.sha256': ['Hash.sha256', ([kind, data, encoding]) => createHash('sha256').update(toBytes(kind, data)).digest(digestEncoding(encoding))],
@@ -142,15 +143,15 @@ const CALLS: Readonly<Record<string, readonly [name: string, run: (args: Args) =
   'help.unhex': ['Hex.decode', ([data, options]) => readBytes(fromEncoded('hex', data), readOptions(options, { charset: 'text' })['charset'])],
   'help.base64Bytes': ['Base64.decodeBytes', ([data]) => fromEncoded('base64', data).toString('latin1')],
   'help.hexBytes': ['Hex.decodeBytes', ([data]) => fromEncoded('hex', data).toString('latin1')],
-  'help.uuid': ['newUUID', () => randomUUID()],
+  'help.uuid': ['newUUID', (_args, clock) => clock.newId()],
 };
 
-export function helperOp(op: string, args: Args): unknown {
+export function helperOp(op: string, args: Args, clock: RunClock): unknown {
   const call = Object.hasOwn(CALLS, op) ? CALLS[op] : undefined;
   if (call === undefined) return undefined;
   const [name, run] = call;
   try {
-    return run(args);
+    return run(args, clock);
   } catch (e) {
     throw new Error(`${name}: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
   }
