@@ -855,7 +855,7 @@ function CloneButton(): ReactNode {
 describe('the dialogs', () => {
   const GROUP = { id: A, name: 'Lab', description: '', revision: 1, memberCount: 0, createdAt: AT, updatedAt: AT };
   const SOURCE = {
-    id: A, name: 'lis', description: '', driver: 'postgres', host: 'db.example.test', port: 5432, database: 'lis', user: 'reader', readOnly: true, tls: true,
+    id: A, name: 'lis', description: '', driver: 'postgres', host: 'db.example.test', port: 5432, database: 'lis', user: 'reader', readOnly: true, tls: true, serverPublicKey: '',
     maxConnections: 5, statementTimeoutMs: 1000, maxRows: 100, createdAt: AT, updatedAt: AT,
   };
   const USER = { id: A, username: 'kpatel', email: 'kpatel@example.test', firstName: 'K', lastName: 'Patel', role: 'Viewer', enabled: true, lastLoginAt: null, createdAt: AT, updatedAt: AT };

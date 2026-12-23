@@ -386,7 +386,7 @@ declare function routeMessage(channelName: string, rawData: string): Promise<{
  * Run a parameterized query against a named Data Source (defined under Data
  * Sources in the admin UI). Data sources are read-only unless configured
  * otherwise. Never string-interpolate values into sql — use params ($1, $2, … for
- * PostgreSQL; @p1, @p2, … for SQL Server).
+ * PostgreSQL; ? for each on MySQL and MariaDB; @p1, @p2, … for SQL Server).
  * @param dataSourceName The data source name.
  * @param sql Parameterized SQL.
  * @param params Positional query parameters. undefined is NULL; NaN, Infinity and an invalid Date throw.

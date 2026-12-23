@@ -40,9 +40,10 @@ name + policy.
 | `id` | uuid |
 | `name` | unique; how scripts address it |
 | `description` | free text |
-| `driver` | `'postgres'` or `'sqlserver'` (D-591) |
+| `driver` | `'postgres'`, `'mysql'` (also MariaDB, D-660) or `'sqlserver'` (D-591) |
 | `host`, `port`, `database`, `user` | structured connection config |
 | `password` | **encrypted at rest** via `content-crypto` (`encryptContent`/`decryptContent`, same `CONTENT_ENCRYPTION_KEY` as PHI); decrypted only when building the pool; never logged; never returned by the API |
+| `serverPublicKey` | MySQL without TLS: the public key its login needs (D-660) |
 | `readOnly` | policy flag, **default true** (see below) |
 | `maxConnections` | pool size (default e.g. 5) |
 | `statementTimeoutMs` | per-query DB-side timeout (default 30s) |
@@ -63,14 +64,14 @@ point, and the admin gate is the control.
 `dbQuery(dataSourceName, sql, params?) → readonly Record<string, unknown>[]`:
 
 - **Parameterized only** — `params` is separate from `sql`; docs stress "never
-  string-interpolate values." Passed straight to the driver: `$1, $2, …` for PostgreSQL, `@p1, @p2, …` for SQL Server.
+  string-interpolate values." Passed straight to the driver: `$1, $2, …` for PostgreSQL, `?` for MySQL, `@p1, @p2, …` for SQL Server.
 - **Read-only default** — a data source is read-only unless an admin flags it
   read-write. Enforced by the **DB role** (admin configures a read-only user) plus
-  a read-only transaction on PostgreSQL, and on SQL Server, which has none, a server cursor, which
+  a read-only transaction on PostgreSQL, the same for a query only on MySQL (D-660), and on SQL Server, which has none, a server cursor, which
   the server opens for one SELECT only (D-591 has what the text is read for besides) — *not* by SQL-string sniffing alone (fragile). A read-write query
   against a read-only source fails at the DB.
 - **Timeout** — `statement_timeout`/`query_timeout` on the pool bound each query
-  DB-side on PostgreSQL, and on SQL Server, which has no such setting, the pool cancels the query there; the sandbox wall-clock `AbortSignal` still caps the whole script.
+  DB-side on PostgreSQL, and on MySQL and SQL Server, which have no such setting for every statement, the pool cancels the query there; the sandbox wall-clock `AbortSignal` still caps the whole script.
 - **Row cap** — enforce `maxRows`; exceeding it fails loud (not silent truncation).
 - **Errors** — surface as thrown errors inside the script (via the bridge's
   `ioDispatch` ok/err envelope), like the other bridges.
@@ -91,13 +92,13 @@ point, and the admin gate is the control.
 
 ## Drivers
 
-PostgreSQL and Microsoft SQL Server (D-591). The pools are those of the Database connector,
+PostgreSQL, MySQL and MariaDB (D-660) and Microsoft SQL Server (D-591). The pools are those of the Database connector,
 behind its `DatabasePool` interface; `DRIVER_VENDOR` in core-models says which one a driver is.
 
 ## Security summary
 
 - Credentials server-side, encrypted at rest, never logged, never returned by the API.
-- The stored password stays with its connection: an update that changes the driver, host, port, database, user or TLS setting must give the password (D-409).
+- The stored password stays with its connection: an update that changes the driver, host, port, database, user, TLS setting or server key must give the password (D-409).
 - Reachable databases limited to configured sources (allowlist by construction).
 - Read-only by default, enforced by DB role + a read-only transaction or, on SQL Server, a cursor.
 - Parameterized queries; statement timeout; row cap.
