@@ -6,8 +6,7 @@ import { gate, openGates, startSource, stopSource, type RunningSource } from './
 import { describeSqlServer, requireSqlServer } from './gates.js';
 
 const DATABASE = 'itest_db_connector';
-/** A statement is stopped 5 s before this. */
-const STATEMENT_TIMEOUT_MS = 6_500;
+const STATEMENT_TIMEOUT_MS = 1_500;
 const vendor = DATABASE_VENDOR.SQLSERVER;
 
 describeSqlServer('DATABASE on a real SQL Server', () => {
@@ -270,6 +269,18 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect((await limited.firstReadOnly(query, 10)).ok).toBe(false);
       expect(await doneIds()).toEqual([]);
       expect(await sql("SELECT OBJECT_ID('r') AS r")).toEqual([{ r: null }]);
+    });
+
+    it.each(["EXEC ('SELECT 1 AS a')", 'SELECT 1 AS a; SELECT 2 AS b', 'DECLARE @a INT = 1; SELECT @a AS a', 'SELECT id FROM q FOR JSON PATH', "SELECT id FROM q FOR XML PATH('')"])('says that it takes one SELECT, for %s', async (query) => {
+      const result = await limited.queryReadOnly(query, []);
+      expect(!result.ok && result.error.message).toContain('takes one SELECT');
+    });
+
+    it('reads FOR JSON and FOR XML in a subquery, and says what else is wrong with a query', async () => {
+      const result = await limited.queryReadOnly("SELECT (SELECT id FROM q WHERE id < @p1 FOR JSON PATH) AS j, (SELECT id FROM q WHERE id = 1 FOR XML PATH('')) AS x", [3]);
+      expect(result.ok && result.value.rows).toEqual([{ j: '[{"id":1},{"id":2}]', x: '<id>1</id>' }]);
+      const wrong = await limited.queryReadOnly('SELECT missing FROM q', []);
+      expect(!wrong.ok && wrong.error.message).toContain('Invalid column name');
     });
 
     it('reads a result of any length, with parameters', async () => {

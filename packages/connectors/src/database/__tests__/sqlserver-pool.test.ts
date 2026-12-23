@@ -100,7 +100,7 @@ vi.mock('tedious', async (original) => ({ ...await original<object>(), Connectio
 
 const { SqlServerPool } = await import('../sqlserver-pool.js');
 
-const CONFIG: PoolConfig = { host: 'db', port: 1433, database: 'lab', user: 'u', password: 'p', maxConnections: 2, idleTimeoutMs: 30_000, connectionTimeoutMs: 10_000, statementTimeoutMs: 30_000 };
+const CONFIG: PoolConfig = { host: 'db', port: 1433, database: 'lab', user: 'u', password: 'p', maxConnections: 2, idleTimeoutMs: 30_000, connectionTimeoutMs: 10_000 };
 const READ_COMMITTED = 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED; BEGIN TRANSACTION';
 
 async function created(config: Partial<PoolConfig> = {}): Promise<InstanceType<typeof SqlServerPool>> {
@@ -427,17 +427,20 @@ describe('SqlServerPool', () => {
     beforeEach(() => { vi.useFakeTimers(); });
     afterEach(() => { vi.useRealTimers(); });
 
-    it('stops a statement 5 s before its limit and rolls its transaction back', async () => {
-      const pool = await created();
+    it.each([
+      ['5 s before a send would end', {}, 25],
+      ['at a limit of its own', { statementTimeoutMs: 100 }, 0.1],
+    ])('stops a statement %s and rolls its transaction back', async (_when, config, seconds) => {
+      const pool = await created(config);
       server = (sql) => ({ hangs: sql === 'DELETE t' });
       const running = pool.transaction((tx) => tx.query('DELETE t', []));
-      await vi.advanceTimersByTimeAsync(24_999);
+      await vi.advanceTimersByTimeAsync(seconds * 1_000 - 1);
       expect(asked.at(-1)).toBe('DELETE t');
       await vi.advanceTimersByTimeAsync(1);
 
       const stopped = failureOf(await running);
       expect(stopped).toMatchObject({ code: 'ECANCEL' });
-      expect(stopped.message).toContain('stopped after 25 seconds');
+      expect(stopped.message).toContain(`stopped after ${String(seconds)} seconds`);
       expect(asked.at(-1)).toBe('ROLLBACK TRANSACTION');
       expect(connections[0]?.closed).toBe(false);
     });

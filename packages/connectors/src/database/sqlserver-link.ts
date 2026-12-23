@@ -6,7 +6,7 @@ import { SNAPSHOT_CONFLICT } from './connection-pool.js';
 import { codeOnly } from './lock-clause.js';
 
 /** How long the server has to confirm a stop, after which the connection is closed. */
-export const STOP_MS = 5_000;
+const STOP_MS = 5_000;
 /** An update of a row that changed after the transaction's snapshot. */
 const SNAPSHOT_UPDATE_CONFLICT = 3_960;
 /** The code of the error for a statement after SQL Server ended the transaction, as it does for some errors. */

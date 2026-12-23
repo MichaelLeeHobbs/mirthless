@@ -1,15 +1,19 @@
-import { tryCatch, type Result } from '@galvanigraph/core-util';
+import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DatabasePool, PoolConfig, QueryResult, ReadingTx, TakingTx, TxQuery } from './connection-pool.js';
 import { readsOnly } from './reads-only.js';
-import { STOP_MS, SqlServerLink } from './sqlserver-link.js';
+import { SqlServerLink } from './sqlserver-link.js';
 import { readValuesExactly } from './sqlserver-values.js';
 
-const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
+/** A destination has 30 s for a message, in which the server must also confirm that it stopped a statement. */
+const DEFAULT_STATEMENT_TIMEOUT_MS = 25_000;
 const BATCH_ROWS = 1_000;
 /** 1 when the database keeps the versions of rows that a snapshot needs (ALLOW_SNAPSHOT_ISOLATION). */
 const SNAPSHOT_STATE = 'SELECT snapshot_isolation_state AS state FROM sys.databases WHERE database_id = DB_ID()';
 /** The query reads another database too, and that one keeps no versions. */
 const NO_SNAPSHOT_THERE = '3952';
+/** What the server answers when it opens no cursor, because the text is not one SELECT, or ends in FOR XML or FOR JSON. */
+const NO_CURSOR: ReadonlySet<unknown> = new Set(['16937', '16938', '6819', '13602']);
+const ONE_SELECT = 'SQL Server refused the query of a read-only data source, which takes one SELECT: no procedure, no other statement, and FOR JSON or FOR XML only in a subquery. Mark the data source read-write for anything else';
 
 /** The server ends the transaction of a read with its rollback, whatever the query was. */
 type End = 'COMMIT' | 'ROLLBACK';
@@ -96,7 +100,7 @@ export class SqlServerPool implements DatabasePool {
   private async open(config: PoolConfig): Promise<SqlServerLink> {
     this.size += 1;
     try {
-      return await SqlServerLink.open(config, Math.max(1_000, (config.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS) - STOP_MS));
+      return await SqlServerLink.open(config, config.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS);
     } catch (err) {
       this.gone();
       throw err;
@@ -160,11 +164,13 @@ export class SqlServerPool implements DatabasePool {
 
   /** The server opens a cursor for a SELECT only, so `COMMIT; DELETE FROM t` cannot end the transaction and write. */
   async queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>> {
-    return this.inTransaction('READ COMMITTED', 'ROLLBACK', async (_tx, link) => {
+    const result = await this.inTransaction('READ COMMITTED', 'ROLLBACK', async (_tx, link) => {
       const rows: Record<string, unknown>[] = [];
       for await (const batch of link.cursor(sql, params, 'FAST_FORWARD', BATCH_ROWS)) for (const row of batch) rows.push(row);
       return { rows, rowCount: rows.length };
     });
+    if (result.ok || !NO_CURSOR.has((result.error as { readonly code?: unknown }).code)) return result;
+    return { ok: false, value: null, error: stderr(new Error(ONE_SELECT, { cause: result.error })) };
   }
 
   async readingTransaction<T>(fn: (tx: ReadingTx) => Promise<T>): Promise<Result<T>> {

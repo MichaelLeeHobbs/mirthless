@@ -479,7 +479,7 @@ A column without a name, such as `count(*)`, is `column1`, by its place in the q
 **Locks, with `ALWAYS` and `ON_SUCCESS`**
 
 - The source adds `WITH (UPDLOCK, ROWLOCK)` to each table whose rows the query returns, also in a `WITH` query, a subquery in `FROM` and each part of a `UNION`. It also holds the rows of a query with `GROUP BY` or `DISTINCT`. A query with `UPDLOCK`, `XLOCK` or `TABLOCKX` of its own is sent as written.
-- A second source on the table waits for the first, up to 25 seconds, and then takes the rows after it. It does not skip the locked rows, because SQL Server leaves them out of each table by itself, before it joins them: an order whose patient is locked would come without the patient. For sources that work side by side on one table, write `WITH (UPDLOCK, READPAST, ROWLOCK)` on it yourself.
+- A second source on the table waits for the first, up to 30 seconds, and then takes the rows after it. It does not skip the locked rows, because SQL Server leaves them out of each table by itself, before it joins them: an order whose patient is locked would come without the patient. For sources that work side by side on one table, write `WITH (UPDLOCK, READPAST, ROWLOCK)` on it yourself.
 - Give the query an index for its `ORDER BY`. Without one, SQL Server reads and locks every row that the condition finds, or the whole table, so writers wait until the poll is done.
 - The deploy logs a WARN when the lock may hold none of the rows: for a query with `NOLOCK`, `READUNCOMMITTED` or `SNAPSHOT`, for one that reads only a function or a table of another server, and for a procedure or several statements, unless it is one statement that writes.
 - When `updateQuery` fails for a row, SQL Server can end the transaction of the whole poll. The rows after it then wait for the next poll. From then on that row is marked after the others, and holds up none of them. If someone corrected it meanwhile it is not marked, and the next poll sends the correction.
@@ -499,7 +499,7 @@ A column without a name, such as `count(*)`, is `column1`, by its place in the q
 
 **Time limit**
 
-A statement is stopped after 25 seconds, also while it waits for a lock. What it did is then undone, except for the statements before it in a text without a transaction. When the server does not confirm the stop within 5 seconds, or the connection is lost, the error says that the statement may still take effect. A commit is not stopped.
+A statement of the source is stopped after 30 seconds and one of the destination after 25, also while it waits for a lock. What it did is then undone, except for the statements before it in a text without a transaction. When the server does not confirm the stop within 5 seconds, or the connection is lost, the error says that the statement may still take effect. A commit is not stopped.
 
 ### DATABASE security
 
