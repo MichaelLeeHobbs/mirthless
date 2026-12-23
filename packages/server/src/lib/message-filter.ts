@@ -22,10 +22,12 @@ export function messageConditions(channelId: string, filter: MessageFilter): SQL
         AND mc.content ILIKE ${containsPattern(filter.contentSearch)})`);
   }
   if (filter.metaDataColumn !== undefined) {
-    const match = filter.metaDataValue === undefined
-      ? sql`mcm.metadata ? ${filter.metaDataColumn}`
-      : or(...typedValues(filter.metaDataValue).map((value) => sql`mcm.metadata @> ${JSON.stringify({ [filter.metaDataColumn!]: value })}::jsonb`));
-    conditions.push(sql`${messages.id} IN (SELECT mcm.message_id FROM ${messageCustomMetadata} mcm WHERE mcm.channel_id = ${channelId} AND mcm.meta_data_id = 0 AND ${match})`);
+    const having = (match: SQL | undefined): SQL => sql`(SELECT mcm.message_id FROM ${messageCustomMetadata} mcm WHERE mcm.channel_id = ${channelId} AND mcm.meta_data_id = 0 AND ${match})`;
+    // An array, so that Postgres looks the value up first. With IN it takes a rare value for a common one, and reads
+    // the channel's messages from the newest until it has a page of them, which for an MRN is every message.
+    conditions.push(filter.metaDataValue === undefined
+      ? sql`${messages.id} IN ${having(sql`mcm.metadata ? ${filter.metaDataColumn}`)}`
+      : sql`${messages.id} = ANY(ARRAY${having(or(...typedValues(filter.metaDataValue).map((value) => sql`mcm.metadata @> ${JSON.stringify({ [filter.metaDataColumn!]: value })}::jsonb`)))})`);
   }
   return and(...conditions);
 }
