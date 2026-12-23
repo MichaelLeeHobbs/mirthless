@@ -33,12 +33,16 @@ describe('OPS-TIM-03: TZ', () => {
     }
   };
 
-  it.each(['America/Chicago', 'US/Central', 'UTC'])('takes %j', (tz) => {
+  it.each(['America/Chicago', 'US/Central', 'CST6CDT', 'UTC'])('takes %j', (tz) => {
     expect(refusedWith(tz)).toEqual([]);
   });
 
-  it.each(['America/Chicgo', 'america/chicago', '-06:00'])('refuses %j, with which Node would run in UTC without a word', (tz) => {
-    expect(refusedWith(tz)).toEqual([`TZ (${tz}) is not a time zone. Give a name such as America/Chicago, spelled as there; scripts would otherwise write every local time in UTC.`]);
+  it.each(['America/Chicgo', 'america/chicago', '-06:00', 'Central', ''])('refuses %j, with which Node would run in UTC without a word', (tz) => {
+    expect(refusedWith(tz)).toEqual([`TZ is ${JSON.stringify(tz)}, which is not a time zone Node can run in. Give a name such as America/Chicago, spelled as there; scripts would otherwise write every local time in UTC.`]);
+  });
+
+  it('refuses GMT+5, which Node takes for five hours behind UTC', () => {
+    expect(refusedWith('GMT+5')).toHaveLength(1);
   });
 });
 

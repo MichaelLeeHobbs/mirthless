@@ -133,6 +133,7 @@ describe('SCR-API-06: Base64 and Hex in a script', () => {
     ['Hash.sha256(new Uint16Array([1, 2]))', 'Hash.sha256 takes text or a Uint8Array; use JSON.stringify for an object'],
     ['Hash.sha256(new Uint8ClampedArray([1, 2]))', 'Hash.sha256 takes text or a Uint8Array; use JSON.stringify for an object'],
     ["Base64.decode(msg.getRaw('ZZZ.5'))", 'Base64.decode: the data is undefined'],
+    ["Base64.decode(msg.repetitions('ZZZ.5'))", 'Base64.decode takes text, and this is a list'],
     ['Base64.decodeBytes(null)', 'Base64.decodeBytes: the data is null'],
     ['Hex.decode(undefined)', 'Hex.decode: the data is undefined'],
     ['Hex.decodeBytes(undefined)', 'Hex.decodeBytes: the data is undefined'],

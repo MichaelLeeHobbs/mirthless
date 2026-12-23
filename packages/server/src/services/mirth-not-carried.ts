@@ -257,7 +257,7 @@ export function isMirthDefaultScript(script: string): boolean {
 const CARRIED_EXPORT_DATA: ReadonlySet<string> = new Set(['metadata', 'codeTemplateLibraries']);
 
 /** What a Mirth script reads the clock, or a date without a zone, with. */
-const USES_LOCAL_TIME = /\bDateUtil\b|\bnew\s+Date\b|\bDate\.parse\b|\bSimpleDateFormat\b|\bjava\.(?:util\.(?:Date|Calendar|GregorianCalendar)|time)\b|\bCalendar\.getInstance\b/;
+const USES_LOCAL_TIME = /\bDateUtil\b|\bnew\s+Date\b|\bDate\.parse\b|\bSimpleDateFormat\b|\bjava\.(?:util\.(?:Date|Calendar)|sql\.(?:Date|Timestamp)|time)\b|\b(?:GregorianCalendar|FastDateFormat|DateFormatUtils)\b|\borg\.joda\.time\b|\bCalendar\.getInstance\b/;
 
 /** Mirth's scripts and these ones both use the zone of their server, and an export does not say which that was. */
 export function timeZoneWarnings(scripts: readonly string[]): string[] {
