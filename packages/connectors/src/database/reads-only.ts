@@ -43,6 +43,65 @@ function mayCallAWriter(code: string, vendor: DatabaseVendor): boolean {
   return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) => qualified !== undefined || !HARMLESS[vendor].has(word.toLowerCase()));
 }
 
+/** The first word of what is surely no query. Any other first word may be a query that codeOnly garbled. */
+const NO_QUERY = /^[\s(]*(call|insert|update|delete|merge|execute|show|fetch)\b/i;
+/** What follows the last WITH query. A word before it is the name of one. */
+const AFTER_WITH = /\)\s*(?:select|table|values|(insert|update|delete|merge)\b)/i;
+/** These stand between a recursive WITH query and what follows it. */
+const AFTER_RECURSION = /\b(?:search|cycle)\b/i;
+const HAS_OWN_LOCK = /\bfor\s+(?:update|share)\b/i;
+
+/** `code` with what is in parentheses blank. */
+function outsideParentheses(code: string): string {
+  let depth = 0;
+  return code.replace(/[^]/g, (char) => {
+    if (char === ')') depth = Math.max(0, depth - 1);
+    const kept = depth === 0 ? char : ' ';
+    if (char === '(') depth += 1;
+    return kept;
+  });
+}
+
+/** PostgreSQL ends a comment that holds another one later than codeOnly does. */
+const hasNestedComment = (query: string): boolean => query.split('/*').slice(1, -1).some((part) => !part.includes('*/'));
+
+/** The word that makes a statement surely no query, such as CALL. Null for a query, and in doubt. */
+function statementWord(query: string, code: string, vendor: DatabaseVendor): string | null {
+  if (UNREAD.test(code) || hasNestedComment(query) || (vendor === DATABASE_VENDOR.MYSQL && RUN_COMMENT.test(query))) return null;
+  let word = NO_QUERY.exec(code)?.[1];
+  if (/^[\s(]*with\b/i.test(code)) {
+    const outside = outsideParentheses(code);
+    word = AFTER_RECURSION.test(outside) ? undefined : AFTER_WITH.exec(outside)?.[1];
+  }
+  // The lock is valid after INSERT ... SELECT, and on MySQL such a source gets the new row's id.
+  if (word?.toLowerCase() === 'insert' && !/\breturning\b/i.test(code)) return null;
+  return word?.toUpperCase() ?? null;
+}
+
+function whatWorks(word: string, vendor: DatabaseVendor): string {
+  const select = 'write a SELECT whose rows the update statement marks';
+  if (vendor === DATABASE_VENDOR.MYSQL) return `Use NEVER when the statement marks its rows and returns them, ONCE when it only returns them, or ${select}`;
+  return word === 'CALL'
+    ? `On PostgreSQL a procedure returns at most one row, of its OUT values: use NEVER and select from a function that marks its rows and returns them (SELECT * FROM due()), or ${select}`
+    : `Use NEVER when the statement marks its rows and returns them, or ${select}`;
+}
+
+export interface Unpollable {
+  readonly word: string;
+  readonly whatWorks: string;
+}
+
+/**
+ * A statement on which every poll of a source that marks its rows surely fails (D-565), or null. Marking each row adds
+ * a lock, unless the text has one. Marking all rows once reads through a cursor on PostgreSQL.
+ */
+export function unpollable(query: string, vendor: DatabaseVendor, marks: 'EACH_ROW' | 'ONCE'): Unpollable | null {
+  const code = codeOnly(query, vendor);
+  if (marks === 'ONCE' ? vendor === DATABASE_VENDOR.MYSQL : HAS_OWN_LOCK.test(code)) return null;
+  const word = statementWord(query, code, vendor);
+  return word === null ? null : { word, whatWorks: whatWorks(word, vendor) };
+}
+
 /** Whether there is surely a second statement. */
 export function hasSecondStatement(query: string, vendor: DatabaseVendor): boolean {
   const code = codeOnly(query, vendor);

@@ -75,6 +75,7 @@ export {
   resultColumns,
   skipsLockedRows,
   toPoolConfig,
+  unpollable,
   type DatabasePool,
   type DatabaseVendor,
   type PreparedQuery,
