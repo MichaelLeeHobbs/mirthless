@@ -72,12 +72,12 @@ function mayCallAWriter(code: string, vendor: keyof typeof HARMLESS): boolean {
 const IN_A_WRITE = /\binto\s+[^\s(]+\s*\(|(?<![.\w])(?:conflict|set|nextval|gen_random_uuid|uuid)\s*\(/gi;
 /** The pools' and the receiver's own statements around each row are among them. */
 const SETS_NOTHING = /^\s*(?:select|with|insert|update|delete|replace|merge|savepoint|release|rollback|fetch|close)\b/i;
-/** On MySQL a variable (@a) outlives its statement, on PostgreSQL the table of a SELECT INTO TEMP does. */
-const OUTLIVES: Readonly<Record<keyof typeof HARMLESS, RegExp>> = { [DATABASE_VENDOR.MYSQL]: /@/, [DATABASE_VENDOR.POSTGRESQL]: /\btemp(?:orary)?\b/i };
+/** Outlives its statement: on MySQL a variable (@a), on PostgreSQL the table of a SELECT INTO TEMP. */
+const OUTLIVES: Readonly<Record<keyof typeof HARMLESS, RegExp>> = { [DATABASE_VENDOR.MYSQL]: /@/, [DATABASE_VENDOR.POSTGRESQL]: /\b(?:pg_)?temp(?:orary)?\b/i };
 
 /**
  * Whether a statement may leave something in its session: a setting, a lock, a temporary table. A function that is not
- * known may take a lock. In doubt true. What a trigger does is not seen.
+ * known may take a lock. In doubt true. What a trigger or a view does is not seen.
  */
 export function mayLeaveSomething(sql: string, vendor: keyof typeof HARMLESS): boolean {
   const code = codeOnly(sql, vendor);
