@@ -408,6 +408,12 @@ const alertsOnOtherThings = [
   alertOn('a3', 'No traffic for 30 minutes', { type: 'NO_MESSAGES', windowMinutes: 30, activeHours: { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], start: '07:00', end: '19:00', timeZone: 'America/Chicago' } }),
   alertOn('a4', 'Failures of the lab feed', { type: 'ERROR_RATE', windowMinutes: 15, moreThan: 10, percent: { moreThan: 5, ofAtLeast: 20 } }),
 ];
+const webhook = { method: 'POST', host: 'events.pagerduty.com', headerNames: ['X-Site'], hasKey: true, hasSigningSecret: false, includeErrorText: true, whenCleared: true, body: '{\n  "routing_key": "${key}",\n  "event_action": "${event}",\n  "dedup_key": "${dedupKey}",\n  "payload": {\n    "summary": "${alertName} on ${channelName}: ${errorMessage}",\n    "source": "${channelName}",\n    "severity": "error"\n  }\n}' };
+alertsOnOtherThings.push({
+  ...alertOn('a5', 'Page the on-call', alertsOnOtherThings[0].trigger),
+  actions: [{ id: 'aa5', actionType: 'WEBHOOK', recipients: [], properties: webhook }],
+  failures: [{ actionId: 'aa5', at: ago(25), attempts: 4, error: 'HTTP 503 from events.pagerduty.com' }],
+});
 
 const collection = { id: 'k1', name: 'pending-orders', description: 'Orders waiting for a result, by accession', indexedFields: ['accession', 'facility'], defaultTtlSeconds: 2592000, revision: 1, createdAt: ago(90000), updatedAt: ago(100) };
 
