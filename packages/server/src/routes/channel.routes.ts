@@ -8,11 +8,14 @@ import {
   setChannelGroupsSchema,
   channelAccessQuerySchema,
   idSchema,
+  type SetChannelGroupsInput,
 } from '@galvanigraph/core-models';
 import { ChannelController } from '../controllers/channel.controller.js';
 import { ChannelGroupController } from '../controllers/channel-group.controller.js';
 import { requirePermission, scopeToChannel } from '../middleware/permission.middleware.js';
+import { requireRecentCheckWhen } from '../middleware/recent-check.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
+import { GrantService } from '../services/grant.service.js';
 
 const uuidParamsSchema = z.object({
   id: idSchema,
@@ -78,6 +81,7 @@ router.put(
   '/:id/groups',
   requirePermission('channels:write'),
   validate({ params: uuidParamsSchema, body: setChannelGroupsSchema }),
+  requireRecentCheckWhen((req) => GrantService.givesAccessByGroups(req.params['id'] as string, (req.body as SetChannelGroupsInput).groupIds)),
   ChannelGroupController.setChannelGroups
 );
 

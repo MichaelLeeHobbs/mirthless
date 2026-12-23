@@ -152,7 +152,7 @@ async function assertNameFree(tx: AuditTransaction, name: string, exceptId?: str
  * Counts expired assignments, since renewing one restores it, but not those of an API key that
  * has ended or is revoked, which nothing renews (D-333).
  */
-async function permissionsGrantedThrough(tx: AuditTransaction, groupIds: readonly string[]): Promise<readonly Permission[]> {
+async function permissionsGrantedThrough(tx: Pick<typeof db, 'select' | 'selectDistinct'>, groupIds: readonly string[]): Promise<readonly Permission[]> {
   const rows = await tx.selectDistinct({ roleId: assignments.roleId, admin: roles.admin })
     .from(assignmentGroups)
     .innerJoin(assignments, eq(assignments.id, assignmentGroups.assignmentId))
@@ -678,6 +678,13 @@ export class GrantService {
       .innerJoin(assignments, eq(assignments.id, assignmentGroups.assignmentId))
       .where(isLiveAssignment());
     return new Set(rows.map((r) => r.groupId));
+  }
+
+  /** Whether a channel put in these groups joins one that gives someone permissions on it (D-310). */
+  static async givesAccessByGroups(channelId: string, wanted: readonly string[]): Promise<boolean> {
+    const before = await db.select({ groupId: channelGroupMembers.channelGroupId }).from(channelGroupMembers).where(eq(channelGroupMembers.channelId, channelId));
+    const added = wanted.filter((id) => !before.some(({ groupId }) => groupId === id));
+    return added.length > 0 && (await permissionsGrantedThrough(db, added)).length > 0;
   }
 
   /** Includes expired assignments. */
