@@ -180,7 +180,7 @@ Make writing transformers and debugging channels a joy, not a chore.
 - [ ] **Hot reload for scripts** — edit transformer, see result on next message without redeploy
 - [ ] **Test harness in editor** — send test message and see pipeline trace inline. One script at a time is done (D-286); a whole channel over the API is too (D-603); showing it in the editor, saved test messages with expected output, and the other tools ranked in `docs/design/19-script-editor-tools.md` are not
 - [ ] **Message generator** — create realistic HL7v2/FHIR/JSON test data from templates
-- [ ] **Channel diff viewer** — side-by-side revision comparison with Monaco diff editor
+- [ ] **Channel diff viewer** — two revisions compared script by script. As raw JSON, side by side, they are already
 
 ---
 

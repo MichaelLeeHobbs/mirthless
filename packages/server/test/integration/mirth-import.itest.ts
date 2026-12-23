@@ -58,6 +58,13 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
     return copy;
   }
 
+  it('keeps a revision of each channel that it makes (CHAN-REV-01)', async () => {
+    const id = randomUUID();
+    expect(await importXml(channelXml(id, 'kept', CHANNEL_READER), 'SKIP')).toMatchObject({ created: 1, errors: [] });
+    const { rows } = await mods.pool.query('SELECT revision, comment, user_id FROM channel_revisions WHERE channel_id = $1', [id]);
+    expect(rows).toEqual([{ revision: 1, comment: 'Imported', user_id: actor.userId }]);
+  });
+
   it('points the copies\' Channel Writers at each other, and leaves the originals and other targets alone', async () => {
     const [a, b, elsewhere] = [randomUUID(), randomUUID(), randomUUID()];
     const file = `<list>${channelXml(a, 'A', CHANNEL_READER, channelWriter(1, b.toUpperCase()) + channelWriter(2, elsewhere) + channelWriter(3, a))}${channelXml(b, 'B', CHANNEL_READER)}</list>`;

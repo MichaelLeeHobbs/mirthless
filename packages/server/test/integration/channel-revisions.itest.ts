@@ -3,9 +3,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import type { ChannelExport, ImportResult } from '@galvanigraph/core-models';
+import { channelExportSchema, type ChannelExport, type ImportResult } from '@galvanigraph/core-models';
 import type { ChannelDetail } from '../../src/services/channel.service.js';
-import { apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, userWithRole, type ServerModules, type TestUser } from './_setup.js';
+import { apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, userWithRole, type ServerModules, type TestUser } from './_setup.js';
 
 interface Revision {
   readonly revision: number;
@@ -40,11 +40,12 @@ describeIntegration('the revisions of a channel (real Postgres)', () => {
   const keptOf = async (id: string): Promise<readonly Revision[]> =>
     (await mods.pool.query<Revision>('SELECT revision, user_id, comment, snapshot FROM channel_revisions WHERE channel_id = $1 ORDER BY revision', [id])).rows;
 
-  async function create(): Promise<ChannelDetail> {
+  async function create(settings: object = {}): Promise<ChannelDetail> {
     const answer = await call<ChannelDetail>('POST', '/channels', {
       name: `itest-revisions-${randomUUID()}`, enabled: false, inboundDataType: 'RAW', outboundDataType: 'RAW', responseMode: 'NONE',
       sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'return [];' },
       destinations: [{ name: 'Lab', connectorType: 'DATABASE', properties: { host: 'db', password: 'itest-secret', query: 'SELECT 1' } }],
+      ...settings,
     });
     expect(answer.status).toBe(201);
     made.push(answer.json.data!.id);
@@ -95,6 +96,38 @@ describeIntegration('the revisions of a channel (real Postgres)', () => {
     expect((await call('DELETE', `/channels/${id}`)).status).toBeLessThan(300);
     await call('POST', '/channels/import', { version: 1, exportedAt: '', channels, collisionMode: 'SKIP' });
     expect((await keptOf(id)).map((r) => [r.revision, r.comment])).toEqual([[1, 'Created'], [2, 'Imported']]);
+  });
+
+  it('keeps one for a channel that a backup restores', async () => {
+    const { id } = await create();
+    const { channels } = channelExportSchema.parse((await call<ChannelExport>('GET', `/channels/${id}/export`)).json.data!);
+    const { ChannelImportService } = await import('../../src/services/channel-import.service.js');
+    unwrap(await ChannelImportService.importChannels(channels, 'OVERWRITE', { userId: admin.id, ipAddress: null }, 'restore'));
+    expect((await keptOf(id)).map((r) => [r.revision, r.comment, r.user_id])).toEqual([[1, 'Created', admin.id], [2, 'Restored from a backup', admin.id]]);
+  });
+
+  it('keeps which credentials an import left missing, and no credential', async () => {
+    const { id } = await create({ sourceConnectorType: 'DATABASE', sourceConnectorProperties: { host: 'db', password: 'itest-secret', selectQuery: 'SELECT 1' } });
+    const { channels } = (await call<ChannelExport>('GET', `/channels/${id}/export`)).json.data!;
+    const fresh = randomUUID();
+    made.push(fresh);
+    await call('POST', '/channels/import', { version: 1, exportedAt: '', channels: [{ ...channels[0]!, id: fresh, name: `itest-revisions-${fresh}` }], collisionMode: 'SKIP' });
+
+    const [kept] = await keptOf(fresh);
+
+    const missing = { connectorType: 'DATABASE', settings: { password: '__REDACTED__' } };
+    expect(kept!.snapshot.importState).toEqual({ nextMetaDataId: 2, pending: { source: missing, destinations: { [kept!.snapshot.destinations[0]!.id]: missing } } });
+    expect(JSON.stringify(kept)).not.toContain('itest-secret');
+  });
+
+  it('keeps each of two changes that are made at the same moment', async () => {
+    const { id } = await create();
+    const answers = await Promise.all([true, false].map((enabled) => call('PATCH', `/channels/${id}/enabled`, { enabled })));
+    expect(answers.map((a) => a.status)).toEqual([200, 200]);
+    const kept = await keptOf(id);
+    expect(kept.map((r) => r.revision)).toEqual([1, 2, 3]);
+    expect(kept.map((r) => r.comment).sort()).toEqual(['Created', 'Disabled', 'Enabled']);
+    expect(kept.slice(1).map((r) => r.snapshot.enabled)).toEqual(kept.slice(1).map((r) => r.comment === 'Enabled'));
   });
 
   it.each([
