@@ -29,6 +29,8 @@ export interface QueueConsumerConfig {
   readonly pollIntervalMs: number;
   /** Raised when a queued message is given up on (final ERROR), same as pipeline destination errors. */
   readonly onError?: AlertEventHandler | undefined;
+  /** For the error rate: a message that was put on the queue has now failed. */
+  readonly onGaveUp?: (() => void) | undefined;
   /** For the log: a store write for one message that failed, whether or not it raises an alert too. */
   readonly onStoreFailure?: ((failure: StoreFailure) => void) | undefined;
   /** For the log: the queue, or what is stored with a message on it, could not be read. */
@@ -475,6 +477,7 @@ export class QueueConsumer {
     await this.storeReason(msg, reason);
     await this.record(msg, 'ERROR', () => this.store.release(channelId, msg.messageId, msg.metaDataId, 'ERROR'), async () => {
       await this.saved(msg, 'the count of a failed destination', this.store.incrementStats(channelId, msg.metaDataId, serverId, 'errored'));
+      this.config.onGaveUp?.();
       await this.alert(`Queued destination ${String(msg.metaDataId)} gave up on message ${String(msg.messageId)}: ${reason}`);
     }, reason);
   }

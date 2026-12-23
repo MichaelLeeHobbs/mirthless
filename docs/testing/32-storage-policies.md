@@ -31,8 +31,8 @@
 
 - [ ] 3.1 Change channel to PRODUCTION storage mode, redeploy
 - [ ] 3.2 Send a message successfully
-- [ ] 3.3 Verify raw content is NOT visible in message detail
-- [ ] 3.4 Verify transformed/sent/response content is NOT visible
+- [ ] 3.3 Verify raw content and sourceMap are visible in message detail
+- [ ] 3.4 Verify transformed/sent/response content is visible
 - [ ] 3.5 Verify connector status (SENT) is still tracked
 - [ ] 3.6 Verify statistics still increment (received, sent counters)
 - [ ] 3.7 Force a destination error, verify error content IS stored
@@ -41,7 +41,7 @@
 
 - [ ] 4.1 Change channel to RAW storage mode, redeploy
 - [ ] 4.2 Send a message
-- [ ] 4.3 Verify raw content IS visible
+- [ ] 4.3 Verify raw content and sourceMap ARE visible
 - [ ] 4.4 Verify transformed/sent/response content is NOT visible
 - [ ] 4.5 Force an error, verify error content IS stored
 
@@ -78,8 +78,8 @@
 ## 9. Storage Mode Change on Redeploy
 
 - [ ] 9.1 Start with DEVELOPMENT mode, send 5 messages (all content visible)
-- [ ] 9.2 Change to PRODUCTION mode, redeploy
-- [ ] 9.3 Send 5 more messages, verify new messages have no content except errors
+- [ ] 9.2 Change to METADATA mode, redeploy
+- [ ] 9.3 Send 5 more messages, verify new messages have no content
 - [ ] 9.4 Verify old messages still have their original content
 
 ## 10. Queue Consumer with Storage Policies

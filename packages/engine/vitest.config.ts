@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { UNIT_LIMIT_MS, UNIT_WAIT_MS } from '../test-limits.js';
 
 export default defineConfig({
   test: {
@@ -8,7 +9,8 @@ export default defineConfig({
     passWithNoTests: true,
     // Longer than every limit the code under test sets itself, worker starts included, so that a
     // test on a loaded machine sees the code's answer (D-373). Tests about a limit set a short one.
-    testTimeout: 120_000,
+    testTimeout: UNIT_LIMIT_MS,
+    expect: { poll: { timeout: UNIT_WAIT_MS } },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ScriptWatch } from '@galvanigraph/engine/script-watch';
 import { endStuckServer, STILL_HERE_MS, type StuckScriptDeps } from '../stuck-script.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const CHANNEL = 'b5a7c1de-0000-4000-8000-00000000000a';
 const STUCK: ScriptWatch = { sequence: 7, limitMs: 300, channelId: CHANNEL };
@@ -39,7 +40,7 @@ function world(options: { readonly hold?: () => Promise<boolean>; readonly relea
 /** Until the world is killed or the server turns out to live. */
 async function run(w: World): Promise<'killed' | 'lives'> {
   const ended = endStuckServer(STUCK, w.deps).then(() => 'lives' as const);
-  const killed = vi.waitUntil(() => w.events.includes('kill')).then(() => 'killed' as const);
+  const killed = vi.waitUntil(() => w.events.includes('kill'), UNIT_WAIT).then(() => 'killed' as const);
   return Promise.race([ended, killed]);
 }
 
@@ -69,7 +70,7 @@ describe('endStuckServer', () => {
   it('holds nothing for a script of no channel', async () => {
     const w = world({ killWorks: true });
     const ended = endStuckServer({ ...STUCK, channelId: null }, w.deps);
-    await vi.waitUntil(() => w.events.includes('kill'));
+    await vi.waitUntil(() => w.events.includes('kill'), UNIT_WAIT);
     expect(w.events.some((e) => e.startsWith('hold'))).toBe(false);
     await Promise.race([ended, Promise.resolve()]);
   });

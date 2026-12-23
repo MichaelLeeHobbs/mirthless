@@ -2,6 +2,7 @@
 // stopped at shutdown, so neither leaves its pool and timers behind (#259).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 interface FakeBoss {
   readonly on: ReturnType<typeof vi.fn>;
@@ -83,7 +84,7 @@ describe('startQueue and stopQueue', () => {
     let finishStart: () => void = () => undefined;
     behaviour.start = (): Promise<void> => new Promise<void>((resolve) => { finishStart = resolve; });
     const run = startQueue();
-    await vi.waitFor(() => expect(latest().start).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(latest().start).toHaveBeenCalledOnce(), UNIT_WAIT);
 
     await stopQueue();
     expect(latest().stop).toHaveBeenCalledOnce();

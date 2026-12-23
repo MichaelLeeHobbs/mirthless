@@ -609,7 +609,7 @@ A script that counted on the defaults must send them. These now get a 400:
 
 - `PUT /api/v1/channels/:id` with a filter, transformer, rule, step or metadata column that is not whole ([Change a channel](api-automation.md#change-a-channel)).
 - `PUT /api/v1/settings/:key` and `/settings/bulk` without the `value`, or with the mask a read shows for a password, which was stored in place of the password.
-- `PUT /api/v1/alerts/:id` with a `CHANNEL_ERROR` trigger without its `regex` (null for none).
+- `PUT /api/v1/alerts/:id` with a `CHANNEL_ERROR` trigger without its `regex` (null for none), or a `NO_MESSAGES` trigger without its `activeHours` (null for always, #338).
 
 A script saved on a channel that was imported without that script is now stored. Before, the save was answered as done and the script was lost, in the editor too. Look at the Scripts tab of channels you imported from Mirth (the importer leaves out scripts that are Mirth's defaults) or from a file without all four scripts.
 
@@ -1054,6 +1054,14 @@ When a connection to GalvaniGraph's own database broke during a transaction, as 
 
 A message that cannot be recorded in Events as deleted or resent is now not deleted or resent: the request is answered 500 (D-466, #691).
 
+## Production and Raw storage keep the source map, and a reprocess runs with it (D-567, #756)
+
+A reprocess ran without the source map of the original, so a filter or a script that reads a file name, a header or a DICOM tag there decided differently from the first time. It now gets that map.
+
+- **A channel in Production or Raw storage now keeps the source map of every message**, where only some sources did. It can hold patient data: the tags of a DICOM image, the row of a database source once more, the query string of an HTTP request. It is encrypted, pruned and removed with the raw content, and the message browser shows it to who may read that. Plan for the disk it takes.
+- **A message stored by such a channel before the upgrade can be without one.** A reprocess of it still runs with nothing but `reprocessedFrom` and `correlationId`, and does not say so. Look at what it was sent to when a filter or a script reads the source map.
+- A message whose stored source map cannot be read is not reprocessed, and the answer says why.
+
 ## A message stops after 25 channels, also through queues and scripts (D-433, D-468, #512, #588)
 
 A message that has gone from channel to channel 25 times is not handed on again, which ends a routing loop. There were two limits, 10 for CHANNEL destinations and 25 for a script's `routeMessage`. Each counted only its own hand-offs, and began again with a queue in the loop or a restart in between, so such a loop went round without end, storing a message at each turn. Both are now one count of 25, kept with each message handed on after the upgrade.
@@ -1062,7 +1070,7 @@ A message that has gone from channel to channel 25 times is not handed on again,
 - A CHANNEL destination passes a message on up to 25 times instead of 10, so a loop of CHANNEL destinations alone makes more messages before it ends. One that hands each message on twice doubles them at every turn.
 - A CHANNEL destination that is refused ends in ERROR, and its queue does not try again. `routeMessage` throws, so what ends in ERROR is what a script that throws there fails. For a JavaScript destination that is the send, which its queue does not try again either, whatever the retry count. That goes for its own hand-off only: when the channel it calls is the one that is refused, that is an [error of that channel](#the-target-channels-response-mode-decides-what-a-sending-channel-is-told-d-480-582).
 - A script of the target channel sees a source map for a message that `routeMessage` sent, where it was empty: `connectorType`, which is `SCRIPT`, and `channelHops`. The script of a JavaScript destination does not: `sourceMap` is always empty there. `${connectorType}` and `${channelHops}` in a destination template, and metadata columns mapped to these names, get a value too. Look for scripts that test whether `sourceMap` is empty, and for `$('connectorType')` and `$('channelHops')`, which look there last.
-- A channel whose storage mode keeps raw content now also stores the source map of messages that came from a `routeMessage`, and one with a CHANNEL source that of every message, also where that mode stores no source maps. It holds the count, and for a message from a CHANNEL destination the ids of the message it came from.
+- The source map holds the count, and for a message from a CHANNEL destination the ids of the message it came from. Every channel that keeps raw content [stores it](#production-and-raw-storage-keep-the-source-map-and-a-reprocess-runs-with-it-d-567-756).
 
 ## The tags are shown to everyone who can read channels (D-472, #637)
 

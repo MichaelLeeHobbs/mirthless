@@ -5,7 +5,7 @@ import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type QueryResult, t
 import { appendLockClause, skipsLockedRows, unheldRowsReason, withoutLocks } from './lock-clause.js';
 import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
-import { hasSecondStatement, readsOnly } from './reads-only.js';
+import { hasSecondStatement, readsOnly, unpollable } from './reads-only.js';
 import { isRefusedStatement } from './refused-statement.js';
 import { SentRows } from './sent-rows.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
@@ -161,9 +161,20 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       if (hasSecondStatement(this.config.selectQuery, this.vendor)) {
         throw new Error('selectQuery has more than one statement, and a poll can read the rows of only one. Leave one, or call a function that does the rest');
       }
+      this.refuseNoQuery();
       this.refuseLostRows();
       this.warnIfRowsUnheld();
     });
+  }
+
+  private refuseNoQuery(): void {
+    const { updateMode, selectQuery } = this.config;
+    if (updateMode === UPDATE_MODE.NEVER) return;
+    const once = updateMode === UPDATE_MODE.ONCE;
+    const found = unpollable(selectQuery, this.vendor, once ? 'ONCE' : 'EACH_ROW');
+    if (found === null) return;
+    const does = once ? 'reads the rows through a cursor' : 'adds a lock to it';
+    throw new Error(`selectQuery is a statement (${found.word}) and not a query. updateMode ${updateMode} ${does}, which the database refuses for a statement, so every poll would fail. ${found.whatWorks}`);
   }
 
   private refuseLostRows(): void {

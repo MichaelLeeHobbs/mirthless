@@ -8,6 +8,7 @@ import { QueueConsumer } from '../../runtime/queue-consumer.js';
 import { DestinationRedispatcher } from '../../runtime/destination-redispatcher.js';
 import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor } from '../../sandbox/sandbox-executor.js';
 import { noDeadline } from './support/no-deadline.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const CHANNEL = '00000000-0000-0000-0000-000000000001';
 const MESSAGE = 1;
@@ -190,7 +191,7 @@ describe('A response transformer', () => {
   it('that a halt ends leaves the message delivered, and sent once', async () => {
     const { store, send, halt, deliver } = await routed('from the queue', lab('await new Promise(() => {});'));
     const delivering = deliver();
-    await vi.waitFor(() => { expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('ACK'); });
+    await vi.waitFor(() => { expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('ACK'); }, UNIT_WAIT);
     await halt();
     await delivering;
 
@@ -230,7 +231,7 @@ describe('A response transformer', () => {
     expect(store.status.get(LAB)).toBe('SENT');
   });
 
-  it('gets an empty source map where the storage mode keeps none, and no raw message is an error', async () => {
+  it('gets an empty source map where none was stored, and no raw message is an error', async () => {
     const { store, deliver } = await routed('from the queue', lab('return Object.keys(sourceMap).length + rawData;'));
     store.drop(0, CONTENT_TYPE.SOURCE_MAP);
     await deliver();

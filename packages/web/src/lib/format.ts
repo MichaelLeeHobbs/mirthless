@@ -22,9 +22,7 @@ export function formatTimestamp(value: string | null | undefined, options: Times
   return formatTimestampWith(value, render, options.empty);
 }
 
-export function plural(n: number, word: string): string {
-  return `${String(n)} ${word}${n === 1 ? '' : 's'}`;
-}
+export { plural } from '@galvanigraph/core-util';
 
 function clockTime(d: Date): string {
   const hh = String(d.getHours()).padStart(2, '0');

@@ -1334,12 +1334,17 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
         ['every Sender is switched off', (x) => switchedOff(toArchive(x), 2)],
         ['a filter says which images are sent', filteredToArchive],
         ['a destinationSet says where they are sent', (x) => toArchive(x).replace('return message;</preprocessingScript>', 'destinationSet.removeAll(); return message;</preprocessingScript>')],
-      ])('keeps the images and says that they stay: %s', (_case, change) => {
+      ])('keeps each image as long as its message, and says how long that is: %s', (_case, change) => {
         const result = convertXml(change);
         expect(result.channels[0]?.sourceConnectorType).toBe('DICOM');
-        expect(result.channels[0]?.sourceConnectorProperties['postAction']).toBe('NONE');
-        expect(warningsWith(result, 'postAction NONE')).toEqual([expect.stringContaining('stay for ever')]);
+        expect(result.channels[0]?.sourceConnectorProperties['postAction']).toBe('WITH_MESSAGE');
+        expect(warningsWith(result, 'postAction WITH_MESSAGE')).toEqual([expect.stringContaining('pruning is off for this channel, so both stay')]);
         expect(warningsWith(result, 'postAction DELETE')).toEqual([]);
+      });
+
+      it('says when the pruner deletes the images of a channel that Mirth pruned', () => {
+        const pruned = (x: string): string => x.replace(SOURCE, listener('/data/dicom')).replace('<initialState>STARTED</initialState>', '<initialState>STARTED</initialState><pruneMetaDataDays>14</pruneMetaDataDays><archiveEnabled>false</archiveEnabled><pruneErroredMessages>true</pruneErroredMessages>');
+        expect(warningsWith(convertXml(pruned), 'postAction WITH_MESSAGE')).toEqual([expect.stringContaining('the pruner deletes both once the message is 14 day(s) old, once pruning is switched on for the server')]);
       });
 
       it('carries the Sender\'s host, port and both AE titles', () => {

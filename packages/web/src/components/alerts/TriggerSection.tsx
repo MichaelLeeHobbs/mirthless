@@ -6,39 +6,32 @@ import MenuItem from '@mui/material/MenuItem';
 import FormGroup from '@mui/material/FormGroup';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Checkbox from '@mui/material/Checkbox';
-import { ERROR_EVENT_TYPES, regexError, type AlertTriggerInput, type ErrorEventType } from '@galvanigraph/core-models';
+import { ALERT_TRIGGER_TYPES, ERROR_EVENT_TYPES, MAX_ALERT_WINDOW_MINUTES, regexError, type AlertTriggerType } from '@galvanigraph/core-models';
 import { humanize } from '../../lib/format.js';
+import { ActiveHoursField } from './ActiveHoursField.js';
+import { ErrorRateFields } from './ErrorRateFields.js';
+import { QueueDepthFields } from './QueueDepthFields.js';
+import { NumberField } from './TriggerFields.js';
+import type { TriggerFormValues } from './trigger-form.js';
 
-export type TriggerType = 'CHANNEL_ERROR' | 'NO_MESSAGES';
+const TRIGGER_LABELS: Readonly<Record<AlertTriggerType, string>> = {
+  CHANNEL_ERROR: 'A channel reports an error',
+  NO_MESSAGES: 'A started channel receives no messages',
+  QUEUE_DEPTH: 'Messages pile up in a queue',
+  ERROR_RATE: 'Too many messages fail',
+};
 
-export interface TriggerFormValues {
-  readonly type: TriggerType;
-  readonly errorTypes: readonly string[];
-  readonly regex: string;
-  readonly windowMinutes: number;
-}
-
-function isErrorEventType(value: string): value is ErrorEventType {
-  return (ERROR_EVENT_TYPES as readonly string[]).includes(value);
-}
-
-export function buildTriggerPayload(values: TriggerFormValues): AlertTriggerInput {
-  if (values.type === 'NO_MESSAGES') {
-    return { type: 'NO_MESSAGES', windowMinutes: values.windowMinutes };
-  }
-  return {
-    type: 'CHANNEL_ERROR',
-    errorTypes: values.errorTypes.filter(isErrorEventType),
-    regex: values.regex || null,
-  };
-}
-
-interface TriggerSectionProps {
+interface FieldsProps {
   readonly values: TriggerFormValues;
   readonly onChange: (values: TriggerFormValues) => void;
 }
 
-export function TriggerSection({ values, onChange }: TriggerSectionProps): ReactNode {
+interface TriggerSectionProps extends FieldsProps {
+  /** Null: every channel. */
+  readonly channelIds: readonly string[] | null;
+}
+
+export function TriggerSection({ values, onChange, channelIds }: TriggerSectionProps): ReactNode {
   return (
     <Box>
       <Typography variant="h6" gutterBottom>Trigger</Typography>
@@ -46,40 +39,43 @@ export function TriggerSection({ values, onChange }: TriggerSectionProps): React
         select
         label="Trigger when"
         value={values.type}
-        onChange={(e) => { onChange({ ...values, type: e.target.value as TriggerType }); }}
+        onChange={(e) => { onChange({ ...values, type: e.target.value as AlertTriggerType }); }}
         size="small"
         fullWidth
         sx={{ mb: 2, maxWidth: 360 }}
       >
-        <MenuItem value="CHANNEL_ERROR">A channel reports an error</MenuItem>
-        <MenuItem value="NO_MESSAGES">A started channel receives no messages</MenuItem>
+        {ALERT_TRIGGER_TYPES.map((type) => <MenuItem key={type} value={type}>{TRIGGER_LABELS[type]}</MenuItem>)}
       </TextField>
 
-      {values.type === 'NO_MESSAGES'
-        ? <NoMessagesFields values={values} onChange={onChange} />
-        : <ChannelErrorFields values={values} onChange={onChange} />}
+      {values.type === 'CHANNEL_ERROR' ? <ChannelErrorFields values={values} onChange={onChange} /> : null}
+      {values.type === 'NO_MESSAGES' ? <NoMessagesFields values={values} onChange={onChange} /> : null}
+      {values.type === 'QUEUE_DEPTH' ? (
+        <QueueDepthFields
+          values={values.queue} channelId={channelIds?.length === 1 ? channelIds[0]! : null}
+          onChange={(queue) => { onChange({ ...values, queue }); }}
+        />
+      ) : null}
+      {values.type === 'ERROR_RATE' ? <ErrorRateFields values={values.errorRate} onChange={(errorRate) => { onChange({ ...values, errorRate }); }} /> : null}
     </Box>
   );
 }
 
-function NoMessagesFields({ values, onChange }: TriggerSectionProps): ReactNode {
+function NoMessagesFields({ values, onChange }: FieldsProps): ReactNode {
   return (
-    <TextField
-      label="Minutes without a message"
-      type="number"
-      value={values.windowMinutes}
-      onChange={(e) => {
-        const parsed = parseInt(e.target.value, 10);
-        onChange({ ...values, windowMinutes: Number.isNaN(parsed) ? 1 : Math.min(10_080, Math.max(1, parsed)) });
-      }}
-      size="small"
-      slotProps={{ htmlInput: { min: 1, max: 10_080 } }}
-      helperText="Alert when a started channel has received nothing for this long. Checked every 30 seconds."
-    />
+    <>
+      <Box sx={{ mb: 2 }}>
+        <NumberField
+          label="Minutes without a message" min={1} max={MAX_ALERT_WINDOW_MINUTES} value={values.silentMinutes}
+          onChange={(silentMinutes) => { onChange({ ...values, silentMinutes }); }}
+          helperText="Checked every 30 seconds."
+        />
+      </Box>
+      <ActiveHoursField value={values.activeHours} onChange={(activeHours) => { onChange({ ...values, activeHours }); }} />
+    </>
   );
 }
 
-function ChannelErrorFields({ values, onChange }: TriggerSectionProps): ReactNode {
+function ChannelErrorFields({ values, onChange }: FieldsProps): ReactNode {
   const badRegex = regexError(values.regex);
   const handleErrorTypeToggle = (errorType: string): void => {
     const current = [...values.errorTypes];

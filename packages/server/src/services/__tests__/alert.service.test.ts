@@ -213,8 +213,7 @@ describe('AlertService', () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.id).toBe(ALERT_ID);
-      expect(result.value.trigger.type).toBe('CHANNEL_ERROR');
-      expect(result.value.trigger.errorTypes).toEqual(['ANY']);
+      expect(result.value.trigger).toEqual({ type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null });
       expect(result.value.channelIds).toEqual([CHANNEL_ID]);
       expect(result.value.actions).toHaveLength(1);
       expect(result.value.actions[0]!.actionType).toBe('EMAIL');
