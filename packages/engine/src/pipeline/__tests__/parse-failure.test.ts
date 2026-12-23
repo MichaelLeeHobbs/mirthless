@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { XML_REFERENCE_FAULT } from '@galvanigraph/core-util';
 import { parseForSandbox } from '../data-type-handler.js';
 import { parseFailureReason } from '../parse-failure.js';
 
@@ -27,7 +28,9 @@ describe('DATA-GEN-04: the reason a message cannot be read', () => {
     ['XML', 'a comment that is not closed', '<a><!-- ZEBRA', 'Comment is not closed.'],
     ['XML', 'an entity with a bad name', '<!DOCTYPE a [<!ENTITY 1ZEBRA "x">]><a/>', 'cannot be read as XML'],
     ['XML', 'an entity that is too long', `<!DOCTYPE a [<!ENTITY ZEBRA "${'x'.repeat(10_001)}">]><a/>`, "an entity's size (10001) exceeds maximum allowed size (10000)"],
-    ['XML', 'more entities than are allowed', `<a>ZEBRA${'&lt;'.repeat(10_001)}</a>`, '[EntityReplacer] Entity expansion count limit exceeded: 10001 > 10000'],
+    ['XML', 'more entities than are allowed', `<!DOCTYPE a [${Array.from({ length: 101 }, (_, i) => `<!ENTITY ZEBRA${String(i)} "x">`).join('')}]><a/>`, 'Entity count (101) exceeds maximum allowed (100)'],
+    ['XML', 'an entity of the DOCTYPE', '<!DOCTYPE a [<!ENTITY ZEBRA "JANE">]><a>&ZEBRA;</a>', XML_REFERENCE_FAULT.DOCTYPE_ENTITY],
+    ['XML', 'a reference to a character that is not allowed', '<a>ZEBRA&#1;</a>', XML_REFERENCE_FAULT.CHARACTER],
     ['XML', 'a reserved element name', '<a><constructor>ZEBRA</constructor></a>', 'cannot be read as XML'],
     ['HL7V2', 'text that is not HL7', 'ZEBRA^JANE', 'HL7 message must start with MSH'],
     ['HL7V2', 'an MSH-2 that is not one', 'MSH|ZEBRA^JANE|A', 'Invalid MSH-2 encoding characters: expected 3 to 5 distinct characters'],

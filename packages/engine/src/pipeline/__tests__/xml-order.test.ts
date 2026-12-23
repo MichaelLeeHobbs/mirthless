@@ -110,6 +110,21 @@ describe('XML keeps the original document order when a script edits it', () => {
     expect(transform(original, () => undefined)).toBe(original);
   });
 
+  it('writes a comment and a CDATA section that a script adds, and neither ends early', () => {
+    const out = transform('<r><a>1</a></r>', (m) => {
+      (m['r'] as Obj)['#comment'] = 'a --> b-';
+      (m['r'] as Obj)['#cdata'] = '<b> & ]]> c';
+    });
+
+    expect(out).toBe('<r><a>1</a><!--a - -> b- --><![CDATA[<b> & ]]]]><![CDATA[> c]]></r>');
+  });
+
+  it('writes an element with very many children', () => {
+    const original = `<r>${'<a>1</a>'.repeat(200_000)}<b>1</b></r>`;
+
+    expect(transform(original, (m) => { (m['r'] as Obj)['b'] = '2'; })).toBe(original.replace('<b>1</b>', '<b>2</b>'));
+  });
+
   it('builds a document from an object when there is no original', () => {
     expect(serializeFromSandbox({ r: { '@_v': '1', a: ['1', '2'], b: { c: 'x' } } }, 'XML'))
       .toBe('<r v="1"><a>1</a><a>2</a><b><c>x</c></b></r>');
