@@ -1,4 +1,5 @@
 import { verifyPassword } from '../lib/password.js';
+import { checkOwnPassword, type CheckedPassword } from '../lib/own-password.js';
 import { hashToken } from '../lib/token-hash.js';
 import { tryCatch, type Result } from 'stderr-lib';
 import { ServiceError } from '../lib/service-error.js';
@@ -104,7 +105,7 @@ async function openSession(
 
   const response = await currentUserResponse(tx, user.id);
   if (!response) throw new ServiceError('INTERNAL', 'The user could not be read');
-  return { user: response, ...(await createTokens(tx, user.id, metadata)) };
+  return { user: response, ...(await createTokens(tx, user.id, metadata, now)) };
 }
 
 const REFUSED_SINCE: Readonly<Record<ChangedSince, () => ServiceError>> = {
@@ -113,7 +114,7 @@ const REFUSED_SINCE: Readonly<Record<ChangedSince, () => ServiceError>> = {
   password_changed: () => new ServiceError('INVALID_CREDENTIALS', 'Invalid credentials'),
 };
 
-async function createTokens(tx: DbTransaction, userId: string, metadata: SessionMetadata | undefined): Promise<AuthTokens> {
+async function createTokens(tx: DbTransaction, userId: string, metadata: SessionMetadata | undefined, checkedAt: Date | null): Promise<AuthTokens> {
   const refreshToken = signRefreshToken({ userId });
 
   // The session ends when the token does, so JWT_REFRESH_EXPIRES_IN sets both.
@@ -127,6 +128,7 @@ async function createTokens(tx: DbTransaction, userId: string, metadata: Session
       userAgent: metadata?.userAgent,
       ipAddress: metadata?.ipAddress,
       lastUsedAt: new Date(),
+      checkedAt,
       expiresAt,
     })
     .returning({ id: sessions.id });
@@ -149,12 +151,22 @@ async function renewSession(tx: DbTransaction, refreshToken: string, metadata: S
 
   // Of two concurrent refreshes with the same token, only one gets the row
   // back, so a token works once (#174).
-  const [session] = await tx.delete(sessions).where(isThisSession).returning({ expiresAt: sessions.expiresAt });
+  const [session] = await tx.delete(sessions).where(isThisSession).returning({ expiresAt: sessions.expiresAt, checkedAt: sessions.checkedAt });
   if (!session || session.expiresAt < new Date()) return null;
 
   // A disabled or deleted user must not be able to keep rotating tokens.
   const user = await currentUserResponse(tx, found.userId);
-  return user === null ? null : { user, ...(await createTokens(tx, found.userId, metadata)) };
+  return user === null ? null : { user, ...(await createTokens(tx, found.userId, metadata, session.checkedAt)) };
+}
+
+/** Null once the session has it. The user's row comes first, as in a reset, which then either ends the session or waits. */
+async function confirmSession(tx: DbTransaction, user: CheckedPassword, sessionId: string): Promise<ChangedSince | 'session_ended' | null> {
+  const now = new Date();
+  const [same] = await tx.select({ id: users.id }).from(users).where(stillAsChecked(user, now)).for('no key update');
+  if (!same) return changedSince(tx, user.id, now);
+  const confirmed = await tx.update(sessions).set({ checkedAt: now })
+    .where(and(eq(sessions.id, sessionId), eq(sessions.userId, user.id))).returning({ id: sessions.id });
+  return confirmed.length === 0 ? 'session_ended' : null;
 }
 
 export class AuthService {
@@ -229,6 +241,25 @@ export class AuthService {
       const renewed = await db.transaction((tx) => renewSession(tx, refreshToken, metadata));
       if (renewed === null) throw new ServiceError('UNAUTHORIZED', 'Invalid refresh token');
       return renewed;
+    });
+  }
+
+  /**
+   * The person of a session proves again who they are (D-631). UNAUTHORIZED when
+   * the session is no longer there: a refresh sent at the same time replaced it.
+   */
+  static async reauthenticate(userId: string, sessionId: string, password: string, ipAddress: string | null): Promise<Result<void>> {
+    return tryCatch(async () => {
+      const refused = (reason: string): void => {
+        emitAuditEvent({ action: AUDIT_ACTION.REAUTHENTICATION_FAILED, outcome: 'FAILURE', userId, ipAddress, attributes: { reason } });
+      };
+      const user = await checkOwnPassword(userId, password, refused);
+      const why = await db.transaction((tx) => confirmSession(tx, user, sessionId));
+      if (why !== null) {
+        refused(why);
+        throw why === 'account_locked' ? lockedOutError() : new ServiceError('UNAUTHORIZED', 'Session expired or revoked');
+      }
+      emitAuditEvent({ action: AUDIT_ACTION.REAUTHENTICATED, outcome: 'SUCCESS', userId, ipAddress, attributes: { method: 'password' } });
     });
   }
 

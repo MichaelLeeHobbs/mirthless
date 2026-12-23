@@ -3,7 +3,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { postUnfinishedBody } from '../../../test/unfinished-body.js';
-import { jsonBody, largeJsonBody, isLargeBodyRoute } from '../body-limit.middleware.js';
+import { archiveBody, jsonBody, largeJsonBody, isLargeBodyRoute } from '../body-limit.middleware.js';
 
 let server: Server | null = null;
 
@@ -16,6 +16,7 @@ function start(signedIn: boolean): string {
     next();
   });
   app.use(largeJsonBody);
+  app.post('/api/v1/channels/import/files', archiveBody, (req, res) => { res.json({ size: (req.body as Buffer).length }); });
   app.post(/.*/, (req, res) => { res.json({ size: JSON.stringify(req.body).length }); });
   server = app.listen(0);
   return `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
@@ -60,6 +61,19 @@ describe('jsonBody', () => {
 
   it('answers a caller who is not signed in before it has read the body of a large-body route', async () => {
     expect(await postUnfinishedBody(start(false), '/api/v1/system/backup')).toBe(401);
+  });
+
+  it('leaves an archive to its route, whatever type it has, up to the large limit', async () => {
+    const send = async (type: string, bytes: number): Promise<Response> => fetch(`${start(true)}/api/v1/channels/import/files`, {
+      method: 'POST', headers: { 'content-type': type, connection: 'close' }, body: new Uint8Array(bytes),
+    });
+    for (const type of ['application/json', 'application/x-tar', 'application/x-www-form-urlencoded']) {
+      expect(await (await send(type, TWO_MB)).json()).toEqual({ size: TWO_MB });
+      const running = server;
+      await new Promise((resolve) => { running?.close(resolve); });
+      server = null;
+    }
+    expect((await send('application/x-tar', 51 * 1024 * 1024)).status).toBe(413);
   });
 
   it('still accepts a small body everywhere', async () => {

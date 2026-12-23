@@ -75,7 +75,7 @@ function toTemplateDetail(r: CodeTemplate): TemplateDetail {
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-async function writerGrants(reader: DbReader, context?: AuditContext): Promise<FoldedGrants> {
+export async function writerGrants(reader: DbReader, context?: AuditContext): Promise<FoldedGrants> {
   const standing = context?.userId ? await queryUserStanding(reader, context.userId) : null;
   return standing?.enabled === true ? standing.grants : new Map();
 }
@@ -87,7 +87,7 @@ async function defaultLinks(grants: FoldedGrants): Promise<string[] | null> {
   return [...scope];
 }
 
-async function assertLinksHeld(reader: DbReader, grants: FoldedGrants, permission: Permission, links: readonly string[] | null): Promise<void> {
+export async function assertLinksHeld(reader: DbReader, grants: FoldedGrants, permission: Permission, links: readonly string[] | null): Promise<void> {
   if (await holdsOnEveryChannel(grants, permission, links, reader)) return;
   const reach = links === null ? 'every channel' : links.length === 0 ? 'no channel, which only someone holding it on every channel may set' : 'channels outside your scope';
   throw new ServiceError('FORBIDDEN', `This needs ${permission} on every channel the library links to, and it links to ${reach}`);
@@ -134,14 +134,14 @@ async function findTemplate(reader: DbReader, id: string): Promise<CodeTemplate>
 
 export class CodeTemplateService {
   /** For an import, which must check all its libraries before writing any. `before` is left out when the links stay or the library is new. */
-  static async assertCanWriteLinks(changes: ReadonlyArray<{ readonly before?: Links; readonly after: Links }>, context?: AuditContext): Promise<Result<void>> {
+  static async assertCanWriteLinks(changes: ReadonlyArray<{ readonly before?: Links; readonly after: Links }>, context?: AuditContext, reader: DbReader = db): Promise<Result<void>> {
     return tryCatch(async () => {
-      const grants = await writerGrants(db, context);
+      const grants = await writerGrants(reader, context);
       for (const { before, after } of changes) {
-        await assertLinksHeld(db, grants, PERMISSIONS.CODE_TEMPLATES_WRITE, after);
+        await assertLinksHeld(reader, grants, PERMISSIONS.CODE_TEMPLATES_WRITE, after);
         if (before === undefined) continue;
-        await assertLinksHeld(db, grants, PERMISSIONS.CODE_TEMPLATES_WRITE, before);
-        await assertNarrowingLasts(db, before, after, context);
+        await assertLinksHeld(reader, grants, PERMISSIONS.CODE_TEMPLATES_WRITE, before);
+        await assertNarrowingLasts(reader, before, after, context);
       }
     });
   }

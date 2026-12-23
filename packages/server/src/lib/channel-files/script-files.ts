@@ -6,7 +6,10 @@ export interface FileRef {
   readonly file: string;
 }
 
-const EXTENSION: ReadonlyMap<string | undefined, string> = new Map([['JAVASCRIPT', '.js'], ['TYPESCRIPT', '.ts'], ['SQL', '.sql']]);
+/** Of `channel.json` and `library.json`. */
+export const FORMAT_VERSION = 1;
+
+const EXTENSION: ReadonlyMap<unknown, string> = new Map([['JAVASCRIPT', '.js'], ['TYPESCRIPT', '.ts'], ['SQL', '.sql']]);
 
 /**
  * One line end more than the script has, which an import takes off, so that an editor that ends
@@ -17,14 +20,19 @@ function withLineEnd(text: string): string {
   return text + (text.includes('\r\n') || text.endsWith('\r') ? '\r\n' : '\n');
 }
 
+/** `.js` for a language that nobody knows, as for one that is not given. */
+export function extensionOf(language: unknown): string {
+  return EXTENSION.get(language) ?? '.js';
+}
+
 export class ScriptFiles {
   readonly #paths = new Set<string>();
   readonly #files: ExportedFile[] = [];
 
   /** Without a text there is nothing to put in a file, and it stays in the JSON. */
-  put<T extends string | null | undefined>(path: string, language: string | undefined, text: T): T | FileRef {
+  put<T extends string | null | undefined>(path: string, language: unknown, text: T): T | FileRef {
     if (!text) return text;
-    const file = this.#free(path, EXTENSION.get(language) ?? '.js');
+    const file = this.#free(path, extensionOf(language));
     this.#files.push({ path: file, text: withLineEnd(text) });
     return { file };
   }

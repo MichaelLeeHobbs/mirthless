@@ -89,9 +89,9 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-ISO-07 | When the system ends a script that had begun, for its memory or because it did not end at its time limit, no queue shall send its message again by itself. | P1 | Test | Proposed |
 
 - SCR-ISO-01: source: D-212, D-300, D-323, D-184; docs/ops/resource-and-observability.md "Resource Sizing"; the range is from the channel schema. Building the script's surroundings and reading its result back each have a limit of their own, as long as the script's (D-323).
-- SCR-ISO-02: source: D-574, #348. Not built: today the server ends itself and holds the channel after the restart (D-340; docs/ops/resource-and-observability.md "A script that hangs the server"), which goes once scripts run in processes of their own.
-- SCR-ISO-03: source: docs/user/capabilities.md "Write scripts in JavaScript or TypeScript" (Limits); ROADMAP "Remaining for v1.0" (scripts off the main thread); #348 ("within a stated latency"), D-574; D-212. The 1 second is the drafter's number.
-- SCR-ISO-04: source: #402, #348; packages/engine/src/sandbox/README.md "Notes / limitations" (no memory limit today); the size of the limit is from D-574.
+- SCR-ISO-02: source: D-574, #348; docs/ops/resource-and-observability.md "Scripts run in processes of their own".
+- SCR-ISO-03: source: docs/user/capabilities.md "Write scripts in JavaScript or TypeScript" (Limits); #348 ("within a stated latency"), D-574; D-212. The 1 second is the drafter's number.
+- SCR-ISO-04: source: #402, #348; packages/engine/src/sandbox/README.md "Where a script runs"; the size of the limit is from D-574.
 - SCR-ISO-05: source: docs/design/04-transformer-sandbox.md "The Problem"; docs/user/scripting-api.md "What a script does not have"; D-129, D-206, D-223, D-329, D-339. Conflict: SECURITY.md and scripting-api.md promise best effort, not a boundary, and tell sites to trust script authors with the server; design 04's goal kept as the rule. D-574 puts scripts in processes without the server's own credentials, which narrows the gap and does not close it: the process still has the rights of the server's user.
 - SCR-ISO-06: source: docs/user/scripting-api.md "Optional IO bridges"; D-227 for the reason redirects are not followed; D-422 for the decompressed size; the 30 seconds is from code. Which addresses a call may reach is SEC-NET-01 and SEC-NET-02 (D-235).
 - SCR-ISO-07: source: D-574, #348. The script may have sent something before it was ended, so only a person can say that it may run again.

@@ -73,7 +73,7 @@ describeIntegration('route walk per principal (real authenticate)', () => {
       [id, role],
     );
     const session = await pool.query<{ id: string }>(
-      `INSERT INTO sessions (user_id, refresh_token, expires_at) VALUES ($1, $2, now() + interval '1 hour') RETURNING id`,
+      `INSERT INTO sessions (user_id, refresh_token, expires_at, checked_at) VALUES ($1, $2, now() + interval '1 hour', now()) RETURNING id`,
       [id, `itest-walk-${randomUUID()}`],
     );
     const caller = { id, token: signAccessToken({ userId: id, sessionId: session.rows[0]?.id ?? '' }) };

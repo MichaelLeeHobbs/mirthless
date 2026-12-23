@@ -66,6 +66,7 @@ export const PUBLIC_ROUTES: ReadonlyArray<ApiRoute & { readonly reason: string }
  */
 export const SESSION_ONLY_ROUTES: ReadonlyArray<ApiRoute & { readonly reason: string }> = [
   { method: 'POST', path: '/api/v1/auth/logout', reason: 'Ends the caller\'s own session. Authenticates itself, above the API guard.' },
+  { method: 'POST', path: '/api/v1/auth/reauthenticate', reason: 'Checks the caller\'s own password for their own session. Authenticates itself, above the API guard.' },
   { method: 'POST', path: '/api/v1/users/me/password', reason: 'Changes the caller\'s own password; also the one route open while a change is required.' },
   { method: 'GET', path: '/api/v1/users/me/preferences', reason: 'The caller\'s own preferences.' },
   { method: 'PUT', path: '/api/v1/users/me/preferences', reason: 'The caller\'s own preferences.' },

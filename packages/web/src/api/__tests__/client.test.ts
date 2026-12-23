@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { accessKey, apiFetch, checkAccess, isChannelPath, resetAccessCheck } from '../client.js';
 import { useAuthStore } from '../../stores/auth.store.js';
+import { useIdentityCheckStore } from '../../stores/identity-check.store.js';
 import type { ChannelGroupId } from '@galvanigraph/core-models';
 import { UNIT_WAIT } from '../../../../test-limits.js';
 
@@ -232,6 +233,82 @@ describe('a request belongs to the sign-in it was started under', () => {
     vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: { readonly signal: AbortSignal }) => { signal.throwIfAborted(); return Promise.resolve(json(200, {})); }));
 
     await expect(apiFetch('/channels', { signal: AbortSignal.abort(new Error('given up')) })).rejects.toThrow('given up');
+  });
+});
+
+describe('a change that needs the person to confirm who they are (D-631)', () => {
+  const refusal = (): Response => json(401, { success: false, error: { code: 'REAUTH_REQUIRED', message: 'Confirm that it is you.' } });
+  const done = (): Response => json(200, { success: true, data: { ok: true } });
+  const answer = async (confirmed: boolean): Promise<void> => {
+    await vi.waitFor(() => { expect(useIdentityCheckStore.getState().answer).not.toBeNull(); }, UNIT_WAIT);
+    useIdentityCheckStore.getState().answer?.(confirmed);
+  };
+
+  it('asks, and sends the change once more with the same body, without renewing the session', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(refusal()).mockResolvedValueOnce(done());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const sent = apiFetch('/roles', { method: 'POST', body: { name: 'Lab' } });
+    await answer(true);
+
+    expect(await sent).toEqual({ success: true, data: { ok: true } });
+    expect(fetchMock.mock.calls.map(([url]) => url as string)).toEqual(['/api/v1/roles', '/api/v1/roles']);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/roles', expect.objectContaining({ method: 'POST', body: '{"name":"Lab"}' }));
+    expect(useIdentityCheckStore.getState().answer).toBeNull();
+  });
+
+  it('sends nothing more when they cancel, says so, and asks again the next time', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(refusal()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const sent = apiFetch('/roles', { method: 'POST', body: {} });
+    await answer(false);
+
+    expect(await sent).toMatchObject({ success: false, error: { code: 'REAUTH_REQUIRED', message: expect.stringContaining('not done') as unknown } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const next = apiFetch('/roles', { method: 'POST', body: {} });
+    await answer(false);
+    await next;
+  });
+
+  it('asks once for several changes refused at the same time', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(refusal()).mockResolvedValueOnce(refusal()).mockImplementation(() => Promise.resolve(done()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const both = Promise.all([apiFetch('/roles/1', { method: 'DELETE' }), apiFetch('/roles/2', { method: 'DELETE' })]);
+    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalledTimes(2); }, UNIT_WAIT);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    await answer(true);
+
+    expect((await both).map((r) => r.success)).toEqual([true, true]);
+  });
+
+  it('gives up when the person signs out meanwhile, and sends nothing for the next one', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(refusal());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const sent = apiFetch('/roles', { method: 'POST', body: {} });
+    await vi.waitFor(() => { expect(useIdentityCheckStore.getState().answer).not.toBeNull(); }, UNIT_WAIT);
+    useAuthStore.getState().clearAuth();
+
+    expect((await sent).success).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useIdentityCheckStore.getState().answer).toBeNull();
+  });
+
+  it('renews an expired token first, and asks when the renewed session needs it', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(401, { success: false, error: { code: 'UNAUTHORIZED', message: 'expired' } }))
+      .mockResolvedValueOnce(json(200, { success: true, data: { accessToken: 'new-token', user: SIGNED_IN } }))
+      .mockResolvedValueOnce(refusal())
+      .mockResolvedValueOnce(done());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const sent = apiFetch('/roles', { method: 'POST', body: {} });
+    await answer(true);
+
+    expect((await sent).success).toBe(true);
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/roles', expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer new-token' }) as unknown }));
   });
 });
 

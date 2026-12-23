@@ -11,13 +11,35 @@ export interface DestinationInfo {
 /** A target can be anything a script passes by mistake, such as the whole message, and this goes into alerts. */
 const MAX_TARGET_CHARS = 100;
 
+/** The set as plain data, for a script in another process. */
+export interface DestinationSetData {
+  readonly all: ReadonlyArray<DestinationInfo>;
+  /** Places in `all`. */
+  readonly active: readonly number[];
+}
+
 export class DestinationSet {
   private readonly all: ReadonlyArray<DestinationInfo>;
   private active: ReadonlySet<DestinationInfo>;
 
+  static of(data: DestinationSetData): DestinationSet {
+    const set = new DestinationSet(data.all);
+    set.take(data);
+    return set;
+  }
+
   constructor(destinations: ReadonlyArray<DestinationInfo>) {
     this.all = destinations;
     this.active = new Set(destinations.filter(isEnabled));
+  }
+
+  toData(): DestinationSetData {
+    return { all: this.all, active: this.all.flatMap((d, place) => (this.active.has(d) ? [place] : [])) };
+  }
+
+  /** What a copy of this set was changed to. */
+  take({ active }: DestinationSetData): void {
+    this.active = new Set(this.all.filter((_, place) => active.includes(place)));
   }
 
   removeAll(): void {

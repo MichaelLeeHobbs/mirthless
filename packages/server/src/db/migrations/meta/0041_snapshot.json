@@ -1,6 +1,6 @@
 {
-  "id": "e72700e5-3ac5-44c6-bafd-d0381fdfe953",
-  "prevId": "5bc0b9da-9157-4df6-acee-d0a559a5afac",
+  "id": "8347acc9-b1ee-4648-b7aa-d51da5291af3",
+  "prevId": "b5b34aac-624c-4ea1-a2d7-aa3375bce5f8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -187,6 +187,12 @@
         },
         "last_used_at": {
           "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checked_at": {
+          "name": "checked_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -2361,91 +2367,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.alert_certificate_notices": {
-      "name": "alert_certificate_notices",
-      "schema": "",
-      "columns": {
-        "alert_id": {
-          "name": "alert_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "certificate_id": {
-          "name": "certificate_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "alert_revision": {
-          "name": "alert_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "fingerprint": {
-          "name": "fingerprint",
-          "type": "varchar(95)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "days": {
-          "name": "days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sent_at": {
-          "name": "sent_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "alert_certificate_notices_alert_id_alerts_id_fk": {
-          "name": "alert_certificate_notices_alert_id_alerts_id_fk",
-          "tableFrom": "alert_certificate_notices",
-          "tableTo": "alerts",
-          "columnsFrom": [
-            "alert_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "alert_certificate_notices_certificate_id_certificates_id_fk": {
-          "name": "alert_certificate_notices_certificate_id_certificates_id_fk",
-          "tableFrom": "alert_certificate_notices",
-          "tableTo": "certificates",
-          "columnsFrom": [
-            "certificate_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "alert_certificate_notices_alert_id_certificate_id_pk": {
-          "name": "alert_certificate_notices_alert_id_certificate_id_pk",
-          "columns": [
-            "alert_id",
-            "certificate_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.alert_channels": {
       "name": "alert_channels",
       "schema": "",
@@ -2532,7 +2453,7 @@
           "name": "channel_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "attempts": {
           "name": "attempts",

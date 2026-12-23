@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ChannelRuntime,
   readyConnectors,
-  VmSandboxExecutor,
+  ProcessSandboxExecutor,
   MessageProcessor,
   DEFAULT_EXECUTION_OPTIONS,
   GlobalChannelMap,
@@ -94,6 +94,7 @@ import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { outboundTemplatesOf } from './lib/outbound-template.js';
 import { batchRefusal } from './lib/batch-source.js';
+import { replyRefusal } from './lib/reply-refusal.js';
 import { isReadOnlyContent, shouldStoreContent, shownNul, storageRefusal } from './lib/storage-mode.js';
 import { deleteCall, findCall, storeCall, updateCall } from './lib/collection-calls.js';
 import { whyNotTaking } from './lib/taking-messages.js';
@@ -192,6 +193,8 @@ function refuseUndeployable(channel: ChannelDetail): void {
   // anything else refuses to deploy rather than treat a whole batch as one message or record none of it.
   const unbatchable = batchRefusal(channel);
   if (unbatchable !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unbatchable}`);
+  const unanswerable = replyRefusal(channel);
+  if (unanswerable !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unanswerable}`);
   outboundTemplatesOf(channel);
   dataTypeOptionsFor(channel);
 }
@@ -673,13 +676,16 @@ export class EngineManager {
       this.alertChanges += 1;
       void this.refreshAlerts();
     });
-    this.sandbox = new VmSandboxExecutor({
+    this.sandbox = new ProcessSandboxExecutor({
       collections: createCollectionBridge(),
       getResource: createResourceBridge(),
       httpFetch: createHttpFetchBridge(),
       httpAllowedHosts: config.SCRIPT_HTTP_ALLOWED_HOSTS,
       dbQuery: createDbQueryBridge(),
       routeMessage: async (channelName, rawData) => forScript('routeMessage', await this.routeMessage(channelName, rawData)),
+    }, {
+      logger,
+      limits: config.SCRIPT_MEMORY_LIMIT_MB === undefined ? {} : { memoryLimitMb: config.SCRIPT_MEMORY_LIMIT_MB },
     });
     this.serverId = serverId ?? 'server-01';
   }
@@ -1000,13 +1006,13 @@ export class EngineManager {
     const processMessage = (rawContent: string, sourceMap?: Record<string, unknown>, originalMessageId?: number): Promise<Result<SourceDispatchOutcome>> =>
       take(rawContent, sourceMap, { origin: { originalMessageId } });
 
-    const processHl7Batch = async (raw: { readonly content: string; readonly sourceMap: Record<string, unknown> }): Promise<Result<SourceDispatchOutcome>> => {
+    const processHl7Batch = async (raw: { readonly content: string; readonly sourceMap: Record<string, unknown>; readonly variablesWanted?: readonly string[] | undefined }): Promise<Result<SourceDispatchOutcome>> => {
       // Read once: a halt issues a new signal, which the messages after it must not take.
       const { haltSignal } = runtime;
       const rules = { ...batchRulesFor(channel), split: splitHl7Batch };
       const parts = answersOnReceipt && !rules.offeredOnce ? tryCatch(() => splitBatch(raw.content, rules)) : null;
       const result = parts === null
-        ? await processBatch(raw.content, { ...rules, haltSignal, processOne: (part) => take(part, raw.sourceMap, { haltSignal }) })
+        ? await processBatch(raw.content, { ...rules, haltSignal, processOne: (part) => take(part, raw.sourceMap, { haltSignal, variablesWanted: raw.variablesWanted }) })
         : parts.ok ? await this.track(channel.id, receive(parts.value, raw.sourceMap)) : fail<SourceDispatchOutcome>(parts.error);
       if (result.ok) return result;
       // Someone halted the channel; nothing failed, and the source offers the batch again.

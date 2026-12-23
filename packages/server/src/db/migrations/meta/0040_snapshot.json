@@ -1,5 +1,5 @@
 {
-  "id": "5bc0b9da-9157-4df6-acee-d0a559a5afac",
+  "id": "b5b34aac-624c-4ea1-a2d7-aa3375bce5f8",
   "prevId": "345ccc30-61e0-4597-b81c-513e5138f5b8",
   "version": "7",
   "dialect": "postgresql",
@@ -187,6 +187,12 @@
         },
         "last_used_at": {
           "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checked_at": {
+          "name": "checked_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -3770,13 +3776,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "server_public_key": {
-          "name": "server_public_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
         },
         "max_connections": {
           "name": "max_connections",
