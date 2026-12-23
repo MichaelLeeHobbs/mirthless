@@ -33,8 +33,10 @@ import { sentDateTimeLocal } from '../lib/datetime-local.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { useDeleteWarning } from '../hooks/use-delete-warning.js';
 
+/** As a deploy reads it: only for an HL7 v2 channel. */
 function hexCodePoints(channel: ChannelDetail | undefined): boolean {
-  const source = channel?.transformers.find((t) => t.connectorId === null);
+  if (channel?.inboundDataType !== 'HL7V2') return false;
+  const source = channel.transformers.find((t) => t.connectorId === null);
   const settings = hl7OptionsSchema.safeParse(source?.inboundProperties['hl7'] ?? {});
   return settings.success && settings.data.hexCodePoints;
 }

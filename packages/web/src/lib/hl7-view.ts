@@ -17,7 +17,7 @@ const SEGMENT_TITLES: Readonly<Record<string, string>> = {
 };
 
 export function segmentTitle(name: string): string {
-  return SEGMENT_TITLES[name] ?? '';
+  return Object.hasOwn(SEGMENT_TITLES, name) ? SEGMENT_TITLES[name]! : '';
 }
 
 export interface NamedRow extends Hl7Row {
@@ -79,15 +79,24 @@ interface Match {
 
 export type RowMatcher = (row: NamedRow, reading: Hl7Reading) => Match;
 
+export interface Finder {
+  readonly row: RowMatcher;
+  /** For a text that has no fields: a line that is no segment, or one around the messages of a batch. */
+  readonly line: (text: string) => boolean;
+}
+
 const PATH_QUERY = /^([A-Z][A-Z0-9]{2})(?:\[(\d{1,6})\])?(?:[.-](\d{1,6})(?:\[(\d{1,6})\])?(?:[.-](\d{1,6})(?:[.-](\d{1,6}))?)?)?[.-]?$/i;
 
 const indexPattern = (index: string | undefined): string => {
   if (index === undefined) return '(?:\\[\\d+\\])?';
-  return Number(index) === 1 ? '(?:\\[1\\])?' : `\\[${String(Number(index))}\\]`;
+  // The only OBX is OBX[1] too, but OBX[2] is not.
+  return Number(index) === 1 ? '(?:\\[1\\]|(?!\\[))' : `\\[${String(Number(index))}\\]`;
 };
 
 /** A script reads the only value of `MSH.10` by `MSH.10.1` too, which is how Mirth writes it. */
 const partPattern = (part: string): string => (Number(part) === 1 ? '(?:\\.1)?' : `\\.${String(Number(part))}`);
+
+const repeats = (row: Hl7Row, encoding: Hl7Encoding): boolean => row.level === 'field' && row.whole && row.value.includes(encoding.repetitionSep);
 
 /** Null when the text is not a path. */
 function pathMatcher(query: string): RowMatcher | null {
@@ -99,27 +108,43 @@ function pathMatcher(query: string): RowMatcher | null {
   const within = new RegExp(`${upToField}${given.map((p) => `\\.${String(Number(p))}`).join('')}(?=[.[]|$)`);
   const exactly = new RegExp(`${upToField}${given.map((p) => `\\.${String(Number(p))}`).join('')}$`);
   const onlyValue = new RegExp(`${upToField}${given.map(partPattern).join('')}$`);
-  return (row) => {
+  return (row, reading) => {
     const path = row.path ?? '';
+    if (repetition !== undefined && repeats(row, reading.encoding)) return { row: false, itself: false };
     const isOnlyValue = !row.whole && onlyValue.test(path);
     return { row: isOnlyValue || within.test(path), itself: isOnlyValue || (field !== undefined && exactly.test(path)) };
   };
 }
 
-function textMatcher(query: string): RowMatcher {
+/** What a value of more than one part is split by. */
+function splitterOf(row: Hl7Row, encoding: Hl7Encoding): string {
+  if (repeats(row, encoding)) return encoding.repetitionSep;
+  return row.level !== 'component' && row.value.includes(encoding.componentSep) ? encoding.componentSep : encoding.subComponentSep;
+}
+
+function textFinder(query: string): Finder {
   const wanted = query.toLowerCase();
-  return (row, reading) => {
-    const inName = row.name.toLowerCase().includes(wanted);
-    return { row: inName || (!row.whole && readText(row.value, reading).toLowerCase().includes(wanted)), itself: inName };
+  const line = (text: string): boolean => text.toLowerCase().includes(wanted);
+  const inValue = (row: NamedRow, reading: Hl7Reading): boolean => {
+    // Its parts have rows of their own, but for a text that goes over the end of one.
+    if (row.whole) return wanted.includes(splitterOf(row, reading.encoding)) && line(row.value);
+    return line(readText(row.value, reading)) || line(row.value);
+  };
+  return {
+    line,
+    row: (row, reading) => {
+      const inName = line(row.name);
+      return { row: inName || inValue(row, reading), itself: inName };
+    },
   };
 }
 
-/** A path first, then the text of names and values: `SEX` could be either. Null for an empty query. */
-export function matchersFor(query: string): readonly RowMatcher[] {
+/** A path first, then the text of names and values: `SEX` could be either. */
+export function findersFor(query: string): readonly Finder[] {
   const text = query.trim();
   if (text === '') return [];
   const byPath = pathMatcher(text);
-  return byPath === null ? [textMatcher(text)] : [byPath, textMatcher(text)];
+  return byPath === null ? [textFinder(text)] : [{ row: byPath, line: () => false }, textFinder(text)];
 }
 
 const DEPTH = { field: 0, repetition: 1, component: 2, subComponent: 3 } as const;

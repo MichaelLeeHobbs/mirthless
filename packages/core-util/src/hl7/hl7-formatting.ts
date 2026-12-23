@@ -1,4 +1,4 @@
-import { unescapeValue, type Hl7Encoding, type HexEscapeCharset } from './hl7-encoding.js';
+import { escapeRegex, unescapeValue, type Hl7Encoding, type HexEscapeCharset } from './hl7-encoding.js';
 
 /** An escape sequence that lays text out instead of standing for characters. `getText` keeps these as written. */
 export interface Hl7Formatting {
@@ -34,7 +34,7 @@ function formattingOf(written: string): Hl7Formatting {
   if (fixed) return { kind: 'formatting', written, meaning: fixed[0], lineBreaks: fixed[1] };
   const command = code.slice(0, 3);
   if (command === '.sp') {
-    const lines = Number(code.slice(3) || '1');
+    const lines = Number(code.slice(3)) || 1;
     return { kind: 'formatting', written, meaning: lines === 1 ? 'line break' : `${String(lines)} line breaks`, lineBreaks: Math.min(lines, MAX_LINE_BREAKS) };
   }
   const counted = COUNTED[command];
@@ -47,7 +47,7 @@ function formattingOf(written: string): Hl7Formatting {
  * what the formatting sequences between it stand for.
  */
 export function readablePieces(value: string, enc: Hl7Encoding, charset?: HexEscapeCharset, codePoints = false): Hl7Piece[] {
-  const e = enc.escapeChar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const e = escapeRegex(enc.escapeChar);
   // The first alternative keeps the `\E\` of `\E\.br\E\` whole, so that no command is seen in it.
   const pattern = new RegExp(`${e}(?:[EFSTR]|X[0-9A-Fa-f]*)${e}|(${e}(?:[HN]|\\.(?:br|fi|nf|ce)|\\.sp\\+?\\d{0,4}|\\.(?:in|ti|sk)[+-]?\\d{1,4}|C[0-9A-Fa-f]{4}|M[0-9A-Fa-f]{4,6}|Z[^${e}]*)${e})`, 'g');
   const pieces: Hl7Piece[] = [];

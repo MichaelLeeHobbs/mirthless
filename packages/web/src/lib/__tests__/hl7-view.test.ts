@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { outlineHl7 } from '@galvanigraph/core-util';
 import { HL7_COMPONENTS, HL7_FIELDS } from '../hl7-names.js';
-import { isHl7, matchersFor, namedRows, readingOf, readText, visibleRows, type NamedRow } from '../hl7-view.js';
+import { findersFor, isHl7, namedRows, readingOf, readText, visibleRows, type NamedRow } from '../hl7-view.js';
 
 const ORU = [
   'MSH|^~\\&|LAB|NORTH|EHR|HOSP|20260228140000||ORU^R01|MSG1|P|2.5',
@@ -17,8 +17,8 @@ const rowsOf = (segment: number): NamedRow[] => namedRows(message.segments[segme
 const nameAt = (segment: number, path: string): string | undefined => rowsOf(segment).find((r) => r.path === path)?.name;
 
 function found(query: string, showEmpty = false): readonly (string | null)[] {
-  for (const matcher of matchersFor(query)) {
-    const paths = message.segments.flatMap((_s, i) => visibleRows(rowsOf(i), reading, matcher, showEmpty).map((r) => r.path));
+  for (const finder of findersFor(query)) {
+    const paths = message.segments.flatMap((_s, i) => visibleRows(rowsOf(i), reading, finder.row, showEmpty).map((r) => r.path));
     if (paths.length > 0) return paths;
   }
   return [];
@@ -58,6 +58,10 @@ describe('finding a field', () => {
     ['PID.3[2].1', ['PID.3', 'PID.3[2]', 'PID.3[2].1']],
     ['PID.3.4.1', ['PID.3', 'PID.3[1]', 'PID.3[1].4', 'PID.3[1].4.1', 'PID.3[2]', 'PID.3[2].4']],
     ['OBX[2].5', ['OBX[2].5']],
+    ['OBX[1].5', ['OBX[1].5', 'OBX[1].5.1', 'OBX[1].5.2']],
+    ['OBX[2]', ['OBX[2].1', 'OBX[2].2', 'OBX[2].3', 'OBX[2].3.1', 'OBX[2].3.2', 'OBX[2].5', 'OBX[2].6']],
+    ['PID.3[1]', ['PID.3', 'PID.3[1]', 'PID.3[1].1', 'PID.3[1].4', 'PID.3[1].4.1', 'PID.3[1].4.2', 'PID.3[1].4.3', 'PID.3[1].5']],
+    ['PID.5[1].1', ['PID.5', 'PID.5.1']],
     ['OBX.5', ['OBX[1].5', 'OBX[1].5.1', 'OBX[1].5.2', 'OBX[2].5']],
     ['MSH.10.1', ['MSH.10']],
     ['PID[1].7.', ['PID.7']],
@@ -75,6 +79,21 @@ describe('finding a field', () => {
     expect(found('hi&lo')).toEqual(['OBX[1].5', 'OBX[1].5.1']);
   });
 
+  it.each([
+    ['HI\\T\\LO', ['OBX[1].5', 'OBX[1].5.1']],
+    ['doe^jane', ['PID.5', 'PID.5.1', 'PID.5.2', 'PID.5.3']],
+    ['north&1.2', ['PID.3', 'PID.3[1]', 'PID.3[1].4', 'PID.3[1].4.1', 'PID.3[1].4.2', 'PID.3[1].4.3']],
+    ['99^^^SSA', ['PID.3', 'PID.3[2]', 'PID.3[2].1', 'PID.3[2].4', 'PID.3[2].5']],
+  ])('by value as it is sent, also over the end of a component: %s', (query, paths) => {
+    expect(found(query)).toEqual(paths);
+  });
+
+  it('by the first of several segments, and not by the others', () => {
+    const three = outlineHl7('MSH|^~\\&|A\rOBX|1\rOBX|2\rOBX|3').messages[0]!;
+    const { row } = findersFor('OBX[1]')[0]!;
+    expect(three.segments.flatMap((s) => visibleRows(namedRows(s, three.encoding!), readingOf(three, false)!, row, false).map((r) => r.path))).toEqual(['OBX[1].1']);
+  });
+
   it('shows an empty field that was asked for, which says that the sender left it out', () => {
     expect(found('PID.8')).toEqual(['PID.8']);
     expect(found('administrative sex')).toEqual(['PID.8']);
@@ -85,7 +104,7 @@ describe('finding a field', () => {
   });
 
   it('is not asked for by spaces', () => {
-    expect(matchersFor('  ')).toEqual([]);
+    expect(findersFor('  ')).toEqual([]);
   });
 });
 

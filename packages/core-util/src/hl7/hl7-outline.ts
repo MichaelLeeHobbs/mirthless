@@ -59,7 +59,9 @@ function outlineSegments(text: string, encoding: Hl7Encoding): Hl7OutlineSegment
     const nth = (seen.get(name) ?? 0) + 1;
     seen.set(name, nth);
     const index = totals.get(name) === 1 ? '' : `[${String(nth)}]`;
-    return { name, path: NAMEABLE.test(name) ? `${name}${index}` : null, text: line };
+    // A second header with a separator of its own has no fields that a path could read.
+    const isSplit = line.length === name.length || line.startsWith(encoding.fieldSep, name.length);
+    return { name, path: isSplit && NAMEABLE.test(name) ? `${name}${index}` : null, text: line };
   });
 }
 

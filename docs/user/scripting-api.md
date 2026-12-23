@@ -242,9 +242,9 @@ The message browser shows a stored HL7 message field by field, each with the pat
 - Type in **Find a field**: a path (`PID.5`, `OBX[2].5.1`, also `PID-5`), a part of a field's name (`birth`), or a part of a value.
 - Select a path to copy it. The button at the end of a row copies the value as `getText` returns it; on a row whose components follow in rows of their own, it copies what `getRaw` returns.
 - Turn on **Empty fields** to see the fields between the filled ones too.
-- Choose **Text** for the message as it is stored, with the end of each line and any control character made visible. The copy button there copies it unchanged.
+- Choose **Text** for the message as it is stored, with the end of each line, and any character that would not be seen, made visible. The copy button there copies it unchanged.
 
-The 33 most used segments show the names of their fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
+Of 33 segments, the viewer shows the names of the fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
 
 ### `createACK(originalRaw, ackCode, textMessage?)`
 Builds an HL7 ACK for the original message. `ackCode` is the acknowledgment code

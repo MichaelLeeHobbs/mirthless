@@ -90,6 +90,25 @@ describe('finding a field', () => {
     await waitFor(() => { expect(screen.getByRole('status').textContent).toBe('Nothing in this message matches "PID.30".'); });
   });
 
+  it.each([
+    ['a line that is no segment', 'MSH|^~\\&|A\rstray text here', 'stray', 'stray text here'],
+    ['a line around the messages of a batch', 'BHS|^~\\&|BATCHLAB\rMSH|^~\\&|A\rBTS|1', 'batchlab', 'BHS|^~\\&|BATCHLAB'],
+  ])('finds %s', async (_name, content, query, line) => {
+    show(content);
+    find(query);
+    await waitFor(() => { expect(paths()).toEqual([]); });
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('');
+  });
+
+  it('keeps a message that it cannot search on screen, and says that it was not searched', async () => {
+    show('BHS|^~\\&|LAB\rMSH|^~\\&|A\rPID|1\rMSH|^^\rPID|2||4711');
+    find('4711');
+    await waitFor(() => { expect(screen.getByRole('status').textContent).toBe('Nothing in this message matches "4711". What could not be split into fields was not searched.'); });
+    expect(screen.getByRole('group', { name: 'Stored text' }).textContent).toContain('PID|2||4711');
+    expect(paths()).toEqual([]);
+  });
+
   it('looks past the segments that are shown at first', async () => {
     show(['MSH|^~\\&|A', ...Array.from({ length: 300 }, (_, i) => `OBX|${String(i + 1)}|NM|T${String(i + 1)}||${String(i)}`)].join('\r'));
     expect(screen.getAllByRole('region')).toHaveLength(100);
@@ -116,7 +135,9 @@ describe('the stored text', () => {
     const stored = `\uFEFF${ORU.join('\r\n')}\r\n\u001C`;
     show(stored);
     fireEvent.click(screen.getByRole('button', { name: 'Text' }));
-    expect(screen.getByRole('group', { name: 'Stored text' }).textContent).toContain('␜');
+    const text = screen.getByRole('group', { name: 'Stored text' }).textContent;
+    expect(text).toContain('[U+FEFF]MSH|');
+    expect(text).toContain('␜');
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy content' }));
 
@@ -134,6 +155,11 @@ describe('a message that is hard to show', () => {
   it('keeps a line that is no segment', () => {
     show('MSH|^~\\&|A\rnot a segment|x');
     expect(within(screen.getByRole('region', { name: 'Line that is not a segment' })).getByText('not a segment|x')).toBeTruthy();
+  });
+
+  it('keeps a second header that has separators of its own', () => {
+    show('MSH|^~\\&|A\rMSH#:*!@#B');
+    expect(within(screen.getByRole('region', { name: 'Line that is not a segment' })).getByText('MSH#:*!@#B')).toBeTruthy();
   });
 
   it('shows a batch as its messages, one by one', () => {
@@ -161,5 +187,16 @@ describe('a message that is hard to show', () => {
 
     expect(document.body.textContent.length).toBeLessThan(20_000);
     expect(performance.now() - started).toBeLessThan(4000);
+  });
+
+  it('opens a 5 MB report with a formatting command on each line as fast, and never cuts a command in two', () => {
+    const line = `${'x'.repeat(66)}\\.br\\`;
+    const started = performance.now();
+    show(`MSH|^~\\&|A\rOBX|1|TX|REPORT||${line.repeat(74_000)}`);
+    expect(performance.now() - started).toBeLessThan(2000);
+
+    const value = rowOf('OBX.5').querySelector('.value')!;
+    expect(value.querySelectorAll('.formatting')).toHaveLength(14);
+    expect(value.textContent.split('Show')[0]).toBe(`${`${'x'.repeat(66)}line break\n`.repeat(14)}${'x'.repeat(6)}… `);
   });
 });

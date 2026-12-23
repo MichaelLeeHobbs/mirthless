@@ -47,16 +47,24 @@ const CONTENT_TABS = [
   { key: 'scriptLog', label: 'Script Log' },
 ] as const;
 
+type StageKey = typeof CONTENT_TABS[number]['key'];
+
+/** The others say in our words what went wrong. */
+const MESSAGE_STAGES: ReadonlySet<StageKey> = new Set(['raw', 'transformed', 'encoded', 'sent', 'response', 'responseTransformed']);
+
+/** From another system than the channel's sender, so read without the sender's settings (DATA-HL7-13). */
+const RESPONSE_STAGES: ReadonlySet<StageKey> = new Set(['response', 'responseTransformed']);
+
 const MAP_KEYS = ['sourceMap', 'channelMap', 'connectorMap', 'responseMap', 'destinationMaps'] as const;
 
 interface ConnectorContentTabsProps {
   readonly connector: ConnectorDetail;
-  readonly showHl7: (content: string) => ReactNode;
+  readonly showHl7: (content: string, stage: StageKey) => ReactNode;
 }
 
 function ConnectorContentTabs({ connector, showHl7 }: ConnectorContentTabsProps): ReactNode {
   const availableTabs = CONTENT_TABS.filter(t => connector.content[t.key] !== undefined);
-  const [chosen, setChosen] = useState<typeof CONTENT_TABS[number]['key'] | null>(null);
+  const [chosen, setChosen] = useState<StageKey | null>(null);
 
   if (availableTabs.length === 0) {
     return (
@@ -86,7 +94,8 @@ function ConnectorContentTabs({ connector, showHl7 }: ConnectorContentTabsProps)
           <Tab key={t.key} value={t.key} label={t.label} />
         ))}
       </Tabs>
-      {activeTab.key === 'scriptLog' ? <ScriptLogView content={content} /> : isHl7(content) ? showHl7(content) : <ContentViewer content={content} />}
+      {activeTab.key === 'scriptLog' ? <ScriptLogView content={content} />
+        : MESSAGE_STAGES.has(activeTab.key) && isHl7(content) ? showHl7(content, activeTab.key) : <ContentViewer content={content} />}
 
       {MAP_KEYS.some(k => connector.content[k] !== undefined) && (
         <Accordion disableGutters sx={{ mt: 1 }}>
@@ -253,7 +262,9 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted, codeP
           </Box>
           <ConnectorContentTabs
             connector={activeConnector}
-            showHl7={(content) => <Hl7Content content={content} view={hl7View} onViewChange={setHl7View} codePoints={codePoints} />}
+            showHl7={(content, stage) => (
+              <Hl7Content content={content} view={hl7View} onViewChange={setHl7View} codePoints={codePoints && !RESPONSE_STAGES.has(stage)} />
+            )}
           />
         </Box>
       )}

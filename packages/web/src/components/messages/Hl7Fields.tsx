@@ -9,8 +9,8 @@ import { outlineHl7, readablePieces, type Hl7OutlineMessage, type Hl7OutlineSegm
 import { useCopyText } from '../../hooks/use-copy-text.js';
 import { plural } from '../../lib/format.js';
 import {
-  matchersFor, namedRows, readingOf, readText, segmentTitle, visibleRows,
-  type Hl7Reading, type NamedRow, type RowMatcher,
+  findersFor, namedRows, readingOf, readText, segmentTitle, visibleRows,
+  type Finder, type Hl7Reading, type NamedRow,
 } from '../../lib/hl7-view.js';
 import { toLf } from '../../lib/line-ends.js';
 import { showControls } from '../../lib/stored-text.js';
@@ -26,18 +26,28 @@ const WHOLE_START = 200;
 const readable = (text: string): string => showControls(toLf(text));
 
 function Piece({ piece }: { readonly piece: Hl7Piece }): ReactNode {
-  if (piece.kind === 'text') return <LongText text={piece.text} show={readable} />;
+  if (piece.kind === 'text') return readable(piece.text);
   return <><span className="formatting">{piece.meaning}</span>{'\n'.repeat(piece.lineBreaks)}</>;
+}
+
+const LONGEST_ESCAPE = 100;
+
+/** The start of a longer value, up to an escape sequence that may go on after it. */
+function withoutCutEscape(start: string, escapeChar: string): string {
+  const last = start.lastIndexOf(escapeChar);
+  const isOpen = last >= 0 && start.split(escapeChar).length % 2 === 0;
+  return isOpen && start.length - last < LONGEST_ESCAPE ? start.slice(0, last) : start;
 }
 
 function Value({ row, reading }: { readonly row: NamedRow; readonly reading: Hl7Reading }): ReactNode {
   if (row.value === '') return <span className="quiet">empty</span>;
   if (row.whole) return <span className="quiet"><LongText text={row.value} show={readable} start={WHOLE_START} /></span>;
-  const pieces = readablePieces(row.value, reading.encoding, reading.charset, reading.codePoints);
-  const isAsSent = pieces.length === 1 && pieces[0]!.kind === 'text' && pieces[0]!.text === row.value;
+  const { encoding, charset, codePoints } = reading;
+  const piecesOf = (value: string): readonly Hl7Piece[] => readablePieces(value, encoding, charset, codePoints);
+  const isAsSent = !row.value.includes(encoding.escapeChar) || piecesOf(row.value).every((p) => p.kind === 'text' && p.text === row.value);
   return (
     <>
-      {pieces.map((piece, i) => <Piece key={i} piece={piece} />)}
+      <LongText text={row.value} show={(start) => piecesOf(start === row.value ? start : withoutCutEscape(start, encoding.escapeChar)).map((piece, i) => <Piece key={i} piece={piece} />)} />
       {isAsSent ? null : <span className="sent"><span className="label">as sent</span> <LongText text={row.value} show={readable} /></span>}
     </>
   );
@@ -81,7 +91,7 @@ interface ShownSegment {
 
 function Segment({ segment, rows, reading }: ShownSegment & { readonly reading: Hl7Reading }): ReactNode {
   const [shown, setShown] = useState(ROWS_STEP);
-  const title = segmentTitle(segment.name);
+  const title = segment.path === null ? '' : segmentTitle(segment.name);
   const label = segment.path ?? 'Line that is not a segment';
   const left = rows.length - shown;
   return (
@@ -118,32 +128,51 @@ function rowCache(): RowsOf {
 
 interface Shown {
   readonly messages: readonly ShownMessage[];
+  readonly hasMatch: boolean;
   readonly hasMore: boolean;
 }
 
 interface Looking {
   readonly rowsOf: RowsOf;
-  readonly matcher: RowMatcher | undefined;
+  readonly finder: Finder | undefined;
   readonly showEmpty: boolean;
   readonly limit: number;
 }
 
-/** Reads segments up to the limit, so that a long message or batch opens as fast as a short one. */
-function takeShown(messages: readonly Omit<ShownMessage, 'segments'>[], { rowsOf, matcher, showEmpty, limit }: Looking): Shown {
+/** Null when the segment has nothing of what is looked for. */
+function lookIn(segment: Hl7OutlineSegment, reading: Hl7Reading, { rowsOf, finder, showEmpty }: Looking): ShownSegment | null {
+  if (segment.path === null) return finder === undefined || finder.line(segment.text) ? { segment, rows: [] } : null;
+  const rows = visibleRows(rowsOf(segment, reading), reading, finder?.row, showEmpty);
+  return finder !== undefined && rows.length === 0 ? null : { segment, rows };
+}
+
+/**
+ * Reads segments up to the limit, so that a long message or batch opens as fast as a short one. A message that cannot be
+ * split into fields stays, whatever is looked for: a search cannot say that it is not in there.
+ */
+function takeShown(messages: readonly Omit<ShownMessage, 'segments'>[], looking: Looking): Shown {
   const shown: ShownMessage[] = [];
   let taken = 0;
+  let hasMatch = false;
   for (const message of messages) {
     const segments: ShownSegment[] = [];
-    for (const segment of message.reading === null ? [] : message.message.segments) {
-      const rows = visibleRows(rowsOf(segment, message.reading!), message.reading!, matcher, showEmpty);
-      if (matcher !== undefined && rows.length === 0) continue;
-      if (taken === limit) return { messages: segments.length > 0 ? [...shown, { ...message, segments }] : shown, hasMore: true };
+    if (message.reading === null) {
+      if (taken === looking.limit) return { messages: shown, hasMatch, hasMore: true };
       taken += 1;
-      segments.push({ segment, rows });
+      shown.push({ ...message, segments });
+      continue;
     }
-    if (segments.length > 0 || (matcher === undefined && message.reading === null)) shown.push({ ...message, segments });
+    for (const segment of message.message.segments) {
+      const found = lookIn(segment, message.reading, looking);
+      if (found === null) continue;
+      hasMatch = true;
+      if (taken === looking.limit) return { messages: segments.length > 0 ? [...shown, { ...message, segments }] : shown, hasMatch, hasMore: true };
+      taken += 1;
+      segments.push(found);
+    }
+    if (segments.length > 0) shown.push({ ...message, segments });
   }
-  return { messages: shown, hasMore: false };
+  return { messages: shown, hasMatch, hasMore: false };
 }
 
 function Message({ shown, total }: { readonly shown: ShownMessage; readonly total: number }): ReactNode {
@@ -183,7 +212,8 @@ const FIELDS_SX = {
   '& .copy': { gridArea: 'copy', width: 34, py: 0, '& button': { p: 0.5 } },
   '& .quiet, & .sent, & .label': { color: 'text.secondary' },
   '& .sent': { display: 'block', fontSize: '0.75rem' },
-  '& .label, & .formatting': { fontFamily: (t: { typography: { fontFamily?: string } }) => t.typography.fontFamily },
+  // Left out of a text that is selected by hand.
+  '& .label, & .formatting': { userSelect: 'none', fontFamily: (t: { typography: { fontFamily?: string } }) => t.typography.fontFamily },
   '& .formatting': { display: 'inline-block', fontSize: '0.6875rem', lineHeight: 1.4, color: 'text.secondary', border: 1, borderColor: 'divider', borderRadius: 0.5, px: 0.5, mx: 0.25 },
 } as const;
 
@@ -201,20 +231,25 @@ export function Hl7Fields({ content, find, showEmpty, codePoints }: Hl7FieldsPro
     const { envelope, messages } = outlineHl7(content);
     return { envelope, rowsOf: rowCache(), messages: messages.map((message, i) => ({ message, reading: readingOf(message, codePoints), number: i + 1 })) };
   }, [content, codePoints]);
-  const { messages, hasMore } = useMemo(() => {
-    const look = (matcher: RowMatcher | undefined): Shown => takeShown(outline.messages, { rowsOf: outline.rowsOf, matcher, showEmpty, limit });
-    const [first, second] = matchersFor(find);
+  const { envelope, messages, hasMatch, hasMore } = useMemo(() => {
+    const look = (finder: Finder | undefined): Shown & { readonly envelope: readonly string[] } => {
+      const shown = takeShown(outline.messages, { rowsOf: outline.rowsOf, finder, showEmpty, limit });
+      const lines = finder === undefined ? outline.envelope : outline.envelope.filter(finder.line);
+      return { ...shown, envelope: lines, hasMatch: shown.hasMatch || lines.length > 0 };
+    };
+    const [first, second] = findersFor(find);
     const found = look(first);
-    return found.messages.length === 0 && second !== undefined ? look(second) : found;
+    return !found.hasMatch && second !== undefined ? look(second) : found;
   }, [outline, find, showEmpty, limit]);
-  const isSearching = find.trim() !== '';
+  const isMissing = find.trim() !== '' && !hasMatch;
+  const notSearched = messages.length > 0 ? ' What could not be split into fields was not searched.' : '';
 
   return (
     <Box role="group" tabIndex={0} aria-label="HL7 fields" sx={FIELDS_SX}>
-      {isSearching && messages.length === 0 ? (
-        <Typography role="status" variant="body2" sx={{ p: 1.5 }}>{`Nothing in this message matches "${find.trim()}".`}</Typography>
-      ) : null}
-      {isSearching ? null : outline.envelope.map((line, i) => <Typography key={i} component="p" className="line">{readable(line)}</Typography>)}
+      <Typography role="status" variant="body2" sx={isMissing ? { p: 1.5 } : undefined}>
+        {isMissing ? `Nothing in this message matches "${find.trim()}".${notSearched}` : ''}
+      </Typography>
+      {envelope.map((line, i) => <Typography key={i} component="p" className="line"><LongText text={line} show={readable} /></Typography>)}
       {messages.map((m) => <Message key={m.number} shown={m} total={outline.messages.length} />)}
       {hasMore ? <Button size="small" sx={{ m: 1 }} onClick={() => { setLimit(limit + SEGMENTS_STEP); }}>{`Show ${String(SEGMENTS_STEP)} more segments`}</Button> : null}
     </Box>

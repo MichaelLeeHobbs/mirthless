@@ -1,15 +1,18 @@
 import { codePointName } from '@galvanigraph/core-util';
 
-/** The Unicode picture of an ASCII control character: U+2400 is that of NUL. */
-function controlPicture(char: string): string {
+/** An ASCII control character has a picture in Unicode: U+2400 is that of NUL. */
+function pictureOf(char: string): string {
   const code = char.charCodeAt(0);
-  if (code < 0x20) return String.fromCharCode(0x2400 + code);
+  if (char.length === 1 && code < 0x20) return String.fromCharCode(0x2400 + code);
   return code === 0x7F ? '\u2421' : `[${codePointName(char)}]`;
 }
 
-/** Control characters, which a browser leaves out, as something to see. Tabs and line feeds show as they are. */
+/**
+ * Characters that a browser does not draw, as something to see: control characters, a byte order mark, zero-width
+ * characters, and those that turn the direction of the text after them. Tabs and line feeds show as they are.
+ */
 export function showControls(text: string): string {
-  return text.replace(/\p{Cc}/gu, (char) => (char === '\t' || char === '\n' ? char : controlPicture(char)));
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => (char === '\t' || char === '\n' ? char : pictureOf(char)));
 }
 
 export interface StoredLine {

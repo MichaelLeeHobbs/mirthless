@@ -10,6 +10,10 @@ describe('showControls', () => {
     expect(showControls(char(0x85))).toBe('[U+0085]');
   });
 
+  it('shows a byte order mark, a zero-width character and one that turns the direction of the text', () => {
+    expect(showControls(`${char(0xFEFF)}MRN${char(0x200B)}12${char(0x202E)}34${char(0x2028)}`)).toBe('[U+FEFF]MRN[U+200B]12[U+202E]34[U+2028]');
+  });
+
   it('leaves tabs, line feeds and every other character alone', () => {
     const text = `a\tb\nMüller ${char(0x2019)} 山`;
     expect(showControls(text)).toBe(text);

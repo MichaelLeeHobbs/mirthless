@@ -44,7 +44,7 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 | MSG-SRCH-08 | The system shall show for one message the status and send attempts of its source and each destination, every stored stage of its content, its stored variables, its error text, and its attachments with a download for each. | P1 | Test | Proposed |
 | MSG-SRCH-09 | The system shall show a stored HL7 v2 message segment by segment, whatever its segment endings, delimiters or batch envelope, with the path and name of each field, and the path shown shall be the one a script reads that value by. | P2 | Test | Proposed |
 | MSG-SRCH-10 | The system shall let a reader of a stored HL7 v2 message find a field by its path, its name or its value, and copy its path in the form a script takes. | P2 | Test | Proposed |
-| MSG-SRCH-11 | The system shall show and copy the text of a stored message exactly as it is stored, with control characters and the end of each line made visible, also when the message is malformed or holds a value of 5 MB. | P2 | Test | Proposed |
+| MSG-SRCH-11 | The system shall show and copy the text of a stored HL7 v2 message exactly as it is stored, with the end of each line and every character that has no shape of its own made visible, also when the message is malformed or holds a value of 5 MB. | P2 | Test | Proposed |
 
 - MSG-SRCH-01: source: docs/user/capabilities.md "Browse and search a channel's messages" (Yes); D-027. The page limit of 100 is the API's and is left to the REST API area.
 - MSG-SRCH-02: source: ROADMAP N4; docs/user/capabilities.md "Search by regex, error and send attempts" (Partial); docs/design/13-non-connector-gap-analysis.md "Message search operators".
