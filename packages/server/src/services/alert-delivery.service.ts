@@ -3,7 +3,7 @@
 import { and, eq, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { tryCatch, type Result } from 'stderr-lib';
 import { AUDIT_ACTION, EVENT_NAME } from '@galvanigraph/core-models';
-import { thrownText, type AlertAction, type AlertDelivery, type FailedDelivery } from '@galvanigraph/engine';
+import { thrownText, type AlertAction, type DeliveryRecord, type FailedDelivery } from '@galvanigraph/engine';
 import { errorInfo, plural } from '@galvanigraph/core-util';
 import { db, type DbTransaction } from '../lib/db.js';
 import { emitAuditEvent } from '../lib/event-emitter.js';
@@ -11,27 +11,30 @@ import logger from '../lib/logger.js';
 import { alertActions, alertDeliveries, alerts } from '../db/schema/index.js';
 import { EventService } from './event.service.js';
 
-function causeOf({ error }: FailedDelivery): string {
-  return thrownText(error, 'The cause is not known');
+function causeOf({ error, cleared }: FailedDelivery): string {
+  const cause = thrownText(error, 'The cause is not known');
+  return cleared === true ? `The message that the alert is over: ${cause}` : cause;
 }
 
 function toAction(row: typeof alertActions.$inferSelect): AlertAction {
-  return { id: row.id, actionType: row.actionType as AlertAction['actionType'], recipients: row.recipients, properties: row.properties ?? null };
+  return { id: row.id, actionType: row.actionType as AlertAction['actionType'], recipients: row.recipients, properties: row.properties ?? null, sealed: row.sealed };
 }
 
 /** Who or what the alert was to go to. */
 function targetOf({ actionType, properties, recipients }: AlertAction): Record<string, unknown> {
-  return actionType === 'CHANNEL' ? { targetChannelId: properties?.['channelId'] } : { recipients: [...recipients] };
+  if (actionType === 'CHANNEL') return { targetChannelId: properties?.['channelId'] };
+  if (actionType === 'WEBHOOK') return { webhookHost: properties?.['host'] };
+  return { recipients: [...recipients] };
 }
 
-/** An alert can carry message details out by email: who it went to, never what it said (D-312). */
-function auditEmail({ action, channelId }: AlertDelivery, outcome: 'SUCCESS' | 'FAILURE'): void {
-  if (action.actionType !== 'EMAIL') return;
-  emitAuditEvent({ action: AUDIT_ACTION.ALERT_SENT, outcome, channelId, attributes: { recipients: [...action.recipients] } });
+/** An email or a webhook can carry message details out: where it went, never what it said (D-312). */
+function auditSent({ action, channelId }: DeliveryRecord, outcome: 'SUCCESS' | 'FAILURE'): void {
+  if (action.actionType === 'CHANNEL') return;
+  emitAuditEvent({ action: AUDIT_ACTION.ALERT_SENT, outcome, channelId, attributes: targetOf(action) });
 }
 
 /** A delivery that ends takes the place of its own row and of the last failure of its action. */
-function settledBy({ id, action }: Pick<AlertDelivery, 'id' | 'action'>): SQL | undefined {
+function settledBy({ id, action }: Pick<DeliveryRecord, 'id' | 'action'>): SQL | undefined {
   return and(eq(alertDeliveries.actionId, action.id), or(eq(alertDeliveries.id, id), isNotNull(alertDeliveries.failedAt)));
 }
 
@@ -48,13 +51,13 @@ async function markFailed(tx: DbTransaction, delivery: FailedDelivery): Promise<
 
 export class AlertDeliveryService {
   /** The delivery holds the text of the alert, which can hold PHI: never log it whole. */
-  static report({ alert, action, channelId, attempts, error }: FailedDelivery, last: boolean): void {
-    const line = { ...errorInfo(error), alertId: alert.id, alertName: alert.name, channelId, actionType: action.actionType, ...targetOf(action), attempts };
+  static report({ alert, action, channelId, cleared, attempts, error }: FailedDelivery, last: boolean): void {
+    const line = { ...errorInfo(error), alertId: alert.id, alertName: alert.name, channelId, actionType: action.actionType, ...targetOf(action), cleared, attempts };
     if (last) logger.error(line, 'An alert was not delivered');
     else logger.warn(line, 'An alert was not delivered yet: it is tried again');
   }
 
-  static async opened({ id, alert, action, channelId }: AlertDelivery): Promise<void> {
+  static async opened({ id, alert, action, channelId }: DeliveryRecord): Promise<void> {
     await db.insert(alertDeliveries).values({ id, alertId: alert.id, actionId: action.id, channelId });
   }
 
@@ -62,31 +65,31 @@ export class AlertDeliveryService {
     await db.update(alertDeliveries).set({ attempts: delivery.attempts, lastError: causeOf(delivery) }).where(eq(alertDeliveries.id, delivery.id));
   }
 
-  static async delivered(delivery: AlertDelivery): Promise<void> {
-    auditEmail(delivery, 'SUCCESS');
+  static async delivered(delivery: DeliveryRecord): Promise<void> {
+    auditSent(delivery, 'SUCCESS');
     await db.delete(alertDeliveries).where(settledBy(delivery));
   }
 
   static async failed(delivery: FailedDelivery): Promise<void> {
-    const { alert, action, channelId, attempts } = delivery;
-    auditEmail(delivery, 'FAILURE');
+    const { alert, action, channelId, cleared, attempts } = delivery;
+    auditSent(delivery, 'FAILURE');
     await db.transaction(async (tx) => {
       await markFailed(tx, delivery);
       await EventService.createInTx(tx, {
         level: 'ERROR', name: EVENT_NAME.ALERT_DELIVERY_FAILED, outcome: 'FAILURE', userId: null, channelId, serverId: null, ipAddress: null,
         attributes: {
-          alertId: alert.id, alertName: alert.name, actionType: action.actionType, attempts, error: causeOf(delivery), ...targetOf(action),
+          alertId: alert.id, alertName: alert.name, actionType: action.actionType, cleared, attempts, error: causeOf(delivery), ...targetOf(action),
         },
       });
     });
   }
 
-  static async dropped({ id, alert, channelId }: AlertDelivery): Promise<void> {
-    logger.info({ alertId: alert.id, channelId }, 'A failed alert is not sent again: its action or the alert was removed or switched off');
+  static async dropped({ id, alert, channelId }: DeliveryRecord): Promise<void> {
+    logger.info({ alertId: alert.id, channelId }, 'An alert is not sent, or not again: its action or the alert was removed or switched off, or it said that an alert is over which is not');
     await db.delete(alertDeliveries).where(eq(alertDeliveries.id, id));
   }
 
-  static async currentAction({ action }: AlertDelivery): Promise<AlertAction | null> {
+  static async currentAction({ action }: DeliveryRecord): Promise<AlertAction | null> {
     const [row] = await db.select({ action: alertActions, enabled: alerts.enabled }).from(alertActions)
       .innerJoin(alerts, eq(alerts.id, alertActions.alertId)).where(eq(alertActions.id, action.id));
     return row?.enabled === true ? toAction(row.action) : null;
@@ -103,10 +106,11 @@ export class AlertDeliveryService {
       for (const { delivery: { id, alertId, channelId, attempts, lastError }, alertName, action } of rows) {
         const last = lastError === null ? '' : `. The last try: ${lastError}`;
         const cutShort: FailedDelivery = {
-          id, alert: { id: alertId, name: alertName }, action: toAction(action), channelId, subject: '', body: '',
+          id, alert: { id: alertId, name: alertName }, action: toAction(action), channelId,
+          cleared: null,
           // The row is written just before the first try.
           attempts: Math.max(attempts, 1),
-          error: new Error(`The server ended before the alert was known to be delivered${last}`),
+          error: new Error(`The server ended before the alert, or the message that it is over, was known to be delivered${last}`),
         };
         AlertDeliveryService.report(cutShort, true);
         const recorded = await tryCatch(AlertDeliveryService.failed(cutShort));

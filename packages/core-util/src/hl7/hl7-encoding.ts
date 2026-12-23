@@ -45,7 +45,7 @@ export function encodingCharsString(enc: Hl7Encoding): string {
   return `${enc.componentSep}${enc.repetitionSep}${enc.escapeChar}${sub}`;
 }
 
-function escapeRegex(char: string): string {
+export function escapeRegex(char: string): string {
   return char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 

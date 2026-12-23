@@ -56,6 +56,8 @@ const backupCodeTemplateSchema = z.object({
 });
 
 const backupAlertActionSchema = z.object({
+  /** Backups before webhooks have none. */
+  id: idSchema.optional(),
   actionType: z.string(),
   recipients: z.array(z.string()),
   properties: z.record(z.string(), z.unknown()).nullable(),
