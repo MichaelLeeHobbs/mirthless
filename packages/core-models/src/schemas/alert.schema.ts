@@ -137,6 +137,8 @@ const webhookActionSchema = z.object({
   signingSecret: z.string().refine(isSigningSecret, 'A signing secret is whsec_ and then 24 to 64 random bytes in base64').nullable().optional(),
   /** It can quote a message, and so hold PHI. */
   includeErrorText: z.boolean(),
+  /** Also sends once the alert is over (D-529). A channel error has no end, so nothing is sent for one. */
+  whenCleared: z.boolean(),
   body: z.string().min(1).max(10_000),
 });
 
@@ -150,6 +152,7 @@ export const webhookPropertiesSchema = z.object({
   hasKey: z.boolean(),
   hasSigningSecret: z.boolean(),
   includeErrorText: z.boolean(),
+  whenCleared: z.boolean().default(false),
   body: z.string(),
 });
 

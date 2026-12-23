@@ -73,6 +73,7 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 | MON-DLV-07 | The system shall record every alert delivery that did not succeed, including one a server stop cut short, with the alert, channel, action, recipient or target and cause, where a person who may read events finds it, and mark the alert until that action delivers again or is changed. | P1 | Test | Proposed |
 | MON-DLV-08 | The system shall not put message content, attachments or map values into an alert; the only text from a message an alert may carry is the failure's error text. | P1 | Test | Proposed |
 | MON-DLV-09 | The system shall leave the error text out of every push alert, and out of a web request alert unless the person setting it up has turned it on after a warning that it can hold PHI. | P1 | Test | Proposed |
+| MON-DLV-10 | The system shall, when the person setting up a web request alert on a queue, a failure rate or a silence asks for it, send one more request with the same incident key once the condition is over, never before an earlier request of that alert that is still being tried and never once the condition has come back. | P2 | Test | Proposed |
 
 - MON-DLV-01: source: docs/user/capabilities.md "Alert by email on channel errors" (Yes); D-064, D-068, D-275 (template names).
 - MON-DLV-02: source: D-217 ("refuses the channel the alert is about").
@@ -83,6 +84,7 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 - MON-DLV-07: source: #336 ("a failed delivery of any action type leaves a record naming the cause"); a delivery cut short by a stop is the drafter's reading of the same rule. The mark is D-527's.
 - MON-DLV-08: source: docs/user/access-control.md `alerts:write` ("Alert emails carry the error text of the failure"); #147 and #336; the alert template names in code.
 - MON-DLV-09: source: #147 ("No PHI in the payload"); #336 ("No message text by default"). Email's default text does carry the error text (docs/user/access-control.md `alerts:write`), and no source says otherwise.
+- MON-DLV-10: source: #336 ("clearing"); D-529, which also says when none is sent.
 
 ## Health (PRB)
 

@@ -567,11 +567,11 @@ function restoreAlertActions(items: readonly BackupAlertAction[], existing: read
       actions.push(restoreAlertAction(item));
       continue;
     }
-    const { host, headerNames, method, includeErrorText, body, hasKey, hasSigningSecret } = webhookPropertiesSchema.parse(item.properties);
+    const { host, headerNames, method, includeErrorText, whenCleared, body, hasKey, hasSigningSecret } = webhookPropertiesSchema.parse(item.properties);
     const there = existing.find(({ id, actionType }) => id === item.id && actionType === 'WEBHOOK');
     const now = there && webhookPropertiesSchema.parse(there.properties);
     if (!isDeepStrictEqual([now?.host, now?.headerNames, now?.hasKey, now?.hasSigningSecret], [host, headerNames, hasKey, hasSigningSecret])) leftOut.push(host);
-    else actions.push({ id: item.id, type: 'WEBHOOK', method, headers: headerNames.map((name) => ({ name })), includeErrorText, body });
+    else actions.push({ id: item.id, type: 'WEBHOOK', method, headers: headerNames.map((name) => ({ name })), includeErrorText, whenCleared, body });
   }
   return { actions, leftOut };
 }

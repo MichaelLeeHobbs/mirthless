@@ -22,6 +22,7 @@ export interface WebhookFormValues {
   readonly key: SecretValue;
   readonly signingSecret: SecretValue;
   readonly includeErrorText: boolean;
+  readonly whenCleared: boolean;
   readonly body: string;
 }
 
@@ -38,16 +39,16 @@ export interface ActionFormValues {
 export const NO_SECRET: SecretValue = { typed: '', stored: false };
 
 const NEW_WEBHOOK: WebhookFormValues = {
-  url: '', host: null, method: 'POST', headers: [], key: NO_SECRET, signingSecret: NO_SECRET, includeErrorText: false, body: DEFAULT_WEBHOOK_BODY,
+  url: '', host: null, method: 'POST', headers: [], key: NO_SECRET, signingSecret: NO_SECRET, includeErrorText: false, whenCleared: false, body: DEFAULT_WEBHOOK_BODY,
 };
 
 export const NEW_ACTION: ActionFormValues = { type: 'EMAIL', recipients: [], channelId: '', webhook: NEW_WEBHOOK };
 
 function webhookFormValues(properties: Record<string, unknown> | null): WebhookFormValues {
-  const { host, method, headerNames, hasKey, hasSigningSecret, includeErrorText, body } = webhookPropertiesSchema.parse(properties);
+  const { host, method, headerNames, hasKey, hasSigningSecret, includeErrorText, whenCleared, body } = webhookPropertiesSchema.parse(properties);
   return {
     url: '', host, method, headers: headerNames.map((name) => ({ name, value: { typed: '', stored: true } })),
-    key: { typed: '', stored: hasKey }, signingSecret: { typed: '', stored: hasSigningSecret }, includeErrorText, body,
+    key: { typed: '', stored: hasKey }, signingSecret: { typed: '', stored: hasSigningSecret }, includeErrorText, whenCleared, body,
   };
 }
 
@@ -77,10 +78,10 @@ export function bodyProblem({ body, includeErrorText, key }: WebhookFormValues):
 /** One row that was added and left empty is not a header. */
 const isFilled = ({ name, value }: WebhookHeaderValues): boolean => name !== '' || isSet(value);
 
-function toInput({ type, recipients, channelId, webhook }: ActionFormValues): AlertActionInput {
+function toInput({ type, recipients, channelId, webhook }: ActionFormValues, canEnd: boolean): AlertActionInput {
   if (type === 'EMAIL') return { type, recipients: [...recipients] };
   if (type === 'CHANNEL') return { type, recipients: [...recipients], channelId };
-  const { url, method, headers, key, signingSecret, includeErrorText, body } = webhook;
+  const { url, method, headers, key, signingSecret, includeErrorText, whenCleared, body } = webhook;
   return {
     type,
     ...(url.trim() === '' ? {} : { url: url.trim() }),
@@ -89,6 +90,7 @@ function toInput({ type, recipients, channelId, webhook }: ActionFormValues): Al
     key: secretToSend(key),
     signingSecret: secretToSend(signingSecret),
     includeErrorText,
+    whenCleared: whenCleared && canEnd,
     body,
   };
 }
@@ -104,10 +106,11 @@ export type BuiltActions =
   | { readonly actions: AlertActionInput[]; readonly problem: null }
   | { readonly actions: null; readonly problem: string };
 
-export function buildActions(values: readonly ActionFormValues[]): BuiltActions {
+/** `canEnd`: what triggers the alert can be over. */
+export function buildActions(values: readonly ActionFormValues[], canEnd: boolean): BuiltActions {
   const actions: AlertActionInput[] = [];
   for (const [index, action] of values.entries()) {
-    const input = toInput(action);
+    const input = toInput(action, canEnd);
     const problem = action.type === 'WEBHOOK' ? webhookProblem(action.webhook, input) : null;
     if (problem !== null) return { actions: null, problem: `Action ${String(index + 1)}: ${problem}.` };
     actions.push(action.id === undefined ? input : { ...input, id: action.id });

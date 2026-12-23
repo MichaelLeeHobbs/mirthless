@@ -32,7 +32,7 @@ const SIGNING_SECRET = `whsec_${randomBytes(32).toString('base64')}`;
 const PHI = 'MRN-8675309 "refused"\nPID|1';
 
 function inputOf(changes: Partial<WebhookActionInput> = {}): WebhookActionInput {
-  return { type: 'WEBHOOK', url: 'https://hooks.example.org/services/T0/SECRET', method: 'POST', headers: [], includeErrorText: false, body: DEFAULT_WEBHOOK_BODY, ...changes };
+  return { type: 'WEBHOOK', url: 'https://hooks.example.org/services/T0/SECRET', method: 'POST', headers: [], includeErrorText: false, whenCleared: false, body: DEFAULT_WEBHOOK_BODY, ...changes };
 }
 
 let partner: HttpPartner | undefined;
@@ -51,7 +51,7 @@ afterAll(() => { vi.restoreAllMocks(); });
 function deliveryOf(input: WebhookActionInput): AlertDelivery {
   const { properties, sealed } = webhookToStore(input, null);
   return {
-    id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab "feed"' }, channelId: 'ch-1', subject: PHI, body: PHI,
+    id: 'delivery-1', cleared: false, alert: { id: 'alert-1', name: 'Lab "feed"' }, channelId: 'ch-1', subject: PHI, body: PHI,
     action: { id: 'act-1', actionType: 'WEBHOOK', recipients: [], properties, sealed },
     values: {
       alertName: 'Lab "feed"', channelName: 'ADT', channelId: 'ch-1', errorType: 'SOURCE_FILTER', summary: 'Error in the source filter',
@@ -77,9 +77,27 @@ describe('sending a webhook', () => {
     expect(requests[0]).toMatchObject({ method: 'PUT', url: '/services/SECRET', headers: { 'content-type': 'application/json', authorization: 'Bearer abc', 'webhook-id': 'delivery-1' } });
     expect(requests[0]?.headers['webhook-signature']).toBeUndefined();
     expect(JSON.parse(requests[0]?.body ?? '')).toEqual({
-      alert: 'Lab "feed"', channel: 'ADT', channelId: 'ch-1', errorType: 'SOURCE_FILTER', summary: 'Error in the source filter',
+      alert: 'Lab "feed"', channel: 'ADT', channelId: 'ch-1', event: 'trigger', errorType: 'SOURCE_FILTER', summary: 'Error in the source filter',
       time: '2026-12-23T10:00:00.000Z', link: 'https://engine.example.org/channels/ch-1/messages',
     });
+  });
+
+  it('MON-DLV-10: says of the same incident that it began, and then that it is over', async () => {
+    partner = await startPartner({});
+    const delivery = deliveryOf(inputOf({ url: nameOf(partner.url), whenCleared: true, body: '{"event":"${event}","incident":"${dedupKey}"}' }));
+    await sendWebhook(delivery, AbortSignal.timeout(10_000));
+    await sendWebhook({ ...delivery, cleared: true }, AbortSignal.timeout(10_000));
+
+    expect(partner.requests.map(({ body }) => JSON.parse(body) as unknown)).toEqual([{ event: 'trigger', incident: 'alert-1:ch-1' }, { event: 'resolve', incident: 'alert-1:ch-1' }]);
+  });
+
+  it('sends for an action that was saved before it could say that an alert is over', async () => {
+    partner = await startPartner({});
+    const delivery = deliveryOf(inputOf({ url: nameOf(partner.url) }));
+    const { whenCleared: _later, ...properties } = delivery.action.properties ?? {};
+    await sendWebhook({ ...delivery, action: { ...delivery.action, properties } }, AbortSignal.timeout(10_000));
+
+    expect(partner.requests).toHaveLength(1);
   });
 
   it('MON-DLV-09: sends the error text only when it is turned on', async () => {
@@ -179,7 +197,7 @@ describe('storing a webhook', () => {
     const { properties, sealed } = webhookToStore(FULL, null);
 
     expect(properties).toEqual({
-      method: 'POST', host: 'hooks.example.org', headerNames: ['Authorization'], hasKey: true, hasSigningSecret: true, includeErrorText: false, body: DEFAULT_WEBHOOK_BODY,
+      method: 'POST', host: 'hooks.example.org', headerNames: ['Authorization'], hasKey: true, hasSigningSecret: true, includeErrorText: false, whenCleared: false, body: DEFAULT_WEBHOOK_BODY,
     });
     expect(sealed).not.toMatch(/SECRET|Bearer|routing-key|whsec_/);
   });

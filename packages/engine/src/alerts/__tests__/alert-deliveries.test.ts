@@ -10,7 +10,7 @@ const MINUTE = 60 * SECOND;
 const VALUES = { alertName: 'Lab feed', channelName: 'ADT', channelId: 'ch-1', errorType: 'SOURCE_CONNECTOR', summary: 'Error in the source connector', errorMessage: 'It failed', timestamp: undefined };
 
 function deliveryOf(action: AlertAction = EMAIL): AlertDelivery {
-  return { id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab feed' }, action, channelId: 'ch-1', subject: 'Alert: Lab feed', body: 'It failed', values: VALUES };
+  return { id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab feed' }, action, channelId: 'ch-1', subject: 'Alert: Lab feed', body: 'It failed', values: VALUES, cleared: false };
 }
 
 type Send = AlertDeliveriesDeps['send'];
@@ -295,5 +295,113 @@ describe('AlertDeliveries', () => {
 
     expect(sentAfter).toHaveLength(4);
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ errMsg: 'No database', alertId: 'alert-1', channelId: 'ch-1' }), expect.any(String));
+  });
+});
+
+describe('that an alert is over (D-529)', () => {
+  const PAGER: AlertAction = { id: 'act-3', actionType: 'WEBHOOK', recipients: [], properties: { whenCleared: true } };
+  const alertOf = (id: string, action = PAGER): AlertDelivery => ({ ...deliveryOf(action), id });
+  const overOf = (id: string): AlertDelivery => ({ ...alertOf(id), cleared: true });
+  const ids = (deliveries: readonly DeliveryRecord[]): string[] => deliveries.map(({ id }) => id);
+
+  it('is said only after each earlier alert of the action has arrived or was given up', async () => {
+    let up = false;
+    const { deliveries, sent, delivered } = setUp((delivery) => (up || delivery.id === 'second' ? Promise.resolve() : refuse(delivery, new AbortController().signal)));
+    deliveries.start(alertOf('first'));
+    deliveries.start(alertOf('second'));
+    deliveries.start(overOf('over'));
+    await vi.advanceTimersByTimeAsync(5 * SECOND);
+    expect(ids(sent)).toEqual(['first', 'second']);
+    up = true;
+    await vi.advanceTimersByTimeAsync(5 * SECOND);
+
+    expect(ids(delivered)).toEqual(['second', 'first', 'over']);
+  });
+
+  it('waits for no alert of another action or about another channel', async () => {
+    const { deliveries, delivered } = setUp((delivery, signal) => (delivery.cleared ? Promise.resolve() : refuse(delivery, signal)));
+    deliveries.start(alertOf('other action', CHANNEL));
+    deliveries.start({ ...alertOf('other channel'), channelId: 'ch-2' });
+    deliveries.start(overOf('over'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(ids(delivered)).toEqual(['over']);
+  });
+
+  it('is not tried again once it is taken back, and what comes after waits for it no longer', async () => {
+    const { deliveries, sent, noted, failed } = setUp((delivery, signal) => (delivery.cleared ? refuse(delivery, signal) : Promise.resolve()));
+    deliveries.start(overOf('over'));
+    await vi.advanceTimersByTimeAsync(SECOND);
+    expect(deliveries.takeBack('alert-1', 'ch-1')).toBe(true);
+    deliveries.start(alertOf('again'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(noted).toContain('dropped');
+    expect(deliveries.takeBack('alert-1', 'ch-1')).toBe(false);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+
+    expect(ids(sent)).toEqual(['over', 'again']);
+    expect(failed).toEqual([]);
+  });
+
+  it('is taken back only for its own alert and channel, and an alert never is', async () => {
+    const { deliveries, sent } = setUp(refuse);
+    deliveries.start(overOf('over'));
+    deliveries.start({ ...alertOf('alert'), channelId: 'ch-2' });
+    await vi.advanceTimersByTimeAsync(SECOND);
+
+    expect([deliveries.takeBack('alert-2', 'ch-1'), deliveries.takeBack('alert-1', 'ch-2')]).toEqual([false, false]);
+    await vi.advanceTimersByTimeAsync(10 * SECOND);
+    expect(ids(sent)).toEqual(['over', 'alert', 'over', 'alert']);
+  });
+
+  it.each<[string, AlertAction | null, string[]]>([
+    ['goes to where the action leads by then', { ...PAGER, properties: { whenCleared: true, host: 'new' } }, ['first undefined', 'first new', 'over new']],
+    ['is not said when the action is gone or its alert is off', null, ['first undefined']],
+    ['is not said when the action asks for it no more', { ...PAGER, properties: { whenCleared: false, host: 'new' } }, ['first undefined', 'first new']],
+  ])('after the wait for an earlier alert it %s', async (_what, action, expected) => {
+    let tries = 0;
+    const { deliveries, sent } = setUp((delivery, signal) => { tries += 1; return tries === 1 ? refuse(delivery, signal) : Promise.resolve(); }, { currentAction: () => Promise.resolve(action) });
+    deliveries.start(alertOf('first'));
+    deliveries.start(overOf('over'));
+    await vi.advanceTimersByTimeAsync(10 * SECOND);
+
+    expect(sent.map((delivery) => `${delivery.id} ${String(delivery.action.properties?.['host'])}`)).toEqual(expected);
+  });
+
+  it('is not said at all when it is taken back while it waits for an earlier one', async () => {
+    const { deliveries, sent } = setUp(refuse);
+    deliveries.start(alertOf('first'));
+    deliveries.start(overOf('over'));
+    await vi.advanceTimersByTimeAsync(SECOND);
+    deliveries.takeBack('alert-1', 'ch-1');
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+
+    expect(new Set(ids(sent))).toEqual(new Set(['first']));
+  });
+
+  it('has a send that is still going on ended when it is taken back', async () => {
+    const ended: string[] = [];
+    const { deliveries, delivered, reported } = setUp((delivery, signal) => (delivery.cleared
+      ? new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { ended.push(delivery.id); reject(new Error('Ended')); }); })
+      : Promise.resolve()));
+    deliveries.start(overOf('over'));
+    await vi.advanceTimersByTimeAsync(SECOND);
+    deliveries.takeBack('alert-1', 'ch-1');
+    deliveries.start(alertOf('again'));
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+
+    expect(ended).toEqual(['over']);
+    expect(ids(delivered)).toEqual(['again']);
+    expect(reported).toEqual([]);
+  });
+
+  it('is still sent by a stop that ends the wait for the alert before it', async () => {
+    const { deliveries, sent } = setUp((delivery, signal) => (delivery.cleared ? Promise.resolve() : refuse(delivery, signal)));
+    deliveries.start(alertOf('first'));
+    deliveries.start(overOf('over'));
+    await vi.advanceTimersByTimeAsync(SECOND);
+    await deliveries.stop(5 * SECOND);
+
+    expect(ids(sent)).toEqual(['first', 'over']);
   });
 });

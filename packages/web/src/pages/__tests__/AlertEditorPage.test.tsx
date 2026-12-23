@@ -268,9 +268,9 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
   });
 
   describe('a webhook (#336)', () => {
-    const PROPERTIES = { method: 'POST', host: 'hooks.example.org', headerNames: ['Authorization'], hasKey: true, hasSigningSecret: true, includeErrorText: false, body: '{"text":"${summary}"}' };
+    const PROPERTIES = { method: 'POST', host: 'hooks.example.org', headerNames: ['Authorization'], hasKey: true, hasSigningSecret: true, includeErrorText: false, whenCleared: false, body: '{"text":"${summary}"}' };
     const WEBHOOK = { id: 'w1', actionType: 'WEBHOOK', recipients: [], properties: PROPERTIES };
-    const UNCHANGED = { id: 'w1', type: 'WEBHOOK', method: 'POST', headers: [{ name: 'Authorization' }], key: undefined, signingSecret: undefined, includeErrorText: false, body: PROPERTIES.body };
+    const UNCHANGED = { id: 'w1', type: 'WEBHOOK', method: 'POST', headers: [{ name: 'Authorization' }], key: undefined, signingSecret: undefined, includeErrorText: false, whenCleared: false, body: PROPERTIES.body };
     const field = (label: string): HTMLInputElement => screen.getByLabelText<HTMLInputElement>(label);
     const type = (label: string, value: string): void => { fireEvent.change(field(label), { target: { value } }); };
     const press = (name: string): void => { fireEvent.click(screen.getByRole('button', { name })); };
@@ -321,8 +321,22 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
       press('Add header');
       expect(await sentAction()).toEqual({
         id: 'w1', type: 'WEBHOOK', url: 'https://events.pagerduty.com/v2/enqueue', method: 'POST', headers: [], key: 'R0UT1NG', signingSecret: null,
-        includeErrorText: false, body: WEBHOOK_PRESETS.find(({ name }) => name === 'PagerDuty')!.body,
+        includeErrorText: false, whenCleared: false, body: WEBHOOK_PRESETS.find(({ name }) => name === 'PagerDuty')!.body,
       });
+    });
+
+    it('MON-DLV-10: can also send when it is over, for a trigger that ends', async () => {
+      open(['c1'], [WEBHOOK]);
+      expect(screen.queryByRole('switch', { name: 'Also send when it is over' })).toBeNull();
+      pick('Trigger when', 'A started channel receives no messages');
+      fireEvent.click(screen.getByRole('switch', { name: 'Also send when it is over' }));
+      expect(await sentAction()).toEqual({ ...UNCHANGED, whenCleared: true });
+    });
+
+    it('sends that no more once the trigger is one without an end', async () => {
+      open(['c1'], [{ ...WEBHOOK, properties: { ...PROPERTIES, whenCleared: true } }]);
+      fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed 2' } });
+      expect(await sentAction()).toEqual(UNCHANGED);
     });
 
     it('MON-DLV-09: warns of patient data once the error text is turned on, and refuses ${errorMessage} before', async () => {

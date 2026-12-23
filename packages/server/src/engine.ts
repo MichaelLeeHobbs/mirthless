@@ -18,6 +18,7 @@ import {
   prependTemplates,
   AlertDeliveries,
   AlertManager,
+  OpenAlerts,
   UndeliverableError,
   DestinationRedispatcher,
   type RedispatchConfig,
@@ -180,7 +181,7 @@ export interface DeployedChannel {
    */
   readonly resetClaimsOnce: () => Promise<void>;
   /** When the channel last received a message (or last (re)started); drives NO_MESSAGES alerts. */
-  readonly activity: { lastAt: number };
+  readonly activity: { lastAt: number; /** Since the last check for silence. */ received: boolean };
 }
 
 /**
@@ -810,6 +811,8 @@ export class EngineManager {
   });
   private readonly sandbox: SandboxExecutor;
   private readonly serverId: string;
+  /** By channel, so that an alert sent before a deploy is still known to be open after it. */
+  private readonly openAlerts = new Map<string, OpenAlerts>();
   private alertTimer: ReturnType<typeof setInterval> | undefined;
   private queueTimer: ReturnType<typeof setTimeout> | undefined;
   /** The run of each channel, by its signal, whose queues were last checked. */
@@ -974,7 +977,11 @@ export class EngineManager {
       channel, templates, filterTransformerData,
     );
 
-    const alertManager = new AlertManager({ logger, deliver: (delivery) => { this.alertDeliveries.start(delivery); }, channelName: channel.name });
+    const alertManager = new AlertManager({
+      logger, channelName: channel.name,
+      deliver: (delivery) => { this.alertDeliveries.start(delivery); },
+      takeBack: (alertId, channelId) => this.alertDeliveries.takeBack(alertId, channelId),
+    }, this.openAlertsOf(channel.id));
     alertManager.loadAlerts(alertsFor(channel.id, enabledAlerts.value));
 
     const raiseAlert = this.alertRaiser(alertManager);
@@ -1118,12 +1125,13 @@ export class EngineManager {
     const batched = channel.sourceConnectorProperties['processBatch'] === true;
 
     // Used by the source connector and the sendMessage API.
-    const activity = { lastAt: Date.now() };
+    const activity = { lastAt: Date.now(), received: false };
+    const noteReceived = (): void => { Object.assign(activity, { lastAt: Date.now(), received: true }); };
     // Set by a hand-off, a reprocess, and a source whose input is found by it.
     const correlationIdIn = (sourceMap: Record<string, unknown> | undefined): string | undefined =>
       (typeof sourceMap?.['correlationId'] === 'string' ? sourceMap['correlationId'] : undefined);
     const processOne = async (rawContent: string, sourceMap?: Record<string, unknown>, received?: ReceivedMessage, hooks?: MessageHooks): Promise<Result<SourceDispatchOutcome>> => {
-      if (!received) activity.lastAt = Date.now();
+      if (!received) noteReceived();
       // Made here when nothing gave one, for what the message hands on.
       const correlationId = received?.correlationId ?? correlationIdIn(sourceMap) ?? randomUUID();
       let run: MessageRun | undefined;
@@ -1162,7 +1170,7 @@ export class EngineManager {
     };
     /** All of them or none: they are stored to wait, and the sender is told so. */
     const receive = async (parts: readonly string[], sourceMap: Record<string, unknown>, hooks?: MessageHooks): Promise<Result<SourceDispatchOutcome>> => {
-      activity.lastAt = Date.now();
+      noteReceived();
       // The store would keep U+FFFD in its place, and the message be run so.
       const half = parts.map((part) => loneSurrogate(part)).find((found) => found !== null);
       if (half) {
@@ -1413,6 +1421,8 @@ export class EngineManager {
       const enabled = await reading;
       if (!enabled.ok) throw enabled.error;
       for (const { channelId, alertManager } of this.runtimes.values()) alertManager.loadAlerts(alertsFor(channelId, enabled.value));
+      // Also of a channel that is not deployed now: an alert switched off and on again by its next deploy looks unchanged there.
+      for (const [channelId, open] of this.openAlerts) open.keep(alertsFor(channelId, enabled.value));
     });
     this.alertsStale = !read.ok;
     if (!read.ok) logger.error(errorInfo(read.error), 'Changed alerts could not be read: the running channels keep those they have, and it is tried again');
@@ -1430,13 +1440,20 @@ export class EngineManager {
         continue;
       }
       const { channelId, alertManager, activity } = deployed;
-      alertCheck(channelId, 'NO_MESSAGES alert check failed', () => { alertManager.checkSilence(channelId, activity.lastAt, now); });
+      alertCheck(channelId, 'NO_MESSAGES alert check failed', () => {
+        if (activity.received) alertManager.endSilence(channelId, now);
+        activity.received = false;
+        alertManager.checkSilence(channelId, activity.lastAt, now);
+      });
     }
   }
 
   checkErrorRates(now: number = Date.now()): void {
-    for (const { channelId, alertManager } of this.runtimes.values()) {
-      alertCheck(channelId, 'ERROR_RATE alert check failed', () => { alertManager.checkErrorRate(channelId, now); });
+    for (const { channelId, alertManager, runtime } of this.runtimes.values()) {
+      alertCheck(channelId, 'ERROR_RATE alert check failed', () => {
+        if (!SENDS_FROM_QUEUES.has(runtime.getState())) alertManager.forgetRates();
+        alertManager.checkErrorRate(channelId, now);
+      });
     }
   }
 
@@ -2070,6 +2087,12 @@ export class EngineManager {
       const script = (dest.properties as { script: string }).script;
       await this.compileWithTemplates(script, 'destinationDispatcher', templates, `${channel.name}/js-dest-${String(dest.metaDataId)}.js`);
     }
+  }
+
+  private openAlertsOf(channelId: string): OpenAlerts {
+    const open = this.openAlerts.get(channelId) ?? new OpenAlerts();
+    this.openAlerts.set(channelId, open);
+    return open;
   }
 
   private alertRaiser(alertManager: AlertManager): AlertEventHandler {

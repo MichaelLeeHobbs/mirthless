@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { fillPlaceholders, recordLookup } from '@galvanigraph/core-util';
 import type { AlertDelivery, AlertValues } from './alert-deliveries.js';
-import type { LoadedAlert, ChannelErrorEvent } from './alert-evaluator.js';
+import type { AlertAction, LoadedAlert, ChannelErrorEvent } from './alert-evaluator.js';
 
 export interface AlertLogger {
   warn(obj: Record<string, unknown>, message: string): void;
@@ -24,7 +24,23 @@ export function dispatchActions(alert: LoadedAlert, event: ChannelErrorEvent, de
       deps.logger.warn({ alertId: alert.id, alertName: alert.name, channelId: event.channelId }, `Alert "${alert.name}": ${event.errorMessage}`);
       continue;
     }
-    deps.deliver({ id: randomUUID(), alert: { id: alert.id, name: alert.name }, action, channelId: event.channelId, subject, body, values });
+    deps.deliver({ id: randomUUID(), alert: { id: alert.id, name: alert.name }, action, channelId: event.channelId, subject, body, values, cleared: false });
+  }
+}
+
+export function asksWhenCleared({ actionType, properties }: AlertAction): boolean {
+  return actionType === 'WEBHOOK' && properties?.['whenCleared'] === true;
+}
+
+/** Only to a webhook that asks for it: a paging tool closes what the alert opened (D-529). */
+export function dispatchCleared(alert: LoadedAlert, event: ChannelErrorEvent, deps: ActionDispatcherDeps): void {
+  const values = alertValues(alert, event, deps.channelName);
+  for (const action of alert.actions) {
+    if (!asksWhenCleared(action)) continue;
+    deps.deliver({
+      id: randomUUID(), alert: { id: alert.id, name: alert.name }, action, channelId: event.channelId,
+      subject: `Over: ${alert.name}`, body: event.errorMessage, values, cleared: true,
+    });
   }
 }
 

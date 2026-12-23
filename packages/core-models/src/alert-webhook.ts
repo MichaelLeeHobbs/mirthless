@@ -5,6 +5,7 @@ export const WEBHOOK_BODY_VARIABLES = [
   ...ALERT_TEMPLATE_VARIABLES,
   { name: 'link', description: 'Address of the channel\'s messages in this server' },
   { name: 'dedupKey', description: 'The same for every alert of this kind about the same channel, so that a paging tool can put them together' },
+  { name: 'event', description: 'trigger, or resolve once it is over' },
   { name: 'key', description: 'The key entered below, for a service that wants it in the body' },
 ] as const;
 export type WebhookBodyVariable = (typeof WEBHOOK_BODY_VARIABLES)[number]['name'];
@@ -22,6 +23,7 @@ export const DEFAULT_WEBHOOK_BODY = json({
   alert: '${alertName}',
   channel: '${channelName}',
   channelId: '${channelId}',
+  event: '${event}',
   errorType: '${errorType}',
   summary: '${summary}',
   time: '${timestamp}',
@@ -58,7 +60,7 @@ export const WEBHOOK_PRESETS: readonly WebhookPreset[] = [
     hint: 'The URL is https://events.pagerduty.com/v2/enqueue, and the key is the integration key of the service',
     body: json({
       routing_key: '${key}',
-      event_action: 'trigger',
+      event_action: '${event}',
       dedup_key: '${dedupKey}',
       client: 'GalvaniGraph',
       client_url: '${link}',

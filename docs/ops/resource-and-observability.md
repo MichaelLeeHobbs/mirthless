@@ -105,6 +105,17 @@ Add an action of the type **Webhook** to an alert (D-528). It needs `CONTENT_ENC
 - **Secrets.** The URL, header values, key and signing secret are stored encrypted and never shown again, also not in a backup. A saved one stays when you leave its field empty, but only while the scheme, host and port stay the same. After a change of `CONTENT_ENCRYPTION_KEY` enter them again: until then each alert ends in the mark **Not delivered**, which says so.
 - **Second copies.** One that the service took and did not answer in time is sent again. PagerDuty puts alerts with the same `${dedupKey}` together, which is the same for one alert and channel.
 
+An alert on a queue, a failure rate or a silence can also send when it is over: turn on **Also send when it is over** (D-529). The request has the same body, with `${event}` as `resolve` in place of `trigger` and the same `${dedupKey}`. The body for PagerDuty uses both, so the incident closes by itself. A body without `${event}` reads the same both times. Nothing is sent, and the incident stays open until someone closes it, when:
+
+- the server restarted after the alert was sent
+- the alert was changed or switched off meanwhile
+- a destination was removed while messages waited for it: nobody sent them
+- the channel was stopped or undeployed and not started again.
+
+A silence is over when the channel receives a message, not when it starts. A failure rate is over only when messages came and few enough of them failed, also when they are too few for an alert. After a start or a deploy that is known only once a whole window has passed.
+
+When the trouble comes back before the service took the message that it is over, that message is not sent. When it comes back later, the service hears of it with the next alert: after the re-alert interval, and never once the most alerts were sent. So leave **Max Alerts** empty for an alert that closes incidents.
+
 To check who sent a request, enter a signing secret: `whsec_` and then the output of `openssl rand -base64 32`. Each request then has `webhook-id`, `webhook-timestamp` and `webhook-signature` by the [Standard Webhooks](https://www.standardwebhooks.com/) scheme, for which there are libraries in most languages. Check the raw body, refuse an old timestamp, and leave out an id you have seen.
 
 ## When an alert does not arrive
@@ -113,7 +124,7 @@ Each action of an alert is sent by itself, so a mail server that is away does no
 
 An email to a slow mail server goes on until the next try, which ends it. When the mail server takes it before then, the alert was delivered and is not sent again. One that takes longer can get the alert more than once.
 
-After the last try the alert has the mark **Not delivered** on the Alerts page, with the time and the cause, and the action has it in the editor. The mark goes when that action delivers again or is changed. The server also writes an `ALERT_DELIVERY_FAILED` event, with the recipients, the target channel or the host of the webhook, and an ERROR line, `An alert was not delivered`. Each earlier try that failed is a WARN line, `An alert was not delivered yet: it is tried again`. Both lines are written at once, also when the database is away and the event and the mark come later or not at all. Watch for the ERROR line with whatever reads your logs: a mail server that is down cannot tell you so by email. None of these holds the text of the alert, which can hold patient data.
+After the last try the alert has the mark **Not delivered** on the Alerts page, with the time and the cause, and the action has it in the editor. The mark goes when that action delivers again or is changed. The server also writes an `ALERT_DELIVERY_FAILED` event, with the recipients, the target channel or the host of the webhook, and an ERROR line, `An alert was not delivered`. When only the message that the alert is over did not arrive, the cause says so, and `cleared` is `true` in the event and the line. Each earlier try that failed is a WARN line, `An alert was not delivered yet: it is tried again`. Both lines are written at once, also when the database is away and the event and the mark come later or not at all. Watch for the ERROR line with whatever reads your logs: a mail server that is down cannot tell you so by email. None of these holds the text of the alert, which can hold patient data.
 
 A server that stops gives a try under way 5 seconds, tries nothing again, and records what did not arrive in the same way. After a crash the next start does that. The alert is not sent again, because its text is not kept.
 

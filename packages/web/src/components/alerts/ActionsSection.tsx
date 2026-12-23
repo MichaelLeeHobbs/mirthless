@@ -21,6 +21,8 @@ import { WebhookFields } from './WebhookFields.js';
 interface ActionsSectionProps {
   readonly actions: readonly ActionFormValues[];
   readonly failures: readonly AlertFailure[];
+  /** What triggers the alert can be over. */
+  readonly canEnd: boolean;
   readonly onChange: (actions: readonly ActionFormValues[]) => void;
 }
 
@@ -52,7 +54,7 @@ function RecipientsField({ recipients, onChange }: { readonly recipients: readon
   );
 }
 
-export function ActionsSection({ actions, failures, onChange }: ActionsSectionProps): ReactNode {
+export function ActionsSection({ actions, failures, canEnd, onChange }: ActionsSectionProps): ReactNode {
   const { data, error } = useChannels();
   const channels = data ?? [];
   const targetNote = (channelId: string): string | null => {
@@ -122,7 +124,7 @@ export function ActionsSection({ actions, failures, onChange }: ActionsSectionPr
           {action.type === 'EMAIL' ? (
             <RecipientsField recipients={action.recipients} onChange={(recipients) => { handleUpdate(index, { recipients }); }} />
           ) : action.type === 'WEBHOOK' ? (
-            <WebhookFields values={action.webhook} onChange={(webhook) => { handleUpdate(index, { webhook }); }} />
+            <WebhookFields values={action.webhook} canEnd={canEnd} onChange={(webhook) => { handleUpdate(index, { webhook }); }} />
           ) : (
             <Autocomplete
               options={channels}

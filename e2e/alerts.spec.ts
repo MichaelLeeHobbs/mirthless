@@ -280,10 +280,14 @@ test.describe('Alerts', () => {
 
     await page.getByRole('combobox', { name: 'Method' }).click();
     await page.getByRole('option', { name: 'PUT' }).click();
+    await page.getByRole('combobox', { name: 'Trigger when' }).click();
+    await page.getByRole('option', { name: 'A started channel receives no messages' }).click();
+    await page.getByRole('switch', { name: 'Also send when it is over' }).check();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText('Alert saved successfully.')).toBeVisible();
     const shown = (await Promise.all(answers)).join('\n');
     expect(shown).toContain('hooks.example.test');
+    expect(shown).toContain('"whenCleared":true');
     expect(shown).not.toMatch(/E2E-PATH|E2E-V4LUE|E2E-R0UT1NG/);
   });
 

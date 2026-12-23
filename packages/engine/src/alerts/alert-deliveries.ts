@@ -1,7 +1,7 @@
 import { errorInfo, settleWithin } from '@galvanigraph/core-util';
 import type { AlertTemplateVariable } from '@galvanigraph/core-models';
 import type { AlertAction, LoadedAlert } from './alert-evaluator.js';
-import type { AlertLogger } from './action-dispatcher.js';
+import { asksWhenCleared, type AlertLogger } from './action-dispatcher.js';
 
 export const RETRY_WAITS_MS: readonly number[] = [10_000, 60_000, 300_000];
 export const ATTEMPT_MS = 30_000;
@@ -18,6 +18,8 @@ export interface DeliveryRecord {
   readonly action: AlertAction;
   /** The channel the alert is about. */
   readonly channelId: string;
+  /** It says that the alert is over. Null: a crash cut it short, and which it was is not kept. */
+  readonly cleared: boolean | null;
 }
 
 export type AlertValues = Readonly<Record<AlertTemplateVariable, string | undefined>>;
@@ -42,7 +44,7 @@ export interface DeliveryJournal {
   readonly tried: (failed: FailedDelivery) => Promise<void>;
   readonly delivered: (delivery: DeliveryRecord) => Promise<void>;
   readonly failed: (failed: FailedDelivery) => Promise<void>;
-  /** Its action is gone or its alert is off. */
+  /** Its action is gone, its alert is off, or it says that an alert is over which is not, or not to be told any more. */
   readonly dropped: (delivery: DeliveryRecord) => Promise<void>;
 }
 
@@ -64,28 +66,58 @@ interface FailedAttempt {
   readonly slow?: { readonly sending: Promise<FailedAttempt | null>; readonly end: () => void };
 }
 
+interface UnderWay {
+  readonly delivery: DeliveryRecord;
+  readonly outdated: AbortController;
+}
+
+function sameLine(a: DeliveryRecord, b: DeliveryRecord): boolean {
+  return a.action.id === b.action.id && a.channelId === b.channelId;
+}
+
 /** Each action on its own, so that a mail server that is away holds up no other. */
 export class AlertDeliveries {
-  private readonly underWay = new Set<Promise<void>>();
+  private readonly underWay = new Map<Promise<void>, UnderWay>();
   private readonly stopping = new AbortController();
   private readonly cutShort = new AbortController();
 
   constructor(private readonly deps: AlertDeliveriesDeps) {}
 
+  /** That an alert is over is said after it: else a paging tool opens again what it has closed. */
   start(delivery: AlertDelivery): void {
-    const work = this.deliver(delivery).finally(() => { this.underWay.delete(work); });
-    this.underWay.add(work);
+    const earlier = delivery.cleared ? [...this.underWay].filter(([, { delivery: other }]) => sameLine(delivery, other)).map(([work]) => work) : [];
+    const outdated = new AbortController();
+    const work = (earlier.length === 0 ? this.deliver(delivery, outdated.signal) : this.deliverAfter(earlier, delivery, outdated.signal))
+      .finally(() => { this.underWay.delete(work); });
+    this.underWay.set(work, { delivery, outdated });
+  }
+
+  /** The alert is not over after all. Whether that it is was still under way: then it may not have been told. */
+  takeBack(alertId: string, channelId: string): boolean {
+    const untold = [...this.underWay.values()].filter(({ delivery }) => delivery.cleared && delivery.alert.id === alertId && delivery.channelId === channelId);
+    for (const { outdated } of untold) outdated.abort();
+    return untold.length > 0;
   }
 
   /** No more tries. An attempt under way gets the time to end; what does not arrive is recorded as failed. */
   async stop(ms: number): Promise<void> {
     this.stopping.abort();
-    if (await settleWithin(Promise.all(this.underWay), ms)) return;
+    if (await settleWithin(Promise.all(this.underWay.keys()), ms)) return;
     this.cutShort.abort();
-    await settleWithin(Promise.all(this.underWay), ms);
+    await settleWithin(Promise.all(this.underWay.keys()), ms);
   }
 
-  private async deliver(first: AlertDelivery): Promise<void> {
+  /** The wait can take minutes, in which the action may have changed. */
+  private async deliverAfter(earlier: readonly Promise<void>[], delivery: AlertDelivery, outdated: AbortSignal): Promise<void> {
+    await Promise.all(earlier);
+    if (outdated.aborted) return;
+    const action = await this.actionNow(delivery);
+    if (action === null) return this.note(delivery, (journal) => journal.dropped(delivery));
+    return this.deliver({ ...delivery, action }, outdated);
+  }
+
+  private async deliver(first: AlertDelivery, outdated: AbortSignal): Promise<void> {
+    if (outdated.aborted) return;
     let delivery = first;
     let written = this.note(first, (journal) => journal.opened(first));
     // One after the other: a first record that came after the last would count as a delivery that a crash cut short.
@@ -96,13 +128,14 @@ export class AlertDeliveries {
     await settleWithin(written, DATABASE_MS, this.stopping.signal);
     for (let attempts = 1; ; attempts += 1) {
       const sent = delivery;
-      let failed = await this.attempt(sent);
+      let failed = await this.attempt(sent, outdated);
+      if (failed !== null && outdated.aborted) return note((journal) => journal.dropped(sent));
       const wait = RETRY_WAITS_MS[attempts - 1];
       if (failed !== null && !failed.final && wait !== undefined) {
         const failure = { ...sent, attempts, error: failed.error };
         this.deps.report(failure, false);
         void note((journal) => journal.tried(failure));
-        failed = await this.untilNextTry(failed, wait);
+        failed = await this.untilNextTry(failed, wait, outdated);
       }
       if (failed === null) return note((journal) => journal.delivered(sent));
       failed.slow?.end();
@@ -112,7 +145,7 @@ export class AlertDeliveries {
         return note((journal) => journal.failed(failure));
       }
       const action = await this.actionNow(sent);
-      if (action === null) return note((journal) => journal.dropped(sent));
+      if (action === null || outdated.aborted) return note((journal) => journal.dropped(sent));
       delivery = { ...delivery, action };
     }
   }
@@ -126,9 +159,9 @@ export class AlertDeliveries {
     }
   }
 
-  private async attempt(delivery: AlertDelivery): Promise<FailedAttempt | null> {
+  private async attempt(delivery: AlertDelivery, outdated: AbortSignal): Promise<FailedAttempt | null> {
     const end = new AbortController();
-    const sending = this.deps.send(delivery, end.signal).then(
+    const sending = this.deps.send(delivery, AbortSignal.any([end.signal, outdated])).then(
       () => null,
       (error: unknown) => ({ error, final: error instanceof UndeliverableError }),
     );
@@ -144,18 +177,21 @@ export class AlertDeliveries {
   }
 
   /** What a slow send came to after all, if that settles it: null when the alert arrived. Else the failure, final when the server stops. */
-  private async untilNextTry(failed: FailedAttempt, ms: number): Promise<FailedAttempt | null> {
+  private async untilNextTry(failed: FailedAttempt, ms: number, outdated: AbortSignal): Promise<FailedAttempt | null> {
     const undecided = new Promise<never>(() => undefined);
     const decided = failed.slow?.sending.then((end) => (end === null || end.final ? end : undecided)) ?? undecided;
-    if (await settleWithin(decided, ms, this.stopping.signal)) return decided;
-    if (!this.stopping.signal.aborted) return failed;
+    if (await settleWithin(decided, ms, AbortSignal.any([this.stopping.signal, outdated]))) return decided;
+    if (outdated.aborted || !this.stopping.signal.aborted) return failed;
     return { ...failed, final: true, error: new Error(`The server stopped before another try. The last one: ${errorInfo(failed.error).errMsg}`, { cause: failed.error }) };
   }
 
   private async actionNow(delivery: AlertDelivery): Promise<AlertAction | null> {
     try {
       const reading = this.deps.currentAction(delivery);
-      if (await settleWithin(reading, DATABASE_MS)) return await reading;
+      if (await settleWithin(reading, DATABASE_MS)) {
+        const action = await reading;
+        return action !== null && delivery.cleared && !asksWhenCleared(action) ? null : action;
+      }
       throw new Error(`The database did not answer within ${String(DATABASE_MS / 1_000)} seconds`);
     } catch (error: unknown) {
       this.deps.logger.warn({ ...errorInfo(error), alertId: delivery.alert.id }, 'An alert is sent again as it was: its action could not be read');

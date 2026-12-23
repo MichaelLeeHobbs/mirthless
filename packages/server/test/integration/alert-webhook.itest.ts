@@ -12,11 +12,11 @@ const SECRETS = ['T0-PATH', 'Bearer T0KEN', 'R0UT1NG', SIGNING_SECRET];
 const WEBHOOK: WebhookActionInput = {
   type: 'WEBHOOK', url: 'https://hooks.example.org/services/T0-PATH', method: 'POST',
   headers: [{ name: 'Authorization', value: 'Bearer T0KEN' }], key: 'R0UT1NG', signingSecret: SIGNING_SECRET,
-  includeErrorText: false, body: '{"k":"${key}","s":"${summary}"}',
+  includeErrorText: false, whenCleared: false, body: '{"k":"${key}","s":"${summary}"}',
 };
 /** As the editor sends one that nobody changed. */
-const UNCHANGED: WebhookActionInput = { type: 'WEBHOOK', method: 'POST', headers: [{ name: 'Authorization' }], includeErrorText: false, body: WEBHOOK.body };
-const SHOWN = { method: 'POST', host: 'hooks.example.org', headerNames: ['Authorization'], hasKey: true, hasSigningSecret: true, includeErrorText: false, body: WEBHOOK.body };
+const UNCHANGED: WebhookActionInput = { type: 'WEBHOOK', method: 'POST', headers: [{ name: 'Authorization' }], includeErrorText: false, whenCleared: false, body: WEBHOOK.body };
+const SHOWN = { method: 'POST', host: 'hooks.example.org', headerNames: ['Authorization'], hasKey: true, hasSigningSecret: true, includeErrorText: false, whenCleared: false, body: WEBHOOK.body };
 
 describeIntegration('the webhook of an alert (#336, real Postgres)', () => {
   let mods: ServerModules;
@@ -78,7 +78,7 @@ describeIntegration('the webhook of an alert (#336, real Postgres)', () => {
       const created = await create(WEBHOOK);
       const action = created.actions[0]!;
       const before = await sealedOf(created);
-      const delivery = { id: randomUUID(), alert: { id: created.id, name: created.name }, channelId: randomUUID(), action: { ...action, actionType: 'WEBHOOK' as const } };
+      const delivery = { id: randomUUID(), alert: { id: created.id, name: created.name }, channelId: randomUUID(), cleared: false, action: { ...action, actionType: 'WEBHOOK' as const } };
       await journal.opened(delivery);
       await journal.failed({ ...delivery, attempts: 4, error: new Error('HTTP 503 from hooks.example.org') });
 

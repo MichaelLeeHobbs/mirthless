@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AlertAction, AlertDelivery } from '@galvanigraph/engine';
 
+const set = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/db.js', () => {
   const done = Promise.resolve([]);
-  const db = { delete: () => ({ where: () => done }), transaction: () => done };
+  const db = { delete: () => ({ where: () => done }), transaction: () => done, update: () => ({ set: (values: unknown) => { set(values); return { where: () => done }; } }) };
   return { db, default: db };
 });
 const audit = vi.hoisted(() => vi.fn());
@@ -21,7 +22,7 @@ const WEBHOOK: AlertAction = { id: 'act-3', actionType: 'WEBHOOK', recipients: [
 function deliveryOf(action: AlertAction): AlertDelivery {
   const text = 'PID|1||MRN-8675309';
   return {
-    id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab feed' }, action, channelId: 'ch-1', subject: 'MRN-8675309 was refused', body: text,
+    id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab feed' }, action, channelId: 'ch-1', cleared: false, subject: 'MRN-8675309 was refused', body: text,
     values: { alertName: 'Lab feed', channelName: 'ADT', channelId: 'ch-1', errorType: 'SOURCE_FILTER', summary: 'Error in the source filter', errorMessage: text, timestamp: undefined },
   };
 }
@@ -55,10 +56,16 @@ describe('AlertDeliveryService', () => {
   });
 
   it('logs only the host of a webhook that failed', () => {
-    AlertDeliveryService.report({ ...deliveryOf(WEBHOOK), attempts: 4, error }, true);
+    AlertDeliveryService.report({ ...deliveryOf(WEBHOOK), cleared: true, attempts: 4, error }, true);
 
-    expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actionType: 'WEBHOOK', webhookHost: 'hooks.example.org' }), 'An alert was not delivered');
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actionType: 'WEBHOOK', webhookHost: 'hooks.example.org', cleared: true }), 'An alert was not delivered');
     expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/MRN-8675309|enc:v1|typed into the body/);
+  });
+
+  it('says of a failure that it was only that the alert is over', async () => {
+    await AlertDeliveryService.tried({ ...deliveryOf(WEBHOOK), cleared: true, attempts: 1, error: new Error('Answered with 503') });
+
+    expect(set).toHaveBeenCalledExactlyOnceWith({ attempts: 1, lastError: 'The message that the alert is over: Answered with 503' });
   });
 
   describe('the audit record of an alert email', () => {

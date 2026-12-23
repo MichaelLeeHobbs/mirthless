@@ -3,6 +3,7 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import FormHelperText from '@mui/material/FormHelperText';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -18,6 +19,8 @@ import { useInsertAtCaret, VariableChips } from './VariableChips.js';
 
 interface WebhookFieldsProps {
   readonly values: WebhookFormValues;
+  /** What triggers the alert can be over. */
+  readonly canEnd: boolean;
   readonly onChange: (values: WebhookFormValues) => void;
 }
 
@@ -60,8 +63,8 @@ function HeaderFields({ headers, onChange }: { readonly headers: readonly Webhoo
   );
 }
 
-export function WebhookFields({ values, onChange }: WebhookFieldsProps): ReactNode {
-  const { url, host, method, headers, key, signingSecret, includeErrorText, body } = values;
+export function WebhookFields({ values, canEnd, onChange }: WebhookFieldsProps): ReactNode {
+  const { url, host, method, headers, key, signingSecret, includeErrorText, whenCleared, body } = values;
   const service = WEBHOOK_PRESETS.find((preset) => preset.body === body);
   const update = (changes: Partial<WebhookFormValues>): void => { onChange({ ...values, ...changes }); };
   const { field, insert } = useInsertAtCaret(body, (text) => { update({ body: text }); });
@@ -119,6 +122,18 @@ export function WebhookFields({ values, onChange }: WebhookFieldsProps): ReactNo
           onRemove={() => { update({ signingSecret: NO_SECRET }); }}
         />
       </Stack>
+
+      {canEnd ? (
+        <Box>
+          <FormControlLabel
+            control={<Switch checked={whenCleared} onChange={(_e, checked) => { update({ whenCleared: checked }); }} />}
+            label="Also send when it is over"
+          />
+          <FormHelperText>
+            {'${event} is trigger for the alert and resolve once it is over, and ${dedupKey} is the same for both, so that a paging tool can close what the alert opened. A body without ${event} reads the same both times.'}
+          </FormHelperText>
+        </Box>
+      ) : null}
 
       <Box>
         <FormControlLabel

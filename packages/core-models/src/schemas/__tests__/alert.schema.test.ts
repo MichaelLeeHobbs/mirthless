@@ -386,7 +386,7 @@ describe('alertUuidParamSchema', () => {
 });
 
 describe('a webhook action', () => {
-  const WEBHOOK = { type: 'WEBHOOK', url: 'https://hooks.example.org/T0', method: 'POST', headers: [], includeErrorText: false, body: '{}' };
+  const WEBHOOK = { type: 'WEBHOOK', url: 'https://hooks.example.org/T0', method: 'POST', headers: [], includeErrorText: false, whenCleared: false, body: '{}' };
   const secret = (bytes: number): string => `whsec_${Buffer.alloc(bytes, 7).toString('base64')}`;
   const problem = (changes: Record<string, unknown>): string | undefined => alertActionInputSchema.safeParse({ ...WEBHOOK, ...changes }).error?.issues[0]?.message;
 

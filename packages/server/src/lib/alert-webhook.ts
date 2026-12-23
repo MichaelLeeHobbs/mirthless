@@ -106,7 +106,7 @@ export function webhookToStore(input: WebhookActionInput, before: StoredBefore |
     key: keep(input.key, stored?.key, 'the key'),
     signingSecret: keep(input.signingSecret, stored?.signingSecret, 'the signing secret'),
   };
-  const { method, includeErrorText, body } = input;
+  const { method, includeErrorText, whenCleared, body } = input;
   const problem = webhookBodyProblem(body, { includeErrorText, hasKey: secrets.key !== null });
   if (problem !== null) throw invalid(problem);
   // Encrypted again, the same text reads as another: the action would count as changed.
@@ -114,7 +114,7 @@ export function webhookToStore(input: WebhookActionInput, before: StoredBefore |
   return {
     properties: {
       method, host: url.host, headerNames: secrets.headers.map(({ name }) => name),
-      hasKey: secrets.key !== null, hasSigningSecret: secrets.signingSecret !== null, includeErrorText, body,
+      hasKey: secrets.key !== null, hasSigningSecret: secrets.signingSecret !== null, includeErrorText, whenCleared, body,
     },
     sealed: unchanged ? before.sealed : seal(secrets),
   };
@@ -131,13 +131,14 @@ function signedHeaders(id: string, body: string, secret: string | null): Record<
   return { ...identified, 'webhook-signature': `v1,${createHmac('sha256', key).update(`${id}.${timestamp}.${body}`).digest('base64')}` };
 }
 
-function bodyOf({ alert, channelId, values }: AlertDelivery, { body, includeErrorText }: WebhookProperties, key: string | null): string {
+function bodyOf({ alert, channelId, values, cleared }: AlertDelivery, { body, includeErrorText }: WebhookProperties, key: string | null): string {
   const filled = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value ?? ''])) as Record<keyof typeof values, string>;
   return fillWebhookBody(body, {
     ...filled,
     errorMessage: includeErrorText ? filled.errorMessage : '',
     link: new URL(`/channels/${channelId}/messages`, config.FRONTEND_URL).href,
     dedupKey: `${alert.id}:${channelId}`,
+    event: cleared ? 'resolve' : 'trigger',
     key: key ?? '',
   });
 }

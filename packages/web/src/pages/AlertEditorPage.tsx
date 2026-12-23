@@ -65,6 +65,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
   /** Of the alert the form was filled from. */
   const [revision, setRevision] = useState(0);
   const [trigger, setTrigger] = useState<TriggerFormValues>(DEFAULT_TRIGGER);
+  const canEnd = trigger.type !== 'CHANNEL_ERROR';
   // null: every channel. The API says that with an empty list, which here means that none is chosen yet.
   const [channelIds, setChannelIds] = useState<readonly string[] | null>(null);
   const [actions, setActions] = useState<readonly ActionFormValues[]>([]);
@@ -160,7 +161,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
       return;
     }
 
-    const { actions: actionsPayload, problem: actionProblem } = buildActions(actions);
+    const { actions: actionsPayload, problem: actionProblem } = buildActions(actions, canEnd);
     if (actionsPayload === null) {
       setSaveError(actionProblem);
       return;
@@ -316,7 +317,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
         <ChannelsSection channelIds={channelIds} onChange={handleChannelIdsChange} />
 
         <Divider sx={{ my: 3 }} />
-        <ActionsSection actions={actions} failures={alert?.failures ?? []} onChange={handleActionsChange} />
+        <ActionsSection actions={actions} failures={alert?.failures ?? []} canEnd={canEnd} onChange={handleActionsChange} />
 
         <Divider sx={{ my: 3 }} />
         <TemplatesSection values={templates} onChange={handleTemplatesChange} />
