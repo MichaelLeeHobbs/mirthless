@@ -58,6 +58,7 @@ vi.mock('../../lib/db.js', () => ({
 }));
 
 vi.mock('drizzle-orm', () => ({
+  sql: vi.fn(),
   eq: vi.fn((_col: unknown, val: unknown) => ({ type: 'eq', val })),
   inArray: vi.fn((_col: unknown, vals: unknown) => ({ type: 'inArray', vals })),
 }));

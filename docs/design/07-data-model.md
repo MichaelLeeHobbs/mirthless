@@ -164,6 +164,7 @@ export const channelFilters = pgTable('channel_filters', {
 export const filterRules = pgTable('filter_rules', {
   id: uuid('id').primaryKey().defaultRandom(),
   filterId: uuid('filter_id').notNull().references(() => channelFilters.id, { onDelete: 'cascade' }),
+  key: varchar('key', { length: 8 }).notNull().default(sql`substr(gen_random_uuid()::text, 1, 8)`), // kept by a save, an export and an import (D-621)
   sequenceNumber: integer('sequence_number').notNull(),
   enabled: boolean('enabled').notNull().default(true),
   operator: varchar('operator', { length: 10 }).notNull().default('AND'), // 'AND' | 'OR'
@@ -199,6 +200,7 @@ export const channelTransformers = pgTable('channel_transformers', {
 export const transformerSteps = pgTable('transformer_steps', {
   id: uuid('id').primaryKey().defaultRandom(),
   transformerId: uuid('transformer_id').notNull().references(() => channelTransformers.id, { onDelete: 'cascade' }),
+  key: varchar('key', { length: 8 }).notNull().default(sql`substr(gen_random_uuid()::text, 1, 8)`), // as in filter_rules (D-621)
   sequenceNumber: integer('sequence_number').notNull(),
   enabled: boolean('enabled').notNull().default(true),
   name: varchar('name', { length: 255 }),
