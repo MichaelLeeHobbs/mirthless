@@ -3,10 +3,10 @@
 
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { login } from './fixtures/auth.js';
-import { adminApi, getData, postData, removeChannelsNamed } from './fixtures/api.js';
+import { adminApi, deployAndStart, getData, postData, removeChannelsNamed } from './fixtures/api.js';
 
 const PREFIX = 'E2E Script Test Run';
-const NAMES = { raw: `${PREFIX} Raw`, delimited: `${PREFIX} Delimited`, hl7: `${PREFIX} HL7`, whole: `${PREFIX} Whole Channel` } as const;
+const NAMES = { raw: `${PREFIX} Raw`, delimited: `${PREFIX} Delimited`, hl7: `${PREFIX} HL7`, whole: `${PREFIX} Whole Channel`, replay: `${PREFIX} Replay` } as const;
 
 const STEP = 'Step under test';
 
@@ -153,5 +153,32 @@ test.describe('Script test run in the channel editor', () => {
     await expect(content).toContainText('ORDER-17');
     await expect(content).toContainText('order-17');
     expect(await getData<{ total: number }>(api, `/channels/${id}/messages`)).toMatchObject({ total: 0 });
+  });
+
+  test('CHAN-TEST-07: the messages that came in show what a change of a script does to them', async ({ page }) => {
+    const id = await createChannel(NAMES.replay, 'RAW', 'return String(msg).toUpperCase();', {}, {
+      enabled: true, destinations: [{ name: 'Lab', connectorType: 'JAVASCRIPT', properties: { script: "return 'taken';" } }],
+    });
+    await deployAndStart(api, id);
+    for (const content of ['order-17', '42']) await postData(api, `/channels/${id}/send-message`, { content });
+    await page.goto(`/channels/${id}`);
+    await page.getByRole('tab', { name: 'Tests' }).click();
+    const compare = page.getByRole('button', { name: 'Compare', exact: true });
+    await compare.click();
+    await expect(page.getByText('2 of 2 messages came out the same')).toBeVisible(RUN_WAIT);
+
+    await openStep(page);
+    await typeInto(page, page.getByRole('group', { name: `${STEP} script` }), 'return String(msg);');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Channel saved successfully.')).toBeVisible();
+    await page.getByRole('tab', { name: 'Tests' }).click();
+    await compare.click();
+    await expect(page.getByText('1 of 2 messages came out the same, 1 differs')).toBeVisible(RUN_WAIT);
+
+    await page.getByRole('table', { name: 'Messages to look at' }).getByRole('button', { name: /^Message/ }).click();
+    const content = page.getByRole('dialog').getByRole('group', { name: 'Lab: Content', exact: true });
+    await expect(content).toContainText('ORDER-17', RUN_WAIT);
+    await expect(content).toContainText('order-17');
+    expect(await getData<{ total: number }>(api, `/channels/${id}/messages`)).toMatchObject({ total: 2 });
   });
 });

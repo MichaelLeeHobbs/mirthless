@@ -29,6 +29,7 @@ import { StatusChip } from '../../common/StatusChip.js';
 import { EmptyState } from '../../common/states/EmptyState.js';
 import { ErrorState } from '../../common/states/ErrorState.js';
 import { LoadingBlock, TableSkeleton } from '../../common/states/LoadingState.js';
+import { CompareMessages } from './CompareMessages.js';
 import { TestCaseEditor } from './TestCaseEditor.js';
 import { whatDiffers, type TestedChannel } from './tested-channel.js';
 
@@ -202,6 +203,8 @@ export function TestsTab({ channel: saved, hasUnsavedChanges, onDirtyChange }: T
       </Box>
       {hasUnsavedChanges ? <Alert severity="info" sx={{ mb: 2 }}>The channel has unsaved changes. A test does not see them until you save the channel.</Alert> : null}
       {open === null ? <CaseList channel={channel} runs={runs} run={run} onRun={start} onOpen={(id) => { setOpen({ id }); }} /> : null}
+      {/* Kept while a case is open, so that a comparison goes on. One of another revision says nothing of this one. */}
+      <Box hidden={open !== null}><CompareMessages key={saved.revision} channel={channel} /></Box>
       {open !== null && open.id === null ? <TestCaseEditor {...editor} stored={null} /> : null}
       {open !== null && open.id !== null ? <StoredCase {...editor} id={open.id} /> : null}
     </Box>

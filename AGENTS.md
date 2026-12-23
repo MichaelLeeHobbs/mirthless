@@ -45,7 +45,7 @@ Do NOT build features, abstractions, or flexibility that aren't explicitly requi
   - `isHostValue`, `thrownText` and `ownString` in `engine/src/sandbox/sandbox-value.ts` (the first two exported from `@galvanigraph/engine`): whether a thrown value can be read without running a script's getters or Proxy traps, its text when a script may have made it, and its own `message` or `code` (D-329). `scriptReturnText` there (exported too): what a script returned, as text, which for a parsed message is its own text and not JSON, or undefined for nothing. `MessageText` in `script-input.ts` beside it is the only way to give a script a message of a data type; the sandbox reads it.
   - `isScriptEnded` in `engine/src/sandbox/script-process-handle.ts` (exported too): whether a script failed because its process was ended. What it had done by then is not known, so nothing runs it again by itself (D-574).
   - `inTestTurn` in `server/src/lib/test-turn.ts`: a test of a script or a channel waits its turn in it, one at a time per server, and `untilCallerLeaves` in `controller-helpers.ts` is the signal that ends one nobody waits for. `runCaseInProcess` in `server/src/channel-test/case-process.ts` runs a test of a channel, and `channelDetail` in `server/test/channel-detail.ts` makes a channel for a test without a database (D-603).
-  - `testDifferences`, `testVerdict` and `missingCount` in `core-util/src/channel-test-differences.ts`: what came out of a test of a channel beside what its case expects, and whether it passed (D-604). `auditContext` in `server/src/lib/controller-helpers.ts`: who asks, for the audit log.
+  - `testDifferences`, `testVerdict` and `missingCount` in `core-util/src/channel-test-differences.ts`: what came out of a test of a channel beside what its case expects, and whether it passed (D-604). `resultDifferences` there compares two whole results, for a replay of stored messages, which `storedCase` in `server/src/channel-test/stored-case.ts` makes cases of (D-607). `runUnlessBusy` in `server/src/services/channel-test-run.ts` runs one of many. `auditContext` in `server/src/lib/controller-helpers.ts`: who asks, for the audit log.
   - `identifyingFields` in `web/src/lib/identifying-fields.ts`: the fields of an HL7 message that can name a person, with their values, to be looked at before a text is kept. `web/src/lib/test-case-form.ts` is a test case while it is edited, and `ResultSection` in `web/src/components/editors/ResultSection.tsx` a part of a test's result (D-605).
   - `readScriptLog` and `withScriptLogRun` in `core-models/src/scripting/script-log.ts`: what a connector's scripts logged, as it is stored with the message, and that text after another run (D-387). `ScriptRunLog` in `engine/src/sandbox/script-run-log.ts` keeps one run's lines and passes them on; `serverScriptLog` in `server/src/lib/script-log.ts` writes them to the server log while that is on.
   - `parseDate`, `formatDate`, `parseHl7Time`, `formatHl7Time`, `addToDate` and `ageAt` in `core-util/src/dates`: dates by a pattern, HL7 timestamps with their precision, and calendar arithmetic, each in a time zone (D-530). Their errors never repeat the text, which may be a birth date. `wallTime`, `instantOf` and `utcOf` there turn an instant into what a clock in a zone shows and back, and `serverTimeZone` and `runsInZone` say what zone Node runs in (D-531).
@@ -217,9 +217,9 @@ Tests are mandatory, not optional. This is healthcare software.
 | engine | 96 | 92 | 97 | 97 |
 | core-util | 95 | 89 | 96 | 97 |
 | connectors | 96 | 93 | 95 | 97 |
-| server | 57 | 58 | 71 | 57 |
+| server | 74 | 73 | 76 | 75 |
 | core-models | 79 | 87 | 90 | 79 |
-| web | 77 | 76 | 71 | 79 |
+| web | 83 | 82 | 78 | 84 |
 
 The server number is low because the controllers, `engine.ts` and several services have few unit tests (the Postgres integration and Playwright suites exercise some of that code but are not counted here). The web number is low because most pages have no component tests of their actions and dialogs. Raising both is on `docs/progress/ROADMAP.md`.
 

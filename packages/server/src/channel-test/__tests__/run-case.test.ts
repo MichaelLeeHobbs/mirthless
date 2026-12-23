@@ -3,15 +3,16 @@ import { channelTestCaseSchema, MAX_TEST_CALLS, type ChannelTestCaseInput, type 
 import { channelDetail, type DetailFields } from '../../../test/channel-detail.js';
 import { bundleOf } from '../../../test/deployment-bundle.js';
 import { caseJob, configurationNotGiven } from '../case-job.js';
-import { runCase } from '../run-case.js';
+import { runCase, type ReplayOf } from '../run-case.js';
 
 const TIME = '2026-12-24T08:30:00.000Z';
 
 type Case = Partial<ChannelTestCaseInput>;
 
-async function run(fields: DetailFields, given: Case = {}, globalScripts: Readonly<Record<string, string>> = {}): Promise<ChannelTestResult> {
+async function run(fields: DetailFields, given: Case = {}, globalScripts: Readonly<Record<string, string>> = {}, replayOf?: ReplayOf): Promise<ChannelTestResult> {
   const parsed = channelTestCaseSchema.parse({ input: 'hello', time: TIME, ...given });
-  return runCase(await caseJob(bundleOf(channelDetail(fields), { globalScripts }), parsed, []));
+  const job = await caseJob(bundleOf(channelDetail(fields), { globalScripts }), parsed, []);
+  return runCase(replayOf === undefined ? job : { ...job, replayOf });
 }
 
 describe('A message through a whole channel', () => {
@@ -60,6 +61,25 @@ describe('A message through a whole channel', () => {
     }, { answers: [{ metaDataId: 1, status: 'SENT', content: 'taken' }] });
 
     expect(result).toMatchObject({ outcome: 'PROCESSED', reply: { status: 'PROCESSED', queued: true }, destinations: [{ status: 'SENT', response: 'taken for 7' }] });
+  });
+
+  it('gives the scripts the HTTP status and headers of an answer', async () => {
+    const result = await run({ destinations: [{ name: 'Lab', responseTransformer: "const { statusCode, headers } = responseMap['Lab']; return statusCode + ' ' + headers.location;" }] }, {
+      answers: [{ metaDataId: 1, status: 'SENT', statusCode: 201, headers: { location: '/orders/7' } }],
+    });
+    expect(result.destinations).toMatchObject([{ status: 'SENT', response: '201 /orders/7' }]);
+  });
+
+  it('says what the settings of the source name, which it makes its answer of', async () => {
+    const source = { transformer: "$c('code', 201);" };
+    const sourceConnectorProperties = { responseStatusCode: '${code}', responseHeaders: { 'X-Note': '${gone}' } };
+    expect((await run({ channel: { sourceConnectorProperties }, source, destinations: [{}] })).reply).toEqual({ status: 'PROCESSED', response: null, queued: false, variables: { code: 201 } });
+    expect((await run({ channel: { sourceConnectorProperties, responseMode: 'AUTO_BEFORE' }, source, destinations: [{}] })).reply).not.toHaveProperty('variables');
+  });
+
+  it('has the ids of the message that is replayed', async () => {
+    const result = await run({ destinations: [{ connectorType: 'JAVASCRIPT', properties: { script: "return connectorMessage.messageId + ' ' + connectorMessage.correlationId;" } }] }, {}, {}, { messageId: 41, correlationId: 'corr' });
+    expect(result.destinations[0]).toMatchObject({ response: '41 corr', error: null });
   });
 
   it('leaves a send that failed on the queue, as its partner may come back', async () => {
@@ -146,6 +166,13 @@ describe('The maps of a test', () => {
     }, { maps: { globalChannel: { b: 'case' }, global: { site: 'east' }, configuration: { 'lab.host': 'h1' } } }, { deploy: "$g('all', 'every');" });
 
     expect(result.destinations).toMatchObject([{ content: 'deploy,case,east,east,every,h1' }]);
+  });
+
+  it('of the server are as the deploy scripts leave them, for a message that is replayed', async () => {
+    const result = await run({
+      scripts: { DEPLOY: "$g('table', 'new'); $g('seen', $g('live'));" }, destinations: [{ transformer: "msg = [$g('table'), $g('seen')].join();" }],
+    }, { maps: { global: { table: 'old', live: 'yes' } } }, {}, { messageId: 41, correlationId: 'corr' });
+    expect(result.destinations[0]!.content).toBe('new,yes');
   });
 
   it('are not reached when a deploy script fails', async () => {

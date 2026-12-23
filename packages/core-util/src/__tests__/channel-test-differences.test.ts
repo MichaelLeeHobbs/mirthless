@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelTestResult, ExpectedTestResult } from '@galvanigraph/core-models';
-import { testDifferences, testVerdict } from '../channel-test-differences.js';
+import { resultDifferences, testDifferences, testVerdict } from '../channel-test-differences.js';
 
 const NOTHING_MISSING = { calls: [], answers: [], configuration: [] };
 const RESULT: ChannelTestResult = {
@@ -35,6 +35,51 @@ describe('A result, beside what its case expects', () => {
     const unread = { ...RESULT, destinations: [{ ...RESULT.destinations[0]!, variables: null }] };
     expect(testDifferences({ destinations: [{ metaDataId: 2, variables: { mrn: null } }] }, unread)).toEqual([{ metaDataId: 2, what: 'variables', expected: { mrn: null }, actual: null }]);
     expect(testDifferences({ destinations: [{ metaDataId: 2, status: 'SENT' }] }, unread)).toEqual([]);
+  });
+});
+
+describe('The results of two versions', () => {
+  const [LAB] = RESULT.destinations;
+  const between = (after: Partial<ChannelTestResult>, before: Partial<ChannelTestResult> = {}): readonly unknown[] =>
+    resultDifferences({ ...RESULT, ...before }, { ...RESULT, ...after }).map(({ metaDataId, what }) => [metaDataId, what]);
+
+  it('do not differ for the order of keys, how long they took, what was logged or a name', () => {
+    expect(between({ durationMs: 9, logs: [{ at: 0, script: 's', level: 'INFO', text: 'x' }], metadata: { at: { a: 2, b: 1 }, mrn: '7' }, destinations: [{ ...LAB!, name: 'Lab 2', variables: { mrn: '7' } }] })).toEqual([]);
+  });
+
+  it('differ in everything that one of them gives and the other does not', () => {
+    expect(between({
+      outcome: 'ERROR', error: 'bad', calls: [{ at: 0, kind: 'dbQuery', target: 'x', passed: 1 }], reply: null, metadata: { constructor: 'x' },
+      destinations: [{ ...LAB!, status: 'ERROR', content: null, variables: { visit: '1' }, response: 'no', error: 'down' }],
+    })).toEqual([
+      [null, 'outcome'], [null, 'error'], [null, 'calls'], [null, 'reply.status'], [null, 'reply.response'], [null, 'reply.queued'],
+      [2, 'status'], [2, 'content'], [2, 'response'], [2, 'error'], [2, 'variables.mrn'], [2, 'variables.visit'], [null, 'metadata.mrn'], [null, 'metadata.at'], [null, 'metadata.constructor'],
+    ]);
+    expect(between({}, { reply: null })).toEqual([[null, 'reply.status'], [null, 'reply.response'], [null, 'reply.queued']]);
+  });
+
+  it('take a destination that one does not have for one that gets nothing', () => {
+    const off = { metaDataId: 3, name: 'New', status: 'NOT_ROUTED', content: null, variables: {}, response: null, error: null } as const;
+    expect(between({ destinations: [LAB!, off] })).toEqual([]);
+    const filtered = { destinations: [LAB!, { ...off, status: 'FILTERED' }] } as const;
+    expect(between(filtered)).toEqual([]);
+    expect(between({}, filtered)).toEqual([]);
+    expect(between(filtered, { destinations: [LAB!, off] })).toEqual([[3, 'status']]);
+    expect(between({ destinations: [LAB!, { ...off, status: 'SENT', content: 'a' }] })).toEqual([[3, 'status'], [3, 'content']]);
+    expect(between({ destinations: [] })).toEqual([[2, 'status'], [2, 'content'], [2, 'variables.mrn']]);
+  });
+
+  it('differ in what the source makes its answer of', () => {
+    const with500 = { reply: { ...RESULT.reply!, variables: { code: 500 } } };
+    expect(between(with500, { reply: { ...RESULT.reply!, variables: { code: 200, note: 'x' } } })).toEqual([[null, 'reply.variables.code'], [null, 'reply.variables.note']]);
+    expect(between(with500)).toEqual([[null, 'reply.variables.code']]);
+    expect(between(with500, with500)).toEqual([]);
+  });
+
+  it('differ when the variables can be read in one of them only', () => {
+    const unread = { destinations: [{ ...LAB!, variables: null }] };
+    expect(between(unread)).toEqual([[2, 'variables']]);
+    expect(between(unread, unread)).toEqual([]);
   });
 });
 

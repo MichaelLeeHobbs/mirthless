@@ -17,6 +17,30 @@ A test runs the channel as it was last saved, or as it is deployed when you choo
 
 Reading the cases needs `channels:read`. Running a single one, and saving or deleting them, needs `channels:write`. **Run all** needs `channels:write` or `channels:deploy`.
 
+## Compare stored messages
+
+Before you deploy a change, see what it does to the messages that really came in. On the **Tests** tab, choose how many of the last messages to take and press **Compare**. Each runs through the deployed channel and through the saved one, with nothing sent or stored, and the page lists those that come out differently. Open one to see both side by side.
+
+| Result | Means |
+|---|---|
+| Same | Both versions send the same content to the same destinations, give the sender the same answer, fill the same variables and metadata columns, ask other systems for the same and fail the same way. Such messages are only counted |
+| Differs | Something is not the same. That may be just what your change is for |
+| Not comparable | Nothing differs, but the page names what is not known, so it proves nothing |
+| Not run | The comparison ended before it. Press **Compare** again |
+
+Both versions get what the message had: its text, its source map, the time it was received and what each destination was answered then. The configuration map and the global map are as they are now. The global channel map holds only what the deploy scripts put there, so a channel whose other scripts write to it, or read an entry that no deploy script names, is not comparable.
+
+- **A script that asks another system makes a message not comparable.** What `httpFetch`, `dbQuery`, `routeMessage`, `getResource` or a collection gave is not stored with a message. Save a test case for those, which says what they give. The same goes for a script that reads the HTTP status or headers of an answer.
+- **Changed connector settings and queue modes are named, and not tested.** A new address, a changed login or a switched off queue shows only when the channel is deployed. The variables that the source's settings name, such as for the status of an HTTP answer, are compared.
+- **The channel has to keep its messages.** With a storage mode that does not store the source's raw message and source map, there is nothing to run.
+- **The page also says when the deployed channel gives something else now than what is stored.** The message may have gone through an earlier version, or a map has changed since. For a message that is not comparable it says nothing about that.
+
+It needs `channels:write` and `messages:read` on the channel. What the channel uses of the configuration map and the global map is read only for someone who may read those (`config_map:read`, `global_map:read`).
+
+Over the API, `POST /api/v1/channels/<id>/replay` takes `{ "last": 50 }` or `{ "messageIds": [812, 815] }`, 100 at most. For each message the answer has the `verdict`, the `reasons` and where it `differs`, but not what the message holds. `settingsChanged` has the numbers of the destinations whose connector settings or queue mode changed, and 0 for the source. A request ends within about 50 seconds; ask again for those that are `NOT_RUN`. `POST /api/v1/channels/<id>/replay/<messageId>` gives all that came out of both versions for one message.
+
+The audit log records which messages were read, and how many came out the same (`MESSAGES_REPLAYED`). The maps that you may read are recorded as read too.
+
 ## Try a case
 
 `POST /api/v1/channels/<id>/test-cases/try` runs a case that need not be saved. It needs the permission `channels:write`. [Scripting the REST API](../ops/api-automation.md#get-a-token) shows how to get a token.
@@ -50,7 +74,7 @@ A test reads nothing live, so it gives the same result for everyone and at any t
 | `time` | The time the channel's clocks show, with an offset. They stand still, so a script that waits in a loop runs into its time limit. | It is required |
 | `sourceMap` | The values the source gives with the message, such as a file's name | Empty |
 | `maps` | `global`, `globalChannel` and `configuration`. Configuration values go by `category.name`. | Empty |
-| `answers` | What a destination's partner answers, by the destination's number: `SENT` with its `content`, or `ERROR` with an `error` and perhaps the `content` that refuses. `"final": true` is a refusal that no queue sends again. | Sent, with an empty answer |
+| `answers` | What a destination's partner answers, by the destination's number: `SENT` with its `content`, and for a script that reads them its `statusCode` and `headers`, or `ERROR` with an `error` and perhaps the `content` that refuses. `"final": true` is a refusal that no queue sends again. | Sent, with an empty answer |
 | `calls` | What `httpFetch`, `dbQuery`, `routeMessage`, `getResource` or a collection gives a script: a `result`, or an `error` | The call fails in the script |
 
 A call is found by three fields:

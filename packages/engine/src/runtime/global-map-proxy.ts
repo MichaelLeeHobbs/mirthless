@@ -19,7 +19,7 @@ export interface GlobalMapRow {
 
 const DEFAULT_FLUSH_INTERVAL_MS = 5_000;
 
-function fromRow(row: GlobalMapRow): unknown {
+export function globalMapValue(row: GlobalMapRow): unknown {
   if (!row.isJson || row.value === null) return row.value;
   try {
     return JSON.parse(row.value) as unknown;
@@ -43,7 +43,7 @@ export class GlobalMapProxy {
 
   load(entries: ReadonlyArray<GlobalMapRow>): void {
     for (const entry of entries) {
-      this.map.put(entry.key, fromRow(entry));
+      this.map.put(entry.key, globalMapValue(entry));
     }
   }
 
@@ -75,7 +75,7 @@ export class GlobalMapProxy {
 
   /** Take an entry that the API already persisted. */
   set(row: GlobalMapRow): void {
-    this.map.put(row.key, fromRow(row));
+    this.map.put(row.key, globalMapValue(row));
     this.dirty.add(row.key);
   }
 

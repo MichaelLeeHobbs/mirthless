@@ -3,36 +3,19 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import {
   AUDIT_ACTION,
-  type ChannelTestCase, type ChannelTestResult, type RunTestCasesInput, type TestCaseRun, type TestCasesRun, type TestChannelVersion, type TestVerdict,
+  type RunTestCasesInput, type TestCaseRun, type TestCasesRun, type TestVerdict,
   type TriedTestCase, type TryTestCaseInput,
 } from '@galvanigraph/core-models';
 import { missingCount, testDifferences, testVerdict } from '@galvanigraph/core-util';
-import { caseJob, configurationNotGiven } from '../channel-test/case-job.js';
-import { runCaseInProcess } from '../channel-test/case-process.js';
 import { notRun } from '../channel-test/run-case.js';
-import { config } from '../config/index.js';
 import type { AuditContext } from '../lib/event-emitter.js';
 import { ServiceError, valueOrThrow } from '../lib/service-error.js';
-import { CASE_LIMIT_MS, CASES_RUN_LIMIT_MS } from '../lib/test-run-limits.js';
-import { inTestTurn, TEST_TURN_WAIT_MS } from '../lib/test-turn.js';
 import { AuditService } from './audit.service.js';
 import { ChannelTestCaseService } from './channel-test-case.service.js';
-import { ConfigMapService, type ConfigMapEntry } from './config-map.service.js';
-import { DeploymentRecordService, type DeploymentBundle } from './deployment-record.service.js';
+import { runOne, RunTime, runUnlessBusy, tested } from './channel-test-run.js';
 
-/** A case that starts later could be cut off. */
-const LAST_START_MS = CASES_RUN_LIMIT_MS - CASE_LIMIT_MS;
-const NO_TIME = 'The run had no time left for it. Run it by its id.';
 /** Enough to say what happened. */
 const SHOWN_ERROR = 1_000;
-
-async function bundleFor(channelId: string, version: TestChannelVersion): Promise<DeploymentBundle> {
-  if (version === 'SAVED') return valueOrThrow(await DeploymentRecordService.loadSaved(channelId));
-  const recorded = valueOrThrow(await DeploymentRecordService.listRecorded([channelId])).get(channelId);
-  if (recorded?.kind === 'deployed') return recorded.bundle;
-  const why = recorded !== undefined && 'reason' in recorded ? recorded.reason : 'it is not deployed';
-  throw new ServiceError('CONFLICT', `The deployed version of the channel cannot be tested: ${why}`);
-}
 
 /** Withholds a result that is not recorded (D-312). */
 async function audit(channelId: string, context: AuditContext | undefined, failed: boolean, attributes: Readonly<Record<string, unknown>>): Promise<void> {
@@ -40,41 +23,6 @@ async function audit(channelId: string, context: AuditContext | undefined, faile
     action: AUDIT_ACTION.CHANNEL_TEST_RUN, outcome: failed ? 'FAILURE' : 'SUCCESS',
     userId: context?.userId ?? null, channelId, ipAddress: context?.ipAddress ?? null, attributes: { ...attributes },
   }));
-}
-
-interface Tested {
-  readonly bundle: DeploymentBundle;
-  readonly entries: readonly ConfigMapEntry[];
-}
-
-async function tested(channelId: string, version: TestChannelVersion): Promise<Tested> {
-  return { bundle: await bundleFor(channelId, version), entries: valueOrThrow(await ConfigMapService.list()) };
-}
-
-async function runOne({ bundle, entries }: Tested, given: ChannelTestCase, signal: AbortSignal, waitMs?: number): Promise<ChannelTestResult> {
-  const job = await caseJob(bundle, given, config.SCRIPT_HTTP_ALLOWED_HOSTS);
-  const ran = await inTestTurn(signal, () => runCaseInProcess(job, signal), waitMs);
-  return { ...ran, missing: { ...ran.missing, configuration: configurationNotGiven(bundle, given, entries) } };
-}
-
-interface TimeForCase {
-  /** That nobody waits for the run. */
-  readonly signal: AbortSignal;
-  /** The end of the whole run. */
-  readonly limit: AbortSignal;
-  readonly msLeft: number;
-}
-
-/** The cases that are done keep their results when the server is too busy for the next one. */
-async function runUnlessBusy(channel: Tested, given: ChannelTestCase, { signal, limit, msLeft }: TimeForCase): Promise<ChannelTestResult> {
-  if (msLeft <= 0 || signal.aborted || limit.aborted) return notRun(NO_TIME, 0);
-  try {
-    const result = await runOne(channel, given, AbortSignal.any([signal, limit]), Math.min(msLeft, TEST_TURN_WAIT_MS));
-    return limit.aborted && result.outcome === 'NOT_RUN' ? notRun(NO_TIME, result.durationMs) : result;
-  } catch (error) {
-    if (error instanceof ServiceError && error.code === 'CONFLICT') return notRun(error.message, 0);
-    throw error;
-  }
 }
 
 function countOf(runs: readonly TestCaseRun[], verdict: TestVerdict): number {
@@ -88,7 +36,7 @@ export class ChannelTestService {
    */
   static async try(channelId: string, { version, case: given, expected }: TryTestCaseInput, context: AuditContext | undefined, signal: AbortSignal): Promise<Result<TriedTestCase>> {
     return tryCatch(async () => {
-      const result = await runOne(await tested(channelId, version), given, signal);
+      const result = await runOne(await tested(channelId, version), { given }, signal);
       const { outcome, destinations, missing } = result;
       await audit(channelId, context, outcome === 'NOT_RUN', {
         version, cases: 1, outcome, destinations: destinations.length,
@@ -106,12 +54,12 @@ export class ChannelTestService {
       const gone = ids?.find((id) => !stored.some((one) => one.id === id));
       if (gone !== undefined) throw new ServiceError('NOT_FOUND', `Test case ${gone} not found`);
       const channel = await tested(channelId, version);
-      const limit = AbortSignal.timeout(CASES_RUN_LIMIT_MS);
-      const lastStart = performance.now() + LAST_START_MS;
+      const time = new RunTime(signal);
 
       const cases: TestCaseRun[] = [];
       for (const { id, name, revision, case: given, expected } of stored.filter((one) => ids === undefined || ids.includes(one.id))) {
-        const result = await runUnlessBusy(channel, given, { signal, limit, msLeft: Math.floor(lastStart - performance.now()) });
+        const ran = await runUnlessBusy(channel, { given }, time);
+        const result = 'result' in ran ? ran.result : notRun(ran.why);
         const found = testDifferences(expected, result);
         cases.push({
           id, name, revision, verdict: testVerdict(found, result), error: result.error?.slice(0, SHOWN_ERROR) ?? null, missing: missingCount(result.missing), durationMs: result.durationMs,

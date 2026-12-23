@@ -19,7 +19,7 @@ export default defineConfig({
       include: ['src/**/*.ts'],
       exclude: ['src/**/*.test.ts', 'src/**/__tests__/support/**', 'src/db/migrations/**'],
       // ~1 point under measured coverage; only raised, toward the 95% target (D-193).
-      thresholds: { statements: 57, branches: 58, functions: 71, lines: 57 },
+      thresholds: { statements: 74, branches: 73, functions: 76, lines: 75 },
     },
   },
 });

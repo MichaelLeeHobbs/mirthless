@@ -49,7 +49,7 @@ export { WokenQueue } from './runtime/woken-queue.js';
 export { SourceHealth } from './runtime/source-health.js';
 export type { QueueConsumerConfig } from './runtime/queue-consumer.js';
 export { GlobalChannelMap } from './runtime/global-channel-map.js';
-export { GlobalMapProxy } from './runtime/global-map-proxy.js';
+export { GlobalMapProxy, globalMapValue } from './runtime/global-map-proxy.js';
 export { runWithSharedMaps } from './runtime/shared-maps.js';
 export { Turns } from './runtime/turns.js';
 export type { GlobalMapStore, GlobalMapRow } from './runtime/global-map-proxy.js';

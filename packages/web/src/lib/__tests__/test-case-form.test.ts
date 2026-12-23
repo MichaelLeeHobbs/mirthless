@@ -135,6 +135,7 @@ describe('what a run found missing', () => {
 describe('a check on screen', () => {
   it.each([
     ['outcome', 'Outcome'], ['variables.mrn', 'Variable mrn'], ['variables', 'Variables'], ['metadata.MRN', 'Metadata column MRN'], ['destination', 'Not in the channel'], ['new', 'new'],
+    ['reply.variables.code', "Variable code, which the source's settings name"],
   ])('%s is called %s', (what, label) => { expect(checkLabel(what)).toBe(label); });
 
   it.each([

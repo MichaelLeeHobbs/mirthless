@@ -130,15 +130,16 @@ export function deny(req: Request, res: Response, reason: DenyReason, userId: st
 }
 
 const guardPermissions = new WeakMap<object, readonly Permission[]>();
-const guardsThatNeedAll = new WeakSet<object>();
 
 export function permissionsOfGuard(handler: unknown): readonly Permission[] | undefined {
   return typeof handler === 'function' ? guardPermissions.get(handler) : undefined;
 }
 
-/** Whether a guard needs every one of `permissionsOfGuard`, and not any one. */
-export function needsAllPermissions(handler: unknown): boolean {
-  return typeof handler === 'function' && guardsThatNeedAll.has(handler);
+const needAll = new WeakSet();
+
+/** Whether the guard needs each of its permissions, and not any one of them. */
+export function guardNeedsAll(handler: unknown): boolean {
+  return typeof handler === 'function' && needAll.has(handler);
 }
 
 type Guard = (req: Request, res: Response, next: NextFunction) => void;
@@ -183,7 +184,7 @@ export function requireAllPermissions(...permissions: readonly Permission[]): Gu
     (held) => permissions.every((p) => holdsPermission(held, p)),
     (grants, groupIds) => permissions.every((p) => can(grants, p, { groupIds })),
   );
-  guardsThatNeedAll.add(check);
+  needAll.add(check);
   return check;
 }
 

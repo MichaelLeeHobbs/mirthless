@@ -7,7 +7,7 @@ vi.mock('../../lib/logger.js', () => ({
   default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-const { requirePermission, requireAllPermissions, deny, permissionsOfGuard, needsAllPermissions, DENY_REASON } = await import('../permission.middleware.js');
+const { requirePermission, requireAllPermissions, deny, guardNeedsAll, permissionsOfGuard, DENY_REASON } = await import('../permission.middleware.js');
 
 function makeRes(): Response & { statusCode?: number; body?: unknown } {
   const res = {} as Response & { statusCode?: number; body?: unknown };
@@ -93,11 +93,16 @@ describe('requirePermission', () => {
     expect(permissionsOfGuard(requireAllPermissions('messages:read'))).toEqual(['messages:read']);
     expect(permissionsOfGuard(() => undefined)).toBeUndefined();
     expect(permissionsOfGuard('not a function')).toBeUndefined();
-    expect([requireAllPermissions('messages:read', 'messages:delete'), requirePermission('messages:read', 'messages:delete'), 'not a function'].map(needsAllPermissions)).toEqual([true, false, false]);
   });
 });
 
 describe('requireAllPermissions', () => {
+  it('says that it needs each of its permissions', () => {
+    expect(guardNeedsAll(requireAllPermissions('channels:read', 'channels:write'))).toBe(true);
+    expect(guardNeedsAll(requirePermission('channels:read'))).toBe(false);
+    expect(guardNeedsAll(undefined)).toBe(false);
+  });
+
   it('returns 403 structured error when any permission is missing', () => {
     const res = makeRes();
     const next = vi.fn();

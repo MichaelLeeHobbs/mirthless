@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { chromium } from '@playwright/test';
 // The built package, which `pnpm dev:web` already needs.
 import { PERMISSIONS } from '../../packages/core-models/dist/index.js';
-import { route, TEST_CASES_RUN, TRIED_TEST_CASE, TRIED_WITHOUT_ALL } from './fixture.mjs';
+import { route, REPLAY, REPLAYED_MESSAGE, TEST_CASES_RUN, TRIED_TEST_CASE, TRIED_WITHOUT_ALL } from './fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -100,6 +100,8 @@ const PAGES = {
   'channel-metadata-columns': { url: '/channels/c1', click: 'Metadata Columns (3)', scrollTo: 'Metadata Columns (3)' },
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
   'channel-tests': { url: '/channels/c1', click: ['Tests', 'Run all'], posts: TEST_CASES_RUN },
+  'channel-replay': { url: '/channels/c1', click: ['Tests', 'Compare'], posts: REPLAY, scrollTo: 'Compare stored messages' },
+  'channel-replayed-message': { url: '/channels/c1', click: ['Tests', 'Compare', 'Message 48211'], posts: (path) => (path.endsWith('/replay') ? REPLAY : REPLAYED_MESSAGE) },
   'channel-tests-empty': { url: '/channels/c4', click: 'Tests' },
   'channel-tests-failed': { url: '/channels/c1', click: 'Tests', fail: '/channels/c1/test-cases' },
   'channel-test-case': { url: '/channels/c1', click: ['Tests', 'Update of an inpatient', 'Run'], posts: TRIED_TEST_CASE },
@@ -327,7 +329,7 @@ async function shoot(browser, name, target, variantName) {
     const u = new URL(r.request().url());
     if (fail && u.pathname.endsWith(fail)) return r.fulfill({ status: 500, json: { success: false, error: { code: 'INTERNAL', message: 'Internal server error' } } });
     if (refused && r.request().method() !== 'GET') return r.fulfill({ status: refused.status, json: { success: false, error: { code: refused.code, message: refused.message } } });
-    if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: posts ?? null } });
+    if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: (typeof posts === 'function' ? posts(u.pathname) : posts) ?? null } });
     const given = Object.entries(gets ?? {}).find(([end]) => u.pathname.endsWith(end));
     const data = given ? given[1] : route(u.pathname, u.search);
     return r.fulfill({ json: { success: true, data: data === undefined ? [] : data } });

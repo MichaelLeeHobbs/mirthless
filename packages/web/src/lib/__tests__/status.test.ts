@@ -1,9 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { channelStateLevel, messageStatusLevel, eventLevelLevel, eventOutcomeLevel, testVerdictLevel } from '../status.js';
+import { channelStateLevel, messageStatusLevel, eventLevelLevel, eventOutcomeLevel, replayVerdictLevel, testVerdictLevel } from '../status.js';
 
 describe('testVerdictLevel', () => {
   it.each([['PASSED', 'healthy'], ['FAILED', 'critical'], ['INCOMPLETE', 'warning'], ['NOT_RUN', 'neutral']] as const)('maps %s to %s', (verdict, level) => {
     expect(testVerdictLevel(verdict)).toBe(level);
+  });
+});
+
+describe('replayVerdictLevel', () => {
+  it.each([['SAME', 'healthy'], ['DIFFERS', 'warning'], ['NOT_COMPARABLE', 'neutral'], ['NOT_RUN', 'neutral']] as const)('maps %s to %s', (verdict, level) => {
+    expect(replayVerdictLevel(verdict)).toBe(level);
   });
 });
 
