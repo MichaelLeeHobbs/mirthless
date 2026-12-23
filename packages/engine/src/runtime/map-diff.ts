@@ -1,5 +1,5 @@
-// Only the keys a script changed in a shared map are written back: writing the
-// whole map would overwrite keys another message changed while the script ran.
+// Only the keys that changed in a copy of a map are written back: writing the whole copy would
+// overwrite keys that changed in the map meanwhile, and keep the ones the copy no longer has.
 
 export interface MapChanges {
   readonly set: ReadonlyArray<readonly [string, unknown]>;
@@ -24,10 +24,20 @@ export function diffMap(
   const removed: string[] = [];
   for (const [key, value] of Object.entries(after)) {
     if (value === undefined) continue;
-    if (!(key in before) || !sameValue(before[key], value)) set.push([key, value]);
+    if (!Object.hasOwn(before, key) || !sameValue(before[key], value)) set.push([key, value]);
   }
   for (const key of Object.keys(before)) {
-    if (after[key] === undefined) removed.push(key);
+    if (!Object.hasOwn(after, key) || after[key] === undefined) removed.push(key);
   }
   return { set, removed };
+}
+
+export function applyMapChanges(
+  map: Record<string, unknown>,
+  before: Readonly<Record<string, unknown>>,
+  after: Readonly<Record<string, unknown>>,
+): void {
+  const { set, removed } = diffMap(before, after);
+  for (const [key, value] of set) map[key] = value;
+  for (const key of removed) delete map[key];
 }

@@ -7,6 +7,7 @@ import { scriptReturnText } from '../sandbox/sandbox-value.js';
 import { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from '../sandbox/script-run-log.js';
 import type { ChannelErrorEvent, RaisedErrorType } from '../alerts/alert-evaluator.js';
 import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
+import { applyMapChanges } from '../runtime/map-diff.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
 import { DestinationSet, createDestinationSetProxy } from './destination-set.js';
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, serializeTransformed, type DataTypeOptions } from './data-type-handler.js';
@@ -304,11 +305,15 @@ const SCRIPT_ERROR_TYPE: Readonly<Partial<Record<string, RaisedErrorType>>> = {
   destinationTransformer: 'DESTINATION_TRANSFORMER',
 };
 
-interface PipelineMapState {
-  channelMap: Record<string, unknown>;
-  responseMap: Record<string, unknown>;
+/** What the destinations of a chain share. */
+interface ChainMaps {
+  readonly channelMap: Record<string, unknown>;
+  readonly responseMap: Record<string, unknown>;
+}
+
+interface PipelineMapState extends ChainMaps {
   /** Scoped to one connector: the source, or a single destination. */
-  connectorMap: Record<string, unknown>;
+  readonly connectorMap: Record<string, unknown>;
 }
 
 /**
@@ -697,10 +702,9 @@ export class MessageProcessor {
   ): Promise<readonly DestinationResult[]> {
     const { channelId, serverId, dataType } = this.config;
 
-    const processDestination = async (dest: DestinationConfig): Promise<DestinationResult> => {
+    const processDestination = async (dest: DestinationConfig, chainMaps: ChainMaps): Promise<DestinationResult> => {
       const destMaps: PipelineMapState = {
-        channelMap: mapState.channelMap,
-        responseMap: mapState.responseMap,
+        ...chainMaps,
         connectorMap: {},
       };
       let destContent = content;
@@ -796,7 +800,7 @@ export class MessageProcessor {
           this.store.storeContent(channelId, messageId, dest.metaDataId, CONTENT_TYPE.RESPONSE, response.content, 'TEXT'),
         ]);
 
-        mapState.responseMap[dest.name] = { status: response.status, content: response.content };
+        chainMaps.responseMap[dest.name] = { status: response.status, content: response.content };
 
         const responseContent = await this.transformResponse(messageId, dest, response.content, input, signal, destMaps);
 
@@ -827,17 +831,22 @@ export class MessageProcessor {
 
     // Chains run in parallel; destinations within a chain run in order, so a
     // waitForPrevious destination sees the earlier destination's responseMap entry.
+    // Each chain has maps of its own, or a destination would send what one beside it left there (D-511).
     // All of them are waited for when one throws: the message must not read processed while another is being sent.
+    const routed: ChainMaps = { channelMap: { ...mapState.channelMap }, responseMap: { ...mapState.responseMap } };
     const settled = await Promise.allSettled(groupDestinationChains(active).map(async (chain) => {
-      const chainResults: DestinationResult[] = [];
+      const maps: ChainMaps = { channelMap: { ...routed.channelMap }, responseMap: { ...routed.responseMap } };
+      const results: DestinationResult[] = [];
       for (const dest of chain) {
-        chainResults.push(await processDestination(dest));
+        results.push(await processDestination(dest, maps));
       }
-      return chainResults;
+      return { maps, results };
     }));
     return settled.flatMap((chain) => {
       if (chain.status === 'rejected') throw chain.reason;
-      return chain.value;
+      applyMapChanges(mapState.channelMap, routed.channelMap, chain.value.maps.channelMap);
+      applyMapChanges(mapState.responseMap, routed.responseMap, chain.value.maps.responseMap);
+      return chain.value.results;
     });
   }
 
@@ -1119,9 +1128,9 @@ export class MessageProcessor {
     // Before anything is waited for: what another message's script reads in that time has these changes.
     if (result.ok) {
       const updates = result.value.mapUpdates;
-      Object.assign(mapState.channelMap, updates.channelMap);
-      Object.assign(mapState.responseMap, updates.responseMap);
-      Object.assign(mapState.connectorMap, updates.connectorMap);
+      applyMapChanges(mapState.channelMap, context.channelMap, updates.channelMap);
+      applyMapChanges(mapState.responseMap, context.responseMap, updates.responseMap);
+      applyMapChanges(mapState.connectorMap, context.connectorMap, updates.connectorMap);
       if (gcm && gcmBefore) gcm.applyChanges(gcmBefore, updates.globalChannelMap);
       if (globalMapProxy && globalBefore) globalMapProxy.applyChanges(globalBefore, updates.globalMap);
     }
