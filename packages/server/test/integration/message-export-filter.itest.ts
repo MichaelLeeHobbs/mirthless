@@ -82,7 +82,7 @@ describeIntegration('MSG-EXP-01: an export holds the messages that the message l
       await db.execute(sql`INSERT INTO message_content (channel_id, message_id, meta_data_id, content_type, content, data_type)
         VALUES (${largeId}, 1, 0, ${CONTENT_TYPE.TRANSFORMED}::int, repeat('x', ${perMessage * 1024 * 1024}::int), 'RAW')`);
 
-      expect((await collect({})).error).toMatchObject({ code: 'INVALID_INPUT', message: expect.stringContaining('The content of these 3 messages takes 101 MB, and an export holds at most 100 MB of it.') });
+      expect((await collect({})).error).toMatchObject({ code: 'INVALID_INPUT', message: expect.stringContaining('The content of 3 messages takes 101 MB, and an export holds at most 100 MB of it.') });
       expect(unwrap(await collect({ includeContent: 'false' })).rows).toHaveLength(3);
       const atLimit = unwrap(await collect({ receivedTo: at(2) }));
       expect(atLimit.rows.map((r) => r.content?.length)).toEqual([perMessage * 1024 * 1024, perMessage * 1024 * 1024]);

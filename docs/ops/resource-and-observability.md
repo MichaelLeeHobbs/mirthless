@@ -256,5 +256,7 @@ Levers that dominate resource use:
 - **Node heap** — watch `memory.heapUsed` from `/health`; raise the container limit /
   `--max-old-space-size` if you run large batches or DICOM (100 MB+ objects).
 
+- **Exports of messages with content** (`includeContent=true` in the API) are built in the server's memory. One of the largest allowed, 100 MB of content, takes 1 GB or more while it is built, and each export that runs at the same time takes its own (D-647). On a server with less memory than that to spare, export shorter time ranges: the process that would run out is the one that runs the channels.
+
 Because it's single-instance, plan a maintenance window for restarts/upgrades rather than
 relying on rolling deploys (see [`docs/ops/upgrade.md`](upgrade.md)).

@@ -4,6 +4,7 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { sql } from 'drizzle-orm';
 import { CONTENT_TYPE, MESSAGE_EXPORT_CONTENT_MAX_MB, type MessageExportQuery } from '@galvanigraph/core-models';
+import { plural } from '@galvanigraph/core-util';
 import { db, type DbTransaction } from '../lib/db.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { escapeCsvField } from '../lib/csv.js';
@@ -76,7 +77,8 @@ async function refuseTooLarge(tx: DbTransaction, channelId: string, ids: readonl
   `);
   const size = Number(rows[0]!.bytes) / MB;
   if (size <= MESSAGE_EXPORT_CONTENT_MAX_MB) return;
-  throw new ServiceError('INVALID_INPUT', `The content of these ${String(ids.length)} messages takes ${String(Math.ceil(size))} MB, and an export holds at most ${String(MESSAGE_EXPORT_CONTENT_MAX_MB)} MB of it. Narrow the filters, lower the limit, or export without content.`);
+  const advice = ids.length === 1 ? 'Read this message in the message browser, or export without content.' : 'Narrow the filters, lower the limit, or export without content.';
+  throw new ServiceError('INVALID_INPUT', `The content of ${plural(ids.length, 'message')} takes ${String(Math.ceil(size))} MB, and an export holds at most ${String(MESSAGE_EXPORT_CONTENT_MAX_MB)} MB of it. ${advice}`);
 }
 
 async function loadRawContent(tx: DbTransaction, channelId: string, ids: readonly number[]): Promise<Map<number, string>> {

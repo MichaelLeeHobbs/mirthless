@@ -87,19 +87,19 @@ describe('MessageExportService.collect', () => {
     expect(result.value.rows[0]!.attachments).toEqual([]);
   });
 
-  it('MSG-EXP-04: refuses content over the limit before it reads any (#902)', async () => {
+  it.each([
+    { ids: [7], message: 'The content of 1 message takes 101 MB, and an export holds at most 100 MB of it. Read this message in the message browser, or export without content.' },
+    { ids: [7, 8], message: 'The content of 2 messages takes 101 MB, and an export holds at most 100 MB of it. Narrow the filters, lower the limit, or export without content.' },
+  ])('MSG-EXP-04: refuses content over the limit before it reads any, with advice that fits (#902): $ids', async ({ ids, message }) => {
     mockExecute
-      .mockResolvedValueOnce({ rows: [{ count: '1' }] })
-      .mockResolvedValueOnce({ rows: [{ id: 7, correlation_id: 'c7', received_at: '2026-01-01T00:00:00.000Z', processed: true }] })
+      .mockResolvedValueOnce({ rows: [{ count: String(ids.length) }] })
+      .mockResolvedValueOnce({ rows: ids.map((id) => ({ id, correlation_id: 'c', received_at: '2026-01-01T00:00:00.000Z', processed: true })) })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ bytes: String(100 * 1024 * 1024 + 1) }] });
 
     const result = await MessageExportService.collect(CHANNEL, baseQuery({ includeContent: true }));
 
-    expect(result.error).toMatchObject({
-      code: 'INVALID_INPUT',
-      message: 'The content of these 1 messages takes 101 MB, and an export holds at most 100 MB of it. Narrow the filters, lower the limit, or export without content.',
-    });
+    expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message });
     expect(mockExecute).toHaveBeenCalledTimes(4);
   });
 

@@ -83,12 +83,14 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 |---|---|---|---|---|
 | MSG-EXP-01 | The system shall export the messages that match the message browser's filters as CSV or JSON, with their content only when the user asks for it. | P2 | Test | Proposed |
 | MSG-EXP-02 | When an export holds fewer messages than matched, the system shall state in the file both how many matched and how many it holds. | P1 | Test | Proposed |
-| MSG-EXP-04 | When the content that an export would hold is over a stated limit, the system shall refuse the export before it reads the content, with the size, the limit and what to do, and shall not record it as exported. | P1 | Test | Proposed |
 | MSG-EXP-03 | The system shall take parts a channel's attachment rule picks out of each inbound message into attachments, and shall put them back unchanged into what a destination sends. | P2 | Test | Proposed |
+| MSG-EXP-04 | When the content that an export would hold is over a stated limit, the system shall refuse the export before it reads the content, with the size, the limit and what to do. | P1 | Test | Proposed |
+| MSG-EXP-05 | If an export is refused or its file cannot be built, then the system shall not record it as exported. | P1 | Test | Proposed |
 
 - MSG-EXP-01: source: docs/user/capabilities.md "Export messages" (Yes); docs/design/06-web-admin.md "Message Browser". The export takes the filters of the list and refuses one it does not know (#835). Content includes attachments (D-648). The reason for an export and the header that names its audit record (D-318) are Audit's, keeping a CSV cell from running as a formula is Security's; a permission of its own (#172) is Access control's.
 - MSG-EXP-02: source: code only (an export is capped at 10,000 rows and tells the caller, outside the file, that it was cut); stated in the file so that a partial export is never taken for a complete one. Built with #842: the CSV and the JSON form, and the page. An event export does the same.
 - MSG-EXP-04: source: issue #902; D-647, which chose 100 MB.
+- MSG-EXP-05: source: issue #902; D-647.
 - MSG-EXP-03: source: ROADMAP "Attachment extraction and batch splitting: library code exists, no channel setting reaches it"; docs/design/02-engine.md "Attachment Handler"; D-189. Conflict: docs/design/09-feature-comparison-and-vision.md says extraction is done; D-189 and docs/ops/deployment.md say it is not. Putting parts back is docs/research/voice-of-user/ranking.md MSG7 (reattach).
 
 ## Deletion and retention (RET)
