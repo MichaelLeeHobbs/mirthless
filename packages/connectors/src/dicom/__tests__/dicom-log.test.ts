@@ -405,7 +405,8 @@ describe('the Listener, when it acts on a file after its message', () => {
     await store();
 
     expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: 'rename failed: EBUSY', directory: dir, file: HASH });
-    expect(await fs.readdir(path.join(dir, 'moved'))).toEqual([]);
+    // The next try can be under way, and has the name while it is.
+    await waitFor(async () => { expect(await fs.readdir(path.join(dir, 'moved'))).toEqual([]); });
   });
 
   // The names in the directory are all it goes by, and one of them can be a link.
