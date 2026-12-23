@@ -105,7 +105,7 @@ describeIntegration('What a target channel answers to the channel that hands it 
   });
 
   it.each([
-    ['answers before its destinations', 'AUTO_BEFORE', { response: '1' }],
+    ['answers on receipt', 'AUTO_BEFORE', {}],
     ['answers before its destinations', 'AUTO_AFTER_TRANSFORMER', { response: '1' }],
     ['sends no response', 'NONE', {}],
   ])('tells a script of a success when the target %s (%s)', async (_what, responseMode, response) => {

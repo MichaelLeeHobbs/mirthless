@@ -468,12 +468,14 @@ export const connectorMessages = pgTable('connector_messages', {
   orderId: integer('order_id').notNull().default(0),
   receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
   numberKept: boolean('number_kept').notNull().default(true), // false: from before D-348
-  interruptedRuns: integer('interrupted_runs').notNull().default(0), // runs begun and not given back: of an open message, those a server stop ended (D-495)
+  interruptedRuns: integer('interrupted_runs').notNull().default(0), // runs begun and not given back: of an open message, those a server stop ended (D-495); -1: a message that waits, answered on receipt, and has not run (D-501)
 }, (table) => [
   primaryKey({ columns: [table.channelId, table.messageId, table.metaDataId] }),
   index('connector_messages_status').on(table.channelId, table.metaDataId, table.status),
   index('connector_messages_queued').on(table.channelId, table.metaDataId, table.messageId)
     .where(sql`status = 'QUEUED'`), // Partial index for queue consumer
+  index('connector_messages_on_receipt_idx').on(table.channelId, table.messageId)
+    .where(sql`meta_data_id = 0 AND status = 'RECEIVED' AND interrupted_runs < 0`),
 ]);
 // PARTITION BY LIST (channel_id)
 ```

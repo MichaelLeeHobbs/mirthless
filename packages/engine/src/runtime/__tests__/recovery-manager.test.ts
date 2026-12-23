@@ -43,10 +43,66 @@ function makeStore(
 
 const RUNNING = new AbortController().signal;
 
+describe('RecoveryManager, for one message', () => {
+  const finish = (connectors: readonly ConnectorMessageRecord[], reprocess: Mock, redispatch: Mock = vi.fn(), begun = 1): { readonly store: ReturnType<typeof makeStore>; readonly done: Promise<boolean> } => {
+    const store = makeStore([], new Map([[1, connectors]]), begun);
+    return { store, done: new RecoveryManager(store, reprocess, redispatch).finishMessage(CHANNEL_ID, 1, RUNNING) };
+  };
+  const received = [row(1, 0, 'RECEIVED')];
+  const routed = [row(1, 0, 'TRANSFORMED'), row(1, 1, 'RECEIVED')];
+
+  it.each(['RAN', 'FAILED'])('has nothing left to do after its run (%s)', async (how) => {
+    expect(await finish(received, vi.fn().mockResolvedValue(ok(how))).done).toBe(true);
+  });
+
+  it('has it left when it was left as it was', async () => {
+    expect(await finish(received, vi.fn().mockResolvedValue(fail('no database'))).done).toBe(false);
+  });
+
+  it('sends what a crash left of it, and closes it', async () => {
+    const redispatch = vi.fn().mockResolvedValue(ok('SENT'));
+    const { store, done } = finish(routed, vi.fn(), redispatch);
+    expect(await done).toBe(true);
+    expect(redispatch).toHaveBeenCalledOnce();
+    expect(store.markProcessed).toHaveBeenCalledOnce();
+  });
+
+  it('has it left when a destination was left, or it could not be closed', async () => {
+    expect(await finish(routed, vi.fn(), vi.fn().mockResolvedValue(fail('no database'))).done).toBe(false);
+    const { store, done } = finish(routed, vi.fn(), vi.fn().mockResolvedValue(ok('SENT')));
+    vi.mocked(store.markProcessed).mockResolvedValue(fail('no database'));
+    expect(await done).toBe(false);
+  });
+
+  it('has it left when it could not be read or counted', async () => {
+    const unread = makeStore([], new Map());
+    vi.mocked(unread.getConnectorMessages).mockResolvedValue(fail('no database'));
+    expect(await new RecoveryManager(unread, vi.fn(), vi.fn()).finishMessage(CHANNEL_ID, 1, RUNNING)).toBe(false);
+    const uncounted = makeStore([], new Map([[1, received]]));
+    uncounted.runs.count.mockResolvedValue(fail('no database'));
+    const reprocess = vi.fn();
+    expect(await new RecoveryManager(uncounted, reprocess, vi.fn()).finishMessage(CHANNEL_ID, 1, RUNNING)).toBe(false);
+    expect(reprocess).not.toHaveBeenCalled();
+  });
+
+  it('has nothing left to do for a message that is gone, and does not count it', async () => {
+    const { store, done } = finish([], vi.fn());
+    expect(await done).toBe(true);
+    expect(store.runs.count).not.toHaveBeenCalled();
+  });
+
+  it('runs nothing once it is stopped', async () => {
+    const store = makeStore([], new Map([[1, received]]));
+    const reprocess = vi.fn();
+    expect(await new RecoveryManager(store, reprocess, vi.fn()).finishMessage(CHANNEL_ID, 1, AbortSignal.abort())).toBe(false);
+    expect(reprocess).not.toHaveBeenCalled();
+  });
+});
+
 describe('RecoveryManager', () => {
   it('returns zeros when no unprocessed messages', async () => {
     const store = makeStore([], new Map());
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const redispatch = vi.fn().mockResolvedValue(ok('SENT'));
     const mgr = new RecoveryManager(store, reprocess, redispatch);
 
@@ -63,7 +119,7 @@ describe('RecoveryManager', () => {
       [1, [row(1, 0, 'RECEIVED')]],
     ]);
     const store = makeStore(msgs, conns);
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const redispatch = vi.fn().mockResolvedValue(ok('SENT'));
     const mgr = new RecoveryManager(store, reprocess, redispatch);
 
@@ -84,7 +140,7 @@ describe('RecoveryManager', () => {
       ]],
     ]);
     const store = makeStore(msgs, conns);
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const redispatch = vi.fn().mockResolvedValue(ok('SENT'));
     const mgr = new RecoveryManager(store, reprocess, redispatch);
 
@@ -103,7 +159,7 @@ describe('RecoveryManager', () => {
       [3, [row(3, 0, 'TRANSFORMED'), row(3, 1, status)]],
     ]);
     const store = makeStore(msgs, conns);
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const redispatch = vi.fn().mockResolvedValue(ok('SENT'));
     const mgr = new RecoveryManager(store, reprocess, redispatch);
 
@@ -125,7 +181,7 @@ describe('RecoveryManager', () => {
       ]],
     ]);
     const store = makeStore(msgs, conns);
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const redispatch = vi.fn().mockResolvedValue(ok('SENT'));
     const mgr = new RecoveryManager(store, reprocess, redispatch);
 
@@ -164,7 +220,7 @@ describe('RecoveryManager', () => {
       finishSource: vi.fn().mockResolvedValue(ok(undefined)),
       runsOf: () => ({ count: vi.fn(), end: vi.fn() }),
     };
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const redispatch = vi.fn().mockResolvedValue(ok('SENT'));
     const mgr = new RecoveryManager(store, reprocess, redispatch);
 
@@ -191,7 +247,7 @@ describe('RecoveryManager', () => {
       ]],
     ]);
     const store = makeStore(msgs, conns);
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const redispatch = vi.fn().mockResolvedValue(ok('SENT'));
     const mgr = new RecoveryManager(store, reprocess, redispatch);
 
@@ -264,7 +320,7 @@ describe('RecoveryManager', () => {
       ]],
     ]);
     const store = makeStore(msgs, conns);
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const redispatch = vi.fn().mockResolvedValue(fail('dispatch failed'));
     const mgr = new RecoveryManager(store, reprocess, redispatch);
 
@@ -282,7 +338,7 @@ describe('RecoveryManager', () => {
       [20, [row(20, 0, 'TRANSFORMED')]],
     ]);
     const store = makeStore(msgs, conns);
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const mgr = new RecoveryManager(store, reprocess, vi.fn());
 
     const result = await mgr.recover(CHANNEL_ID, RUNNING);
@@ -298,7 +354,7 @@ describe('RecoveryManager', () => {
       row(25, 0, 'RECEIVED'), row(25, 1, 'RECEIVED'), row(25, 2, 'RECEIVED'),
     ];
     const store = makeStore([{ messageId: 25, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[25, reversed ? rows.reverse() : rows]]));
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const redispatch = vi.fn().mockResolvedValue(ok('ERROR'));
 
     const result = await new RecoveryManager(store, reprocess, redispatch).recover(CHANNEL_ID, RUNNING);
@@ -415,7 +471,7 @@ describe('RecoveryManager', () => {
     const msgs: UnprocessedMessage[] = Array.from({ length: 450 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: 0 }));
     const conns = new Map<number, ConnectorMessageRecord[]>(msgs.map((m) => [m.messageId, [row(m.messageId, 0, 'RECEIVED')]]));
     const store = makeStore(msgs, conns);
-    const reprocess = vi.fn().mockResolvedValue(ok(undefined));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
     const mgr = new RecoveryManager(store, reprocess, vi.fn());
 
     const result = await mgr.recover(CHANNEL_ID, RUNNING);
@@ -501,7 +557,7 @@ describe('RecoveryManager', () => {
       const reprocess = vi.fn(async () => {
         expect(store.runs.count).toHaveBeenCalledExactlyOnceWith(1);
         expect(store.runs.end).not.toHaveBeenCalled();
-        return ok(undefined);
+        return ok('RAN' as const);
       });
 
       await new RecoveryManager(store, reprocess, vi.fn()).recover(CHANNEL_ID, RUNNING);
@@ -522,7 +578,7 @@ describe('RecoveryManager', () => {
     });
 
     it.each([[2, undefined], [3, TOO_OFTEN], [4, TOO_OFTEN]])('interrupted %i times before: its source is told %s', async (begun, refusal) => {
-      const reprocess = vi.fn().mockResolvedValue(fail('refused'));
+      const reprocess = vi.fn().mockResolvedValue(ok('FAILED'));
 
       await new RecoveryManager(makeStore(one(begun - 1), unrouted, begun), reprocess, vi.fn()).recover(CHANNEL_ID, RUNNING);
 
@@ -560,8 +616,11 @@ describe('RecoveryManager', () => {
       expect(store.markProcessed).toHaveBeenCalledOnce();
     });
 
-    it('runs alone, in its turn', async () => {
-      const msgs = Array.from({ length: 9 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: i === 3 || i === 4 ? 1 : 0 }));
+    it.each([
+      ['one that was interrupted', 1],
+      ['one that waited in a channel that answered on receipt', -1],
+    ])('%s runs alone, in its turn', async (_which, interruptedRuns) => {
+      const msgs = Array.from({ length: 9 }, (_, i) => ({ messageId: i + 1, channelId: CHANNEL_ID, interruptedRuns: i === 3 || i === 4 ? interruptedRuns : 0 }));
       const conns = new Map(msgs.map((m) => [m.messageId, [row(m.messageId, 0, 'RECEIVED')]]));
       const running = new Set<number>();
       const together: number[][] = [];
@@ -570,7 +629,7 @@ describe('RecoveryManager', () => {
         await new Promise((resolve) => { setTimeout(resolve, 1); });
         together.push([...running]);
         running.delete(messageId);
-        return ok(undefined);
+        return ok('RAN' as const);
       });
 
       await new RecoveryManager(makeStore(msgs, conns), reprocess, vi.fn()).recover(CHANNEL_ID, RUNNING);

@@ -179,6 +179,26 @@ export interface MessageStore {
   isFullyDelivered?(channelId: string, messageId: number): Promise<Result<boolean>>;
 }
 
+/** A message to store and run later. */
+export interface NewMessage {
+  readonly contentRows: readonly ContentRow[];
+  readonly correlationId?: string | undefined;
+  readonly handOff?: HandOff | undefined;
+}
+
+export interface ReceiptStore {
+  /** Stores all of them or none, in their order. */
+  receiveMessages(channelId: string, serverId: string, received: readonly NewMessage[]): Promise<Result<readonly ReceivedMessage[]>>;
+}
+
+/** What is stored of a message before anything runs. */
+export function receivedContent(rawContent: string, sourceMap: Readonly<Record<string, unknown>>, dataType: string): readonly ContentRow[] {
+  return [
+    { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: rawContent, dataType },
+    { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: JSON.stringify(sourceMap), dataType: 'JSON' },
+  ];
+}
+
 export interface PipelineInput {
   readonly rawContent: string;
   readonly sourceMap: Readonly<Record<string, unknown>>;
@@ -644,11 +664,9 @@ export class MessageProcessor {
 
   private async createMessage(input: PipelineInput): Promise<ReceivedMessage> {
     const { channelId, serverId, dataType } = this.config;
+    const contentRows = receivedContent(input.rawContent, input.sourceMap, dataType);
     if (this.store.initializeMessage) {
-      const initResult = await this.store.initializeMessage(channelId, serverId, 'Source', [
-        { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: input.rawContent, dataType },
-        { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: JSON.stringify(input.sourceMap), dataType: 'JSON' },
-      ], input.correlationId, input.handOff);
+      const initResult = await this.store.initializeMessage(channelId, serverId, 'Source', contentRows, input.correlationId, input.handOff);
       if (!initResult.ok) throw new Error(`Failed to initialize message: ${initResult.error.message}`, { cause: initResult.error });
       return initResult.value;
     }
@@ -657,8 +675,7 @@ export class MessageProcessor {
     const { messageId } = createResult.value;
     const initial = await Promise.all([
       this.store.createConnectorMessage(channelId, messageId, 0, 'Source', 'RECEIVED'),
-      this.store.storeContent(channelId, messageId, 0, CONTENT_TYPE.RAW, input.rawContent, dataType),
-      this.store.storeContent(channelId, messageId, 0, CONTENT_TYPE.SOURCE_MAP, JSON.stringify(input.sourceMap), 'JSON'),
+      ...contentRows.map((row) => this.store.storeContent(channelId, messageId, row.metaDataId, row.contentType, row.content, row.dataType)),
       this.store.incrementStats(channelId, 0, serverId, 'received'),
     ]);
     // A message whose raw content was not stored cannot be recovered or

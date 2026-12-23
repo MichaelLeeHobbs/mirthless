@@ -5,7 +5,7 @@ import { INTERRUPTED_TOO_OFTEN, MAX_INTERRUPTIONS, type RunCounter } from './run
 export interface UnprocessedMessage {
   readonly messageId: number;
   readonly channelId: string;
-  /** Recoveries of it that a server stop interrupted. */
+  /** Recoveries of it that a server stop interrupted. Below 0 for one that was answered on receipt and has not run. */
   readonly interruptedRuns: number;
 }
 
@@ -32,8 +32,11 @@ export interface RecoveryStore {
   runsOf(channelId: string): RunCounter;
 }
 
-/** With a `refusal` the message is not run: it ends in ERROR, for that reason. */
-export type ReprocessSourceFn = (channelId: string, messageId: number, refusal?: string) => Promise<Result<void>>;
+/**
+ * Not ok when the message was left as it was. FAILED: it was not run and ended in ERROR, with a `refusal` for that
+ * reason, or how its run ended could not be recorded.
+ */
+export type ReprocessSourceFn = (channelId: string, messageId: number, refusal?: string) => Promise<Result<'RAN' | 'FAILED'>>;
 
 /** Not ok when the destination was left as it was, for a later recovery. With a `refusal` it ends in ERROR, for that reason. */
 export type RedispatchDestinationFn = (channelId: string, destination: ConnectorMessageRecord, refusal?: string) => Promise<Result<RedispatchOutcome>>;
@@ -47,6 +50,8 @@ export interface RecoveryResult {
 }
 
 interface MessageOutcome {
+  /** Something of it is still to be done. */
+  readonly left: boolean;
   readonly recovered: number;
   readonly errors: number;
   readonly skipped: number;
@@ -59,6 +64,7 @@ interface RoutedMessage {
 }
 
 interface RunOutcome extends MessageOutcome {
+  /** Its run is no longer counted. */
   readonly finished: boolean;
 }
 
@@ -67,11 +73,12 @@ const CONCURRENCY = 5;
 
 /**
  * One that a stop interrupted before goes alone: if it is what stops the server, no other
- * message of the channel is counted with it again.
+ * message of the channel is counted with it again. So does one that waits since the channel answered
+ * on receipt, whose messages are run in order.
  */
 function nextToRun(messages: readonly UnprocessedMessage[], from: number): readonly UnprocessedMessage[] {
   const next = messages.slice(from, from + CONCURRENCY);
-  const alone = next.findIndex((m) => m.interruptedRuns > 0);
+  const alone = next.findIndex((m) => m.interruptedRuns !== 0);
   if (alone === -1) return next;
   return next.slice(0, Math.max(alone, 1));
 }
@@ -130,6 +137,11 @@ export class RecoveryManager {
     });
   }
 
+  /** The same for one message. False when something of it is left to do, which another call then does. */
+  async finishMessage(channelId: string, messageId: number, stop: AbortSignal): Promise<boolean> {
+    return !(await this.recoverMessage(channelId, messageId, stop)).left;
+  }
+
   /**
    * A message the crash hit before routing is run again from its raw content, and the
    * pipeline finishes it. Otherwise each destination still RECEIVED is redispatched, and
@@ -138,16 +150,18 @@ export class RecoveryManager {
    */
   private async recoverMessage(channelId: string, messageId: number, stop: AbortSignal): Promise<MessageOutcome> {
     const connResult = await this.store.getConnectorMessages(channelId, messageId);
-    if (!connResult.ok) return { recovered: 0, errors: 1, skipped: 0 };
+    if (!connResult.ok) return { recovered: 0, errors: 1, skipped: 0, left: true };
 
     const connectors = connResult.value;
-    if (stop.aborted) return { recovered: 0, errors: 0, skipped: 0 };
+    if (stop.aborted) return { recovered: 0, errors: 0, skipped: 0, left: true };
+    // Deleted meanwhile.
+    if (connectors.length === 0) return { recovered: 0, errors: 0, skipped: 0, left: false };
     const unrouted = stoppedBeforeRouting(connectors);
     if (!unrouted && !connectors.some((c) => c.status === 'RECEIVED')) return this.finishRouted({ channelId, messageId, connectors }, stop);
 
     const runs = this.store.runsOf(channelId);
     const begun = await runs.count(messageId);
-    if (!begun.ok) return { recovered: 0, errors: 1, skipped: 0 };
+    if (!begun.ok) return { recovered: 0, errors: 1, skipped: 0, left: true };
     // The first run is not in the count, so it is as many as were interrupted.
     const refusal = begun.value >= MAX_INTERRUPTIONS ? INTERRUPTED_TOO_OFTEN : undefined;
     const outcome = unrouted
@@ -159,7 +173,8 @@ export class RecoveryManager {
 
   private async runUnrouted(channelId: string, messageId: number, refusal: string | undefined): Promise<RunOutcome> {
     const again = await this.reprocessSource(channelId, messageId, refusal);
-    return { recovered: again.ok ? 1 : 0, errors: again.ok ? 0 : 1, skipped: 0, finished: again.ok };
+    const ran = again.ok && again.value === 'RAN';
+    return { recovered: ran ? 1 : 0, errors: ran ? 0 : 1, skipped: 0, finished: ran, left: !again.ok };
   }
 
   private async finishRouted(
@@ -172,7 +187,7 @@ export class RecoveryManager {
     let skipped = 0;
     let complete = true;
     for (const conn of connectors) {
-      if (stop.aborted) return { recovered, errors, skipped, finished: false };
+      if (stop.aborted) return { recovered, errors, skipped, finished: false, left: true };
       if (conn.status !== 'RECEIVED') {
         skipped++;
         continue;
@@ -183,8 +198,9 @@ export class RecoveryManager {
       else recovered = 1;
     }
 
-    if (complete && !(await this.closeMessage(channelId, messageId, connectors))) errors++;
-    return { recovered, errors, skipped, finished: complete };
+    const closed = complete && await this.closeMessage(channelId, messageId, connectors);
+    if (complete && !closed) errors++;
+    return { recovered, errors, skipped, finished: complete, left: !closed };
   }
 
   /**

@@ -71,7 +71,8 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 // Must import after mocks
-const { createMessageStoreAdapter, shouldStoreContent, storageModeSupportsQueue } = await import('../../engine.js');
+const { createMessageStoreAdapter } = await import('../../engine.js');
+const { shouldStoreContent, storageModeSupportsQueue } = await import('../../lib/storage-mode.js');
 
 function ok<T>(value: T): { ok: true; value: T; error: null } {
   return { ok: true, value, error: null };

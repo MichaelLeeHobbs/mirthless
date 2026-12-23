@@ -572,6 +572,10 @@ Such an import also kept Mirth's retry count, which in Mirth is the attempts bef
 
 A new import can also hold a channel disabled, or refuse to overwrite an enabled one, where it only warned or said nothing before: see the migration table in [capabilities.md](../user/capabilities.md).
 
+## "On receipt" answers before the channel works on the message (#718)
+
+The sender no longer waits for the pipeline, messages run one at a time, and a storage mode that keeps no message (METADATA, DISABLED) is refused at deploy (D-501). Set another response mode for a channel that needs one of these.
+
 ## Queued sends take as long as direct ones, and preprocessors run first (#416)
 
 - A send from a queue, or after a restart, ended at 30 seconds whatever the destination's timeout. It now has what a direct send has: the destination's own timeout, above 5 minutes too, and 5 minutes for one without a timeout setting (D-359, D-492). A partner that does not answer holds its queue for that long at each attempt, and an MLLP destination waits for a connection and then for the answer, so look at timeouts that were set high. A stop or a redeploy waits for the queued send in flight, which can be minutes, and the channel shows started until then, with its source stopped, and refuses messages from the API (409) and from `routeMessage`; the bundled nginx answers the request with 504 after one, and the stop goes on. Halt the channel to end the send. Resend is refused for a destination that is being sent to.

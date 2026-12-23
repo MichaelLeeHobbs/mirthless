@@ -46,6 +46,11 @@ export interface RedispatchConfig {
   /** For the log. The reason is null when it came from the partner. */
   readonly onFailed: (messageId: number, metaDataId: number, reason: string | null) => void;
   readonly onStoreFailure: (failure: StoreFailure) => void;
+  /**
+   * What each destination of the message answered, by its number, for a caller that goes on with the same
+   * message after a failed write: only what the store lacks is written then, and nothing is sent twice.
+   */
+  readonly answers?: Map<number, Result<DestinationResponse>> | undefined;
 }
 
 /** For crash recovery: sends what the pipeline had stored for a destination, and records it as the pipeline does. */
@@ -59,7 +64,7 @@ export class DestinationRedispatcher {
   /** Not ok when the destination was left as it was, for a later recovery. With a `refusal` nothing is sent. */
   async redispatch({ messageId, metaDataId }: ConnectorMessageRecord, refusal?: string): Promise<Result<RedispatchOutcome>> {
     return tryCatch(async () => {
-      if (refusal !== undefined) return this.refuse(messageId, metaDataId, `${refusal} ${MAY_BE_DELIVERED}`);
+      if (refusal !== undefined && !this.config.answers?.has(metaDataId)) return this.refuse(messageId, metaDataId, `${refusal} ${MAY_BE_DELIVERED}`);
       const destination = await this.destinationFor(messageId, metaDataId);
       if (typeof destination === 'string') return this.refuse(messageId, metaDataId, destination);
 
@@ -95,14 +100,16 @@ export class DestinationRedispatcher {
     content: string,
     { variables, maps }: { readonly variables: Readonly<Record<string, unknown>> | undefined; readonly maps: DestinationMaps | undefined },
   ): Promise<RedispatchOutcome> {
-    const { runSignal, haltSignal } = this.config;
+    const { runSignal, haltSignal, answers } = this.config;
     if (runSignal.aborted) throw new Error('Interrupted: the channel stopped');
     if (queueMode === 'ALWAYS') return this.enqueue(messageId, metaDataId);
 
-    const sent = await this.config.send(metaDataId, messageId, content, haltSignal, undefined, variables, ...(maps ? [maps] : []));
-    if (sent.ok && sent.value.status === 'SENT') return this.recordSent(messageId, metaDataId, sent.value);
+    const before = answers?.get(metaDataId);
+    const sent = before ?? await this.config.send(metaDataId, messageId, content, haltSignal, undefined, variables, ...(maps ? [maps] : []));
     // An answer, even a refusal, came by itself.
     if (!sent.ok && haltSignal.aborted) throw new Error('Interrupted: the channel was halted');
+    answers?.set(metaDataId, sent);
+    if (sent.ok && sent.value.status === 'SENT') return this.recordSent(messageId, metaDataId, sent.value, before !== undefined);
 
     await this.storeResponse(messageId, metaDataId, sent);
     if (queueMode !== 'ON_FAILURE' || (sent.ok && sent.value.final === true)) return this.fail(messageId, metaDataId, CONTENT_TYPE.ERROR, sendFailureReason(sent));
@@ -123,19 +130,20 @@ export class DestinationRedispatcher {
   }
 
   /** It cannot be taken back, so a write that fails is reported and the message is not sent again. */
-  private async recordSent(messageId: number, metaDataId: number, delivered: DestinationResponse): Promise<RedispatchOutcome> {
+  private async recordSent(messageId: number, metaDataId: number, delivered: DestinationResponse, again: boolean): Promise<RedispatchOutcome> {
     const { channelId, serverId, store, transformResponse, haltSignal } = this.config;
     await Promise.all([
       this.saved(messageId, metaDataId, 'the response of a delivered destination', [
         store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, delivered.content, 'TEXT'),
       ]),
-      this.replaceAnswer(messageId, metaDataId, delivered),
+      this.replaceAnswer(messageId, metaDataId, delivered, again),
       // The attempt that the server stop interrupted may have left why it failed.
       ...(store.removeContent ? [this.saved(messageId, metaDataId, 'the removal of why an earlier attempt failed', [
         store.removeContent(channelId, messageId, metaDataId, CONTENT_TYPE.ERROR),
       ])] : []),
     ]);
-    await transformResponse(messageId, metaDataId, delivered, haltSignal);
+    // Its script may do something outside the message.
+    if (!again) await transformResponse(messageId, metaDataId, delivered, haltSignal);
     await this.saved(messageId, metaDataId, 'the SENT status of a delivered destination', [
       store.updateConnectorMessageStatus(channelId, messageId, metaDataId, 'SENT'),
       store.incrementStats(channelId, metaDataId, serverId, 'sent'),
@@ -179,9 +187,9 @@ export class DestinationRedispatcher {
     ]);
   }
 
-  private replaceAnswer(messageId: number, metaDataId: number, { charsetError }: DestinationResponse): Promise<void> {
+  private replaceAnswer(messageId: number, metaDataId: number, { charsetError }: DestinationResponse, transformed = false): Promise<void> {
     const { channelId, store } = this.config;
-    return this.saved(messageId, metaDataId, EARLIER_ANSWER, [replaceEarlierAnswer(store, { channelId, messageId, metaDataId }, charsetError)]);
+    return this.saved(messageId, metaDataId, EARLIER_ANSWER, [replaceEarlierAnswer(store, { channelId, messageId, metaDataId }, charsetError, transformed)]);
   }
 
   private saved(messageId: number, metaDataId: number, what: string, writes: ReadonlyArray<Promise<Result<unknown>>>): Promise<void> {
