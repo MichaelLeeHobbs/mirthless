@@ -3,7 +3,7 @@ import type { CookieOptions, Request, Response } from 'express';
 import { config } from '../../config/index.js';
 import { clearSignInChecks, readSignInChecks, readUnknownIdentity, setSignInChecks, setUnknownIdentity } from '../single-sign-on-cookies.js';
 
-const CHECKS = { state: 's', nonce: 'n', verifier: 'v', issuer: 'https://login.hospital.example' };
+const CHECKS = { state: 's', nonce: 'n', verifier: 'v', issuer: 'https://login.hospital.example', session: null };
 
 const MODE = config.NODE_ENV;
 function runIn(mode: typeof MODE): void {
@@ -34,6 +34,13 @@ describe('the cookies of a single sign-on', () => {
     expect(readSignInChecks(req)).toEqual(CHECKS);
     clearSignInChecks(res);
     expect(readSignInChecks(req)).toBeNull();
+  });
+
+  it('bring back whose session is checked', () => {
+    const { res, req } = browser();
+    const checks = { ...CHECKS, session: { userId: 'u1', sessionId: 's1', startedAt: 17 } };
+    setSignInChecks(res, checks);
+    expect(readSignInChecks(req)).toEqual(checks);
   });
 
   it('cannot be set by another site under the same domain, or read by a script, in production', () => {

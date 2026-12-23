@@ -332,10 +332,23 @@ export function generateOpenAPISpec(): OpenAPISpec {
         },
       },
       '/auth/reauthenticate': {
+        get: {
+          tags: ['Auth'],
+          summary: 'In which ways you can confirm who you are',
+          operationId: 'authIdentityProofs',
+          security: bearerSecurity,
+          responses: {
+            '200': successResponse('Whether you have a password, and the text of the single sign-on button if your account is linked', {
+              type: 'object',
+              properties: { password: { type: 'boolean' }, singleSignOn: { type: ['object', 'null'], properties: { label: { type: 'string' } } } },
+            }),
+            '401': openApiErrorResponse('Not authenticated'),
+          },
+        },
         post: {
           tags: ['Auth'],
           summary: 'Confirm who you are with your password',
-          description: 'A change that gives someone access answers 401 REAUTH_REQUIRED when the session\'s person last did this, or signed in with their password, more than 5 minutes ago. Send the change again afterwards, without renewing the token.',
+          description: 'A change that gives someone access answers 401 REAUTH_REQUIRED when the session\'s person last did this, signed in with their password or confirmed at the provider (POST /auth/oidc/check), more than 5 minutes ago. Send the change again afterwards, without renewing the token.',
           operationId: 'authReauthenticate',
           security: bearerSecurity,
           requestBody: {
@@ -345,6 +358,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
           responses: {
             '204': noContent,
             '400': openApiErrorResponse('Wrong password, which counts towards the lock of the account'),
+            '409': openApiErrorResponse('Your account has no password'),
             '401': openApiErrorResponse('Not authenticated, or the session ended meanwhile'),
             '403': openApiErrorResponse('Signed in with an API key, which has no session'),
             '423': openApiErrorResponse('The account is locked'),
@@ -373,6 +387,24 @@ export function generateOpenAPISpec(): OpenAPISpec {
           responses: {
             '200': successResponse('Where the browser goes', { type: 'object', properties: { url: { type: 'string', format: 'uri' } } }),
             '404': openApiErrorResponse('Single sign-on is off'),
+            '429': openApiErrorResponse('Too many sign-ins from this address'),
+            '503': openApiErrorResponse('The provider does not answer'),
+          },
+        },
+      },
+      '/auth/oidc/check': {
+        post: {
+          tags: ['Auth'],
+          summary: 'Start to confirm who you are at the single sign-on provider',
+          description: 'For a browser, in a window of its own. The provider sends it to /auth/oidc/callback, which marks your session and goes on to /identity-checked with the id of the check and the outcome: confirmed, or another one that says why not.',
+          operationId: 'authOidcCheck',
+          security: bearerSecurity,
+          responses: {
+            '200': successResponse('Where the window goes, and the id that comes back with the outcome', { type: 'object', properties: { url: { type: 'string', format: 'uri' }, id: { type: 'string' } } }),
+            '401': openApiErrorResponse('Not authenticated'),
+            '403': openApiErrorResponse('An API key, which cannot show that a person is there'),
+            '404': openApiErrorResponse('Single sign-on is off'),
+            '409': openApiErrorResponse('Your account is not linked at the provider'),
             '429': openApiErrorResponse('Too many sign-ins from this address'),
             '503': openApiErrorResponse('The provider does not answer'),
           },
@@ -891,7 +923,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             '400': openApiErrorResponse('Validation error'),
             '401': openApiErrorResponse(RECENT_CHECK),
             '403': openApiErrorResponse('Insufficient permissions'),
-            '409': openApiErrorResponse('Username already exists'),
+            '409': openApiErrorResponse('The username or email address is taken, or the link cannot be made'),
           },
         },
       },
@@ -1444,6 +1476,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             role: { type: 'string', description: 'The names of the roles the user holds, joined' },
             roles: { type: 'array', items: { type: 'string' }, description: 'The names of the roles the user holds' },
             enabled: { type: 'boolean' },
+            hasPassword: { type: 'boolean', description: 'False for someone who signs in with single sign-on only' },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
           },
@@ -1486,10 +1519,15 @@ export function generateOpenAPISpec(): OpenAPISpec {
         },
         CreateUser: {
           type: 'object',
-          required: ['username', 'password', 'role'],
+          required: ['username', 'email'],
+          description: 'With a password or a link, and not both',
           properties: {
-            username: { type: 'string', minLength: 3, maxLength: 50 },
+            username: { type: 'string', minLength: 1, maxLength: 100 },
             password: { type: 'string', minLength: 8 },
+            link: {
+              type: 'object', required: ['issuer', 'subject'], description: 'For someone who signs in with single sign-on only',
+              properties: { issuer: { type: 'string', format: 'uri' }, subject: { type: 'string', maxLength: 255 } },
+            },
             email: { type: 'string', format: 'email' },
             role: { type: 'string', description: 'The name of a role; the user gets one all-channel assignment of it' },
             firstName: { type: 'string' },

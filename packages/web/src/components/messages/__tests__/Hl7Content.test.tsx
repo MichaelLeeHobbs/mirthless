@@ -66,7 +66,7 @@ describe('MSG-SRCH-09: a stored HL7 message, field by field', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy value of OBX[1].5' }));
     fireEvent.click(screen.getByRole('button', { name: 'Copy value of PID.5' }));
 
-    expect(writeText.mock.calls).toEqual([['OBX[1].5'], ['first\\.br\\second & last'], ['DOE^JANE']]);
+    expect(writeText.mock.calls).toEqual([['OBX[1].5'], ['first\nsecond & last'], ['DOE^JANE']]);
     await waitFor(() => { expect(useNotificationStore.getState().notifications.map((n) => n.message)).toContain('OBX[1].5 copied'); });
   });
 

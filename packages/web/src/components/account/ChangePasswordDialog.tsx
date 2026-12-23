@@ -8,6 +8,7 @@ import TextField from '@mui/material/TextField';
 import Alert from '@mui/material/Alert';
 import Stack from '@mui/material/Stack';
 import { useQueryClient } from '@tanstack/react-query';
+import { useIdentityProofs } from '../../hooks/use-single-sign-on.js';
 import { useChangeOwnPassword } from '../../hooks/use-users.js';
 import { useNotification } from '../../stores/notification.store.js';
 import { useAuthStore } from '../../stores/auth.store.js';
@@ -23,6 +24,7 @@ const MIN_LENGTH = 8;
 
 export function ChangePasswordDialog({ open, onClose, forced = false }: ChangePasswordDialogProps): ReactNode {
   const changePassword = useChangeOwnPassword();
+  const hasNone = useIdentityProofs(open && !forced).data?.password === false;
   const queryClient = useQueryClient();
   const { notify } = useNotification();
   const clearMustChangePassword = useAuthStore((state) => state.clearMustChangePassword);
@@ -71,6 +73,16 @@ export function ChangePasswordDialog({ open, onClose, forced = false }: ChangePa
       },
     );
   };
+
+  if (hasNone) {
+    return (
+      <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth>
+        <DialogTitle>Change Password</DialogTitle>
+        <DialogContent>Your account has no password: you sign in with single sign-on. An administrator can give you one.</DialogContent>
+        <DialogActions><Button onClick={handleClose}>Close</Button></DialogActions>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog

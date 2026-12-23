@@ -57,6 +57,7 @@ export function SingleSignOnDialog({ settings, onClose }: SingleSignOnDialogProp
   const set = (part: Partial<Draft>): void => { setDraft((before) => ({ ...before, ...part })); };
 
   const issuerChanged = settings.issuer !== '' && draft.issuer.trim() !== settings.issuer;
+  const locksPeopleOut = settings.enabled && (!draft.enabled || issuerChanged);
   const secretKept = settings.hasClientSecret && !issuerChanged;
   const complete = [draft.label, draft.issuer, draft.clientId].every((text) => text.trim() !== '')
     && (!draft.enabled || secretKept || draft.clientSecret.trim() !== '');
@@ -72,6 +73,7 @@ export function SingleSignOnDialog({ settings, onClose }: SingleSignOnDialogProp
         <Stack spacing={2} sx={{ pt: 0.5 }}>
           {save.error ? <Alert severity="error">{errorMessage(save.error, 'Not saved')}</Alert> : null}
           <FormControlLabel control={<Switch checked={draft.enabled} onChange={(_e, enabled) => { set({ enabled }); }} />} label="Offer single sign-on on the sign-in page" />
+          {locksPeopleOut ? <Alert severity="warning">People whose account has no password cannot sign in after this. Give them one on the Users page{issuerChanged && draft.enabled ? ', or a new link' : ''}.</Alert> : null}
           <TextField size="small" fullWidth required label="Issuer" value={draft.issuer} onChange={(e) => { set({ issuer: e.target.value }); }} helperText={issuerHelp(issuerChanged)} />
           <TextField size="small" fullWidth required label="Client ID" value={draft.clientId} onChange={(e) => { set({ clientId: e.target.value }); }} helperText="At Microsoft Entra ID: the application (client) ID" />
           <SecretField label="Client secret" value={draft.clientSecret} stored={secretKept} onChange={(clientSecret) => { set({ clientSecret }); }} helperText="Its value, not its ID. It is stored encrypted and never shown again." />

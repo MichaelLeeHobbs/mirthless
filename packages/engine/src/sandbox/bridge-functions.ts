@@ -12,6 +12,9 @@ export interface Hl7MessageProxy {
   getRaw(path: string): string | undefined;
   /** The decoded text at a path (escape sequences resolved). */
   getText(path: string): string | undefined;
+  /** Whether everything at a path is the explicit null `""`. */
+  isNull(path: string): boolean;
+  setNull(path: string): void;
   set(path: string, value: string): void;
   /** Store free text at a path, encoding every delimiter. */
   setText(path: string, value: string): void;

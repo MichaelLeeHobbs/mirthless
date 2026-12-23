@@ -5,10 +5,12 @@ import { ChangePasswordDialog } from '../ChangePasswordDialog.js';
 import { useAuthStore } from '../../../stores/auth.store.js';
 
 const postMock = vi.fn();
+const getMock = vi.fn();
 
 vi.mock('../../../api/client.js', () => ({
   api: {
     post: (path: string, body: unknown) => postMock(path, body),
+    get: (path: string) => getMock(path),
   },
   apiFetch: vi.fn(),
 }));
@@ -31,6 +33,15 @@ function submit(): void {
   fireEvent.change(screen.getByLabelText('Confirm New Password'), { target: { value: 'NewPassw0rd!' } });
   fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
 }
+
+it('tells someone without a password that there is none to change', async () => {
+  getMock.mockResolvedValue({ success: true, data: { password: false, singleSignOn: { label: 'Hospital account' } } });
+  render(<QueryClientProvider client={new QueryClient()}><ChangePasswordDialog open onClose={vi.fn()} /></QueryClientProvider>);
+
+  expect(await screen.findByText(/Your account has no password/)).toBeDefined();
+  expect(screen.queryByLabelText('Current Password')).toBeNull();
+  expect(getMock).toHaveBeenCalledWith('/auth/reauthenticate');
+});
 
 describe('ChangePasswordDialog (forced)', () => {
   beforeEach(() => {

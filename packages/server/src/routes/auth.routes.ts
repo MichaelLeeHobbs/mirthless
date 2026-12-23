@@ -26,12 +26,17 @@ router.post('/refresh', refreshRateLimiter, AuthController.refresh);
 // No limiter: a wrong password counts towards the account's lock, as in POST /users/me/password.
 router.post('/reauthenticate', authenticate, authJsonBody, validate({ body: reauthenticateSchema }), AuthController.reauthenticate);
 
+// Which ways the caller has to do that.
+router.get('/reauthenticate', authenticate, SingleSignOnController.proofs);
+
 router.post('/logout', authenticate, AuthController.logout);
 
 router.get('/methods', SingleSignOnController.methods);
 
 // A POST, so that no link or image of another site starts one. A form there can, but cannot finish it.
 router.post('/oidc/start', singleSignOnRateLimiter, SingleSignOnController.start);
+
+router.post('/oidc/check', authenticate, singleSignOnRateLimiter, SingleSignOnController.startCheck);
 
 router.get('/oidc/callback', singleSignOnRateLimiter, SingleSignOnController.callback);
 

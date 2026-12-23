@@ -650,6 +650,24 @@ describe('HL7 message in scripts', () => {
     expect(await run("return msg.getText('OBX.5') + ' / ' + msg.get('OBX.5');")).toBe('Smith & Sons / Smith \\T\\ Sons');
   });
 
+  it('getText reads a line break, and isNull tells a null from an empty value', async () => {
+    expect(await run(
+      "msg.set('OBX.5', 'a\\\\.br\\\\b'); msg.setNull('OBX.6'); return [msg.getText('OBX.5'), msg.isNull('OBX.6'), msg.isNull('OBX.7'), msg.toString().split('\\r')[1]];",
+    )).toEqual(['a\nb', true, false, 'OBX|1|TX|NOTE||a\\.br\\b|""']);
+  });
+
+  it('writes the lines of a text with the line break of HL7, as the scripting guide shows', async () => {
+    expect(await run([
+      "const report = 'a&b\\r\\n\\nc \\\\X0A\\\\ d';",
+      'const lines = report.split(/\\r\\n?|\\n/).map((line) => {',
+      "  msg.setText('OBX.5', line);",
+      "  return msg.getRaw('OBX.5');",
+      '});',
+      "msg.set('OBX.5', lines.join('\\\\.br\\\\'));",
+      "return [msg.getRaw('OBX.5'), msg.getText('OBX.5')];",
+    ].join('\n'))).toEqual(['a\\T\\b\\.br\\\\.br\\c \\E\\X0A\\E\\ d', 'a&b\n\nc \\X0A\\ d']);
+  });
+
   it('setText stores text with delimiters as one value', async () => {
     expect(await run(
       "msg.setText('OBX.5', 'a|b^c'); return msg.getText('OBX.5') + ' ' + msg.toString().split('\\r')[1].split('|').length;",

@@ -1,12 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { LinkIdentityInput, LinkedIdentities, LinkedIdentity, SingleSignOnView, UpdateSingleSignOnInput } from '@galvanigraph/core-models';
+import type { IdentityProofs, LinkIdentityInput, LinkedIdentities, LinkedIdentity, SingleSignOnView, UpdateSingleSignOnInput } from '@galvanigraph/core-models';
 import { api } from '../api/client.js';
+import { useAuthStore } from '../stores/auth.store.js';
 
 const KEYS = {
   methods: ['sign-in-methods'] as const,
   settings: ['single-sign-on'] as const,
   links: (userId: string) => ['identities', userId] as const,
   unknown: ['unknown-identity'] as const,
+  proofs: ['identity-proofs'] as const,
 } as const;
 
 export interface SignInMethods {
@@ -56,6 +58,18 @@ export function useSetSingleSignOn(): ReturnType<typeof useMutation<SingleSignOn
 
 export function useIdentities(userId: string): ReturnType<typeof useQuery<LinkedIdentities>> {
   return useQuery({ queryKey: KEYS.links(userId), queryFn: () => read<LinkedIdentities>(`/users/${userId}/identities`), staleTime: 0 });
+}
+
+/** Where a link of a new user is made: null while single sign-on is off, or while that is not known. */
+export function useLinkIssuer(wanted: boolean): string | null {
+  const myId = useAuthStore((state) => state.user?.id ?? '');
+  // The answer for any user has it, and whoever makes users may read them.
+  return useQuery({ queryKey: KEYS.links(myId), queryFn: () => read<LinkedIdentities>(`/users/${myId}/identities`), enabled: wanted && myId !== '', staleTime: 0 }).data?.issuer ?? null;
+}
+
+/** How the signed-in person can confirm who they are. */
+export function useIdentityProofs(wanted = true): ReturnType<typeof useQuery<IdentityProofs>> {
+  return useQuery({ queryKey: KEYS.proofs, queryFn: () => read<IdentityProofs>('/auth/reauthenticate'), enabled: wanted, staleTime: 0, gcTime: 0, retry: false });
 }
 
 export function useLinkIdentity(userId: string): ReturnType<typeof useMutation<void, Error, LinkIdentityInput>> {
