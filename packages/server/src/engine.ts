@@ -72,7 +72,6 @@ import {
   DISPATCH_STATUS,
   resolveTarget,
   hopRefusal,
-  hopsIn,
   isHandedOn,
   onNextHop,
   SCRIPT_HAND_OFF,
@@ -519,10 +518,6 @@ export interface StorageConfig {
   readonly removeContentOnCompletion: boolean;
   readonly removeAttachmentsOnCompletion: boolean;
   readonly encryptData: boolean;
-  /** A message of its source is not run again as it was without its source map: that of a Channel Reader has the hops, that of a DICOM Listener the tags. */
-  readonly needsSourceMap?: boolean;
-  /** It runs its messages from the store. */
-  readonly answersOnReceipt?: boolean;
 }
 
 const OK_VOID = { ok: true as const, value: undefined, error: null } as Result<void>;
@@ -549,15 +544,6 @@ function storesPlainText(channel: Pick<ChannelDetail, 'encryptData' | 'messageSt
 export function createMessageStoreAdapter(config?: StorageConfig): MessageStore & ReceiptStore {
   const mode = config?.messageStorageMode ?? MESSAGE_STORAGE_MODE.DEVELOPMENT;
   const encrypt = config?.encryptData ?? false;
-  // Whatever the mode: the hops are counted on from it (#512, #588), and a run again without it can route
-  // the message another way than the send that is not sent again (D-403). A `charsetError` in it is all that
-  // tells a stored U+FFFD from one that was sent (D-483).
-  const keepsSourceMap = (stored: string): boolean => {
-    if (!shouldStoreContent(mode, CONTENT_TYPE.RAW)) return false;
-    if (config?.needsSourceMap === true || config?.answersOnReceipt === true) return true;
-    const sourceMap = JSON.parse(stored) as Record<string, unknown>;
-    return hopsIn(sourceMap) > 0 || Object.hasOwn(sourceMap, 'charsetError');
-  };
   const removesOnCompletion = Boolean(config?.removeContentOnCompletion) || Boolean(config?.removeAttachmentsOnCompletion);
   const removeContent = async (channelId: string, messageId: number): Promise<Result<void>> => {
     const deletes: Promise<Result<void>>[] = [];
@@ -584,7 +570,7 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
   };
   /** Those that the storage mode keeps, as they are stored. */
   const receivedRows = (contentRows: readonly ContentRow[]): Result<ContentRow[]> => tryCatch(() => contentRows
-    .filter((r) => shouldStoreContent(mode, r.contentType) || (r.contentType === CONTENT_TYPE.SOURCE_MAP && keepsSourceMap(r.content)))
+    .filter((r) => shouldStoreContent(mode, r.contentType))
     .map((r) => {
       if (!encrypt) return r;
       const encrypted = encryptContent(r.content);
@@ -954,8 +940,6 @@ export class EngineManager {
       removeContentOnCompletion: channel.removeContentOnCompletion,
       removeAttachmentsOnCompletion: channel.removeAttachmentsOnCompletion,
       encryptData: channel.encryptData,
-      needsSourceMap: channel.sourceConnectorType === 'CHANNEL' || channel.sourceConnectorType === 'DICOM',
-      answersOnReceipt,
     });
 
     const { source, destinations } = await buildConnectors(channel);

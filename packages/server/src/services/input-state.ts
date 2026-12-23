@@ -24,7 +24,7 @@ const noMessage = (correlationId: string): Family => ({ correlationId, messages:
  * that same message: a channel can be handed several messages with one id. A source fails as a destination does,
  * unless a destination of its message is why: then a resend of that one is enough. What the source has stored
  * tells which, so without its raw content it has failed. It has got past that once every destination has a
- * reprocess, since one that a destination filtered may have been filtered for want of its source map (#756).
+ * reprocess, since a destination that filters it delivers nothing.
  *
  * It names `messages` first, as a new channel's partitions are made (D-434). `OFFSET 0` and `LIMIT 1` keep the
  * planner from reading whole partitions of the later tables: it does not know how few messages the first gives.
