@@ -10,6 +10,7 @@ import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import { destinationDrafts } from '../../../lib/open-drafts.js';
 import type { DestinationFormValues } from './types.js';
 
 interface DestinationListPanelProps {
@@ -56,7 +57,7 @@ export function DestinationListPanel({
           >
             <ListItemText
               primary={dest.name}
-              secondary={dest.connectorType.replace('_', '/')}
+              secondary={<>{dest.connectorType.replace('_', '/')}{destinationDrafts(dest) > 0 ? <Box component="span" sx={{ color: 'warning.main', ml: 1 }}>Draft</Box> : null}</>}
               sx={{ minWidth: 0 }}
               slotProps={{
                 primary: {

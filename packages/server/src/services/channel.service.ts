@@ -1,7 +1,7 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { eq, isNull, and, count, asc, inArray, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { ALL_CHANNELS, EVENT_NAME } from '@galvanigraph/core-models';
+import { ALL_CHANNELS, AUDIT_ACTION, EVENT_NAME } from '@galvanigraph/core-models';
 import { channelIdIn, type ChannelScope } from '../lib/channel-scope.js';
 import {
   DEFAULT_STORED_SCRIPT_LANGUAGE,
@@ -21,9 +21,12 @@ import { holdsRedacted, REDACTED } from '../lib/secret-redaction.js';
 import { ServiceError } from '../lib/service-error.js';
 import { connectorLookup, nextNumber, planDestinations, type ConnectorLookup, type DestinationRow } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
+import { acceptedDrafts, draftRefusal, type ScriptedChannel } from '../lib/mirth-drafts.js';
 import { db, type DbReader, type DbTransaction } from '../lib/db.js';
+import { AuditService, type AuditTransaction } from './audit.service.js';
 import { PartitionManagerService } from './partition-manager.service.js';
 import { ChannelRevisionService } from './channel-revision.service.js';
+import { ChannelTestCaseService } from './channel-test-case.service.js';
 import { GrantService } from './grant.service.js';
 import {
   channels,
@@ -199,6 +202,30 @@ async function findChannel(id: string, reader: DbReader = db): Promise<typeof ch
     throw new ServiceError('NOT_FOUND', `Channel not found: ${id}`);
   }
   return channel;
+}
+
+/** A restart deploys what is enabled, and it may not deploy a draft. */
+function refuseDrafts(channel: ChannelDetail): void {
+  const why = draftRefusal(channel);
+  if (why !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name} cannot be enabled: ${why}`);
+}
+
+interface AcceptedIn {
+  readonly before: ScriptedChannel;
+  readonly after: ScriptedChannel & Pick<ChannelDetail, 'id' | 'name'>;
+  /** Of the channel after the change. */
+  readonly revision: number;
+}
+
+/** Who made which scripts of a Mirth import their own (D-519). Without the record there is no change. */
+export async function recordAccepted(tx: AuditTransaction, { before, after, revision }: AcceptedIn, context: AuditContext | undefined): Promise<void> {
+  for (const script of acceptedDrafts(before, after)) {
+    await AuditService.recordInTx(tx, {
+      action: AUDIT_ACTION.MIRTH_DRAFT_ACCEPTED, outcome: 'SUCCESS',
+      userId: context?.userId ?? null, channelId: after.id, ipAddress: context?.ipAddress ?? null,
+      attributes: { channelName: after.name, script, revision },
+    });
+  }
 }
 
 interface ChannelRelations {
@@ -901,7 +928,10 @@ export class ChannelService {
         if (input.transformers && input.transformers.length > 0) {
           await syncTransformers(tx, channelId, input.transformers, lookup);
         }
-        if (cloneOf !== undefined) await addCloneToLibraries(tx, cloneOf.id, channelId);
+        if (cloneOf !== undefined) {
+          await addCloneToLibraries(tx, cloneOf.id, channelId);
+          await ChannelTestCaseService.copyInTx(tx, cloneOf.id, channelId);
+        }
         // Into a group inside the creator's channels:write scope (D-310), or the
         // channel would be out of a scoped creator's own reach.
         await GrantService.placeNewChannel(tx, channelId, input.groupId, { userId: context?.userId ?? null, ipAddress: context?.ipAddress ?? null });
@@ -940,6 +970,8 @@ export class ChannelService {
           providedRevision: input.revision,
         });
       }
+
+      const before = assembleDetail(existing, await fetchChannelRelations(id));
 
       const now = new Date();
       const updateValues: Record<string, unknown> = {
@@ -1024,7 +1056,10 @@ export class ChannelService {
 
         if (input.filters && lookup) await syncFilters(tx, id, input.filters, lookup);
         if (input.transformers && lookup) await syncTransformers(tx, id, input.transformers, lookup);
-        return ChannelService.keepRevision(tx, id, null, context);
+        const after = await ChannelService.keepRevision(tx, id, null, context);
+        if (input.enabled === true && !existing.enabled) refuseDrafts(after);
+        await recordAccepted(tx, { before, after, revision: after.revision }, context);
+        return after;
       });
 
       emitEvent({
@@ -1095,7 +1130,8 @@ export class ChannelService {
    */
   static async setEnabled(id: string, enabled: boolean, context?: AuditContext): Promise<Result<ChannelDetail>> {
     return tryCatch(async () => {
-      await findChannel(id);
+      const existing = await findChannel(id);
+      if (enabled) refuseDrafts(assembleDetail(existing, await fetchChannelRelations(id)));
 
       const detail = await db.transaction(async (tx) => {
         await tx

@@ -1,6 +1,6 @@
 // Parts of an exported channel, for the tests of its files.
 
-import type { ChannelExportEntry } from '@galvanigraph/core-models';
+import type { ChannelExportEntry, ImportedTestCase } from '@galvanigraph/core-models';
 
 type Step = ChannelExportEntry['transformers'][number]['steps'][number];
 type Rule = ChannelExportEntry['filters'][number]['rules'][number];
@@ -29,6 +29,14 @@ export function destination(metaDataId: number, over: Partial<ChannelExportEntry
     id: `3f2a9c1e-0000-4000-8000-00000000010${String(metaDataId)}`, metaDataId, name: `Destination ${String(metaDataId)}`, enabled: true,
     connectorType: 'FILE', properties: { directory: '/out' }, queueMode: 'NEVER', retryCount: 0, retryIntervalMs: 10_000,
     rotateQueue: false, queueThreadCount: 1, waitForPrevious: false, responseTransformer: null, responseTransformerLanguage: 'JAVASCRIPT', ...over,
+  };
+}
+
+export function testCase(name: string, sourceMap: ImportedTestCase['case']['sourceMap'] = {}): ImportedTestCase {
+  return {
+    name, description: '',
+    case: { input: 'MSH|a\rPID|b\r', time: '2026-12-01T10:00:00Z', sourceMap, maps: { global: {}, globalChannel: {}, configuration: {} }, answers: [], calls: [] },
+    expected: { outcome: 'PROCESSED' },
   };
 }
 

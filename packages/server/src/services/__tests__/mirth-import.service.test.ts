@@ -49,6 +49,7 @@ vi.mock('../../db/schema/index.js', () => ({
   channels: { id: 'id' },
   channelScripts: { channelId: 'channelId' },
   channelConnectors: { channelId: 'channelId' },
+  channelTestCases: {},
   channelMetadataColumns: { channelId: 'channelId' },
   channelFilters: { channelId: 'channelId', id: 'id' },
   filterRules: { filterId: 'filterId' },
@@ -56,7 +57,7 @@ vi.mock('../../db/schema/index.js', () => ({
   transformerSteps: { transformerId: 'transformerId' },
 }));
 
-import type { ChannelExportEntry } from '@galvanigraph/core-models';
+import { readMirthDraft, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { compileFilterRulesToScript } from '@galvanigraph/engine';
 import { MirthImportService, type MirthConvertResult } from '../mirth-import.service.js';
 import { validateConnectorProperties } from '../connector-validation.service.js';
@@ -65,6 +66,11 @@ import { CodeTemplateService } from '../code-template.service.js';
 
 function loadFixture(name: string): string {
   return readFileSync(resolve(__dirname, 'fixtures', name), 'utf-8');
+}
+
+/** The same channel with scripts that need no conversion, so that they hold nothing. */
+function withPlainScripts(xml: string): string {
+  return xml.replace(/<script>[\s\S]*?<\/script>/g, '<script>return true;</script>').replace(/<postprocessingScript>[\s\S]*?<\/postprocessingScript>/, '<postprocessingScript/>');
 }
 
 beforeEach(() => {
@@ -357,7 +363,7 @@ describe('MirthImportService.convertXml', () => {
     expect(result.value.channels[0]?.description).toBeNull();
   });
 
-  it('reads Mirth Delimited settings into delimited options, warning only about fixed widths and Mirth-style row access', () => {
+  it('reads Mirth Delimited settings into delimited options, warning only about fixed widths, and converts how Mirth reads a row', () => {
     const ser = (widths: string): string => `<serializationProperties class="com.mirth.connect.plugins.datatypes.delimited.DelimitedSerializationProperties">
       <columnDelimiter>\\t</columnDelimiter><recordDelimiter>\\r\\n</recordDelimiter><columnWidths>${widths}</columnWidths>
       <quoteToken>'</quoteToken><escapeWithDoubleQuote>false</escapeWithDoubleQuote><quoteEscapeToken>\\\\</quoteEscapeToken>
@@ -388,10 +394,9 @@ describe('MirthImportService.convertXml', () => {
 
     const fixed = MirthImportService.convertXml(xml('5,10'));
     expect(fixed.ok && fixed.value.warnings.join('\n')).toContain('fixed-width columns are not supported');
-    expect(fixed.ok && fixed.value.warnings.join('\n')).not.toContain('read msg[0].column');
 
     const rowAccess = MirthImportService.convertXml(xml('', "var mrn = msg[&apos;row&apos;][&apos;mrn&apos;].toString();"));
-    expect(rowAccess.ok && rowAccess.value.warnings.join('\n')).toContain('read msg[0].column');
+    expect(rowAccess.ok && rowAccess.value.channels[0]?.transformers[0]?.steps[0]?.script).toContain("var mrn = (msg[0]?.['mrn'] ?? '').trim();");
   });
 
   it('imports Mirth EDI/X12 as the X12 data type, on the channel and its transformers', () => {
@@ -534,8 +539,8 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
   it('decodes XML entities and character references in scripts', () => {
     const channel = convert4x();
     const source = channel.transformers.find((t) => (t.metaDataId ?? null) === null);
-    expect(source?.steps[0]?.script).toBe('if (1 < 2 && true) { channelMap.put(\'ack\', "MSA|AA"); }\r\nvar done = true;');
-    expect(channel.scripts.find((s) => s.scriptType === 'POSTPROCESSOR')?.script).toBe("return $c('ack');");
+    expect(readMirthDraft(source?.steps[0]?.script ?? '')?.original).toBe('if (1 < 2 && true) { channelMap.put(\'ack\', "MSA|AA"); }\nvar done = true;');
+    expect(readMirthDraft(channel.scripts.find((s) => s.scriptType === 'POSTPROCESSOR')?.script ?? '')?.original).toBe("return $c('ack');");
   });
 
   it('keeps a control character in a script, which Mirth exports as a reference that XML does not allow', () => {
@@ -553,75 +558,47 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     expect(convert4x().scripts.map((s) => s.scriptType)).toEqual(['POSTPROCESSOR']);
   });
 
-  it('warns once per channel about the Mirth-only constructs its scripts use', () => {
+  it('names the scripts it made drafts of, once per channel, and holds the channel', () => {
     const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml'));
     if (!result.ok) throw result.error;
-    const warning = result.value.warnings.find((w) => w.includes('Mirth-only constructs'));
-    expect(warning).toContain('Channel "4x Listener"');
-    expect(warning).toContain("E4X field access (msg['PID']...)");
-    // Mirth's E4X indexes count from 0 and GalvaniGraph paths from 1 (#198).
-    expect(warning).toContain("[n] counts from 1, so Mirth's msg['OBX'][1]['OBX.5'] is msg.get('OBX[2].5')");
-    expect(warning).toContain('Java map methods (channelMap.put)');
-    expect(warning).not.toContain("'message' variable");
+    const [warning, ...more] = result.value.warnings.filter((w) => w.includes('as drafts'));
+    expect(more).toEqual([]);
+    expect(warning).toBe('Channel "4x Listener": 5 scripts converted from Mirth, as drafts to check and accept in the channel editor: Channel postprocessor (1 piece to write); Source filter rule "Not A08"; Source transformer step "Build ACK"; Source transformer step "Second step"; Destination "Try then queue" transformer step "Stamp" (1 piece to write)');
+    expect(result.value.channels[0]?.enabled).toBe(false);
+    expect(result.value.holds[result.value.channels[0]!.id]).toEqual(["scripts of it are drafts made from Mirth's, and someone has to check and accept each in the channel editor"]);
   });
 
-  /** The warnings for a channel in which one script is this one. */
-  function scriptWarnings(code: string): string {
-    const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace(/<script>[^<]*channelMap\.put[^<]*<\/script>/, () => `<script>${code.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</script>`));
+  it('converts the scripts, each with the script it was in Mirth', () => {
+    const rule = convert4x().filters.find((f) => (f.metaDataId ?? null) === null)?.rules[0]?.script ?? '';
+    expect(readMirthDraft(rule)).toMatchObject({
+      script: "return (msg.find('MSH.9.2') ?? '').trim() != 'A08';",
+      original: "return msg['MSH']['MSH.9']['MSH.9.2'].toString() != 'A08';",
+    });
+  });
+
+  it('makes no draft of a script that means the same here', () => {
+    const result = MirthImportService.convertXml(withPlainScripts(loadFixture('mirth-4x-channel.xml')));
     if (!result.ok) throw result.error;
-    return result.value.warnings.join('\n');
-  }
-
-  it.each([
-    ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", true],
-    ["channelMap.where = connectorMap.get('responseHeaders').get('Location').get(0);", true],
-    ["var where = $co('responseHeaders').get('Location');", true],
-    ["var where = $('responseHeaders').get('Location');", true],
-    ["$c('responseHeaders', { Location: '/orders/7' });", false],
-  ])('says where a script finds the status and headers of an HTTP answer: %s (#342)', (code, says) => {
-    expect(scriptWarnings(code).includes("$r('<destination>').statusCode")).toBe(says);
+    expect(result.value.warnings.filter((w) => w.includes('draft'))).toEqual([]);
+    expect(result.value.channels[0]?.enabled).toBe(true);
+    expect(result.value.channels[0]?.filters[0]?.rules[0]?.script).toBe('return true;');
   });
 
-  it.each([
-    ["var ids = $s('parameters').getParameterList('id');", true],
-    ["var key = sourceMap.get('headers').getHeader('X-Key');", true],
-    ["var host = $('headers').get('Host');", true],
-    ["if ($s('headers').contains('X-Key')) return 1;", true],
-    ["var names = sourceMap.get('parameters').getKeys();", true],
-    ["var h = $s('headers');", false],
-    ["var to = $('responseHeaders').getHeader('Location');", false],
-    ["var all = connectorMap.get('responseHeaders').getHeaderList('Via');", false],
-    ["if ($('parameters').contains('id')) return true;", true],
-    ["$c('parameters', { id: 7 });", false],
-  ])('says where a script finds the headers and parameters of an HTTP request: %s (#342)', (code, says) => {
-    expect(scriptWarnings(code).includes('sourceMap.queryString')).toBe(says);
-  });
-
-  it('says so for a JavaScript step that holds what Mirth made of a Message Builder step', () => {
-    const code = "tmp['PID']['PID.5']['PID.5.1'] = validate(msg['PID']['PID.5']['PID.5.1'].toString(), '', new Array());";
-    const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace(/<script>[^<]*channelMap\.put[^<]*<\/script>/, () => `<script>${code}</script>`));
-    if (!result.ok) throw result.error;
-    expect(result.value.warnings.find((w) => w.includes('Mirth-only constructs'))).toContain("Mirth's validate(value, default, replacements)");
-  });
-
-  it('does not warn about scripts written for GalvaniGraph', () => {
-    const native = (x: string): string => x
-      .replace("return msg[&apos;MSH&apos;][&apos;MSH.9&apos;][&apos;MSH.9.2&apos;].toString() != &apos;A08&apos;;", "return msg.get(&apos;MSH.9.2&apos;) != &apos;A08&apos;;")
-      .replace(/channelMap\.put\(&apos;(\w+)&apos;, ([^)]*)\)/g, '$c(&apos;$1&apos;, $2)');
-    const result = MirthImportService.convertXml(native(loadFixture('mirth-4x-channel.xml')));
-    if (!result.ok) throw result.error;
-    expect(result.value.warnings.filter((w) => w.includes('Mirth-only constructs'))).toEqual([]);
+  it('marks what the filter sets and the transformer reads, which it does not see here', () => {
+    const channel = convert4x((x) => x.replace(/return msg\[[^<]*/, 'kind = &apos;A&apos;; return true;').replace(/channelMap\.put\(&apos;b&apos;, 2\);/, 'channelMap.put(&apos;b&apos;, kind);'));
+    const step = channel.transformers.find((t) => (t.metaDataId ?? null) === null)?.steps[1]?.script ?? '';
+    expect(readMirthDraft(step)?.script).toContain("notConverted('kind', 'the filter sets kind, and a transformer here does not see the variables of the filter");
   });
 
   it('reads a channel\'s enabled flag from exportData/metadata, where Mirth 4.x writes it', () => {
     const withFlag = (flag: string) => (x: string): string => x.replace('</properties>\n</channel>', `</properties>\n  <exportData><metadata><enabled>${flag}</enabled></metadata></exportData>\n</channel>`);
     expect(convert4x(withFlag('false')).enabled).toBe(false);
-    expect(convert4x(withFlag('true')).enabled).toBe(true);
-    expect(convert4x().enabled).toBe(true);
+    expect(convert4x((x) => withPlainScripts(withFlag('true')(x))).enabled).toBe(true);
+    expect(convert4x(withPlainScripts).enabled).toBe(true);
   });
 
   it('keeps values as written, not as numbers', () => {
-    expect(convert4x().description).toBe('0123');
+    expect(convert4x(withPlainScripts).description).toBe('0123');
   });
 
   it('reads transformer steps from <elements> in sequence order', () => {
@@ -776,7 +753,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       + `<sourceConnectorProperties version="4.5.0"><responseVariable>None</responseVariable><processBatch>${String(batch)}</processBatch></sourceConnectorProperties>`
       + '<driver>org.postgresql.Driver</driver><url>jdbc:postgresql://db.example.org/orders</url><username>mirth</username><password>pw</password><select>SELECT id FROM o</select><update>UPDATE o SET s = 1 WHERE id = ${id}</update><useScript>false</useScript><updateMode>2</updateMode></properties><transformer';
     const convert = (batch: boolean): ReturnType<typeof MirthImportService.convertXml> => MirthImportService.convertXml(
-      loadFixture('mirth-4x-channel.xml').replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, reader(batch)),
+      withPlainScripts(loadFixture('mirth-4x-channel.xml')).replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, reader(batch)),
     );
 
     const held = convert(true);
@@ -994,7 +971,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     const reader = (inner: string): string => `<properties class="com.mirth.connect.connectors.file.FileReceiverProperties" version="4.5.0"><scheme>FILE</scheme><host>/data/in</host><fileFilter>*.hl7</fileFilter>${inner}</properties><transformer`;
     const writer = (inner: string): string => `<properties class="com.mirth.connect.connectors.file.FileDispatcherProperties" version="4.5.0"><scheme>FILE</scheme><host>/data/out</host>${inner}</properties>`;
     const convert = (readerInner: string, writerInner = ''): MirthConvertResult => {
-      const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml')
+      const result = MirthImportService.convertXml(withPlainScripts(loadFixture('mirth-4x-channel.xml'))
         .replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, reader(readerInner))
         .replace(/<properties class="com\.mirth\.connect\.connectors\.js\.JavaScriptDispatcherProperties"[\s\S]*?<\/properties>/, writer(writerInner)));
       if (!result.ok) throw result.error;
@@ -1130,7 +1107,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     });
 
     it('leaves the channel enabled when the Writer that must not overwrite is itself disabled in Mirth (#171)', () => {
-      const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml')
+      const result = MirthImportService.convertXml(withPlainScripts(loadFixture('mirth-4x-channel.xml'))
         .replace(/<properties class="com\.mirth\.connect\.connectors\.js\.JavaScriptDispatcherProperties"[\s\S]*?<\/properties>/, writer('<outputPattern>a.txt</outputPattern><outputAppend>false</outputAppend><errorOnExists>true</errorOnExists>'))
         .replace(/(<mode>DESTINATION<\/mode>\s*)<enabled>true<\/enabled>/, '$1<enabled>false</enabled>'));
       if (!result.ok) throw result.error;
@@ -1433,7 +1410,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       const poll = (inner: string): string => `<properties class="com.mirth.connect.connectors.js.JavaScriptReceiverProperties" version="4.5.0"><pluginProperties/><pollConnectorProperties version="4.5.0">${inner}</pollConnectorProperties><script>return 1;</script></properties><transformer`;
       const advanced = (weekly: string, inactive: string, allDay: string): string => `<pollConnectorPropertiesAdvanced><weekly>${weekly}</weekly><inactiveDays>${inactive}</inactiveDays><dayOfMonth>1</dayOfMonth><allDay>${allDay}</allDay><startingHour>8</startingHour><startingMinute>0</startingMinute><endingHour>17</endingHour><endingMinute>0</endingMinute></pollConnectorPropertiesAdvanced>`;
       const days = (sunday: string): string => `<boolean>false</boolean><boolean>${sunday}</boolean>${'<boolean>false</boolean>'.repeat(6)}`;
-      const reader = (inner: string): MirthConvertResult => convertXml((x) => x
+      const reader = (inner: string): MirthConvertResult => convertXml((x) => withPlainScripts(x)
         .replace(SOURCE, poll(inner))
         .replace('<transportName>TCP Listener</transportName>', '<transportName>JavaScript Reader</transportName>'));
 
@@ -1545,6 +1522,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       </filter>`;
       const rule = (field: string, condition: string, values: string): MirthConvertResult => convertXml((x) => x.replace(/<filter version="4\.5\.0">[\s\S]*?<\/filter>/, ruleBuilder(field, condition, values)));
       const sourceRule = (result: MirthConvertResult): Record<string, unknown> | undefined => result.channels[0]?.filters.find((f) => (f.metaDataId ?? null) === null)?.rules[0];
+      const sourceDraft = (result: MirthConvertResult): ReturnType<typeof readMirthDraft> => readMirthDraft(String(sourceRule(result)?.['script']));
       const HL7_FIELD = 'msg[&apos;MSH&apos;][&apos;MSH.9&apos;][&apos;MSH.9.1&apos;].toString()';
 
       it.each([
@@ -1576,7 +1554,8 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
 
       it('keeps the script an older Rule Builder rule carries in place of a field', () => {
         const legacy = convertXml((x) => x.replace(/<filter version="4\.5\.0">[\s\S]*?<\/filter>/, '<filter><rules><rule><sequenceNumber>0</sequenceNumber><name>Old</name><type>Rule Builder</type><script>return msg.get(&apos;MSH.9.1&apos;) == &apos;ORM&apos;;</script><operator>NONE</operator></rule></rules></filter>'));
-        expect(sourceRule(legacy)).toMatchObject({ type: 'JAVASCRIPT', script: "return msg.get('MSH.9.1') == 'ORM';" });
+        expect(sourceRule(legacy)?.['type']).toBe('JAVASCRIPT');
+        expect(sourceDraft(legacy)?.original).toBe("return msg.get('MSH.9.1') == 'ORM';");
       });
 
       it('compares with empty text when a rule has no values, as Mirth does', () => {
