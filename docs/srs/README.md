@@ -128,6 +128,7 @@ Not kept here: every new row would change it, and open pull requests would confl
 Newest first. One line per decision of the developer: the date, what moved, and their words.
 
 - 2026-12-23: from here on this log has only what the developer accepted, deferred or rejected (D-593). The lines below also have rows that were added or reworded.
+- 2026-12-23: SHR-MAP-06 added, Proposed (D-573): scripts that change the same shared map take turns, so that a count loses none. Not a decision of the developer's: it is part of #348.
 - 2026-12-23: MIG-SET-12 added, and MIG-SAFE-05 reworded in place, both Proposed (D-523): a Mirth Iterator does the same after import or holds its channel. Not a decision of the developer's: it is what #800 asks for.
 - 2026-12-23: MIG-SET-11 added, and SCR-KND-07 reworded in place, both Proposed (D-522): a Message Builder step sets a field of the message that goes out, and a Mirth one sets the same field after import or holds its channel. Not a decision of the developer's: it is what #800 asks for.
 - 2026-12-23: MIG-SET-10 added, and DATA-GEN-06 reworded in place, both Proposed (D-521): a transformer with an outbound template makes its message from it, and a Mirth template does so after import or holds its channel. Not a decision of the developer's: it is what #801 asks for.

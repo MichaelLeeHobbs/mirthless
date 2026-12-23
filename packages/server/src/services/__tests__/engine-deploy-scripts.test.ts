@@ -25,11 +25,12 @@ const MockChannelRuntime = vi.fn().mockImplementation(function () {
   };
 });
 
-const mockGcm = { clear: vi.fn(), toRecord: vi.fn().mockReturnValue({}), applyChanges: vi.fn() };
+const turns = { take: async () => () => undefined };
+const mockGcm = { clear: vi.fn(), toRecord: vi.fn().mockReturnValue({}), applyChanges: vi.fn(), turns };
 const MockGlobalChannelMap = vi.fn().mockImplementation(function () { return mockGcm; });
 
 const mockGlobalMap = {
-  load: vi.fn(), start: vi.fn(), toRecord: vi.fn().mockReturnValue({}), applyChanges: vi.fn(), set: vi.fn(), delete: vi.fn(), clear: vi.fn(),
+  load: vi.fn(), start: vi.fn(), toRecord: vi.fn().mockReturnValue({}), applyChanges: vi.fn(), set: vi.fn(), delete: vi.fn(), clear: vi.fn(), turns,
   flush: vi.fn().mockResolvedValue(undefined), dispose: vi.fn().mockResolvedValue(undefined),
 };
 const mockConfigMapList = vi.fn().mockResolvedValue({ ok: true, value: [], error: null });
@@ -52,7 +53,8 @@ const mockCompileScript = vi.fn().mockImplementation(async (source: string) => (
   ok: true, value: { code: source }, error: null,
 }));
 
-vi.mock('@galvanigraph/engine', () => ({
+vi.mock('@galvanigraph/engine', async (importOriginal) => ({
+  runWithSharedMaps: (await importOriginal<typeof import('@galvanigraph/engine')>()).runWithSharedMaps,
   ChannelRuntime: MockChannelRuntime,
   VmSandboxExecutor: MockVmSandboxExecutor,
   MessageProcessor: vi.fn().mockImplementation(function () {

@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { readRepoFile } from '../../../test/markdown.js';
 import { DECISION_LOG, allDecisions, decisionFiles, parseLog, type Decision } from '../../../test/decisions.js';
 
-const DECISIONS_IN_THE_CLOSED_LOG = 527;
+const DECISIONS_IN_THE_CLOSED_LOG = 528;
 
 function duplicateNumbers(decisions: readonly Decision[]): readonly string[] {
   const seen = new Set<string>();

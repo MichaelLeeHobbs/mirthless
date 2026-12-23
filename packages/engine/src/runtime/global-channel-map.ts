@@ -1,7 +1,10 @@
 import { diffMap } from './map-diff.js';
+import { Turns } from './turns.js';
 
 export class GlobalChannelMap {
   private readonly store = new Map<string, unknown>();
+  /** Of the scripts that use the map. */
+  readonly turns = new Turns();
 
   get(key: string): unknown {
     return this.store.get(key);

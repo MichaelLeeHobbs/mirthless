@@ -6,7 +6,7 @@ import { readRepoFile } from '../../../test/markdown.js';
 
 const readme = readRepoFile('docs/srs/README.md');
 const OLD_LOG_STARTS_AFTER = 'from here on this log has only what the developer accepted, deferred or rejected (D-593)';
-const LINES_OF_THE_OLD_LOG = 87;
+const LINES_OF_THE_OLD_LOG = 88;
 const DECIDED = /\b(?:accepted|deferred|rejected)\b[^.;]*\b[A-Z][A-Z0-9]*-[A-Z][A-Z0-9]*-\d{2,}/i;
 
 function logLines(page: string): { readonly added: readonly string[]; readonly old: readonly string[] } {
