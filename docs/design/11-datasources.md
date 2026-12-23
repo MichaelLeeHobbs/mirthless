@@ -67,10 +67,10 @@ point, and the admin gate is the control.
 - **Read-only default** — a data source is read-only unless an admin flags it
   read-write. Enforced by the **DB role** (admin configures a read-only user) plus
   a read-only transaction on PostgreSQL, and on SQL Server, which has none, a server cursor, which
-  the server opens for one SELECT only — *not* by SQL-string sniffing (fragile). A read-write query
+  the server opens for one SELECT only (D-591 has what the text is read for besides) — *not* by SQL-string sniffing alone (fragile). A read-write query
   against a read-only source fails at the DB.
 - **Timeout** — `statement_timeout`/`query_timeout` on the pool bound each query
-  DB-side; the sandbox wall-clock `AbortSignal` still caps the whole script.
+  DB-side on PostgreSQL, and on SQL Server, which has no such setting, the pool cancels the query there; the sandbox wall-clock `AbortSignal` still caps the whole script.
 - **Row cap** — enforce `maxRows`; exceeding it fails loud (not silent truncation).
 - **Errors** — surface as thrown errors inside the script (via the bridge's
   `ioDispatch` ok/err envelope), like the other bridges.
@@ -99,7 +99,7 @@ behind its `DatabasePool` interface; `DRIVER_VENDOR` in core-models says which o
 - Credentials server-side, encrypted at rest, never logged, never returned by the API.
 - The stored password stays with its connection: an update that changes the driver, host, port, database, user or TLS setting must give the password (D-409).
 - Reachable databases limited to configured sources (allowlist by construction).
-- Read-only by default, enforced by DB role + read-only transactions.
+- Read-only by default, enforced by DB role + a read-only transaction or, on SQL Server, a cursor.
 - Parameterized queries; statement timeout; row cap.
 - `datasources:write/delete` gated to admin + deployer.
 - Optional audit event `DB_QUERY` recording data-source name + row count (not SQL

@@ -22,9 +22,12 @@ vi.mock('drizzle-orm', () => ({
 // so the tests see the exact audit record that would be written.
 const createEvent = vi.fn().mockResolvedValue({ ok: true, value: undefined });
 vi.mock('../event.service.js', () => ({ EventService: { create: createEvent } }));
+const runQuery = vi.fn();
 vi.mock('../data-source-pool-manager.js', () => ({
-  dataSourcePoolManager: { invalidate: vi.fn(), runQuery: vi.fn(), shutdown: vi.fn() },
+  dataSourcePoolManager: { invalidate: vi.fn(), runQuery, shutdown: vi.fn() },
 }));
+const createPool = vi.fn();
+vi.mock('@galvanigraph/connectors', () => ({ createPool }));
 
 const mockIsConfigured = vi.fn();
 vi.mock('../../lib/content-crypto.js', () => ({
@@ -139,6 +142,28 @@ describe('DataSourceService.update — SEC-CRD-04: the stored password stays wit
 
     expect(result.ok).toBe(true);
     expect(set).toHaveBeenCalledWith(expect.not.objectContaining({ passwordEncrypted: expect.anything() as unknown }));
+  });
+});
+
+describe('DataSourceService and the database type', () => {
+  it.each([['postgres', 'postgresql'], ['sqlserver', 'sqlserver']] as const)('tests a connection of type %s with the pool of that database, and closes it', async (driver, vendor) => {
+    const pool = { create: vi.fn().mockResolvedValue({ ok: false, error: new Error('login failed') }), destroy: vi.fn() };
+    createPool.mockReturnValue(pool);
+
+    const result = await DataSourceService.testConnection({ ...input, driver });
+
+    expect(result).toMatchObject({ ok: false, error: { message: 'login failed' } });
+    expect(createPool).toHaveBeenCalledWith(vendor);
+    expect(pool.create.mock.calls[0]?.[0]).toMatchObject({ host: 'db', port: 5432, database: 'reports', user: 'ro', password: 'secret' });
+    expect(pool.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs a query with the driver and the decrypted password that are stored', async () => {
+    selectWhere.mockResolvedValue([{ ...input, id: 'id-1', driver: 'sqlserver', dbUser: 'ro', passwordEncrypted: 'enc:secret' }]);
+    runQuery.mockResolvedValue([{ a: 1 }]);
+
+    expect(await DataSourceService.runQuery('reporting-db', 'SELECT 1 AS a', ['x'])).toMatchObject({ ok: true, value: [{ a: 1 }] });
+    expect(runQuery).toHaveBeenCalledWith(expect.objectContaining({ id: 'id-1', driver: 'sqlserver', user: 'ro', password: 'secret' }), 'SELECT 1 AS a', ['x']);
   });
 });
 

@@ -180,10 +180,12 @@ export class SqlServerPool implements DatabasePool {
 
   /** The server opens a cursor for a SELECT only, so `COMMIT; DELETE FROM t` cannot end the transaction and write. */
   async queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>> {
-    if (!isReadingSelect(sql)) return { ok: false, value: null, error: stderr(new Error(ONE_SELECT)) };
+    // `;WITH` is common, and the server counts what is before the sign as a statement.
+    const query = sql.replace(/^[\s;]+/, '');
+    if (!isReadingSelect(query)) return { ok: false, value: null, error: stderr(new Error(ONE_SELECT)) };
     const result = await this.inTransaction('READ COMMITTED', 'ROLLBACK', async (_tx, link) => {
       const rows: Record<string, unknown>[] = [];
-      for await (const batch of link.cursor(sql, params, { kind: 'FAST_FORWARD', size: BATCH_ROWS, inAllMs: this.config?.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS })) for (const row of batch) rows.push(row);
+      for await (const batch of link.cursor(query, params, { kind: 'FAST_FORWARD', size: BATCH_ROWS, inAllMs: this.config?.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS })) for (const row of batch) rows.push(row);
       return { rows, rowCount: rows.length };
     });
     if (result.ok || !NO_CURSOR.has((result.error as { readonly code?: unknown }).code)) return result;

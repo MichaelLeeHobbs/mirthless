@@ -49,7 +49,7 @@ const CAN_CHANGE = /\bnext\s+value\s+for\b|\bopen(?:query|rowset|datasource)\s*\
 /** Whether a text for SQL Server starts as a query, and has nothing that changes something from inside one. */
 export function isReadingSelect(query: string): boolean {
   const code = codeOnly(query, DATABASE_VENDOR.SQLSERVER);
-  return /^[\s;(]*(?:select|with)\b/i.test(code) && !CAN_CHANGE.test(code);
+  return /^[\s(]*(?:select|with)\b/i.test(code) && !CAN_CHANGE.test(code);
 }
 
 /** A SELECT that sets variables gives no rows. */

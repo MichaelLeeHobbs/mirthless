@@ -370,10 +370,12 @@ const [order] = await dbQuery('lis-orders',
 
 - The login is a SQL Server login, not a Windows one. For a named instance, the host is `server\INSTANCE`.
 - A read-only data source takes one `SELECT`, which may start with `WITH`. It refuses a stored procedure, several statements and
-  `DECLARE`, also when they only read: mark the data source read-write for those, and give it a login that may do no more
+  `DECLARE`, also when they only read, and `NEXT VALUE FOR`, `OPENQUERY`, `OPENROWSET` and `OPENDATASOURCE`, which can change
+  something from inside a `SELECT`: mark the data source read-write for those, and give it a login that may do no more
   than it needs. `FOR JSON` and `FOR XML` go in a subquery: `SELECT (SELECT id FROM orders FOR JSON PATH) AS orders`.
-- A value arrives as text, but for `true`, `false` and bytes, and SQL Server converts it to the type of the column it is
+- A value arrives as text, but for `true` and `false`, and SQL Server converts it to the type of the column it is
   compared with. Where it must be a whole number, say so: `TOP (CAST(@p1 AS int))`.
+  Bytes go as hex text: `CONVERT(varbinary(max), @p1, 2)`.
 - A parameter that the SQL does not use is an error, so `'@p1'` in quotes is one too.
 - A read-write data source runs a text of several statements without a transaction, unless the text begins and ends one.
   It returns the rows of the first result.
