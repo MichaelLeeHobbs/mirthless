@@ -1069,25 +1069,7 @@ A message that cannot be recorded in Events as deleted or resent is now not dele
 
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 
-An answer had no limit, or was stored compressed when it was larger than 50 MiB decompressed, and of a compressed answer that was damaged or ended too early a part could be stored, with the message SENT. None of such an answer is stored now, and the message is an ERROR. After a status of success (2xx) no queue sends it again, and the error starts with `HTTP <status>: the partner received the message, but its answer` and gives the reason. After any other status it is retried as before, and the error gives the reason after the status.
-
-**A destination that worked can start to show this** when its partner:
-
-- answers with more than 50 MiB, as received or decompressed. Raise **Max Response Bytes** (`maxResponseBytes`) on the destination, up to 256 MiB;
-- sends an answer that is not what its `Content-Encoding` says, such as plain text as `gzip`, or with bytes after the end of the compressed data. The version before this one counted such a message as SENT with a warning in the log, "The answer to a message could not be read as it was sent", whose `problem` says "it is not valid". Look for that warning before the upgrade. Have the partner fix it, or set the header `Accept-Encoding: identity` on the destination, which asks for answers that are not compressed.
-
-All HTTP and FHIR destinations now send the same way, where one with `scheme` HTTPS or a TLS setting used another than the rest. What a partner receives differs in this:
-
-- From a destination with `scheme` HTTPS or a TLS setting: the message comes with a `Content-Length` and not in chunks (a DELETE with a body had neither, so its server could read it wrong), and with the headers `Accept`, `Accept-Language`, `Sec-Fetch-Mode`, `User-Agent` and `Accept-Encoding`, unless you set them. A server that did not compress its answers may now do so.
-- From every other destination: a `Host` header set on the destination is sent, where it was ignored, and so are `Expect`, `Upgrade` and `Keep-Alive`, with which every send failed. Of two headers whose names differ only in case, the last one is sent, not both in one. The headers come in another order. On Node 26, an `https://` server that can do HTTP/2 now gets HTTP/1.1, as on Node 24, which the Docker image has.
-- An idle connection is closed after 4 seconds even when the server offers to keep it longer, so a partner can see more connections.
-
-And in the server itself:
-
-- A connection that nobody answers fails after the destination's timeout (30 seconds unless set), not after 10 seconds. A timeout of more than 5 minutes now holds. A port that browsers do not use, such as 6000, works.
-- A failed send names the cause, such as `connect ECONNREFUSED 10.0.0.5:8080`, in place of `fetch failed`, and an answer cut short reads `aborted`, not `terminated`. Change an alert that looks for the old texts.
-- A user name and password in the URL of an HTTP destination now sign in with Basic, where they did so only with `scheme` HTTPS or a TLS setting. A message that waits in a queue because of them is sent after the upgrade.
-- With `NODE_USE_ENV_PROXY=1` on Node 24, an `http://` request goes to the proxy as a plain request and not through a tunnel (CONNECT).
+An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose compressed data is damaged, is not stored, and the message is an ERROR: final after a 2xx, retried after any other status. All HTTP and FHIR destinations now send the same way, so a failed send names its cause (`connect ECONNREFUSED ...`) in place of `fetch failed`. See [HTTP](../user/connector-reference.md#http).
 
 ## Standard upgrade (Docker)
 
