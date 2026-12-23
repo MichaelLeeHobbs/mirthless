@@ -1,7 +1,67 @@
 import { describe, it, expect } from 'vitest';
-import { appendLockClause, unheldRowsReason, withoutLocks } from '../lock-clause.js';
+import { appendLockClause, codeOnly, skipsLockedRows, unheldRowsReason, withoutLocks } from '../lock-clause.js';
 
 const LOCK = ' FOR UPDATE SKIP LOCKED';
+
+/** A text of `size` characters or more. The default takes seconds when it is read again from each place in it. */
+const long = (part: string | ((i: number) => string), size = 100_000): string => Array.from({ length: Math.ceil(size / (typeof part === 'string' ? part : part(0)).length) }, (_, i) => (typeof part === 'string' ? part : part(i))).join('');
+
+function expectQuick(run: () => void): void {
+  const started = performance.now();
+  run();
+  expect(performance.now() - started).toBeLessThan(1_000);
+}
+
+describe('codeOnly', () => {
+  it.each([
+    ["a 'b''c' d", 'postgresql', 'a xxxxxx d'],
+    ["a E'b\\'c' d", 'postgresql', 'a xxxxxxx d'],
+    ["a 'b\\' d", 'postgresql', 'a xxxx d'],
+    ["a 'b\\'c' d", 'mysql', 'a xxxxxx d'],
+    ['a $$b$c$$ d', 'postgresql', 'a xxxxxxx d'],
+    ['a $t$ $$ $u$ $t$ d', 'postgresql', 'a xxxxxxxxxxxxxx d'],
+    ['a $t$u$ b $u$ d', 'postgresql', 'a $txxxxxxxxx d'],
+    ['a /* b */ c -- d\ne', 'postgresql', 'a         c     \ne'],
+    ['a # b\nc --d', 'mysql', 'a    \nc --d'],
+  ] as const)('blanks the comments and masks the quoted text of %j (%s)', (query, vendor, code) => {
+    expect(codeOnly(query, vendor)).toBe(code);
+  });
+
+  it.each([
+    ["a /* b 'c' d", 'postgresql', 'a /* b xxx d'],
+    ['a $t$ b "c" d', 'postgresql', 'a $t$ b xxx d'],
+    ["a \" b 'c' d", 'postgresql', 'a " b xxx d'],
+    ["a 'b''c /* d */", 'postgresql', "a xxx'c        "],
+    ["a ` b 'c' d", 'mysql', 'a ` b xxx d'],
+    ["a 'b\\' \"c\" d", 'mysql', "a 'b\\' xxx d"],
+  ] as const)('leaves what nothing ends as it is, and reads on after it: %j (%s)', (query, vendor, code) => {
+    expect(codeOnly(query, vendor)).toBe(code);
+  });
+
+  it.each([
+    ['a comment', '/* '],
+    ['a dollar quote', '$t$ $u '],
+    ['a dollar quote of a tag of its own', (i: number) => `$a${i}$ `],
+    ['a dollar quote that shares its dollar with the next', (i: number) => `$a${i}`],
+    ["an E'' string", "e'\\"],
+    ['a string with escaped quotes', "\\'"],
+    ['an identifier with escaped quotes', '\\"'],
+    ['a backtick', '``'],
+    ['a doubled quote', "''"],
+    ['a doubled double quote', '""'],
+    ['a line comment', '--'],
+    ['a line comment with #', '#'],
+  ])('takes time that follows the length of a text with many of %s left open', (_name, part) => {
+    expectQuick(() => {
+      for (const vendor of ['postgresql', 'mysql'] as const) {
+        for (const start of ['', "'", '"', '`', "e'"]) {
+          const text = `${start}${long(part)}`;
+          expect(codeOnly(text, vendor)).toHaveLength(text.length);
+        }
+      }
+    });
+  });
+});
 
 describe('appendLockClause', () => {
   it('appends FOR UPDATE SKIP LOCKED and strips a trailing semicolon', () => {
@@ -55,6 +115,17 @@ describe('appendLockClause', () => {
     const started = performance.now();
     expect(appendLockClause(query)).toBe(`${query}${LOCK}`);
     expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it('is quick on a lock in each of many nested parentheses', () => {
+    const nested = `SELECT 1 ${long('from (for share ', 15_000)}`;
+    expectQuick(() => {
+      expect(appendLockClause(nested)).toBe(`${nested.trim().replaceAll('for share', 'FOR UPDATE')}${LOCK}`);
+    });
+  });
+
+  it('claims the rows with a lock that touches a quote', () => {
+    expect(appendLockClause("SELECT * FROM t WHERE a = 'x'FOR SHARE")).toBe("SELECT * FROM t WHERE a = 'x'FOR UPDATE");
   });
 
   it.each([
@@ -156,6 +227,16 @@ describe('unheldRowsReason', () => {
     expect(unheldRowsReason('SELECT o.* FROM o JOIN i ON i.o_id = o.id FOR UPDATE OF i SKIP LOCKED LIMIT 1', vendor)).toMatch(/OF/);
   });
 
+  it.each(BOTH)('takes a lock that touches a quote (%s)', (vendor) => {
+    expect(unheldRowsReason("SELECT * FROM t WHERE a = 'x'FOR SHARE", vendor)).toBeNull();
+  });
+
+  it.each(['from (for update ', '(', '(select ', 'with a as (select 1 for update), ', 'union all (', '(for update)', 'distinct    '])('is quick on a long query of %j', (part) => {
+    expectQuick(() => {
+      for (const vendor of BOTH) unheldRowsReason(`SELECT 1 ${long(part, 30_000)}`, vendor);
+    });
+  });
+
   it('reads a query of many subqueries', () => {
     expect(unheldRowsReason(`SELECT ${'(SELECT 1 FOR UPDATE), '.repeat(300)}1 FROM t`, 'mysql')).toMatch(/only lock/);
   });
@@ -188,5 +269,13 @@ describe('unheldRowsReason', () => {
     ]) {
       expect(unheldRowsReason(query, 'postgresql'), query).toBeNull();
     }
+  });
+});
+
+describe('skipsLockedRows', () => {
+  it('is quick on many comments that are left open', () => {
+    expectQuick(() => {
+      expect(skipsLockedRows(`SELECT 1 ${long('/* ')}SKIP LOCKED`, 'postgresql')).toBe(true);
+    });
   });
 });

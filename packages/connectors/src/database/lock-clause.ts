@@ -1,9 +1,9 @@
 import { DATABASE_VENDOR, type DatabaseVendor } from './database-vendor.js';
 
-/** Comments and quoted text. MySQL escapes with a backslash, PostgreSQL only in E'' strings. */
-const NOT_CODE: Readonly<Record<DatabaseVendor, RegExp>> = {
-  [DATABASE_VENDOR.POSTGRESQL]: /--[^\n]*|\/\*[\s\S]*?\*\/|\b[eE]'(?:[^'\\]|''|\\[\s\S])*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|\$(\w*)\$[\s\S]*?\$\1\$/g,
-  [DATABASE_VENDOR.MYSQL]: /--(?=\s|$)[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^'\\]|''|\\[\s\S])*'|"(?:[^"\\]|""|\\[\s\S])*"|`(?:[^`]|``)*`/g,
+/** What a comment or a quoted text starts with. MySQL escapes with a backslash, PostgreSQL only in E'' strings. */
+const OPENERS: Readonly<Record<DatabaseVendor, RegExp>> = {
+  [DATABASE_VENDOR.POSTGRESQL]: /--|\/\*|\b[eE]'|['"]|\$\w*\$/g,
+  [DATABASE_VENDOR.MYSQL]: /--(?=\s|$)|#|\/\*|['"`]/g,
 };
 /**
  * What stands before the parenthesis of a query whose rows are the outer query's: a CTE, a derived table, a query in
@@ -12,9 +12,62 @@ const NOT_CODE: Readonly<Record<DatabaseVendor, RegExp>> = {
 const OPENS_A_SOURCE = /(?:^|\(|\b(?:join|lateral|as|materialized|union|intersect|except)|\b(?:union|intersect|except)\s+all|(?<!\bdistinct\s+)\bfrom)$/i;
 export const SELECTS = /^[\s(]*(?:select|with|table|values)\b/i;
 
-/** The query, of the same length, with comments blank and quoted text as `x`. */
+/** Where a quoted text ends. One that is never closed ends in its last doubled quote, and without one it has no end. */
+function quoteEnd(sql: string, from: number, quote: string, escapes: boolean): number | null {
+  let doubled: number | null = null;
+  for (let i = from; i < sql.length; i += 1) {
+    if (escapes && sql[i] === '\\') i += 1;
+    else if (sql[i] === quote) {
+      if (sql[i + 1] !== quote) return i + 1;
+      i += 1;
+      doubled = i;
+    }
+  }
+  return doubled;
+}
+
+/** The last place of each `$tag$`, so that one without an end is not looked for in the rest of the text. */
+function lastDollarQuotes(sql: string): ReadonlyMap<string, number> {
+  return new Map(Array.from(sql.matchAll(/\$(?=(\w*\$))/g), (m) => [`$${m[1] ?? ''}`, m.index]));
+}
+
+/** Where the comment or quoted text that starts at `at` ends, or null when nothing ends it. */
+function endOf(sql: string, at: number, opener: string, vendor: DatabaseVendor, dollars: ReadonlyMap<string, number>): number | null {
+  const from = at + opener.length;
+  if (opener === '--' || opener === '#') {
+    const line = sql.indexOf('\n', from);
+    return line === -1 ? sql.length : line;
+  }
+  if (opener === '/*') {
+    const close = sql.indexOf('*/', from);
+    return close === -1 ? null : close + 2;
+  }
+  if (opener.startsWith('$')) return (dollars.get(opener) ?? -1) < from ? null : sql.indexOf(opener, from) + opener.length;
+  const quote = opener.slice(-1);
+  return quoteEnd(sql, from, quote, opener.length > 1 || (vendor === DATABASE_VENDOR.MYSQL && quote !== '`'));
+}
+
+/**
+ * The query, of the same length, with comments blank and quoted text as `x`. What has no end stays as it is, and then
+ * nothing after it that starts the same way has one: looking again from each takes the square of the length.
+ */
 export function codeOnly(sql: string, vendor: DatabaseVendor): string {
-  return sql.replace(NOT_CODE[vendor], (found) => (/^(?:--|#|\/\*)/.test(found) ? ' ' : 'x').repeat(found.length));
+  const openers = new RegExp(OPENERS[vendor]);
+  const dollars = lastDollarQuotes(vendor === DATABASE_VENDOR.POSTGRESQL ? sql : '');
+  const endless = new Set<string>();
+  let code = '';
+  let copied = 0;
+  for (let found = openers.exec(sql); found !== null; found = openers.exec(sql)) {
+    const [opener] = found;
+    const end = endless.has(opener) ? null : endOf(sql, found.index, opener, vendor, dollars);
+    if (end === null) endless.add(opener);
+    else {
+      code += sql.slice(copied, found.index) + (/^(?:--|#|\/\*)/.test(opener) ? ' ' : 'x').repeat(end - found.index);
+      copied = end;
+    }
+    openers.lastIndex = end ?? found.index + 1;
+  }
+  return code + sql.slice(copied);
 }
 
 /** Without what can stand after a query: space, semicolons, and the comments that codeOnly blanked. */
@@ -24,17 +77,58 @@ function codeLength(code: string): number {
   return end;
 }
 
-/** What stands before each parenthesis that is open here, the innermost first, from `from` on. */
-function openParentheses(code: string, index: number, from = 0): readonly string[] {
-  const before: string[] = [];
-  let closed = 0;
-  for (let i = index - 1; i >= from; i -= 1) {
-    if (code[i] === ')') closed += 1;
-    if (code[i] !== '(') continue;
-    if (closed > 0) closed -= 1;
-    else before.push(code.slice(0, i).trimEnd());
+interface Parenthesis {
+  readonly open: number;
+  readonly parent: Parenthesis | null;
+  /** The two words or signs before it. */
+  readonly before: string;
+  readonly opensASource: boolean;
+  /** Whether its rows are the whole query's: it opens a source, and so does each one around it. */
+  readonly ofTheQuery: boolean;
+  holdsAQuery: boolean;
+}
+
+interface Lock {
+  readonly index: number;
+  readonly text: string;
+  /** The innermost parenthesis around it. */
+  readonly within: Parenthesis | null;
+}
+
+const LOCK = /\bfor\s+(?:(?:no\s+key\s+)?update|share)\b/gi;
+const WORD_OR_SIGN = /[\w$]+|[^\s\w$]/g;
+const STARTS_A_QUERY = /^(?:select|with|table|values)$/i;
+
+function parenthesis(open: number, parent: Parenthesis | null, before: string): Parenthesis {
+  const opensASource = OPENS_A_SOURCE.test(before);
+  return { open, parent, before, opensASource, ofTheQuery: opensASource && (parent?.ofTheQuery ?? true), holdsAQuery: false };
+}
+
+/**
+ * The parentheses and the locks of a query, whose `code` codeOnly made. One pass: a walk back from each lock takes the
+ * cube of the length (#805). A lock is looked for in the query itself, since it may touch a quote that `code` has as a letter.
+ */
+function structureOf(sql: string, code: string): { readonly parentheses: readonly Parenthesis[]; readonly locks: readonly Lock[] } {
+  const parentheses: Parenthesis[] = [];
+  const locks: Lock[] = [];
+  const found = Array.from(sql.matchAll(LOCK), ({ 0: text, index }) => ({ text, index })).filter(({ text, index }) => code.startsWith(text, index));
+  const around: Parenthesis[] = [];
+  let justOpened: Parenthesis[] = [];
+  let before: readonly [string, string] = ['', ''];
+  for (const { 0: text, index } of code.matchAll(WORD_OR_SIGN)) {
+    const within = around.at(-1) ?? null;
+    for (let lock = found[locks.length]; lock !== undefined && lock.index < index; lock = found[locks.length]) locks.push({ ...lock, within });
+    if (text === '(') {
+      const opened = parenthesis(index, within, before.join(' ').trim());
+      for (const list of [parentheses, around, justOpened]) list.push(opened);
+    } else {
+      if (STARTS_A_QUERY.test(text)) for (const opened of justOpened) opened.holdsAQuery = true;
+      justOpened = [];
+      if (text === ')') around.pop();
+    }
+    before = [before[1], text];
   }
-  return before;
+  return { parentheses, locks };
 }
 
 /**
@@ -56,14 +150,17 @@ export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = D
   if (/\bfor\s+update\b/i.test(code)) return sql;
 
   const selects = SELECTS.test(code);
+  const start = code.search(/[^\s(]|$/);
   let claims = false;
-  const locked = sql.replace(/\bfor\s+share\b/gi, (found: string, index: number) => {
-    const isCode = /^for\s+share$/i.test(code.slice(index, index + found.length));
-    const open = isCode ? openParentheses(code, index) : [];
-    if (!isCode || (selects && !open.every((before) => OPENS_A_SOURCE.test(before)))) return found;
-    claims ||= !selects || open.every((before) => /^[\s(]*$/.test(before));
-    return 'FOR UPDATE';
-  });
+  let locked = '';
+  let copied = 0;
+  for (const { index, text, within } of structureOf(trimmed, code).locks) {
+    if (!/share$/i.test(text) || (selects && within?.ofTheQuery === false)) continue;
+    claims ||= !selects || within === null || within.open < start;
+    locked += `${sql.slice(copied, index)}FOR UPDATE`;
+    copied = index + text.length;
+  }
+  locked += sql.slice(copied);
   return claims ? locked : `${locked} FOR UPDATE SKIP LOCKED`;
 }
 
@@ -86,33 +183,22 @@ export function withoutLocks(lockingQuery: string, vendor: DatabaseVendor): stri
   return all + lockingQuery.slice(copied);
 }
 
-interface Parenthesis {
-  readonly open: number;
-  readonly close: number;
-  readonly before: string;
-}
-
-/** Every pair of parentheses in the code. One left open runs to the end. */
-function parenthesesOf(code: string): readonly Parenthesis[] {
-  const found: Parenthesis[] = [];
-  const opened: number[] = [];
-  const pair = (open: number, close: number): Parenthesis => ({ open, close, before: code.slice(0, open).trimEnd() });
-  for (let i = 0; i < code.length; i += 1) {
-    if (code[i] === '(') opened.push(i);
-    const open = code[i] === ')' ? opened.pop() : undefined;
-    if (open !== undefined) found.push(pair(open, i));
+/** The parentheses whose own rows one of the locks holds, with null for the whole query. */
+function heldBy(locks: readonly Lock[]): ReadonlySet<Parenthesis | null> {
+  const held = new Set<Parenthesis | null>();
+  for (const { within } of locks) {
+    let scope = within;
+    while (scope !== null && !held.has(scope)) {
+      held.add(scope);
+      scope = scope.opensASource ? scope.parent : null;
+    }
+    if (within === null || within.ofTheQuery) held.add(null);
   }
-  return [...found, ...opened.map((open) => pair(open, code.length))];
-}
-
-/** Whether the lock at `index` holds the rows that the query in `scope` (null: the whole query) reads. */
-function holdsRowsOf(code: string, index: number, scope: Parenthesis | null): boolean {
-  if (scope !== null && (index <= scope.open || index >= scope.close)) return false;
-  return openParentheses(code, index, scope === null ? 0 : scope.open + 1).every((before) => OPENS_A_SOURCE.test(before));
+  return held;
 }
 
 /** Only locks that two sources cannot both hold: FOR SHARE has become FOR UPDATE where it claims, and KEY SHARE never claims. */
-const CLAIMS = /\bfor\s+(?:no\s+key\s+)?update\b/gi;
+const CLAIMS = /update$/i;
 const CLAIMS_OF = /\bfor\s+(?:no\s+key\s+)?update\s+of\b/i;
 /** The body of a WITH query: what follows its AS, or AS [NOT] MATERIALIZED. */
 const OPENS_A_WITH_QUERY = /\b(?:as|materialized)$/i;
@@ -127,17 +213,18 @@ const COMBINES = /\b(?:union|intersect|except)\b/i;
  * FROM is not seen.
  */
 export function unheldRowsReason(selectQuery: string, vendor: DatabaseVendor = DATABASE_VENDOR.POSTGRESQL): string | null {
-  const code = codeOnly(appendLockClause(selectQuery, vendor), vendor);
+  const sql = appendLockClause(selectQuery, vendor);
+  const code = codeOnly(sql, vendor);
   if (!SELECTS.test(code)) return null;
-  const claims = [...code.matchAll(CLAIMS)].map((m) => m.index);
-  const locked = (scope: Parenthesis | null): boolean => claims.some((at) => holdsRowsOf(code, at, scope));
-  const queries = parenthesesOf(code).filter((p) => SELECTS.test(code.slice(p.open + 1, p.close)));
+  const { parentheses, locks } = structureOf(sql, code);
+  const held = heldBy(locks.filter((lock) => CLAIMS.test(lock.text)));
+  const unheld = parentheses.filter((p) => p.holdsAQuery && !held.has(p));
 
-  if (!locked(null)) return 'its only lock is in a subquery of a condition or a column, or is one that other sources can hold too';
-  if (queries.some((p) => OPENS_A_WITH_QUERY.test(p.before) && !locked(p))) {
+  if (!held.has(null)) return 'its only lock is in a subquery of a condition or a column, or is one that other sources can hold too';
+  if (unheld.some((p) => OPENS_A_WITH_QUERY.test(p.before))) {
     return 'it reads through a WITH query, and a lock outside that query does not hold its rows';
   }
-  if (vendor === DATABASE_VENDOR.MYSQL && queries.some((p) => OPENS_A_DERIVED_TABLE.test(p.before) && !locked(p))) {
+  if (vendor === DATABASE_VENDOR.MYSQL && unheld.some((p) => OPENS_A_DERIVED_TABLE.test(p.before))) {
     return 'it has a subquery after FROM, JOIN or a comma with no lock of its own, and on MySQL a lock outside a subquery in FROM does not hold its rows';
   }
   if (COMBINES.test(code)) return 'it combines queries with UNION, INTERSECT or EXCEPT, and a lock holds the rows of one of them at most';
