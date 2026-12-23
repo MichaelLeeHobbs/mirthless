@@ -1044,6 +1044,11 @@ describe('DatabaseReceiver with compareColumns (#881)', () => {
     expect(result.error?.message).toContain('compareColumns names version, and updateQuery does not');
   });
 
+  it('refuses to deploy with several statements, whose row count does not say whether the row was marked', async () => {
+    const source = new DatabaseReceiver(makeConfig({ updateMode: UPDATE_MODE.ALWAYS, updateQuery: `${GUARDED}; DELETE FROM log`, compareColumns: 'id, version' }), makeMockPool().pool, makeMockLogger().logger);
+    expect((await source.onDeploy()).error?.message).toContain('updateQuery has more than one statement');
+  });
+
   it.each([UPDATE_MODE.NEVER, UPDATE_MODE.ONCE])('does not use them with %s', async (updateMode) => {
     const source = new DatabaseReceiver(makeConfig({ updateMode, updateQuery: 'UPDATE t SET done = true', compareColumns: 'id, version' }), makeMockPool().pool, makeMockLogger().logger);
     expect((await source.onDeploy()).ok).toBe(true);
@@ -1055,7 +1060,7 @@ describe('DatabaseReceiver with compareColumns (#881)', () => {
     expect([notFound(log.warnings), notFound(log.errors)]).toEqual([1, 1]);
   });
 
-  it('takes a statement that counts no rows for one that marked its row, when it is no UPDATE', async () => {
+  it('takes a statement that counts no rows for one that marked its row, when it is a procedure', async () => {
     const { sent, log } = await polledTwice([{ id: 1, version: 7 }], 0, { updateQuery: 'CALL mark(${id}, ${version})' });
     expect(sent).toBe(2);
     expect([notFound(log.warnings), notFound(log.errors)]).toEqual([0, 0]);
@@ -1407,7 +1412,7 @@ describe('DatabaseReceiver on SQL Server, where the failed mark of a row can end
     expect(sent).toEqual([1, 2, 3]);
     expect(table.left).toEqual([1]);
     expect(table.statements[0]).toBe('SELECT id FROM t WITH (UPDLOCK, ROWLOCK)');
-    expect(table.statements).toContain('SAVE TRANSACTION ack_row');
+    expect(table.statements).toContain('SET NOCOUNT OFF; SAVE TRANSACTION ack_row');
 
     table.left = [1, 4];
     await vi.advanceTimersByTimeAsync(5_000);

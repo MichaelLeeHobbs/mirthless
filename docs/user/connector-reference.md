@@ -423,10 +423,23 @@ SELECT id, version, note FROM orders WHERE sent = false
 UPDATE orders SET sent = true WHERE id = ${id} AND version = ${version}
 ```
 
-- **What to use as the version.** A number that the application counts up, or a time that every change sets (on MySQL `DATETIME(6) ON UPDATE CURRENT_TIMESTAMP(6)`; a time in whole seconds misses a second change within one). SQL Server has `ROWVERSION` columns. On PostgreSQL every table has one: `SELECT id, xmin::text AS version` and `AND xmin::text = ${version}`. It must not change when `selectQuery` itself writes, as `xmin` and `ROWVERSION` do with `UPDATE ... RETURNING` or `OUTPUT`. Without any of these, name the columns that people correct, and compare them so that two NULLs are equal (`IS NOT DISTINCT FROM`, `<=>` on MySQL and MariaDB).
+- **What to use as the version.** Best is a number that the application counts up with every correction. A time that every change sets does as well (on MySQL `DATETIME(6) ON UPDATE CURRENT_TIMESTAMP(6)`; a time in whole seconds misses a second change within one), and so does a `ROWVERSION` column on SQL Server. On PostgreSQL every table has one: `SELECT id, xmin::text AS version` and `AND xmin::text = ${version}`.
+- **The version must change only when somebody corrects the row.** `xmin`, `ROWVERSION` and `ON UPDATE` change with every write. Do not use them when `selectQuery` writes to the rows it returns (`UPDATE ... RETURNING` or `OUTPUT`): each row is sent twice after a lost connection. Nor when `updateQuery`, or a trigger that it fires, writes to other rows that wait to be sent, such as a counter on all lines of an order: each row that is marked then has the others sent once more, in every poll.
+- **Without a version**, name the columns that people correct, and compare them exactly. A plain comparison of text is not exact on MySQL, MariaDB and SQL Server: to them `Muller` and `Müller`, `Smith` and `SMITH`, or a name with a space at its end can be the same, so such a correction is marked as sent and never sent. NULL is a second trap, since it equals nothing. These compare a text exactly, NULL included:
+
+  ```sql
+  -- PostgreSQL
+  AND note IS NOT DISTINCT FROM ${note}
+  -- MySQL and MariaDB
+  AND CAST(CONVERT(note USING utf8mb4) AS BINARY) <=> CAST(CONVERT(${note} USING utf8mb4) AS BINARY)
+  -- SQL Server
+  AND EXISTS (SELECT CAST(CAST(note AS nvarchar(max)) AS varbinary(max)) INTERSECT SELECT CAST(CAST(${note} AS nvarchar(max)) AS varbinary(max)))
+  ```
+
 - **The key alone is not enough**: a corrected row would look like the one that was sent. The deploy refuses a single name, but it cannot tell that two names are both of the key.
 - **Together they must be different for each row of a poll.** When two rows have the same values, the poll fails with an ERROR and sends none. For the lines of an order, name the line number too.
-- When an `UPDATE` or `DELETE` finds no row, that row is not marked. It is sent again when the columns have changed. While they read the same it is not, and the log has a WARN, then an ERROR at each poll that returns it: the statement compares with something the database does not hold, such as a time that the query rounded.
+- When an `UPDATE`, `DELETE`, `INSERT` or `MERGE` finds no row, that row is not marked. It is sent again when the columns have changed. While they read the same it is not, and the log has a WARN, or an ERROR for a row that an earlier poll sent: the statement compares with something the database does not hold, such as a time that the query rounded or a `FLOAT` on MySQL.
+- **A procedure or function that marks the row must raise an error when it finds no row.** Nothing else tells the source, which otherwise takes the row for marked and sends it again at every poll. The deploy refuses several statements in `updateQuery`, because the database then does not say which of them found the row.
 - **Left empty**, all columns are compared, and two things can go wrong when a poll loses its connection or its transaction. A row is sent twice when `selectQuery` returns something new each time, such as `now()`. And when `selectQuery` may mark rows itself (a procedure, `UPDATE ... RETURNING`, a function of your own), a correction that somebody makes at that moment can be marked as sent without being sent: when the channel is stopped or halted just then, and on SQL Server for a row whose update ended the transaction. A channel imported from Mirth has it empty.
 
 With `updateMode` `ONCE`, `updateQuery` runs once per poll and marks all rows, as "Once" does in Mirth (D-518). Choose it for a statement that does not name the row, such as `UPDATE orders SET sent = true WHERE sent = false`:
@@ -497,7 +510,7 @@ A column without a name, such as `count(*)`, is `column1`, by its place in the q
 - A second source on the table waits for the first, up to 30 seconds, and then takes the rows after it. It does not skip the locked rows, because SQL Server leaves them out of each table by itself, before it joins them: an order whose patient is locked would come without the patient. For sources that work side by side on one table, write `WITH (UPDLOCK, READPAST, ROWLOCK)` on it yourself.
 - Give the query an index for its `ORDER BY`. Without one, SQL Server reads and locks every row that the condition finds, or the whole table, so writers wait until the poll is done.
 - The deploy logs a WARN when the lock may hold none of the rows: for a query with `NOLOCK`, `READUNCOMMITTED` or `SNAPSHOT`, for one that reads only a function or a table of another server, and for a procedure or several statements, unless it is one statement that writes.
-- When `updateQuery` fails for a row, SQL Server can end the transaction of the whole poll. The source then polls again at once, and from then on that row is marked after the others, and holds up none of them. If someone corrected it meanwhile it is not marked, and the next poll sends the correction. A procedure or several statements cannot be asked again for this, so of those the row is marked all the same: let the query be one `SELECT` where rows are corrected while they wait.
+- When `updateQuery` fails for a row, SQL Server can end the transaction of the whole poll. The source then polls again at once, and from then on that row is marked after the others, and holds up none of them. If someone corrected it meanwhile it is not marked, and the next poll sends the correction. A procedure or several statements cannot be asked again for this, so of those the row is marked all the same, unless [`compareColumns`](#database-what-it-does) is set. Where rows are corrected while they wait, set it, or let the query be one `SELECT`.
 
 **`ONCE`**
 

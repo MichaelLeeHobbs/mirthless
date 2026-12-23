@@ -95,7 +95,8 @@ export const databaseSourcePropertiesSchema = z.preprocess((value) => withoutKey
   if (props.updateMode !== 'NEVER' && props.updateQuery.trim() === '') {
     ctx.addIssue({ code: 'custom', path: ['updateQuery'], message: `required when updateMode is ${props.updateMode}` });
   }
-  if (new Set(compareColumnNames(props.compareColumns).map((name) => name.toLowerCase())).size === 1) {
+  const marksEachRow = props.updateMode === 'ALWAYS' || props.updateMode === 'ON_SUCCESS';
+  if (marksEachRow && props.compareColumns.trim() !== '' && new Set(compareColumnNames(props.compareColumns).map((name) => name.toLowerCase())).size < 2) {
     ctx.addIssue({ code: 'custom', path: ['compareColumns'], message: 'must name the key of the row and at least one column that changes when the row is corrected, such as id, version' });
   }
 }));

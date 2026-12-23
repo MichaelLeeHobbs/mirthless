@@ -67,9 +67,10 @@ describe('databaseSourcePropertiesSchema', () => {
     expect(databaseSourcePropertiesSchema.safeParse({ ...SOURCE_REQUIRED, updateMode: 'NEVER', updateQuery: '' }).success).toBe(true);
   });
 
-  it.each(['id', ' id , ', 'id, ID'])('refuses compareColumns "%s", which name no column that tells a corrected row apart', (compareColumns) => {
-    const result = databaseSourcePropertiesSchema.safeParse({ ...SOURCE_REQUIRED, compareColumns });
-    expect(result.error?.issues.map(({ path }) => path)).toEqual([['compareColumns']]);
+  it.each(['id', ' id , ', 'id, ID', ','])('refuses compareColumns "%s", which name no column that tells a corrected row apart, when each row is marked', (compareColumns) => {
+    const withMode = (updateMode: string): unknown => databaseSourcePropertiesSchema.safeParse({ ...SOURCE_REQUIRED, updateQuery: 'UPDATE t', updateMode, compareColumns })
+      .error?.issues.map(({ path }) => path);
+    expect(['ALWAYS', 'ON_SUCCESS', 'NEVER', 'ONCE'].map(withMode)).toEqual([[['compareColumns']], [['compareColumns']], undefined, undefined]);
   });
 
   it('reads the names in compareColumns with or without spaces', () => {

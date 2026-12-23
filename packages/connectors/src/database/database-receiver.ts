@@ -3,11 +3,11 @@ import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure, variableNames } from '../base.js';
 import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
-import { appendLockClause, codeOnly, skipsLockedRows, unheldRowsReason, withoutLocks } from './lock-clause.js';
+import { appendLockClause, skipsLockedRows, unheldRowsReason, withoutLocks } from './lock-clause.js';
 import { prepare, type PreparedQuery } from './query-builder.js';
 import { createPool } from './create-pool.js';
 import { DATABASE_VENDOR, SAVEPOINT, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
-import { hasSecondStatement, readsOnly, unpollable } from './reads-only.js';
+import { hasSecondStatement, readsOnly, rowCountOf, unpollable } from './reads-only.js';
 import { TRANSACTION_ENDED, refuseUnused } from './sqlserver-link.js';
 import { isRefusedStatement } from './refused-statement.js';
 import { RowIdentity } from './row-identity.js';
@@ -75,14 +75,11 @@ const HALTED_AMONG_ROWS = 'The channel was halted while it sent rows that select
 const ALL_AT_ONCE = 'selectQuery may mark rows itself, so a poll sends every row it returns and holds them all in memory. Put a limit inside the statement or function that marks them, such as UPDATE ... WHERE id IN (SELECT id ... LIMIT 1000) RETURNING *';
 const MORE_MAY_WAIT = 'A poll read as many rows as one poll sends, and more may wait. The next poll reads them only if selectQuery leaves out the rows that were sent';
 const LEFT_UNMARKED = 'Rows were sent and are not marked, because they no longer read as they were sent or could not be marked. The next start sends them again';
-const MATCHED_NONE = 'updateQuery marked no row. Either the row was changed since it was sent, and is sent again as it is now, or a value in the statement is not the one the database holds. The row is not sent again while compareColumns read the same';
+const MATCHED_NONE = 'updateQuery marked no row. Either the row was changed since it was sent, and is sent again as it is now, or a value in the statement is not the one the database holds. A row whose message was recorded is not sent again while its compareColumns read the same';
 const COMMIT_UNANSWERED = 'The database did not answer the commit after updateQuery, so the rows may be marked or not. The next poll sends those that are not';
 
 const hasCode = (error: Error, code: string): boolean => (error as { readonly code?: unknown }).code === code;
 const isConflict = (result: Result<void>): boolean => !result.ok && hasCode(result.error, SNAPSHOT_CONFLICT);
-
-/** Whether 0 rows means that the statement found none: a procedure can mark a row and count nothing. */
-const COUNTS_ROWS = /^\s*(?:update|delete)\b/i;
 
 /** The lock that a query needs when the added one holds none of its rows. */
 const OWN_LOCK: Readonly<Record<DatabaseVendor, string>> = {
@@ -158,7 +155,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     this.compared = eachRow ? compareColumnNames(config.compareColumns ?? '') : [];
     this.identity = new RowIdentity(this.compared);
     this.unmarked = new UnmarkedRows((row) => this.identity.keyOf(row));
-    this.guarded = this.compared.length > 0 && COUNTS_ROWS.test(codeOnly(config.updateQuery, this.vendor));
+    this.guarded = this.compared.length > 0 && rowCountOf(config.updateQuery, this.vendor) === 'COUNTS';
     this.logger = logger ?? createConnectorLogger('DATABASE');
   }
 
@@ -221,6 +218,9 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
 
   /** Nothing else compares the row when the statement runs after the poll's lock is gone (D-614). */
   private refuseUncompared(): void {
+    if (this.compared.length > 0 && rowCountOf(this.config.updateQuery, this.vendor) === 'SEVERAL') {
+      throw new Error('updateQuery has more than one statement, and with compareColumns nothing tells whether the one that marks the row found it. Leave one, or call a procedure that raises an error when it finds no row');
+    }
     const named = new Set(this.updateNames.map((name) => name.toLowerCase()));
     const missing = this.compared.filter((name) => !named.has(name.toLowerCase()));
     if (missing.length === 0) return;

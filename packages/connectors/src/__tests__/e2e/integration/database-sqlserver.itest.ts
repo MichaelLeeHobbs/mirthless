@@ -331,14 +331,14 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       ['a join in parentheses', 'SELECT q.id FROM (q JOIN r ON r.qid = q.id)', 'q=2 r=2'],
     ])('holds the rows of %s, and only its own', async (_what, query, held) => {
       expect(unheldRowsReason(query, vendor)).toBeNull();
-      const locked = await limited.transaction(async (tx) => {
+      const locked = await admin.transaction(async (tx) => {
         expect((await tx.first(appendLockClause(query, vendor), 1_000)).length).toBeGreaterThan(0);
         return tx.query(`SELECT o.name, count(*) AS n FROM sys.dm_tran_locks l JOIN sys.partitions p ON p.hobt_id = l.resource_associated_entity_id JOIN sys.objects o ON o.object_id = p.object_id
           WHERE l.request_session_id = @@SPID AND l.resource_type = 'KEY' AND l.request_mode = 'U' GROUP BY o.name ORDER BY o.name`, []);
       });
       if (!locked.ok) throw locked.error;
       expect(locked.value.rows.map((row) => `${String(row['name'])}=${String(row['n'])}`).join(' ')).toBe(held);
-      expect((await limited.scanReadOnly(withoutLocks(appendLockClause(query, vendor), vendor), async (parts) => { for await (const part of parts) return part.length; return 0; })).ok).toBe(true);
+      expect((await admin.scanReadOnly(withoutLocks(appendLockClause(query, vendor), vendor), async (parts) => { for await (const part of parts) return part.length; return 0; })).ok).toBe(true);
     });
 
     it('gives each row to one of two sources', async () => {
@@ -494,6 +494,30 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
 
       await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
       expect(source.rows.map(({ id, note }) => ({ id, note }))).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 3, note: null }, { id: 4, note: null }, { id: 2, note: 'right' }]);
+      expect(source.log.errors.filter(({ msg }) => msg.startsWith('updateQuery marked no row'))).toHaveLength(1);
+    });
+
+    it('marks each row without a word when the session counts no rows (#881)', async () => {
+      await sql('ALTER TABLE q ADD version ROWVERSION');
+      await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id, version FROM q WITH (UPDLOCK) WHERE done = 0 ORDER BY id');
+      const source = await start({ selectQuery: 'SET NOCOUNT ON; EXEC due_orders', updateQuery: 'UPDATE q SET done = 1 WHERE id = ${id} AND version = ${version}', compareColumns: 'id, version' });
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+      expect(ids(source)).toEqual([1, 2, 3]);
+      expect(source.log.warnings.filter(({ msg }) => msg.startsWith('updateQuery marked no row'))).toEqual([]);
+    });
+
+    it('does not mark a row whose text was corrected in its case, its accent or a space at its end, by the comparison in the reference (#881)', async () => {
+      await sql("UPDATE q SET note = CASE id WHEN 1 THEN 'Smith' WHEN 2 THEN 'Muller' ELSE NULL END");
+      const exact = (value: string): string => `CAST(CAST(${value} AS nvarchar(max)) AS varbinary(max))`;
+      const updateQuery = `UPDATE q SET done = 1 WHERE id = \${id} AND EXISTS (SELECT ${exact('note')} INTERSECT SELECT ${exact('${note}')})`;
+      const corrected: Record<string, string> = { Smith: 'SMITH', SMITH: 'SMITH ', Muller: 'M\u00fcller' };
+      // The source's own transaction holds the lock, so the query must not take one: it reads what was there before.
+      const source = await start({ selectQuery: 'SELECT id, note FROM q WITH (NOLOCK) WHERE done = 0 ORDER BY id', updateQuery, compareColumns: 'id, note' }, async (row) => {
+        const next = corrected[String(row['note'])];
+        if (next !== undefined) await sql(`UPDATE q SET note = N'${next}' WHERE id = ${String(row['id'])}`);
+      });
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+      expect(source.rows.map(({ note }) => note).sort()).toEqual(['Muller', 'M\u00fcller', 'SMITH', 'SMITH ', 'Smith', null].sort());
     });
 
     it.each([waiting, 'EXEC due_orders'])('goes on when several rows end their transaction, for %s', async (selectQuery) => {
