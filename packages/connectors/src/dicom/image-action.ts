@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { moveWithoutReplacing } from '../file/file-move.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
+import { folderWithinRoots } from '../file/file-write.js';
 import { retryWhileInUse } from '../file-in-use.js';
 import { fileHash, resolveImage, withoutPath } from './image-path.js';
 import { pendingDirectory } from './pending-associations.js';
@@ -60,8 +61,7 @@ async function deleteOrMove(file: string, { postAction, moveToDirectory, roots }
     await retryWhileInUse(() => fs.unlink(file));
     return;
   }
-  const target = await resolveWithinRoots(moveToDirectory, roots);
-  await fs.mkdir(target, { recursive: true });
+  const target = await folderWithinRoots(moveToDirectory, roots);
   if (target === path.dirname(file)) return;
   await retryWhileInUse(() => moveWithoutReplacing(file, path.join(target, path.basename(file))));
 }
