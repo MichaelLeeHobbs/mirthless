@@ -152,6 +152,8 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
     readonly input?: string;
     readonly answers?: typeof answers;
     readonly calls?: ChannelTestCaseInput['calls'];
+    /** Of a script that is meant to fail before the message is routed. */
+    readonly error?: string;
   }
 
   const ADT = 'MSH|^~\\&|LAB|HOSP|EHR|HOSP|20261201||ADT^A01|MSG1|P|2.5\rPID|1||MRN7||DOE^JANE||19700101|F\r';
@@ -162,12 +164,12 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
       input: 'F',
       channel: () => ({
         scripts: {
-          deploy: "$gc('table', 'site A');", preprocessor: "return message + '!';",
-          postprocessor: "return 'done ' + $r('Partner 1');",
+          deploy: "$gc('table', 'site A');", preprocessor: "return msg + '!';",
+          postprocessor: "return 'done ' + $r('Partner 1').content;",
         },
         responseMode: 'POSTPROCESSOR',
         filters: [rule("return msg.startsWith('F');"), rule('return true;', { metaDataId: 1 })],
-        transformers: [step("$c('sex', getResource('itest-345-codes')); msg = msg + ' at ' + $gc('table');"), step("msg = msg + ' ' + $c('sex');", { metaDataId: 1 })],
+        transformers: [step("$c('sex', await getResource('itest-345-codes')); msg = msg + ' at ' + $gc('table');"), step("msg = msg + ' ' + $c('sex');", { metaDataId: 1 })],
         metadataColumns: [{ name: 'sex', dataType: 'STRING', mappingExpression: 'sex' }],
         destinations: [http(1, { responseTransformer: "return msg.toUpperCase();" })],
       }),
@@ -192,7 +194,7 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
       }),
       answers: [sent(4)],
     },
-    'a source transformer that fails': { channel: () => ({ ...twoPartners(), transformers: [step("throw new Error('no such code');")] }) },
+    'a source transformer that fails': { channel: () => ({ ...twoPartners(), transformers: [step("throw new Error('no such code');")] }), error: 'no such code' },
     'a destination transformer that fails': {
       channel: () => ({ ...twoPartners(), transformers: [step("throw new Error('no such code');", { metaDataId: 1 })] }), answers: [sent(2)],
     },
@@ -201,7 +203,7 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
       channel: () => ({ destinations: [http(1), http(2, { waitForPrevious: true }), http(3)] }), answers: [refused(1), sent(2), sent(3)],
     },
     'a chain that reads the answer before it': {
-      channel: () => ({ destinations: [http(1), http(2, { waitForPrevious: true })], transformers: [step("msg = 'after ' + $r('Partner 1');", { metaDataId: 2 })] }),
+      channel: () => ({ destinations: [http(1), http(2, { waitForPrevious: true })], transformers: [step("msg = 'after ' + $r('Partner 1').content;", { metaDataId: 2 })] }),
       answers: [sent(1), sent(2)],
     },
     'a JavaScript destination': {
@@ -229,6 +231,9 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
     const before = requests;
     const { result: saved } = unwrap(await tests.try(id, { version: 'SAVED', case: given }, actor, new AbortController().signal));
     expect(saved.missing).toEqual({ calls: [], answers: [], configuration: [] });
+    // A sample that stops short is the same everywhere, and shows nothing.
+    expect(saved.error).toEqual(sample.error === undefined ? null : expect.stringContaining(sample.error));
+    expect(saved.calls).toHaveLength((sample.calls ?? []).length);
     expect(requests).toBe(before);
 
     unwrap(await deployment.deploy(id, actor));
