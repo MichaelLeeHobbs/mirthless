@@ -1,6 +1,5 @@
 import * as http from 'node:http';
 import * as https from 'node:https';
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { hasPlaceholderText, recordLookup, tryCatch, type PlaceholderLookup, type Result } from '@galvanigraph/core-util';
 import { DEFAULT_MAX_BODY_BYTES, HTTP_SOURCE_METHODS, type QueueCharset } from '@galvanigraph/core-models';
 import type { DispatchResult, SourceConnectorRuntime, MessageDispatcher, RawMessage } from '../base.js';
@@ -12,30 +11,10 @@ import { Decompressor } from './decompression.js';
 import { HttpListener, type Exchange } from './http-listener.js';
 import { RefusedBodyError, stopping } from './refused-body.js';
 import { ReplyError, replyBody, replyHeaders, replyStatus, replyVariables, type Reply, type ReplyConfig } from './reply.js';
-import { readRequestBody, type RequestBody } from './request-body.js';
-
-/** Hashing first keeps the length from leaking and meets timingSafeEqual's equal-length rule. */
-function constantTimeEqual(a: string, b: string): boolean {
-  const da = createHash('sha256').update(a).digest();
-  const db = createHash('sha256').update(b).digest();
-  return timingSafeEqual(da, db);
-}
-
-export interface HttpAuthConfig {
-  readonly type: 'BASIC' | 'TOKEN';
-  readonly username?: string | undefined;
-  readonly password?: string | undefined;
-  readonly token?: string | undefined;
-}
+import { DRAIN_MS, readRequestBody, type RequestBody } from './request-body.js';
+import { missingCredential, signInGuard, type HttpAuthConfig, type SignInGuard } from './source-sign-in.js';
 
 export { DEFAULT_MAX_BODY_BYTES };
-
-/** A guard missing a credential would compare against an empty one and let the request in (#207). */
-function missingCredential(auth: HttpAuthConfig | undefined): string | undefined {
-  if (!auth) return undefined;
-  if (auth.type === 'TOKEN') return auth.token ? undefined : 'auth type TOKEN needs a token';
-  return auth.username && auth.password ? undefined : 'auth type BASIC needs a username and a password';
-}
 
 export interface HttpReceiverConfig extends ReplyConfig {
   readonly host: string;
@@ -54,6 +33,8 @@ export interface HttpReceiverConfig extends ReplyConfig {
   readonly bodyCharset: QueueCharset;
   /** A pattern for the content types whose body is kept as base64, whatever `bodyCharset` says. */
   readonly binaryContentTypes?: string | undefined;
+  /** A multipart form is one JSON message of its parts. */
+  readonly readForms?: boolean | undefined;
   readonly auth?: HttpAuthConfig | undefined;
   readonly tls?: TlsServerOptions | undefined;
 }
@@ -89,6 +70,7 @@ export class HttpReceiver implements SourceConnectorRuntime {
   private readonly replyVariables: readonly string[];
   private readonly logger: ConnectorLogger;
   private readonly decompressor: Decompressor;
+  private readonly guard: SignInGuard;
   private listener: HttpListener | null = null;
   private dispatcher: MessageDispatcher | null = null;
 
@@ -98,6 +80,7 @@ export class HttpReceiver implements SourceConnectorRuntime {
     this.replyVariables = replyVariables(config);
     this.logger = logger ?? createConnectorLogger('HTTP');
     this.decompressor = new Decompressor(config.maxBodyBytes);
+    this.guard = signInGuard(config.auth);
   }
 
   setDispatcher(dispatcher: MessageDispatcher): void {
@@ -181,9 +164,9 @@ export class HttpReceiver implements SourceConnectorRuntime {
       return;
     }
 
-    if (this.config.auth && !this.isAuthorized(req)) {
-      res.writeHead(401, { 'Content-Type': 'text/plain', 'WWW-Authenticate': 'Basic' });
-      res.end('Unauthorized');
+    const challenge = this.guard(req);
+    if (challenge !== null) {
+      this.refuseSignIn(req, res, challenge);
       return;
     }
 
@@ -284,6 +267,20 @@ export class HttpReceiver implements SourceConnectorRuntime {
     res.end();
   }
 
+  /** Node reads the rest of the body itself only on a connection that stays open. */
+  private refuseSignIn(req: http.IncomingMessage, res: http.ServerResponse, challenge: string): void {
+    const text = 'Unauthorized';
+    res.writeHead(401, { 'Content-Type': 'text/plain', 'WWW-Authenticate': challenge, 'Content-Length': text.length });
+    if (res.shouldKeepAlive) {
+      res.end(text);
+      return;
+    }
+    res.write(text);
+    req.once('end', () => { res.end(); });
+    req.resume();
+    this.endLater(res, DRAIN_MS);
+  }
+
   private refuseBody({ req, res, takeNoMore }: Exchange, err: unknown): void {
     if (!(err instanceof RefusedBodyError)) {
       this.logger.error(errorInfo(err), 'Failed reading request body');
@@ -296,7 +293,7 @@ export class HttpReceiver implements SourceConnectorRuntime {
     res.write(err.message);
     if (err.stillArriving) {
       takeNoMore();
-      this.endLater(res);
+      this.endLater(res, LINGER_MS);
     } else {
       res.end();
     }
@@ -306,8 +303,8 @@ export class HttpReceiver implements SourceConnectorRuntime {
    * Closed with bytes unread, the connection would reset and take the answer with it. They go
    * on being read and dropped until the sender closes or the time is up.
    */
-  private endLater(res: http.ServerResponse): void {
-    const linger = setTimeout(() => { res.end(); }, LINGER_MS);
+  private endLater(res: http.ServerResponse, afterMs: number): void {
+    const linger = setTimeout(() => { res.end(); }, afterMs);
     res.once('close', () => { clearTimeout(linger); });
   }
 
@@ -324,21 +321,6 @@ export class HttpReceiver implements SourceConnectorRuntime {
         contentType: req.headers['content-type'],
       },
     };
-  }
-
-  private isAuthorized(req: http.IncomingMessage): boolean {
-    const auth = this.config.auth;
-    if (!auth) return true;
-    const header = req.headers['authorization'] ?? '';
-    if (auth.type === 'TOKEN') {
-      return !!auth.token && constantTimeEqual(header, `Bearer ${auth.token}`);
-    }
-    if (!header.startsWith('Basic ')) return false;
-    const decoded = Buffer.from(header.slice(6), 'base64').toString('utf-8');
-    const sep = decoded.indexOf(':');
-    if (sep === -1) return false;
-    return constantTimeEqual(decoded.slice(0, sep), auth.username ?? '')
-      && constantTimeEqual(decoded.slice(sep + 1), auth.password ?? '');
   }
 
   private writePlain(res: http.ServerResponse, status: number, message: string): void {

@@ -206,7 +206,7 @@ function httpFetch(url: string, options?: {
   headers?: Record<string, string>;
   body?: string;
   timeout?: number;
-}): { status: number; body: string; headers: Record<string, string> };
+}): { status: number; body: string; headers: Record<string, string | string[]> }; // a list for a header that came more than once (D-654)
 
 // Database queries (parameterized only — no raw SQL injection)
 function dbQuery(

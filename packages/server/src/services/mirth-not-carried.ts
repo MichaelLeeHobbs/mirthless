@@ -49,6 +49,7 @@ interface ConnectorPlugin {
 
 const NO_SIGN_IN = 'NoneHttpAuthProperties';
 const BASIC_SIGN_IN = 'BasicHttpAuthProperties';
+const DIGEST_SIGN_IN = 'DigestHttpAuthProperties';
 const SIGN_IN_PLUGIN = /^(\w+)HttpAuthProperties$/;
 
 /** Mirth keeps a listener's sign-in, and what an extension such as its TLS manager adds, here rather than in the connector's own settings. */
@@ -62,7 +63,7 @@ function activePlugins(propsNode: Record<string, unknown>): readonly ConnectorPl
     .filter(({ name, settings }) => name !== NO_SIGN_IN && getBoolean(settings, 'enabled', true));
 }
 
-interface BasicLogin {
+interface Login {
   readonly username: string;
   readonly password: string;
 }
@@ -71,22 +72,44 @@ interface BasicLogin {
 const PLAIN_LOGIN_TEXT = /^(?!.*\$[!{A-Za-z_])[\x20-\x7e]+$/;
 
 /** GalvaniGraph's listener has one login, which it refuses to deploy with a part missing. */
-function basicLogin({ name, settings }: ConnectorPlugin): BasicLogin | null {
-  if (name !== BASIC_SIGN_IN || getBoolean(settings, 'isUseCredentialsVariable', false)) return null;
+function onlyLogin(settings: ConnectorPlugin['settings']): Login | null {
+  if (getBoolean(settings, 'isUseCredentialsVariable', false)) return null;
   const logins = stringEntries(settings['credentials']);
   const [username, password] = logins[0] ?? ['', ''];
   return logins.length === 1 && PLAIN_LOGIN_TEXT.test(username) && PLAIN_LOGIN_TEXT.test(password) ? { username, password } : null;
 }
 
+/** Mirth writes the names of a set as elements named after their Java type. */
+function namesIn(set: unknown): readonly string[] {
+  return Object.entries(isPlainObject(set) ? set : {}).filter(([key]) => !key.startsWith('@_')).flatMap(([, value]) => [value].flat().map(String));
+}
+
+/** With none listed, Mirth names none in what it asks, and clients take the usual one. */
+function offers(set: unknown, usual: string): boolean {
+  const names = namesIn(set);
+  return names.length === 0 || names.includes(usual);
+}
+
+function carriedSignIn({ name, settings }: ConnectorPlugin): Record<string, unknown> | null {
+  const login = name === BASIC_SIGN_IN || name === DIGEST_SIGN_IN ? onlyLogin(settings) : null;
+  if (login === null || name === BASIC_SIGN_IN) return login && { type: 'BASIC', ...login };
+  const realm = getString(settings, 'realm') ?? '';
+  const isCarried = PLAIN_LOGIN_TEXT.test(realm) && !/["\\]/.test(realm) && offers(settings['algorithms'], 'MD5') && offers(settings['qopModes'], 'AUTH');
+  return isCarried ? { type: 'DIGEST', ...login, realm, algorithm: 'MD5' } : null;
+}
+
 export function httpListenerAuth(propsNode: Record<string, unknown>): Record<string, unknown> {
-  const login = activePlugins(propsNode).map(basicLogin).find((l) => l !== null);
-  return login === undefined ? {} : { auth: { type: 'BASIC', ...login } };
+  const auth = activePlugins(propsNode).map(carriedSignIn).find((carried) => carried !== null);
+  return auth === undefined ? {} : { auth };
 }
 
 /** Never says who may sign in or how: the settings hold credentials. */
 function pluginLoss(plugin: ConnectorPlugin, isHttpListener: boolean): string {
   if (isHttpListener && plugin.name === BASIC_SIGN_IN) {
     return 'the Basic sign-in it asks callers for (GalvaniGraph carries only one login, in ASCII characters and without a reference)';
+  }
+  if (isHttpListener && plugin.name === DIGEST_SIGN_IN) {
+    return 'the Digest sign-in it asks callers for (GalvaniGraph carries only one login and a realm, in ASCII characters and without a reference, with the algorithm MD5 and the protection "auth")';
   }
   const signIn = SIGN_IN_PLUGIN.exec(plugin.name)?.[1];
   return signIn === undefined
@@ -95,7 +118,7 @@ function pluginLoss(plugin: ConnectorPlugin, isHttpListener: boolean): string {
 }
 
 function pluginLosses(propsNode: Record<string, unknown>, isHttpListener: boolean): readonly string[] {
-  return activePlugins(propsNode).filter((plugin) => !isHttpListener || basicLogin(plugin) === null).map((plugin) => pluginLoss(plugin, isHttpListener));
+  return activePlugins(propsNode).filter((plugin) => !isHttpListener || carriedSignIn(plugin) === null).map((plugin) => pluginLoss(plugin, isHttpListener));
 }
 
 export function pluginHold(propsNode: Record<string, unknown>, connector: string, isHttpListener = false): string | null {

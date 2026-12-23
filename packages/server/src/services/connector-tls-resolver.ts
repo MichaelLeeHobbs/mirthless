@@ -90,7 +90,13 @@ const overHttps = (props: Readonly<Record<string, unknown>>): boolean => props['
 const withTls = (props: Readonly<Record<string, unknown>>): boolean => props['useTls'] === true;
 const always = (): boolean => true;
 
-/** By connector type: whether the resolver of its type, below, takes the certificates its settings name. */
+/** The OAuth2 server of an HTTP destination is an HTTPS one whatever the partner is, and takes the CA too. */
+function oauth2Ca(props: Readonly<Record<string, unknown>>): string | undefined {
+  const { auth } = props;
+  return isPlainObject(auth) && auth['type'] === 'OAUTH2' ? optionalId(readTlsBag(props), 'caCertId') : undefined;
+}
+
+/** By connector type: whether the resolver of its type, below, takes every certificate its settings name. */
 export const TAKES_CERTIFICATES: Readonly<Record<string, (props: Readonly<Record<string, unknown>>) => boolean>> = {
   HTTP: overHttps, EMAIL: always, SMTP: always, KAFKA: withTls, AMQP: withTls,
 };
@@ -98,14 +104,20 @@ export const TAKES_CERTIFICATES: Readonly<Record<string, (props: Readonly<Record
 /** Of the store, those that a connector connects with. Settings keep the ids of a TLS that is switched off. */
 export function certificatesInUse(type: string, props: Readonly<Record<string, unknown>>): readonly string[] {
   const bag = props['tls'];
-  if (!isPlainObject(bag) || TAKES_CERTIFICATES[type]?.(props) !== true) return [];
-  return [...PRIVATE_KEY_CERT_KEYS, 'caCertId'].flatMap((key) => optionalId(bag, key) ?? []);
+  if (!isPlainObject(bag)) return [];
+  if (TAKES_CERTIFICATES[type]?.(props) === true) return [...PRIVATE_KEY_CERT_KEYS, 'caCertId'].flatMap((key) => optionalId(bag, key) ?? []);
+  const ca = type === 'HTTP' ? oauth2Ca(props) : undefined;
+  return ca === undefined ? [] : [ca];
 }
 
 export async function resolveHttpDestinationTls(
   props: Readonly<Record<string, unknown>>,
 ): Promise<Result<Record<string, unknown>>> {
-  return tryCatch(async () => (overHttps(props) ? resolveClientTls(props) : { ...props }));
+  return tryCatch(async () => {
+    if (overHttps(props)) return resolveClientTls(props);
+    const caCertId = oauth2Ca(props);
+    return caCertId === undefined ? { ...props } : { ...props, tls: { ...readTlsBag(props), ca: await loadCa(caCertId) } };
+  });
 }
 
 /** A Kafka or AMQP source and destination are both TLS clients of the broker. */

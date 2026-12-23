@@ -65,7 +65,7 @@ const SOURCE_MUST_DECIDE: Readonly<Record<SourceConnectorType, readonly string[]
 
 const DESTINATION_MUST_DECIDE: Readonly<Record<DestinationConnectorType, readonly string[]>> = {
   TCP_MLLP: ['host', 'port', 'tls'],
-  HTTP: ['url', 'parameters', 'headers', 'basicAuth', 'scheme', 'tls'],
+  HTTP: ['url', 'parameters', 'headers', 'auth', 'scheme', 'tls'],
   FILE: ['directory', 'outputPattern', 'charset', 'binary', 'tempFileEnabled', 'appendMode', 'template'],
   DATABASE: ['vendor', 'host', 'port', 'database', 'username', 'tls', 'serverPublicKey'],
   JAVASCRIPT: ['script', 'scriptLanguage', 'template'],
@@ -186,7 +186,7 @@ describe('overwriteProperties', () => {
   const http = {
     url: 'https://api.example.org/in', method: 'POST',
     headers: { Accept: 'application/json', Authorization: 'Bearer abc', 'X-API-Key': 'k' },
-    basicAuth: { username: 'svc', password: 'pw' },
+    auth: { type: 'BASIC', username: 'svc', password: 'pw' },
     tls: { caCertId: '', clientCertId: '', rejectUnauthorized: true },
   };
   const overHttp = (changes: Record<string, unknown>): Record<string, unknown> => overwriteProperties(
@@ -197,6 +197,18 @@ describe('overwriteProperties', () => {
 
   it('keeps nested credentials', () => {
     expect(overHttp({ method: 'PUT' })).toEqual({ ...http, method: 'PUT' });
+  });
+
+  it('keeps an OAuth2 secret, but not for another server that the file asks for a token', () => {
+    const auth = { type: 'OAUTH2', endpoint: 'https://login.example.org/token', clientId: 'hub', clientSecret: 'pw', clientAuth: 'HEADER' };
+    const over = (changes: Record<string, unknown>): Record<string, unknown> => overwriteProperties(
+      'destination',
+      { connectorType: 'HTTP', properties: { ...http, auth: { ...auth, clientSecret: REDACTED, ...changes } } },
+      { connectorType: 'HTTP', properties: { ...http, auth } },
+    );
+    expect(redactConnectorProperties({ auth })['auth']).toEqual({ ...auth, clientSecret: REDACTED });
+    expect(over({})['auth']).toEqual(auth);
+    expect(over({ endpoint: 'https://login.example.net/token' })['auth']).not.toHaveProperty('clientSecret');
   });
 
   it.each([
@@ -212,7 +224,7 @@ describe('overwriteProperties', () => {
   });
 
   describe('in headers saved as text and in a URL', () => {
-    const stored = { url: 'https://svc:hunter2@api.example.org/in?token=t', headers: 'Accept: text/plain\nAuthorization: Bearer b', basicAuth: { username: 'svc', password: 'pw' } };
+    const stored = { url: 'https://svc:hunter2@api.example.org/in?token=t', headers: 'Accept: text/plain\nAuthorization: Bearer b', auth: { type: 'BASIC', username: 'svc', password: 'pw' } };
     const over = (changes: Record<string, unknown>): Record<string, unknown> => overwriteProperties(
       'destination',
       { connectorType: 'HTTP', properties: { ...redactConnectorProperties(stored), ...changes } },

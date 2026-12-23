@@ -26,7 +26,7 @@ describe('httpSourcePropertiesSchema', () => {
   it('accepts every key the connector reads', () => {
     const all = {
       host: '127.0.0.1', port: '8080', path: '/api', matchSubpaths: true, method: 'PUT',
-      responseContentType: 'application/json', responseStatusCode: 202, errorStatusCode: 503, maxBodyBytes: 1024, bodyCharset: 'base64', binaryContentTypes: 'image/.*', responseBinary: true,
+      responseContentType: 'application/json', responseStatusCode: 202, errorStatusCode: 503, maxBodyBytes: 1024, bodyCharset: 'base64', binaryContentTypes: 'image/.*', responseBinary: true, readForms: true,
       auth: { type: 'BASIC', username: 'u', password: 'p' }, scheme: 'HTTPS',
       tls: { serverCertId: 'srv', caCertId: 'ca', requireClientCert: true }, processBatch: true,
       responseHeaders: { Location: '/orders/${orderId}', ETag: '"1"' }, responseHeadersVariable: 'replyHeaders',
@@ -37,6 +37,13 @@ describe('httpSourcePropertiesSchema', () => {
   it('accepts a bearer token guard', () => {
     const auth = { type: 'TOKEN', token: 't' };
     expect(httpSourcePropertiesSchema.parse({ port: 8080, auth }).auth).toEqual(auth);
+  });
+
+  it('asks for Digest with MD5 in the realm GalvaniGraph unless told otherwise', () => {
+    const auth = { type: 'DIGEST', username: 'u', password: 'p' };
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, auth }).auth).toEqual({ ...auth, realm: 'GalvaniGraph', algorithm: 'MD5' });
+    const chosen = { ...auth, realm: 'Lab #1 [north]', algorithm: 'SHA-256' };
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, auth: chosen }).auth).toEqual(chosen);
   });
 
   it.each(QUEUE_CHARSETS)('accepts bodyCharset %s', (bodyCharset) => {
@@ -60,6 +67,7 @@ describe('httpSourcePropertiesSchema', () => {
     ['responseStatusCode', '${}'],
     ['binaryContentTypes', 'image/('],
     ['responseBinary', 'yes'],
+    ['readForms', 'yes'],
     ['responseHeaders', { 'X Y': 'a' }],
     ['responseHeaders', { 'X-A': 'a\r\nX-B: b' }],
     ['responseHeaders', { 'X-A': '\u2192' }],
@@ -70,7 +78,14 @@ describe('httpSourcePropertiesSchema', () => {
     ['maxBodyBytes', 0],
     ['bodyCharset', 'shift_jis'],
     ['bodyCharset', ''],
-    ['auth', { type: 'DIGEST' }],
+    ['auth', { type: 'NTLM', username: 'u', password: 'p' }],
+    ['auth', { type: 'DIGEST', username: 'u' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: '' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', realm: 'a "lab"' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', realm: 'a\\b' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', realm: 'Zürich' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', realm: '' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', algorithm: 'SHA-512-256' }],
     ['auth', { type: 'TOKEN', secret: 't' }],
     // Missing credentials would let a request with empty ones in (#207).
     ['auth', { type: 'BASIC' }],
@@ -145,11 +160,30 @@ describe('httpDestinationPropertiesSchema', () => {
   it('accepts every key the connector reads', () => {
     const all = {
       url: 'https://lis/${accession}', method: 'PATCH', headers: { 'X-Site': '${site}' }, parameters: { a: 'b' },
-      basicAuth: { username: 'u', password: 'p' }, contentType: 'application/json', responseTimeout: 5000, maxResponseBytes: 268_435_456,
+      auth: { type: 'BASIC', username: 'u', password: 'p' }, contentType: 'application/json', responseTimeout: 5000, maxResponseBytes: 268_435_456,
       scheme: 'HTTPS', tls: { caCertId: 'ca', clientCertId: 'client', rejectUnauthorized: false }, template: '${message.encodedData}',
       acceptedStatusCodes: [404, 409], binary: true, responseBinaryContentTypes: 'application/pdf',
     };
     expect(httpDestinationPropertiesSchema.parse(all)).toEqual(all);
+  });
+
+  it('takes the parts of a form (CONN-HTTP-14)', () => {
+    const form = {
+      url: 'http://lis', method: 'PUT', headers: { 'X-Site': 'east' }, binary: false,
+      formParts: [{ name: 'mrn', content: '${mrn}' }, { name: 'report', filename: 'a.pdf', contentType: 'application/pdf', base64: true, content: '${msg}' }],
+    };
+    expect(httpDestinationPropertiesSchema.parse(form)).toMatchObject(form);
+  });
+
+  it.each([
+    ['a GET', { method: 'get' }, 'method', 'a GET sends no body, so it cannot send formParts'],
+    ['binary', { binary: true }, 'binary', 'cannot be on with formParts: set base64 on the part instead'],
+    ['a Content-Type header', { headers: { 'content-type ': 'multipart/form-data' } }, 'headers', 'cannot set Content-Type with formParts: the form names its own'],
+  ])('refuses the parts of a form with %s, and takes it without them', (_what, settings, key, message) => {
+    const url = 'http://lis';
+    const refused = httpDestinationPropertiesSchema.safeParse({ url, ...settings, formParts: [{ name: 'a', content: 'b' }] });
+    expect(refused.error?.issues.map((issue) => [issue.path, issue.message])).toEqual([[[key], message]]);
+    expect(httpDestinationPropertiesSchema.safeParse({ url, ...settings, formParts: [] }).success).toBe(true);
   });
 
   it.each([
@@ -159,6 +193,20 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', headers: { 'X-Count': 1 } }],
     [{ url: 'http://lis', parameters: 'a=b' }],
     [{ url: 'http://lis', basicAuth: { username: 'u' } }],
+    [{ url: 'http://lis', basicAuth: 'u:p' }],
+    [{ url: 'http://lis', headers: { '': 'Bearer x' } }],
+    [{ url: 'http://lis', parameters: { ' ': 'x' } }],
+    [{ url: 'http://lis', basicAuth: { username: 'u', password: 'p' }, auth: { type: 'BASIC', username: 'v', password: 'q' } }],
+    [{ url: 'http://lis', auth: { type: 'BASIC', username: '', password: 'p' } }],
+    [{ url: 'http://lis', auth: { type: 'BASIC', username: 'u' } }],
+    [{ url: 'http://lis', auth: { type: 'DIGEST', username: '', password: 'p' } }],
+    [{ url: 'http://lis', auth: { type: 'OAUTH2', endpoint: 'https://login/token', clientId: 'hub' } }],
+    [{ url: 'http://lis', auth: { type: 'OAUTH2', endpoint: 'https://login/token', clientId: '', clientSecret: 's' } }],
+    [{ url: 'http://lis', auth: { type: 'OAUTH2', endpoint: 'https://login/token', clientId: 'hub', clientSecret: '' } }],
+    [{ url: 'http://lis', auth: { type: 'OAUTH2', endpoint: 'https://login/token', clientId: 'hub', clientSecret: 's', clientAuth: 'JWT' } }],
+    [{ url: 'http://lis', auth: { type: 'DIGEST', username: 'u' } }],
+    [{ url: 'http://lis', auth: { type: 'DIGEST', username: 'u', password: 'p', realm: 'x' } }],
+    [{ url: 'http://lis', auth: { username: 'u', password: 'p' } }],
     [{ url: 'http://lis', responseTimeout: 0 }],
     [{ url: 'http://lis', maxResponseBytes: 0 }],
     [{ url: 'http://lis', maxResponseBytes: 268_435_457 }],
@@ -174,6 +222,10 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', acceptedStatusCodes: [600] }],
     [{ url: 'http://lis', acceptedStatusCodes: '404, 4xx' }],
     [{ url: 'http://lis', acceptedStatusCodes: 404 }],
+    [{ url: 'http://lis', formParts: [{ name: '', content: 'a' }] }],
+    [{ url: 'http://lis', formParts: [{ name: ' ', content: 'a' }] }],
+    [{ url: 'http://lis', formParts: [{ name: 'a' }] }],
+    [{ url: 'http://lis', formParts: [{ name: 'a', content: 'b', mimeType: 'text/plain' }] }],
   ])('rejects %j', (props) => {
     expect(httpDestinationPropertiesSchema.safeParse(props).success).toBe(false);
   });
@@ -185,6 +237,32 @@ describe('httpDestinationPropertiesSchema', () => {
     [' ', []],
   ])('reads the accepted statuses a person types: %j', (typed, codes) => {
     expect(httpDestinationPropertiesSchema.parse({ url: 'http://lis', acceptedStatusCodes: typed }).acceptedStatusCodes).toEqual(codes);
+  });
+
+  it.each([
+    [{ username: 'u', password: 'p' }, { type: 'BASIC', username: 'u', password: 'p' }],
+    [{ username: 'u', password: '' }, { type: 'BASIC', username: 'u', password: '' }],
+    [{ username: '', password: 'p' }, undefined],
+    [undefined, undefined],
+  ])('reads the credentials that were saved as basicAuth: %j', (basicAuth, auth) => {
+    const { auth: read, ...others } = httpDestinationPropertiesSchema.parse({ url: 'http://lis', basicAuth });
+    expect(read).toEqual(auth);
+    expect(others).not.toHaveProperty('basicAuth');
+  });
+
+  it.each([
+    ['https://login.example.org/token?tenant=a', true], ['http://localhost:8080/token', true], ['http://127.0.0.1/token', true], ['http://[::1]:8080/token', true],
+    ['http://login.example.org/token', false], ['http://127.0.0.1.example.org/token', false], ['http://localhost.example.org/token', false],
+    ['https://hub:s@login.example.org/token', false], ['ftp://localhost/token', false], ['login.example.org/token', false], ['', false],
+  ])('sends a client secret to the OAuth2 server at %j: %j', (endpoint, isTaken) => {
+    const auth = { type: 'OAUTH2', endpoint, clientId: 'hub', clientSecret: 's' };
+    const read = httpDestinationPropertiesSchema.safeParse({ url: 'http://lis', auth });
+    expect(read.success ? read.data.auth : null).toEqual(isTaken ? { ...auth, clientAuth: 'HEADER' } : null);
+  });
+
+  it('leaves out the header and the parameter that the editor added and nobody named', () => {
+    const { headers, parameters } = httpDestinationPropertiesSchema.parse({ url: 'http://lis', headers: { '': '', 'X-A': '1' }, parameters: { '': '', site: 'n' } });
+    expect({ headers, parameters }).toEqual({ headers: { 'X-A': '1' }, parameters: { site: 'n' } });
   });
 
   // ea01d81 to 349a666: the form saved headers as text and a charset nothing read.

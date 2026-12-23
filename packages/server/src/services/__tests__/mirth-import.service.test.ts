@@ -936,7 +936,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
 
     expect(channel.destinations[0]?.properties).toEqual({
       url: 'http://api/orders/${accession}', method: 'PUT', headers: { 'X-Source': 'HUB, LAB' }, parameters: { site: '${site}' },
-      contentType: 'application/json; charset=UTF-8', responseTimeout: 30000, basicAuth: { username: 'mirth', password: 's3cret' }, template: '{"a":"${accession}"}',
+      contentType: 'application/json; charset=UTF-8', responseTimeout: 30000, auth: { type: 'BASIC', username: 'mirth', password: 's3cret' }, template: '{"a":"${accession}"}',
     });
     expect(validateConnectorProperties('HTTP', 'destination', channel.destinations[0]?.properties ?? {})).toMatchObject({ ok: true });
     expect(channel.destinations[1]?.properties).toEqual({
@@ -1577,15 +1577,15 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       });
     });
 
-    it('warns that an HTTP Sender\'s Digest credentials are dropped', () => {
+    it('carries the sign-in of an HTTP Sender, where Mirth takes any type but Digest for Basic', () => {
       const http = (type: string): string => `<properties class="com.mirth.connect.connectors.http.HttpDispatcherProperties" version="4.5.0"><host>http://api/orders</host><method>post</method><useAuthentication>true</useAuthentication><authenticationType>${type}</authenticationType><usePreemptiveAuthentication>false</usePreemptiveAuthentication><username>mirth</username><password>s3cret</password></properties>`;
-      const digest = convertXml((x) => x.replace(FIRST_DEST, http('Digest')));
-      expect(digest.channels[0]?.destinations[0]?.properties['basicAuth']).toBeUndefined();
-      const warning = warningsWith(digest, 'Digest');
-      expect(warning).toHaveLength(1);
-      expect(warning[0]).toContain('HTTP Sender "Try then queue"');
-      expect(warning[0]).not.toContain('s3cret');
-      expect(warningsWith(convertXml((x) => x.replace(FIRST_DEST, http('Basic'))), 'Digest')).toEqual([]);
+      for (const [name, type] of [['Digest', 'DIGEST'], ['digest', 'DIGEST'], ['Basic', 'BASIC'], ['NTLM', 'BASIC']] as const) {
+        const result = convertXml((x) => x.replace(FIRST_DEST, http(name)));
+        const properties = result.channels[0]?.destinations[0]?.properties;
+        expect(properties?.['auth']).toEqual({ type, username: 'mirth', password: 's3cret' });
+        expect(warningsWith(result, 'sign-in')).toEqual([]);
+        expect(warningsWith(result, 'Digest')).toEqual([]);
+      }
     });
   });
 

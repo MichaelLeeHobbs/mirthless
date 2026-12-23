@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readStringRecord, readBasicAuth, readFraming, databaseTarget } from '../registry.js';
+import { readStringRecord, readFraming, databaseTarget } from '../registry.js';
 
 describe('registry databaseTarget()', () => {
   it('is PostgreSQL on 5432 by default, MySQL on 3306, and keeps a port that is set', () => {
@@ -17,17 +17,11 @@ describe('registry readFraming()', () => {
   });
 });
 
-describe('registry readStringRecord() and readBasicAuth()', () => {
+describe('registry readStringRecord()', () => {
   it('keeps only string values and rejects what is not a map', () => {
     expect(readStringRecord({ a: 'x', b: 2, c: null })).toEqual({ a: 'x' });
     expect(readStringRecord(['a'])).toBeUndefined();
     expect(readStringRecord(undefined)).toBeUndefined();
-  });
-
-  it('reads Basic credentials only with a username and a string password', () => {
-    expect(readBasicAuth({ username: 'u', password: '' })).toEqual({ username: 'u', password: '' });
-    expect(readBasicAuth({ username: '', password: 'p' })).toBeUndefined();
-    expect(readBasicAuth({ username: 'u' })).toBeUndefined();
   });
 });
 

@@ -74,7 +74,7 @@ describeIntegration('who reads connector credentials (real Postgres)', () => {
         { name: 'H', connectorType: 'HTTP', properties: {
           url: 'https://svc:S-url-password@host.example/in?token=S-query-token',
           headers: 'Accept: text/plain\nAuthorization: Bearer S-text-header',
-          basicAuth: { username: 'svc', password: 'S-basic-password' },
+          auth: { type: 'BASIC', username: 'svc', password: 'S-basic-password' },
         } },
         { name: 'F', connectorType: 'FHIR', properties: { baseUrl: 'https://svc:S-fhir-password@host.example/r4', headers: 'X-Api-Key: S-fhir-header' } },
         { name: 'D', connectorType: 'DICOM', properties: { host: 'host.example', port: 104, keyStorePW: 'S-keystore', trustStorePW: 'S-truststore' } },

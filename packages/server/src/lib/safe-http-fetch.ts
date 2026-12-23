@@ -5,7 +5,7 @@
 
 import * as http from 'node:http';
 import * as https from 'node:https';
-import { readAnswer, unreadAnswer } from '@galvanigraph/connectors';
+import { answerHeadersWithCookies, readAnswer, unreadAnswer } from '@galvanigraph/connectors';
 import { isAllowedHost, isBlockedAddress, isBlockedHostname, type HttpFetchOptions, type HttpFetchResult } from '@galvanigraph/engine';
 import { guardedLookup } from './guarded-lookup.js';
 import logger from './logger.js';
@@ -61,14 +61,6 @@ async function readBody(bytes: Buffer, res: http.IncomingMessage, host: string):
   return { body: text, ...unreadAnswer(problem) };
 }
 
-function toHeaders(res: http.IncomingMessage): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const [key, value] of Object.entries(res.headers)) {
-    if (value !== undefined) headers[key] = Array.isArray(value) ? value.join(', ') : value;
-  }
-  return headers;
-}
-
 /** `allowedHosts`: host names or IP literals from SCRIPT_HTTP_ALLOWED_HOSTS. */
 export function safeHttpFetch(
   url: string,
@@ -86,7 +78,7 @@ export function safeHttpFetch(
       signal: AbortSignal.timeout(options.timeout ?? DEFAULT_TIMEOUT_MS),
     }, (res) => {
       readCapped(res).then((bytes) => readBody(bytes, res, parsed.host)).then(
-        (read) => { resolve({ status: res.statusCode ?? 0, statusText: res.statusMessage ?? '', headers: toHeaders(res), ...read }); },
+        (read) => { resolve({ status: res.statusCode ?? 0, statusText: res.statusMessage ?? '', headers: answerHeadersWithCookies(res), ...read }); },
       ).catch(reject);
     });
     req.on('error', reject);

@@ -50,7 +50,7 @@ const SOURCE_KEYS: Readonly<Record<SourceConnectorType, ConnectorKeys>> = {
     deciding: ['host', 'port', 'path', 'matchSubpaths', 'auth', 'scheme', 'tls'],
     free: [
       'method', 'responseContentType', 'responseStatusCode', 'responseHeaders', 'responseHeadersVariable', 'errorStatusCode', 'maxBodyBytes', 'bodyCharset',
-      'binaryContentTypes', 'responseBinary',
+      'binaryContentTypes', 'readForms', 'responseBinary',
       ...SOURCE_COMMON,
     ],
     credentials: [],
@@ -92,8 +92,8 @@ const DESTINATION_KEYS: Readonly<Record<DestinationConnectorType, ConnectorKeys>
   },
   HTTP: {
     // `parameters` is the rest of the URL, and a Host header picks the server behind it.
-    deciding: ['url', 'parameters', 'headers', 'basicAuth', 'scheme', 'tls'],
-    free: ['method', 'contentType', 'responseTimeout', 'maxResponseBytes', 'acceptedStatusCodes', 'binary', 'responseBinaryContentTypes', ...DESTINATION_COMMON],
+    deciding: ['url', 'parameters', 'headers', 'auth', 'scheme', 'tls'],
+    free: ['method', 'contentType', 'responseTimeout', 'maxResponseBytes', 'acceptedStatusCodes', 'binary', 'formParts', 'responseBinaryContentTypes', ...DESTINATION_COMMON],
     credentials: [],
   },
   FILE: withoutCredentials('directory', 'outputPattern', 'charset', 'binary', 'tempFileEnabled', 'appendMode', ...DESTINATION_COMMON),

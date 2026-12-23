@@ -161,11 +161,11 @@ const httpDetail = {
   sourceConnectorProperties: {
     host: '0.0.0.0', port: 8080, path: '/fhir/patient', matchSubpaths: true, method: ['GET', 'POST', 'DELETE'], responseStatusCode: '${status}', responseContentType: 'application/json',
     responseHeaders: { Location: '/fhir/patient/${id}' }, responseHeadersVariable: 'replyHeaders',
-    errorStatusCode: 500, maxBodyBytes: 52428800, bodyCharset: 'utf-8', binaryContentTypes: 'application/pdf|image/.*', scheme: 'HTTP', tls: { serverCertId: '', caCertId: '', requireClientCert: false },
+    errorStatusCode: 500, maxBodyBytes: 52428800, bodyCharset: 'utf-8', binaryContentTypes: 'application/pdf|image/.*', readForms: true, auth: { type: 'DIGEST', username: 'lab', password: 'not-a-real-one', realm: 'Lab results', algorithm: 'MD5' }, scheme: 'HTTP', tls: { serverCertId: '', caCertId: '', requireClientCert: false },
   },
   destinations: [
     { ...channelDetail.destinations[0], name: 'To Partner API', connectorType: 'HTTP',
-      properties: { url: 'http://api.example.test/in', method: 'POST', headers: {}, contentType: 'application/json', responseTimeout: 30000, maxResponseBytes: 52428800, acceptedStatusCodes: '404, 409', binary: true, responseBinaryContentTypes: 'application/pdf', scheme: 'HTTP', tls: { caCertId: '', clientCertId: '', rejectUnauthorized: true } } },
+      properties: { url: 'http://api.example.test/in', method: 'POST', headers: {}, parameters: { site: '${site}' }, auth: { type: 'OAUTH2', endpoint: 'https://login.example.test/oauth2/token', clientId: 'galvanigraph', clientSecret: 'not-a-real-one', scope: 'results.write', clientAuth: 'HEADER' }, contentType: 'application/json', responseTimeout: 30000, maxResponseBytes: 52428800, acceptedStatusCodes: '404, 409', binary: false, formParts: [{ name: 'mrn', content: '${mrn}' }, { name: 'report', filename: 'report-${messageId}.pdf', contentType: 'application/pdf', base64: true, content: '${msg}' }], responseBinaryContentTypes: 'application/pdf', scheme: 'HTTP', tls: { caCertId: '', clientCertId: '', rejectUnauthorized: true } } },
     { ...channelDetail.destinations[0], id: 'd2', metaDataId: 2, name: 'To FHIR Store', connectorType: 'FHIR',
       properties: { baseUrl: 'https://fhir.example.test/r4', resourceType: 'Patient', method: 'POST', authType: 'NONE', format: 'json', timeout: 30000, maxResponseBytes: 52428800, headers: {} } },
   ],

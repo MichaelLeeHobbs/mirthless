@@ -9,7 +9,7 @@ Every property below is the key the connector reads from the channel's saved pro
 | Connector | Source | Destination | Covers | Transport security | Auth | Mirth equivalent |
 |---|---|---|---|---|---|---|
 | [TCP_MLLP](#tcp_mllp) | Yes | Yes | HL7 v2 (or other text) over TCP with MLLP or custom frame bytes | Optional TLS from raw PEM in a `tls` block, set through the API or an import (no editor control). A source `tls` block missing its cert or key fails the deploy; the check in [tls-and-phi.md](../ops/tls-and-phi.md#check-tls-is-on) confirms a listener speaks TLS | Mutual TLS only; no other sign-in | TCP Listener / TCP Sender |
-| [HTTP](#http) | Yes | Yes | HTTP and HTTPS requests in either direction | `scheme` HTTPS with certificates from the certificate store. An HTTPS source with no server certificate refuses to deploy. A destination verifies the server certificate by default | Source: Basic or bearer token (API only), client certificates. Destination: Basic, custom headers, client certificate | HTTP Listener / HTTP Sender |
+| [HTTP](#http) | Yes | Yes | HTTP and HTTPS requests in either direction | `scheme` HTTPS with certificates from the certificate store. An HTTPS source with no server certificate refuses to deploy. A destination verifies the server certificate by default | Source: Basic, Digest or bearer token, client certificates. Destination: Basic, Digest, OAuth2 client credentials, custom headers, client certificate | HTTP Listener / HTTP Sender |
 | [FILE](#file) | Yes | Yes | Local disk and OS mounts only. No SMB, S3, FTP or WebDAV | None in the connector; protect the mount | Only directories under `FILE_CONNECTOR_ROOTS`, never the server's own; then the server process's file permissions | File Reader / File Writer |
 | [SFTP](#sftp) | Yes | Yes | Files on a remote SFTP server | SSH, with host key checking on by default; an empty `hostKey` refuses to deploy while it is on | Password or private key | File Reader / File Writer with the sftp scheme, imported automatically by the Mirth importer |
 | [DATABASE](#database) | Yes | Yes | PostgreSQL, MySQL/MariaDB and Microsoft SQL Server. No Oracle | `tls` flag; when on, the server certificate and its host name are verified | Database username and password | Database Reader / Database Writer |
@@ -33,7 +33,7 @@ A connector's properties are checked when the channel deploys. Every type reject
 | Connector | What is tested |
 |---|---|
 | TCP_MLLP and DICOM destinations, EMAIL | A TCP connection. No TLS and no sign-in. |
-| HTTP destination | A `HEAD` request. With `scheme` HTTPS it uses the certificates from the store. Any answer passes, an error status too; a redirect does not. |
+| HTTP destination | A `HEAD` request. With `scheme` HTTPS it uses the certificates from the store. It is sent without `auth`, the headers and the parameters, so any answer passes, a 401 or another error status too; a redirect does not. |
 | HTTP source with `scheme` HTTPS | A TLS handshake on the server itself, with the certificate and its key. |
 | Other HTTP sources, TCP_MLLP and DICOM sources | The settings only. A listener connects to nothing: its port is opened when the channel starts. |
 | FILE | That the server can read the directory, and for a destination write to it. A directory that a destination would create has to be there. |
@@ -215,14 +215,14 @@ The source keeps a body whole or refuses it, and a refused body is never stored 
 - A body with `Content-Encoding` `gzip` (or `x-gzip`), `deflate` (the zlib format) or `br` is decompressed. Any other coding, or two codings, gets 415. A body that does not decompress, or has bytes after the compressed data, gets 400. A `Transfer-Encoding` other than `chunked` gets 501.
 - A few bytes can decompress to a large body, so the source decompresses at most two at once, the rest waiting in order. When the decompressed bytes of the requests not answered yet reach four times `maxBodyBytes`, or 64 MiB if that is more, a compressed body gets 503 with `Retry-After: 1`. Uncompressed bodies are not affected, and there is no setting for either limit.
 - Text is read in the charset the Content-Type declares, or in `bodyCharset` when it declares none. A body that is not valid in that charset, and a declared charset the server cannot decode, get 415. The response names the charset, and the server logs a warning with the sender's address and Content-Type, never the body. ISO-8859-1 and Windows-1252 have a character for every byte, so a body read in them is never refused for its charset. A charset is read the same on every Node version, or gets 415 on one that does not know it (`ISO-8859-16` on early versions of Node 24). As in browsers, a body that declares ISO-8859-1 or US-ASCII is read as Windows-1252, which differs from ISO-8859-1 only in the bytes 0x80 to 0x9F; `bodyCharset` `latin1` reads those as control characters.
-- A binary body (a PDF, an image, a form with a file in it) is not valid UTF-8, so it gets 415. PostgreSQL cannot store text that holds U+0000 in plain either, so a channel that stores its content without encryption answers `errorStatusCode` to such text in any charset, and the sender may send it again. To keep binary bodies, name their types in `binaryContentTypes`, or set `bodyCharset` to `base64` for every body: see [binary bodies](#binary-bodies).
+- A binary body (a PDF, an image, a form with a file in it while `readForms` is off) is not valid UTF-8, so it gets 415. PostgreSQL cannot store text that holds U+0000 in plain either, so a channel that stores its content without encryption answers `errorStatusCode` to such text in any charset, and the sender may send it again. To keep binary bodies, name their types in `binaryContentTypes`, or set `bodyCharset` to `base64` for every body: see [binary bodies](#binary-bodies).
 - A body over `maxBodyBytes` gets its 413 at its end, or after 10 more seconds if it is still arriving, and the connection is then closed.
 - A sender that closes its connection before its compressed body is handled is not dispatched: it got no answer, so it sends the message again.
 - Requests pipelined on one connection behind a compressed one may be handled first.
 
 The source map says what else the request held: `method`, `path` (as in the URL, without the query), `headers`, `queryString` and `contentType`. The names of headers are in lower case. A header or a query parameter that came once is text, and one that came more than once is a list in the order it came, so a script that takes both writes `[sourceMap.queryString.code].flat()` (D-584). The values of `Authorization`, `Proxy-Authorization`, `Cookie` and `X-API-Key` are `[redacted]`. The headers are as sent, so a `content-encoding` there does not mean the message is still compressed.
 
-The destination sends each message as the request body. A 2xx response is SENT, and so is a 4xx or 5xx that `acceptedStatusCodes` names, for a partner that answers 409 when it already has the message, or 404 to a query that finds nothing. A 3xx is an ERROR because redirects are not followed, and any other status is an ERROR with the status in the message. A [response transformer and a postprocessor](#the-status-and-headers-of-an-answer) can read the status and the headers of a response that is SENT. A response of a type in `responseBinaryContentTypes` is stored [as base64](#binary-bodies), and any other is read in the charset its Content-Type declares (ISO-8859-1 and US-ASCII as Windows-1252, as in browsers), else as UTF-8; a byte order mark wins over both and is left out. A compressed one (gzip, deflate, br or zstd, or several of them) is decompressed first. One that is not valid in its charset or declares one the server does not know changes nothing about the status: it is stored as far as it could be read, with U+FFFD for the rest, and [marked](#answers-that-could-not-be-read-as-they-were-sent). So is one that is still compressed because its coding is another one; as base64 it is kept as it came, and marked too.
+The destination sends each message as the request body, or, with `formParts`, as a [multipart form](#multipart-forms). A 2xx response is SENT, and so is a 4xx or 5xx that `acceptedStatusCodes` names, for a partner that answers 409 when it already has the message, or 404 to a query that finds nothing. A 3xx is an ERROR because redirects are not followed, and any other status is an ERROR with the status in the message. A [response transformer and a postprocessor](#the-status-and-headers-of-an-answer) can read the status and the headers of a response that is SENT. A response of a type in `responseBinaryContentTypes` is stored [as base64](#binary-bodies), and any other is read in the charset its Content-Type declares (ISO-8859-1 and US-ASCII as Windows-1252, as in browsers), else as UTF-8; a byte order mark wins over both and is left out. A compressed one (gzip, deflate, br or zstd, or several of them) is decompressed first. One that is not valid in its charset or declares one the server does not know changes nothing about the status: it is stored as far as it could be read, with U+FFFD for the rest, and [marked](#answers-that-could-not-be-read-as-they-were-sent). So is one that is still compressed because its coding is another one; as base64 it is kept as it came, and marked too.
 
 Part of an answer is never stored as if it were all of it (D-474). An answer larger than `maxResponseBytes`, as it arrives or once it is decompressed, is not read further, and none of it is stored. The same goes for one that is not valid in its `Content-Encoding`: plain text sent as gzip, damaged data, data that ends too early, or data with other bytes after its end. So does one that is not valid HTTP, such as one with more data than its `Content-Length`, which is seen only when the rest comes at once. If a partner's server does that, the header `Accept-Encoding: identity` on the destination asks it not to compress. The message is then an ERROR that gives the status and the reason. After a status that counts as sent (2xx, or one of `acceptedStatusCodes`) no queue sends it again, because the partner received it: look there to see what became of it, and reprocess it if the partner did not take it. After any other status it is retried as any refused message is. An answer cut short by a dropped connection is an ERROR, whatever its status, because the part that is missing could say that the message was refused; a queue sends the message again, so the partner can get it twice (D-473). An answer that is not compressed and has neither a length nor chunks cannot be told from one cut short: it is stored as far as it came, without a warning.
 
@@ -276,6 +276,40 @@ A message is text, so a PDF or an image travels through a channel as base64, and
 - `maxBodyBytes` and `maxResponseBytes` count the bytes, not the base64, which is a third longer.
 - With `processBatch`, a body kept as base64 is an error to its sender: a batch is split as text.
 
+#### Multipart forms
+
+With `readForms` on, the source makes one JSON message of a `multipart/form-data` body, which is what a web page or `curl -F` sends files as (D-649):
+
+```json
+{ "parts": [
+  { "name": "mrn", "content": "12345" },
+  { "name": "report", "filename": "a.pdf", "contentType": "application/pdf", "base64": true, "content": "JVBERi0x" }
+] }
+```
+
+- The parts are in the order they came, and a name can come more than once. A part without a `filename` or a `contentType` has no such key. A file name that the sender wrote for a character set (`filename*`) is read, and comes before a plain one. Nothing else is decoded in it: a browser writes a quote as `%22`.
+- A part that came with `Content-Transfer-Encoding: base64`, as mail libraries send files, is decoded first. One in another encoding, such as `quoted-printable`, gets 415.
+- **A part with `base64` holds its bytes in base64**, any other is text. It goes by the part's type: `binaryContentTypes` where you set it, for a part without a type as for `text/plain`. Where you did not, a part is text when it has no type, or `text/*`, a JSON, XML or HL7 v2 type or `application/x-www-form-urlencoded`. A file of a type its sender does not know comes as `application/octet-stream`, so as base64.
+- Text is read in the charset the part declares, or in `bodyCharset`, and one that is not valid in it gets 415. With `bodyCharset` `base64` every part is base64.
+- To send the file on, return the `content` of its part from a transformer, and turn on `binary` on the destination, or `base64` on a part of a form.
+- A form that is empty or cut short gets 400, and so does one with a part that has no header, or no empty line after it. The boundary must be named and have at most 70 characters, as the standard has it. One with more than 1,000 parts, or more than 1 MiB of part headers, gets 413, as one over `maxBodyBytes` does. The answer and the log name a part by its number and hold nothing of it.
+- Any other body is read as without the setting. `sourceMap.contentType` tells them apart. A form is taken apart even when `binaryContentTypes` has `multipart/form-data` in it.
+- With `processBatch`, a form is an error to its sender: a batch is HL7 text.
+- A file name comes from the sender. Do not use it as a path without checking it.
+
+The destination sends a form when `formParts` has any part (D-650):
+
+| Name | Content | File name | Content type | `base64` |
+|---|---|---|---|---|
+| `mrn` | `${mrn}` | | | |
+| `report` | `${msg}` | `report-${messageId}.pdf` | `application/pdf` | on |
+
+- Each text may use `${msg}` for the content, `${messageId}`, `${channelId}`, `${metaDataId}` and message variables. A name the message has no value for is sent as written.
+- With `base64` the partner gets the bytes that the content stands for. Content that is not base64 makes the message an ERROR that no queue retries, and nothing is sent.
+- Text is sent as UTF-8. `contentType` is written as you set it, so a charset in it must be UTF-8. With none, a `base64` part says `application/octet-stream`, and a partner takes any other for plain text.
+- A quote or a line end in a name or a file name is written `%22`, `%0D` or `%0A`, as browsers do, and a backslash at its end `%5C`. A part whose name the message leaves empty, or a content type with a line end, or a character that is not ASCII, makes the message an ERROR that no queue retries. So nothing in a message can add a header or a part.
+- The destination names the boundary in the Content-Type itself. So `contentType` of the destination is not used, and a `Content-Type` in `headers`, `binary` or the method `GET` refuses to deploy with a form.
+
 ### HTTP security
 
 Set `scheme` to `HTTPS` and pick certificates from the certificate store. At deploy the server replaces the certificate IDs with PEM.
@@ -302,40 +336,68 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `maxBodyBytes` | No | Largest request body, both as received and once decompressed; a larger one gets 413. |
 | `bodyCharset` | No | How a body is read when its Content-Type declares no charset: `utf-8` (default), `latin1` (ISO-8859-1) or `windows-1252`. A declared charset wins over these. `base64` keeps the bytes of every body, text included, whatever its Content-Type says. The `charset` key older editors saved is still ignored. |
 | `binaryContentTypes` | No | A regular expression for the content types whose body is kept as base64: see [binary bodies](#binary-bodies). None by default. |
-| `auth.type` | No | `BASIC` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. API only. |
-| `auth.username` | No | Expected Basic username. Required with `BASIC`: a guard without it refuses to deploy. |
-| `auth.password` | No | Expected Basic password. Required with `BASIC`: a guard without it refuses to deploy. |
+| `readForms` | No | `true` makes one JSON message of the parts of a `multipart/form-data` body: see [multipart forms](#multipart-forms). Off by default. |
+| `auth.type` | No | `BASIC`, `DIGEST` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. |
+| `auth.username` | No | Expected username. Required with `BASIC` and `DIGEST`: a guard without it refuses to deploy. |
+| `auth.password` | No | Expected password. Required with `BASIC` and `DIGEST`: a guard without it refuses to deploy. |
+| `auth.realm` | No | With `DIGEST`, what a caller is told it signs in to: printable ASCII without a quote or a backslash. Default `GalvaniGraph`. A client may keep its password by this name. |
+| `auth.algorithm` | No | With `DIGEST`, `MD5` (default) or `SHA-256`. Many clients know only MD5. |
 | `auth.token` | No | Expected bearer token, compared with `Authorization: Bearer <token>`. Required with `TOKEN`: a guard without it refuses to deploy. |
 | `scheme` | No | `HTTP` or `HTTPS`. HTTPS needs `tls.serverCertId`. |
 | `tls.serverCertId` | No | Certificate store entry with a private key. Required when `scheme` is HTTPS. |
 | `tls.caCertId` | No | CA used to verify client certificates. |
 | `tls.requireClientCert` | No | `true` requires a client certificate (mutual TLS). |
 
+#### Digest sign-in
+
+With Digest (RFC 7616) the password itself is never sent, only a hash of it with a number from the server. It does not hide or protect the message, and somebody who records a request can try passwords on it: use HTTPS and a long random password with it as with Basic.
+
+- **As a source**, it answers a request without a right signature with 401 and a new number (nonce). It takes each signed request once; a nonce serves for 5 minutes and 1,024 requests, after which the client is told to sign again. What is signed includes the path and the query as they arrive, so a proxy in between must not change them.
+- **As a destination**, it sends the first message unsigned, is refused, and sends it again signed with what the server asked for. Messages after it are signed at once. A server that acts on a message before it refuses it would get it twice; use Basic there. It answers SHA-512/256, SHA-256 and MD5, whichever is the strongest that the server offers.
+
+#### OAuth2 sign-in
+
+A destination with `auth.type` `OAUTH2` gets a token from an OAuth2 server with the client credentials grant, and sends each message with it. It keeps the token, asks for another before it ends, and when the partner refuses one that it kept (401), it sends that message once more with a new one.
+
+- When the OAuth2 server gives no token, the message is not sent. The error names the status and the OAuth2 error code, and a queue tries again. When the partner refused the message with an earlier token, it did get the message, and the error says so. `responseTimeout` is for the token and the message together.
+- An OAuth2 server on another host than the partner is always verified, by the public CAs and by `tls.caCertId`, which counts for it without `scheme` HTTPS too. It does not get the client certificate. One on the same host as an HTTPS partner is reached with the `tls` settings of the partner.
+- Whoever reads a token can use it until it ends, so send to an `https://` URL. An `http://` one is not refused.
+- To share a client between channels, put the secret in the configuration map and set `auth.clientSecret` to `${name}`.
+- A signed assertion in place of the secret (SMART backend services) and other parameters in the token request are not there. The [FHIR](#fhir) destination has no OAuth2; an HTTP destination can post a resource with it.
+
 ### HTTP as a destination
 
 | Property | Required | Notes |
 |---|---|---|
-| `url` | Yes | Target URL. May use `${name}` [message variables](#variables-that-decide-where-a-message-goes). A user name and password in it sign in with Basic, unless there is an `Authorization` header; `basicAuth` is the better place for them. |
+| `url` | Yes | Target URL. May use `${name}` [message variables](#variables-that-decide-where-a-message-goes). A user name and password in it sign in with Basic, unless there is an `Authorization` header; `auth` is the better place for them, and wins over both. |
 | `method` | No | `GET`, `POST` (default), `PUT`, `PATCH` or `DELETE`, in any case. |
 | `headers` | No | Name and value pairs; values may use `${name}`. Text saved by older editors is read as `Name: value` lines. |
-| `parameters` | No | Query parameters added to the URL; values may use `${name}`, and a variable the message lacks is an ERROR. API or Mirth import only. |
-| `basicAuth` | No | Object with `username` and `password`; sent only when the username is set. API or Mirth import only. |
+| `parameters` | No | Query parameters added to the URL; values may use `${name}`, and a variable the message lacks is an ERROR. |
+| `auth.type` | No | `BASIC`, `DIGEST` or `OAUTH2`. With no `auth` object, only what the URL and the headers hold is sent. Credentials saved as `basicAuth` are read as `BASIC`. |
+| `auth.username` | No | User name. Required with `BASIC` and `DIGEST`. |
+| `auth.password` | No | Password; may be blank. Required with `BASIC` and `DIGEST`. |
+| `auth.endpoint` | No | With `OAUTH2`, and required then: the token URL of the OAuth2 server. It must be https, but for one on the same computer. |
+| `auth.clientId` | No | With `OAUTH2`, and required then: the client ID. |
+| `auth.clientSecret` | No | With `OAUTH2`, and required then: the client secret. |
+| `auth.scope` | No | With `OAUTH2`, what the token is for, with spaces between several. Some servers require one. |
+| `auth.clientAuth` | No | With `OAUTH2`, where the client ID and the secret go: `HEADER` (default) for a Basic header, or `BODY` for the body of the token request. |
 | `contentType` | No | Content-Type of the request body. |
 | `responseTimeout` | No | Milliseconds before the send is an ERROR, from 1 to 2147483647; `30000` by default. |
 | `maxResponseBytes` | No | Largest answer in bytes, as received and once decompressed: from 1 to 268435456 (256 MiB), `52428800` (50 MiB) by default. A larger one is not stored, and the message is an ERROR. |
 | `acceptedStatusCodes` | No | Statuses from 400 to 599 that count as sent, as a list of numbers or as text such as `404, 409`. None by default. |
 | `binary` | No | `true` decodes the content from base64 and sends the bytes: see [binary bodies](#binary-bodies). |
+| `formParts` | No | List of parts, each with `name` and `content` and optional `filename`, `contentType` and `base64`; its texts may use `${name}`. With any, the body is a [multipart form](#multipart-forms) of them. |
 | `responseBinaryContentTypes` | No | A regular expression for the content types whose answer is stored as base64. None by default. |
-| `scheme` | No | `HTTPS` uses the certificates below, and a send to a URL that is not `https://` is an ERROR. Without it the URL decides, and the certificates are not used. |
-| `tls.caCertId` | No | CA used to verify the server. The Node trust store when empty. |
+| `scheme` | No | `HTTPS` uses the certificates below, and a send to a URL that is not `https://` is an ERROR. Without it the URL decides, and the certificates are not used, but for the CA with [OAuth2](#oauth2-sign-in). |
+| `tls.caCertId` | No | CA used to verify the server, and an [OAuth2](#oauth2-sign-in) server beside the public CAs. The Node trust store when empty. |
 | `tls.clientCertId` | No | Client certificate with a private key, for mutual TLS. |
 | `tls.rejectUnauthorized` | No | Verification is on unless this is `false`. |
 
 ### HTTP limits
 
 - Redirects are not followed; set the final URL.
-- The source's `auth`, and the destination's `parameters` and `basicAuth` have no editor control.
-- `multipart/form-data` is neither taken apart nor sent (#861).
+- No `multipart` type but `multipart/form-data` is taken apart or sent, and a multipart answer is stored as its own text.
+- A form has the parts that are set. A script cannot make their number depend on the message.
 
 ## FILE
 
