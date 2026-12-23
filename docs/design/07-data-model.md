@@ -496,6 +496,8 @@ export const CONTENT_TYPE = {
   RESPONSE_ERROR: 12,
   PROCESSING_ERROR: 13,
   SCRIPT_LOG: 14,
+  HAND_OFF: 15,
+  DESTINATION_MAPS: 16,
 } as const;
 
 export const messageContent = pgTable('message_content', {

@@ -158,7 +158,6 @@ export function responseTransformer(destination: Record<string, unknown>): Respo
 export interface ResponseTransformerContext {
   readonly channelName: string;
   readonly destination: string;
-  readonly queued: boolean;
   /** What GalvaniGraph parses the answer as. */
   readonly dataType: string;
 }
@@ -171,7 +170,6 @@ export function responseTransformerWarnings(transformer: ResponseTransformer, co
     'it cannot change whether the message counts as delivered',
     'the postprocessor and later destinations get the answer as it came',
   ];
-  if (context.queued) differences.push('it does not run for a message the queue delivers');
   const other = [...new Set(transformer.dataTypes)].filter((type) => type !== context.dataType);
   if (other.length > 0) differences.push(`it gets the answer as the channel's ${context.dataType}, where Mirth used ${other.join(' and ')}`);
   if (transformer.hasTemplates) differences.push('its message templates are not carried');

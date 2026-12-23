@@ -197,7 +197,7 @@ describe('Response Transformer', () => {
     expect(storeContentCalls.filter((c: unknown[]) => c[3] === 7)).toHaveLength(0);
   });
 
-  it('does not run response transformer on queued destinations', async () => {
+  it('waits with the response transformer of a queued destination until the queue delivers', async () => {
     const store = makeStore();
     const sendFn = makeSendFn();
     const responseTransformerScript = makeScript('return "should not run";');

@@ -32,6 +32,7 @@ const store = {
 } satisfies MessageStore;
 const send = vi.fn();
 const variablesUsed = vi.fn();
+const transformResponse = vi.fn();
 const isForItsNumber = vi.fn();
 const onError = vi.fn();
 const onFailed = vi.fn();
@@ -61,7 +62,7 @@ function redispatch(
   overrides: Partial<RedispatchConfig> = {},
 ): ReturnType<DestinationRedispatcher['redispatch']> {
   return new DestinationRedispatcher({
-    channelId: CHANNEL_ID, serverId: 'server-01', store, send, destinations: [partner({ metaDataId: 1, name: 'Other' }), partner({ queueMode })], isForItsNumber, variablesUsed,
+    channelId: CHANNEL_ID, serverId: 'server-01', store, send, destinations: [partner({ metaDataId: 1, name: 'Other' }), partner({ queueMode })], isForItsNumber, variablesUsed, transformResponse,
     runSignal: run.signal, haltSignal: halt.signal, onError, onFailed, onStoreFailure, ...overrides,
   }).redispatch({ messageId: 7, metaDataId: DESTINATION, status: 'RECEIVED' });
 }
@@ -80,6 +81,15 @@ describe('DestinationRedispatcher', () => {
       expect(kept()).toEqual([[CONTENT_TYPE.RESPONSE, 'ACK']]);
       expect(store.removeContent).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 7, DESTINATION, CONTENT_TYPE.ERROR);
       expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('has its answer transformed before it is recorded as delivered, which frees the message to be deleted', async () => {
+      transformResponse.mockImplementation(async () => { expect(statuses()).toEqual([]); });
+
+      await redispatch();
+
+      expect(transformResponse).toHaveBeenCalledExactlyOnceWith(7, DESTINATION, 'ACK', halt.signal);
+      expect(statuses()).toEqual([[7, DESTINATION, 'SENT']]);
     });
 
     it('is recorded by a store that cannot remove content', async () => {

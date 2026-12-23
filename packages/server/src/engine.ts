@@ -23,6 +23,7 @@ import {
   type RedispatchDestinationFn,
   type StoreFailure,
   type StoreReadFailure,
+  type TransformResponse,
   type VariablesUsed,
   type ChannelRuntimeConfig,
   type PipelineConfig,
@@ -105,6 +106,7 @@ interface ChannelRecovery {
   readonly sendFn: SendToDestination;
   readonly destinations: readonly DestinationConfig[];
   readonly variablesUsed: VariablesUsed;
+  readonly transformResponse: TransformResponse;
   readonly raiseAlert: AlertEventHandler;
   readonly horizon: Result<number>;
   readonly runSignal: AbortSignal;
@@ -168,6 +170,9 @@ export interface SourceDispatchOutcome {
 
 /** What a JavaScript destination's script can read its message's variables by. */
 const VARIABLE_GLOBALS: readonly string[] = ['channelMap', '$c', '$', 'connectorMessage', 'globalThis'];
+
+/** What a script can read the maps of its message by. */
+const MAP_GLOBALS: readonly string[] = ['channelMap', '$c', 'connectorMap', '$co', 'responseMap', '$r', '$', 'globalThis'];
 
 const RESPOND_BEFORE_DESTINATIONS: ReadonlySet<string> = new Set(['AUTO_BEFORE', 'AUTO_AFTER_TRANSFORMER']);
 
@@ -489,13 +494,14 @@ const READ_ONLY_CONTENT_TYPES: ReadonlySet<number> = new Set([
  * only the debug-only PROCESSED copy and the source map snapshot (Mirth's
  * "Production" semantics). RAW must be present or crash recovery and reprocess
  * break; SENT and a queued destination's variables (CHANNEL_MAP) must be present
- * or the queue cannot deliver what was routed.
+ * or the queue cannot deliver what was routed; DESTINATION_MAPS must be present
+ * or the response transformer of such a delivery fails.
  */
 const PRODUCTION_CONTENT_TYPES: ReadonlySet<number> = new Set([
   CONTENT_TYPE.RAW, CONTENT_TYPE.TRANSFORMED, CONTENT_TYPE.ENCODED,
   CONTENT_TYPE.SENT, CONTENT_TYPE.RESPONSE, CONTENT_TYPE.RESPONSE_TRANSFORMED,
   CONTENT_TYPE.RESPONSE_SENT, CONTENT_TYPE.CHANNEL_MAP, CONTENT_TYPE.SCRIPT_LOG,
-  ...ERROR_CONTENT_TYPES,
+  CONTENT_TYPE.DESTINATION_MAPS, ...ERROR_CONTENT_TYPES,
 ]);
 
 /** RAW mode keeps only the raw inbound content (enough to reprocess), plus errors and what scripts logged. */
@@ -649,6 +655,18 @@ async function storedSourceMap(store: MessageStore, channelId: string, messageId
     // Not the parser's own message, which quotes the text: a source map can hold PHI.
     return { ok: false, value: null, error: new Error('Its stored source map is not valid JSON') } as Result<Record<string, unknown>>;
   }
+}
+
+/** `run` with the hops of a stored message, which is worked on after the hand-off that made it is over. */
+async function onStoredHops<T>(
+  store: MessageStore, key: { readonly channelId: string; readonly messageId: number; readonly metaDataId: number }, run: () => Promise<T>,
+): Promise<T> {
+  const sourceMap = await storedSourceMap(store, key.channelId, key.messageId);
+  if (!sourceMap.ok) {
+    // Run all the same: a message that is not delivered is worse than a loop that is stopped some hops later.
+    logger.error({ ...key, ...errorInfo(sourceMap.error) }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
+  }
+  return withHopsOf(sourceMap.ok ? sourceMap.value : {}, run);
 }
 
 function toBridgeRecord(v: CollectionRecordResult): {
@@ -1010,23 +1028,23 @@ export class EngineManager {
         return called.ok ? called.value : called;
       };
       const key = { channelId: channel.id, messageId, metaDataId };
-      const countingOn = async (run: typeof send): Promise<Result<DestinationResponse>> => {
-        const sourceMap = await storedSourceMap(store, channel.id, messageId);
-        if (!sourceMap.ok) {
-          // Sent all the same: a message that is not delivered is worse than a loop that is stopped some hops later.
-          logger.error({ ...key, ...errorInfo(sourceMap.error) }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
-        }
-        return withHopsOf(sourceMap.ok ? sourceMap.value : {}, run);
-      };
       const target = channelTargets.get(metaDataId);
-      if (target === undefined) return firstSend || !runsScript.has(metaDataId) ? send() : countingOn(send);
+      if (target === undefined) return firstSend || !runsScript.has(metaDataId) ? send() : onStoredHops(store, key, send);
       const once = (to: string | null): Promise<Result<DestinationResponse>> =>
         sendOnce({ key, target: to, halt: signal, waitUntil: ending(), send }, this.handOffStore);
       if (firstSend) return once(null);
       const resolved = resolveTarget(target, sent);
-      return countingOn(() => once(resolved.includes('${') ? null : resolved));
+      return onStoredHops(store, key, () => once(resolved.includes('${') ? null : resolved));
     };
     const sendFn = sendVia(false);
+    const processor = new MessageProcessor(
+      this.sandbox, store, sendVia(true), pipelineConfig, DEFAULT_EXECUTION_OPTIONS,
+    );
+    const transformsResponse = new Set(destConfigs.flatMap((d) => (d.scripts.responseTransformer ? [d.metaDataId] : [])));
+    const transformResponse: TransformResponse = async (messageId, metaDataId, response, signal) => {
+      if (!transformsResponse.has(metaDataId)) return;
+      await onStoredHops(store, { channelId: channel.id, messageId, metaDataId }, () => processor.transformLaterResponse(messageId, metaDataId, response, signal));
+    };
 
     const queueConsumers: QueueConsumer[] = [];
     for (const dest of channel.destinations) {
@@ -1043,6 +1061,7 @@ export class EngineManager {
         onError: raiseAlert,
         onStoreFailure: logStoreFailure,
         onReadFailure: logReadFailure,
+        transformResponse,
         // A source that keeps its input until every destination delivered (DICOM).
         onMessageDelivered: source.onMessageDelivered
           ? (messageId, rawContent) => source.onMessageDelivered?.(rawContent, messageId) ?? Promise.resolve()
@@ -1050,10 +1069,6 @@ export class EngineManager {
       };
       queueConsumers.push(new QueueConsumer(queueConfig, store, sendFn));
     }
-
-    const processor = new MessageProcessor(
-      this.sandbox, store, sendVia(true), pipelineConfig, DEFAULT_EXECUTION_OPTIONS,
-    );
 
     const batched = channel.sourceConnectorProperties['processBatch'] === true;
 
@@ -1147,7 +1162,7 @@ export class EngineManager {
       const run = async (): Promise<void> => {
         if ((recovered && heldReported) || !(await this.earlierWorkEnds(channel.id, earlierWork, { runSignal, raiseAlert }))) return;
         recovered ||= await this.recoverChannel({
-          channel, store, runAgain: (message, raw, sourceMap) => withHopsOf(sourceMap, () => processOne(raw, sourceMap, message)), sendFn, destinations: destConfigs, variablesUsed, raiseAlert, horizon: recoveryHorizon, runSignal, haltSignal,
+          channel, store, runAgain: (message, raw, sourceMap) => withHopsOf(sourceMap, () => processOne(raw, sourceMap, message)), sendFn, destinations: destConfigs, variablesUsed, transformResponse, raiseAlert, horizon: recoveryHorizon, runSignal, haltSignal,
         });
         // Only then: recovery, and what an earlier deployment was sending, may have put some on a queue.
         heldReported ||= recovered && await this.reportHeldQueues(channel, raiseAlert);
@@ -1539,7 +1554,7 @@ export class EngineManager {
   }
 
   private redispatcherFor(recovery: ChannelRecovery): DestinationRedispatcher {
-    const { channel, store, sendFn, destinations, variablesUsed, raiseAlert, runSignal, haltSignal } = recovery;
+    const { channel, store, sendFn, destinations, variablesUsed, transformResponse, raiseAlert, runSignal, haltSignal } = recovery;
     return new DestinationRedispatcher({
       channelId: channel.id,
       serverId: this.serverId,
@@ -1548,6 +1563,7 @@ export class EngineManager {
       destinations,
       isForItsNumber: (messageId, metaDataId) => MessageService.isForItsNumber(channel.id, messageId, metaDataId),
       variablesUsed,
+      transformResponse,
       runSignal,
       haltSignal,
       onError: raiseAlert,
@@ -1664,10 +1680,15 @@ export class EngineManager {
         }
       }
 
+      let responseTransformerReads: readonly string[] = [];
       if (d.responseTransformer && d.responseTransformer.trim().length > 0) {
-        destScripts['responseTransformer'] = await this.compileWithTemplates(
+        const compiled = await this.compileWithTemplates(
           d.responseTransformer, 'destinationResponseTransformer', templates, `${channel.name}/${d.name}/response-transformer.ts`,
         );
+        destScripts['responseTransformer'] = compiled;
+        const reads = await globalsNamed(compiled, MAP_GLOBALS);
+        if (!reads.ok) throw reads.error;
+        responseTransformerReads = reads.value;
       }
 
       const cleanScripts: Record<string, CompiledScript> = {};
@@ -1681,7 +1702,7 @@ export class EngineManager {
         metaDataId: d.metaDataId,
         name: d.name,
         enabled: d.enabled,
-        scripts: cleanScripts as DestinationScripts,
+        scripts: { ...cleanScripts as DestinationScripts, responseTransformerReads },
         queueMode: (d.queueMode ?? 'NEVER') as 'NEVER' | 'ON_FAILURE' | 'ALWAYS',
         rotateQueue: d.rotateQueue === true,
         waitForPrevious: d.waitForPrevious,
@@ -1886,7 +1907,7 @@ function logStoreFailure(failure: StoreFailure): void {
 }
 
 function logReadFailure({ channelId, messageId, metaDataId, errorMessage, error }: StoreReadFailure): void {
-  logger.error({ channelId, messageId, metaDataId, ...errorInfo(error), errMsg: errorMessage }, 'A destination queue could not be worked on as it should');
+  logger.error({ channelId, messageId, metaDataId, ...errorInfo(error), errMsg: errorMessage }, 'Message store read failed: part of a message or a queue could not be read');
 }
 
 interface FilterRuleRow {

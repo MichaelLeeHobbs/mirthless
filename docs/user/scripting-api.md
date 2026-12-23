@@ -86,6 +86,16 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
 
 A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
 
+### When a response transformer runs
+
+It runs on the answer to every delivery: a direct one, one from the destination's queue (Resend too), and one by crash recovery. Its message is delivered by then, so an error in it leaves the destination SENT, keeps the reason with the message and raises an alert.
+
+A delivery after the message was routed gives it `channelMap`, `connectorMap` and `responseMap` as they were when the message was routed, never values read again. Such a delivery differs in three ways:
+
+- `sourceMap` is empty where the storage mode does not keep it. Production keeps it only for a channel that takes messages from other channels. Put what the script needs in `connectorMap` in the destination's transformer.
+- What the script puts in those three maps is gone when it ends: the later destinations and the postprocessor have run. `globalChannelMap` and `globalMap` keep what it puts there.
+- A script that began to use the maps after a message was routed fails for that message, and the reason names the maps it uses.
+
 ## Maps
 
 All maps are plain objects. Reads and writes on the read/write maps are captured and

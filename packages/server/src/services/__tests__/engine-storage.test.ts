@@ -87,7 +87,7 @@ beforeEach(() => {
 
 describe('shouldStoreContent', () => {
   it('DEVELOPMENT stores all content types', () => {
-    for (const ct of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
+    for (const ct of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16]) {
       expect(shouldStoreContent('DEVELOPMENT', ct)).toBe(true);
     }
   });
@@ -95,8 +95,9 @@ describe('shouldStoreContent', () => {
   it('PRODUCTION stores delivery/recovery/browser content (raw, transformed, encoded, sent, response*) and errors', () => {
     // Stored: RAW(1), TRANSFORMED(3), ENCODED(4), SENT(5), RESPONSE(6),
     // RESPONSE_TRANSFORMED(7), RESPONSE_SENT(8), a queued destination's
-    // variables CHANNEL_MAP(10), errors(11-13) and what scripts logged(14).
-    for (const ct of [1, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14]) {
+    // variables CHANNEL_MAP(10), errors(11-13), what scripts logged(14) and
+    // the maps a response transformer reads, DESTINATION_MAPS(16).
+    for (const ct of [1, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 16]) {
       expect(shouldStoreContent('PRODUCTION', ct)).toBe(true);
     }
     // Not stored: PROCESSED(2) debug copy, SOURCE_MAP(9).
@@ -116,7 +117,7 @@ describe('shouldStoreContent', () => {
 
   it('RAW stores raw (1), errors (11-13) and what scripts logged (14)', () => {
     expect(shouldStoreContent('RAW', 1)).toBe(true);
-    for (const ct of [2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+    for (const ct of [2, 3, 4, 5, 6, 7, 8, 9, 10, 16]) {
       expect(shouldStoreContent('RAW', ct)).toBe(false);
     }
     for (const ct of [11, 12, 13, 14]) {
@@ -125,7 +126,7 @@ describe('shouldStoreContent', () => {
   });
 
   it('METADATA stores nothing', () => {
-    for (const ct of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
+    for (const ct of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16]) {
       expect(shouldStoreContent('METADATA', ct)).toBe(false);
     }
   });
