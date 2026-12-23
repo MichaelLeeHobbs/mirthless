@@ -495,4 +495,7 @@ When creating diagrams, use **Mermaid** format with dark-mode-friendly colors.
 ```
 tracker: github-issues
 host: github MichaelLeeHobbs/mirthless
+risk gate: note
 ```
+
+`risk gate: note` is Michael's decision of 2026-12-23 and holds until the first release: a session merges a change that hits a risk flag on its own, with the `Risk:` line in its description. The change that makes the first release sets it back to `ask`.

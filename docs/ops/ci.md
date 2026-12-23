@@ -41,6 +41,8 @@ Measured on GitHub's runners on 2026-11-16, after #177 (job selection) and #181 
 
 e2e is the longest job whenever it runs. Since #182 every spec checks its result instead of sleeping, so the Playwright step takes about 2m24s rather than 1m59s ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43798945084/job/133074235512)). Of 480 s of summed test time, about 200 s is each test logging in through the UI.
 
+The specs run with `prefers-reduced-motion`, under which the theme opens menus and dialogs at once, so no step meets one that still moves (D-562). A check of an animation itself has to ask for `reducedMotion: 'no-preference'`.
+
 ## When a browser test fails
 
 The `e2e` job uploads `test-results/` as the artifact `e2e-test-results`, kept for 14 days. For each failed test it has `error-context.md`, with the error and what was on the page at the end, and `trace.zip`, every step with the page as it was, the console and the requests. A failed test is not run again (`retries: 0`), so besides the job's log this is all there is to read (#773):
