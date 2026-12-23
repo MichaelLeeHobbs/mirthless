@@ -134,7 +134,7 @@ describe('XML keeps the original document order when a script edits it', () => {
       ['Windows line breaks', '<?xml version="1.0"?>\r\n<!DOCTYPE o>\r\n<o>\r\n<id>1</id></o>\r\n'],
       ['comments and processing instructions in their order', '<?xml version="1.0"?>\n<!-- 1 -->\n<?a b="1"?> <!DOCTYPE o>\n<!-- <o> -->\n<?a b="2"?>\n<o><id>1</id></o>\n<!-- 3 -->\n<?c d="3"?>\n'],
       ['a DOCTYPE with a > in a default, before another declaration', '<!DOCTYPE o [<!ATTLIST o a CDATA "]>" b CDATA \'">\'><!ENTITY co "x"><!-- <!ATTLIST " -->]><o><id>1</id></o>'],
-      ['processing instructions as they are written', `<?xml version='1.0'?><?a free text, "x" = 'y'?><!DOCTYPE o><?a after it?><o><?b  c = 'd'  e?><id>1</id><n><?php echo "&#233;<x>"; ?></n></o><?f?>`],
+      ['processing instructions as they are written', `<?xml version='1.0'?><?a free text, "x" = 'y'?><!DOCTYPE o><?a after it?><?a x='&#233;'?><?a go no go?><?a go no?><?f ?><o><?b  c = 'd'  e?><id>1</id><n><?php echo "&#233;<x>"; ?></n></o><?f?>`],
       ['a byte order mark', `${BOM}<o><id>1</id></o>`],
       ['a byte order mark before the declaration', `${BOM}<?xml version="1.0"?>\n<o><id>1</id></o>`],
     ])('keeps %s', (_name, original) => {
