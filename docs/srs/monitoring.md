@@ -32,7 +32,7 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 |---|---|---|---|---|
 | MON-ALT-01 | The system shall raise an alert when a message fails in any channel the alert covers (all channels, or those chosen), if the failure is of a chosen kind and its error text matches the alert's pattern when one is set. | P1 | Test | Proposed |
 | MON-ALT-02 | The system shall let an alert be limited to chosen connectors of a channel and to chosen processing stages (preprocessor, source filter and transformer, destination filter and transformer, send, response, postprocessor, deploy and undeploy script), and every stage it offers shall be one that failures are reported under. | P2 | Test | Proposed |
-| MON-ALT-03 | The system shall raise an alert within 60 seconds when a channel that was deployed to run is not running for a reason other than a person's action: its source stopped itself, it could not be brought back at server start, or it is held back after hanging the server. | P1 | Test | Proposed |
+| MON-ALT-03 | The system shall raise an alert within 60 seconds when a channel that was deployed to run is not running for a reason other than a person's action: its source stopped itself, or it could not be brought back at server start. | P1 | Test | Proposed |
 | MON-ALT-04 | The system shall raise an alert within 60 seconds when a started channel has received no message for a set window of 1 minute to 7 days, once per silence and again only at the alert's repeat interval, and shall not count time in which the channel was stopped or paused. | P1 | Test | Proposed |
 | MON-ALT-05 | The system shall let a silence alert count silence only inside chosen days and hours in a chosen time zone, correct across midnight and daylight-saving changes. | P2 | Test | Proposed |
 | MON-ALT-06 | The system shall raise an alert when more than a set number of messages stay queued for a set number of minutes, or the oldest queued message has waited longer than a set number of minutes, for a running channel or one of its destinations, once until the queue recovers and again only at the alert's repeat interval, and shall not count time in which the channel was stopped. | P2 | Test | Proposed |
@@ -47,7 +47,7 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 
 - MON-ALT-01: source: docs/user/capabilities.md "Alert by email on channel errors" (Yes); D-060, D-122, D-132, D-228; a queued delivery alerts on the first failure of a streak, not when retries run out (D-230).
 - MON-ALT-02: source: docs/user/capabilities.md "Limit an alert to a processing stage" (Yes) and "Scope an alert to one connector" (No); ROADMAP N15; docs/design/13-non-connector-gap-analysis.md section 7. The stages: D-497, the developer's decision of 2026-12-22 (#417); a response transformer is under the destination transformer.
-- MON-ALT-03: source: D-271 (a source that stops itself raises an alert); D-308, D-328 and D-340 (a channel not brought back, or held, is an event and degraded health); docs/design/08-paid-plugin-analysis.md "Advanced Alerting" (channel state alerts); docs/research/voice-of-user/ranking.md MON1. The 60 seconds is the drafter's.
+- MON-ALT-03: source: D-271 (a source that stops itself raises an alert); D-308 and D-328 (a channel not brought back is an event and degraded health); docs/design/08-paid-plugin-analysis.md "Advanced Alerting" (channel state alerts); docs/research/voice-of-user/ranking.md MON1. The 60 seconds is the drafter's.
 - MON-ALT-04: source: docs/user/capabilities.md "Alert when a channel receives nothing for a while" (Yes); D-192; the 1 minute to 7 days is from code only.
 - MON-ALT-05: source: #338 (active hours); D-526; docs/user/capabilities.md "Alert when a channel receives nothing for a while" (Yes).
 - MON-ALT-06: source: docs/user/capabilities.md "Alert on queue depth and error rate" (Yes); #338; D-525.
@@ -117,7 +117,7 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 | MON-EVT-01 | The system shall record each deploy, undeploy, start, stop, pause, enabling and disabling of a channel, and each start-up step or redeploy that failed, with the time, level, outcome, channel and reason, and the user or the system itself as its cause. | P1 | Test | Proposed |
 | MON-EVT-02 | The system shall let a person find events by date range, level, kind, outcome, user and channel, and export what they found as CSV or JSON, saying in the file when a row limit left some out. | P2 | Test | Proposed |
 
-- MON-EVT-01: source: docs/user/capabilities.md "Event log of user and system actions" (Yes); D-271 (`CHANNEL_STOPPED` with its reason), D-308, D-328, D-340. What is recorded about people and PHI belongs to Audit.
+- MON-EVT-01: source: docs/user/capabilities.md "Event log of user and system actions" (Yes); D-271 (`CHANNEL_STOPPED` with its reason), D-308, D-328. What is recorded about people and PHI belongs to Audit.
 - MON-EVT-02: source: docs/user/capabilities.md "Event log of user and system actions" (Yes); docs/testing/16-events.md. An export holds 10,000 rows, or at most 50,000 on request, from code only; saying that rows were left out is the drafter's, and built (#842). Not built: a filter by date, user or channel on the page.
 
 ## Logs (LOG)
