@@ -3,10 +3,31 @@ import { isPlainObject } from '@galvanigraph/core-util';
 /** The variables stored for a destination (`CONTENT_TYPE.CHANNEL_MAP`). Undefined when none were. */
 export function parseStoredVariables(stored: string | null): Readonly<Record<string, unknown>> | undefined | 'INVALID' {
   if (stored === null) return undefined;
+  const value = parsed(stored);
+  return isPlainObject(value) ? value : 'INVALID';
+}
+
+export interface DestinationMaps {
+  readonly channelMap: Readonly<Record<string, unknown>>;
+  readonly connectorMap: Readonly<Record<string, unknown>>;
+  readonly responseMap: Readonly<Record<string, unknown>>;
+}
+
+/** The maps stored for a destination's response transformer (`CONTENT_TYPE.DESTINATION_MAPS`). Undefined when none were. */
+export function parseStoredMaps(stored: string | null): DestinationMaps | undefined | 'INVALID' {
+  if (stored === null) return undefined;
+  const value = parsed(stored);
+  if (!isPlainObject(value)) return 'INVALID';
+  const { channelMap, connectorMap, responseMap } = value;
+  return isPlainObject(channelMap) && isPlainObject(connectorMap) && isPlainObject(responseMap)
+    ? { channelMap, connectorMap, responseMap }
+    : 'INVALID';
+}
+
+function parsed(stored: string): unknown {
   try {
-    const value: unknown = JSON.parse(stored);
-    return isPlainObject(value) ? value : 'INVALID';
+    return JSON.parse(stored);
   } catch {
-    return 'INVALID';
+    return undefined;
   }
 }
