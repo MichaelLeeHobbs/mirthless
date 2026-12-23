@@ -14,6 +14,7 @@ import { sameAssignments, toDraft, type AssignmentDraft } from '../../lib/assign
 import { LoadingBlock } from '../common/states/LoadingState.js';
 import { RoleAccessSection } from './RoleAccessSection.js';
 import { AssignmentsEditor } from './AssignmentsEditor.js';
+import { LinkedIdentities } from './LinkedIdentities.js';
 
 interface UserDialogProps {
   readonly open: boolean;
@@ -168,6 +169,7 @@ export function UserDialog({ open, user, isSelf, onClose, onSave, error, saving 
             {isEdit && !held.isError && access === null && <LoadingBlock label="Loading access" py={2} />}
             {isEdit && access !== null && <AssignmentsEditor value={access} onChange={setAccess} />}
           </Grid>
+          {isEdit && !isSelf && <Grid size={12}><LinkedIdentities key={user.id} userId={user.id} username={user.username} /></Grid>}
         </Grid>
       </DialogContent>
       <DialogActions>

@@ -20,6 +20,8 @@ vi.mock('../../hooks/use-permissions.js', () => ({
   usePermissions: () => ({ has: (p: string) => granted.includes(p), permissions: new Set(granted) }),
 }));
 
+vi.mock('../../components/users/LinkedIdentities.js', () => ({ LinkedIdentities: () => null }));
+
 vi.mock('../../hooks/use-roles.js', () => ({
   useRoles: () => ({ data: undefined, error: null }),
 }));

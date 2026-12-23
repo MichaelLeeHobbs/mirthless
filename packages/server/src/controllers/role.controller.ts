@@ -5,15 +5,11 @@ import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
 import { tryCatch, type Result } from 'stderr-lib';
 import { holdsPermission, type CreateRoleInput, type UpdateRoleInput } from '@galvanigraph/core-models';
-import { GrantService, type GrantActor, type RoleSummary } from '../services/grant.service.js';
+import { GrantService, type RoleSummary } from '../services/grant.service.js';
 import { db } from '../lib/db.js';
-import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
+import { actorOf, mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import { isServiceError, ServiceError } from '../lib/service-error.js';
 import logger from '../lib/logger.js';
-
-function actorOf(req: Request): GrantActor {
-  return { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
-}
 
 function fail(res: Response, error: unknown, what: string): void {
   const status = mapErrorToStatus(error);

@@ -4,7 +4,7 @@ export interface BatchSource {
   readonly sourceConnectorProperties: Readonly<Record<string, unknown>>;
 }
 
-/** Content these sources hand over is never HL7 text, so `splitHl7Batch` refuses every message of it (#441). */
+/** Content these sources hand over is never HL7 text, so `hl7BatchMessages` refuses every message of it (#441). */
 function unsplittableContent(type: string, props: Readonly<Record<string, unknown>>): string | null {
   if (type === 'DATABASE') return 'a Database source hands over each row as a JSON object';
   if (type === 'DICOM') return 'a DICOM source hands over the path of a stored file';
