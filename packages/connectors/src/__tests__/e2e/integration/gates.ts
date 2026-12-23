@@ -116,6 +116,7 @@ export interface TestMailConfig {
   readonly host: string;
   readonly smtpPort: number;
   readonly imapPort: number;
+  readonly pop3Port: number;
   /** GreenMail's user login, which differs from `address` (the SMTP envelope). */
   readonly username: string;
   readonly password: string;
@@ -129,6 +130,7 @@ function readMailConfig(): TestMailConfig | null {
     host,
     smtpPort: process.env.SMTP_TEST_PORT ? Number(process.env.SMTP_TEST_PORT) : 3025,
     imapPort: process.env.IMAP_TEST_PORT ? Number(process.env.IMAP_TEST_PORT) : 3143,
+    pop3Port: process.env.POP3_TEST_PORT ? Number(process.env.POP3_TEST_PORT) : 3110,
     username: process.env.MAIL_TEST_USER ?? 'mirth',
     password: process.env.MAIL_TEST_PASSWORD ?? 'mirthpw',
     address: process.env.MAIL_TEST_ADDRESS ?? 'mirth@example.com',

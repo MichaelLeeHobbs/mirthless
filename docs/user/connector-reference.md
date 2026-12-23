@@ -821,7 +821,7 @@ The subject, from, to and date come from the email's own header: the first field
 
 A stop or a pause waits for the email in hand, marks, deletes or moves it, and takes no more. A halt does not wait; the email in hand is dealt with when its message ends. A channel redeployed before that may dispatch that email again, and one that is started again polls only then. A stop, a pause and a halt each end at once an attempt of a poll to connect to the mail server again.
 
-### EMAIL over POP3
+#### EMAIL over POP3
 
 POP3 has one folder, and no way to mark or move an email. So a POP3 source deploys only with `postAction` set to `DELETE`, and with `folder` left at `INBOX`. It takes every email in the mailbox, read or not, that the `subjectFilter` lets through.
 

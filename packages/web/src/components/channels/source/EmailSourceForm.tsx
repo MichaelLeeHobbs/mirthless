@@ -13,10 +13,10 @@ import { getStr, getNum, getBool, getTlsStr, propertyUpdaters } from '../common/
 
 const PROTOCOLS = ['IMAP', 'POP3'] as const;
 const POP3_HELP = 'POP3 cannot mark or move an email: each one is deleted from the server once its message is recorded';
-/** What a protocol needs in the other settings. A port that was typed stays. */
+/** What a protocol needs in the other settings. Ports: with TLS from the start, and with STARTTLS or none. */
 const PROTOCOL_SETTINGS = {
-  IMAP: { tlsPort: 993, postAction: 'MARK_READ' },
-  POP3: { tlsPort: 995, postAction: 'DELETE' },
+  IMAP: { ports: [993, 143], postAction: 'MARK_READ' },
+  POP3: { ports: [995, 110], postAction: 'DELETE' },
 } as const;
 const POST_ACTIONS = ['DELETE', 'MARK_READ', 'MOVE'] as const;
 
@@ -44,10 +44,10 @@ export function EmailSourceForm({ properties, onChange }: SourceConnectorFormPro
   const handleProtocol = (e: ChangeEvent<HTMLInputElement>): void => {
     const protocol = e.target.value === 'POP3' ? 'POP3' : 'IMAP';
     const before = PROTOCOL_SETTINGS[protocol === 'POP3' ? 'IMAP' : 'POP3'];
-    const { tlsPort, postAction: action } = PROTOCOL_SETTINGS[protocol];
-    const port = getNum(properties, 'port', PROTOCOL_SETTINGS.IMAP.tlsPort);
+    const { ports, postAction: action } = PROTOCOL_SETTINGS[protocol];
+    const port = getNum(properties, 'port', before.ports[0]);
     onChange({
-      ...properties, protocol, postAction: action, port: port === before.tlsPort ? tlsPort : port, ...(protocol === 'POP3' ? { folder: 'INBOX', moveToFolder: '' } : {}),
+      ...properties, protocol, postAction: action, port: ports[before.ports.findIndex((usual) => usual === port)] ?? port, ...(protocol === 'POP3' ? { folder: 'INBOX', moveToFolder: '' } : {}),
     });
   };
 
@@ -79,7 +79,7 @@ export function EmailSourceForm({ properties, onChange }: SourceConnectorFormPro
         <TextField
           label="Port"
           type="number"
-          value={getNum(properties, 'port', 993)}
+          value={getNum(properties, 'port', PROTOCOL_SETTINGS[pop3 ? 'POP3' : 'IMAP'].ports[0])}
           onChange={handleNumber('port')}
           helperText="Mail server port (1-65535)"
           fullWidth

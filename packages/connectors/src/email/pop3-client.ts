@@ -75,15 +75,13 @@ class Pop3Connection {
   }
 
   greeting(): Promise<Buffer> {
-    return this.answer(false);
+    return this.answer(false, () => undefined);
   }
 
   command(line: string, multiline = false): Promise<Buffer> {
     // A line break in a setting would be a command of its own.
     if (/[\r\n]/.test(line)) return Promise.reject(new Error('The username and the password of a POP3 mailbox cannot have a line break'));
-    const answer = this.answer(multiline);
-    if (this.lost === null) this.socket.write(`${line}\r\n`);
-    return answer;
+    return this.answer(multiline, () => { this.socket.write(`${line}\r\n`); });
   }
 
   async upgrade({ host, ca }: MailServerOptions): Promise<void> {
@@ -109,11 +107,12 @@ class Pop3Connection {
     socket.on('close', () => { this.lose(new Error('The POP3 server closed the connection')); });
   }
 
-  private answer(multiline: boolean): Promise<Buffer> {
+  private answer(multiline: boolean, ask: () => void): Promise<Buffer> {
     if (this.lost !== null) return Promise.reject(this.lost);
     if (this.waiting !== null) return Promise.reject(new Error('A POP3 command was sent before the answer to the last one'));
     return new Promise((resolve, reject) => {
       this.waiting = { multiline, resolve, reject, status: null, chunks: [], bytes: 0, tail: Buffer.alloc(0) };
+      ask();
     });
   }
 
