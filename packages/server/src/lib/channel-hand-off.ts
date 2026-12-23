@@ -1,7 +1,7 @@
 // A Channel Writer's send waits for the target channel's whole pipeline, so a server stop can end it
 // after the target recorded the message. The target records it on the sender's message as well
-// (`CONTENT_TYPE.HAND_OFF`), and the send removes that once it returns: a send that finds one was
-// interrupted, and does not make a second message in the target (D-403).
+// (`CONTENT_TYPE.HAND_OFF`), and the send removes that once the target has answered: a send that
+// finds one follows an interrupted one, and does not make a second message in the target (D-403).
 
 import { setTimeout as pause } from 'node:timers/promises';
 import { z } from 'zod/v4';
@@ -58,12 +58,13 @@ const HALTED = 'HALTED';
 
 interface Earlier {
   readonly to: HandedTo;
-  readonly failed: boolean;
+  readonly outcome: 'DELIVERED' | 'FAILED' | 'UNFINISHED';
 }
 
 /**
  * Sends, unless the target finished the message an interrupted send of the same destination handed it:
- * then the send reads what a send that returned would have (D-393, D-480). When unsure, it
+ * then the send reads what a send that returned would have (D-393, D-480). One it still has when the
+ * wait is over is an ERROR that a queue tries again, which looks again (D-506). When unsure, it
  * sends: a target message that is gone, or is not finished once its channel stops, is sent again.
  */
 export async function sendOnce(channelSend: ChannelSend, store: HandOffStore): Promise<Result<DestinationResponse>> {
@@ -78,11 +79,16 @@ export async function sendOnce(channelSend: ChannelSend, store: HandOffStore): P
   return result;
 }
 
-function asSent({ to, failed }: Earlier): DestinationResponse {
+function asSent({ to, outcome }: Earlier): DestinationResponse {
   const id = String(to.messageId);
-  return failed
-    ? { status: 'ERROR', content: '', errorMessage: `Target channel ${to.channelId} recorded message ${id}, from a send a server stop interrupted, with an ERROR status`, final: true }
-    : { status: 'SENT', content: `messageId=${id}` };
+  switch (outcome) {
+    case 'DELIVERED':
+      return { status: 'SENT', content: `messageId=${id}` };
+    case 'FAILED':
+      return { status: 'ERROR', content: '', errorMessage: `Target channel ${to.channelId} recorded message ${id}, from a send a server stop interrupted, with an ERROR status`, final: true };
+    case 'UNFINISHED':
+      return { status: 'ERROR', content: '', errorMessage: `Target channel ${to.channelId} has not finished message ${id}, which an earlier send of this message made there, so it was not sent a second time` };
+  }
 }
 
 async function finishedBefore({ key, target, halt, waitUntil }: ChannelSend, store: HandOffStore): Promise<Earlier | null | typeof HALTED> {
@@ -104,12 +110,13 @@ async function finishedBefore({ key, target, halt, waitUntil }: ChannelSend, sto
     const found = state.value;
     if (found !== null && FINISHED.has(found.status ?? '')) {
       store.onRepeat(key, to);
-      return { to, failed: found.status === 'ERROR' };
+      return { to, outcome: found.status === 'ERROR' ? 'FAILED' : 'DELIVERED' };
     }
     if (found === null || found.processed) return null;
     if (halt.aborted) return HALTED;
     // Not finished, and nothing finishes it now.
-    if (waitUntil.aborted || !store.isStarted(to.channelId)) return null;
+    if (!store.isStarted(to.channelId)) return null;
+    if (waitUntil.aborted) return { to, outcome: 'UNFINISHED' };
     await store.pause(waitUntil);
   }
 }
