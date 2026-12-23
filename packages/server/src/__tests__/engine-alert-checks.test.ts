@@ -5,6 +5,7 @@ import { EngineManager, type DeployedChannel } from '../engine.js';
 import { logger } from '../lib/logger.js';
 import { QUEUE_READ_MS, QueueManagerService } from '../services/queue-manager.service.js';
 import { SettingsService } from '../services/settings.service.js';
+import { UNIT_WAIT } from '../../../test-limits.js';
 
 const NOW = 5_000;
 
@@ -54,7 +55,7 @@ describe('the alert checks of the running channels', () => {
     engine.checkErrorRates(NOW);
 
     expect(next.checkErrorRate).toHaveBeenCalledWith('b', NOW);
-    await vi.waitFor(() => { expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String)); });
+    await vi.waitFor(() => { expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String)); }, UNIT_WAIT);
   });
 
   it('reads the queues of the channels with an alert on them, once for all, and gives each channel its own by name', async () => {
@@ -139,7 +140,7 @@ describe('the alert checks of the running channels', () => {
     await engine.checkQueueDepths(NOW);
 
     expect(next.checkQueues).toHaveBeenCalled();
-    await vi.waitFor(() => { expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String)); });
+    await vi.waitFor(() => { expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String)); }, UNIT_WAIT);
   });
 
   describe('the time between two checks of the queues', () => {
