@@ -81,7 +81,7 @@ function answer(path: string): unknown {
     case '/channels/c1/messages': return { items: rows(MESSAGE), channelDeleted: false, total, limit: 25, offset: 0 };
     case '/events':
     case '/audit': return { data: rows(RECORD), pagination: { page: 1, pageSize: 25, total, totalPages: total } };
-    case '/alerts': return { data: rows({ ...NAMED, triggerType: 'CHANNEL_ERROR', channelCount: 0, actionCount: 0, enabled: true }), pagination: { total } };
+    case '/alerts': return { data: rows({ ...NAMED, triggerType: 'CHANNEL_ERROR', channelCount: 0, actionCount: 0, enabled: true, failures: [] }), pagination: { total } };
     case '/collections/k1/records': return { items: rows({ id: 'r1', fields: { accession: ROW }, payload: null, expireAt: null, createdAt: AT }), total };
     case '/system/logs': return { entries: rows({ timestamp: AT, level: 30, levelLabel: 'INFO', logger: 'server', message: ROW, seq: 1 }), total };
     case '/channels/c1/access': return {

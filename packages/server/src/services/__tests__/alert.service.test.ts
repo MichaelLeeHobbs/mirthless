@@ -94,6 +94,8 @@ vi.mock('../../lib/db.js', () => ({
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn((_col: unknown, val: unknown) => ({ type: 'eq', val })),
   count: vi.fn(() => 'count_agg'),
+  isNotNull: vi.fn(() => ({ type: 'isNotNull' })),
+  notInArray: vi.fn((_col: unknown, vals: unknown) => ({ type: 'notInArray', vals })),
   asc: vi.fn((_col: unknown) => ({ type: 'asc' })),
   inArray: vi.fn((_col: unknown, vals: unknown) => ({ type: 'inArray', vals })),
   and: vi.fn((...conditions: unknown[]) => ({ type: 'and', conditions })),
@@ -158,9 +160,10 @@ describe('AlertService', () => {
   describe('list', () => {
     it('returns paginated alerts with counts', async () => {
       const alert = makeAlertRow();
-      // In query order: total, page, then the alert's channel and action counts.
+      // In query order: total, page, the failed deliveries, then the alert's channel and action counts.
       pushResponse([{ value: 1 }]);
       pushResponse([alert]);
+      pushResponse([]);
       pushResponse([{ value: 2 }]);
       pushResponse([{ value: 1 }]);
 
@@ -438,6 +441,7 @@ describe('AlertService', () => {
       const existing = makeAlertRow();
       const updated = makeAlertRow({ revision: 2 });
       pushResponse([existing]);
+      pushResponse([]);
       pushResponse([updated]);
       pushResponse([]);
       pushResponse([makeActionRow()]);
