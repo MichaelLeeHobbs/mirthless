@@ -367,7 +367,7 @@ describe('HttpDispatcher', () => {
   it.each([
     ['without a body as the partner\'s answer', '', { answered: true }],
     ['with a body by that body alone', 'down', {}],
-  ])('CONN-DST-18: gives a refusal %s (#763)', async (_what, body, answered) => {
+  ])('CPI-DST-22: gives a refusal %s (#763)', async (_what, body, answered) => {
     const partner = await startPartner({ status: 500, body });
     dispatcher = new HttpDispatcher(makeConfig({ url: partner.url }));
     await dispatcher.onStart();

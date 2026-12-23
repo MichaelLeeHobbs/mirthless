@@ -287,7 +287,7 @@ describe('TcpMllpDispatcher acknowledgement validation', () => {
     expect(result.value.status).toBe('ERROR');
   });
 
-  it('CONN-DST-18: gives an empty acknowledgement frame as the partner\'s answer (#763)', async () => {
+  it('CPI-DST-22: gives an empty acknowledgement frame as the partner\'s answer (#763)', async () => {
     mockServer = createMockServer(DEST_PORT, () => '');
     await new Promise<void>((r) => mockServer!.server.once('listening', r));
     dispatcher = new TcpMllpDispatcher(makeConfig());

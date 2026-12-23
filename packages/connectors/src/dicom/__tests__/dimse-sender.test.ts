@@ -196,7 +196,7 @@ describe('a C-STORE the remote AE did not store', () => {
     ['a rejected presentation context, which is none', 'reject-contexts', undefined],
     ['an abort, which is none', 'abort', undefined],
     ['a closed connection, which is none', 'close', undefined],
-  ])('CONN-DST-18: reads ERROR at the destination after %s (#763)', async (_case, behaviour, answered) => {
+  ])('CPI-DST-22: reads ERROR at the destination after %s (#763)', async (_case, behaviour, answered) => {
     const response = await dispatchTo(behaviour);
 
     expect(response.status).toBe('ERROR');
