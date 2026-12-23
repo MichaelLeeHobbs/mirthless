@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { emailSourcePropertiesSchema } from '../email-connector.schema.js';
 
-// EMAIL_SOURCE_DEFAULTS since dad3da5 (2026-03-03), with the login filled and without includeAttachments (#154).
+// EMAIL_SOURCE_DEFAULTS since #823, with the login filled.
 const SAVED = {
-  host: 'imap.example', port: 993, secure: true, username: 'lab', password: 'p', protocol: 'IMAP', folder: 'INBOX',
+  host: 'imap.example', port: 993, secure: true, requireTLS: false, username: 'lab', password: 'p', protocol: 'IMAP', folder: 'INBOX',
   pollingIntervalMs: 60000, postAction: 'MARK_READ', moveToFolder: '', subjectFilter: '',
 };
 
@@ -22,6 +22,9 @@ describe('emailSourcePropertiesSchema', () => {
     ['password', ''],
     ['port', 0],
     ['secure', 'true'],
+    ['requireTLS', 'true'],
+    ['tls', true],
+    ['tls', { rejectUnauthorized: false }],
     ['protocol', 'POP3'],
     ['protocol', 'SMTP'],
     ['folder', ''],
@@ -38,6 +41,10 @@ describe('emailSourcePropertiesSchema', () => {
 
   it.each([true, false, 'yes'])('drops includeAttachments = %j, which the editor saved and nothing read', (includeAttachments) => {
     expect(emailSourcePropertiesSchema.parse({ ...SAVED, includeAttachments })).toEqual(SAVED);
+  });
+
+  it.each([{ caCertId: 'ca' }, { caCertId: '' }, null])('takes the CA of the mail server: %j', (tls) => {
+    expect(emailSourcePropertiesSchema.parse({ ...SAVED, tls })).toEqual({ ...SAVED, tls });
   });
 
   it('needs a move-to folder when the post action is MOVE', () => {

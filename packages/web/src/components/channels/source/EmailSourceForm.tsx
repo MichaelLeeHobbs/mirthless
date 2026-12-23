@@ -8,7 +8,8 @@ import Typography from '@mui/material/Typography';
 import type { SourceConnectorFormProps } from './types.js';
 import { EMAIL_SOURCE_DEFAULTS } from './connector-defaults.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
-import { getStr, getNum, getBool, propertyUpdaters } from '../common/connector-properties.js';
+import { CertificateSelect } from '../common/CertificateSelect.js';
+import { getStr, getNum, getBool, getTlsStr, propertyUpdaters } from '../common/connector-properties.js';
 
 const PROTOCOLS = ['IMAP', 'POP3'] as const;
 const POST_ACTIONS = ['DELETE', 'MARK_READ', 'MOVE'] as const;
@@ -25,7 +26,7 @@ export function EmailSourceForm({ properties, onChange }: SourceConnectorFormPro
     }
   }, [properties, onChange]);
 
-  const { update, handleText, handleNumber } = propertyUpdaters(properties, onChange);
+  const { update, updateTls, handleText, handleNumber } = propertyUpdaters(properties, onChange);
 
   const handleCheck = (key: string) => (_e: ChangeEvent<HTMLInputElement>, checked: boolean): void => {
     update(key, checked);
@@ -77,7 +78,36 @@ export function EmailSourceForm({ properties, onChange }: SourceConnectorFormPro
             />
           }
           label="Use SSL/TLS"
-          sx={{ mb: 2, display: 'block' }}
+          sx={{ mb: 0, display: 'block' }}
+        />
+
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={getBool(properties, 'requireTLS', false)}
+              onChange={handleCheck('requireTLS')}
+              disabled={getBool(properties, 'secure', true)}
+            />
+          }
+          label="Require STARTTLS"
+          sx={{ mb: 0, display: 'block' }}
+        />
+        <Typography
+          variant="caption"
+          sx={{
+            color: 'text.secondary',
+            display: 'block',
+            mb: 2
+          }}>
+          Without SSL/TLS, the connection is encrypted only if the server offers STARTTLS. Require it so that the password and the emails are never sent in plaintext.
+        </Typography>
+
+        <CertificateSelect
+          label="Trust CA"
+          type="CA"
+          value={getTlsStr(properties, 'caCertId') || undefined}
+          onChange={(id) => { updateTls('caCertId', id ?? ''); }}
+          helperText="CA that signed the mail server's certificate (optional; the public CAs otherwise)"
         />
 
         <TextField

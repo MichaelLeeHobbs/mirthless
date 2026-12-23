@@ -59,6 +59,12 @@ export function optionalTlsSchema<T extends z.ZodRawShape>(fields: T): z.ZodType
   return z.preprocess((value) => (value === false ? null : value), z.strictObject(fields).nullable()).optional();
 }
 
+/** How EMAIL and SMTP check the mail server. There is no key that turns the check off: Node's own certificates or this CA. */
+export const mailTlsSchema = optionalTlsSchema({
+  /** A certificate-store id. Empty: the CAs that come with Node. */
+  caCertId: z.string().optional(),
+});
+
 /** A non-object passes through so the schema fails it. */
 export function withoutKeys(value: unknown, keys: ReadonlySet<string>): unknown {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;

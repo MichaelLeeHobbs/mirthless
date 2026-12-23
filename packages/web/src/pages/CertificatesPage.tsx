@@ -173,8 +173,8 @@ export function CertificatesPage(): ReactNode {
       />
 
       <Alert severity="info" sx={{ mb: 2 }}>
-        HTTP, Kafka and AMQP connectors use the certificates stored here, by ID. The server resolves the referenced material to PEM at
-        deploy time — no key material leaves this store through the API.
+        HTTP, Kafka and AMQP connectors use the certificates stored here, by ID, and SMTP and Email connectors the CA of their mail
+        server. The server resolves the referenced material to PEM at deploy time — no key material leaves this store through the API.
       </Alert>
 
       {error && (

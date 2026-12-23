@@ -116,7 +116,7 @@ function email(intervalMs = 1_000): Partner {
     read: async () => null,
   };
   const source = new EmailReceiver({
-    host: 'mail.test', port: 993, secure: true, username: 'u', password: 'p', protocol: EMAIL_PROTOCOL.IMAP, folder: 'INBOX',
+    host: 'mail.test', port: 993, secure: true, requireTLS: false, username: 'u', password: 'p', protocol: EMAIL_PROTOCOL.IMAP, folder: 'INBOX',
     pollingIntervalMs: intervalMs, postAction: EMAIL_POST_ACTION.MARK_READ, moveToFolder: '', subjectFilter: '',
   }, () => client, logger);
   return { source, reason: 'IMAP gone', down: () => { down = true; }, up: () => { down = false; }, hold: () => gate.hold() };
@@ -359,7 +359,7 @@ describe('an EMAIL source whose server closed the connection it kept', () => {
     let connections = 0;
     const seen: Array<Error | null> = [];
     const source = new EmailReceiver({
-      host: 'mail.test', port: 993, secure: true, username: 'u', password: 'p', protocol: EMAIL_PROTOCOL.IMAP, folder: 'INBOX',
+      host: 'mail.test', port: 993, secure: true, requireTLS: false, username: 'u', password: 'p', protocol: EMAIL_PROTOCOL.IMAP, folder: 'INBOX',
       pollingIntervalMs: 1_000, postAction: EMAIL_POST_ACTION.MARK_READ, moveToFolder: '', subjectFilter: '',
     }, () => {
       connections += 1;

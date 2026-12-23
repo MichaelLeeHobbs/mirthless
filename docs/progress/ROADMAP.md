@@ -59,7 +59,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 > Full analysis + fix specs + migration matrix: [`docs/design/12-connector-parity-gap-analysis.md`](../design/12-connector-parity-gap-analysis.md).
 > The connectors above exist but several are **partial** — these gaps block whole classes of channel migration. Ranked by channels unblocked, not effort.
 
-- [ ] **[1] Multi-vendor Database connector** — Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259), SQL Server 2026-12-23 (D-588, #833; its `dbQuery` data sources and the options of its JDBC URL are still open there); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
+- [ ] **[1] Multi-vendor Database connector** — Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259), SQL Server 2026-12-23 (D-588, #833; the options of its JDBC URL are still open there), also for `dbQuery` (D-591); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
 - [ ] **[2] File scheme abstraction** — FTP/FTPS, SMB, S3; fold standalone SFTP in as a scheme. 🔴 Local-disk-only today.
 - [x] **[3] Configurable TCP framing + Basic mode** — `frameStart`/`frameEnd` hex bytes on TCP listeners and senders, imported from Mirth (2026-11-13, D-253). No form field yet.
 - [x] **[4] Surface hidden runtime options in forms** — surfaced TCP responseMode/charset/maxFrameBytes/acquireTimeoutMs, HTTP-source errorStatusCode/maxBodyBytes, SMTP requireTLS (2026-07-15). TCP TLS deferred to the rank-8 cert-resolver work (not surfacing-only); HTTP inbound auth folded into rank 5. 🟡 cheapest wins.
@@ -278,7 +278,7 @@ Ideas that may become relevant. Not committed to any timeline.
 - `pino-http` error logging shows generic "failed with status code 500" — actual error in service layer
 - Channel group is single-select but schema is many-to-many — consider schema migration
 - Extension system is static catalog — no runtime plugin loading yet
-- A changed XML message loses the line break after its `<?xml ...?>` declaration (the document is otherwise written as it arrived)
+- A changed XML message loses its DOCTYPE and the line break after its `<?xml ...?>` declaration (the document is otherwise written as it arrived)
 - A queued delivery that finishes before the pipeline finalizes its message keeps its content until the pruner, even with "remove content on completion" on (safe side of a race)
 - `POST /scripts/validate` compiles every script as an async function body, but deploy embeds filter rules in a synchronous function, so a filter rule using `await` validates and then fails to deploy ("await can only be used inside an async function"). No web caller uses the endpoint today; fix it (validate takes the script's kind and compiles a filter rule the way deploy does) before anything does. Found in the PR #101 review.
 

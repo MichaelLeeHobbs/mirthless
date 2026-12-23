@@ -4,6 +4,7 @@ import {
   createDataSourceSchema,
   updateDataSourceSchema,
   dbQueryInputSchema,
+  testDataSourceSchema,
 } from '../datasource.schema.js';
 
 describe('createDataSourceSchema', () => {
@@ -29,9 +30,15 @@ describe('createDataSourceSchema', () => {
     expect(result.data.readOnly).toBe(false);
   });
 
-  it('rejects a non-postgres driver (v1)', () => {
-    const result = createDataSourceSchema.safeParse({ ...base, driver: 'mysql' });
-    expect(result.success).toBe(false);
+  it.each([createDataSourceSchema, testDataSourceSchema])('gives a SQL Server data source its own port, unless it names one', (schema) => {
+    expect(schema.parse({ ...base, driver: 'sqlserver' })).toMatchObject({ driver: 'sqlserver', port: 1433 });
+    expect(schema.parse({ ...base, driver: 'sqlserver', port: 5432 }).port).toBe(5432);
+    expect(schema.parse(base)).toMatchObject({ driver: 'postgres', port: 5432 });
+  });
+
+  it('rejects a driver there is none for', () => {
+    expect(createDataSourceSchema.safeParse({ ...base, driver: 'oracle' }).success).toBe(false);
+    expect(updateDataSourceSchema.safeParse({ driver: 'oracle' }).success).toBe(false);
   });
 
   it('requires a password on create', () => {
@@ -96,17 +103,17 @@ describe('dbQueryInputSchema', () => {
 
 describe('SEC-CRD-04: changedLoginFields', () => {
   const stored = {
-    name: 'reporting-db', description: '', host: 'db.internal', port: 5432, database: 'reports', user: 'ro',
+    name: 'reporting-db', description: '', driver: 'postgres' as const, host: 'db.internal', port: 5432, database: 'reports', user: 'ro',
     readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000,
   };
 
   it('names each setting that decides where the password goes, and no other', () => {
     const change = {
-      name: 'other', description: 'other', host: 'other', port: 1, database: 'other', user: 'other',
+      name: 'other', description: 'other', driver: 'sqlserver' as const, host: 'other', port: 1, database: 'other', user: 'other',
       readOnly: false, tls: false, maxConnections: 1, statementTimeoutMs: 1_000, maxRows: 1,
     };
 
-    expect(changedLoginFields(stored, change)).toEqual(['host', 'port', 'database', 'user', 'tls']);
+    expect(changedLoginFields(stored, change)).toEqual(['driver', 'host', 'port', 'database', 'user', 'tls']);
   });
 
   it('names none for settings left out or given as they are stored', () => {
