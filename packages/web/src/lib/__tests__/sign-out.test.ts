@@ -3,6 +3,7 @@ import { refreshOrSignOut } from '../../api/client.js';
 import { useAuthStore } from '../../stores/auth.store.js';
 import { useNotificationStore } from '../../stores/notification.store.js';
 import { signOut } from '../sign-out.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const USER = { id: 'u1', username: 'kpatel', email: 'k@example.test', role: 'viewer', permissions: [] } as const;
 const STORAGE_KEY = 'galvanigraph_auth';
@@ -109,7 +110,7 @@ describe('a sign-out in another tab', () => {
 
     otherTab.postMessage(null);
 
-    await vi.waitFor(() => { expect(fetchMock.mock.calls).toEqual([ENDED('t1')]); });
+    await vi.waitFor(() => { expect(fetchMock.mock.calls).toEqual([ENDED('t1')]); }, UNIT_WAIT);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
     expect(localStorage.getItem(STORAGE_KEY)).toContain('"t1"');
     expect(useNotificationStore.getState().notifications).toEqual([]);
@@ -123,7 +124,7 @@ describe('a sign-out in another tab', () => {
     vi.stubGlobal('fetch', fetchMock);
     const refresh = refreshOrSignOut();
     otherTab.postMessage(null);
-    await vi.waitFor(() => { expect(useAuthStore.getState().isAuthenticated).toBe(false); });
+    await vi.waitFor(() => { expect(useAuthStore.getState().isAuthenticated).toBe(false); }, UNIT_WAIT);
 
     answerRefresh(json(200, { success: true, data: { accessToken: 't2', user: { ...USER } } }));
 
@@ -157,6 +158,6 @@ describe('a sign-out in another tab', () => {
       expect(useNotificationStore.getState().notifications).toEqual([
         expect.objectContaining({ severity: 'error', message: expect.stringContaining('may still be open') as unknown }),
       ]);
-    });
+    }, UNIT_WAIT);
   });
 });

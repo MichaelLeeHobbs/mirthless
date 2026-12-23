@@ -3,6 +3,7 @@
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EmailReceiver, EMAIL_POST_ACTION, EMAIL_PROTOCOL } from '../email-receiver.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 /** From this step on the server says nothing. */
 let hangsAt: string;
@@ -76,7 +77,7 @@ describe('an IMAP server that stops answering during the connect', () => {
     // for the answer to a LOGOUT on a signed-in connection.
     await vi.advanceTimersByTimeAsync(30_000 + 11_000);
     vi.useRealTimers();
-    await vi.waitFor(() => { expect(failures.some((failure) => failure !== null)).toBe(true); });
+    await vi.waitFor(() => { expect(failures.some((failure) => failure !== null)).toBe(true); }, UNIT_WAIT);
     await receiver.onHalt();
 
     await vi.waitFor(() => { expect(open.size).toBe(0); }, { timeout: 5_000 });

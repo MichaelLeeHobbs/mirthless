@@ -41,31 +41,73 @@ async function realPath(target: string): Promise<string> {
   }
 }
 
-async function isLink(target: string): Promise<boolean> {
-  return fs.readlink(target).then(() => true, () => false);
+/** Linux's own limit. A longer chain is a ring that was closed while it was followed. */
+const MAX_LINKS = 40;
+
+/** Where a link leads, whether or not anything is there. Null for what is no link. */
+async function linkTarget(link: string): Promise<string | null> {
+  let to: string;
+  try {
+    to = await fs.readlink(link);
+  } catch (err) {
+    if (isMissing(err) || (err instanceof Error && 'code' in err && err.code === 'EINVAL')) return null;
+    throw err;
+  }
+  const folder = await realPath(path.dirname(link));
+  if (process.platform === 'win32') return path.resolve(folder, to);
+  // Not joined: that would take a `..` before the links ahead of it, and the system takes it after them.
+  return path.isAbsolute(to) ? to : `${folder}/${to}`;
+}
+
+/** Null when nothing is there. */
+async function realPathOrNull(target: string): Promise<string | null> {
+  try {
+    return await realPath(target);
+  } catch (err) {
+    if (isMissing(err) && path.dirname(target) !== target) return null;
+    throw err;
+  }
 }
 
 /**
  * A path that does not exist yet (a folder a File destination will create) resolves
- * its nearest existing ancestor and keeps the missing names after it. What is being
- * deleted counts as missing, so `real` is where it was, and `deleting` is true.
+ * its nearest existing ancestor and keeps the missing names after it. A link to what does not exist
+ * is followed, since a write would make it there. What is being deleted counts as missing, so
+ * `real` is where it was, and `deleting` is true.
  */
 async function locate(target: string): Promise<{ readonly real: string; readonly deleting: boolean }> {
+  let deleting = false;
+  let links = 0;
+  let real = target;
+  let before: number;
+  do {
+    before = links;
+    const found = await follow(real, () => { links += 1; if (links > MAX_LINKS) throw new Error('The path leads through too many links'); });
+    real = found.real;
+    deleting ||= found.deleting;
+  } while (links > before);
+  return { real, deleting };
+}
+
+/** One pass of {@link locate}. When it followed a link, `real` can hold another: a `..` in it can take away a name that does not exist, and leave one that was not looked at. */
+async function follow(target: string, followed: () => void): Promise<{ readonly real: string; readonly deleting: boolean }> {
   let existing = path.resolve(target);
   let deleting = false;
   const missing: string[] = [];
   for (;;) {
+    const real = await realPathOrNull(existing);
     const parent = path.dirname(existing);
-    try {
-      const real = await realPath(existing);
-      // The top of a drive letter that stands for a folder, or a link, does not say where the deleted folder was.
-      if (!isBeingDeleted(real) || parent === existing || await isLink(existing)) return { real: path.join(real, ...missing), deleting };
-      deleting = true;
-    } catch (err) {
-      if (!isMissing(err) || parent === existing) throw err;
+    // The top of a drive letter that stands for a folder does not say where the deleted folder was, and nor does a path that was asked for there.
+    if (real !== null && (!isBeingDeleted(real) || parent === existing || isBeingDeleted(existing))) return { real: path.join(real, ...missing), deleting };
+    deleting ||= real !== null;
+    const to = await linkTarget(existing);
+    if (to === null) {
+      missing.unshift(path.basename(existing));
+      existing = parent;
+    } else {
+      followed();
+      existing = to;
     }
-    missing.unshift(path.basename(existing));
-    existing = parent;
   }
 }
 

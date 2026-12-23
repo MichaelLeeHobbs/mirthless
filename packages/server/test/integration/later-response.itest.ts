@@ -78,10 +78,12 @@ describeIntegration('The response transformer of a later delivery (real Postgres
 
   const rows = async (): Promise<number> => (await mods.pool.query(`SELECT 1 FROM ${TABLE}`)).rows.length;
 
+  const status = async (messageId: number): Promise<string | undefined> =>
+    unwrap(await mods.MessageService.getConnectorMessages(channelId!, messageId)).find((c) => c.metaDataId === 1)?.status;
+
   async function sent(messageId: number, times: number): Promise<void> {
     await vi.waitFor(async () => {
-      const partner = unwrap(await mods.MessageService.getConnectorMessages(channelId!, messageId)).find((c) => c.metaDataId === 1);
-      expect(partner?.status).toBe('SENT');
+      expect(await status(messageId)).toBe('SENT');
       expect(await rows()).toBe(times);
     }, WAIT);
   }
@@ -133,6 +135,8 @@ describeIntegration('The response transformer of a later delivery (real Postgres
       [await content(messageId, CONTENT_TYPE.RESPONSE), await content(messageId, CONTENT_TYPE.RESPONSE_TRANSFORMED)];
     const reason = (): Promise<string | null> => content(messageId, CONTENT_TYPE.ERROR);
     await expect.poll(shown).toEqual(['taken', 'taken row for MRN of a patient']);
+    // The queue stores an answer before it lets go of the message, and a resend in between is refused (#799).
+    await expect.poll(() => status(messageId)).toBe('SENT');
 
     answer = { status: 503, body: 'busy' };
     unwrap(await reprocess.resendDestination(channelId!, messageId, 1));

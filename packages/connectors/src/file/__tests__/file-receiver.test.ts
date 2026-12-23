@@ -3,6 +3,7 @@ import type { RawMessage, DispatchResult } from '../../base.js';
 import { stderr, type Result } from '@galvanigraph/core-util';
 import { FileReceiver, matchGlob, FILE_SORT_BY, FILE_POST_ACTION, type FileReceiverConfig } from '../file-receiver.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
+import { openOver } from '../../__fixtures__/open-over.js';
 
 vi.mock('node:fs/promises', () => ({
   access: vi.fn(),
@@ -15,6 +16,8 @@ vi.mock('node:fs/promises', () => ({
   link: vi.fn(),
   mkdir: vi.fn(),
   realpath: vi.fn(),
+  readlink: vi.fn(),
+  open: vi.fn(),
 }));
 
 import * as fs from 'node:fs/promises';
@@ -83,7 +86,7 @@ function everyFileHolds(text: string): void {
 /** What was put in the ledger's place, from the temporary files it was written to. */
 function ledgersWritten(): string[] {
   const put = mockRename.mock.calls.filter(([, to]) => String(to).endsWith(QUARANTINE_LEDGER)).map(([from]) => from);
-  return put.map((from) => String(mockWriteFile.mock.calls.find(([file]) => file === from)![1]));
+  return put.map((from) => String(mockWriteFile.mock.calls.find(([file]) => file === path.resolve(String(from)))![1]));
 }
 
 function makeDirent(name: string, isFile = true): { name: string; isFile: () => boolean } {
@@ -101,6 +104,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   mockReadFile.mockRejectedValue(enoent());
   mockWriteFile.mockResolvedValue(undefined as never);
+  vi.mocked(fs.readlink).mockRejectedValue(Object.assign(new Error('EINVAL: invalid argument, readlink'), { code: 'EINVAL' }));
+  vi.mocked(fs.open).mockImplementation(openOver({ writeFile: mockWriteFile }) as never);
   // No symlinks unless a test says so: every path is its own real path.
   mockRealpath.mockImplementation(((p: string) => Promise.resolve(p)) as never);
 });
