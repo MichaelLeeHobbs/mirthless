@@ -82,6 +82,7 @@ export class EmailService {
     to: readonly string[],
     subject: string,
     body: string,
+    signal?: AbortSignal,
   ): Promise<Result<void>> {
     return tryCatch(async () => {
       const configResult = await EmailService.getSmtpConfig();
@@ -92,7 +93,7 @@ export class EmailService {
       const config = configResult.value;
       const transport = transportFactory(config);
       try {
-        const { rejected } = await transport.sendMail({ from: config.from, to: to.join(', '), subject, text: body })
+        const { rejected } = await transport.sendMail({ from: config.from, to: to.join(', '), subject, text: body, ...(signal && { signal }) })
           .catch((err: unknown) => { throw refusedMail(err) ?? err; });
         if (rejected.length > 0) {
           throw new RefusedError(`The mail server refused ${rejected.join(', ')}. The other recipients got the email, so it is not sent again`);

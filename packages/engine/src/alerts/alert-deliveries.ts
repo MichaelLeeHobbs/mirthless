@@ -39,6 +39,8 @@ export interface DeliveryJournal {
 
 export interface AlertDeliveriesDeps {
   readonly logger: Pick<AlertLogger, 'warn'>;
+  /** Of each failure as it happens, which the journal of a database that hangs never gets to. `last`: there is no other try. */
+  readonly report: (failed: FailedDelivery, last: boolean) => void;
   /** Rejects when the action was not carried out. */
   readonly send: (delivery: AlertDelivery, signal: AbortSignal) => Promise<void>;
   readonly journal: DeliveryJournal;
@@ -49,6 +51,8 @@ export interface AlertDeliveriesDeps {
 interface FailedAttempt {
   readonly error: unknown;
   readonly final: boolean;
+  /** Of a send that took too long. It goes on until the next try, because what it sent may still be taken. */
+  readonly slow?: { readonly sending: Promise<FailedAttempt | null>; readonly end: () => void };
 }
 
 /** Each action on its own, so that a mail server that is away holds up no other. */
@@ -83,15 +87,20 @@ export class AlertDeliveries {
     await settleWithin(written, DATABASE_MS, this.stopping.signal);
     for (let attempts = 1; ; attempts += 1) {
       const sent = delivery;
-      const failed = await this.attempt(sent);
-      if (failed === null) return note((journal) => journal.delivered(sent));
-      const failure = { ...sent, attempts, error: failed.error };
+      let failed = await this.attempt(sent);
       const wait = RETRY_WAITS_MS[attempts - 1];
-      if (failed.final || wait === undefined) return note((journal) => journal.failed(failure));
-      void note((journal) => journal.tried(failure));
-      if (!(await this.waited(wait))) {
-        const error = new Error(`The server stopped before another try. The last one: ${errorInfo(failed.error).errMsg}`, { cause: failed.error });
-        return note((journal) => journal.failed({ ...failure, error }));
+      if (failed !== null && !failed.final && wait !== undefined) {
+        const failure = { ...sent, attempts, error: failed.error };
+        this.deps.report(failure, false);
+        void note((journal) => journal.tried(failure));
+        failed = await this.untilNextTry(failed, wait);
+      }
+      if (failed === null) return note((journal) => journal.delivered(sent));
+      failed.slow?.end();
+      if (failed.final || wait === undefined) {
+        const failure = { ...sent, attempts, error: failed.error };
+        this.deps.report(failure, true);
+        return note((journal) => journal.failed(failure));
       }
       const action = await this.actionNow(sent);
       if (action === null) return note((journal) => journal.dropped(sent));
@@ -115,17 +124,23 @@ export class AlertDeliveries {
       (error: unknown) => ({ error, final: error instanceof UndeliverableError }),
     );
     if (await settleWithin(sending, ATTEMPT_MS, this.cutShort.signal)) return sending;
-    end.abort();
     const stopped = this.cutShort.signal.aborted;
     const why = stopped ? 'The server stopped before the send ended' : `The send did not end within ${String(ATTEMPT_MS / 1_000)} seconds`;
     // The channel may still be working on the message: another try would store it twice.
-    return { error: new Error(`${why}, so the alert may still have arrived`), final: stopped || delivery.action.actionType === 'CHANNEL' };
+    return {
+      error: new Error(`${why}, so the alert may still have arrived`),
+      final: stopped || delivery.action.actionType === 'CHANNEL',
+      slow: { sending, end: () => { end.abort(); } },
+    };
   }
 
-  /** False when the server stops first. */
-  private async waited(ms: number): Promise<boolean> {
-    await settleWithin(new Promise<never>(() => undefined), ms, this.stopping.signal);
-    return !this.stopping.signal.aborted;
+  /** What a slow send came to after all, if that settles it: null when the alert arrived. Else the failure, final when the server stops. */
+  private async untilNextTry(failed: FailedAttempt, ms: number): Promise<FailedAttempt | null> {
+    const undecided = new Promise<never>(() => undefined);
+    const decided = failed.slow?.sending.then((end) => (end === null || end.final ? end : undecided)) ?? undecided;
+    if (await settleWithin(decided, ms, this.stopping.signal)) return decided;
+    if (!this.stopping.signal.aborted) return failed;
+    return { ...failed, final: true, error: new Error(`The server stopped before another try. The last one: ${errorInfo(failed.error).errMsg}`, { cause: failed.error }) };
   }
 
   private async actionNow(delivery: AlertDelivery): Promise<AlertAction | null> {

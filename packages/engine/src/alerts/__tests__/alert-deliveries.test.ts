@@ -21,8 +21,10 @@ function setUp(send: Send, overrides: Partial<AlertDeliveriesDeps> = {}) {
   const delivered: AlertDelivery[] = [];
   const noted: string[] = [];
   const warn = vi.fn();
+  const reported: string[] = [];
   const deliveries = new AlertDeliveries({
     logger: { warn },
+    report: ({ attempts, error }, last) => { reported.push(`${last ? 'last' : 'try'} ${String(attempts)}: ${(error as Error).message}`); },
     send: (delivery, signal) => {
       sentAfter.push(Date.now() - startedAt);
       sent.push(delivery);
@@ -38,11 +40,12 @@ function setUp(send: Send, overrides: Partial<AlertDeliveriesDeps> = {}) {
     currentAction: ({ action }) => Promise.resolve(action),
     ...overrides,
   });
-  return { deliveries, sentAfter, sent, failed, delivered, noted, warn };
+  return { deliveries, sentAfter, sent, failed, delivered, noted, warn, reported };
 }
 
 const refuse: Send = () => Promise.reject(new Error('Connection refused'));
 const hang: Send = () => new Promise(() => undefined);
+const slow = (ms: number, fails?: Error): Send => () => new Promise((resolve, reject) => { setTimeout(() => { if (fails) reject(fails); else resolve(); }, ms); });
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
@@ -89,14 +92,53 @@ describe('AlertDeliveries', () => {
     expect(failed).toMatchObject([{ attempts: 1, error: { message: 'No such mailbox' } }]);
   });
 
-  it('ends a send after 30 seconds and tries again', async () => {
+  it('tries again when a send takes more than 30 seconds, and ends it before that try', async () => {
     const signals: AbortSignal[] = [];
-    const { deliveries, sentAfter } = setUp((_, signal) => { signals.push(signal); return hang(_, signal); });
+    const { deliveries, sentAfter, noted } = setUp((_, signal) => { signals.push(signal); return hang(_, signal); });
     deliveries.start(deliveryOf());
     await vi.advanceTimersByTimeAsync(30 * SECOND);
-    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+    expect(noted).toEqual(['opened', 'tried 1']);
+    expect(signals.map((signal) => signal.aborted)).toEqual([false]);
 
     await vi.advanceTimersByTimeAsync(10 * SECOND);
+    expect(sentAfter).toEqual([0, 40 * SECOND]);
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+  });
+
+  it('ends the last send after 30 seconds', async () => {
+    const signals: AbortSignal[] = [];
+    const { deliveries, failed } = setUp((_, signal) => { signals.push(signal); return hang(_, signal); });
+    deliveries.start(deliveryOf());
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true, true]);
+    expect(failed).toMatchObject([{ attempts: 4, error: { message: 'The send did not end within 30 seconds, so the alert may still have arrived' } }]);
+  });
+
+  it('sends once by a mail server that takes 35 seconds, and records that it arrived', async () => {
+    const { deliveries, sentAfter, failed, noted } = setUp(slow(35 * SECOND));
+    deliveries.start(deliveryOf());
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+
+    expect(sentAfter).toEqual([0]);
+    expect(noted).toEqual(['opened', 'tried 1', 'delivered']);
+    expect(failed).toEqual([]);
+  });
+
+  it('does not try again when a slow send ends in a refusal of every other try too', async () => {
+    const { deliveries, sentAfter, failed } = setUp(slow(35 * SECOND, new UndeliverableError('No such mailbox')));
+    deliveries.start(deliveryOf());
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+
+    expect(sentAfter).toEqual([0]);
+    expect(failed).toMatchObject([{ attempts: 1, error: { message: 'No such mailbox' } }]);
+  });
+
+  it('waits as long for the next try when a slow send fails', async () => {
+    const { deliveries, sentAfter } = setUp(slow(35 * SECOND, new Error('Connection lost')));
+    deliveries.start(deliveryOf());
+    await vi.advanceTimersByTimeAsync(40 * SECOND);
+
     expect(sentAfter).toEqual([0, 40 * SECOND]);
   });
 
@@ -178,6 +220,17 @@ describe('AlertDeliveries', () => {
       expect(failed).toEqual([]);
     });
 
+    it('ends a slow send that it no longer waits for', async () => {
+      const signals: AbortSignal[] = [];
+      const { deliveries, failed } = setUp((_, signal) => { signals.push(signal); return hang(_, signal); });
+      deliveries.start(deliveryOf());
+      await vi.advanceTimersByTimeAsync(32 * SECOND);
+      await deliveries.stop(5 * SECOND);
+
+      expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+      expect(failed).toMatchObject([{ attempts: 1, error: { message: expect.stringContaining('The last one: The send did not end within 30 seconds') as string } }]);
+    });
+
     it('ends a send that takes too long and records it', async () => {
       const { deliveries, failed } = setUp(hang);
       deliveries.start(deliveryOf());
@@ -187,6 +240,21 @@ describe('AlertDeliveries', () => {
 
       expect(failed).toMatchObject([{ attempts: 1, error: { message: 'The server stopped before the send ended, so the alert may still have arrived' } }]);
     });
+  });
+
+  it('reports each failure while the database hangs, also when the server stops', async () => {
+    const never = (): Promise<never> => new Promise(() => undefined);
+    const { deliveries, reported } = setUp(refuse, { journal: { opened: never, tried: never, delivered: never, failed: never, dropped: never }, currentAction: never });
+    deliveries.start(deliveryOf());
+    await vi.advanceTimersByTimeAsync(20 * SECOND);
+    const stopped = deliveries.stop(5 * SECOND);
+    await vi.advanceTimersByTimeAsync(10 * SECOND);
+    await stopped;
+
+    expect(reported).toEqual([
+      'try 1: Connection refused', 'try 2: Connection refused',
+      'last 2: The server stopped before another try. The last one: Connection refused',
+    ]);
   });
 
   it('goes on trying while the database hangs', async () => {

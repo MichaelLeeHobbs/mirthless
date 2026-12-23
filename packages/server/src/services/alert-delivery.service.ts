@@ -4,7 +4,7 @@ import { and, eq, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { tryCatch, type Result } from 'stderr-lib';
 import { AUDIT_ACTION, EVENT_NAME } from '@galvanigraph/core-models';
 import { thrownText, type AlertAction, type AlertDelivery, type FailedDelivery } from '@galvanigraph/engine';
-import { errorInfo } from '@galvanigraph/core-util';
+import { errorInfo, plural } from '@galvanigraph/core-util';
 import { db, type DbTransaction } from '../lib/db.js';
 import { emitAuditEvent } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
@@ -17,6 +17,11 @@ function causeOf({ error }: FailedDelivery): string {
 
 function toAction(row: typeof alertActions.$inferSelect): AlertAction {
   return { id: row.id, actionType: row.actionType as AlertAction['actionType'], recipients: row.recipients, properties: row.properties ?? null };
+}
+
+/** Who or what the alert was to go to. */
+function targetOf({ actionType, properties, recipients }: AlertAction): Record<string, unknown> {
+  return actionType === 'CHANNEL' ? { targetChannelId: properties?.['channelId'] } : { recipients: [...recipients] };
 }
 
 /** An alert can carry message details out by email: who it went to, never what it said (D-312). */
@@ -32,21 +37,28 @@ function settledBy({ id, action }: Pick<AlertDelivery, 'id' | 'action'>): SQL | 
 
 async function markFailed(tx: DbTransaction, delivery: FailedDelivery): Promise<void> {
   const { id, alert, action, channelId, attempts } = delivery;
-  // First, as a change of the alert does: the other way round the two could wait for each other. One that is gone has nothing left to mark.
-  const [there] = await tx.select({ id: alertActions.id }).from(alertActions).where(eq(alertActions.id, action.id)).for('key share');
+  // The alert and then the action, as a change of the alert locks them: the other way round the two could wait for each other.
+  await tx.select({ id: alerts.id }).from(alerts).where(eq(alerts.id, alert.id)).for('key share');
+  // Not shared: of two failures at once, the second takes the place of the first.
+  const [there] = await tx.select({ id: alertActions.id }).from(alertActions).where(eq(alertActions.id, action.id)).for('no key update');
   if (!there) return;
   await tx.delete(alertDeliveries).where(settledBy({ id, action }));
   await tx.insert(alertDeliveries).values({ id, alertId: alert.id, actionId: action.id, channelId, attempts, lastError: causeOf(delivery), failedAt: new Date() });
 }
 
 export class AlertDeliveryService {
+  /** The delivery holds the text of the alert, which can hold PHI: never log it whole. */
+  static report({ alert, action, channelId, attempts, error }: FailedDelivery, last: boolean): void {
+    const line = { ...errorInfo(error), alertId: alert.id, alertName: alert.name, channelId, actionType: action.actionType, ...targetOf(action), attempts };
+    if (last) logger.error(line, 'An alert was not delivered');
+    else logger.warn(line, 'An alert was not delivered yet: it is tried again');
+  }
+
   static async opened({ id, alert, action, channelId }: AlertDelivery): Promise<void> {
     await db.insert(alertDeliveries).values({ id, alertId: alert.id, actionId: action.id, channelId });
   }
 
   static async tried(delivery: FailedDelivery): Promise<void> {
-    const { alert, action, channelId, attempts } = delivery;
-    logger.warn({ ...errorInfo(delivery.error), alertId: alert.id, channelId, actionType: action.actionType, attempts }, 'An alert was not delivered yet: it is tried again');
     await db.update(alertDeliveries).set({ attempts: delivery.attempts, lastError: causeOf(delivery) }).where(eq(alertDeliveries.id, delivery.id));
   }
 
@@ -57,15 +69,13 @@ export class AlertDeliveryService {
 
   static async failed(delivery: FailedDelivery): Promise<void> {
     const { alert, action, channelId, attempts } = delivery;
-    logger.error({ ...errorInfo(delivery.error), alertId: alert.id, alertName: alert.name, channelId, actionType: action.actionType, attempts }, 'An alert was not delivered');
     auditEmail(delivery, 'FAILURE');
     await db.transaction(async (tx) => {
       await markFailed(tx, delivery);
       await EventService.createInTx(tx, {
         level: 'ERROR', name: EVENT_NAME.ALERT_DELIVERY_FAILED, outcome: 'FAILURE', userId: null, channelId, serverId: null, ipAddress: null,
         attributes: {
-          alertId: alert.id, alertName: alert.name, actionType: action.actionType, attempts, error: causeOf(delivery),
-          ...(action.actionType === 'CHANNEL' ? { targetChannelId: action.properties?.['channelId'] } : { recipients: [...action.recipients] }),
+          alertId: alert.id, alertName: alert.name, actionType: action.actionType, attempts, error: causeOf(delivery), ...targetOf(action),
         },
       });
     });
@@ -89,15 +99,20 @@ export class AlertDeliveryService {
         .innerJoin(alerts, eq(alerts.id, alertDeliveries.alertId)).innerJoin(alertActions, eq(alertActions.id, alertDeliveries.actionId))
         // A channel that someone deployed just now may have begun one.
         .where(and(isNull(alertDeliveries.failedAt), sql`${alertDeliveries.startedAt} < now() - make_interval(secs => ${process.uptime()})`));
+      const unrecorded: Error[] = [];
       for (const { delivery: { id, alertId, channelId, attempts, lastError }, alertName, action } of rows) {
         const last = lastError === null ? '' : `. The last try: ${lastError}`;
-        await AlertDeliveryService.failed({
+        const cutShort: FailedDelivery = {
           id, alert: { id: alertId, name: alertName }, action: toAction(action), channelId, subject: '', body: '',
           // The row is written just before the first try.
           attempts: Math.max(attempts, 1),
           error: new Error(`The server ended before the alert was known to be delivered${last}`),
-        });
+        };
+        AlertDeliveryService.report(cutShort, true);
+        const recorded = await tryCatch(AlertDeliveryService.failed(cutShort));
+        if (!recorded.ok) unrecorded.push(recorded.error);
       }
+      if (unrecorded.length > 0) throw new AggregateError(unrecorded, `${plural(unrecorded.length, 'alert')} cut short by the last stop could not be recorded: ${unrecorded[0]!.message}`);
     });
   }
 }

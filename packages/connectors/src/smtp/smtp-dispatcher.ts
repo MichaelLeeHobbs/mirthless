@@ -51,6 +51,8 @@ export interface SmtpMailOptions {
   readonly text?: string;
   readonly html?: string;
   readonly attachments?: readonly SmtpMailAttachment[];
+  /** Ends the send and closes its connection. */
+  readonly signal?: AbortSignal;
 }
 
 export interface SmtpAttachment {

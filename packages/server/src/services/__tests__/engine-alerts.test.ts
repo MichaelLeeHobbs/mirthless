@@ -65,7 +65,7 @@ vi.mock('../config-map.service.js', () => ({
 
 const alerts = vi.hoisted(() => ({ listEnabled: vi.fn(), onChange: vi.fn(), sendMail: vi.fn() }));
 vi.mock('../alert.service.js', () => ({ AlertService: { listEnabled: alerts.listEnabled, onChange: alerts.onChange } }));
-const journal = vi.hoisted(() => ({ opened: vi.fn(), tried: vi.fn(), delivered: vi.fn(), failed: vi.fn(), dropped: vi.fn(), currentAction: vi.fn() }));
+const journal = vi.hoisted(() => ({ report: vi.fn(), opened: vi.fn(), tried: vi.fn(), delivered: vi.fn(), failed: vi.fn(), dropped: vi.fn(), currentAction: vi.fn() }));
 vi.mock('../alert-delivery.service.js', () => ({ AlertDeliveryService: journal }));
 vi.mock('../email.service.js', () => ({ EmailService: { sendMail: alerts.sendMail } }));
 
@@ -169,7 +169,7 @@ describe('EngineManager alerts', () => {
     if (deployed) await engine.undeploy(CHANNEL_ID);
 
     expect(deployed).toBe(scriptType === 'UNDEPLOY');
-    await vi.waitFor(() => { expect(alerts.sendMail).toHaveBeenCalledExactlyOnceWith(EMAIL.recipients, expect.any(String), expect.stringContaining(text)); }, WAIT);
+    await vi.waitFor(() => { expect(alerts.sendMail).toHaveBeenCalledExactlyOnceWith(EMAIL.recipients, expect.any(String), expect.stringContaining(text), expect.any(AbortSignal)); }, WAIT);
     await engine.dispose();
   });
 

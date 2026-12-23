@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AlertActionInput } from '@galvanigraph/core-models';
 import type { AlertDelivery } from '@galvanigraph/engine';
 import type { AlertView } from '../../src/services/alert.service.js';
@@ -183,6 +183,43 @@ describeIntegration('what became of the deliveries of an alert (#336, real Postg
     expect(await eventsOf(delivery.channelId)).toHaveLength(1);
   });
 
+  it('waits for a delete of the alert instead of a deadlock with it', async () => {
+    const delivery = deliveryOf();
+    const deleting = await mods.pool.connect();
+    await deleting.query('BEGIN');
+    await deleting.query('SELECT id FROM alerts WHERE id = $1 FOR UPDATE', [alert.id]);
+
+    const failing = journal.failed({ ...delivery, attempts: 1, error: new Error('refused') });
+    try {
+      await waitForBlocked(mods.pool, '');
+      await deleting.query('DELETE FROM alerts WHERE id = $1', [alert.id]);
+    } finally {
+      await deleting.query('COMMIT');
+      deleting.release();
+    }
+
+    await failing;
+    expect(await eventsOf(delivery.channelId)).toHaveLength(1);
+  });
+
+  it('keeps one failure of an action when two of its deliveries fail at once', async () => {
+    const saving = await mods.pool.connect();
+    await saving.query('BEGIN');
+    await saving.query('SELECT id FROM alerts WHERE id = $1 FOR UPDATE', [alert.id]);
+    const deliveries = [deliveryOf(), deliveryOf(), deliveryOf()];
+    const failing = Promise.all(deliveries.map((delivery) => journal.failed({ ...delivery, attempts: 1, error: new Error('refused') })));
+    try {
+      await waitForBlocked(mods.pool, '');
+    } finally {
+      await saving.query('COMMIT');
+      saving.release();
+    }
+    await failing;
+
+    expect((await read()).failures).toHaveLength(1);
+    for (const { channelId } of deliveries) expect(await eventsOf(channelId)).toHaveLength(1);
+  });
+
   it('waits for a save of the alert instead of a deadlock with it', async () => {
     const delivery = deliveryOf();
     await failedOnce();
@@ -216,6 +253,25 @@ describeIntegration('what became of the deliveries of an alert (#336, real Postg
 
       expect((await read()).failures).toMatchObject([{ actionId: delivery.action.id, attempts: 1, error: expect.stringContaining('The last try: mail server away') as string }]);
       expect(await eventsOf(delivery.channelId)).toHaveLength(1);
+    });
+
+    it('records the others when one cannot be recorded, and says so', async () => {
+      const [unrecordable, other] = [deliveryOf(), deliveryOf('lead@example.test')];
+      for (const delivery of [unrecordable, other]) {
+        await journal.opened(delivery);
+        await begunBefore(delivery);
+      }
+      const { EventService } = await import('../../src/services/event.service.js');
+      const write = EventService.createInTx.bind(EventService);
+      const spy = vi.spyOn(EventService, 'createInTx').mockImplementation((tx, input) =>
+        (input.channelId === unrecordable.channelId ? Promise.reject(new Error('disk full')) : write(tx, input)));
+      try {
+        expect((await journal.recordCutShort()).error?.message).toContain('disk full');
+      } finally {
+        spy.mockRestore();
+      }
+
+      expect((await read()).failures.map(({ actionId }) => actionId)).toEqual([other.action.id]);
     });
 
     it('leaves one that this process has begun', async () => {

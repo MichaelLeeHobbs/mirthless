@@ -818,7 +818,8 @@ interface DeployScriptRun {
 export class EngineManager {
   private readonly runtimes = new Map<string, DeployedChannel>();
   private readonly alertDeliveries = new AlertDeliveries({
-    logger, journal: AlertDeliveryService, currentAction: AlertDeliveryService.currentAction, send: (delivery) => this.sendAlert(delivery),
+    logger, journal: AlertDeliveryService, report: AlertDeliveryService.report, currentAction: AlertDeliveryService.currentAction,
+    send: (delivery, signal) => this.sendAlert(delivery, signal),
   });
   private readonly sandbox: SandboxExecutor;
   private readonly serverId: string;
@@ -2093,9 +2094,9 @@ export class EngineManager {
     };
   }
 
-  private async sendAlert({ action, channelId, subject, body }: AlertDelivery): Promise<void> {
+  private async sendAlert({ action, channelId, subject, body }: AlertDelivery, signal: AbortSignal): Promise<void> {
     if (action.actionType === 'CHANNEL') return this.sendAlertIntoChannel(channelId, String(action.properties?.['channelId']), body);
-    const sent = await EmailService.sendMail(action.recipients, subject, body);
+    const sent = await EmailService.sendMail(action.recipients, subject, body, signal);
     if (!sent.ok) throw isRefused(sent.error) ? new UndeliverableError(sent.error.message, { cause: sent.error }) : sent.error;
   }
 

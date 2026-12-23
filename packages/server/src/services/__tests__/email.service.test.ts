@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 // The database is faked, not SettingsService: a faked getByKey hid that it masks smtp.auth_pass.
 const mockReadSettings = vi.fn<(keys: readonly string[]) => Promise<readonly unknown[]>>();
@@ -354,8 +355,10 @@ describe('EmailService', () => {
     let server: Server;
     const sockets = new Set<Socket>();
     let seen: string[];
+    let silentAfter: string | null;
 
     function answer(socket: Socket, line: string): void {
+      if (silentAfter !== null && seen.includes(silentAfter)) { seen.push(line); return; }
       seen.push(line);
       if (line.startsWith('EHLO')) socket.write('250-plain\r\n250 AUTH PLAIN LOGIN\r\n');
       else if (line.startsWith('AUTH')) socket.write('235 ok\r\n');
@@ -368,6 +371,7 @@ describe('EmailService', () => {
     beforeEach(async () => {
       resetTransportFactory();
       seen = [];
+      silentAfter = null;
       server = createServer((socket) => {
         sockets.add(socket);
         socket.on('error', () => { sockets.delete(socket); });
@@ -407,6 +411,20 @@ describe('EmailService', () => {
       expect(result.ok).toBe(false);
       expect(seen[0]).toMatch(/^EHLO/);
       expect(seen.filter((line) => /^(AUTH|MAIL|DATA)/.test(line))).toEqual([]);
+    });
+
+    it('is left when the caller ends the send, although it has the message and does not answer (#336)', async () => {
+      mockSmtpSettings({ ...settings('false'), 'smtp.auth_user': '' });
+      silentAfter = 'DATA';
+      const end = new AbortController();
+      const closed = new Promise<void>((resolve) => { server.once('connection', (socket) => { socket.once('close', () => { resolve(); }); }); });
+
+      const sending = EmailService.sendMail(['admin@example.com'], 'Subj', 'Body', end.signal);
+      await vi.waitFor(() => { expect(seen).toContain('.'); }, UNIT_WAIT);
+      end.abort();
+
+      expect((await sending).ok).toBe(false);
+      await closed;
     });
 
     it('gets an email that does not sign in when require_tls is off', async () => {
