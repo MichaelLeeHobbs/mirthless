@@ -1097,7 +1097,7 @@ describe('QueueConsumer runs of a script', () => {
 
     expect(sendFn).toHaveBeenCalledOnce();
     expect(runs.count).toHaveBeenCalledExactlyOnceWith(10);
-    expect(runs.count.mock.invocationCallOrder[0]!).toBeLessThan(sendFn.mock.invocationCallOrder[0]!);
+    expect(runs.count.mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(sendFn).mock.invocationCallOrder[0]!);
     expect(runs.end).toHaveBeenCalledExactlyOnceWith(10, finished);
   });
 

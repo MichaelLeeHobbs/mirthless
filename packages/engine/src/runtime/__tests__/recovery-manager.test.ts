@@ -162,6 +162,7 @@ describe('RecoveryManager', () => {
       getConnectorMessages: vi.fn().mockResolvedValue(fail('db error')),
       markProcessed: vi.fn().mockResolvedValue(ok(undefined)),
       finishSource: vi.fn().mockResolvedValue(ok(undefined)),
+      runsOf: () => ({ count: vi.fn(), end: vi.fn() }),
     };
     const reprocess = vi.fn().mockResolvedValue(ok(undefined));
     const redispatch = vi.fn().mockResolvedValue(ok('SENT'));
@@ -208,6 +209,7 @@ describe('RecoveryManager', () => {
       getConnectorMessages: vi.fn(),
       markProcessed: vi.fn(),
       finishSource: vi.fn(),
+      runsOf: () => ({ count: vi.fn(), end: vi.fn() }),
     };
     const reprocess = vi.fn();
     const redispatch = vi.fn();
