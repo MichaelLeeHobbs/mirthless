@@ -36,6 +36,9 @@ vi.mock('../../lib/logger.js', () => ({
 // Placing a new channel in a group is covered against Postgres (create-in-scope.itest.ts).
 vi.mock('../grant.service.js', () => ({ GrantService: { placeNewChannel: vi.fn().mockResolvedValue(null), newChannelGroup: vi.fn().mockResolvedValue(null) } }));
 
+// What is kept is covered against Postgres (mirth-import.itest.ts).
+vi.mock('../channel.service.js', () => ({ ChannelService: { keepRevision: vi.fn().mockResolvedValue(undefined) } }));
+
 vi.mock('../partition-manager.service.js', () => ({
   PartitionManagerService: {
     createPartitions: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),

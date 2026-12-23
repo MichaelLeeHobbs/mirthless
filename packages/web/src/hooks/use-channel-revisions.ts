@@ -14,7 +14,7 @@ export interface RevisionDetail extends RevisionSummary {
   readonly snapshot: Record<string, unknown>;
 }
 
-const REV_KEYS = {
+export const REV_KEYS = {
   all: ['channel-revisions'] as const,
   list: (channelId: string) => [...REV_KEYS.all, 'list', channelId] as const,
   detail: (channelId: string, rev: number) => [...REV_KEYS.all, 'detail', channelId, rev] as const,

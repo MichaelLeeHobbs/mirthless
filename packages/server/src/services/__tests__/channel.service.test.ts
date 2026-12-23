@@ -33,7 +33,7 @@ const mockSelectWhere = vi.fn().mockImplementation(() => {
   const fn = selectResponses[selectCallIndex];
   selectCallIndex++;
   if (fn) return fn();
-  return [];
+  return Object.assign(Promise.resolve([]), { orderBy: () => Promise.resolve([]) });
 });
 
 const mockInnerJoin = vi.fn().mockImplementation(() => ({
@@ -345,6 +345,7 @@ describe('ChannelService', () => {
       mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         let insertCallCount = 0;
         const tx = {
+          select: mockSelect,
           insert: vi.fn().mockImplementation(() => {
             insertCallCount++;
             if (insertCallCount === 1) {
@@ -370,9 +371,10 @@ describe('ChannelService', () => {
     });
 
     /** A transaction whose channel insert returns `channel`; `rejected` says whether its callback threw. */
-    function channelTx(channel: Record<string, unknown>): { readonly tx: { insert: ReturnType<typeof vi.fn> }; readonly rejected: () => boolean } {
+    function channelTx(channel: Record<string, unknown>): { readonly tx: { select: ReturnType<typeof vi.fn>; insert: ReturnType<typeof vi.fn> }; readonly rejected: () => boolean } {
       let threw = false;
       const tx = {
+        select: mockSelect,
         insert: vi.fn().mockImplementation(() => (
           { values: vi.fn().mockReturnValue(Object.assign(Promise.resolve(undefined), { returning: vi.fn().mockResolvedValue([channel]) })) }
         )),
@@ -538,7 +540,7 @@ describe('ChannelService', () => {
       const channel = makeChannel({ enabled: false });
       const updatedChannel = makeChannel({ enabled: true });
 
-      setupGetByIdMocks(channel);
+      pushResponse([channel]);
       setupGetByIdMocks(updatedChannel);
 
       const result = await ChannelService.setEnabled(CHANNEL_ID, true);
@@ -550,7 +552,7 @@ describe('ChannelService', () => {
     });
 
     it('raises the revision, so an editor opened before the change cannot save the old flag back', async () => {
-      setupGetByIdMocks(makeChannel({ enabled: false }));
+      pushResponse([makeChannel({ enabled: false })]);
       setupGetByIdMocks(makeChannel({ enabled: true }));
 
       await ChannelService.setEnabled(CHANNEL_ID, true);
@@ -587,10 +589,11 @@ describe('ChannelService', () => {
     const REFUSED = 'Channel Test Channel cannot be enabled: Source transformer step "Map" is a draft made from a Mirth script, which nobody has accepted. Read each in the channel editor, and accept it there';
 
     it('keep the channel from being enabled', async () => {
-      setupGetByIdMocks(makeChannel({ enabled: false }), withStep(DRAFT));
+      pushResponse([makeChannel({ enabled: false })]);
+      setupGetByIdMocks(makeChannel({ enabled: true }), withStep(DRAFT));
       const result = await ChannelService.setEnabled(CHANNEL_ID, true);
       expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message: REFUSED });
-      expect(mockUpdate).not.toHaveBeenCalled();
+      expect(mockEmitEvent).not.toHaveBeenCalled();
     });
 
     it('do not keep it from being disabled', async () => {
@@ -608,7 +611,6 @@ describe('ChannelService', () => {
 
     const save = async (script: string): ReturnType<typeof ChannelService.update> => {
       setupGetByIdMocks(makeChannel(), withStep(DRAFT));
-      setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(script));
       setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(script));
       return ChannelService.update(CHANNEL_ID, { revision: 1 }, { userId: 'user-1', ipAddress: '10.0.0.1' });
     };
@@ -772,6 +774,7 @@ describe('ChannelService', () => {
       mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         let insertCallCount = 0;
         const tx = {
+          select: mockSelect,
           insert: vi.fn().mockImplementation(() => {
             insertCallCount++;
             if (insertCallCount === 1) {
@@ -838,6 +841,7 @@ describe('ChannelService', () => {
     async function written(scripts: NonNullable<Parameters<typeof ChannelService.update>[1]['scripts']>): Promise<Record<string, unknown>> {
       mockInsertValues.mockClear();
       mockOnConflictDoUpdate.mockClear();
+      resetSelectState();
       setupGetByIdMocks(makeChannel());
       setupGetByIdMocks(makeChannel({ revision: 2 }));
       const result = await ChannelService.update(CHANNEL_ID, { revision: 1, scripts });
@@ -931,6 +935,7 @@ describe('ChannelService', () => {
       mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         let insertCallCount = 0;
         const tx = {
+          select: mockSelect,
           insert: vi.fn().mockImplementation(() => {
             insertCallCount++;
             const rows = insertCallCount === 1 ? [channel] : [];
