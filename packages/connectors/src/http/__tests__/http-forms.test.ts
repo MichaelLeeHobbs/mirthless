@@ -11,6 +11,7 @@ import { HttpReceiver, type HttpReceiverConfig } from '../http-receiver.js';
 
 const EVERY_BYTE = Buffer.from(Array.from({ length: 256 }, (_, byte) => byte));
 const TYPE = 'multipart/form-data; boundary=b';
+const ENDS_EARLY = 'The form ends before its last boundary';
 
 let receiver: HttpReceiver | undefined;
 
@@ -101,7 +102,7 @@ describe('CONN-HTTP-13: an HTTP source with readForms', () => {
   });
 
   it('ends a part only at a whole boundary on a line of its own', async () => {
-    const content = 'x\r\n--bc\r\n--b x\r\n--b-\r\n --b\r\n\n--b\r\n--';
+    const content = 'x\r\n--bc\r\n--b x\r\n--b-\r\n--b--x\r\n --b\r\n\n--b\r\n--';
     expect(await partsOf(form([field('a'), content], [field('b'), '']))).toEqual([{ name: 'a', content }, { name: 'b', content: '' }]);
   });
 
@@ -110,6 +111,8 @@ describe('CONN-HTTP-13: an HTTP source with readForms', () => {
     expect(await partsOf(body)).toEqual([{ name: 'a', content: '1' }]);
     await receiver?.onStop();
     expect(await partsOf(Buffer.from('--b--'))).toEqual([]);
+    await receiver?.onStop();
+    expect(await partsOf(Buffer.from('--b\r\n\r\n--b--\r\n'))).toEqual([]);
   });
 
   it.each([
@@ -123,10 +126,23 @@ describe('CONN-HTTP-13: an HTTP source with readForms', () => {
   it.each([
     ['in a charset (RFC 5987)', "Content-Disposition: form-data; name=f; filename*=UTF-8''M%C3%BC%22.pdf", 'Mü".pdf'],
     ['in ISO-8859-1', Buffer.from('Content-Disposition: form-data; name=f; filename="Mü.pdf"', 'latin1').toString('latin1'), 'Mü.pdf'],
-    ['with an escaped quote', 'content-disposition:form-data;name="f";filename="a\\"b.pdf"', 'a"b.pdf'],
+    ['with an escaped quote', 'content-disposition:form-data;name="f";filename="a\\"b\\\\c.pdf"', 'a"b\\c.pdf'],
+    ['that is the path of a Windows client', 'Content-Disposition: form-data; name="f"; filename="C:\\temp\\new\\a.pdf"', 'C:\\temp\\new\\a.pdf'],
+    ['written both ways, of which the one in a charset counts (RFC 6266)', "Content-Disposition: form-data; name=f; filename=\"=?utf-8?B?TcO8LnBkZg==?=\"; filename*=utf-8''M%C3%BC.pdf", 'Mü.pdf'],
+    ['that ends in a letter whose last byte is a blank in ISO-8859-1', Buffer.from('Content-Disposition: form-data; name=f; filename=voilà').toString('latin1'), 'voilà'],
   ])('reads a file name %s', async (_what, header, filename) => {
     const body = bytes('--b\r\n', Buffer.from(header, 'latin1'), '\r\n\r\nabc\r\n--b--');
     expect(await partsOf(body)).toEqual([{ name: 'f', filename, content: 'abc' }]);
+  });
+
+  it('decodes a part that came as base64, as mail libraries send files', async () => {
+    const encoded = EVERY_BYTE.toString('base64').replace(/.{76}/g, '$&\r\n');
+    const [pdf, note] = [`${file('application/pdf')}\r\nContent-Transfer-Encoding: BASE64`, `${field('note')}\r\nContent-Transfer-Encoding: base64`];
+    expect(await partsOf(form([pdf, encoded], [note, Buffer.from('Mü').toString('base64')]))).toMatchObject([{ base64: true, content: EVERY_BYTE.toString('base64') }, { content: 'Mü' }]);
+  });
+
+  it.each(['7bit', '8BIT', 'binary'])('takes a part whose bytes are as they are: %s', async (encoding) => {
+    expect(await partsOf(form([`${field('a')}\r\nContent-Transfer-Encoding: ${encoding}`, 'Mü=C3']))).toEqual([{ name: 'a', content: 'Mü=C3' }]);
   });
 
   it('leaves out the name of a part that has none, and keeps the part', async () => {
@@ -149,16 +165,22 @@ describe('CONN-HTTP-13: an HTTP source with readForms', () => {
   });
 
   it.each([
-    ['is cut short in a part', bytes('--b\r\n', field('a'), '\r\n\r\nJane Doe'), TYPE],
-    ['is cut short after a boundary', bytes('--b\r\n', field('a'), '\r\n\r\nJane Doe\r\n--b'), TYPE],
-    ['has no parts and no end', Buffer.from('Jane Doe'), TYPE],
-    ['has a part without the empty line after its header', bytes('--b\r\n', field('a'), '\r\nJane Doe\r\n--b--'), TYPE],
-    ['names no boundary', form([field('a'), 'Jane Doe']), 'multipart/form-data'],
-    ['names another boundary', form([field('a'), 'Jane Doe']), 'multipart/form-data; boundary=c'],
-  ])('refuses a form that %s, and stores nothing of it', async (_what, body, contentType) => {
+    ['is cut short in a part', bytes('--b\r\n', field('a'), '\r\n\r\nJane Doe'), TYPE, ENDS_EARLY],
+    ['is cut short after a boundary', bytes('--b\r\n', field('a'), '\r\n\r\nJane Doe\r\n--b'), TYPE, ENDS_EARLY],
+    ['has no parts and no end', Buffer.from('Jane Doe'), TYPE, ENDS_EARLY],
+    ['is empty', Buffer.alloc(0), TYPE, ENDS_EARLY],
+    ['has a part without the empty line after its header', bytes('--b\r\n', field('a'), '\r\nJane Doe\r\n--b--'), TYPE, 'Part 1 of the form has no header, or no empty line after it'],
+    ['has such a part with an empty line further on', form([field('a'), 'x'], [`${field('b')}\r\nJane Doe`, 'more']), TYPE, 'Part 2 of the form has no header, or no empty line after it'],
+    ['has such a part with line ends of its own', form([`${field('b')}\n\nJane Doe`, 'more']), TYPE, 'Part 1 of the form has no header, or no empty line after it'],
+    ['has a part without a header', form(['\r\nJane Doe', 'more']), TYPE, 'Part 1 of the form has no header, or no empty line after it'],
+    ['has a part that begins in the middle of a header', form([` Jane Doe\r\n${field('b')}`, 'more']), TYPE, 'Part 1 of the form has no header, or no empty line after it'],
+    ['has a part that says it is base64 and is not', form([`${field('b')}\r\nContent-Transfer-Encoding: base64`, 'Jane|Doe']), TYPE, 'Part 1 of the form is not the base64 that its Content-Transfer-Encoding says'],
+    ['names no boundary', form([field('a'), 'Jane Doe']), 'multipart/form-data', 'The Content-Type of the form names no boundary, or one of more than 70 characters'],
+    ['names a boundary that is too long', form([field('a'), 'Jane Doe']), `multipart/form-data; boundary=${'b'.repeat(71)}`, 'The Content-Type of the form names no boundary, or one of more than 70 characters'],
+    ['names another boundary', form([field('a'), 'Jane Doe']), 'multipart/form-data; boundary=c', ENDS_EARLY],
+  ])('refuses a form that %s, and stores nothing of it', async (_what, body, contentType, reason) => {
     const { status, answer, content, log } = await received(sent(body, contentType));
-    expect([status, content]).toEqual([400, undefined]);
-    expect(answer).toMatch(/form/);
+    expect([status, content, answer]).toEqual([400, undefined, reason]);
     expect(answer + log).not.toContain('Jane');
   });
 
@@ -169,8 +191,13 @@ describe('CONN-HTTP-13: an HTTP source with readForms', () => {
     expect(answer + log).not.toMatch(/ssn|rgen/);
   });
 
-  it('refuses a part in a charset that the server does not know', async () => {
-    expect(await received(sent(form([file('text/plain; charset=klingon'), 'x'])))).toMatchObject({ status: 415, content: undefined });
+  it.each([
+    ['in a charset that the server does not know', 'Content-Type: text/plain; charset=klingon; name="Jane Doe.txt"', 'Part 1 of the form declares a character set that the server does not know'],
+    ['in an encoding that it does not decode', 'Content-Transfer-Encoding: quoted-printable; x="Jane"', 'Part 1 of the form has a Content-Transfer-Encoding other than base64, 7bit, 8bit and binary'],
+  ])('refuses a part %s, and quotes nothing of its header', async (_what, header, reason) => {
+    const { status, answer, content, log } = await received(sent(form([`${field('a')}\r\n${header}`, 'x'])));
+    expect([status, content, answer]).toEqual([415, undefined, reason]);
+    expect(log).not.toMatch(/Jane|klingon/);
   });
 
   it('takes as many parts as the limit, and refuses one more', async () => {
@@ -187,6 +214,14 @@ describe('CONN-HTTP-13: an HTTP source with readForms', () => {
 
   it('refuses a form over maxBodyBytes', async () => {
     expect(await received(sent(form([field('a'), 'x'.repeat(1_000)])), { maxBodyBytes: 1_000 })).toMatchObject({ status: 413, content: undefined });
+  });
+
+  it('looks for the longest boundary there may be in time that follows the size of the form', async () => {
+    const boundary = '-'.repeat(70);
+    const content = '-'.repeat(4_900_000);
+    const body = bytes(`--${boundary}\r\n`, field('a'), `\r\n\r\n${content}\r\n--${boundary}--`);
+    const { status, content: message } = await received(sent(body, `multipart/form-data; boundary=${boundary}`));
+    expect([status, message]).toEqual([200, JSON.stringify({ parts: [{ name: 'a', content }] })]);
   });
 
   // Quadratic work on these would take minutes, past the limit of a test.

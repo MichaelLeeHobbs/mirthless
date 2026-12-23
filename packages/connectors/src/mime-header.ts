@@ -1,6 +1,7 @@
 // The header of an email, or of a part of a multipart body.
 
 import { isUtf8 } from 'node:buffer';
+import { trimEndOf } from '@galvanigraph/core-util';
 
 const LINE_FEED = 0x0a;
 const MAX_VALUE_LENGTH = 200;
@@ -65,17 +66,18 @@ function isBlank(character: string | undefined): boolean {
 }
 
 /** The value of a parameter at `at`, quoted or not, and where it ends. */
-function parameterValue(text: string, at: number): { readonly value: string; readonly end: number } {
+function parameterValue(text: string, at: number, escaped: string | undefined): { readonly value: string; readonly end: number } {
   if (text[at] !== '"') {
     const semicolon = text.indexOf(';', at);
     const end = semicolon === -1 ? text.length : semicolon;
-    return { value: text.slice(at, end).trim(), end };
+    // Not `trim`, which takes a byte of 0xA0 for a blank.
+    return { value: trimEndOf(text.slice(at, end), ' \t\r'), end };
   }
   let value = '';
   let from = at + 1;
   let i = from;
   for (; i < text.length && text[i] !== '"'; i += 1) {
-    if (text[i] === '\\') {
+    if (text[i] === '\\' && (escaped?.includes(text.charAt(i + 1)) ?? true)) {
       value += text.slice(from, i);
       i += 1;
       from = i;
@@ -84,18 +86,26 @@ function parameterValue(text: string, at: number): { readonly value: string; rea
   return { value: value + text.slice(from, i), end: i + 1 };
 }
 
-/** The first of its name counts. `name*0` and `name*1` are its pieces, and `name*` names a charset first and writes its bytes as `%FC` (RFC 2231). */
+/**
+ * The first of its name counts. `name*0` and `name*1` are its pieces, and `name*` names a charset first and writes its bytes
+ * as `%FC` (RFC 2231). Those are kept as `name*`: a sender that writes both means the plain one for old readers (RFC 6266).
+ */
 function addParameter(parameters: Map<string, string>, name: string, value: string): void {
   const [base = '', piece = ''] = name.split('*');
   const text = name.endsWith('*')
     ? value.replace(/^[^']{0,40}'[^']{0,40}'/, '').replace(/%([0-9a-f]{2})/gi, (_, byte: string) => String.fromCharCode(Number.parseInt(byte, 16)))
     : value;
-  if (Number(piece) > 0) parameters.set(base, (parameters.get(base) ?? '') + text);
-  else if (text !== '' && !parameters.has(base)) parameters.set(base, text);
+  const key = name.includes('*') ? `${base}*` : base;
+  if (text === '') return;
+  if (Number(piece) > 0) parameters.set(key, (parameters.get(key) ?? '') + text);
+  else if (!parameters.has(key)) parameters.set(key, text);
 }
 
-/** The value of a header field and its parameters: `form-data; name="a"`. Linear in its text: anyone can send one. */
-export function parseField(text: string): Field {
+/**
+ * The value of a header field and its parameters: `form-data; name="a"`. Linear in its text: anyone can send one.
+ * `escaped` is what a backslash in quotes escapes, any character when left out; before another it is itself.
+ */
+export function parseField(text: string, escaped?: string): Field {
   const parameters = new Map<string, string>();
   let at = text.indexOf(';');
   // A comment may be within it, and white space around its slash.
@@ -109,9 +119,14 @@ export function parseField(text: string): Field {
     }
     let start = equals + 1;
     while (isBlank(text[start])) start += 1;
-    const parameter = parameterValue(text, start);
+    const parameter = parameterValue(text, start, escaped);
     addParameter(parameters, text.slice(at + 1, equals).trim().toLowerCase(), parameter.value);
     at = text.indexOf(';', parameter.end);
+  }
+  for (const [key, extended] of [...parameters]) {
+    if (!key.endsWith('*')) continue;
+    parameters.delete(key);
+    parameters.set(key.slice(0, -1), extended);
   }
   return { value, parameters };
 }

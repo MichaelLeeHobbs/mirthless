@@ -41,10 +41,11 @@ export async function readRequestBody(body: BodyOnTheWay, config: RequestBodyCon
   const { req } = body;
   const received = await readBytes(body, config.maxBodyBytes);
   refuseTransferCoding(req.headers['transfer-encoding']);
-  // Nothing to decode: a GET may name a coding it has no body for.
-  if (received.length === 0) return { text: '', release: () => undefined };
+  const boundary = config.readForms ? formBoundary(req.headers['content-type']) : null;
+  // Nothing to decode: a GET may name a coding it has no body for. A form is never empty.
+  if (received.length === 0 && boundary === null) return { text: '', release: () => undefined };
   const coding = contentCoding(req.headers['content-encoding']);
-  const decode = bodyReader(req.headers['content-type'], config);
+  const decode = boundary === null ? bodyReader(req.headers['content-type'], config) : (form: Buffer): string => formMessage(form, boundary, config);
   if (!coding) return { text: decode(received), release: () => undefined };
   const { bytes, release } = await decompressor.run(coding, received, () => req.socket.destroyed);
   try {
@@ -102,8 +103,6 @@ function refuseTransferCoding(header: string | undefined): void {
 }
 
 function bodyReader(contentType: string | undefined, config: RequestBodyConfig): BodyDecoder {
-  const boundary = config.readForms ? formBoundary(contentType) : null;
-  if (boundary !== null) return (bytes) => formMessage(bytes, boundary, config);
   return bodyDecoder(contentType, isBinaryType(config.binaryContentTypes, contentType) ? 'base64' : config.bodyCharset);
 }
 
@@ -111,7 +110,7 @@ function bodyReader(contentType: string | undefined, config: RequestBodyConfig):
 function formMessage(bytes: Buffer, boundary: string, { bodyCharset, binaryContentTypes }: RequestBodyConfig): string {
   const parts = readForm(bytes, boundary).map(({ name, filename, contentType, bytes: content }, index) => {
     const base64 = bodyCharset === 'base64' || isBinaryPart(binaryContentTypes, contentType);
-    const decode = bodyDecoder(contentType, base64 ? 'base64' : bodyCharset, `Part ${String(index + 1)} of the form`);
+    const decode = bodyDecoder(contentType, base64 ? 'base64' : bodyCharset, index + 1);
     return { name, filename, contentType, ...(base64 ? { base64 } : {}), content: decode(content) };
   });
   return JSON.stringify({ parts });
@@ -120,9 +119,11 @@ function formMessage(bytes: Buffer, boundary: string, { bodyCharset, binaryConte
 /**
  * A charset declared in Content-Type wins over `bodyCharset`, except over `base64`.
  * An unknown one is refused: decoding in the wrong charset corrupts every
- * non-ASCII character without any error. A byte order mark is kept.
+ * non-ASCII character without any error. A byte order mark is kept. An error about `part`,
+ * the number of one of a form, does not quote its Content-Type, which is in the body.
  */
-function bodyDecoder(contentType: string | undefined, bodyCharset: QueueCharset, what = 'Request body'): BodyDecoder {
+function bodyDecoder(contentType: string | undefined, bodyCharset: QueueCharset, part?: number): BodyDecoder {
+  const what = part === undefined ? 'Request body' : `Part ${String(part)} of the form`;
   const declared = bodyCharset === 'base64' ? undefined : declaredCharset(contentType);
   if (declared === undefined) {
     return (bytes) => {
@@ -132,7 +133,9 @@ function bodyDecoder(contentType: string | undefined, bodyCharset: QueueCharset,
     };
   }
   const decoder = strictDecoder(declared, true);
-  if (decoder === null) throw new RefusedBodyError(415, `Unsupported character set in Content-Type: ${contentType ?? ''}`);
+  if (decoder === null) {
+    throw new RefusedBodyError(415, part === undefined ? `Unsupported character set in Content-Type: ${contentType ?? ''}` : `${what} declares a character set that the server does not know`);
+  }
   return (bytes) => {
     try {
       return decoder.decode(bytes);

@@ -77,10 +77,11 @@ describe('the attachments of an email', () => {
     expect(countAttachments(email(...header, '', '--b', ...TEXT, '--b', ...PDF, '--b--'))).toBe(1);
   });
 
-  it('are counted when the boundary is in pieces, or runs over a line', () => {
+  it('are counted when the boundary is in pieces, runs over a line, or is written in codes', () => {
     const body = ['', '--x y', ...TEXT, '--x y', ...PDF, '--x y--'];
     expect(countAttachments(email('Content-Type: multipart/mixed; boundary*0="x "; boundary*1=y', ...body))).toBe(1);
     expect(countAttachments(email('Content-Type: multipart/mixed; boundary="x', ' y"', ...body))).toBe(1);
+    expect(countAttachments(email("Content-Type: multipart/mixed; boundary*=us-ascii''x%20y", ...body))).toBe(1);
   });
 
   it('are not counted in what stands after an inner multipart that did not end', () => {

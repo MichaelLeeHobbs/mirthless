@@ -279,12 +279,14 @@ With `readForms` on, the source makes one JSON message of a `multipart/form-data
 ] }
 ```
 
-- The parts are in the order they came, and a name can come more than once. `filename` and `contentType` are as the sender wrote them, and a part without one has no such key.
+- The parts are in the order they came, and a name can come more than once. A part without a `filename` or a `contentType` has no such key. A file name that the sender wrote for a character set (`filename*`) is read, and comes before a plain one. Nothing else is decoded in it: a browser writes a quote as `%22`.
+- A part that came with `Content-Transfer-Encoding: base64`, as mail libraries send files, is decoded first. One in another encoding, such as `quoted-printable`, gets 415.
 - **A part with `base64` holds its bytes in base64**, any other is text. It goes by the part's type: `binaryContentTypes` where you set it, for a part without a type as for `text/plain`. Where you did not, a part is text when it has no type, or `text/*`, a JSON, XML or HL7 v2 type or `application/x-www-form-urlencoded`. A file of a type its sender does not know comes as `application/octet-stream`, so as base64.
 - Text is read in the charset the part declares, or in `bodyCharset`, and one that is not valid in it gets 415. With `bodyCharset` `base64` every part is base64.
 - To send the file on, return the `content` of its part from a transformer, and turn on `binary` on the destination.
-- A form that is cut short or names no boundary gets 400. One with more than 1,000 parts, or more than 1 MiB of part headers, gets 413, as one over `maxBodyBytes` does. The answer and the log name a part by its number and hold nothing of it.
-- Any other body is read as without the setting. `sourceMap.contentType` tells them apart.
+- A form that is empty or cut short gets 400, and so does one with a part that has no header, or no empty line after it. The boundary must be named and have at most 70 characters, as the standard has it. One with more than 1,000 parts, or more than 1 MiB of part headers, gets 413, as one over `maxBodyBytes` does. The answer and the log name a part by its number and hold nothing of it.
+- Any other body is read as without the setting. `sourceMap.contentType` tells them apart. A form is taken apart even when `binaryContentTypes` has `multipart/form-data` in it.
+- With `processBatch`, a form is an error to its sender: a batch is HL7 text.
 - A file name comes from the sender. Do not use it as a path without checking it.
 
 ### HTTP security
