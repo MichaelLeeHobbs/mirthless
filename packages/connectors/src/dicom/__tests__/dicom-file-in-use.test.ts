@@ -10,8 +10,11 @@ import { DicomReceiver, type DcmtkFileData, type DcmtkReceiver, type DicomReceiv
 
 type Operation = 'unlink' | 'rename' | 'rm';
 
-/** Each operation on an image fails with the next of its codes, until there is none left. */
-const inUse = vi.hoisted((): { codes: string[]; tries: number; afterTry: (file: string) => Promise<void> } => ({ codes: [], tries: 0, afterTry: async () => undefined }));
+/**
+ * Each operation on an image fails with the next of its codes, until there is none left. While
+ * `deleting` is set, an image has the path that Windows gives a file on its way out.
+ */
+const inUse = vi.hoisted((): { codes: string[]; tries: number; deleting: boolean; afterTry: (file: string) => Promise<void> } => ({ codes: [], tries: 0, deleting: false, afterTry: async () => undefined }));
 vi.mock('node:fs/promises', async (importActual) => {
   const actual = await importActual<typeof import('node:fs/promises')>();
   const wrap = (syscall: Operation) => async (target: string, ...rest: unknown[]): Promise<unknown> => {
@@ -25,7 +28,8 @@ vi.mock('node:fs/promises', async (importActual) => {
     }
     return (actual[syscall] as (path: string, ...args: unknown[]) => Promise<unknown>)(target, ...rest);
   };
-  return { ...actual, unlink: wrap('unlink'), rename: wrap('rename'), rm: wrap('rm') };
+  const realpath = async (target: string): Promise<string> => (inUse.deleting && target.endsWith('.dcm') ? path.resolve('/$Extend/$Deleted/0001') : actual.realpath(target));
+  return { ...actual, realpath, unlink: wrap('unlink'), rename: wrap('rename'), rm: wrap('rm') };
 });
 
 let dir: string;
@@ -34,6 +38,7 @@ let image: string;
 beforeEach(async () => {
   inUse.codes = [];
   inUse.tries = 0;
+  inUse.deleting = false;
   inUse.afterTry = async (): Promise<void> => undefined;
   dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dicom-in-use-')));
   image = path.join(dir, 'a.dcm');
@@ -134,6 +139,63 @@ describe('a DICOM Listener whose stored image is in use', () => {
     inUse.afterTry = (file): Promise<void> => actual.unlink(file);
 
     await expect(receiver.onMessageDelivered(image, 1)).resolves.toBeUndefined();
+  });
+
+  describe('that the pipeline and the queue consumer finish at the same time (#742)', () => {
+    /** The first delete is under way until the answer is called. */
+    function holdFirstDelete(code: string): () => void {
+      let letGo = (): void => undefined;
+      const held = new Promise<void>((resolve) => { letGo = resolve; });
+      inUse.codes = [code];
+      inUse.afterTry = async (): Promise<void> => {
+        inUse.deleting = true;
+        await held;
+      };
+      return letGo;
+    }
+
+    it.each(['the same listener', 'the listener of a redeploy'])('raises no alert for an image that is being deleted (%s)', async (second) => {
+      const letGo = holdFirstDelete('EPERM');
+      const { receiver } = await listen(processed);
+      const other = second === 'the same listener' ? receiver : (await listen(processed)).receiver;
+      const first = receiver.onMessageDelivered(image, 1);
+      await vi.waitFor(() => { expect(inUse.deleting).toBe(true); });
+
+      const again = other.onMessageDelivered(image, 1);
+      letGo();
+
+      expect(await Promise.allSettled([first, again])).toEqual([{ status: 'fulfilled', value: undefined }, { status: 'fulfilled', value: undefined }]);
+      expect(await exists(image)).toBe(false);
+      expect(inUse.tries).toBe(2);
+    });
+
+    it('raises the alert when the image is left behind', async () => {
+      const letGo = holdFirstDelete('EIO');
+      const { receiver, take } = await listen(processed);
+      await take();
+      await vi.waitFor(() => { expect(inUse.deleting).toBe(true); });
+
+      const delivered = receiver.onMessageDelivered(image, 1);
+      letGo();
+
+      await expect(delivered).rejects.toThrow('unlink failed: EIO');
+      expect(inUse.tries).toBe(1);
+      expect(await exists(image)).toBe(true);
+    });
+
+    it('does not take the delete of an earlier message for that of a new copy with the same name', async () => {
+      const letGo = holdFirstDelete('EIO');
+      const { receiver } = await listen(processed);
+      const earlier = receiver.onMessageDelivered(image, 1);
+      await vi.waitFor(() => { expect(inUse.deleting).toBe(true); });
+      inUse.deleting = false;
+
+      await expect(receiver.onMessageDelivered(image, 2)).resolves.toBeUndefined();
+
+      expect(await exists(image)).toBe(false);
+      letGo();
+      await expect(earlier).rejects.toThrow('unlink failed: EIO');
+    });
   });
 
   it('is not stopped before the image is deleted', async () => {

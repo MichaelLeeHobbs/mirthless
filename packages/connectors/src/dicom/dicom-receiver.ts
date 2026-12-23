@@ -113,6 +113,12 @@ function filesIn(content: string): string[] {
   }
 }
 
+/**
+ * The post-actions under way, by message and files. Process-wide because a redeployed channel's
+ * listener starts while the old one may still be deleting.
+ */
+const acting = new Map<string, { readonly channelId: string; readonly work: Promise<string[]> }>();
+
 /** How often a listener looks for associations whose message still has to be made. */
 const SWEEP_MS = 30_000;
 
@@ -129,8 +135,6 @@ export class DicomReceiver implements SourceConnectorRuntime {
   private health: SourceHealthHandler = () => undefined;
   private receiver: DcmtkReceiver | null = null;
   private readonly pending: PendingAssociations;
-  /** Post-actions under way. */
-  private readonly acting = new Set<Promise<unknown>>();
   private stopping = false;
   private sweeping = false;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -241,7 +245,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
         await this.receiver.stop();
       }
       // The process may end after the stop, and nothing would say that a file was left.
-      await Promise.all(this.acting);
+      await Promise.all([...acting.values()].filter(({ channelId }) => channelId === this.config.channelId).map(({ work }) => work));
     });
   }
 
@@ -421,7 +425,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
       this.logger.error({ ...this.failed(failure), ...context }, 'DICOM message failed; its files are kept for reprocessing or manual recovery');
       return;
     }
-    if (!this.keepsInput(result, context)) await this.applyPostActions(files, context);
+    if (result.ok && !this.keepsInput(result, context)) await this.applyPostActions(files, result.value.messageId, context);
   }
 
   /**
@@ -431,7 +435,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
    * shape, not the current mode, since the mode may have changed since.
    */
   async onMessageDelivered(content: string, messageId: number): Promise<void> {
-    const failures = await this.applyPostActions(filesIn(content), { messageId });
+    const failures = await this.applyPostActions(filesIn(content), messageId, { messageId });
     // Thrown so the queue consumer raises an alert, not only a log line.
     if (failures.length > 0) {
       throw new Error(`DICOM post-action failed for ${String(failures.length)} file(s), left in place: ${failures.join('; ')}`);
@@ -456,19 +460,31 @@ export class DicomReceiver implements SourceConnectorRuntime {
     return result.value.queued === true;
   }
 
-  /** Apply the post-action to each file; the failures, each already logged. */
-  private async applyPostActions(files: readonly string[], context: Readonly<Record<string, unknown>>): Promise<string[]> {
-    const acting = Promise.all(files.filter((f) => f !== '').map((f) => this.applyPostAction(f, context)));
-    this.acting.add(acting);
-    const results = await acting;
-    this.acting.delete(acting);
-    return results.filter((failure) => failure !== null);
+  /**
+   * Apply the post-action to each file; the failures, each already logged. The pipeline and the
+   * queue consumer can both finish a message (D-325). The second gets the result of the first,
+   * since Windows gives no sound answer about a file that is being deleted (#742). A new copy of an
+   * image can have the name of one that is gone, so the file alone does not tell that it is the second.
+   */
+  private async applyPostActions(files: readonly string[], messageId: number, context: Readonly<Record<string, unknown>>): Promise<string[]> {
+    const { channelId } = this.config;
+    const key = JSON.stringify([channelId, messageId, files]);
+    const underWay = acting.get(key);
+    if (underWay !== undefined) return underWay.work;
+    const work = Promise.all(files.filter((f) => f !== '').map((f) => this.applyPostAction(f, context)))
+      .then((results) => results.filter((failure) => failure !== null));
+    acting.set(key, { channelId, work });
+    try {
+      return await work;
+    } finally {
+      acting.delete(key);
+    }
   }
 
   /**
-   * Delete or move one stored file. A file already gone is fine: the pipeline
-   * and the queue consumer can both finish a message (D-325). Anything else
-   * leaves the file where it is, is logged, and is returned.
+   * Delete or move one stored file. A file already gone is fine: an earlier
+   * finish of the message did it. Anything else leaves the file where it is,
+   * is logged, and is returned.
    */
   private async applyPostAction(filePath: string, context: Readonly<Record<string, unknown>>): Promise<string | null> {
     const { postAction, moveToDirectory } = this.config;
