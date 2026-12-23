@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { appendLockClause, codeOnly, skipsLockedRows, unheldRowsReason, withoutLocks } from '../lock-clause.js';
 
 const LOCK = ' FOR UPDATE SKIP LOCKED';
+const BOTH = ['postgresql', 'mysql'] as const;
 
 /** A text of `size` characters or more. The default takes seconds when it is read again from each place in it. */
 const long = (part: string | ((i: number) => string), size = 100_000): string => Array.from({ length: Math.ceil(size / (typeof part === 'string' ? part : part(0)).length) }, (_, i) => (typeof part === 'string' ? part : part(i))).join('');
@@ -180,6 +181,16 @@ describe('withoutLocks', () => {
   });
 
   it.each([
+    ['SELECT id FROM "t" FOR UPDATE OF "t"SKIP LOCKED', 'SELECT id FROM "t" '],
+    ['SELECT id FROM "t" FOR UPDATE OF s."t" , u NOWAIT LIMIT 5', 'SELECT id FROM "t"  LIMIT 5'],
+    ['SELECT id FROM "t" FOR UPDATE OF "t"LIMIT 5', 'SELECT id FROM "t" LIMIT 5'],
+    ['SELECT id FROM "t", "u" FOR UPDATE OF "t"FOR SHARE OF "u"', 'SELECT id FROM "t", "u" '],
+    ['SELECT id FROM aufträge FOR UPDATE OF aufträge SKIP LOCKED', 'SELECT id FROM aufträge '],
+  ])('ends a lock where the word after its last table starts: %s', (query, all) => {
+    expect(withoutLocks(query, 'postgresql')).toBe(all);
+  });
+
+  it.each([
     ['SELECT * FROM t FOR UPDATE SKIP LOCKED', 'SELECT * FROM t '],
     ['SELECT * FROM t for update OF t, u skip locked LIMIT 5', 'SELECT * FROM t  LIMIT 5'],
     ['WITH c AS (SELECT * FROM t FOR UPDATE SKIP LOCKED) SELECT * FROM c', 'WITH c AS (SELECT * FROM t ) SELECT * FROM c'],
@@ -196,7 +207,6 @@ describe('withoutLocks', () => {
 
 // #445: the issue's three cases were run against PostgreSQL 17 and MySQL 8.4 with two transactions; the rest follow the databases' locking rules.
 describe('unheldRowsReason', () => {
-  const BOTH = ['postgresql', 'mysql'] as const;
 
   it.each(BOTH)('names a WITH query whose rows the lock does not hold (%s)', (vendor) => {
     expect(unheldRowsReason('WITH c AS (SELECT id FROM t WHERE NOT done) SELECT * FROM c', vendor)).toMatch(/WITH query/);
@@ -291,6 +301,12 @@ describe('unheldRowsReason', () => {
 });
 
 describe('skipsLockedRows', () => {
+  it.each(BOTH)('sees SKIP LOCKED that touches a quote, and not one in a quote (%s)', (vendor) => {
+    const quote = vendor === 'mysql' ? '`' : '"';
+    expect(skipsLockedRows(`SELECT id FROM t FOR UPDATE OF ${quote}t${quote}SKIP LOCKED`, vendor)).toBe(true);
+    expect(skipsLockedRows("SELECT 'skip locked' FROM t FOR UPDATE", vendor)).toBe(false);
+  });
+
   it('is quick on many comments that are left open', () => {
     expectQuick(() => {
       expect(skipsLockedRows(`SELECT 1 ${long('/* ')}SKIP LOCKED`, 'postgresql')).toBe(true);

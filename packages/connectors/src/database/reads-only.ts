@@ -1,5 +1,5 @@
 import { DATABASE_VENDOR, type DatabaseVendor } from './database-vendor.js';
-import { SELECTS, codeOnly } from './lock-clause.js';
+import { SELECTS, codeOnly, wordsOnly } from './lock-clause.js';
 
 const OWN_LOCK = /\bfor\s+(?:no\s+key\s+)?update\b/gi;
 /** INTO also for SELECT ... INTO. As a column's name such a word is only a doubt. */
@@ -98,7 +98,7 @@ export interface Unpollable {
  */
 export function unpollable(query: string, vendor: DatabaseVendor, marks: 'EACH_ROW' | 'ONCE'): Unpollable | null {
   const code = codeOnly(query, vendor);
-  if (marks === 'ONCE' ? vendor === DATABASE_VENDOR.MYSQL : HAS_OWN_LOCK.test(code)) return null;
+  if (marks === 'ONCE' ? vendor === DATABASE_VENDOR.MYSQL : HAS_OWN_LOCK.test(wordsOnly(query, vendor))) return null;
   const word = statementWord(query, code, vendor);
   return word === null ? null : { word, whatWorks: whatWorks(word, vendor) };
 }

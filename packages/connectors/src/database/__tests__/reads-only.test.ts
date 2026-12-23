@@ -150,8 +150,8 @@ describe('unpollable', () => {
     expect(unpollable("/* /* */ call don't */ SELECT id FROM t -- it's", 'postgresql', 'ONCE')).toBeNull();
   });
 
-  it.each(['UPDATE', 'SHARE'])('is null for a statement with a FOR %s of its own, which gets no lock added, but not for a cursor', (strength) => {
-    const query = `UPDATE t SET done = true WHERE id IN (SELECT id FROM t FOR ${strength} SKIP LOCKED) RETURNING *`;
+  it.each([' FOR UPDATE', ' FOR SHARE', " WHERE s = 'new'FOR UPDATE", ' FOR /* c */ UPDATE'])('is null for a statement with a lock of its own (%s), which gets no lock added, but not for a cursor', (lock) => {
+    const query = `UPDATE t SET done = true WHERE id IN (SELECT id FROM t${lock} SKIP LOCKED) RETURNING *`;
     expect(appendLockClause(query, 'postgresql')).toBe(query.replace('SHARE', 'UPDATE'));
     expect(unpollable(query, 'postgresql', 'EACH_ROW')).toBeNull();
     expect(unpollable(query, 'postgresql', 'ONCE')?.word).toBe('UPDATE');

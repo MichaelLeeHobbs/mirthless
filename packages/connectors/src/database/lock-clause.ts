@@ -76,7 +76,7 @@ export function codeOnly(sql: string, vendor: DatabaseVendor): string {
 }
 
 /** The same with quoted text as a sign, so that a word that touches a quote is still a word: `'x'FOR UPDATE`. */
-const wordsOnly = (sql: string, vendor: DatabaseVendor): string => masked(sql, vendor, '"');
+export const wordsOnly = (sql: string, vendor: DatabaseVendor): string => masked(sql, vendor, '"');
 
 /** Without what can stand after a query: space, semicolons, and the comments that are blank. */
 function codeLength(code: string): number {
@@ -169,7 +169,8 @@ export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = D
   return claims ? locked : `${locked} FOR UPDATE SKIP LOCKED`;
 }
 
-const LOCK_CLAUSE = /\bfor\s+(?:no\s+key\s+update|key\s+share|update|share)\b(?:\s+of\b\s*[\w$."]+(?:\s*,\s*[\w$."]+)*)?(?:\s+(?:nowait|skip\s+locked))?/gi;
+/** A name after OF is a run of quotes or of letters, never both: the next word may touch the quote. */
+const LOCK_CLAUSE = /\bfor\s+(?:no\s+key\s+update|key\s+share|update|share)\b(?:\s+of\b\s*(?:"+|[\w$\u0080-\uffff]+)(?:\s*[.,]\s*(?:"+|[\w$\u0080-\uffff]+))*)?(?:\s*\b(?:nowait|skip\s+locked)\b)?/gi;
 
 /** Whether the query leaves out the rows that another transaction holds. */
 export function skipsLockedRows(query: string, vendor: DatabaseVendor): boolean {
