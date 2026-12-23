@@ -71,6 +71,7 @@ Individual connectors carry their own optional TLS configuration, independent of
 | SMTP destination | `secure: true` (TLS from connect, usually port 465) or `requireTLS: true` (STARTTLS required before sending, usually port 587) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
 | Alert email (system settings, not a connector) | `smtp.secure: true` (TLS from connect) or `smtp.require_tls: true` (STARTTLS required before sending). With `smtp.auth_user` set, STARTTLS is required even with both off | The Node runtime's trust store |
 | EMAIL source | `secure` (default `true`), or `requireTLS: true` (STARTTLS required before the sign-in, usually port 143) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
+| Alert webhook | An `https://` URL | The Node runtime's trust store |
 | FHIR destination | An `https://` base URL | The Node runtime's trust store |
 
 The PEM option shapes are defined in `packages/connectors/src/tls.ts`. For HTTP, Kafka, AMQP, EMAIL and SMTP connectors the channel stores certificate store ids, and the server swaps them for PEM when it deploys the channel (`packages/server/src/services/connector-tls-resolver.ts`); a missing certificate, or one without the private key its role needs, stops the deploy. The Kafka and AMQP property schemas are in `packages/core-models/src/schemas/queue-connector.schema.ts`. The web forms set TLS for HTTP, Kafka, AMQP, EMAIL, SMTP and DATABASE; TCP/MLLP TLS is set through the API, a channel import or an export file.

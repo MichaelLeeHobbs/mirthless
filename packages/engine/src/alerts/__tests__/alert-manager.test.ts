@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { AlertManager } from '../alert-manager.js';
+import { AlertManager, type AlertManagerDeps } from '../alert-manager.js';
 import type { LoadedAlert, ChannelErrorEvent } from '../alert-evaluator.js';
-import type { ActionDispatcherDeps } from '../action-dispatcher.js';
 
 function makeEvent(overrides?: Partial<ChannelErrorEvent>): ChannelErrorEvent {
   return {
@@ -29,15 +28,16 @@ function makeAlert(overrides?: Partial<LoadedAlert>): LoadedAlert {
   };
 }
 
-function makeDeps(): ActionDispatcherDeps {
+function makeDeps(): AlertManagerDeps {
   return {
+    takeBack: () => false,
     logger: { warn: vi.fn() },
     deliver: vi.fn(),
   };
 }
 
 let manager: AlertManager;
-let deps: ActionDispatcherDeps;
+let deps: AlertManagerDeps;
 
 beforeEach(() => {
   vi.clearAllMocks();

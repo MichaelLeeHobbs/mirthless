@@ -1,4 +1,4 @@
-// The six alert values are all strings, so the null, object and bigint rows of
+// The alert values are all strings, so the null, object and bigint rows of
 // the shared rule cannot occur here.
 
 import { describe, it, expect, vi } from 'vitest';

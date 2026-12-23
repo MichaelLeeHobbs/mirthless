@@ -28,7 +28,12 @@ export const ERROR_EVENT_TYPES = [
 ] as const;
 export type ErrorEventType = (typeof ERROR_EVENT_TYPES)[number];
 
-export const ALERT_ACTION_TYPES = ['EMAIL', 'CHANNEL'] as const;
+export const ALERT_ACTION_TYPES = ['EMAIL', 'CHANNEL', 'WEBHOOK'] as const;
+
+export type AlertActionType = (typeof ALERT_ACTION_TYPES)[number];
+
+export const WEBHOOK_METHODS = ['POST', 'PUT'] as const;
+export type WebhookMethod = (typeof WEBHOOK_METHODS)[number];
 
 /** Refused at save, because a pattern that does not compile never matches and its alert never fires. */
 const alertRegexSchema = z.string().superRefine((pattern, ctx) => {
@@ -100,6 +105,59 @@ export type AlertTriggerInput = z.infer<typeof alertTriggerSchema>;
 /** Of an action the alert has, in an update: it is changed in place. One without an id is new, and one that is left out goes. */
 const savedActionId = { id: idSchema.optional() };
 
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+/** What Node writes in a header. */
+const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
+
+/** Of the Standard Webhooks scheme: 24 to 64 random bytes. */
+function isSigningSecret(text: string): boolean {
+  const digits = /^whsec_([A-Za-z0-9+/]+)={0,2}$/.exec(text)?.[1] ?? '';
+  const bytes = Math.floor(digits.length * 3 / 4);
+  return bytes >= 24 && bytes <= 64;
+}
+
+const webhookHeaderSchema = z.object({
+  name: z.string().max(200).regex(HEADER_NAME, 'Not the name of a header'),
+  /** Left out: the stored one is kept. */
+  value: z.string().min(1).max(4_000).regex(HEADER_VALUE, 'A header cannot hold a line break or a character outside Latin-1').optional(),
+});
+
+/**
+ * The URL, the values of the headers, the key and the signing secret are never read back. One that is left out of an
+ * update keeps what is stored, but not for another server (D-528). Null: none.
+ */
+const webhookActionSchema = z.object({
+  ...savedActionId,
+  type: z.literal('WEBHOOK'),
+  url: z.string().min(1).max(2_000).optional(),
+  method: z.enum(WEBHOOK_METHODS),
+  headers: z.array(webhookHeaderSchema).max(20)
+    .refine((headers) => new Set(headers.map(({ name }) => name.toLowerCase())).size === headers.length, 'Each header can be set once'),
+  key: z.string().min(1).max(1_000).nullable().optional(),
+  signingSecret: z.string().refine(isSigningSecret, 'A signing secret is whsec_ and then 24 to 64 random bytes in base64').nullable().optional(),
+  /** It can quote a message, and so hold PHI. */
+  includeErrorText: z.boolean(),
+  /** Also sends once the alert is over (D-529). A channel error has no end, so nothing is sent for one. */
+  whenCleared: z.boolean(),
+  body: z.string().min(1).max(10_000),
+});
+
+export type WebhookActionInput = z.infer<typeof webhookActionSchema>;
+
+/** Of a stored webhook, what may be read. */
+export const webhookPropertiesSchema = z.object({
+  method: z.enum(WEBHOOK_METHODS),
+  host: z.string(),
+  headerNames: z.array(z.string()),
+  hasKey: z.boolean(),
+  hasSigningSecret: z.boolean(),
+  includeErrorText: z.boolean(),
+  whenCleared: z.boolean().default(false),
+  body: z.string(),
+});
+
+export type WebhookProperties = z.infer<typeof webhookPropertiesSchema>;
+
 export const alertActionInputSchema = z.discriminatedUnion('type', [
   z.object({
     ...savedActionId,
@@ -112,6 +170,7 @@ export const alertActionInputSchema = z.discriminatedUnion('type', [
     channelId: idSchema,
     recipients: z.array(z.string()).default([]),
   }),
+  webhookActionSchema,
 ]);
 
 export type AlertActionInput = z.infer<typeof alertActionInputSchema>;

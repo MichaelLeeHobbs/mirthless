@@ -12,9 +12,11 @@ export interface ChannelErrorEvent {
 
 export interface AlertAction {
   readonly id: string;
-  readonly actionType: 'EMAIL' | 'CHANNEL' | 'LOG';
+  readonly actionType: 'EMAIL' | 'CHANNEL' | 'WEBHOOK' | 'LOG';
   readonly recipients: readonly string[];
   readonly properties: Readonly<Record<string, unknown>> | null;
+  /** What only the sender may read, encrypted. */
+  readonly sealed?: string | null;
 }
 
 export interface LoadedAlert {

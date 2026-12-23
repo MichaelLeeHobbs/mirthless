@@ -5,6 +5,7 @@ import type { AlertActionInput, AlertTriggerInput, CreateAlertInput, UpdateAlert
 import { ServiceError } from '../lib/service-error.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
+import { webhookToStore } from '../lib/alert-webhook.js';
 import { db, type DbReader, type DbTransaction } from '../lib/db.js';
 import { alerts, alertChannels, alertActions, alertDeliveries, channelConnectors } from '../db/schema/index.js';
 
@@ -13,6 +14,11 @@ export interface AlertActionDetail {
   readonly actionType: string;
   readonly recipients: ReadonlyArray<string>;
   readonly properties: Record<string, unknown> | null;
+}
+
+/** For the engine only: no answer of the API or backup may hold `sealed`. */
+export interface EnabledAlert extends AlertDetail {
+  readonly actions: ReadonlyArray<AlertActionDetail & { readonly sealed: string | null }>;
 }
 
 /** The last delivery of an action, which did not arrive. */
@@ -96,10 +102,15 @@ async function failuresOf(alertIds: readonly string[]): Promise<ReadonlyMap<stri
   return byAlert;
 }
 
-type ActionRow = Pick<typeof alertActions.$inferSelect, 'actionType' | 'recipients' | 'properties'>;
+type ActionRow = Pick<typeof alertActions.$inferSelect, 'actionType' | 'recipients' | 'properties' | 'sealed'>;
 
-function actionRow(action: AlertActionInput): ActionRow {
-  return { actionType: action.type, recipients: action.recipients, properties: action.type === 'CHANNEL' ? { channelId: action.channelId } : null };
+function actionRow(action: AlertActionInput, before?: Pick<ActionRow, 'properties' | 'sealed'>): ActionRow {
+  if (action.type === 'WEBHOOK') return { actionType: action.type, recipients: [], ...webhookToStore(action, before) };
+  return { actionType: action.type, recipients: action.recipients, properties: action.type === 'CHANNEL' ? { channelId: action.channelId } : null, sealed: null };
+}
+
+function toActionDetail({ id, actionType, recipients, properties }: typeof alertActions.$inferSelect): AlertActionDetail {
+  return { id, actionType, recipients, properties };
 }
 
 const ACTION_ORDER = [asc(alertActions.position), asc(alertActions.id)];
@@ -111,8 +122,8 @@ async function saveActions(tx: DbTransaction, alertId: string, actions: readonly
   if (new Set(kept).size !== kept.length || kept.some((id) => !stored.has(id))) throw new ServiceError('INVALID_INPUT', 'An action has an id that is not one of the alert\'s, or that another has too');
   await tx.delete(alertActions).where(and(eq(alertActions.alertId, alertId), notInArray(alertActions.id, kept)));
   for (const [position, action] of actions.entries()) {
-    const row = actionRow(action);
     const before = action.id === undefined ? undefined : stored.get(action.id);
+    const row = actionRow(action, before);
     if (before === undefined) {
       await tx.insert(alertActions).values({ alertId, position, ...row });
       continue;
@@ -160,12 +171,7 @@ async function fetchAlertDetail(alertId: string): Promise<AlertView> {
     actionCount: actionRows.length,
     trigger,
     channelIds: channelRows.map((c) => c.channelId),
-    actions: actionRows.map((a) => ({
-      id: a.id,
-      actionType: a.actionType,
-      recipients: a.recipients as ReadonlyArray<string>,
-      properties: a.properties,
-    })),
+    actions: actionRows.map(toActionDetail),
     subjectTemplate: row.subjectTemplate,
     bodyTemplate: row.bodyTemplate,
     reAlertIntervalMs: row.reAlertIntervalMs,
@@ -176,7 +182,7 @@ async function fetchAlertDetail(alertId: string): Promise<AlertView> {
 }
 
 /** Ordered, so that an alert that did not change reads the same each time. */
-async function fetchAlertDetailsBatch(reader: DbReader, where: SQL): Promise<AlertDetail[]> {
+async function fetchAlertDetailsBatch(reader: DbReader, where: SQL): Promise<EnabledAlert[]> {
   const rows = await reader
     .select()
     .from(alerts)
@@ -199,14 +205,9 @@ async function fetchAlertDetailsBatch(reader: DbReader, where: SQL): Promise<Ale
     }
   }
 
-  const actionsByAlert = new Map<string, AlertActionDetail[]>();
+  const actionsByAlert = new Map<string, EnabledAlert['actions'][number][]>();
   for (const a of actionRows) {
-    const detail: AlertActionDetail = {
-      id: a.id,
-      actionType: a.actionType,
-      recipients: a.recipients as ReadonlyArray<string>,
-      properties: a.properties,
-    };
+    const detail = { ...toActionDetail(a), sealed: a.sealed };
     const existing = actionsByAlert.get(a.alertId);
     if (existing) {
       existing.push(detail);
@@ -264,7 +265,7 @@ async function notifying<T>(write: Promise<T>): Promise<T> {
 }
 
 /** In one snapshot: an alert read without its channels would be about every channel. */
-function readAlerts(where: SQL): Promise<AlertDetail[]> {
+function readAlerts(where: SQL): Promise<EnabledAlert[]> {
   return db.transaction(async (tx) => {
     await tx.execute(sql.raw(`SET LOCAL statement_timeout = ${String(READ_TIMEOUT_MS)}`));
     return fetchAlertDetailsBatch(tx, where);
@@ -277,7 +278,7 @@ export class AlertService {
     changeListener = listener;
   }
 
-  static async listEnabled(): Promise<Result<AlertDetail[]>> {
+  static async listEnabled(): Promise<Result<EnabledAlert[]>> {
     return tryCatch(() => readAlerts(eq(alerts.enabled, true)));
   }
 
@@ -347,7 +348,8 @@ export class AlertService {
   static async getByIds(ids: readonly string[]): Promise<Result<AlertDetail[]>> {
     return tryCatch(async () => {
       if (ids.length === 0) return [];
-      return readAlerts(inArray(alerts.id, [...ids]));
+      const found = await readAlerts(inArray(alerts.id, [...ids]));
+      return found.map((alert) => ({ ...alert, actions: alert.actions.map(({ sealed: _sealed, ...action }) => action) }));
     });
   }
 

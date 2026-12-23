@@ -87,6 +87,10 @@ const PAGES = {
   'destination-dicom': { url: '/channels/c5', click: 'Destinations', scrollTo: 'Connector Settings' },
   'destination-sftp': { url: '/channels/c7', click: 'Destinations', scrollTo: 'Connector Settings' },
   'message-browser': '/channels/c1/messages',
+  // Names, escapes for what they mean, a Z segment and an embedded document (#351).
+  'message-hl7': { url: '/channels/c1/messages', click: ['48211'], scrollTo: 'Fields' },
+  'message-hl7-find': { url: '/channels/c1/messages', click: ['48211'], fill: { 'Find a field': 'OBX.5' }, scrollTo: 'Fields' },
+  'message-hl7-text': { url: '/channels/c1/messages', click: ['48211', 'Text'], scrollTo: 'Fields' },
   'message-script-log': { url: '/channels/c1/messages', click: ['48210'] },
   'message-delete': { url: '/channels/c1/messages', click: ['48210', 'Delete'] },
   'message-delete-dicom': { url: '/channels/c5/messages', click: ['48210', 'Delete'] },
@@ -158,6 +162,7 @@ const PAGES = {
   'alert-error-rate': { url: '/alerts/a4', scrollTo: 'Trigger' },
   'alert-channels': { url: '/alerts/a1', scrollTo: 'Trigger' },
   'alert-actions': { url: '/alerts/a1', scrollTo: 'Actions' },
+  'alert-webhook': { url: '/alerts/a5', scrollTo: 'Actions' },
   'alert-templates': { url: '/alerts/a1', keys: 'End' },
   'code-templates': '/code-templates',
   'code-templates-failed': { url: '/code-templates', fail: '/code-templates/libraries' },

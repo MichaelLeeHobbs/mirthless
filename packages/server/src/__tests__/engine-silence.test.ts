@@ -4,16 +4,17 @@ import { describe, it, expect, vi } from 'vitest';
 import { EngineManager, type DeployedChannel } from '../engine.js';
 
 function fakeDeployed(state: string, lastAt: number): {
-  deployed: DeployedChannel; checkSilence: ReturnType<typeof vi.fn>;
+  deployed: DeployedChannel; checkSilence: ReturnType<typeof vi.fn>; endSilence: ReturnType<typeof vi.fn>;
 } {
   const checkSilence = vi.fn();
+  const endSilence = vi.fn();
   const deployed = {
     channelId: `id-${state}`,
     runtime: { getState: () => state },
-    alertManager: { checkSilence },
-    activity: { lastAt },
+    alertManager: { checkSilence, endSilence },
+    activity: { lastAt, received: false },
   } as unknown as DeployedChannel;
-  return { deployed, checkSilence };
+  return { deployed, checkSilence, endSilence };
 }
 
 function runtimes(engine: EngineManager): Map<string, DeployedChannel> {
@@ -29,6 +30,20 @@ describe('EngineManager.checkSilentChannels', () => {
     engine.checkSilentChannels(5_000);
 
     expect(checkSilence).toHaveBeenCalledWith('id-STARTED', 1_000, 5_000);
+  });
+
+  it('says once that a silence is over after a message, and not after a start alone', () => {
+    const engine = new EngineManager();
+    const { deployed, endSilence } = fakeDeployed('STARTED', 1_000);
+    runtimes(engine).set(deployed.channelId, deployed);
+
+    engine.checkSilentChannels(5_000);
+    expect(endSilence).not.toHaveBeenCalled();
+    deployed.activity.received = true;
+    engine.checkSilentChannels(6_000);
+    engine.checkSilentChannels(7_000);
+
+    expect(endSilence).toHaveBeenCalledExactlyOnceWith('id-STARTED', 6_000);
   });
 
   it('restarts the silence clock of a channel that is not started', () => {
