@@ -3,7 +3,7 @@ import { PgBoss } from 'pg-boss';
 import { tryCatch } from 'stderr-lib';
 import { config } from '../config/index.js';
 import { PG_BOSS_SCHEMA } from '../db/runtime-role.js';
-import { buildDbSslConfig } from './db.js';
+import { buildDbSslConfig, DB_KEEP_ALIVE } from './db.js';
 import logger from './logger.js';
 
 let boss: PgBoss | null = null;
@@ -41,6 +41,8 @@ export async function startQueue(): Promise<PgBoss> {
     // the database, which the server's role does not have (D-307).
     createSchema: false,
     ...(ssl ? { ssl } : {}),
+    // Not among pgboss's options, but it hands all of them to its pg.Pool.
+    ...DB_KEEP_ALIVE,
   });
 
   instance.on('error', (err: Error) => {

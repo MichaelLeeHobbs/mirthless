@@ -757,7 +757,7 @@ A FHIR destination posted whatever the message held to `<baseUrl>/<resourceType>
 
 ## A server stop no longer delivers a send to another channel twice (#401)
 
-A CHANNEL destination waits for its target's pipeline, so a stop in between left a message open in each channel: the next start ran the target's and sent again, and the target delivered both. A send now finds the message the target recorded for it and reads as that message did (D-403). This works for sends made after the upgrade: a message left open by a stop before it is sent again once, as before. Give each channel that sends to another a dependency on it, so the target starts first. A target channel whose storage mode keeps raw content (Development, Production or Raw) now keeps the source map of a message it receives from a Channel Writer as well: one small row (channel and message ids, no message content) for each message.
+A CHANNEL destination waits for its target's pipeline, so a stop in between left a message open in each channel: the next start ran the target's and sent again, and the target delivered both. A send now finds the message the target recorded for it and reads what the target's response mode answers for that message (D-403, D-480). This works for sends made after the upgrade: a message left open by a stop before it is sent again once, as before. Give each channel that sends to another a dependency on it, so the target starts first. A target channel whose storage mode keeps raw content (Development, Production or Raw) now keeps the source map of a message it receives from a Channel Writer as well: one small row (channel and message ids, no message content) for each message.
 
 ## A DATABASE source warns when its lock may hold nothing (#445)
 
@@ -892,7 +892,7 @@ A new import also adds `charset=UTF-8` to the Content-Type of an HTTP Sender and
 
 The Mirth importer now reads the options after the `?` of a Database Reader's or Writer's JDBC URL. One that asks for TLS turns TLS on, one that names a PostgreSQL schema, or another server or database, imports the channel disabled, and the preview names the others. An import before this release left them all out and said nothing, and channels already imported do not change. Check the DATABASE connectors of the channels you imported from Mirth, against their URL there:
 
-- `sslmode`, `ssl`, `sslMode`, `useSSL`, `requireSSL` or `verifyServerCertificate` in the URL, unless its value turns TLS off (`disable`, `DISABLED`, `false`): turn on TLS for the connector (**Encrypt the connection (TLS)**). Mirth's drivers also use TLS when the server offers it and the URL says nothing, so turn it on for every database on another machine that has it. The connector refuses a certificate that Node does not trust, or that is for another host name than the one in **Host**; for one of a private CA, see [TLS and PHI](tls-and-phi.md#connectors-with-a-tls-switch-but-no-certificate-options);
+- `sslmode`, `ssl`, `sslMode`, `useSSL`, `requireSSL` or `verifyServerCertificate` in the URL, unless its value turns TLS off (`disable`, `DISABLED`, `false`): turn on TLS for the connector (**Encrypt the connection (TLS)**). Mirth's PostgreSQL and MySQL drivers also use TLS when the server offers it and the URL says nothing, so turn it on for each of those databases on another machine, as an import now does (D-476). The connector refuses a certificate that Node does not trust, or that is for another host name than the one in **Host**; for one of a private CA, see [TLS and PHI](tls-and-phi.md#connectors-with-a-tls-switch-but-no-certificate-options);
 - `currentSchema`, or `search_path` in `options`: write the schema before each table name in the SQL (`lab.orders`), or set it as the database user's default. Without it the connector uses the user's default schema;
 - `dbname`, or for PostgreSQL also `host` or `port`: Mirth used that database or server, and the connector uses the one before the `?`. Correct it;
 - any other option, such as `serverTimezone` or `sessionVariables`: check what it changes.
@@ -921,7 +921,7 @@ The answer to `httpFetch`, and to an HTTP destination with `scheme` HTTPS or a T
 
 ## A DICOM Sender refuses an image whose UID is too long (D-423, #482)
 
-An image whose SOP Instance UID or SOP Class UID has more than the 64 characters DICOM allows was sent under the first 64 of them, and could read SENT. It is now an ERROR that says which UID is too long, and nothing is sent. The message is not retried and does not hold its queue. Only broken software makes such UIDs, and the DICOM Listener already refuses an image with such a SOP Instance UID, so this is mostly about files from elsewhere: have the system that made one give it a valid UID.
+An image whose SOP Instance UID or SOP Class UID has more than the 64 characters DICOM allows was sent under the first 64 of them, and could read SENT. It is now an ERROR that says which UID is too long, and nothing is sent. The message is not retried and does not hold its queue. Only broken software makes such UIDs, and the DICOM Listener already refuses an image with such a SOP Instance UID, so this is mostly about files from elsewhere: have the system that made one give it a valid UID. The same goes for a UID with other characters than digits and dots, which the Sender and the Listener now refuse as well (D-475, #565).
 
 ## A MySQL connection over TLS checks the host name in the certificate (D-424)
 
@@ -1066,6 +1066,10 @@ With queue mode On Failure a new message now waits behind those on the queue, so
 
 `routeMessage` no longer throws for an error in the target: it gives `success: false`, so a script that should fail on it needs `if (!r.success) throw new Error(r.error)`. An error that the target's response mode does not report now shows and alerts only in the target, also for a CHANNEL destination, so give such a target an alert of its own.
 
+## Response mode None sends no response (D-493, #416)
+
+An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode. An HTTP source sent what the first destination was answered as its body, and now sends the status code alone.
+
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 
 An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose compressed data is damaged, is not stored, and the message is an ERROR: final after a 2xx, retried after any other status. All HTTP and FHIR destinations now send the same way, so a failed send names its cause (`connect ECONNREFUSED ...`) in place of `fetch failed`. See [HTTP](../user/connector-reference.md#http).
@@ -1193,7 +1197,3 @@ a bad upgrade:
 Because rollback means a database restore, **the pre-upgrade `pg_dump` is mandatory** —
 do not skip step 2 of the upgrade. Test upgrades in staging first whenever a release
 includes migrations.
-
-## Response mode None sends no response (D-493, #416)
-
-An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode.

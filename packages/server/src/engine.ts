@@ -248,8 +248,7 @@ export function toSourceOutcome(
 
 /** `toSourceOutcome` for a message that another channel handed on. */
 export function toHandOffOutcome(processed: Parameters<typeof toSourceOutcome>[0], responseMode: string): SourceDispatchOutcome {
-  const answered = responseMode === RESPONSE_MODE.NONE ? { ...processed, response: undefined } : processed;
-  return toSourceOutcome(answered, handOffMode(responseMode));
+  return toSourceOutcome(processed, handOffMode(responseMode));
 }
 
 /** What a deploy, JavaScript Reader or JavaScript Writer script runs on. */
@@ -455,6 +454,7 @@ export async function processBatch(content: string, run: BatchRun): Promise<Resu
 }
 
 export function toResponseSource(responseMode: string, responseConnectorName: string | null): ResponseSource | undefined {
+  if (responseMode === RESPONSE_MODE.NONE) return { kind: 'NONE' };
   if (responseMode === 'POSTPROCESSOR') return { kind: 'POSTPROCESSOR' };
   if (responseMode === 'DESTINATION' && responseConnectorName) {
     return { kind: 'DESTINATION', destinationName: responseConnectorName };

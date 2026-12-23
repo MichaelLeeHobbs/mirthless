@@ -87,6 +87,21 @@ describe('X12Message', () => {
     expect(() => msg.set('NM1', 'x')).toThrow(/not the whole segment/);
   });
 
+  it.each([
+    ['an element', 'NM1.1001'], ['a component', 'EQ.4.65537'],
+  ])('refuses to write to %s that no segment has, and leaves the text as it was (#705)', (_what, path) => {
+    const msg = X12Message.parse(X12_270);
+    expect(() => { msg.set(path, 'x'); }).toThrow(`Cannot write to "${path}"`);
+    expect(msg.toString()).toBe(X12_270);
+    expect(msg.get(path)).toBeUndefined();
+  });
+
+  it('writes up to the highest element', () => {
+    const msg = X12Message.parse(X12_270);
+    msg.set('NM1.1000', 'x');
+    expect(msg.get('NM1.1000')).toBe('x');
+  });
+
   it('deletes a segment or empties an element, and ignores paths that are not there', () => {
     const msg = X12Message.parse(X12_270);
     msg.delete('NM1[2]');

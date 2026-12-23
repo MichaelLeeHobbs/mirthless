@@ -1,3 +1,5 @@
+import { refuseFarPosition } from './written-position.js';
+
 /** ISA is fixed width: 106 characters, the last being the segment terminator. */
 const ISA_LENGTH = 106;
 const ELEMENT_SEPARATOR_AT = 3;
@@ -101,6 +103,7 @@ export class X12Message {
     if (!segment) throw new Error(`X12 message has no ${p.segment}[${String(p.occurrence)}] segment`);
     if (p.element === undefined) throw new Error(`Set an element of ${p.segment}, not the whole segment`);
     this.checkValue(value, p.component !== undefined);
+    refuseFarPosition(path, p.element, [p.component]);
     while (segment.length <= p.element) segment.push('');
     if (p.component === undefined) {
       segment[p.element] = value;

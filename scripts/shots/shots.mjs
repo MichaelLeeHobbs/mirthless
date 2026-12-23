@@ -58,6 +58,7 @@ const PAGES = {
   'source-kafka': { url: '/channels/c8', click: 'Source' },
   'destination-amqp': { url: '/channels/c8', click: 'Destinations' },
   'source-javascript': { url: '/channels/c9', click: 'Source' },
+  'source-response': { url: '/channels/c4', click: 'Source', scrollTo: 'Response Settings' },
   'destination-javascript': { url: '/channels/c9', click: 'Destinations' },
   'source-delimited': { url: '/channels/c6', click: ['Source', 'Source Transformer'], scrollTo: 'Source Transformer' },
   'source-hl7': { url: '/channels/c1', click: ['Source', 'Source Transformer'], scrollTo: 'HL7 v2 settings' },

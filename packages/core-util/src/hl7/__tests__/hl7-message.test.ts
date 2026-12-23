@@ -170,6 +170,42 @@ describe('set', () => {
   });
 });
 
+describe('a write to a position no message has (#705)', () => {
+  it.each([
+    ['a field', 'PID.1001', 'field number a script can write to is 1000'],
+    ['a field of a segment that is not there', 'ZZZ.200000', 'field number a script can write to is 1000'],
+    ['a repetition', 'PID.3[65537]', 'number of a part of a field a script can write to is 65536'],
+    ['a component', 'PID.5.65537', 'number of a part of a field a script can write to is 65536'],
+    ['a subcomponent', 'PID.5.1.65537', 'number of a part of a field a script can write to is 65536'],
+  ])('refuses %s and leaves the message as it was', (_what, path, limit) => {
+    const msg = Hl7Message.parse(ADT_A01);
+    const before = msg.toString();
+
+    expect(() => { msg.set(path, 'x'); }).toThrow(`Cannot write to "${path}": the highest ${limit}`);
+    expect(() => { msg.setText(path, 'x'); }).toThrow(`Cannot write to "${path}": the highest ${limit}`);
+    expect(msg.toString()).toBe(before);
+  });
+
+  it('still reads and deletes nothing there', () => {
+    const msg = Hl7Message.parse(ADT_A01);
+    const before = msg.toString();
+
+    msg.delete('PID.200000');
+    expect(msg.get('PID.200000')).toBeUndefined();
+    expect(msg.toString()).toBe(before);
+  });
+
+  it('writes up to the highest field and part', () => {
+    const msg = Hl7Message.parse(ADT_A01);
+
+    msg.set('ZZZ.1000', 'last');
+    msg.set('OBX.5[1].65536', 'sample');
+    const again = Hl7Message.parse(msg.toString());
+    expect(again.get('ZZZ.1000')).toBe('last');
+    expect(again.get('OBX.5.65536')).toBe('sample');
+  });
+});
+
 describe('delete', () => {
   it('deletes a field value', () => {
     const msg = Hl7Message.parse(ADT_A01);
