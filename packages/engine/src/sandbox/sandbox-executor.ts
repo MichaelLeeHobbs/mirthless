@@ -446,7 +446,7 @@ globalThis.__build = function (hostDispatch, payload) {
     for (;;) {
       var next = dispatch('io.next');
       if (next === '') { return; }
-      var t = parse(next);
+      var t = JSON.parse(next);
       var resolve = pendingIo[t[0]];
       delete pendingIo[t[0]];
       if (resolve) { resolve(t[1]); }
