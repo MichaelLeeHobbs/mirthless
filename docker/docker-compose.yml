@@ -32,12 +32,15 @@ services:
 
   mail-test:
     # GreenMail: SMTP (3025) + IMAP (3143) in one container for mail connectors.
+    # Its STARTTLS certificate is self-signed, and the mail clients take STARTTLS
+    # wherever it is offered and refuse that certificate, so it is off.
     image: greenmail/standalone:2.1.18
     container_name: galvanigraph-mail-test
     profiles: ["test"]
     environment:
       GREENMAIL_OPTS: >-
         -Dgreenmail.setup.test.all
+        -Dgreenmail.setup.starttlsenabled=false
         -Dgreenmail.hostname=0.0.0.0
         -Dgreenmail.users=mirth:mirthpw@example.com
     ports:
