@@ -1163,6 +1163,10 @@ An alert email that failed, or an alert that could not go into its target channe
 - **Events:** `ALERT_DELIVERY_FAILED` is new. `ALERT_SENT` is written once for an email, when it was sent or given up.
 - **API:** the actions of `PUT /alerts/:id` take the `id` that `GET` gives them. Send it, or the action counts as a new one, which loses its mark and ends a try that waits.
 
+## A message export takes the filters of the message list (#835)
+
+`GET /api/v1/channels/:id/messages/export` took `startDate` and `endDate`, and left out any other filter without a word. It now takes what the list takes, `receivedFrom` and `receivedTo` among them, and answers 400 to a parameter it does not know: change a script that sends the old names. Both the export and the list, `GET /api/v1/channels/:id/messages`, answer 400 to a `metaDataValue` without a `metaDataColumn`, which the list used to ignore.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

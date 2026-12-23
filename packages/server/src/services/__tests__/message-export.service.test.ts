@@ -10,13 +10,6 @@ vi.mock('../../lib/content-crypto.js', () => ({
   decryptIfEncrypted: (v: string | null) => ({ ok: true, value: v, error: null }),
 }));
 
-vi.mock('drizzle-orm', () => ({
-  sql: Object.assign(
-    (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values, type: 'sql' }),
-    { join: (items: unknown[], sep: unknown) => ({ items, sep, type: 'sql_join' }) },
-  ),
-}));
-
 const { MessageExportService } = await import('../message-export.service.js');
 
 function baseQuery(overrides?: Record<string, unknown>): never {
