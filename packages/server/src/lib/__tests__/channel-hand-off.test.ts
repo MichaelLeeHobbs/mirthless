@@ -15,12 +15,12 @@ const SENT_NOW = ok<DestinationResponse>({ status: 'SENT', content: 'messageId=4
 type State = { readonly processed: boolean; readonly status: string | null } | null;
 
 function storeWith(recorded: Result<string | null>, states: readonly Result<State>[] = [], overrides: Partial<HandOffStore> = {}): HandOffStore {
-  const sourceState = vi.fn<HandOffStore['sourceState']>();
-  for (const state of states) sourceState.mockResolvedValueOnce(state);
+  const reported = vi.fn<HandOffStore['reported']>();
+  for (const state of states) reported.mockResolvedValueOnce(state);
   return {
     handedTo: vi.fn(async () => recorded),
     forget: vi.fn(async () => ok(undefined)),
-    sourceState,
+    reported,
     isStarted: vi.fn(() => true),
     onRepeat: vi.fn(),
     onUnread: vi.fn(),
@@ -96,7 +96,7 @@ describe('sendOnce', () => {
     expect(await sendOnce(send, store)).toEqual(ok({ status: 'SENT', content: 'messageId=40' }));
 
     expect(send.send).not.toHaveBeenCalled();
-    expect(store.sourceState).toHaveBeenCalledWith(TARGET, 40);
+    expect(store.reported).toHaveBeenCalledWith(TARGET, 40);
     expect(store.onRepeat).toHaveBeenCalledExactlyOnceWith(KEY, { channelId: TARGET, messageId: 40 });
     expect(store.forget).toHaveBeenCalledOnce();
   });
@@ -139,12 +139,12 @@ describe('sendOnce', () => {
     const send = channelSend({ target: SENDER });
 
     expect(await sendOnce(send, store)).toEqual(SENT_NOW);
-    expect(store.sourceState).not.toHaveBeenCalled();
+    expect(store.reported).not.toHaveBeenCalled();
   });
 
   it.each<[string, Partial<HandOffStore>]>([
     ['what the target recorded', { handedTo: vi.fn(async () => failed<string | null>('db down')) }],
-    ["the target message's state", { sourceState: vi.fn(async () => failed<State>('db down')) }],
+    ["the target message's state", { reported: vi.fn(async () => failed<State>('db down')) }],
   ])('sends, and says so, when %s cannot be read', async (_what, overrides) => {
     const store = storeWith(ok(RECORDED), [], overrides);
     const send = channelSend();

@@ -23,6 +23,15 @@ export interface CreateMessageResult {
   readonly correlationId: string;
 }
 
+export interface StoredSourceState {
+  readonly processed: boolean;
+  readonly status: string | null;
+  /** A destination of the message has been tried. */
+  readonly routed: boolean;
+  /** The response mode the channel was last deployed with; null when it never was. */
+  readonly responseMode: string | null;
+}
+
 export interface ChannelStatistics {
   readonly channelId: string;
   readonly entries: readonly MessageStatistic[];
@@ -205,14 +214,21 @@ export class MessageService {
     });
   }
 
-  /** Whether a message is finished and its source's status, or null when there is no such message. */
+  /** Null when there is no such message. */
   static async sourceState(
     channelId: string,
     messageId: number,
-  ): Promise<Result<{ readonly processed: boolean; readonly status: string | null } | null>> {
+  ): Promise<Result<StoredSourceState | null>> {
     return tryCatch(async () => {
       const [row] = await db
-        .select({ processed: messages.processed, status: connectorMessages.status })
+        .select({
+          processed: messages.processed,
+          status: connectorMessages.status,
+          routed: sql<boolean>`EXISTS (
+            SELECT 1 FROM connector_messages d
+            WHERE d.channel_id = ${channelId} AND d.message_id = ${messageId} AND d.meta_data_id > 0 AND d.status <> 'RECEIVED')`,
+          responseMode: sql<string | null>`(SELECT channel->>'responseMode' FROM channel_deployments WHERE channel_id = ${channelId})`,
+        })
         .from(messages)
         .leftJoin(connectorMessages, and(
           eq(connectorMessages.channelId, messages.channelId),

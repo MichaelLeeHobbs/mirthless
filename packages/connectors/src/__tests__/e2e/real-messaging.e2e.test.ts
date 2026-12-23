@@ -199,9 +199,9 @@ describe('a channel hand-off to a target where a destination fails (#414)', () =
     channel.store.connectorMessages.find((m) => m.metaDataId === metaDataId)?.status;
 
   it.each([
-    ['answers before its destinations, from the queue', true, 'ALWAYS', 'with an error that its response mode does not report'],
-    ['reports the failure, after a direct send that queues on failure', false, 'ON_FAILURE', 'with an ERROR status'],
-  ] as const)('reads ERROR in the sender and is not sent again when the target %s', async (_how, answersBeforeDestinations, queueMode, why) => {
+    ['SENT', 'answers before its destinations, from the queue (#582)', true, 'ALWAYS', CONTENT_TYPE.RESPONSE, 'messageId=1'],
+    ['ERROR', 'reports the failure, after a direct send that queues on failure', false, 'ON_FAILURE', CONTENT_TYPE.ERROR, 'recorded message 1 with an ERROR status'],
+  ] as const)('reads %s in the sender and is not sent again when the target %s', async (status, _how, answersBeforeDestinations, queueMode, contentType, text) => {
     const CH_A = `00000000-0000-0000-0000-handoff${answersBeforeDestinations ? 'b' : 'r'}000a`;
     const CH_B = `00000000-0000-0000-0000-handoff${answersBeforeDestinations ? 'b' : 'r'}000b`;
     const sink = new CaptureDestination();
@@ -220,15 +220,15 @@ describe('a channel hand-off to a target where a destination fails (#414)', () =
       source: mllpSource(port),
       destinations: [{
         metaDataId: 1, name: 'To B', queueMode, retryIntervalMs: 50,
-        connector: new ChannelDispatcher({ targetChannelId: CH_B, waitForResponse: true }),
+        connector: new ChannelDispatcher({ targetChannelId: CH_B, waitForResponse: false }),
       }],
     });
     deployed.push(sender, target);
 
     await sendMllp(port, HL7_ADT);
-    await vi.waitFor(() => { expect(statusOf(sender, 1)).toBe('ERROR'); }, DELIVERY_WAIT);
+    await vi.waitFor(() => { expect(statusOf(sender, 1)).toBe(status); }, DELIVERY_WAIT);
 
-    expect(sender.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toContain(`recorded message 1 ${why}`);
+    expect(sender.store.contentOf(1, 1, contentType)).toContain(text);
     expect(target.store.messageCount()).toBe(1);
     expect(sink.received).toHaveLength(1);
   });

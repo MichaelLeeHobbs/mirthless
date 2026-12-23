@@ -7,7 +7,8 @@ import type { ChannelFormData } from '../../../pages/ChannelEditorPage.js';
 
 /**
  * The engine reports an error before routing in every mode. The last three are
- * stored for compatibility and are answered like "After destinations".
+ * stored for compatibility and are answered like "After destinations", but for "None" to a
+ * channel that hands a message on (D-480).
  */
 const RESPONSE_MODES: ReadonlyArray<{ readonly value: string; readonly label: string }> = [
   { value: 'AUTO_AFTER_DESTINATIONS', label: 'After destinations' },
@@ -21,7 +22,8 @@ const RESPONSE_MODES: ReadonlyArray<{ readonly value: string; readonly label: st
 const RESPONSE_MODE_HELP =
   'After destinations: a failed destination is reported to the sender as an error, so the sender may resend. '
   + 'After source transformer or On receipt: the sender gets a success once the message is accepted; '
-  + 'a failed destination is recorded and alerted but not reported back.';
+  + 'a failed destination is recorded and alerted but not reported back. '
+  + 'None: a channel or script that hands a message to this one is told of no failure at all, so alert on this channel.';
 
 interface ResponseSettingsSectionProps {
   readonly control: Control<ChannelFormData>;
