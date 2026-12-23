@@ -6,7 +6,7 @@ import type { ActionDispatcherDeps } from '../action-dispatcher.js';
 function makeEvent(overrides?: Partial<ChannelErrorEvent>): ChannelErrorEvent {
   return {
     channelId: 'ch-001',
-    errorType: 'SOURCE_CONNECTOR',
+    errorTypes: ['SOURCE_CONNECTOR'],
     errorMessage: 'Connection refused',
     timestamp: 1000,
     ...overrides,
@@ -235,7 +235,7 @@ describe('AlertManager.handleEvent', () => {
       trigger: { type: 'CHANNEL_ERROR', errorTypes: ['DESTINATION_CONNECTOR'], regex: null },
     })]);
 
-    await manager.handleEvent(makeEvent({ errorType: 'SOURCE_CONNECTOR' }));
+    await manager.handleEvent(makeEvent({ errorTypes: ['SOURCE_CONNECTOR'] }));
 
     expect(deps.logger.warn).not.toHaveBeenCalled();
   });

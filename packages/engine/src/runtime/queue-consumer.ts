@@ -480,7 +480,7 @@ export class QueueConsumer {
     if (!this.config.onError) return;
     await this.config.onError({
       channelId: this.config.channelId,
-      errorType: 'DESTINATION_CONNECTOR',
+      errorTypes: ['DESTINATION_CONNECTOR'],
       errorMessage,
       timestamp: Date.now(),
     });

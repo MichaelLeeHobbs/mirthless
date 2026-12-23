@@ -4,7 +4,7 @@ import { evaluateAlerts, type ChannelErrorEvent, type LoadedAlert } from '../ale
 function makeEvent(overrides?: Partial<ChannelErrorEvent>): ChannelErrorEvent {
   return {
     channelId: 'ch-001',
-    errorType: 'SOURCE_CONNECTOR',
+    errorTypes: ['SOURCE_CONNECTOR'],
     errorMessage: 'Connection refused',
     timestamp: Date.now(),
     ...overrides,
@@ -33,7 +33,7 @@ function makeAlert(overrides?: Partial<LoadedAlert>): LoadedAlert {
 
 describe('evaluateAlerts', () => {
   it('matches alert with ANY error type', () => {
-    const event = makeEvent({ errorType: 'SOURCE_CONNECTOR' });
+    const event = makeEvent({ errorTypes: ['SOURCE_CONNECTOR'] });
     const alerts = [makeAlert()];
 
     const matched = evaluateAlerts(event, alerts);
@@ -41,7 +41,7 @@ describe('evaluateAlerts', () => {
   });
 
   it('matches alert with specific error type', () => {
-    const event = makeEvent({ errorType: 'SOURCE_CONNECTOR' });
+    const event = makeEvent({ errorTypes: ['SOURCE_CONNECTOR'] });
     const alerts = [makeAlert({
       trigger: { type: 'CHANNEL_ERROR', errorTypes: ['SOURCE_CONNECTOR'], regex: null },
     })];
@@ -51,7 +51,7 @@ describe('evaluateAlerts', () => {
   });
 
   it('does not match alert with non-matching error type', () => {
-    const event = makeEvent({ errorType: 'SOURCE_CONNECTOR' });
+    const event = makeEvent({ errorTypes: ['SOURCE_CONNECTOR'] });
     const alerts = [makeAlert({
       trigger: { type: 'CHANNEL_ERROR', errorTypes: ['DESTINATION_CONNECTOR'], regex: null },
     })];
@@ -150,13 +150,34 @@ describe('evaluateAlerts', () => {
   });
 
   it('matches with multiple error types in trigger', () => {
-    const event = makeEvent({ errorType: 'DESTINATION_FILTER' });
+    const event = makeEvent({ errorTypes: ['DESTINATION_FILTER'] });
     const alerts = [makeAlert({
       trigger: { type: 'CHANNEL_ERROR', errorTypes: ['SOURCE_CONNECTOR', 'DESTINATION_FILTER'], regex: null },
     })];
 
     const matched = evaluateAlerts(event, alerts);
     expect(matched).toHaveLength(1);
+  });
+
+  it.each<[ChannelErrorEvent['errorTypes'], string, boolean]>([
+    [['PREPROCESSOR_SCRIPT'], 'SOURCE_CONNECTOR', true],
+    [['SOURCE_FILTER'], 'SOURCE_CONNECTOR', true],
+    [['SOURCE_TRANSFORMER'], 'SOURCE_CONNECTOR', true],
+    [['POSTPROCESSOR_SCRIPT'], 'SOURCE_CONNECTOR', true],
+    [['DESTINATION_FILTER'], 'DESTINATION_CONNECTOR', true],
+    [['DESTINATION_TRANSFORMER'], 'DESTINATION_CONNECTOR', true],
+    [['SOURCE_FILTER'], 'DESTINATION_CONNECTOR', false],
+    [['DESTINATION_FILTER'], 'SOURCE_CONNECTOR', false],
+    [['SOURCE_FILTER'], 'SOURCE_TRANSFORMER', false],
+    [['SOURCE_CONNECTOR'], 'SOURCE_FILTER', false],
+    [['DEPLOY_SCRIPT'], 'SOURCE_CONNECTOR', false],
+    [['DEPLOY_SCRIPT'], 'DEPLOY_SCRIPT', true],
+    [['DEPLOY_SCRIPT'], 'UNDEPLOY_SCRIPT', false],
+    [['DESTINATION_FILTER', 'DESTINATION_CONNECTOR'], 'DESTINATION_FILTER', true],
+  ])('a failure in %j is for an alert on %s: %s', (raised, wanted, matches) => {
+    const alerts = [makeAlert({ trigger: { type: 'CHANNEL_ERROR', errorTypes: [wanted], regex: null } })];
+
+    expect(evaluateAlerts(makeEvent({ errorTypes: raised }), alerts)).toEqual(matches ? alerts : []);
   });
 
   it('handles regex with special characters', () => {

@@ -115,7 +115,7 @@ function defaultAlertBody(alert: LoadedAlert, event: ChannelErrorEvent): string 
   return [
     `Alert: ${alert.name}`,
     `Channel: ${event.channelId}`,
-    `Error Type: ${event.errorType}`,
+    `Error Type: ${event.errorTypes.join(', ')}`,
     `Error: ${event.errorMessage}`,
     `Time: ${alertTime(event.timestamp) ?? 'invalid timestamp'}`,
   ].join('\n');
@@ -138,7 +138,7 @@ export function substituteAlertTemplate(
     alertName: alert.name,
     channelName: channelName ?? event.channelId,
     channelId: event.channelId,
-    errorType: event.errorType,
+    errorType: event.errorTypes.join(', '),
     errorMessage: event.errorMessage,
     timestamp: alertTime(event.timestamp),
   };

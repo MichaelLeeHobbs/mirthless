@@ -6,7 +6,7 @@ import { ALERT_TEMPLATE_VARIABLES } from '@galvanigraph/core-models';
 function makeEvent(overrides?: Partial<ChannelErrorEvent>): ChannelErrorEvent {
   return {
     channelId: 'ch-001',
-    errorType: 'SOURCE_CONNECTOR',
+    errorTypes: ['SOURCE_CONNECTOR'],
     errorMessage: 'Connection refused',
     timestamp: 1709337600000,
     ...overrides,
@@ -42,7 +42,7 @@ beforeEach(() => {
 
 describe('substituteAlertTemplate', () => {
   const alert = makeAlert({ name: 'My Alert' });
-  const event = makeEvent({ channelId: 'ch-test', errorType: 'SOURCE_CONNECTOR', errorMessage: 'Timeout' });
+  const event = makeEvent({ channelId: 'ch-test', errorTypes: ['SOURCE_CONNECTOR'], errorMessage: 'Timeout' });
 
   it('substitutes ${alertName}', () => {
     expect(substituteAlertTemplate('Alert: ${alertName}', alert, event)).toBe('Alert: My Alert');
@@ -52,8 +52,10 @@ describe('substituteAlertTemplate', () => {
     expect(substituteAlertTemplate('Ch: ${channelId}', alert, event)).toBe('Ch: ch-test');
   });
 
-  it('substitutes ${errorType}', () => {
+  it('substitutes ${errorType}, with each stage of a message that failed in several', () => {
     expect(substituteAlertTemplate('Type: ${errorType}', alert, event)).toBe('Type: SOURCE_CONNECTOR');
+    const several = makeEvent({ errorTypes: ['DESTINATION_FILTER', 'DESTINATION_CONNECTOR'] });
+    expect(substituteAlertTemplate('Type: ${errorType}', alert, several)).toBe('Type: DESTINATION_FILTER, DESTINATION_CONNECTOR');
   });
 
   it('substitutes ${errorMessage}', () => {

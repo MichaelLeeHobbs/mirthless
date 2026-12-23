@@ -46,7 +46,7 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 | MON-ALT-14 | The system shall keep every channel an alert covers when someone edits the alert, one that is deleted or that they cannot see included, unless they take that channel off or change the alert to all channels. | P1 | Test | Proposed |
 
 - MON-ALT-01: source: docs/user/capabilities.md "Alert by email on channel errors" (Yes); D-060, D-122, D-132, D-228; a queued delivery alerts on the first failure of a streak, not when retries run out (D-230).
-- MON-ALT-02: source: docs/user/capabilities.md "Scope an alert to one connector or error stage" (No); ROADMAP N15; docs/design/13-non-connector-gap-analysis.md section 7 ("stage mapping thin").
+- MON-ALT-02: source: docs/user/capabilities.md "Limit an alert to a processing stage" (Yes) and "Scope an alert to one connector" (No); ROADMAP N15; docs/design/13-non-connector-gap-analysis.md section 7. The stages: D-497, the developer's decision of 2026-12-22 (#417); a response transformer is under the destination transformer.
 - MON-ALT-03: source: D-271 (a source that stops itself raises an alert); D-308, D-328 and D-340 (a channel not brought back, or held, is an event and degraded health); docs/design/08-paid-plugin-analysis.md "Advanced Alerting" (channel state alerts); docs/research/voice-of-user/ranking.md MON1. The 60 seconds is the drafter's.
 - MON-ALT-04: source: docs/user/capabilities.md "Alert when a channel receives nothing for a while" (Yes); D-192; the 1 minute to 7 days is from code only.
 - MON-ALT-05: source: #338 (active hours); ROADMAP V1, B1.

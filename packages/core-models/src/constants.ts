@@ -189,19 +189,6 @@ export const CODE_TEMPLATE_CONTEXT = {
 export type CodeTemplateContext =
   (typeof CODE_TEMPLATE_CONTEXT)[keyof typeof CODE_TEMPLATE_CONTEXT];
 
-export const ERROR_EVENT_TYPE = {
-  ANY: 'ANY',
-  SOURCE_CONNECTOR: 'SOURCE_CONNECTOR',
-  DESTINATION_CONNECTOR: 'DESTINATION_CONNECTOR',
-  FILTER: 'FILTER',
-  TRANSFORMER: 'TRANSFORMER',
-  DEPLOY_SCRIPT: 'DEPLOY_SCRIPT',
-  PREPROCESSOR_SCRIPT: 'PREPROCESSOR_SCRIPT',
-  POSTPROCESSOR_SCRIPT: 'POSTPROCESSOR_SCRIPT',
-  UNDEPLOY_SCRIPT: 'UNDEPLOY_SCRIPT',
-} as const;
-export type ErrorEventType = (typeof ERROR_EVENT_TYPE)[keyof typeof ERROR_EVENT_TYPE];
-
 /**
  * Placeholders an alert's subject and body templates may use, written `${name}`.
  * The engine substitutes exactly these and the editor lists exactly these.
@@ -210,7 +197,7 @@ export const ALERT_TEMPLATE_VARIABLES = [
   { name: 'alertName', description: 'Name of the alert' },
   { name: 'channelName', description: 'Name of the channel that raised the error' },
   { name: 'channelId', description: 'ID of the channel that raised the error' },
-  { name: 'errorType', description: 'Kind of error, e.g. SOURCE_CONNECTOR or NO_MESSAGES' },
+  { name: 'errorType', description: 'What failed, e.g. SOURCE_FILTER, DESTINATION_CONNECTOR or NO_MESSAGES' },
   { name: 'errorMessage', description: 'The error message' },
   { name: 'timestamp', description: 'When the error happened (ISO 8601, UTC)' },
 ] as const;
