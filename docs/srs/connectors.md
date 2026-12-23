@@ -289,6 +289,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DCM-13 | The DICOM destination shall refuse an image whose SOP Instance UID or SOP Class UID is longer than 64 characters or holds, before the padding at its end, any other character than digits and dots: it shall send nothing, record an error that says which UID is wrong and does not quote it, and not send the message again unless a person resends it. | P2 | Test | Proposed |
 | CONN-DCM-14 | The DICOM source shall answer with a failure, and store nothing of, an instance whose SOP Instance UID or SOP Class UID is longer than 64 characters or is not, but for the padding at its end, groups of digits with single dots between them. | P1 | Test | Proposed |
 | CONN-DCM-15 | The DICOM source shall store each image under a name that starts with its SOP Instance UID and that no other image gets, also after the file is deleted or moved, shall keep that name when it moves the image, and shall never replace a file there. | P1 | Test | Proposed |
+| CONN-DCM-16 | When a switched-on DICOM destination of the channel is known to need an image that is gone or out of reach, the system shall refuse to reprocess or resend the message, with the reason, and send nothing; when a send finds the image gone, the error shall say so and what a person can do, and a queue shall go on trying. | P1 | Test | Proposed |
 
 - CONN-DCM-01: source: D-088, D-181; docs/user/connector-reference.md "DICOM: what it does". The list of transfer syntaxes is from `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`.
 - CONN-DCM-02: source: docs/user/connector-reference.md "DICOM: what it does"; D-211, D-325; interfaces/connector.md CPI-SRC-04. From code: success follows the file write, the message is recorded after it, and a file whose message was not recorded stays on disk with a log line and is not taken up again.
@@ -305,6 +306,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DCM-13: source: D-423, #482, D-475, #565; DICOM PS3.5 9.1. The source's own row is CONN-DCM-14. CONN-DST-06 is the same rule for text.
 - CONN-DCM-14: source: D-326, D-475, #565; DICOM PS3.5 9.1. The UID starts the stored file's name.
 - CONN-DCM-15: source: D-546, #741; D-547, #748. The path is all that a message has of its image.
+- CONN-DCM-16: source: D-553, #750, #753. Known: the path that it would resend, that it took before, or that no script of the channel changes. A folder that is not mounted looks like a deleted file, so a queue cannot give up on one.
 
 ## Kafka (KFK)
 

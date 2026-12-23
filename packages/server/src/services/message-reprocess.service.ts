@@ -13,7 +13,7 @@ import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { EventService } from './event.service.js';
 import { deleteMessagesByIds, type DeletedMessages, type RecordDeletion } from './message-delete-helper.js';
 import { MessageService } from './message.service.js';
-import { getEngine } from '../engine.js';
+import { getEngine, type DeployedChannel } from '../engine.js';
 
 export interface ReprocessResult {
   readonly messageId: number;
@@ -74,6 +74,45 @@ async function deleteUnused(channelId: string, messageIds: readonly number[], re
   throw new ServiceError('CONFLICT', `${what} still being processed or sent. Try again once that has ended. If it does not end, stop the channel first.`);
 }
 
+function refuseMissing(destination: string, missing: string | null): void {
+  if (missing === null) return;
+  throw new ServiceError('CONFLICT', `"${destination}" needs ${missing}, which is gone or out of reach. Put it back where the message says, while the channel that received it runs, and try again.`);
+}
+
+/**
+ * A new message would fail, or wait on a queue for ever and hold up those behind it (#750). The scripts run
+ * anew, so a destination is asked only about a content that worked, or that no script changes: a path that a
+ * script got wrong is why somebody corrects the script and reprocesses.
+ */
+async function refuseWithoutInput(deployed: DeployedChannel, messageId: number, rawContent: string): Promise<void> {
+  const asked = deployed.config.destinations.flatMap(({ metaDataId, name, enabled }) => {
+    const missingInput = deployed.missingInput.get(metaDataId);
+    return enabled && missingInput ? [{ metaDataId, name, ...missingInput }] : [];
+  });
+  if (asked.length === 0) return;
+  const before = await db
+    .select({ metaDataId: connectorMessages.metaDataId, status: connectorMessages.status, content: messageContent.content })
+    .from(connectorMessages)
+    .leftJoin(messageContent, and(
+      eq(messageContent.channelId, connectorMessages.channelId),
+      eq(messageContent.messageId, connectorMessages.messageId),
+      eq(messageContent.metaDataId, connectorMessages.metaDataId),
+      eq(messageContent.contentType, CONTENT_TYPE.SENT),
+    ))
+    .where(and(
+      eq(connectorMessages.channelId, deployed.channelId),
+      eq(connectorMessages.messageId, messageId),
+      inArray(connectorMessages.metaDataId, asked.map(({ metaDataId }) => metaDataId)),
+    ));
+  for (const { metaDataId, name, of, sendsAsReceived } of asked) {
+    const row = before.find((r) => r.metaDataId === metaDataId);
+    const sent = decryptIfEncrypted(row?.content ?? null);
+    if (!sent.ok) throw sent.error;
+    const content = sendsAsReceived || sent.value === rawContent ? rawContent : row?.status === 'SENT' ? sent.value : null;
+    if (content !== null) refuseMissing(name, await of(content));
+  }
+}
+
 export class MessageReprocessService {
   /** Re-injects the stored raw source as a new message. */
   static async reprocessMessage(
@@ -110,6 +149,7 @@ export class MessageReprocessService {
       if (why !== null) {
         throw new ServiceError('CONFLICT', `Channel is ${why}, must be STARTED to reprocess a message.`);
       }
+      await refuseWithoutInput(deployed, messageId, rawContent);
 
       const original = await MessageService.originOf(channelId, messageId);
       if (!original.ok) throw original.error;
@@ -256,6 +296,7 @@ export class MessageReprocessService {
       if (used.length > 0 && !(await hasStoredVariables(channelId, messageId, dest))) {
         throw new ServiceError('CONFLICT', `Destination ${String(metaDataId)} uses the message's variables (${used.join(', ')}), and none are stored for message ${String(messageId)}; a resend would go without them. Reprocess the whole message instead.`);
       }
+      refuseMissing(dest.name, await deployed.missingInput.get(metaDataId)?.of(decrypted.value ?? '') ?? null);
 
       // Re-enqueue with a fresh retry budget; the running consumer picks it up. What a target channel
       // recorded for an earlier send goes with it: a resend is sent, whatever an interrupted send delivered (D-403).

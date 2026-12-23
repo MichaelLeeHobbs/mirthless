@@ -39,10 +39,10 @@ scenario('S29 DICOM router forwards a stored image to the PACS', async (api) => 
     const stored = sink.received[0]!.trim();
     // The PACS stored a real DICOM object: a 128-byte preamble, then "DICM".
     expect(readFileSync(stored).subarray(128, 132).toString('ascii')).toBe('DICM');
-    // Both listeners start a file's name with its SOP Instance UID, so the same start means
-    // the same image. An imported listener keeps what it stores.
-    const uid = basename(stored).split('_')[0]!;
-    expect(list(routerDir).filter((name) => name.startsWith(`${uid}_`))).toHaveLength(1);
+    // Mirth stores no file. The router, which only sends images on, removes its own once the PACS has
+    // it; the PACS channel hands the path to another system, so its image stays (D-554).
+    await expect.poll(() => list(routerDir).filter((name) => name.endsWith('.dcm'))).toEqual([]);
+    expect(list(pacsDir)).toContain(basename(stored));
   } finally {
     await sink.close();
   }
