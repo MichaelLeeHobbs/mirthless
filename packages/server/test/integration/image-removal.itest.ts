@@ -72,7 +72,7 @@ describeIntegration('The stored images of deleted messages (real Postgres)', () 
 
   /** Written an hour ago, under the name a Listener of the channel gives it. */
   async function image(channelId: string, correlationId: string, { dir = storageDir, keep = false } = {}): Promise<string> {
-    const file = path.join(dir, `1.2.3_${channelId.slice(0, 8)}_${correlationId}_${randomUUID().slice(0, 8)}${keep ? '_keep' : ''}.dcm`);
+    const file = path.join(dir, `1.2.3_${channelId.slice(0, 8)}${channelId.slice(-12)}_${correlationId}_${randomUUID().slice(0, 8)}${keep ? '_keep' : ''}.dcm`);
     await fs.writeFile(file, 'DICM');
     await fs.utimes(file, new Date(Date.now() - HOUR_MS), new Date(Date.now() - HOUR_MS));
     return file;

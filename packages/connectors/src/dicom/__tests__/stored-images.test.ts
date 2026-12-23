@@ -79,6 +79,13 @@ describe('the images of deleted messages', () => {
     expect((await found(of(theirs.id, kept.id, waiting.id))).files).toEqual([]);
   });
 
+  it('leave out an image of a channel whose id starts or ends like this one', async () => {
+    const alike = await image({ channelId: `${LISTENER_CHANNEL.slice(0, -1)}7` });
+    const ending = await image({ channelId: `d${LISTENER_CHANNEL.slice(1)}` });
+
+    expect((await found(of(alike.id, ending.id))).files).toEqual([]);
+  });
+
   it('come some messages at a time, and those of one message together', async () => {
     const [first, second] = [await image(), await image()];
     await Promise.all(Array.from({ length: 501 }, (_, i) => image({ id: i % 2 === 0 ? first.id : second.id })));

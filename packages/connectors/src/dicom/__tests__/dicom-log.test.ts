@@ -77,12 +77,12 @@ type CStoreResponseType = InstanceType<typeof pkg.responses.CStoreResponse>;
 /** Every UID of the instance starts with it. */
 const ROOT = '1.2.840.99999.7';
 const SOP = `${ROOT}.1`;
-const NAME = `${SOP}_c0ffee00_${ID}_00000000.dcm`;
-/** printf %s 1.2.840.99999.7.1_c0ffee00_0a0b0c0d-0000-4000-8000-000000000001_00000000.dcm | sha256sum | cut -c1-12 */
-const HASH = '2981c8aab2fd';
+const NAME = `${SOP}_c0ffee00444455556666_${ID}_00000000.dcm`;
+/** printf %s 1.2.840.99999.7.1_c0ffee00444455556666_0a0b0c0d-0000-4000-8000-000000000001_00000000.dcm | sha256sum | cut -c1-12 */
+const HASH = '19292a527f8b';
 /** The same, of a channel that keeps its images. */
-const KEPT = `${SOP}_c0ffee00_${ID}_00000000_keep.dcm`;
-const KEPT_HASH = '3be25b928c55';
+const KEPT = `${SOP}_c0ffee00444455556666_${ID}_00000000_keep.dcm`;
+const KEPT_HASH = '6fe065300be4';
 const CT = StorageClass.CtImageStorage;
 const SAMPLE_DCM = fileURLToPath(new URL('../../__tests__/e2e/fixtures/sample.dcm', import.meta.url));
 const SWEEP_MS = 100;
