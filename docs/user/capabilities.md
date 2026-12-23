@@ -91,7 +91,7 @@ Mirth Connect sells certificate management as its SSL Manager extension. Galvani
 
 | Capability | Status | Limits | Plan | Docs | Mirth | Proof |
 |---|---|---|---|---|---|---|
-| Certificate store with issuer and expiry | Yes | The HTTP, Kafka and AMQP connectors pick certificates from the store, and SMTP and EMAIL a CA; TCP/MLLP takes raw PEM and DICOM has no TLS. Private keys are stored in plaintext in the database and left out of API responses, which only say whether there is one. | | [../ops/tls-and-phi.md](../ops/tls-and-phi.md) | SSL Manager (paid in Mirth) | `packages/server/src/services/__tests__/certificate.service.test.ts`<br>`packages/web/src/lib/__tests__/certificate-expiry.test.ts`<br>`packages/web/src/pages/__tests__/CertificatesPage.test.tsx`<br>`e2e/certificates.spec.ts` |
+| Certificate store with issuer and expiry | Yes | The HTTP, Kafka and AMQP connectors pick certificates from the store, and SMTP, EMAIL and alert email a CA; TCP/MLLP takes raw PEM and DICOM has no TLS. Private keys are stored in plaintext in the database and left out of API responses, which only say whether there is one. | | [../ops/tls-and-phi.md](../ops/tls-and-phi.md) | SSL Manager (paid in Mirth) | `packages/server/src/services/__tests__/certificate.service.test.ts`<br>`packages/web/src/lib/__tests__/certificate-expiry.test.ts`<br>`packages/web/src/pages/__tests__/CertificatesPage.test.tsx`<br>`e2e/certificates.spec.ts` |
 | Alert before a certificate expires | No | The Certificates page marks certificates that expire soon. | [#204](https://github.com/MichaelLeeHobbs/mirthless/issues/204) | | | |
 
 ## Data types
@@ -252,7 +252,7 @@ Named data that every channel's scripts can use, managed from the web UI and the
 | Generate sample HL7 v2 messages | Yes | ADT^A01, ORM^O01, ORU^R01 and SIU^S12 only, up to 100 per request. | | | | `packages/server/src/services/__tests__/message-generator.service.test.ts` |
 | Import Mirth channels and server backups | Partial | See the Mirth migration section; scripts must be rewritten. | | | | `packages/server/src/services/__tests__/mirth-import.service.test.ts`<br>`e2e/scenarios/s04-code-templates-backup.scenario.ts` |
 | Promote channels from test to production | No | Export JSON and import it on the next server. | ROADMAP B6 | | | |
-| Git, CI/CD and revision diff for channels | No | Keep exported JSON in Git by hand. | ROADMAP V2 | | | |
+| Git, CI/CD and revision diff for channels | Partial | The API exports channels and code template libraries as files, one per script. They cannot be imported yet; import the JSON export. No dry run and no side-by-side view of two revisions. | ROADMAP V2, [#337](https://github.com/MichaelLeeHobbs/mirthless/issues/337) | [../ops/channels-in-git.md](../ops/channels-in-git.md) | none | `packages/server/src/lib/channel-files/__tests__/channel-files.test.ts`<br>`packages/server/test/integration/export-files.itest.ts` |
 | Generated channel docs and a guided first channel | No | Follow the quickstart. | ROADMAP V13 | [quickstart-first-channel.md](quickstart-first-channel.md) | | |
 
 ## Monitoring and alerts
