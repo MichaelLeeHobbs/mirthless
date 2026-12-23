@@ -254,8 +254,8 @@ importers:
         specifier: workspace:*
         version: link:../engine
       '@platformatic/kafka':
-        specifier: ^2.23.0
-        version: 2.23.0(supports-color@7.2.0)
+        specifier: ~2.22.0
+        version: 2.22.0(supports-color@7.2.0)
       amqplib:
         specifier: ^2.4.4
         version: 2.4.4
@@ -1587,8 +1587,8 @@ packages:
     resolution: {integrity: sha512-EhSFuWB7UJ5rRu0BWHo7p/fkiNbPAR4WMTtxoLLy24LsjT4Zae3Z6q/rY+TT0sqhr8OKaveTbEwsceJobD2FOQ==}
     engines: {node: '>= 22.19.0'}
 
-  '@platformatic/kafka@2.23.0':
-    resolution: {integrity: sha512-IXCsysJJw0Wu8a225cv8pwyAp0v+HIPjvR/YCE2gN/wNRMsYYY+5sPfDNj58axX55aPEShTnh31WiE2X6L8X2Q==}
+  '@platformatic/kafka@2.22.0':
+    resolution: {integrity: sha512-Ixaepp4qDiYmNt+daAnGdvdsnBvnCnHSl8eIGQnTxj4t/XK9XyD9t5LwQOthNMcx7ROOTlyztsFt9Mc5av3nkw==}
     engines: {node: '>= 22.22.0 || >= 24.6.0'}
 
   '@platformatic/wasm-utils@0.5.0':
@@ -5099,7 +5099,7 @@ snapshots:
     dependencies:
       buffer: 6.0.3
 
-  '@platformatic/kafka@2.23.0(supports-color@7.2.0)':
+  '@platformatic/kafka@2.22.0(supports-color@7.2.0)':
     dependencies:
       '@platformatic/dynamic-buffer': 0.6.0
       '@platformatic/wasm-utils': 0.5.0

@@ -121,8 +121,6 @@ export const subscribeKafka: KafkaSubscribe = async (options) => {
       fallbackMode: options.startFrom === 'EARLIEST' ? 'earliest' : 'latest',
       autocommit: false,
     });
-    // The client keeps the stream open until the topic is back: a source that looks healthy and reads nothing.
-    stream.on('topicDeleted', (topic) => { endStream(new Error(`The topic ${topic} was deleted`)); });
     if (consumerError) stream.destroy(consumerError);
     const messages = stream;
     return {

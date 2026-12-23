@@ -116,15 +116,6 @@ describe('subscribeKafka', () => {
     expect(lib.consumerClosed).toEqual([true]);
   });
 
-  it('CONN-KFK-04: ends an idle subscription, naming the topic, when the topic is deleted', async () => {
-    const idle = new Readable({ read(): void { /* no records */ } });
-    lib.stream = Object.assign(idle, { close: async () => undefined });
-    const subscription = await subscribeKafka({ ...connection, topic: 'adt', groupId: 'g1', startFrom: 'EARLIEST' });
-    const reading = subscription[Symbol.asyncIterator]().next();
-    idle.emit('topicDeleted', 'adt');
-    await expect(reading).rejects.toThrow('The topic adt was deleted');
-  });
-
   // Unheard, the client's 'error' on a failed rejoin is an uncaught exception.
   it('ends an idle subscription with the error when the consumer cannot rejoin its group', async () => {
     const idle = new Readable({ read(): void { /* no records */ } });

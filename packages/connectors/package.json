@@ -25,7 +25,7 @@
     "@galvanigraph/core-models": "workspace:*",
     "@galvanigraph/core-util": "workspace:*",
     "@galvanigraph/engine": "workspace:*",
-    "@platformatic/kafka": "^2.23.0",
+    "@platformatic/kafka": "~2.22.0",
     "amqplib": "^2.4.4",
     "dcmjs-dimse": "^0.4.0",
     "generic-pool": "^3.9.0",
