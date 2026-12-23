@@ -241,7 +241,7 @@ describe('a send that cannot tell how its last step ended', () => {
       rename: async (from, to) => { await client.rename(from, to); throw Object.assign(new Error('Failure'), { code: 4 }); },
     }));
     await d.onStart();
-    expect((await d.send(makeMessage({ content: 'NEW' }), makeSignal())).ok).toBe(false);
+    expect((await d.send(makeMessage({ content: 'NEW' }), makeSignal())).value).toMatchObject({ status: 'ERROR' });
     expect(state.files.get('42.dat')?.content).toBe('NEW');
   });
 
@@ -298,7 +298,7 @@ describe('a send that cannot tell how its last step ended', () => {
     }));
     await d.onStart();
     const result = await d.send(makeMessage(), makeSignal());
-    expect(result.error?.message).toBe('Permission denied; the server refused the temporary file or its rename: turn tempFileEnabled off if it allows none');
+    expect(result.value?.errorMessage).toBe('Permission denied; the server refused the temporary file or its rename: turn tempFileEnabled off if it allows none');
   });
 
   it('touches no file when it is given up during the rename of the existing one', async () => {

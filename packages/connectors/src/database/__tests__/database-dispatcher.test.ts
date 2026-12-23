@@ -412,6 +412,55 @@ describe('DatabaseDispatcher', () => {
     });
   });
 
+  describe('a statement that the server refuses (#768)', () => {
+    async function failingWith(vendor: DatabaseDispatcherConfig['vendor'], props: Record<string, unknown>, useTransaction = false): Promise<Awaited<ReturnType<DatabaseDispatcher['send']>>> {
+      const { pool, queryFn, txQueryFn } = makeMockPool();
+      const error = Object.assign(new Error('refused'), props);
+      queryFn.mockResolvedValue({ ok: false, value: null, error });
+      txQueryFn.mockRejectedValue(error);
+      dispatcher = new DatabaseDispatcher(makeConfig({ useTransaction, ...(vendor ? { vendor } : {}) }), pool);
+      await dispatcher.onStart();
+      return dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+    }
+
+    it.each([
+      ['a duplicate key', DATABASE_VENDOR.POSTGRESQL, { code: '23505' }],
+      ['a value that does not fit', DATABASE_VENDOR.POSTGRESQL, { code: '22001' }],
+      ['a missing table', DATABASE_VENDOR.POSTGRESQL, { code: '42P01' }],
+      ['an exception of a trigger', DATABASE_VENDOR.POSTGRESQL, { code: 'P0001' }],
+      ['a duplicate key', DATABASE_VENDOR.MYSQL, { code: 'ER_DUP_ENTRY', errno: 1062, sqlState: '23000' }],
+      ['a missing table', DATABASE_VENDOR.MYSQL, { code: 'ER_NO_SUCH_TABLE', errno: 1146, sqlState: '42S02' }],
+      ['a syntax error', DATABASE_VENDOR.MYSQL, { code: 'ER_PARSE_ERROR', errno: 1064, sqlState: '42000' }],
+      ['a column without a value', DATABASE_VENDOR.MYSQL, { code: 'ER_NO_DEFAULT_FOR_FIELD', errno: 1364, sqlState: 'HY000' }],
+      ['a signal of a trigger', DATABASE_VENDOR.MYSQL, { code: 'ER_SIGNAL_EXCEPTION', errno: 1644, sqlState: '45000' }],
+    ])('CPI-DST-22: gives %s (%s) as the answer of the database', async (_what, vendor, props) => {
+      const answered = { status: 'ERROR', content: '', errorMessage: 'refused', answered: true };
+      for (const useTransaction of [false, true]) {
+        const result = await failingWith(vendor, props, useTransaction);
+        expect(result.ok && result.value).toEqual(answered);
+      }
+    });
+
+    it.each([
+      ['a failed login', DATABASE_VENDOR.POSTGRESQL, { code: '28P01' }],
+      ['a missing database', DATABASE_VENDOR.POSTGRESQL, { code: '3D000' }],
+      ['a permission, which a login can lack too', DATABASE_VENDOR.POSTGRESQL, { code: '42501' }],
+      ['too many connections', DATABASE_VENDOR.POSTGRESQL, { code: '53300' }],
+      ['a server that shuts down', DATABASE_VENDOR.POSTGRESQL, { code: '57P01' }],
+      ['a deadlock', DATABASE_VENDOR.POSTGRESQL, { code: '40P01' }],
+      ['a refused connection', DATABASE_VENDOR.POSTGRESQL, { code: 'ECONNREFUSED' }],
+      ['a broken pipe, whose code has five characters', DATABASE_VENDOR.POSTGRESQL, { code: 'EPIPE' }],
+      ['an error without a code', DATABASE_VENDOR.POSTGRESQL, {}],
+      ['a failed login', DATABASE_VENDOR.MYSQL, { code: 'ER_ACCESS_DENIED_ERROR', errno: 1045, sqlState: '28000' }],
+      ['a missing database', DATABASE_VENDOR.MYSQL, { code: 'ER_BAD_DB_ERROR', errno: 1049, sqlState: '42000' }],
+      ['too many connections of the user', DATABASE_VENDOR.MYSQL, { code: 'ER_TOO_MANY_USER_CONNECTIONS', errno: 1203, sqlState: '42000' }],
+      ['a deadlock', DATABASE_VENDOR.MYSQL, { code: 'ER_LOCK_DEADLOCK', errno: 1213, sqlState: '40001' }],
+      ['a lost connection', DATABASE_VENDOR.MYSQL, { code: 'PROTOCOL_CONNECTION_LOST' }],
+    ])('CPI-DST-22: does not take %s (%s) for an answer to the message', async (_what, vendor, props) => {
+      expect((await failingWith(vendor, props)).ok).toBe(false);
+    });
+  });
+
   describe('send (MySQL)', () => {
     it('writes ? placeholders, passing a value once per use', async () => {
       const { pool, queryFn } = makeMockPool();

@@ -3,7 +3,8 @@
 import { Admin, Consumer, Producer, ProduceAcks, type SASLOptions } from '@platformatic/kafka';
 import { isIP } from 'node:net';
 import type { ConnectionOptions as TlsConnectionOptions } from 'node:tls';
-import { nestedErrorMessages } from '../nested-errors.js';
+import { RefusedError } from '../base.js';
+import { nestedErrorMessages, someNestedError } from '../nested-errors.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
 
 export const KAFKA_SASL_MECHANISM = {
@@ -182,6 +183,15 @@ export function describeKafkaError(err: unknown): Error {
   return reasons.length === 0 ? err : new Error(`${err.message} ${reasons.join('; ')}`, { cause: err });
 }
 
+/** The broker's answers that say that it does not take this record, whoever sends it and whenever. */
+const RECORD_REFUSALS: readonly unknown[] = ['MESSAGE_TOO_LARGE', 'RECORD_LIST_TOO_LARGE', 'INVALID_RECORD', 'INVALID_TIMESTAMP'];
+
+function sendError(err: unknown): Error {
+  const described = describeKafkaError(err);
+  const refused = someNestedError(err, (e) => 'apiId' in e && RECORD_REFUSALS.includes(e.apiId));
+  return refused ? new RefusedError(described.message, { cause: err }) : described;
+}
+
 export const createKafkaProducer: KafkaProducerFactory = (config) => {
   // Idempotent, so a retried request whose answer was lost is not written twice. That
   // alone retries without limit; the cap stops a send the dispatcher gave up on.
@@ -200,7 +210,7 @@ export const createKafkaProducer: KafkaProducerFactory = (config) => {
           }],
         });
       } catch (err) {
-        throw describeKafkaError(err);
+        throw sendError(err);
       }
       const written = result.offsets?.[0];
       return written

@@ -1,6 +1,6 @@
 import { fillPlaceholders, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
 import { fillAddress } from '../address.js';
-import { attemptSend, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, RefusedError, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { createRequire } from 'node:module';
 import { withTimeoutSignal } from '../timeout.js';
 
@@ -91,6 +91,19 @@ function allRefused(err: unknown): ConnectorResponse | null {
     content: `accepted=, rejected=${rejected.join(', ')}`,
     errorMessage: `The mail server refused all ${String(rejected.length)} recipients; the response names each`,
   };
+}
+
+/** Steps of the message itself; a refused greeting or login comes before them. */
+const MESSAGE_COMMANDS: readonly unknown[] = ['MAIL FROM', 'RCPT TO', 'DATA'];
+/** The server is closing (421), or wants a login first (530). */
+const NOT_ABOUT_THE_MESSAGE: readonly number[] = [421, 530];
+
+/** The mail server's answer that it does not take this message, or null for any other failure. */
+function refusedMail(err: unknown): RefusedError | null {
+  if (!(err instanceof Error) || !('responseCode' in err) || !('command' in err)) return null;
+  const { responseCode, command } = err;
+  if (typeof responseCode !== 'number' || NOT_ABOUT_THE_MESSAGE.includes(responseCode) || !MESSAGE_COMMANDS.includes(command)) return null;
+  return new RefusedError(err.message, { cause: err });
 }
 
 function partlyRefused(result: SmtpSendResult): ConnectorResponse {
@@ -184,7 +197,7 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
           transport.sendMail(mailOptions), SEND_TIMEOUT_MS, 'SMTP sendMail', signal,
         ).catch((err: unknown) => {
           const refused = allRefused(err);
-          if (refused === null) throw err;
+          if (refused === null) throw refusedMail(err) ?? err;
           return refused;
         });
         if ('status' in result) return result;

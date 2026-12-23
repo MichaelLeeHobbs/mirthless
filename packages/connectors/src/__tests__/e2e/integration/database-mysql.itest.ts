@@ -1,6 +1,6 @@
 import mysql from 'mysql2/promise';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { createDestinationConnector, DATABASE_VENDOR, MysqlPool } from '../../../index.js';
+import { createDestinationConnector, DatabaseDispatcher, DATABASE_VENDOR, MysqlPool } from '../../../index.js';
 import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeMysql, mysqlRootPassword, requireMysql } from './gates.js';
 
@@ -83,6 +83,25 @@ describeMysql('DATABASE on a real MySQL', () => {
     expect(!result.ok && result.error.message).toContain('interrupted');
     await expect.poll(running).toBe(0);
     expect(await sql(`SELECT id, done FROM ${TABLE} ORDER BY id`)).toEqual([{ id: 1, done: 0 }, { id: 2, done: 0 }, { id: 3, done: 0 }]);
+  });
+
+  it.each([
+    ['a duplicate key', `INSERT INTO ${TABLE} (id) VALUES (1)`, 'Duplicate entry'],
+    ['a missing table', `INSERT INTO ${TABLE}_missing (id) VALUES (1)`, "doesn't exist"],
+    ['a column without a value', `INSERT INTO ${TABLE} (done) VALUES (1)`, "doesn't have a default value"],
+    ['a syntax error', `INSERT INTI ${TABLE} (id) VALUES (1)`, 'syntax'],
+  ])('CPI-DST-22: a destination gives %s as the answer of the database (#768)', async (_what, query, reason) => {
+    const { host, port, database, user, password } = requireMysql();
+    for (const useTransaction of [false, true]) {
+      const dispatcher = new DatabaseDispatcher({ vendor: DATABASE_VENDOR.MYSQL, host, port, database, username: user, password, query, useTransaction, returnGeneratedKeys: false });
+      expect((await dispatcher.onStart()).ok).toBe(true);
+      try {
+        const result = await dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content: 'x', dataType: 'RAW' }, AbortSignal.timeout(30_000));
+        expect(result.value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining(reason) as string });
+      } finally {
+        await dispatcher.onStop();
+      }
+    }
   });
 
   it('a statement over its limit in a transaction rolls it back', async () => {

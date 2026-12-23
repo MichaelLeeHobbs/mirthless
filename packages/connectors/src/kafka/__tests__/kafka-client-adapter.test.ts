@@ -184,6 +184,23 @@ describe('createKafkaProducer', () => {
       .rejects.toThrow('Producing messages failed. NOT_ENOUGH_REPLICAS');
   });
 
+  const brokerSays = (apiId: string): Error => Object.assign(new Error('Producing messages failed.'), {
+    errors: [Object.assign(new Error('Request failed.'), { cause: Object.assign(new Error(`${apiId} from the broker`), { apiId }) })],
+  });
+  const sendOne = (): Promise<unknown> => createKafkaProducer(connection).send({ topic: 't', key: undefined, value: Buffer.from('x'), headers: {} });
+
+  it.each(['MESSAGE_TOO_LARGE', 'RECORD_LIST_TOO_LARGE', 'INVALID_RECORD', 'INVALID_TIMESTAMP'])('CPI-DST-22: fails a record that the broker does not take (%s) with its refusal (#768)', async (apiId) => {
+    lib.sendError = brokerSays(apiId);
+    await expect(sendOne()).rejects.toMatchObject({ isRefused: true, message: expect.stringContaining(`${apiId} from the broker`) as string });
+  });
+
+  it.each(['NOT_ENOUGH_REPLICAS', 'TOPIC_AUTHORIZATION_FAILED', 'UNKNOWN_TOPIC_OR_PARTITION', 'REQUEST_TIMED_OUT'])('CPI-DST-22: does not take %s for an answer to the record (#768)', async (apiId) => {
+    lib.sendError = brokerSays(apiId);
+    const failed: unknown = await sendOne().catch((err: unknown) => err);
+    expect(failed).toBeInstanceOf(Error);
+    expect(failed).not.toHaveProperty('isRefused');
+  });
+
   it('closes the client', async () => {
     await createKafkaProducer(connection).close();
     expect(lib.producerClosed).toBe(1);

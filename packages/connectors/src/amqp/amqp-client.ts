@@ -286,8 +286,8 @@ export const createAmqpPublisher: AmqpPublisherFactory = async (config) => {
         }, (err: unknown) => {
           if (err) {
             // amqplib fails it with only "channel closed", and when the broker closes the whole connection
-            // it gives the reason after that, in the same turn.
-            queueMicrotask(() => { reject(closedBy ?? (err instanceof Error ? err : new Error('Broker did not confirm the message (nack)'))); });
+            // it gives the reason after that, in the same turn. With the channel still open then, it is the broker's nack.
+            queueMicrotask(() => { reject(connectionOpen ? new RefusedError('The broker did not take the message (nack)', { cause: err }) : closedBy ?? new Error('The channel was closed before the broker confirmed the message', { cause: err })); });
           } else if (returned.delete(message.messageId)) {
             reject(new RefusedError(`No queue is bound to exchange "${message.exchange}" with routing key "${message.routingKey}"; the broker returned the message`));
           } else {

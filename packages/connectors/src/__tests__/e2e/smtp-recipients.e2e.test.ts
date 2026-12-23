@@ -10,6 +10,7 @@ interface Taken { readonly recipients: string[]; data: string }
  * A mail server that refuses every recipient whose address starts with `gone`, as Postfix answers RCPT TO for a
  * mailbox that does not exist, quoting the address, and takes the email for the others. It offers PIPELINING, as
  * most servers do, so nodemailer sends the whole envelope at once. No library offers that without a download.
+ * It refuses an email with `REFUSE` in it once it has all of it, as a content filter does.
  */
 async function startRefusingSmtpServer(): Promise<{ readonly port: number; readonly taken: Taken[]; close(): void }> {
   const taken: Taken[] = [];
@@ -24,7 +25,8 @@ async function startRefusingSmtpServer(): Promise<{ readonly port: number; reado
         const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
         if (inData) {
-          if (line === '.') { inData = false; taken.push(current); current = { recipients: [], data: '' }; socket.write('250 2.0.0 queued\r\n'); } else current.data += `${line}\n`;
+          if (line === '.' && current.data.includes('REFUSE')) { inData = false; current = { recipients: [], data: '' }; socket.write('554 5.7.1 content refused\r\n'); }
+          else if (line === '.') { inData = false; taken.push(current); current = { recipients: [], data: '' }; socket.write('250 2.0.0 queued\r\n'); } else current.data += `${line}\n`;
           continue;
         }
         const verb = line.slice(0, 4).toUpperCase();
@@ -61,6 +63,12 @@ afterEach(async () => {
   clearChannelRegistry();
 });
 
+const mailTo = (to: string): SmtpDispatcher => new SmtpDispatcher({
+  host: '127.0.0.1', port: mailServer?.port ?? 0, secure: false, requireTLS: false,
+  from: 'engine@example.com', to, cc: '', bcc: '',
+  subject: 'Result', bodyTemplate: '${msg}', contentType: 'text/plain', attachContent: false,
+});
+
 async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILURE' | 'ALWAYS'): Promise<DeployedChannel> {
   const CH = `00000000-0000-0000-0000-${id}`;
   const channel = await deployChannel({
@@ -69,11 +77,7 @@ async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILU
     source: new ChannelReceiver({ channelId: CH }),
     destinations: [{
       metaDataId: 1, name: 'Mail', queueMode, retryIntervalMs: 50,
-      connector: new SmtpDispatcher({
-        host: '127.0.0.1', port: mailServer?.port ?? 0, secure: false, requireTLS: false,
-        from: 'engine@example.com', to, cc: '', bcc: '',
-        subject: 'Result', bodyTemplate: '${msg}', contentType: 'text/plain', attachContent: false,
-      }),
+      connector: mailTo(to),
     }],
   });
   deployed.push(channel);
@@ -109,5 +113,24 @@ describe('an SMTP destination whose mail server refuses one of two recipients (#
     expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toBe('The mail server refused all 2 recipients; the response names each');
     expect(channel.store.contentOf(1, 1, CONTENT_TYPE.RESPONSE)).toContain('rejected=gone@example.com, gone2@example.com');
     expect(mailServer.taken).toEqual([]);
+  });
+});
+
+describe('CPI-DST-22: an SMTP destination whose mail server refuses the email itself (#768)', () => {
+  const send = async (content: string): ReturnType<SmtpDispatcher['send']> => {
+    const dispatcher = mailTo('ward@example.com');
+    await dispatcher.onStart();
+    return dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content, dataType: 'RAW' }, AbortSignal.timeout(10_000));
+  };
+
+  it('gives the refusal of the content as its answer', async () => {
+    mailServer = await startRefusingSmtpServer();
+    expect((await send('REFUSE')).value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining('554 5.7.1 content refused') as string });
+  });
+
+  it('does not take a server that is not there for one that answered', async () => {
+    mailServer = await startRefusingSmtpServer();
+    mailServer.close();
+    expect((await send('K+ 4.1')).ok).toBe(false);
   });
 });
