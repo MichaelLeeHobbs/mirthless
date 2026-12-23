@@ -41,6 +41,10 @@ async function realPath(target: string): Promise<string> {
   }
 }
 
+async function isLink(target: string): Promise<boolean> {
+  return fs.readlink(target).then(() => true, () => false);
+}
+
 /**
  * A path that does not exist yet (a folder a File destination will create) resolves
  * its nearest existing ancestor and keeps the missing names after it. What is being
@@ -54,8 +58,8 @@ async function locate(target: string): Promise<{ readonly real: string; readonly
     const parent = path.dirname(existing);
     try {
       const real = await realPath(existing);
-      // A drive letter can stand for a folder, so the top of one can be deleted too.
-      if (!isBeingDeleted(real) || parent === existing) return { real: path.join(real, ...missing), deleting };
+      // The top of a drive letter that stands for a folder, or a link, does not say where the deleted folder was.
+      if (!isBeingDeleted(real) || parent === existing || await isLink(existing)) return { real: path.join(real, ...missing), deleting };
       deleting = true;
     } catch (err) {
       if (!isMissing(err) || parent === existing) throw err;

@@ -158,6 +158,19 @@ describe('resolveWithinRoots for a folder that is being deleted', () => {
     await expect(resolveWithinRoots(target, roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
   });
 
+  it('refuses a link whose folder outside the root is being deleted as outside', async () => {
+    on('win32');
+    answers.set(path.join(allowed, 'escape'), deleted());
+    await expect(resolveWithinRoots(path.join(allowed, 'escape'), roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+    await expect(resolveWithinRoots(path.join(allowed, 'escape', 'a.txt'), roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+  });
+
+  it("refuses the server's own directory as such while it is being deleted", async () => {
+    on('win32');
+    answers.set(install, deleted());
+    await expect(resolveWithinRoots(install, roots())).rejects.toThrow(/server's own/);
+  });
+
   it("refuses one in the server's own directory as the server's own", async () => {
     on('win32');
     const target = path.join(install, 'logs');
