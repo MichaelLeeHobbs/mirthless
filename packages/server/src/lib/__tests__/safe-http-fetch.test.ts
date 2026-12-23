@@ -42,6 +42,8 @@ beforeAll(async () => {
     if (req.url === '/huge') { res.writeHead(200); res.end(Buffer.alloc(MAX_RESPONSE_BYTES + 1, 'a')); return; }
     if (req.url === '/latin1') { res.writeHead(200, { 'content-type': 'text/plain; charset=ISO-8859-1' }); res.end(Buffer.from([0x4d, 0xfc, 0x6c])); return; }
     if (req.url === '/undeclared') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(Buffer.from([0x4d, 0xfc, 0x6c])); return; }
+    if (req.url === '/unknown-charset') { res.writeHead(200, { 'content-type': 'text/plain; charset=x-nobody' }); res.end('Mul'); return; }
+    if (req.url === '/unknown-coding') { res.writeHead(200, { 'content-encoding': 'compress' }); res.end('Mul'); return; }
     if (req.url === '/gzip') { res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip' }); res.end(gzipSync('M\u00fcl')); return; }
     if (req.url === '/huge-gzip') { res.writeHead(200, { 'content-encoding': 'gzip' }); res.end(gzipSync(Buffer.alloc(MAX_RESPONSE_BYTES + 1, 'a'))); return; }
     let body = '';
@@ -114,6 +116,7 @@ describe('safeHttpFetch — transport', () => {
     const warn = vi.spyOn(logger, 'warn');
     const res = await safeHttpFetch(`http://api.test:${String(port)}/latin1`, {});
     expect(res.body).toBe('M\u00fcl');
+    expect(res).not.toHaveProperty('charsetError');
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -125,6 +128,15 @@ describe('safeHttpFetch — transport', () => {
       { host: `api.test:${String(port)}`, status: 200, contentType: 'text/plain', problem: 'it is not valid utf-8' },
       expect.stringContaining('U+FFFD'),
     ]]);
+  });
+
+  it.each([
+    ['/undeclared', 'M\ufffdl', 'it is not valid utf-8'],
+    ['/unknown-charset', 'Mul', 'its charset is not known, so it was read as utf-8'],
+    ['/unknown-coding', 'Mul', 'it is compressed (compress) and was not decompressed'],
+  ])('SCR-API-13: tells the script why it could not read the body of %s as it was sent, without the body (#758)', async (path, body, problem) => {
+    const res = await safeHttpFetch(`http://api.test:${String(port)}${path}`, {});
+    expect(res).toMatchObject({ status: 200, body, charsetError: `The answer could not be read as it was sent: ${problem}. Bytes that could not be read are U+FFFD.` });
   });
 
   it('returns a redirect to the script instead of following it', async () => {
