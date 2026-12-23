@@ -39,6 +39,7 @@ describe('smtpDestinationPropertiesSchema', () => {
     ['attachments', [{ filename: 'a.txt', content: 'x', mimeType: 7 }]],
     ['attachments', [{ filename: 'a.txt', content: 'x', type: 'text/plain' }]],
     ['authUser', 5],
+    ['tls', { rejectUnauthorized: false }],
   ])('rejects %s = %j, naming the key', (key, value) => {
     const result = smtpDestinationPropertiesSchema.safeParse({ ...REQUIRED, [key]: value });
     expect(result.success).toBe(false);

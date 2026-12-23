@@ -16,8 +16,8 @@ Every property below is the key the connector reads from the channel's saved pro
 | [JAVASCRIPT](#javascript) | Yes | Yes | Whatever a sandboxed script can produce or reach through the script bridges | Not applicable (runs in the server) | Not applicable | JavaScript Reader / JavaScript Writer |
 | [CHANNEL](#channel) | Yes | Yes | Another GalvaniGraph channel on the same server | Not applicable (in memory) | Not applicable | Channel Reader / Channel Writer |
 | [DICOM](#dicom) | Yes | Yes | DICOM C-STORE in and out | No TLS | None. The listener accepts any calling and called AE title. Files only under `FILE_CONNECTOR_ROOTS` | DICOM Listener / DICOM Sender |
-| [EMAIL](#email) | Yes | No | Reading an IMAP mailbox. POP3 refuses to deploy | `secure` (IMAP over TLS), on by default | Mailbox username and password | none (Mirth Connect has no email reader connector) |
-| [SMTP](#smtp) | No | Yes | Sending email only | `secure` (implicit TLS) and `requireTLS` (STARTTLS required); both off by default | Optional username and password | SMTP Sender |
+| [EMAIL](#email) | Yes | No | Reading an IMAP mailbox. POP3 refuses to deploy | `secure` (IMAP over TLS), on by default, or `requireTLS` (STARTTLS required); a CA from the certificate store | Mailbox username and password | none (Mirth Connect has no email reader connector) |
+| [SMTP](#smtp) | No | Yes | Sending email only | `secure` (implicit TLS) and `requireTLS` (STARTTLS required); both off by default; a CA from the certificate store | Optional username and password | SMTP Sender |
 | [FHIR](#fhir) | No | Yes | Posting a message that is already a FHIR R4 resource. No HL7 v2 to FHIR mapping | HTTPS when `baseUrl` is https, with the Node trust store | None, Basic, bearer token or API key header | FHIR Sender (commercial extension in Mirth) |
 | [KAFKA](#kafka) | Yes | Yes | Kafka topics | `useTls` with a CA and client certificate from the certificate store | SASL PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512, or client certificate | none |
 | [AMQP](#amqp) | Yes | Yes | AMQP 0-9-1 brokers such as RabbitMQ | `useTls` with a CA and client certificate from the certificate store | Broker username and password, or client certificate | none |
@@ -756,7 +756,9 @@ A stop or a pause waits for the email in hand, marks, deletes or moves it, and t
 
 ### EMAIL security
 
-`secure` is on by default and connects with IMAP over TLS (port 993). Turning it off sends the mailbox password and the PHI in plaintext.
+`secure` is on by default and connects with IMAP over TLS (port 993). With it off, usually on port 143, the connection is upgraded with STARTTLS before the sign-in if the server offers that. If it does not, or someone on the network removes the offer, the mailbox password and the emails travel in plaintext. Turn `requireTLS` on to prevent that: the source then does not sign in without the upgrade, each poll fails, and the log and the `SOURCE_CONNECTOR` alert say why.
+
+In both cases the server's certificate is checked, and there is no setting that turns the check off. A server whose certificate a private CA signed needs that CA in `tls.caCertId`, from the certificate store. For a self-signed certificate, store the certificate itself as a CA and pick that. The certificate must be for the `host` as you set it, or the connection fails. The CA takes the place of the public ones for this connection. At deploy the server replaces the ID with PEM and refuses to deploy if the certificate is missing.
 
 ### EMAIL as a source
 
@@ -765,6 +767,9 @@ A stop or a pause waits for the email in hand, marks, deletes or moves it, and t
 | `host` | Yes | IMAP server. |
 | `port` | No | IMAP port, 993 by default. |
 | `secure` | No | On by default: IMAP over TLS. |
+| `requireTLS` | No | `true` to require STARTTLS when `secure` is off. Off by default. |
+| `tls` | No | Holds the CA that verifies the server. |
+| `tls.caCertId` | No | CA from the certificate store; the CAs that come with Node when empty. |
 | `username` | Yes | Mailbox user. |
 | `password` | Yes | Mailbox password. |
 | `protocol` | No | `IMAP`. `POP3` refuses to deploy. |
@@ -798,6 +803,8 @@ Commas or semicolons part the recipients in `to`, `cc` and `bcc`. One that canno
 
 `secure` connects with implicit TLS, usually on port 465. `requireTLS` makes the connection upgrade with STARTTLS, usually on port 587, and fails if the server cannot. Both are off by default, and with both off the email can travel in plaintext if the server offers no encryption. For PHI, turn one of them on.
 
+With both off, STARTTLS is still used when the server offers it. The server's certificate is checked however TLS starts, and there is no setting that turns the check off. A server whose certificate a private CA signed needs that CA in `tls.caCertId`, from the certificate store; for a self-signed one, store the certificate itself as a CA. The certificate must be for the `host` as you set it, or the connection fails. The CA takes the place of the public ones for this connection. A missing certificate refuses to deploy.
+
 ### SMTP as a destination
 
 | Property | Required | Notes |
@@ -806,6 +813,8 @@ Commas or semicolons part the recipients in `to`, `cc` and `bcc`. One that canno
 | `port` | No | SMTP port, 1 to 65535. Defaults to 587. |
 | `secure` | No | `true` for implicit TLS. Off by default. |
 | `requireTLS` | No | `true` to require STARTTLS. Off by default. |
+| `tls` | No | Holds the CA that verifies the server. |
+| `tls.caCertId` | No | CA from the certificate store; the CAs that come with Node when empty. |
 | `authUser` | No | Username; with none set, the server is used as an anonymous relay. |
 | `authPass` | No | Password for `authUser`. |
 | `from` | Yes | Sender, one address, with or without a name; may use `${name}`. |
