@@ -12,8 +12,8 @@ import { CHANNEL_READER, NO_QUEUE, convertChannel, destinationSettings, expectHe
 const PG = 'jdbc:postgresql://db.example:5432/app';
 const MYSQL = 'jdbc:mysql://db.example:3306/app';
 const MARIADB = 'jdbc:mariadb://db.example:3306/app';
-const TLS_ON = 'imported with TLS on';
-const TLS_OFFERED = 'uses TLS in Mirth when the database server offers it';
+const TLS_ASKED = 'asks for TLS in its URL and is imported with TLS on';
+const TLS_OFFERED = 'TLS in Mirth when the database server offers it, and is imported with TLS on';
 
 const escaped = (url: string): string => url.replaceAll('&', '&amp;');
 
@@ -40,16 +40,19 @@ describe('TLS in a Mirth database URL', () => {
     const written = writer(url);
     expect(destinationSettings(written)).toMatchObject({ host: 'db.example', database: 'app', tls: true });
     expect(validateConnectorProperties('DATABASE', 'destination', destinationSettings(written))).toMatchObject({ ok: true });
-    expectWarned(written, TLS_ON);
+    expectWarned(written, TLS_ASKED);
     expect(sourceSettings(reader(url))).toMatchObject({ tls: true });
-    expectWarned(reader(url), TLS_ON);
+    expectWarned(reader(url), TLS_ASKED);
   });
 
   it.each([PG, `${PG}?ssl=false`, `${PG}?ssl=no`, `${PG}?ssl=0`, 'jdbc:postgresql://localhost:5432,db2.example:5432/app', `${PG}?sslmode=prefer`, `${PG}?sslmode=allow`, MYSQL, `${MYSQL}?sslMode=PREFERRED&useSSL=true`, `${MYSQL}?usessl=false`, `${MYSQL}?sslmode=DISABLED`, 'jdbc:postgresql://${DB_HOST}/app', 'jdbc:${DB_TYPE}://db.example/app', '${DB_URL}', '${DB_BASE}?connectTimeout=5'])('that the server may offer is on for %s, and the preview says what to do when it does not connect', (url) => {
     for (const [settings, result] of [[destinationSettings(writer(url)), writer(url)], [sourceSettings(reader(url)), reader(url)]] as const) {
       expect(settings).toMatchObject({ tls: true });
       expectWarned(result, TLS_OFFERED);
-      expectWarned(result, 'cannot connect when the server has no TLS, or has a certificate that Node does not trust or that is for another host name');
+      expectWarned(result, 'cannot connect when the database server has no TLS, or has a certificate that Node does not trust or that is for another host name');
+      expectWarned(result, 'turn TLS off for the connector to send in the clear');
+      expectWarned(result, 'set NODE_EXTRA_CA_CERTS for the GalvaniGraph server');
+      expectWarned(result, 'set Host to a name it has, or give the database server a certificate for its host name');
       expect(result.holds).toEqual({});
     }
   });
@@ -66,13 +69,28 @@ describe('TLS in a Mirth database URL', () => {
     expect(destinationSettings(writer(url))).not.toHaveProperty('tls');
   });
 
+  it.each(['jdbc:postgresql:app', 'jdbc:postgresql://localhost:${DB_PORT}/app', 'jdbc:mysql://127.0.0.1:${DB_PORT}/app'])('is not turned on for %s, which is this machine', (url) => {
+    expect(destinationSettings(writer(url))).not.toHaveProperty('tls');
+    expect(writer(url).warnings.join(' ')).not.toContain('TLS in Mirth');
+  });
+
+  it.each(['jdbc:postgresql://localhost/app?ssl=true', 'jdbc:mysql://localhost/app?useSSL=true'])('that the URL asks for is on for this machine too: %s', (url) => {
+    expect(destinationSettings(writer(url))).toMatchObject({ tls: true });
+    expectWarned(writer(url), TLS_ASKED);
+  });
+
+  it.each(['jdbc:postgresql://localhost/app?PGHOST=db.example', 'jdbc:postgresql:///app?host=db.example', 'jdbc:postgresql:${DB_REST}'])('is on for %s, which can be another machine', (url) => {
+    expect(destinationSettings(writer(url))).toMatchObject({ tls: true });
+    expect(writer(url).warnings).toContainEqual(expect.stringContaining(TLS_OFFERED));
+  });
+
   it('is kept for a URL of several hosts, whose host is filled in by hand', () => {
     expect(destinationSettings(writer('jdbc:mysql://a.example,b.example/app?useSSL=true'))).toMatchObject({ vendor: 'mysql', tls: true });
   });
 
   it.each(['jdbc:${DB_TYPE}://db.example/app?ssl=true', '${DB_BASE}?useSSL=true'])('is read of %s, whose database type is a reference', (url) => {
     expect(destinationSettings(writer(url))).toMatchObject({ tls: true });
-    expectWarned(writer(url), TLS_ON);
+    expectWarned(writer(url), TLS_ASKED);
     expectWarned(writer(url), 'fill in the database type, host, port and database by hand before deploying, and check what the URL says of TLS');
   });
 
@@ -83,7 +101,7 @@ describe('TLS in a Mirth database URL', () => {
   });
 
   it('is said of a disabled destination too', () => {
-    expectWarned(writer(`${PG}?ssl=true`, false), TLS_ON);
+    expectWarned(writer(`${PG}?ssl=true`, false), TLS_ASKED);
   });
 });
 

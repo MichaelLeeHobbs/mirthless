@@ -8,7 +8,8 @@ type Vendor = 'postgresql' | 'mysql' | 'mariadb' | 'UNKNOWN';
 
 const RUNS_HERE = /^jdbc:(postgresql|mysql|mariadb)(?:\+srv)?:/i;
 const NAMES_ITS_TYPE = /^jdbc:\w+:/i;
-const THIS_MACHINE = /^jdbc:\w+:\/\/(?:localhost|127\.[\d.]+|\[::1\])?(?::\d+)?(?:[/?]|$)/i;
+/** PostgreSQL's driver takes a URL without `//` for a database here. */
+const THIS_MACHINE = /^jdbc:(?:postgresql:(?!\/\/|\$)|\w+:\/\/(?:localhost|127\.[\d.]+|\[::1\])?(?::(?:\d+|\$\{[^}]+\}))?(?:[/?]|$))/i;
 const REFERENCE = /^\$\{[\w.-]+\}$/;
 
 /** Both drivers skip a name in another case. MariaDB's own takes any. */
@@ -97,10 +98,16 @@ function tlsOf({ vendor, values }: UrlOptions): Tls {
   }
 }
 
+/** An option of PostgreSQL's driver can name another host than the one before the `?`. */
+function onThisMachine({ url, vendor, values }: UrlOptions): boolean {
+  const elsewhere = (vendor === 'postgresql' || vendor === 'UNKNOWN') && (values.has('host') || values.has('PGHOST'));
+  return THIS_MACHINE.test(url) && !elsewhere;
+}
+
 /** Why the connector is imported with TLS on. With what is only offered, the data went out encrypted from Mirth, or could have. */
 function tlsOn(options: UrlOptions): 'ASKED' | 'OFFERED' | null {
   const tls = tlsOf(options);
-  if (tls === 'NONE' || (tls === 'OFFERED' && THIS_MACHINE.test(options.url))) return null;
+  if (tls === 'NONE' || (tls === 'OFFERED' && onThisMachine(options))) return null;
   return tls;
 }
 
@@ -131,10 +138,10 @@ function tlsWarnings(options: UrlOptions, prefix: string): string[] {
   const { vendor, values } = options;
   const tls = tlsOn(options);
   if (tls === 'OFFERED') {
-    return [`${prefix} uses TLS in Mirth when the database server offers it, and is imported with TLS on, so it cannot connect when the server has no TLS, or has a certificate that Node does not trust or that is for another host name. Give the server TLS, or turn TLS off for the connector to send in the clear. For a certificate of a private CA, set NODE_EXTRA_CA_CERTS for the server; for one of another name, set Host to a name that it has`];
+    return [`${prefix} ${vendor === 'UNKNOWN' ? 'may use' : 'uses'} TLS in Mirth when the database server offers it, and is imported with TLS on, so it cannot connect when the database server has no TLS, or has a certificate that Node does not trust or that is for another host name. Without TLS, set it up on the database server, or turn TLS off for the connector to send in the clear. For a certificate of a private CA, set NODE_EXTRA_CA_CERTS for the GalvaniGraph server. For one of another name, set Host to a name it has, or give the database server a certificate for its host name`];
   }
   if (tls === 'ASKED') {
-    return [`${prefix} asks for TLS in its URL and is imported with TLS on, which refuses a server certificate that Node does not trust or that is for another host name. For one of a private CA, set NODE_EXTRA_CA_CERTS for the server`];
+    return [`${prefix} asks for TLS in its URL and is imported with TLS on, which refuses a server certificate that Node does not trust or that is for another host name. For one of a private CA, set NODE_EXTRA_CA_CERTS for the GalvaniGraph server`];
   }
   const value = (name: string): string | null | undefined => values.get(vendor === 'mariadb' ? name.toLowerCase() : name);
   const publicKey = vendor !== 'postgresql' && (isOn(value('allowPublicKeyRetrieval')) || value('serverRSAPublicKeyFile') !== undefined);

@@ -770,7 +770,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.js\.JavaScriptDispatcherProperties"[\s\S]*?<\/properties>/, () => xml);
     const withReader = (xml: string) => (x: string): string =>
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, () => xml);
-    const databaseWarnings = (warnings: readonly string[]): readonly string[] => warnings.filter((w) => /Database (Reader|Writer)/.test(w) && !/rows arrive as JSON|uses TLS in Mirth when/.test(w));
+    const databaseWarnings = (warnings: readonly string[]): readonly string[] => warnings.filter((w) => /Database (Reader|Writer)/.test(w) && !/rows arrive as JSON|TLS in Mirth when/.test(w));
 
     it.each([
       ['jdbc:sqlserver://db:1433;databaseName=lab', 'sqlserver'],
