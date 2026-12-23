@@ -20,7 +20,8 @@ import { ChannelDispatcher } from './channel/channel-dispatcher.js';
 import { FhirDispatcher, type FhirDispatcherConfig } from './fhir/fhir-dispatcher.js';
 import { DicomReceiver } from './dicom/dicom-receiver.js';
 import { DicomDispatcher } from './dicom/dicom-dispatcher.js';
-import { EmailReceiver } from './email/email-receiver.js';
+import { EMAIL_PROTOCOL, EmailReceiver } from './email/email-receiver.js';
+import { Pop3Receiver } from './email/pop3-receiver.js';
 import { SftpReceiver } from './sftp/sftp-receiver.js';
 import { SftpDispatcher } from './sftp/sftp-dispatcher.js';
 import { KafkaReceiver } from './kafka/kafka-receiver.js';
@@ -217,9 +218,10 @@ function dicomDispatcher(props: Record<string, unknown>, env: ConnectorEnvironme
   return new DicomDispatcher({ ...config, roots: env.fileRoots });
 }
 
-function emailReceiver(props: Record<string, unknown>): EmailReceiver {
+function emailReceiver(props: Record<string, unknown>): SourceConnectorRuntime {
   const { processBatch: _processBatch, tls: _tls, ...config } = parseWithoutTls('EMAIL', emailSourcePropertiesSchema, props);
-  return new EmailReceiver({ ...config, ca: readTlsClientOptions(props)?.ca });
+  const settings = { ...config, ca: readTlsClientOptions(props)?.ca };
+  return settings.protocol === EMAIL_PROTOCOL.POP3 ? new Pop3Receiver(settings) : new EmailReceiver(settings);
 }
 
 function sftpReceiver(props: Record<string, unknown>): SftpReceiver {

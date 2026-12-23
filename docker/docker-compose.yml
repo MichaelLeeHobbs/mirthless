@@ -31,7 +31,7 @@ services:
       - "2222:22"
 
   mail-test:
-    # GreenMail: SMTP (3025) + IMAP (3143) in one container for mail connectors.
+    # GreenMail: SMTP (3025) + POP3 (3110) + IMAP (3143) in one container for mail connectors.
     # Its STARTTLS certificate is self-signed, and the mail clients take STARTTLS
     # wherever it is offered and refuse that certificate, so it is off.
     image: greenmail/standalone:2.1.18
@@ -45,6 +45,7 @@ services:
         -Dgreenmail.users=mirth:mirthpw@example.com
     ports:
       - "3025:3025"
+      - "3110:3110"
       - "3143:3143"
 
   mysql-test:

@@ -16,7 +16,7 @@ Every property below is the key the connector reads from the channel's saved pro
 | [JAVASCRIPT](#javascript) | Yes | Yes | Whatever a sandboxed script can produce or reach through the script bridges | Not applicable (runs in the server) | Not applicable | JavaScript Reader / JavaScript Writer |
 | [CHANNEL](#channel) | Yes | Yes | Another GalvaniGraph channel on the same server | Not applicable (in memory) | Not applicable | Channel Reader / Channel Writer |
 | [DICOM](#dicom) | Yes | Yes | DICOM C-STORE in and out | No TLS | None. The listener accepts any calling and called AE title. Files only under `FILE_CONNECTOR_ROOTS` | DICOM Listener / DICOM Sender |
-| [EMAIL](#email) | Yes | No | Reading an IMAP mailbox. POP3 refuses to deploy | `secure` (IMAP over TLS), on by default, or `requireTLS` (STARTTLS required); a CA from the certificate store | Mailbox username and password | none (Mirth Connect has no email reader connector) |
+| [EMAIL](#email) | Yes | No | Reading a mailbox over IMAP or POP3 | `secure` (TLS from the start), on by default, or `requireTLS` (STARTTLS required); a CA from the certificate store | Mailbox username and password | none (Mirth Connect has no email reader connector) |
 | [SMTP](#smtp) | No | Yes | Sending email only | `secure` (implicit TLS) and `requireTLS` (STARTTLS required); both off by default; a CA from the certificate store | Optional username and password | SMTP Sender |
 | [FHIR](#fhir) | No | Yes | Posting a message that is already a FHIR R4 resource. No HL7 v2 to FHIR mapping | HTTPS when `baseUrl` is https, with the Node trust store | None, Basic, bearer token or API key header | FHIR Sender (commercial extension in Mirth) |
 | [KAFKA](#kafka) | Yes | Yes | Kafka topics | `useTls` with a CA and client certificate from the certificate store | SASL PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512, or client certificate | none |
@@ -848,9 +848,9 @@ Each removal is a `DICOM_IMAGES_REMOVED` event of the channel: how many images, 
 
 EMAIL can only receive; it cannot send messages. Use [SMTP](#smtp) to send email.
 
-It polls an IMAP mailbox folder for unread messages and sends each one as the mail server holds it, byte for byte: the raw email, headers and MIME parts and attachments included. An email that is valid UTF-8 is read as that, and any other with each byte as the character of its number (ISO-8859-1), so that none is lost. `charset` in the source map says which (`utf-8` or `latin1`). The subject, from, to and date are there too, and `attachmentCount`: how many parts the email has besides its text, or null for one of more than 1,000 parts, 1 MiB of headers or 100,000 lines that begin with two hyphens. Plain text and HTML count only with a file name or as an attachment, an image shown in the HTML counts, and an attached email counts as one. Afterwards it marks the email read, deletes it or moves it.
+It polls a mailbox over IMAP or, with `protocol` set to `POP3`, over POP3, which can do less: see [EMAIL over POP3](#email-over-pop3). Over IMAP it reads the unread messages of a folder and sends each one as the mail server holds it, byte for byte: the raw email, headers and MIME parts and attachments included. An email that is valid UTF-8 is read as that, and any other with each byte as the character of its number (ISO-8859-1), so that none is lost. `charset` in the source map says which (`utf-8` or `latin1`). The subject, from, to and date are there too, and `attachmentCount`: how many parts the email has besides its text, or null for one of more than 1,000 parts, 1 MiB of headers or 100,000 lines that begin with two hyphens. Plain text and HTML count only with a file name or as an attachment, an image shown in the HTML counts, and an attached email counts as one. Afterwards it marks the email read, deletes it or moves it.
 
-It keeps track of what it has done with IMAP keywords, which stay on the email through restarts and redeploys: `$GalvaniGraphDispatched` once the pipeline took it, so that only the marking, deleting or moving is tried again, and `$GalvaniGraphError` when its message was recorded with an error. Such an email is left in the folder and not dispatched again, by any channel that reads the folder, and each says once in the log how many there are; reprocess its message from the message browser. Remove the keyword, and mark the email unread, to have it dispatched again. A mailbox that does not accept custom keywords is reported once in the log; there, a restart or a redeploy sends an email that was left in the folder again.
+Over IMAP it keeps track of what it has done with IMAP keywords, which stay on the email through restarts and redeploys: `$GalvaniGraphDispatched` once the pipeline took it, so that only the marking, deleting or moving is tried again, and `$GalvaniGraphError` when its message was recorded with an error. Such an email is left in the folder and not dispatched again, by any channel that reads the folder, and each says once in the log how many there are; reprocess its message from the message browser. Remove the keyword, and mark the email unread, to have it dispatched again. A mailbox that does not accept custom keywords is reported once in the log; there, a restart or a redeploy sends an email that was left in the folder again.
 
 `DELETE` removes an email only after this source has recorded its message since the channel was deployed, one that a filter left out included. A channel that stores no content keeps no copy of it then. An email that carries `$GalvaniGraphDispatched` from before, or from another channel, stays in the folder, and the log says once how many there are. With `AUTO_AFTER_TRANSFORMER`, one stays as if recorded with an error when a destination failed, although such a failure is not reported to a sender. With `AUTO_BEFORE` it is removed as soon as its message is stored, before any destination runs, and the stored message is then the only copy. One that is not valid UTF-8 is marked read instead, because not every storage mode keeps the charset that its message was read in. On Gmail, removing an email from a folder keeps it in All Mail unless the account is set otherwise.
 
@@ -860,9 +860,22 @@ The subject, from, to and date come from the email's own header: the first field
 
 A stop or a pause waits for the email in hand, marks, deletes or moves it, and takes no more. A halt does not wait; the email in hand is dealt with when its message ends. A channel redeployed before that may dispatch that email again, and one that is started again polls only then. A stop, a pause and a halt each end at once an attempt of a poll to connect to the mail server again.
 
+#### EMAIL over POP3
+
+POP3 has one folder, and no way to mark or move an email. So a POP3 source deploys only with `postAction` set to `DELETE`, and with `folder` left at `INBOX`. It takes every email in the mailbox, read or not, that the `subjectFilter` lets through.
+
+- **An email is removed only after this source has recorded its message**, as for `DELETE` over IMAP, and one that a filter of the channel left out is removed too. An email whose message was recorded with an error, or whose destination failed, stays on the server. So does one that the `subjectFilter` leaves out.
+- **A server removes emails only when the connection ends in good order.** So each poll connects, takes the emails and disconnects, and a poll that goes on for over a minute disconnects and connects again in between. When the connection breaks before that, the next poll removes the emails without sending them again, unless the channel was redeployed or the server restarted in between.
+- **What is sent again.** Only this source's memory says which emails it has sent. When the server crashes or is killed in the middle of a poll, the emails that were sent and not yet removed are sent again after the restart: those of the last minute, or of longer when one of them took longer. The same goes for a redeploy after a stop during which the mail server did not remove them; the log then has an ERROR that says so. An email that stayed because its message was recorded with an error is sent again after each restart or redeploy: reprocess its message from the message browser, and remove the email from the mailbox.
+- **One channel for one mailbox.** Most servers let in one POP3 connection at a time, and a second source finds the mailbox locked, or takes emails that the first one then never sees.
+- The server must give each email a lasting id (UIDL). Without that every poll fails, and the log and the `SOURCE_CONNECTOR` alert say why. An email that has the id of an earlier one is still read, because the source compares their content. A server that changes an email once it was read, by a `Status` header for example, can have it sent twice when the connection breaks.
+- An email that is not valid UTF-8 is removed as well, because POP3 cannot mark it. Its message has the charset in its source map, in every storage mode that keeps the message.
+- One that cannot be read costs only itself, as over IMAP. The log names it by its UIDL.
+- A stop or a pause waits for the email in hand, or for one that is being read, and has the server remove what was sent. A halt does not wait, but the connection still ends in good order when emails are to be removed.
+
 ### EMAIL security
 
-`secure` is on by default and connects with IMAP over TLS (port 993). With it off, usually on port 143, the connection is upgraded with STARTTLS before the sign-in if the server offers that. If it does not, or someone on the network removes the offer, the mailbox password and the emails travel in plaintext. Turn `requireTLS` on to prevent that: the source then does not sign in without the upgrade, each poll fails, and the log and the `SOURCE_CONNECTOR` alert say why.
+`secure` is on by default and connects with TLS from the start (port 993, or 995 for POP3). With it off, usually on port 143, or 110 for POP3, the connection is upgraded with STARTTLS before the sign-in if the server offers that. If it does not, or someone on the network removes the offer, the mailbox password and the emails travel in plaintext. Turn `requireTLS` on to prevent that: the source then does not sign in without the upgrade, each poll fails, and the log and the `SOURCE_CONNECTOR` alert say why.
 
 In both cases the server's certificate is checked, and there is no setting that turns the check off. A server whose certificate a private CA signed needs that CA in `tls.caCertId`, from the certificate store. For a self-signed certificate, store the certificate itself as a CA and pick that. The certificate must be for the `host` as you set it, or the connection fails. The CA takes the place of the public ones for this connection. At deploy the server replaces the ID with PEM and refuses to deploy if the certificate is missing.
 
@@ -870,24 +883,24 @@ In both cases the server's certificate is checked, and there is no setting that 
 
 | Property | Required | Notes |
 |---|---|---|
-| `host` | Yes | IMAP server. |
-| `port` | No | IMAP port, 993 by default. |
-| `secure` | No | On by default: IMAP over TLS. |
+| `host` | Yes | Mail server. |
+| `port` | No | 993 by default, or 995 with POP3. |
+| `secure` | No | On by default: TLS from the start. |
 | `requireTLS` | No | `true` to require STARTTLS when `secure` is off. Off by default. |
 | `tls` | No | Holds the CA that verifies the server. |
 | `tls.caCertId` | No | CA from the certificate store; the CAs that come with Node when empty. |
 | `username` | Yes | Mailbox user. |
 | `password` | Yes | Mailbox password. |
-| `protocol` | No | `IMAP`. `POP3` refuses to deploy. |
-| `folder` | No | Folder to read, `INBOX` by default. An empty folder refuses to deploy. |
+| `protocol` | No | `IMAP` (default) or `POP3`. |
+| `folder` | No | Folder to read, `INBOX` by default. An empty folder refuses to deploy, and so does another one than `INBOX` with POP3. |
 | `pollingIntervalMs` | No | Milliseconds between polls, a whole number from 1000 to 2147483647. Defaults to 60000. |
-| `postAction` | No | `MARK_READ` (default), `DELETE` or `MOVE`. `DELETE` needs a server that offers UIDPLUS, and `MOVE` one that offers MOVE or UIDPLUS, because without them a server can only remove every email in the folder that is flagged deleted, and both need UIDVALIDITY. Without it the email stays, and an error is logged at every poll, for `DELETE` until the channel is redeployed. On a server without MOVE, `MOVE` copies the email and then removes it. When the server refuses the removal, or the connection is lost before it, later polls try only the removal again; a restart or a redeploy before it succeeds, or a copy that takes over 30 seconds or whose connection is lost, makes one more copy in the target folder. |
+| `postAction` | No | `MARK_READ` (default), `DELETE` or `MOVE`. With POP3 only `DELETE`, which must be set. Over IMAP, `DELETE` needs a server that offers UIDPLUS, and `MOVE` one that offers MOVE or UIDPLUS, because without them a server can only remove every email in the folder that is flagged deleted, and both need UIDVALIDITY. Without it the email stays, and an error is logged at every poll, for `DELETE` until the channel is redeployed. On a server without MOVE, `MOVE` copies the email and then removes it. When the server refuses the removal, or the connection is lost before it, later polls try only the removal again; a restart or a redeploy before it succeeds, or a copy that takes over 30 seconds or whose connection is lost, makes one more copy in the target folder. |
 | `moveToFolder` | No | Folder for `MOVE`. Required when `postAction` is `MOVE`. |
 | `subjectFilter` | No | Only read emails whose subject contains this text, ignoring case. |
 
 ### EMAIL limits
 
-- IMAP only; POP3 is refused at deploy.
+- POP3 cannot leave an email on the server once it is sent, and signs in with `USER` and `PASS` only.
 - The email is not parsed: attachments arrive as MIME parts of the raw email and are stored with it, and a script decodes what it needs (D-388). To write emails out as they came, use two destinations with a charset of their own (File), UTF-8 and ISO-8859-1, each with a filter on `charset`; the wrong one writes other bytes, or ends in an ERROR. An email that holds U+0000 is refused by a channel that stores its content without encryption; it stays unread, and the log says so at each poll. `includeAttachments`, which earlier versions saved and never used, is dropped when a channel is validated (#154).
 - No OAuth sign-in; the mailbox needs a username and password.
 
