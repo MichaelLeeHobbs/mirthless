@@ -149,7 +149,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-HTTP-02: source: D-334, #335; docs/user/connector-reference.md "HTTP: what it does". That page also limits what decompression may use across requests; CONN-SRC-11 holds the size limit.
 - CONN-HTTP-03: source: docs/user/connector-reference.md `auth.type`; D-274; #207 (a guard missing a credential refuses to deploy).
 - CONN-HTTP-04: source: D-221.
-- CONN-HTTP-05: source: docs/user/capabilities.md "Receive and send over HTTP", "HTTP Sender Digest authentication" (No); D-252; ROADMAP connector gap 5.
+- CONN-HTTP-05: source: docs/user/capabilities.md "Receive and send over HTTP", "HTTP Sender Digest authentication" (No); D-252, D-651; ROADMAP connector gap 5.
 - CONN-HTTP-06: source: D-582, #342 step 1; ROADMAP V11. A FHIR destination does the same.
 - CONN-HTTP-07: source: D-582, #342 step 1; ROADMAP V11. D-227 keeps redirects out of the list.
 - CONN-HTTP-08: source: #342 step 2, D-583; docs/user/connector-reference.md `method`.

@@ -73,8 +73,10 @@ const acceptedStatusCodes = z.preprocess(
   z.array(wholeNumberSchema(400, 599)),
 );
 
-/** Values may use `${name}`. Without the row that the editor adds and nobody has named yet. */
-const textMap = z.record(z.string(), z.string()).transform((entries) => Object.fromEntries(Object.entries(entries).filter(([name]) => name !== '')));
+/** Values may use `${name}`. Without the empty row that the editor saved until D-651. */
+const textMap = z.record(z.string(), z.string())
+  .transform((entries) => Object.fromEntries(Object.entries(entries).filter(([name, value]) => name !== '' || value !== '')))
+  .refine((entries) => Object.keys(entries).every((name) => name.trim() !== ''), { error: 'a value has no name' });
 
 /** Old HTTP and FHIR forms saved headers as `Name: value` lines, read the way the editor shows them. */
 export const headerMapSchema = z.preprocess((value) => (typeof value === 'string' ? parseHeaderLines(value) : value), textMap);
@@ -191,18 +193,19 @@ const DESTINATION_LEGACY_KEYS: ReadonlySet<string> = new Set(['charset']);
 /** Inline-PEM fields of `tls` the destination editor saved on 2026-07-14 (85a4575 to 6437e13), empty unless pasted into. */
 const LEGACY_PEM_KEYS = ['ca', 'cert', 'key'] as const;
 
-/** Until D-651 the API and the import saved Basic credentials so, and none were sent without a user name. */
-function withAuth(value: unknown): unknown {
-  if (typeof value !== 'object' || value === null || !('basicAuth' in value) || ('auth' in value && value.auth !== undefined)) return value;
-  const { basicAuth, ...props } = value;
-  if (typeof basicAuth !== 'object' || basicAuth === null) return basicAuth === undefined ? props : value;
-  return 'username' in basicAuth && basicAuth.username === '' ? props : { ...props, auth: { type: 'BASIC', ...basicAuth } };
+/** Until D-651 the API and the import saved Basic credentials as `basicAuth`, and none were sent without a user name. The editor reads them so too. */
+export function withHttpAuth(props: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  const { basicAuth, ...others } = props;
+  if (basicAuth === undefined) return others;
+  if (typeof basicAuth !== 'object' || basicAuth === null || others['auth'] !== undefined) return props;
+  return 'username' in basicAuth && basicAuth.username === '' ? others : { ...others, auth: { type: 'BASIC', ...basicAuth } };
 }
 
 /** A filled inline-PEM field is kept, so it still fails. */
 function dropDestinationLegacy(value: unknown): unknown {
-  const props = withAuth(withoutKeys(value, DESTINATION_LEGACY_KEYS));
-  if (typeof props !== 'object' || props === null || !('tls' in props)) return props;
+  const kept = withoutKeys(value, DESTINATION_LEGACY_KEYS);
+  if (typeof kept !== 'object' || kept === null || Array.isArray(kept)) return kept;
+  const props = withHttpAuth({ ...kept });
   const tls: unknown = props.tls;
   if (typeof tls !== 'object' || tls === null || Array.isArray(tls)) return props;
   const empty = new Set(LEGACY_PEM_KEYS.filter((key) => key in tls && ((tls as Record<string, unknown>)[key] ?? '') === ''));

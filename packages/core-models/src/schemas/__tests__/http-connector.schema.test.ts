@@ -180,6 +180,8 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', parameters: 'a=b' }],
     [{ url: 'http://lis', basicAuth: { username: 'u' } }],
     [{ url: 'http://lis', basicAuth: 'u:p' }],
+    [{ url: 'http://lis', headers: { '': 'Bearer x' } }],
+    [{ url: 'http://lis', parameters: { ' ': 'x' } }],
     [{ url: 'http://lis', basicAuth: { username: 'u', password: 'p' }, auth: { type: 'BASIC', username: 'v', password: 'q' } }],
     [{ url: 'http://lis', auth: { type: 'BASIC', username: '', password: 'p' } }],
     [{ url: 'http://lis', auth: { type: 'BASIC', username: 'u' } }],

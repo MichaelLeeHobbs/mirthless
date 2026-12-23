@@ -127,6 +127,13 @@ describe('an HTTP Sender', () => {
     expect(sender({ headers }).warnings).toEqual([]);
   });
 
+  it('says that a sign-in without a user name does not deploy', () => {
+    const login = { useAuthentication: 'true', authenticationType: 'Basic', password: 's3cret' };
+    expectWarned(sender({ ...login, username: '' }), 'signs in without a user name');
+    expect(sender({ ...login, username: 'lab' }).warnings).toEqual([]);
+    expect(sender({ ...login, useAuthentication: 'false', username: '' }).warnings).toEqual([]);
+  });
+
   it('names no charset for a form that Mirth writes in the default of its server', () => {
     const form = sender({ multipart: 'true', charset: 'NONE' });
     expectWarned(form, "wrote the Mirth server's default charset");

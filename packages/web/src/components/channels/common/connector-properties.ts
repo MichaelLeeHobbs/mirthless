@@ -1,4 +1,5 @@
 import type { ChangeEvent } from 'react';
+import { isPlainObject } from '@galvanigraph/core-util';
 
 type Props = Readonly<Record<string, unknown>>;
 
@@ -19,7 +20,7 @@ export function getBool(props: Props, key: string, fallback: boolean): boolean {
 
 export function getRecord(props: Props, key: string): Record<string, unknown> | undefined {
   const val = props[key];
-  return val !== null && typeof val === 'object' && !Array.isArray(val) ? val as Record<string, unknown> : undefined;
+  return isPlainObject(val) ? val : undefined;
 }
 
 export function getTls(props: Props): Record<string, unknown> {

@@ -16,13 +16,7 @@ import { CertificateSelect } from '../common/CertificateSelect.js';
 import { ContentTypePatternField } from '../common/ContentTypePatternField.js';
 import { DESTINATION_SIGN_IN, SignInFields } from '../common/SignInFields.js';
 import { getRecord, getStr, getNum, getBool, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
-import { DEFAULT_MAX_BODY_BYTES, HTTP_METHODS, HTTP_SCHEMES as SCHEMES, MAX_RESPONSE_BYTES_LIMIT } from '@galvanigraph/core-models';
-
-/** The API and the import saved Basic credentials as `basicAuth` until D-651. */
-function authOf(properties: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
-  const saved = getRecord(properties, 'basicAuth');
-  return getRecord(properties, 'auth') ?? (saved && getStr(saved, 'username', '') !== '' ? { type: 'BASIC', ...saved } : undefined);
-}
+import { DEFAULT_MAX_BODY_BYTES, HTTP_METHODS, HTTP_SCHEMES as SCHEMES, MAX_RESPONSE_BYTES_LIMIT, withHttpAuth } from '@galvanigraph/core-models';
 
 export function HttpDestinationForm({ properties, onChange }: DestConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
@@ -169,7 +163,7 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
 
         <SignInFields
           types={DESTINATION_SIGN_IN}
-          value={authOf(properties)}
+          value={getRecord(withHttpAuth(properties), 'auth')}
           onChange={(auth) => {
             const { basicAuth: _saved, ...others } = properties;
             onChange({ ...others, auth });

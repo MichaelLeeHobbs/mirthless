@@ -9,7 +9,7 @@ Every property below is the key the connector reads from the channel's saved pro
 | Connector | Source | Destination | Covers | Transport security | Auth | Mirth equivalent |
 |---|---|---|---|---|---|---|
 | [TCP_MLLP](#tcp_mllp) | Yes | Yes | HL7 v2 (or other text) over TCP with MLLP or custom frame bytes | Optional TLS from raw PEM in a `tls` block, set through the API or an import (no editor control). A source `tls` block missing its cert or key fails the deploy; the check in [tls-and-phi.md](../ops/tls-and-phi.md#check-tls-is-on) confirms a listener speaks TLS | Mutual TLS only; no other sign-in | TCP Listener / TCP Sender |
-| [HTTP](#http) | Yes | Yes | HTTP and HTTPS requests in either direction | `scheme` HTTPS with certificates from the certificate store. An HTTPS source with no server certificate refuses to deploy. A destination verifies the server certificate by default | Source: Basic or bearer token (API only), client certificates. Destination: Basic, custom headers, client certificate | HTTP Listener / HTTP Sender |
+| [HTTP](#http) | Yes | Yes | HTTP and HTTPS requests in either direction | `scheme` HTTPS with certificates from the certificate store. An HTTPS source with no server certificate refuses to deploy. A destination verifies the server certificate by default | Source: Basic or bearer token, client certificates. Destination: Basic, custom headers, client certificate | HTTP Listener / HTTP Sender |
 | [FILE](#file) | Yes | Yes | Local disk and OS mounts only. No SMB, S3, FTP or WebDAV | None in the connector; protect the mount | Only directories under `FILE_CONNECTOR_ROOTS`, never the server's own; then the server process's file permissions | File Reader / File Writer |
 | [SFTP](#sftp) | Yes | Yes | Files on a remote SFTP server | SSH, with host key checking on by default; an empty `hostKey` refuses to deploy while it is on | Password or private key | File Reader / File Writer with the sftp scheme, imported automatically by the Mirth importer |
 | [DATABASE](#database) | Yes | Yes | PostgreSQL, MySQL/MariaDB and Microsoft SQL Server. No Oracle | `tls` flag; when on, the server certificate and its host name are verified | Database username and password | Database Reader / Database Writer |
@@ -33,7 +33,7 @@ A connector's properties are checked when the channel deploys. Every type reject
 | Connector | What is tested |
 |---|---|
 | TCP_MLLP and DICOM destinations, EMAIL | A TCP connection. No TLS and no sign-in. |
-| HTTP destination | A `HEAD` request. With `scheme` HTTPS it uses the certificates from the store. Any answer passes, an error status too; a redirect does not. |
+| HTTP destination | A `HEAD` request. With `scheme` HTTPS it uses the certificates from the store. It is sent without `auth`, the headers and the parameters, so any answer passes, a 401 or another error status too; a redirect does not. |
 | HTTP source with `scheme` HTTPS | A TLS handshake on the server itself, with the certificate and its key. |
 | Other HTTP sources, TCP_MLLP and DICOM sources | The settings only. A listener connects to nothing: its port is opened when the channel starts. |
 | FILE | That the server can read the directory, and for a destination write to it. A directory that a destination would create has to be there. |

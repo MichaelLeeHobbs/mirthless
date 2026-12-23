@@ -171,6 +171,7 @@ describe('the sign-in of an HTTP connector', () => {
     renderForm(Source, lastProps);
     selectOption('Sign-in', 'Bearer token');
     expect(lastProps['auth']).toEqual({ type: 'TOKEN', token: '' });
+    expect(screen.getByLabelText('Token')).toHaveProperty('type', 'password');
     type('Token', 't');
     expect(lastProps['auth']).toEqual({ type: 'TOKEN', token: 't' });
     cleanup();
@@ -191,6 +192,27 @@ describe('the sign-in of an HTTP connector', () => {
     expect(screen.queryByText(/is required/)).toBeNull();
   });
 
+  it('says that a password is missing which an import left out', () => {
+    renderForm(Destination, { url: 'http://lis', auth: { type: 'BASIC', username: 'svc' } });
+    expect(screen.getByText('Password is required: the channel does not deploy without it')).toBeDefined();
+  });
+
+  it('says of a sign-in it does not know that the channel does not deploy, and can remove it', () => {
+    renderForm(Source, { scheme: 'HTTP', auth: { type: 'basic', username: 'a', password: 'b' } });
+    expect(screen.getByText('The channel does not deploy with this sign-in: choose another')).toBeDefined();
+    expect(screen.queryByText('Anyone who can reach the port can send messages')).toBeNull();
+    selectOption('Sign-in', 'None');
+    expect(lastProps['auth']).toBeUndefined();
+  });
+
+  it('shows old credentials without a user name as the deploy check reads them', () => {
+    renderForm(Destination, { url: 'http://lis', basicAuth: { password: 'pw' } });
+    expect(screen.getByText('Username is required: the channel does not deploy without it')).toBeDefined();
+    cleanup();
+    renderForm(Destination, { url: 'http://lis', basicAuth: { username: '', password: 'pw' } });
+    expect(screen.getByLabelText('Sign-in').textContent).toBe('None');
+  });
+
   it('shows the credentials a destination was saved with before D-651, and saves them the new way', () => {
     renderForm(Destination, { url: 'http://lis', basicAuth: { username: 'svc', password: 'pw' } });
     expect(screen.getByLabelText('Username')).toHaveProperty('value', 'svc');
@@ -205,9 +227,8 @@ describe('HttpDestinationForm — query parameters', () => {
     fireEvent.change(screen.getByLabelText('Value'), { target: { value: '${site}' } });
     expect(lastProps['parameters']).toEqual({ site: '${site}' });
     fireEvent.click(screen.getByRole('button', { name: 'Add Parameter' }));
-    expect(lastProps['parameters']).toEqual({ site: '${site}', '': '' });
-    fireEvent.click(screen.getAllByRole('button', { name: 'remove parameter' })[1]!);
-    expect(lastProps['parameters']).toEqual({ site: '${site}' });
+    fireEvent.change(screen.getAllByLabelText('Name')[1]!, { target: { value: 'unit' } });
+    expect(lastProps['parameters']).toEqual({ site: '${site}', unit: '' });
   });
 });
 

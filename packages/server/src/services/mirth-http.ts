@@ -83,6 +83,10 @@ function onlyPart(contentType: string | undefined, isBinary: boolean): Record<st
   return { name: 'file', filename: '${channelId}-${messageId}-${metaDataId}.tmp', ...(contentType ? { contentType } : {}), ...(isBinary ? { base64: true } : {}), content: '${msg}' };
 }
 
+function signsInWith(propsNode: Record<string, unknown>, type: 'Basic' | 'Digest'): boolean {
+  return getBoolean(propsNode, 'useAuthentication', false) && getString(propsNode, 'authenticationType') === type;
+}
+
 function senderCharset(propsNode: Record<string, unknown>): string | null {
   if (!sendsBody(propsNode) || getBoolean(propsNode, 'dataTypeBinary', false)) return null;
   const label = CHARSET_LABEL.exec(text(propsNode, 'contentType'))?.[1]?.trim();
@@ -126,7 +130,7 @@ export function httpSenderProperties(propsNode: Record<string, unknown>): Record
     if (sendsBinary(propsNode)) result['binary'] = true;
     if (sentType) result['contentType'] = sentType;
   }
-  if (getBoolean(propsNode, 'useAuthentication', false) && getString(propsNode, 'authenticationType') === 'Basic') {
+  if (signsInWith(propsNode, 'Basic')) {
     result['auth'] = { type: 'BASIC', username: getString(propsNode, 'username') ?? '', password: getString(propsNode, 'password') ?? '' };
   }
   return result;
@@ -176,8 +180,11 @@ function formWarnings(propsNode: Record<string, unknown>, prefix: string): reado
 export function httpSenderWarnings(propsNode: Record<string, unknown>, destination: string, channelName: string): string[] {
   const prefix = `Channel "${channelName}": the HTTP Sender "${destination}"`;
   const warnings = senderChanges(propsNode).map((change) => `${prefix} ${change}`);
-  if (getBoolean(propsNode, 'useAuthentication', false) && getString(propsNode, 'authenticationType') === 'Digest') {
+  if (signsInWith(propsNode, 'Digest')) {
     warnings.push(`${prefix} uses Digest authentication, which GalvaniGraph does not have; its credentials were dropped, so requests go without them. Build the Authorization header in a JavaScript writer`);
+  }
+  if (signsInWith(propsNode, 'Basic') && !getString(propsNode, 'username')) {
+    warnings.push(`${prefix} signs in without a user name, which GalvaniGraph refuses to deploy: set one, or remove the sign-in`);
   }
   if (senderCharset(propsNode) === SERVER_DEFAULT) warnings.push(`${prefix} wrote the Mirth server's default charset (often windows-1252 on Windows before Java 18); GalvaniGraph writes UTF-8`);
   if (sendsBinary(propsNode)) warnings.push(`${prefix} decodes its content from base64. ${LENIENT_BASE64}; GalvaniGraph makes such a message an ERROR and sends nothing`);

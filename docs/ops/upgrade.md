@@ -811,7 +811,7 @@ The Mirth importer now reads what a connector keeps in its plugin settings. An H
 
 An import before this release left all of these settings out and said nothing. **A channel imported earlier whose listener had a sign-in in Mirth takes requests without one here until you set it.** Check the channels you imported from Mirth, those that run first:
 
-- HTTP Listener with a sign-in in Mirth: set `auth` on its source through the API (see the connector reference; the editor has no field for it), or limit who can reach its port. Then deploy the channel again: a restart alone brings back what was deployed.
+- HTTP Listener with a sign-in in Mirth: set **Sign-in** on its source, or limit who can reach its port. Then deploy the channel again: a restart alone brings back what was deployed.
 - Listener or sender with TLS in Mirth: set TLS on its connector here and deploy it again. For TCP/MLLP that is `tls` through the API; the editor has no field for it.
 
 Do not import the export again over a channel you have edited since: OVERWRITE replaces the whole channel, scripts and destinations included, with what the export holds.

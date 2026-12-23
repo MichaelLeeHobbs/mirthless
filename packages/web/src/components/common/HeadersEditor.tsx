@@ -1,6 +1,6 @@
 // The connector dispatchers spread `headers` as a Record, so the form must produce an object, never a raw string.
 
-import { type ReactNode, type ChangeEvent } from 'react';
+import { useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
 import IconButton from '@mui/material/IconButton';
@@ -31,39 +31,39 @@ export function coerceHeaders(raw: unknown): Record<string, string> {
   return typeof raw === 'string' ? parseHeaderLines(raw) : {};
 }
 
-/** Ordered rows so typing an empty key doesn't collapse the row. */
+type Row = readonly [name: string, value: string];
+
+/** A map holds one value a name, and none without a name. Null for a row that is saved. */
+function whyNotSaved(rows: readonly Row[], index: number): string | null {
+  const [name, value] = rows[index] ?? ['', ''];
+  if (name === '') return value === '' ? '' : 'Without a name, this one is not saved';
+  return rows.findIndex(([other]) => other === name) < index ? 'Another row has this name, so this one is not saved' : null;
+}
+
+function savedOf(rows: readonly Row[]): Record<string, string> {
+  return Object.fromEntries(rows.filter((_, index) => whyNotSaved(rows, index) === null));
+}
+
+function areSame(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
+  const names = Object.keys(a);
+  return names.length === Object.keys(b).length && names.every((name) => Object.hasOwn(b, name) && a[name] === b[name]);
+}
+
+/** Keeps the rows as they are typed: a name on its way to another can be that of a second row, whose value must stay. */
 export function HeadersEditor({ value, onChange, label = 'Headers', noun = 'Header' }: HeadersEditorProps): ReactNode {
-  const rows = Object.entries(value);
+  const stored: readonly Row[] = Object.entries(value);
+  const [typed, setTyped] = useState(stored);
+  const rows = areSame(savedOf(typed), savedOf(stored)) ? typed : stored;
 
-  const rebuild = (next: readonly (readonly [string, string])[]): void => {
-    const out: Record<string, string> = {};
-    for (const [k, v] of next) {
-      if (k.length > 0) out[k] = v;
-    }
-    onChange(out);
+  const change = (next: readonly Row[]): void => {
+    setTyped(next);
+    const saved = savedOf(next);
+    if (!areSame(saved, value)) onChange(saved);
   };
-
-  const handleKeyChange = (index: number) => (e: ChangeEvent<HTMLInputElement>): void => {
-    const next = rows.map((r, i): readonly [string, string] => (i === index ? [e.target.value, r[1]] : r));
-    rebuild(next);
-  };
-
-  const handleValueChange = (index: number) => (e: ChangeEvent<HTMLInputElement>): void => {
-    const next = rows.map((r, i): readonly [string, string] => (i === index ? [r[0], e.target.value] : r));
-    rebuild(next);
-  };
-
-  const handleRemove = (index: number) => (): void => {
-    rebuild(rows.filter((_, i) => i !== index));
-  };
-
-  const handleAdd = (): void => {
-    // Store a placeholder key so a new empty row renders; ignored until named.
-    onChange({ ...value, '': '' });
-  };
+  const setRow = (index: number, row: Row): void => { change(rows.map((other, i) => (i === index ? row : other))); };
 
   return (
-    <Box>
+    <Box role="group" aria-label={label}>
       <Typography
         variant="caption"
         sx={{
@@ -73,28 +73,30 @@ export function HeadersEditor({ value, onChange, label = 'Headers', noun = 'Head
         }}>
         {label}
       </Typography>
-      {rows.map(([key, val], index) => (
-        <Box key={index} sx={{ display: 'flex', gap: 1, mb: 1, alignItems: 'center' }}>
+      {rows.map(([name, text], index) => (
+        <Box key={index} sx={{ display: 'flex', gap: 1, mb: 1, alignItems: 'flex-start' }}>
           <TextField
             label="Name"
-            value={key}
-            onChange={handleKeyChange(index)}
+            value={name}
+            onChange={(e) => { setRow(index, [e.target.value, text]); }}
+            error={Boolean(whyNotSaved(rows, index))}
+            helperText={whyNotSaved(rows, index)}
             size="small"
             sx={{ flex: 1 }}
           />
           <TextField
             label="Value"
-            value={val}
-            onChange={handleValueChange(index)}
+            value={text}
+            onChange={(e) => { setRow(index, [name, e.target.value]); }}
             size="small"
             sx={{ flex: 2 }}
           />
-          <IconButton size="small" onClick={handleRemove(index)} aria-label={`remove ${noun.toLowerCase()}`}>
+          <IconButton size="small" onClick={() => { change(rows.filter((_, i) => i !== index)); }} aria-label={`remove ${noun.toLowerCase()}`}>
             <DeleteIcon fontSize="small" />
           </IconButton>
         </Box>
       ))}
-      <Button size="small" startIcon={<AddIcon />} onClick={handleAdd} sx={{ mt: 0.5 }}>
+      <Button size="small" startIcon={<AddIcon />} onClick={() => { change([...rows, ['', '']]); }} sx={{ mt: 0.5 }}>
         Add {noun}
       </Button>
     </Box>
