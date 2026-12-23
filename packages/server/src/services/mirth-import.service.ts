@@ -306,10 +306,8 @@ function convertChannel(
   }
 
   const destinations = convertDestinations(mirthChannel, { channelName: name, inboundDataType, warnings });
-  const images = sourceConnectorResult.type === 'DICOM' ? imageAction(destinations, name) : null;
-  if (images) warnings.push(images.warning);
   const response = mapResponseVariable(sourceConnector, destinations, name, warnings);
-  const sourceConnectorProperties = { ...withSourceResponseMode(sourceConnectorResult, response.responseMode), ...(images ? { postAction: images.postAction } : {}) };
+  const sourceConnectorProperties = withSourceResponseMode(sourceConnectorResult, response.responseMode);
   const props = isPlainObject(mirthChannel['properties'])
     ? mirthChannel['properties'] as Record<string, unknown>
     : {};
@@ -363,7 +361,10 @@ function convertChannel(
   if (holds.length > 0) {
     warnings.push(`Channel "${name}": imported disabled because ${holds.join(' and ')}; enable it once you have decided how it should run here`);
   }
-  return { channel: entry, holds: allHolds };
+  const images = entry.sourceConnectorType === 'DICOM' ? imageAction(entry) : null;
+  if (!images) return { channel: entry, holds: allHolds };
+  warnings.push(images.warning);
+  return { channel: { ...entry, sourceConnectorProperties: { ...sourceConnectorProperties, postAction: images.postAction } }, holds: allHolds };
 }
 
 /**
@@ -1049,15 +1050,21 @@ function dicomListenerProperties(propsNode: Record<string, unknown>): Record<str
   return { ...result, ...dicomTls(propsNode) };
 }
 
-/**
- * Mirth writes no file for an image, whatever its `dest` says, so DELETE leaves what it leaves. But only
- * a DICOM Sender is sure to be done with the path once its message is (D-554).
- */
-function imageAction(destinations: ChannelExportEntry['destinations'], channelName: string): { readonly postAction: 'DELETE' | 'NONE'; readonly warning: string } {
-  const says = `Channel "${channelName}": the DICOM Listener writes each image to its storage folder, where Mirth writes none`;
-  return destinations.length > 0 && destinations.every(({ connectorType }) => connectorType === 'DICOM')
-    ? { postAction: 'DELETE', warning: `${says}, and deletes it once every destination has sent it (postAction DELETE). After that the message cannot be reprocessed; set NONE to keep the images, and remove them yourself` }
-    : { postAction: 'NONE', warning: `${says}, and they stay for ever (postAction NONE), because not every destination is a DICOM Sender and another one may use the path later. Remove them yourself, or set DELETE if nothing uses a file after its message has ended` };
+/** Why DELETE could remove an image that is still needed or was never sent, or null (D-554). */
+function whyKeepImages(entry: ChannelExportEntry): string | null {
+  if (!entry.destinations.every(({ connectorType }) => connectorType === 'DICOM')) return 'not every destination is a DICOM Sender, and another one may use the path later';
+  if (!entry.destinations.some(({ enabled }) => enabled)) return 'no destination is switched on, so none of them would be sent';
+  const mayNotSend = entry.filters.some(({ rules }) => rules.some(({ enabled }) => enabled)) || channelScripts(entry).some((script) => /\bdestinationSet\b/.test(script));
+  return mayNotSend ? 'a filter or a destinationSet decides which of them are sent, and one written for Mirth finds no tags in the message here' : null;
+}
+
+/** Mirth writes no file for an image, whatever its `dest` says, so DELETE leaves what it leaves. */
+function imageAction(entry: ChannelExportEntry): { readonly postAction: 'DELETE' | 'NONE'; readonly warning: string } {
+  const says = `Channel "${entry.name}": the DICOM Listener writes each image to its storage folder, where Mirth writes none`;
+  const why = whyKeepImages(entry);
+  return why === null
+    ? { postAction: 'DELETE', warning: `${says}, and deletes it once every destination that is switched on has sent it (postAction DELETE). After that the message cannot be reprocessed; set NONE to keep the images, and remove them yourself` }
+    : { postAction: 'NONE', warning: `${says}, and they stay for ever (postAction NONE), because ${why}. Remove them yourself, or set DELETE once you are sure that nothing needs an image after its message has ended` };
 }
 
 /** Kept so the DICOM schema refuses it: the connector has no TLS, so the channel must not run in plaintext (D-274). */

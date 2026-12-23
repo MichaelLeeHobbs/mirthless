@@ -1308,10 +1308,16 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
         .replace('<transportName>TCP Listener</transportName>', '<transportName>DICOM Listener</transportName>')
         .replace(FIRST_DEST, dst);
       /** Both destinations of the fixture are Senders. */
-      const toArchive = (x: string): string => dicom(listener('/data/dicom'), sender())(x).replace(FIRST_DEST, sender());
+      const filteredToArchive = (x: string): string => dicom(listener('/data/dicom'), sender())(x).replace(FIRST_DEST, sender());
+      const toArchive = (x: string): string => filteredToArchive(x).replace(/<elements>\s*<com\.mirth\.connect\.plugins\.javascriptrule[^]*?<\/elements>/g, '<elements/>');
+      const switchedOff = (x: string, times: number): string => Array.from({ length: times }).reduce<string>((xml) => xml.replace(/(<mode>DESTINATION<\/mode>\s*)<enabled>true/, '$1<enabled>false'), x);
 
-      it('carries the Listener\'s port, AE title and storage folder, and removes each image once it is sent, for Mirth stores none', () => {
-        const result = convertXml(toArchive);
+      it.each<[string, (xml: string) => string]>([
+        ['every destination is a Sender', toArchive],
+        ['one of two Senders is switched off', (x) => switchedOff(toArchive(x), 1)],
+        ['the filters are switched off', (x) => filteredToArchive(x).replace(/(<sequenceNumber>0<\/sequenceNumber>\s*)<enabled>true/g, '$1<enabled>false')],
+      ])('carries the Listener\'s port, AE title and storage folder, and removes each image once it is sent, for Mirth stores none: %s', (_case, change) => {
+        const result = convertXml(change);
         const channel = result.channels[0];
         expect(channel?.sourceConnectorType).toBe('DICOM');
         expect(channel?.sourceConnectorProperties).toEqual({ port: 11104, storageDir: '/data/dicom', postAction: 'DELETE', aeTitle: 'HUB_SCP' });
@@ -1325,6 +1331,9 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
         ['another destination may have only the path of the image', (x) => x.replace(SOURCE, listener('/data/dicom'))],
         ['another destination stands beside the Sender', dicom(listener('/data/dicom'), sender())],
         ['no destination', (x) => toArchive(x).replace(/<destinationConnectors>[^]*<\/destinationConnectors>/, '<destinationConnectors/>')],
+        ['every Sender is switched off', (x) => switchedOff(toArchive(x), 2)],
+        ['a filter says which images are sent', filteredToArchive],
+        ['a destinationSet says where they are sent', (x) => toArchive(x).replace('return message;</preprocessingScript>', 'destinationSet.removeAll(); return message;</preprocessingScript>')],
       ])('keeps the images and says that they stay: %s', (_case, change) => {
         const result = convertXml(change);
         expect(result.channels[0]?.sourceConnectorType).toBe('DICOM');

@@ -74,31 +74,42 @@ async function deleteUnused(channelId: string, messageIds: readonly number[], re
   throw new ServiceError('CONFLICT', `${what} still being processed or sent. Try again once that has ended. If it does not end, stop the channel first.`);
 }
 
-function refuseMissing(what: string, destination: string, missing: string | null): void {
+function refuseMissing(destination: string, missing: string | null): void {
   if (missing === null) return;
-  throw new ServiceError('CONFLICT', `${what}: "${destination}" needs ${missing}, which is gone or out of reach. Put it back where the message says, while the channel runs, and try again.`);
+  throw new ServiceError('CONFLICT', `"${destination}" needs ${missing}, which is gone or out of reach. Put it back where the message says, while the channel that received it runs, and try again.`);
 }
 
-/** A new message would fail, or wait on a queue for ever and hold up those behind it (#750). */
+/**
+ * A new message would fail, or wait on a queue for ever and hold up those behind it (#750). The scripts run
+ * anew, so a destination is asked only about a content that worked, or that no script changes: a path that a
+ * script got wrong is why somebody corrects the script and reprocesses.
+ */
 async function refuseWithoutInput(deployed: DeployedChannel, messageId: number, rawContent: string): Promise<void> {
   const asked = deployed.config.destinations.flatMap(({ metaDataId, name, enabled }) => {
     const missingInput = deployed.missingInput.get(metaDataId);
-    return enabled && missingInput ? [{ metaDataId, name, missingInput }] : [];
+    return enabled && missingInput ? [{ metaDataId, name, ...missingInput }] : [];
   });
   if (asked.length === 0) return;
-  const sent = await db
-    .select({ metaDataId: messageContent.metaDataId, content: messageContent.content })
-    .from(messageContent)
-    .where(and(
-      eq(messageContent.channelId, deployed.channelId),
-      eq(messageContent.messageId, messageId),
+  const before = await db
+    .select({ metaDataId: connectorMessages.metaDataId, status: connectorMessages.status, content: messageContent.content })
+    .from(connectorMessages)
+    .leftJoin(messageContent, and(
+      eq(messageContent.channelId, connectorMessages.channelId),
+      eq(messageContent.messageId, connectorMessages.messageId),
+      eq(messageContent.metaDataId, connectorMessages.metaDataId),
       eq(messageContent.contentType, CONTENT_TYPE.SENT),
-      inArray(messageContent.metaDataId, asked.map(({ metaDataId }) => metaDataId)),
+    ))
+    .where(and(
+      eq(connectorMessages.channelId, deployed.channelId),
+      eq(connectorMessages.messageId, messageId),
+      inArray(connectorMessages.metaDataId, asked.map(({ metaDataId }) => metaDataId)),
     ));
-  for (const { metaDataId, name, missingInput } of asked) {
-    const decrypted = decryptIfEncrypted(sent.find((row) => row.metaDataId === metaDataId)?.content ?? null);
-    if (!decrypted.ok) throw decrypted.error;
-    refuseMissing(`Message ${String(messageId)} was not reprocessed`, name, await missingInput(decrypted.value ?? rawContent));
+  for (const { metaDataId, name, of, sendsAsReceived } of asked) {
+    const row = before.find((r) => r.metaDataId === metaDataId);
+    const sent = decryptIfEncrypted(row?.content ?? null);
+    if (!sent.ok) throw sent.error;
+    const content = sendsAsReceived || sent.value === rawContent ? rawContent : row?.status === 'SENT' ? sent.value : null;
+    if (content !== null) refuseMissing(name, await of(content));
   }
 }
 
@@ -285,7 +296,7 @@ export class MessageReprocessService {
       if (used.length > 0 && !(await hasStoredVariables(channelId, messageId, dest))) {
         throw new ServiceError('CONFLICT', `Destination ${String(metaDataId)} uses the message's variables (${used.join(', ')}), and none are stored for message ${String(messageId)}; a resend would go without them. Reprocess the whole message instead.`);
       }
-      refuseMissing(`Message ${String(messageId)} was not resent`, dest.name, await deployed.missingInput.get(metaDataId)?.(decrypted.value ?? '') ?? null);
+      refuseMissing(dest.name, await deployed.missingInput.get(metaDataId)?.of(decrypted.value ?? '') ?? null);
 
       // Re-enqueue with a fresh retry budget; the running consumer picks it up. What a target channel
       // recorded for an earlier send goes with it: a resend is sent, whatever an interrupted send delivered (D-403).

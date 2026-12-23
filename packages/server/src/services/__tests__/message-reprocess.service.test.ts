@@ -43,7 +43,7 @@ const mockDelete = vi.mocked(db.delete);
 
 function mockSelectSequence(...results: unknown[]): void {
   for (const r of results) {
-    mockSelect.mockReturnValueOnce({ from: () => ({ where: () => Promise.resolve(r), rightJoin: () => ({ where: () => Promise.resolve(r) }) }) } as never);
+    mockSelect.mockReturnValueOnce({ from: () => ({ where: () => Promise.resolve(r), rightJoin: () => ({ where: () => Promise.resolve(r) }), leftJoin: () => ({ where: () => Promise.resolve(r) }) }) } as never);
   }
 }
 
@@ -59,7 +59,7 @@ vi.mock('../message.service.js', () => ({
 }));
 function deployedWithDests(state: string, destinations: { metaDataId: number; queueMode: string; enabled?: boolean; connectorType?: string }[]) {
   const named = destinations.map((d) => ({ name: 'Lab', enabled: true, ...d }));
-  return { runtime: { getState: () => state, runSignal: new AbortController().signal }, config: { destinations: named }, variablesUsed: mockVariablesUsed, missingInput: new Map([[1, mockMissingInput]]) };
+  return { runtime: { getState: () => state, runSignal: new AbortController().signal }, config: { destinations: named }, variablesUsed: mockVariablesUsed, missingInput: new Map([[1, { of: mockMissingInput, sendsAsReceived: true }]]) };
 }
 
 function mockUpdateCapture(matched: readonly unknown[] = [{ messageId: 5 }]): { set: ReturnType<typeof vi.fn> } {
@@ -212,35 +212,51 @@ describe('MessageReprocessService.reprocessMessage, when a destination needs a f
     processMessage.mockReset().mockResolvedValue({ ok: true, value: { messageId: 42, status: 'PROCESSED' }, error: null });
   });
 
-  function deployed(destinations: readonly { metaDataId: number; name: string; enabled: boolean }[]): void {
-    mockGetRuntime.mockReturnValue({ ...deployedChannel('STARTED', processMessage), config: { destinations }, missingInput: new Map([[1, mockMissingInput]]) });
+  function deployed(destinations: readonly { metaDataId: number; name: string; enabled: boolean }[], sendsAsReceived = false): void {
+    mockGetRuntime.mockReturnValue({ ...deployedChannel('STARTED', processMessage), config: { destinations }, missingInput: new Map([[1, { of: mockMissingInput, sendsAsReceived }]]) });
   }
 
   it('is refused, and makes no message, when the file of what was sent is gone', async () => {
     deployed([pacs]);
-    mockSelectSequence([{ content: '/in/a.dcm' }], [{ metaDataId: 1, content: '/in/a.dcm' }]);
+    mockSelectSequence([{ content: '/in/a.dcm' }], [{ metaDataId: 1, status: 'ERROR', content: '/in/a.dcm' }]);
     mockMissingInput.mockResolvedValue('DICOM file 0123456789ab');
 
     const result = await MessageReprocessService.reprocessMessage('ch-001', 5);
 
-    expect(result).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringMatching(/^Message 5 was not reprocessed: "PACS" needs DICOM file 0123456789ab, which is gone or out of reach\. Put it back/) } });
+    expect(result).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringMatching(/^"PACS" needs DICOM file 0123456789ab, which is gone or out of reach\. Put it back/) } });
     expect(processMessage).not.toHaveBeenCalled();
   });
 
-  it('goes by what the destination was sent, which a transformer may have changed', async () => {
+  it('goes by what the destination took, which a transformer may have changed', async () => {
     deployed([pacs]);
-    mockSelectSequence([{ content: '/in/a.dcm' }], [{ metaDataId: 1, content: '/archive/a.dcm' }]);
+    mockSelectSequence([{ content: '/in/a.dcm' }], [{ metaDataId: 1, status: 'SENT', content: '/archive/a.dcm' }]);
 
     expect((await MessageReprocessService.reprocessMessage('ch-001', 5)).ok).toBe(true);
     expect(mockMissingInput).toHaveBeenCalledExactlyOnceWith('/archive/a.dcm');
   });
 
-  it('goes by the raw content when what was sent is not stored', async () => {
-    deployed([pacs]);
-    mockSelectSequence([{ content: '/in/a.dcm' }], []);
+  it.each<[string, readonly unknown[]]>([
+    ['what was sent is not stored', [{ metaDataId: 1, status: 'SENT', content: null }]],
+    ['the destination filtered the message', [{ metaDataId: 1, status: 'FILTERED', content: null }]],
+    ['the destination is newer than the message', []],
+  ])('goes by the raw content when %s and nothing changes it on its way', async (_case, before) => {
+    deployed([pacs], true);
+    mockSelectSequence([{ content: '/in/a.dcm' }], before);
 
     expect((await MessageReprocessService.reprocessMessage('ch-001', 5)).ok).toBe(true);
     expect(mockMissingInput).toHaveBeenCalledExactlyOnceWith('/in/a.dcm');
+  });
+
+  it.each<[string, readonly unknown[]]>([
+    ['that failed with a path a script made, which the script may since make right', [{ metaDataId: 1, status: 'ERROR', content: '/typo/a.dcm' }]],
+    ['whose path a script makes and nothing stored', [{ metaDataId: 1, status: 'SENT', content: null }]],
+    ['that was never sent the path a script makes', [{ metaDataId: 1, status: 'FILTERED', content: null }]],
+  ])('is not refused for a destination %s', async (_case, before) => {
+    deployed([pacs]);
+    mockSelectSequence([{ content: '/in/a.dcm' }], before);
+    mockMissingInput.mockResolvedValue('DICOM file 0123456789ab');
+
+    expect((await MessageReprocessService.reprocessMessage('ch-001', 5)).ok).toBe(true);
   });
 
   it.each([
@@ -463,7 +479,7 @@ describe('MessageReprocessService.resendDestination', () => {
 
     const result = await MessageReprocessService.resendDestination('ch-001', 5, 1);
 
-    expect(result).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringMatching(/^Message 5 was not resent: "Lab" needs DICOM file 0123456789ab/) } });
+    expect(result).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringMatching(/^"Lab" needs DICOM file 0123456789ab/) } });
     expect(mockMissingInput).toHaveBeenCalledExactlyOnceWith('/in/a.dcm');
     expect(set).not.toHaveBeenCalled();
   });

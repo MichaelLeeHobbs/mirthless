@@ -151,7 +151,11 @@ export interface DeployedChannel {
   readonly processMessage: (rawContent: string, sourceMap?: Record<string, unknown>, originalMessageId?: number) => Promise<Result<SourceDispatchOutcome>>;
   readonly variablesUsed: VariablesUsed;
   /** By `metaDataId`: the destinations whose content only names what they send, with `missingInput` of each. */
-  readonly missingInput: ReadonlyMap<number, (content: string) => Promise<string | null>>;
+  readonly missingInput: ReadonlyMap<number, {
+    readonly of: (content: string) => Promise<string | null>;
+    /** No script or template of the channel can change the content on its way to the destination. */
+    readonly sendsAsReceived: boolean;
+  }>;
   /**
    * Recover messages a prior crash left unprocessed. Runs on the first start
    * after deploy (call it after the runtime has started): destination
@@ -1030,8 +1034,13 @@ export class EngineManager {
     });
     const variablesUsed: VariablesUsed = (metaDataId, messageId, content) =>
       destinations.get(metaDataId)?.variablesUsed(messageFor(metaDataId, messageId, content)) ?? [];
-    const missingInput = new Map([...destinations].flatMap(([metaDataId, destination]) =>
-      (destination.missingInput ? [[metaDataId, destination.missingInput.bind(destination)] as const] : [])));
+    const changedForAll = Boolean(scripts.globalPreprocessor ?? scripts.preprocessor ?? scripts.sourceTransformer);
+    const missingInput = new Map(destConfigs.flatMap(({ metaDataId, scripts: { transformer }, template }) => {
+      const destination = destinations.get(metaDataId);
+      return destination?.missingInput
+        ? [[metaDataId, { of: destination.missingInput.bind(destination), sendsAsReceived: !changedForAll && !transformer && template === undefined }] as const]
+        : [];
+    }));
 
     const pipelineConfig: PipelineConfig = {
       channelId: channel.id,

@@ -229,12 +229,39 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
     await isGone();
   });
 
+  const toPacs = (port: number, queueMode: 'NEVER' | 'ALWAYS'): Record<string, unknown> => ({
+    name: 'PACS', connectorType: 'DICOM', queueMode, retryIntervalMs: 100, retryCount: 0, properties: { host: '127.0.0.1', port, maxRetries: 0 },
+  });
+
+  it('refuses to reprocess a message whose image is gone when only its raw content is stored', async () => {
+    const pacs = await listener(toPartner('NEVER'));
+    const router = await listener(toPacs(pacs.port, 'NEVER'), { properties: { initialState: 'STARTED', messageStorageMode: 'RAW' } });
+    await router.store();
+    await expect.poll(() => statuses(router.id)).toEqual(['SENT']);
+    await restart(router);
+    await isGone();
+
+    expect(await reprocess.reprocessMessage(router.id, await firstMessage(router.id))).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
+    expect(await statuses(router.id)).toEqual(['SENT']);
+  });
+
+  it('reprocesses a message that failed with a wrong path, once the script gives the right one', async () => {
+    const pacs = await listener(toPartner('NEVER'));
+    const router = await listener(toPacs(pacs.port, 'NEVER'), {
+      transformers: [{ inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{
+        type: 'JAVASCRIPT', script: `if (!$gc('corrected')) msg = ${JSON.stringify(path.join(storageDir, 'typo', 'image.dcm'))}; $gc('corrected', true);`,
+      }] }],
+    });
+    await router.store();
+    await expect.poll(() => statuses(router.id)).toEqual(['ERROR']);
+
+    unwrap(await reprocess.reprocessMessage(router.id, await firstMessage(router.id)));
+    await expect.poll(() => statuses(router.id)).toEqual(['ERROR', 'SENT']);
+  });
+
   it('sends a message whose image is gone again only once someone has put the image back', async () => {
     const pacs = await listener(toPartner('NEVER'));
-    const router = await listener({
-      name: 'PACS', connectorType: 'DICOM', queueMode: 'ALWAYS', retryIntervalMs: 100, retryCount: 0,
-      properties: { host: '127.0.0.1', port: pacs.port, maxRetries: 0 },
-    });
+    const router = await listener(toPacs(pacs.port, 'ALWAYS'));
     await router.store();
     await expect.poll(() => statuses(router.id)).toEqual(['SENT']);
     await restart(router);

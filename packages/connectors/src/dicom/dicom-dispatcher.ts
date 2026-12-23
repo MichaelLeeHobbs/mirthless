@@ -8,7 +8,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { attemptSend, isUnsendable, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
-import { isMissing, type FileRoots } from '../file/file-roots.js';
+import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
 import { createDimseSender, statusText } from './dimse-sender.js';
 import { fileHash, resolveImage } from './image-path.js';
 
@@ -110,9 +110,9 @@ export class DicomDispatcher implements DestinationConnectorRuntime {
   async missingInput(content: string): Promise<string | null> {
     const file = content.trim();
     if (!path.isAbsolute(file)) return null;
-    const allowed = await tryCatch(resolveImage(file, this.config.roots));
-    if (!allowed.ok) return null;
-    return fs.access(allowed.value).then(() => null, (err: unknown) => (isMissing(err) ? `DICOM file ${fileHash(file)}` : null));
+    const missing = `DICOM file ${fileHash(file)}`;
+    return resolveWithinRoots(file, this.config.roots, missing).then(fs.access)
+      .then(() => null, (err: unknown) => (isMissing(err) ? missing : null));
   }
 
   async send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>> {
