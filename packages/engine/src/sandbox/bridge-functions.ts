@@ -6,6 +6,7 @@ import { isAllowedHost, isBlockedHostname } from './ssrf.js';
 
 export interface Hl7MessageProxy {
   get(path: string): string | undefined;
+  find(path: string): string | undefined;
   /** Everything at a path as encoded in the message: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
   /** The decoded text at a path (escape sequences resolved). */
@@ -18,6 +19,7 @@ export interface Hl7MessageProxy {
   readonly messageType: string;
   readonly messageControlId: string;
   getSegmentCount(name: string): number;
+  getRepetitionCount(path: string): number;
   getSegmentString(name: string, index?: number): string | undefined;
   listSegments(name?: string): readonly Hl7Segment[];
   insertSegment(what: string | Hl7Segment, place?: SegmentPlace): Hl7Segment;

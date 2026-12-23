@@ -105,7 +105,7 @@ function withTypeScriptStep(script: string): typeof CHANNEL_DETAIL {
       inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null,
       steps: [{
         id: 's1', sequenceNumber: 0, enabled: true, name: 'Normalize MRN', type: 'JAVASCRIPT', script,
-        language: 'TYPESCRIPT', sourceField: null, targetField: null, defaultValue: null, mapping: null,
+        language: 'TYPESCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
       }],
     }],
   } as unknown as typeof CHANNEL_DETAIL;

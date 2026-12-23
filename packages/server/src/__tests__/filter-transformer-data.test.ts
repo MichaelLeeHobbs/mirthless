@@ -16,10 +16,12 @@ function rule(sequenceNumber: number, script: string, extra: Partial<ChannelFilt
   };
 }
 
+const NO_FIELDS = { sourceField: null, targetField: null, targetMap: null, defaultValue: null, replacements: null } as const;
+
 function step(sequenceNumber: number, script: string, enabled = true): ChannelTransformerStepDetail {
   return {
     id: `s${String(sequenceNumber)}`, sequenceNumber, enabled, name: null, type: 'JAVASCRIPT', script,
-    language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, mapping: null,
+    language: 'JAVASCRIPT', ...NO_FIELDS,
   };
 }
 
@@ -31,7 +33,7 @@ function transformer(connectorId: string | null, steps: ChannelTransformerStepDe
 }
 
 function channelWith(parts: Pick<ChannelDetail, 'filters' | 'transformers'>): ChannelDetail {
-  return { filters: parts.filters, transformers: parts.transformers } as unknown as ChannelDetail;
+  return { ...parts, destinations: [] } as unknown as ChannelDetail;
 }
 
 describe('filterTransformerDataOf', () => {
@@ -43,8 +45,8 @@ describe('filterTransformerDataOf', () => {
 
     expect(data.sourceFilterRules.map((r) => [r.script, r.operator])).toEqual([['first', 'OR'], ['second', 'AND']]);
     expect(data.sourceTransformerSteps).toEqual([
-      { enabled: false, type: 'JAVASCRIPT', script: 'a' },
-      { enabled: true, type: 'JAVASCRIPT', script: 'b' },
+      { enabled: false, type: 'JAVASCRIPT', script: 'a', ...NO_FIELDS },
+      { enabled: true, type: 'JAVASCRIPT', script: 'b', ...NO_FIELDS },
     ]);
     expect(data.destinationFilterRules.size).toBe(0);
     expect(data.destinationTransformerSteps.size).toBe(0);
@@ -60,8 +62,27 @@ describe('filterTransformerDataOf', () => {
     expect(data.destinationFilterRules.get(DEST)).toEqual([
       { enabled: true, operator: 'AND', type: 'RULE_BUILDER', script: '', field: 'PID.3', condition: 'EQUALS', values: ['123'] },
     ]);
-    expect(data.destinationTransformerSteps.get(DEST)).toEqual([{ enabled: true, type: 'JAVASCRIPT', script: 'd' }]);
+    expect(data.destinationTransformerSteps.get(DEST)).toEqual([{ enabled: true, type: 'JAVASCRIPT', script: 'd', ...NO_FIELDS }]);
     expect(data.sourceFilterRules).toEqual([]);
+  });
+
+  it('keeps every field of a Mapper step', () => {
+    const fields = { sourceField: 'PID.3.1', targetField: 'mrn', targetMap: 'GLOBAL', defaultValue: 'none', replacements: [{ pattern: '-', replacement: '' }] };
+    const data = filterTransformerDataOf(channelWith({
+      filters: [], transformers: [transformer(null, [{ ...step(1, ''), type: 'MAPPER', script: null, ...fields }])],
+    }));
+
+    expect(data.sourceTransformerSteps).toEqual([{ enabled: true, type: 'MAPPER', script: null, ...fields }]);
+  });
+
+  it('has the outbound template of each transformer, and none for a blank one', () => {
+    const [source, blank] = [transformer(null, []), transformer(DEST, [])];
+    const data = filterTransformerDataOf({
+      ...channelWith({ filters: [], transformers: [{ ...source, outboundTemplate: 'to fill' }, { ...blank, outboundTemplate: ' ' }] }),
+      destinations: [{ id: DEST, enabled: true }],
+    } as unknown as ChannelDetail);
+
+    expect([...data.outboundTemplates]).toEqual([[null, expect.objectContaining({ content: 'to fill', dataType: 'RAW' })]]);
   });
 
   it('returns nothing for a channel with no filters or transformers', () => {

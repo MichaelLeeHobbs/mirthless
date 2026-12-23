@@ -21,6 +21,7 @@ import {
   UndeliverableError,
   DestinationRedispatcher,
   type RedispatchConfig,
+  type TransformerStepInput,
   RecoveryManager,
   type AlertDelivery,
   type AlertEventHandler,
@@ -58,6 +59,7 @@ import {
   ScriptRunLog,
   type ScriptLogSink,
   type DataTypeOptions,
+  type TypedText,
   type DestinationResponse,
   type MessageOrigin,
   diffMap,
@@ -104,6 +106,7 @@ import { DESTINATION_TLS_RESOLVERS, SOURCE_TLS_RESOLVERS } from './services/conn
 import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { dataTypeOptionsFrom } from './lib/data-type-options.js';
+import { outboundTemplatesOf, routedDataType } from './lib/outbound-template.js';
 import { batchRefusal } from './lib/batch-source.js';
 import { ERROR_CONTENT_TYPES, shouldStoreContent, storageRefusal } from './lib/storage-mode.js';
 import { whyNotTaking } from './lib/taking-messages.js';
@@ -349,6 +352,7 @@ function refuseUndeployable(channel: ChannelDetail): DataTypeOptions {
   // anything else refuses to deploy rather than treat a whole batch as one message or record none of it.
   const unbatchable = batchRefusal(channel);
   if (unbatchable !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unbatchable}`);
+  outboundTemplatesOf(channel);
   return dataTypeOptionsFor(channel);
 }
 
@@ -972,6 +976,9 @@ export class EngineManager {
     const destConfigs: DestinationConfig[] = await this.buildDestinationConfigs(
       channel, templates, filterTransformerData,
     );
+    const outboundTemplate = filterTransformerData.outboundTemplates.get(null);
+    const routedAs = outboundTemplate ?? { dataType: channel.inboundDataType, options: dataTypeOptions };
+    const sentAs: SentAs = new Map(destConfigs.map((d) => [d.metaDataId, d.outboundTemplate ?? routedAs]));
 
     const alertManager = new AlertManager({ logger, deliver: (delivery) => { this.alertDeliveries.start(delivery); }, channelName: channel.name });
     alertManager.loadAlerts(alertsFor(channel.id, enabledAlerts.value));
@@ -995,7 +1002,7 @@ export class EngineManager {
     // JavaScript connectors run their scripts with the same code templates and
     // maps as the rest of the channel (compiled once, here).
     await this.wireJavaScriptSource(channel, source, templates, maps);
-    await this.wireJavaScriptDestinations(channel, destinations, templates, maps, store);
+    await this.wireJavaScriptDestinations(channel, destinations, templates, maps, store, sentAs);
 
     // Deploy scripts set the channel up (lookup tables, counters), so a channel
     // whose deploy script failed must not start half-configured: fail the deploy.
@@ -1007,7 +1014,7 @@ export class EngineManager {
     }
 
     const messageFor = (metaDataId: number, messageId: number, content: string): ConnectorMessage => ({
-      channelId: channel.id, messageId, metaDataId, content, dataType: channel.inboundDataType,
+      channelId: channel.id, messageId, metaDataId, content, dataType: sentAs.get(metaDataId)?.dataType ?? routedAs.dataType,
     });
     const variablesUsed: VariablesUsed = (metaDataId, messageId, content) =>
       destinations.get(metaDataId)?.variablesUsed(messageFor(metaDataId, messageId, content)) ?? [];
@@ -1024,6 +1031,7 @@ export class EngineManager {
       serverId: this.serverId,
       dataType: channel.inboundDataType,
       dataTypeOptions,
+      ...(outboundTemplate ? { outboundTemplate } : {}),
       scripts,
       destinations: destConfigs,
       globalChannelMap: gcm,
@@ -1821,7 +1829,7 @@ export class EngineManager {
       );
     }
 
-    const sourceTransformerScript = unwrapGenerated(compileTransformerStepsToScript(ftData.sourceTransformerSteps), `${channel.name} source transformer`);
+    const sourceTransformerScript = unwrapGenerated(compileTransformerStepsToScript(ftData.sourceTransformerSteps, channel.inboundDataType, ftData.outboundTemplates.get(null)), `${channel.name} source transformer`);
     if (sourceTransformerScript) {
       scripts['sourceTransformer'] = await this.compileWithTemplates(
         sourceTransformerScript, 'sourceTransformer', templates, `${channel.name}/sourceTransformer.ts`,
@@ -1862,6 +1870,7 @@ export class EngineManager {
     ftData: FilterTransformerData,
   ): Promise<DestinationConfig[]> {
     const configs: DestinationConfig[] = [];
+    const routed = routedDataType(channel);
 
     for (const d of channel.destinations) {
       const destScripts: Record<string, CompiledScript | undefined> = {};
@@ -1876,9 +1885,10 @@ export class EngineManager {
         }
       }
 
+      const outboundTemplate = ftData.outboundTemplates.get(d.id);
       const destTransformerSteps = ftData.destinationTransformerSteps.get(d.id);
       if (destTransformerSteps) {
-        const txScript = unwrapGenerated(compileTransformerStepsToScript(destTransformerSteps), `${channel.name}/${d.name} transformer`);
+        const txScript = unwrapGenerated(compileTransformerStepsToScript(destTransformerSteps, routed, outboundTemplate), `${channel.name}/${d.name} transformer`);
         if (txScript) {
           destScripts['transformer'] = await this.compileWithTemplates(
             txScript, 'destinationTransformer', templates, `${channel.name}/${d.name}/transformer.ts`,
@@ -1913,6 +1923,7 @@ export class EngineManager {
         rotateQueue: d.rotateQueue === true,
         waitForPrevious: d.waitForPrevious,
         ...(template === undefined ? {} : { template }),
+        ...(outboundTemplate ? { outboundTemplate } : {}),
         runsScript: d.connectorType === 'JAVASCRIPT',
       });
     }
@@ -1943,8 +1954,8 @@ export class EngineManager {
     templates: ReadonlyArray<CodeTemplateData>,
     maps: ChannelMaps,
     store: MessageStore,
+    sentAs: SentAs,
   ): Promise<void> {
-    const dataTypeOptions = dataTypeOptionsFor(channel);
     for (const dest of channel.destinations) {
       if (dest.connectorType !== 'JAVASCRIPT') continue;
       const connector = destinations.get(dest.metaDataId);
@@ -1969,7 +1980,7 @@ export class EngineManager {
         const log = new ScriptRunLog(script, serverScriptLog({ channelId: channel.id, messageId, metaDataId, script }));
         const execResult = await this.runChannelScript(cachedScript, channel, maps, {
           content,
-          msg: parsedOrRaw(content, connectorMessage.dataType, dataTypeOptions),
+          msg: parsedOrRaw(content, connectorMessage.dataType, sentAs.get(metaDataId)?.options),
           maps: own,
         }, { connectorMessage: shown }, log);
         const run = log.run();
@@ -2208,13 +2219,15 @@ function unwrapGenerated(result: Result<string | null>, where: string): string |
   return result.value;
 }
 
-interface TransformerStepRow {
-  readonly enabled: boolean;
-  readonly type: string;
-  readonly script: string | null;
-}
+// Every field is required, so that one the engine gains cannot be left out here unseen.
+type TransformerStepRow = Required<TransformerStepInput>;
+
+/** By `metaDataId`: the data type of what each destination sends. */
+type SentAs = ReadonlyMap<number, Pick<TypedText, 'dataType' | 'options'>>;
 
 interface FilterTransformerData {
+  /** By connector id, null for the source. */
+  readonly outboundTemplates: ReadonlyMap<string | null, TypedText>;
   readonly sourceFilterRules: ReadonlyArray<FilterRuleRow>;
   readonly destinationFilterRules: ReadonlyMap<string, ReadonlyArray<FilterRuleRow>>;
   readonly sourceTransformerSteps: ReadonlyArray<TransformerStepRow>;
@@ -2242,10 +2255,13 @@ export function filterTransformerDataOf(channel: ChannelDetail): FilterTransform
   for (const transformer of channel.transformers) {
     const steps = transformer.connectorId === null ? sourceTransformerSteps : getOrAdd(destinationTransformerSteps, transformer.connectorId);
     for (const s of [...transformer.steps].sort(bySequence)) {
-      steps.push({ enabled: s.enabled, type: s.type, script: s.script });
+      steps.push({
+        enabled: s.enabled, type: s.type, script: s.script,
+        sourceField: s.sourceField, targetField: s.targetField, targetMap: s.targetMap, defaultValue: s.defaultValue, replacements: s.replacements,
+      });
     }
   }
-  return { sourceFilterRules, destinationFilterRules, sourceTransformerSteps, destinationTransformerSteps };
+  return { outboundTemplates: outboundTemplatesOf(channel), sourceFilterRules, destinationFilterRules, sourceTransformerSteps, destinationTransformerSteps };
 }
 
 function getOrAdd<T>(map: Map<string, T[]>, key: string): T[] {

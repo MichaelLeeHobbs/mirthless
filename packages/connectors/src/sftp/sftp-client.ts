@@ -6,7 +6,7 @@ import { HALT_CLOSE_MS } from '../client-lifecycle.js';
 import type { FileVersion } from '../quarantine-ledger.js';
 
 // The package is ESM, so a bare `require` is undefined at runtime (vitest
-// injects one, which hid this). Load the CJS client library through createRequire.
+// injects one, which hid this).
 const require = createRequire(import.meta.url);
 
 /** At least one of password and privateKey must be set; {@link validateAuth} checks it. */

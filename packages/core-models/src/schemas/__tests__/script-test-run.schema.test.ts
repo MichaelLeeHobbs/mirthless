@@ -34,10 +34,12 @@ describe('scriptTestRunSchema', () => {
     expect(scriptTestRunSchema.safeParse({ script: 'x', kind: 'script', sample: '', templateContext: 'NOPE' }).success).toBe(false);
   });
 
-  it('refuses a script or sample that would not fit, together, in the 1 MB request body', () => {
+  it('refuses a script, sample or template that would not fit, together, in the 1 MB request body', () => {
     expect(scriptTestRunSchema.safeParse({ script: 'x', kind: 'script', sample: 'x'.repeat(512 * 1024 + 1) }).success).toBe(false);
     expect(scriptTestRunSchema.safeParse({ script: 'x'.repeat(256 * 1024 + 1), kind: 'script', sample: '' }).success).toBe(false);
-    const largest = JSON.stringify({ script: 'x'.repeat(256 * 1024), kind: 'script', sample: 'x'.repeat(512 * 1024) });
+    const template = (length: number): object => ({ content: 'x'.repeat(length), dataType: 'RAW' });
+    expect(scriptTestRunSchema.safeParse({ script: 'x', kind: 'script', sample: '', outboundTemplate: template(128 * 1024 + 1) }).success).toBe(false);
+    const largest = JSON.stringify({ script: 'x'.repeat(256 * 1024), kind: 'script', sample: 'x'.repeat(512 * 1024), outboundTemplate: template(128 * 1024) });
     expect(largest.length).toBeLessThan(1024 * 1024);
   });
 });

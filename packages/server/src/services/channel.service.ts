@@ -8,6 +8,7 @@ import {
   DEFAULT_STORED_SCRIPT_LANGUAGE,
   toScriptLanguage,
   type ScriptLanguageCode,
+  type TextReplacement,
   type CreateChannelInput,
   type UpdateChannelInput,
   type UpdateDestinationInput,
@@ -127,7 +128,8 @@ export interface ChannelTransformerStepDetail {
   readonly sourceField: string | null;
   readonly targetField: string | null;
   readonly defaultValue: string | null;
-  readonly mapping: string | null;
+  readonly targetMap: string | null;
+  readonly replacements: readonly TextReplacement[] | null;
 }
 
 export interface ChannelTransformerDetail {
@@ -301,7 +303,8 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
         sourceField: transformerSteps.sourceField,
         targetField: transformerSteps.targetField,
         defaultValue: transformerSteps.defaultValue,
-        mapping: transformerSteps.mapping,
+        targetMap: transformerSteps.targetMap,
+        replacements: transformerSteps.replacements,
       })
       .from(transformerSteps)
       .innerJoin(channelTransformers, eq(transformerSteps.transformerId, channelTransformers.id))
@@ -347,7 +350,8 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
       sourceField: s.sourceField,
       targetField: s.targetField,
       defaultValue: s.defaultValue,
-      mapping: s.mapping,
+      targetMap: s.targetMap,
+      replacements: s.replacements,
     });
     stepsByTransformerId.set(s.transformerId, arr);
   }
@@ -507,7 +511,8 @@ function buildCloneTransformers(source: ChannelDetail): CloneTransformer[] {
       sourceField: s.sourceField,
       targetField: s.targetField,
       defaultValue: s.defaultValue,
-      mapping: s.mapping,
+      targetMap: s.targetMap as CloneTransformer['steps'][number]['targetMap'],
+      replacements: s.replacements === null ? null : [...s.replacements],
     })),
   }));
 }
@@ -677,7 +682,8 @@ async function syncTransformers(
         sourceField: step.sourceField ?? null,
         targetField: step.targetField ?? null,
         defaultValue: step.defaultValue ?? null,
-        mapping: step.mapping ?? null,
+        targetMap: step.targetMap ?? null,
+        replacements: step.replacements ?? null,
       }));
       await tx.insert(transformerSteps).values(stepValues);
     }

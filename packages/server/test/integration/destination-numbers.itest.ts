@@ -97,7 +97,7 @@ describeIntegration('Destination numbers across saves (real Postgres)', () => {
       filters: [{ connectorId: 'new-1', ...rejecting('return true;') }, { connectorId: null, ...rejecting('return false;') }],
       transformers: [{
         connectorId: first.destinations[0]!.id, inboundDataType: 'RAW', outboundDataType: 'RAW', inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null,
-        steps: [{ enabled: true, type: 'JAVASCRIPT', script: 'msg = msg;', language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, mapping: null }],
+        steps: [{ enabled: true, type: 'JAVASCRIPT', script: 'msg = msg;', language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null }],
       }],
     });
     const [clinic, lab] = second.destinations;
