@@ -10,7 +10,7 @@
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
 | 1 | Select Database source type | Edit channel, Source tab, change connector to DATABASE | Database source form appears with Connection and Query sections | |
-| 2 | Default values populated | Select DATABASE connector type | host=localhost, port=5432, database empty, username empty, password empty, selectQuery empty, updateQuery empty, updateMode=NEVER, pollingIntervalMs=5000, rowFormat=JSON | |
+| 2 | Default values populated | Select DATABASE connector type | host=localhost, port=5432, database empty, username empty, password empty, selectQuery empty, updateQuery empty, updateMode=NEVER, compareColumns empty, pollingIntervalMs=5000, rowFormat=JSON | |
 | 3 | Set host | Type `db.example.com` | Value updates | |
 | 4 | Set port | Enter 5433 | Value updates | |
 | 5 | Set database name | Type `hl7_staging` | Value updates | |

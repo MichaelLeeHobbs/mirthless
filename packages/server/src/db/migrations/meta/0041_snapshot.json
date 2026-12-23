@@ -1,5 +1,5 @@
 {
-  "id": "ecefcf03-36b4-4d60-a538-3c2e6773eb2e",
+  "id": "8347acc9-b1ee-4648-b7aa-d51da5291af3",
   "prevId": "b5b34aac-624c-4ea1-a2d7-aa3375bce5f8",
   "version": "7",
   "dialect": "postgresql",
@@ -3777,6 +3777,13 @@
           "notNull": true,
           "default": false
         },
+        "server_public_key": {
+          "name": "server_public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
         "max_connections": {
           "name": "max_connections",
           "type": "integer",
@@ -4354,6 +4361,12 @@
         "undeployed_at": {
           "name": "undeployed_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "held_reason": {
+          "name": "held_reason",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }

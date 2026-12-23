@@ -74,8 +74,8 @@ export function ImportDialog({ open, onClose, onSuccess }: ImportDialogProps): R
 
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Record<string, unknown>;
-      const body = { ...parsed, collisionMode, ...(groupId === '' ? {} : { groupId }) };
+      const { version, exportedAt, channels } = JSON.parse(text) as Record<string, unknown>;
+      const body = { version, exportedAt, channels, collisionMode, ...(groupId === '' ? {} : { groupId }) };
 
       const response = await api.post<ImportResult>('/channels/import', body);
       if (!response.success) {
