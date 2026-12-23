@@ -1,3 +1,4 @@
+import { compareColumnNames } from '@galvanigraph/core-models';
 import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure, variableNames } from '../base.js';
@@ -6,9 +7,10 @@ import { appendLockClause, skipsLockedRows, unheldRowsReason, withoutLocks } fro
 import { prepare, type PreparedQuery } from './query-builder.js';
 import { createPool } from './create-pool.js';
 import { DATABASE_VENDOR, SAVEPOINT, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
-import { hasSecondStatement, readsOnly, unpollable } from './reads-only.js';
+import { hasSecondStatement, readsOnly, rowCountOf, unpollable } from './reads-only.js';
 import { TRANSACTION_ENDED, refuseUnused } from './sqlserver-link.js';
 import { isRefusedStatement } from './refused-statement.js';
+import { RowIdentity } from './row-identity.js';
 import { SentRows, count, takeOne } from './sent-rows.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
 import { namesNotInRow, updateValues, type RowVariables } from './update-values.js';
@@ -44,6 +46,8 @@ export interface DatabaseReceiverConfig {
   readonly selectQuery: string;
   readonly updateQuery: string;
   readonly updateMode: UpdateMode;
+  /** Names with commas between them. Only for a mode that marks each row; empty compares all columns. */
+  readonly compareColumns?: string;
   readonly pollingIntervalMs: number;
   readonly rowFormat: RowFormat;
   readonly tls?: boolean;
@@ -71,6 +75,7 @@ const HALTED_AMONG_ROWS = 'The channel was halted while it sent rows that select
 const ALL_AT_ONCE = 'selectQuery may mark rows itself, so a poll sends every row it returns and holds them all in memory. Put a limit inside the statement or function that marks them, such as UPDATE ... WHERE id IN (SELECT id ... LIMIT 1000) RETURNING *';
 const MORE_MAY_WAIT = 'A poll read as many rows as one poll sends, and more may wait. The next poll reads them only if selectQuery leaves out the rows that were sent';
 const LEFT_UNMARKED = 'Rows were sent and are not marked, because they no longer read as they were sent or could not be marked. The next start sends them again';
+const MATCHED_NONE = 'updateQuery marked no row. Either the row was changed since it was sent, and is sent again as it is now, or a value in the statement is not the one the database holds. A row whose message was recorded is not sent again while its compareColumns read the same';
 const COMMIT_UNANSWERED = 'The database did not answer the commit after updateQuery, so the rows may be marked or not. The next poll sends those that are not';
 
 const hasCode = (error: Error, code: string): boolean => (error as { readonly code?: unknown }).code === code;
@@ -125,7 +130,9 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private session: Session | null = null;
   /** The poll cycle in flight, of this session or of one that was halted; there is never a second. */
   private cycle: { readonly session: Session; readonly ended: Promise<void> } | null = null;
-  private readonly unmarked = new UnmarkedRows();
+  private readonly compared: readonly string[];
+  private readonly identity: RowIdentity;
+  private readonly unmarked: UnmarkedRows;
   private readonly sent = new SentRows();
   /** The keys of rows whose mark ended a transaction, the one tried last at the end. */
   private readonly enders = new Set<string>();
@@ -134,6 +141,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private readsOnly: boolean;
   /** What marking a row needs, from the row or its message. */
   private readonly updateNames: readonly string[];
+  /** The statement compares the row, so that one it does not find is not marked. */
+  private readonly guarded: boolean;
 
   constructor(config: DatabaseReceiverConfig, pool?: DatabasePool, logger?: ConnectorLogger) {
     this.config = config;
@@ -142,6 +151,11 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     this.claimQuery = appendLockClause(config.selectQuery, this.vendor);
     this.readsOnly = readsOnly(config.selectQuery, this.vendor);
     this.updateNames = config.updateMode === UPDATE_MODE.NEVER ? [] : variableNames([config.updateQuery]);
+    const eachRow = config.updateMode === UPDATE_MODE.ALWAYS || config.updateMode === UPDATE_MODE.ON_SUCCESS;
+    this.compared = eachRow ? compareColumnNames(config.compareColumns ?? '') : [];
+    this.identity = new RowIdentity(this.compared);
+    this.unmarked = new UnmarkedRows((row) => this.identity.keyOf(row));
+    this.guarded = this.compared.length > 0 && rowCountOf(config.updateQuery, this.vendor) === 'COUNTS';
     this.logger = logger ?? createConnectorLogger('DATABASE');
   }
 
@@ -180,6 +194,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       this.refuseNoQuery();
       this.refuseLostRows();
       this.refuseQuotedNames();
+      this.refuseUncompared();
       this.warnIfRowsUnheld();
     });
   }
@@ -199,6 +214,17 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     const names = Object.fromEntries(this.updateNames.map((name) => [name, null]));
     const { sql, params } = this.preparedUpdate(names);
     refuseUnused(sql, params.length);
+  }
+
+  /** Nothing else compares the row when the statement runs after the poll's lock is gone (D-614). */
+  private refuseUncompared(): void {
+    if (this.compared.length > 0 && rowCountOf(this.config.updateQuery, this.vendor) === 'SEVERAL') {
+      throw new Error('updateQuery has more than one statement, and with compareColumns nothing tells whether the one that marks the row found it. Leave one, or call a procedure that raises an error when it finds no row');
+    }
+    const named = new Set(this.updateNames.map((name) => name.toLowerCase()));
+    const missing = this.compared.filter((name) => !named.has(name.toLowerCase()));
+    if (missing.length === 0) return;
+    throw new Error(`compareColumns names ${missing.join(', ')}, and updateQuery does not. Compare each of them in its WHERE, such as WHERE id = \${id} AND version = \${version}, or a row that was corrected after it was sent could be marked`);
   }
 
   private preparedUpdate(values: Readonly<Record<string, unknown>>): PreparedQuery {
@@ -448,6 +474,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     const txResult = await session.pool.transaction(async (tx) => {
       const rows = await this.claim(tx);
       this.tellOfMany(session, rows.length);
+      this.identity.refuseAlike(rows);
       await this.forgetGone(session, rows, first);
       await this.takeRows(session, tx, rows, taken, alone);
     });
@@ -532,8 +559,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private async takeRows(session: Session, tx: TxQuery, rows: readonly Row[], taken: TakenRow[], alone: TakenRow[]): Promise<void> {
     const unmarked = this.unmarked.remaining();
     for (const row of rows) {
-      const content = JSON.stringify(row);
-      const key = rowKey(content);
+      const key = this.identity.keyOf(row);
       const earlier = unmarked.get(key) ?? [];
       const known = earlier.length > 0;
       // One that was sent is still marked, or the next start sends it again.
@@ -541,7 +567,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
         if (this.readsOnly) continue;
         throw new Error(`${HALTED_AMONG_ROWS}, so what it wrote is undone and the rest is read again`);
       }
-      const dispatched = known ? { recorded: true, variables: earlier.shift() } : await this.dispatchRow(session, { row, content });
+      const dispatched = known ? { recorded: true, variables: earlier.shift() } : await this.dispatchRow(session, { row, content: JSON.stringify(row) });
       const entry: TakenRow = { row, key, ...dispatched, known, marked: false };
       if (this.enders.has(key)) {
         alone.push(entry);
@@ -598,7 +624,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     let at: number | null = null;
     const result = await session.pool.transaction(async (tx) => {
       const there = new Map<string, number>();
-      for (const row of this.readsOnly ? await this.claim(tx) : []) count(there, rowKey(JSON.stringify(row)));
+      for (const row of this.readsOnly ? await this.claim(tx) : []) count(there, this.identity.keyOf(row));
       for (const [index, entry] of group.entries()) {
         if (this.readsOnly && !takeOne(there, entry.key)) continue;
         at = index;
@@ -636,7 +662,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   }
 
   /** Whether the row is marked processed. */
-  private async ackRow(tx: TxQuery, { row, recorded, variables }: TakenRow): Promise<boolean> {
+  private async ackRow(tx: TxQuery, { row, recorded, known, variables }: TakenRow): Promise<boolean> {
     if (this.config.updateMode === UPDATE_MODE.ON_SUCCESS && !recorded) return false;
 
     // A failed statement aborts a PostgreSQL transaction, and COMMIT then rolls back the acks
@@ -645,9 +671,11 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     await tx.query(savepoint.set, []);
     try {
       const { sql, params } = this.preparedUpdate(updateValues(this.updateNames, row, variables));
-      await tx.query(sql, params);
+      const { rowCount } = await tx.query(sql, params);
       if (savepoint.release !== null) await tx.query(savepoint.release, []);
-      return true;
+      if (rowCount > 0 || !this.guarded) return true;
+      this.logger[known ? 'error' : 'warn']({ database: this.config.database }, MATCHED_NONE);
+      return false;
     } catch (err) {
       this.logger.error(errorInfo(err), 'Database mark-as-processed UPDATE failed; each poll tries again, without dispatching a recorded row');
       await tx.query(savepoint.undo, []);

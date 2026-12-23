@@ -51,6 +51,11 @@ export function encodingCharsString(enc: Hl7Encoding): string {
   return `${enc.componentSep}${enc.repetitionSep}${enc.escapeChar}${sub}`;
 }
 
+/** Whether a segment of one message can be read, or stand, in the other as it is written. */
+export function isSameEncoding(a: Hl7Encoding, b: Hl7Encoding): boolean {
+  return a.fieldSep === b.fieldSep && encodingCharsString(a) === encodingCharsString(b);
+}
+
 /**
  * A CR (with or without LF) always ends a segment. A bare LF ends one only
  * before a line that starts like a segment or is blank: files and HTTP bodies

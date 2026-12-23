@@ -246,7 +246,7 @@ declare function routeMessage(channelName: string, rawData: string): Promise<{
   charsetError?: string;
 }>;
 
-/** Run a parameterized query against a named Data Source. Use params ($1, $2, … or, for SQL Server, @p1, @p2, …). */
+/** Run a parameterized query against a named Data Source. Use params ($1, $2, …; for MySQL ? each; for SQL Server @p1, @p2, …). */
 declare function dbQuery(
   dataSourceName: string,
   sql: string,

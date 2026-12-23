@@ -72,9 +72,9 @@ Named data that every channel's scripts can use, whoever wrote the channel: the 
 | SHR-DSR-06 | When a data source is changed or deleted, the system shall use the new definition, or refuse the query naming the missing data source, from the next query on, without a redeploy of any channel. | P1 | Test | Proposed |
 
 - SHR-DSR-01: source: D-178 points 1 and 2; docs/design/11-datasources.md "Security summary" (reachable databases limited to configured sources); docs/user/capabilities.md "Named database connections for scripts (Data Sources)" (Yes).
-- SHR-DSR-02: source: D-178 point 3; D-186 (several statements in one call cannot leave the read-only mode); D-591 (SQL Server).
+- SHR-DSR-02: source: D-178 point 3; D-186 (several statements in one call cannot leave the read-only mode); D-591 (SQL Server); D-660 (MySQL).
 - SHR-DSR-03: source: D-178 point 6; docs/user/scripting-api.md "Data Sources" ("Parameterized only"). A script that builds its SQL text from message values is not protected by this.
-- SHR-DSR-04: source: D-178 point 6; docs/design/11-datasources.md "Data model" (30 s); the range is from code only; D-591 (SQL Server).
+- SHR-DSR-04: source: D-178 point 6; docs/design/11-datasources.md "Data model" (30 s); the range is from code only; D-591 (SQL Server); D-660 (MySQL).
 - SHR-DSR-05: source: D-178 point 6 (fail loud, never silent truncation); ROADMAP "Apply row limits in the database, not after the fetch" for the memory bound; the range is from code only.
 - SHR-DSR-06: source: docs/design/11-datasources.md "Pool manager"; docs/testing/67-datasources.md "Script Bridge Tests".
 
