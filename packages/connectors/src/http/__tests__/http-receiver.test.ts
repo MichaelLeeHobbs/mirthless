@@ -309,6 +309,33 @@ describe('HttpReceiver', () => {
     expect(qs['foo']).toBe('bar');
   });
 
+  /** Sends one request with these header lines and gives what the channel gets of it. */
+  async function sourceMapOf(path: string, headers: Record<string, string | string[]> = {}): Promise<RawMessage['sourceMap']> {
+    const seen: RawMessage[] = [];
+    receiver = new HttpReceiver(makeConfig());
+    receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw); return { messageId: 1, response: 'OK' }; }));
+    await receiver.onStart();
+    await new Promise((resolve, reject) => {
+      http.request({ host: '127.0.0.1', port: TEST_PORT, path, method: 'POST', headers: { connection: 'close', ...headers } }, (res) => { res.resume().on('end', resolve); }).on('error', reject).end();
+    });
+    return seen[0]!.sourceMap;
+  }
+
+  it('CONN-HTTP-10: gives a query parameter that comes more than once as a list, in order, and one that comes once as text', async () => {
+    const { queryString } = await sourceMapOf('/?code=B&patient=7&code=A&code=B&empty=&empty=');
+    expect(queryString).toEqual({ code: ['B', 'A', 'B'], patient: '7', empty: ['', ''] });
+  });
+
+  it('CONN-HTTP-10: gives a header that comes more than once as a list, in order, and one that comes once as text', async () => {
+    const { headers } = await sourceMapOf('/', { 'X-Route': ['a, b', 'c'], 'X-Once': 'd, e', 'User-Agent': ['first', 'second'] });
+    expect(headers).toMatchObject({ 'x-route': ['a, b', 'c'], 'x-once': 'd, e', 'user-agent': ['first', 'second'] });
+  });
+
+  it('keeps no value of a credential that comes more than once', async () => {
+    const { headers } = await sourceMapOf('/', { 'X-Api-Key': ['secret-1', 'secret-2'] });
+    expect(headers).toMatchObject({ 'x-api-key': '[redacted]' });
+  });
+
   it('keeps a query parameter named __proto__', async () => {
     const seen: RawMessage[] = [];
     receiver = new HttpReceiver(makeConfig());
@@ -329,6 +356,25 @@ describe('HttpReceiver', () => {
     const response = await sendRequest(TEST_PORT, { method: 'GET' });
 
     expect(response.status).toBe(405);
+    expect(response.headers['allow']).toBe('POST');
+  });
+
+  it('takes each of several methods, tells the channel which, and says which when it refuses one (#342)', async () => {
+    const methods: unknown[] = [];
+    receiver = new HttpReceiver(makeConfig({ method: ['GET', 'put', 'HEAD', 'OPTIONS'] }));
+    receiver.setDispatcher(makeDispatcher((raw) => { methods.push(raw.sourceMap['method']); return { messageId: 1, response: 'OK' }; }));
+    expect((await receiver.onDeploy()).ok).toBe(true);
+    await receiver.onStart();
+
+    const answers: unknown[] = [];
+    for (const method of ['GET', 'PUT', 'HEAD', 'OPTIONS', 'POST']) {
+      const { status, body } = await sendRequest(TEST_PORT, { method });
+      answers.push([method, status, body]);
+    }
+
+    expect(answers).toEqual([['GET', 200, 'OK'], ['PUT', 200, 'OK'], ['HEAD', 200, ''], ['OPTIONS', 200, 'OK'], ['POST', 405, 'Method Not Allowed']]);
+    expect(methods).toEqual(['GET', 'PUT', 'HEAD', 'OPTIONS']);
+    expect((await sendRequest(TEST_PORT, { method: 'POST' })).headers['allow']).toBe('GET, PUT, HEAD, OPTIONS');
   });
 
   it('only matches configured path', async () => {
@@ -1207,12 +1253,12 @@ describe('HttpReceiver request target', () => {
     expect(exact.seen).toEqual([]);
   });
 
-  it('decodes the query and keeps the last value of a repeated parameter', async () => {
+  it('decodes the query', async () => {
     const { seen } = await startRecording();
 
     await sendRequest(TEST_PORT, { path: '/?name=M%C3%BCller+J&site=a&site=b&raw=x?y', body: 'x' });
 
-    expect(seen.map((raw) => raw.sourceMap['queryString'])).toEqual([{ name: 'Müller J', site: 'b', raw: 'x?y' }]);
+    expect(seen.map((raw) => raw.sourceMap['queryString'])).toEqual([{ name: 'Müller J', site: ['a', 'b'], raw: 'x?y' }]);
   });
 });
 

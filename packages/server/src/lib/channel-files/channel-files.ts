@@ -4,11 +4,9 @@ import { createHash } from 'node:crypto';
 import type { ChannelExportEntry, ImportedTestCase } from '@galvanigraph/core-models';
 import { byText } from './by-text.js';
 import { fileNamesOf, folderNameOf, plainName } from './file-names.js';
-import { ScriptFiles, type FileRef } from './script-files.js';
+import { FORMAT_VERSION, ScriptFiles, type FileRef } from './script-files.js';
 import { stableJson } from './stable-json.js';
 import type { ExportedFile } from './tar.js';
-
-export const FORMAT_VERSION = 1;
 
 type Properties = Readonly<Record<string, unknown>>;
 
@@ -17,6 +15,19 @@ const CODE_SETTINGS: Readonly<Record<string, Readonly<Record<string, string>>>> 
   JAVASCRIPT: { script: 'script' },
   DATABASE: { selectQuery: 'select-query', updateQuery: 'update-query', query: 'query' },
 };
+
+interface CodeSettings {
+  /** The name of the file, without its extension, by the setting. */
+  readonly names: ReadonlyMap<string, string>;
+  readonly language: unknown;
+}
+
+export function codeSettingsOf(connectorType: string, properties: Properties): CodeSettings {
+  return {
+    names: new Map(Object.entries(CODE_SETTINGS[connectorType] ?? {})),
+    language: connectorType === 'DATABASE' ? 'SQL' : properties['scriptLanguage'],
+  };
+}
 
 interface Connector {
   readonly metaDataId?: number | null | undefined;
@@ -32,10 +43,9 @@ function byConnector<T extends Connector>(parts: readonly T[]): readonly T[] {
 }
 
 function propertyFiles(files: ScriptFiles, folder: string, connectorType: string, properties: Properties): Properties {
-  const names = CODE_SETTINGS[connectorType] ?? {};
-  const language = connectorType === 'DATABASE' ? 'SQL' : String(properties['scriptLanguage']);
+  const { names, language } = codeSettingsOf(connectorType, properties);
   return Object.fromEntries(Object.entries(properties).map(([key, value]) => {
-    const name = Object.hasOwn(names, key) ? names[key] : undefined;
+    const name = names.get(key);
     return [key, name !== undefined && typeof value === 'string' ? files.put(`${folder}/${name}`, language, value) : value];
   }));
 }

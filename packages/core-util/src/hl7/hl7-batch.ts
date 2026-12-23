@@ -6,9 +6,16 @@ function batchFieldSeparator(content: string): string {
   return /^(?:FHS|BHS|MSH)(.)/m.exec(content)?.[1] ?? '|';
 }
 
+/** `MSHX|` is a segment of the message before it, and `MSH#` a header with a separator of its own. */
+function lineName(line: string, fieldSep: string): string {
+  const next = line[3];
+  return next !== undefined && next !== fieldSep && /[A-Za-z0-9]/.test(next) ? line.split(fieldSep, 1)[0]! : line.slice(0, 3);
+}
+
 /** The lines that `splitHl7Batch` leaves out. */
 export function batchEnvelope(content: string): string[] {
-  return splitSegments(content, { fieldSep: batchFieldSeparator(content) }).filter((segment) => ENVELOPE.has(segment.slice(0, 3)));
+  const fieldSep = batchFieldSeparator(content);
+  return splitSegments(content, { fieldSep }).filter((segment) => ENVELOPE.has(lineName(segment, fieldSep)));
 }
 
 /**
@@ -18,10 +25,11 @@ export function batchEnvelope(content: string): string[] {
  */
 export function splitHl7Batch(content: string): string[] {
   const messages: string[][] = [];
-  for (const segment of splitSegments(content, { fieldSep: batchFieldSeparator(content) })) {
-    const name = segment.slice(0, 3);
+  const fieldSep = batchFieldSeparator(content);
+  for (const segment of splitSegments(content, { fieldSep })) {
+    const name = lineName(segment, fieldSep);
     if (ENVELOPE.has(name)) continue;
-    if (name === 'MSH') {
+    if (name === 'MSH' && segment !== name) {
       messages.push([segment]);
       continue;
     }

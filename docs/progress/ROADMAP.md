@@ -31,7 +31,7 @@ What is built, in this order:
 4. Whole-channel tests and replay (#345). Cases saved with a channel and run over the API are in (D-603, D-604); the editor, the JUnit report and replay are not.
 5. Alerts (#338, #336).
 6. SQL Server (#833): done 2026-12-23.
-7. HTTP (#342).
+7. HTTP (#861).
 8. Channels in Git (#337, #346).
 9. Hospital sign-in (#140, #148, #142).
 10. The HL7 viewer (#351) and metadata columns (#831): both done 2026-12-23.
@@ -52,7 +52,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **S19** Delimited data is an array of row objects keyed by column name (D-257). Not yet: fixed-width columns, Process Batch per row. The source transformer edits the settings (2026-11-14).
 - [x] **S20** X12 data type on the HL7 path API (D-258). Not yet: envelope validation, 999/TA1 acknowledgements, X12 batch splitting.
 - [x] S08, S09, S11, S12, S14, S16, S17, S18, S21, S26 pass since 2026-11-13 (D-250 to D-255).
-- [ ] Editor controls for what the engine now supports: the HTTP listener's `matchSubpaths`, a destination `template`, HTTP Sender parameters and Basic credentials, TCP frame bytes.
+- [ ] Editor controls for what the engine now supports: a destination `template`, HTTP Sender parameters and Basic credentials, TCP frame bytes.
 
 ### Connector Parity Gaps vs Mirth/OIE 4.6.0
 
@@ -68,7 +68,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[7] Document Writer** (PDF/RTF destination) — 🟡 no workaround for rendered clinical docs.
 - [ ] **[8] DICOM TLS** (cert/key/trust, in #350) — 🟡 secured PACS. (Assoc-rejection bug already fixed, D-181.)
 - [x] **[9] SMTP multi-attachment** — config-driven attachments array (filename/mimeType/content, `${msg}` substitution) alongside the `attachContent` body attachment; dispatcher + registry + web form + tests.
-- [ ] **[10] Binary data type** across TCP/HTTP — 🟡 imaging/PDF/non-text feeds. The HTTP source keeps every body as base64 text when its `bodyCharset` is `base64`, and with the default, UTF-8, refuses a binary one (2026-11-23, D-334). Not yet: base64 by content type, as Mirth's binary MIME types do, the HTTP destination, and TCP.
+- [ ] **[10] Binary data type** across TCP/HTTP — 🟡 imaging/PDF/non-text feeds. HTTP carries them both ways as base64, by content type or a switch (D-334, D-585). Not yet: TCP.
 - [ ] **[11] JMS connector** — 🟡 defer unless a customer needs it.
 - [ ] **[12] WebDAV File scheme** — 🟢 rare; do last alongside File schemes.
 
@@ -129,7 +129,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
 - [ ] **[V10]** HL7 round-trip corpus test, conformance-profile validation (DT1, DT3): #344, #189 to #191, #194. The HL7 viewer with field names (UI11, #351) is done (D-578); comparing two stages is #834
-- [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #342, after #335
+- [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #861. Done in #342: status and headers of answers both ways, several methods, repeated parameters and headers, binary bodies
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349
 - [ ] **[V13]** Docs site, recipe gallery, generated channel docs, guided first channel (DOC1, DOC3, UI13, UI3): docs cleanup is #193, the rest has no issue
 - [ ] **[V14]** Complete OpenAPI and generated clients, MCP server, AI-assisted mapping (API1, AI2, AI1): #347
@@ -157,7 +157,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] Apply row limits in the database, not after the fetch: the Database Writer and `dbQuery` read a whole result before cutting it to the limit, so a huge SELECT can still use a lot of memory (needs a cursor; review item L21)
 - [ ] Stop copying the global and configuration maps into every script run: the cost of a script grows with the size of those maps (needs lazy map access across the sandbox boundary; review item L22)
 - [ ] An overall deadline for one message across all its stages. Each script and each send has its own limit, and a halt now cancels them, but nothing bounds their sum (review item L23)
-- [ ] Run scripts in processes of their own (D-574). A tight loop in a script blocks every channel until its timeout fires (D-212), and one that uses up the memory ends the server: #348
+- [x] ~~Run scripts in processes of their own~~ since 2026-12-23 (#348, D-574): a tight loop in a script no longer blocks the other channels, and one that uses up its memory no longer ends the server
 - [x] ~~Mapper transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-520)
 - [x] ~~Message Builder transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-522)
 - [x] ~~Iterator steps and rules from Mirth~~ run after import, as scripts with a loop, since 2026-12-23 (#800, D-523)

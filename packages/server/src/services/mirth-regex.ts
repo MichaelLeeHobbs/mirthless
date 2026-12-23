@@ -79,12 +79,18 @@ function replacementText(java: string, groups: number): string | null {
   return result;
 }
 
+/** The same pattern here, or what keeps it from being one: `the regular expression X, whose Y ...`. */
+export function convertPattern(java: string): { readonly pattern: string } | string {
+  const read = scriptPattern(java);
+  if ('javaOnly' in read) return `the regular expression ${java}, whose ${read.javaOnly} means something else in Java`;
+  return regexError(read.pattern) === null ? read : `the regular expression ${java}, which does not compile here`;
+}
+
 /** The same replacement here, or why there is none. */
 export function convertReplacement(java: string, replacement: string): TextReplacement | string {
-  const read = scriptPattern(java);
-  if ('javaOnly' in read) return `replaces with the regular expression ${java}, whose ${read.javaOnly} means something else in Java`;
+  const read = convertPattern(java);
+  if (typeof read === 'string') return `replaces with ${read}`;
   const { pattern } = read;
-  if (regexError(pattern) !== null) return `replaces with the regular expression ${java}, which does not compile here`;
   const groups = (new RegExp(`${pattern}|`).exec('')?.length ?? 1) - 1;
   const text = replacementText(replacement, groups);
   return text === null ? `replaces ${java} with ${replacement}, which has no equivalent here` : { pattern, replacement: text };
