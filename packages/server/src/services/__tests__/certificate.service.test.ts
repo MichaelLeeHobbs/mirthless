@@ -68,6 +68,7 @@ const mockDb = {
   insert: mockInsert,
   update: mockUpdate,
   delete: mockDelete,
+  transaction: async (work: (tx: unknown) => Promise<unknown>) => work(mockDb),
 };
 
 vi.mock('../../lib/db.js', () => ({
@@ -87,6 +88,10 @@ vi.mock('drizzle-orm', () => ({
 vi.mock('../../lib/event-emitter.js', () => ({
   emitEvent: vi.fn(),
 }));
+
+// What it asks of the settings is tested on Postgres, in smtp-password.itest.ts.
+const mockRefuseForAlertEmail = vi.fn();
+vi.mock('../settings.service.js', () => ({ refuseForAlertEmail: mockRefuseForAlertEmail }));
 
 const mockX509 = {
   fingerprint256: 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89',
@@ -395,6 +400,7 @@ describe('CertificateService', () => {
       const row = makeCertRow();
       const updated = makeCertRow({ certificatePem: '-----BEGIN CERTIFICATE-----\nNEW...\n-----END CERTIFICATE-----' });
       pushResponse([row]); // existing
+      pushResponse({ for: async () => [{ pem: row['certificatePem'] }] });
       mockUpdateReturning.mockResolvedValueOnce([updated]);
 
       const result = await CertificateService.update(CERT_ID, {

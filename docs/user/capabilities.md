@@ -92,14 +92,14 @@ Mirth Connect sells certificate management as its SSL Manager extension. Galvani
 
 | Capability | Status | Limits | Plan | Docs | Mirth | Proof |
 |---|---|---|---|---|---|---|
-| Certificate store with issuer and expiry | Yes | The HTTP, Kafka and AMQP connectors pick certificates from the store, and SMTP and EMAIL a CA; TCP/MLLP takes raw PEM and DICOM has no TLS. Private keys are stored in plaintext in the database and left out of API responses, which only say whether there is one. | | [../ops/tls-and-phi.md](../ops/tls-and-phi.md) | SSL Manager (paid in Mirth) | `packages/server/src/services/__tests__/certificate.service.test.ts`<br>`packages/web/src/lib/__tests__/certificate-expiry.test.ts`<br>`packages/web/src/pages/__tests__/CertificatesPage.test.tsx`<br>`e2e/certificates.spec.ts` |
+| Certificate store with issuer and expiry | Yes | The HTTP, Kafka and AMQP connectors pick certificates from the store, and SMTP, EMAIL and alert email a CA; TCP/MLLP takes raw PEM and DICOM has no TLS. Private keys are stored in plaintext in the database and left out of API responses, which only say whether there is one. | | [../ops/tls-and-phi.md](../ops/tls-and-phi.md) | SSL Manager (paid in Mirth) | `packages/server/src/services/__tests__/certificate.service.test.ts`<br>`packages/web/src/lib/__tests__/certificate-expiry.test.ts`<br>`packages/web/src/pages/__tests__/CertificatesPage.test.tsx`<br>`e2e/certificates.spec.ts` |
 | Alert before a certificate expires | No | The Certificates page marks certificates that expire soon. | [#204](https://github.com/MichaelLeeHobbs/mirthless/issues/204) | | | |
 
 ## Data types
 
 | Capability | Status | Limits | Plan | Docs | Mirth | Proof |
 |---|---|---|---|---|---|---|
-| HL7 v2 messages read and edited by path | Yes | Read and written with `msg.get('PID.5.1')`, not E4X. `getText` decodes hex escapes as UTF-8 or Windows-1252 by MSH-18, other MSH-18 sets as Windows-1252, or as code points for a sender the channel says writes them (D-392). | | [scripting-api.md](scripting-api.md) | HL7 v2.x | `packages/core-util/src/hl7/__tests__/hl7-message.test.ts`<br>`packages/core-util/src/hl7/__tests__/hl7-path.test.ts`<br>`packages/core-util/src/hl7/__tests__/hl7-encoding.test.ts`<br>`packages/engine/src/pipeline/__tests__/data-type-handler.test.ts` |
+| HL7 v2 messages read and edited by path | Yes | Read and written with `msg.get('PID.5.1')`, not E4X. An MSH-2 of `^~&`, which lacks the escape character, is read and written as `^~\&`, as in Mirth (D-617). `getText` decodes hex escapes as UTF-8 or Windows-1252 by MSH-18, other MSH-18 sets as Windows-1252, or as code points for a sender the channel says writes them (D-392). | | [scripting-api.md](scripting-api.md) | HL7 v2.x | `packages/core-util/src/hl7/__tests__/hl7-message.test.ts`<br>`packages/core-util/src/hl7/__tests__/hl7-path.test.ts`<br>`packages/core-util/src/hl7/__tests__/hl7-encoding.test.ts`<br>`packages/engine/src/pipeline/__tests__/data-type-handler.test.ts` |
 | Split an HL7 v2 batch into messages | Yes | Splits on MSH and drops the FHS/BHS envelope. When a message cannot be recorded, the batch ends there, and a source that offers it again has the messages before it sent again (D-364). | | | HL7 v2.x batch | `packages/core-util/src/hl7/__tests__/hl7-batch.test.ts`<br>`packages/server/src/__tests__/engine-process-batch.test.ts` |
 | Build HL7 v2 acknowledgements | Yes | | | [scripting-api.md](scripting-api.md) | ACK generator | `packages/core-util/src/hl7/__tests__/hl7-ack.test.ts`<br>`packages/connectors/src/tcp-mllp/__tests__/ack-builder.test.ts` |
 | XML messages | Yes | A changed document keeps its order, its comments, its DOCTYPE and the spelling of what the script left alone. A message that uses an entity its DOCTYPE declares (D-571), or that has an element named `constructor`, `prototype` or `__proto__` (D-600), is stored as ERROR. | | [scripting-api.md](scripting-api.md) | XML | `packages/engine/src/pipeline/__tests__/data-type-handler.test.ts`<br>`packages/engine/src/pipeline/__tests__/xml-order.test.ts`<br>`packages/engine/src/pipeline/__tests__/xml-references.test.ts` |
@@ -201,6 +201,7 @@ The importer reads a Mirth channel export or server backup (`POST /api/v1/channe
 | Aggregator, wire-tap and dead-letter queue steps | No | Build an aggregator on a Collection in scripts. | ROADMAP B9 | | | |
 | Validate and map FHIR in the pipeline | No | Validate in a script, or call an external validator with `httpFetch`. | ROADMAP B7 | | | |
 | AI-assisted mapping and an LLM step | No | none known | ROADMAP B8 | | | |
+| Test a whole channel with nothing sent or stored | Partial | One case at a time, given in an API request: no saved cases, no comparison with an expected result, nothing in the editor. The connectors do not run. | [#345](https://github.com/MichaelLeeHobbs/mirthless/issues/345) | [channel-tests.md](channel-tests.md) | | `packages/server/test/integration/channel-test.itest.ts` |
 | Assertion-based channel tests in CI | No | Export channels and test them with the scenario harness. | ROADMAP B5 | | | |
 | Step-through debugger and live sample-message editing | No | Send a test message and read the message browser. | ROADMAP V3 | | | |
 
@@ -252,7 +253,7 @@ Named data that every channel's scripts can use, managed from the web UI and the
 | Generate sample HL7 v2 messages | Yes | ADT^A01, ORM^O01, ORU^R01 and SIU^S12 only, up to 100 per request. | | | | `packages/server/src/services/__tests__/message-generator.service.test.ts` |
 | Import Mirth channels and server backups | Partial | See the Mirth migration section; scripts must be rewritten. | | | | `packages/server/src/services/__tests__/mirth-import.service.test.ts`<br>`e2e/scenarios/s04-code-templates-backup.scenario.ts` |
 | Promote channels from test to production | No | Export JSON and import it on the next server. | ROADMAP B6 | | | |
-| Git, CI/CD and revision diff for channels | No | Keep exported JSON in Git by hand. | ROADMAP V2 | | | |
+| Git, CI/CD and revision diff for channels | Partial | The API exports channels and code template libraries as files, one per script. They cannot be imported yet; import the JSON export. No dry run and no side-by-side view of two revisions. | ROADMAP V2, [#337](https://github.com/MichaelLeeHobbs/mirthless/issues/337) | [../ops/channels-in-git.md](../ops/channels-in-git.md) | none | `packages/server/src/lib/channel-files/__tests__/channel-files.test.ts`<br>`packages/server/test/integration/export-files.itest.ts` |
 | Generated channel docs and a guided first channel | No | Follow the quickstart. | ROADMAP V13 | [quickstart-first-channel.md](quickstart-first-channel.md) | | |
 
 ## Monitoring and alerts

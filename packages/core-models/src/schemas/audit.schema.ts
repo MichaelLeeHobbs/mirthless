@@ -33,6 +33,8 @@ export const AUDIT_ACTION = {
   SERVER_BACKUP_EXPORTED: 'SERVER_BACKUP_EXPORTED',
   /** A script run against a sample; fail-closed when it returned a result. */
   SCRIPT_TEST_RUN: 'SCRIPT_TEST_RUN',
+  /** A message through a whole channel, with nothing sent. Fail-closed. */
+  CHANNEL_TEST_RUN: 'CHANNEL_TEST_RUN',
   // Best-effort reads: a lost record does not refuse the request, and is counted.
   CONFIG_MAP_READ: 'CONFIG_MAP_READ',
   GLOBAL_MAP_READ: 'GLOBAL_MAP_READ',

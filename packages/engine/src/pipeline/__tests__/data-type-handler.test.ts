@@ -304,6 +304,30 @@ describe('serializeTransformed', () => {
     expect(serializeTransformed(msg, original, 'HL7V2')).toContain('PID|1||999');
   });
 
+  describe('for a header without the escape character, which is read with it (D-617)', () => {
+    const received = 'MSH|^~&|A|B|C|D|20260101||ADT^A01|1|P|2.5\nPID|1||000123';
+    const sent = (script: (msg: { get: (p: string) => string | undefined; set: (p: string, v: string) => void }) => void): string => {
+      const msg = parseForSandbox(received, 'HL7V2') as { get: (p: string) => string | undefined; set: (p: string, v: string) => void };
+      script(msg);
+      return serializeTransformed(msg, received, 'HL7V2');
+    };
+
+    it('returns the original text when a script only read it', () => {
+      expect(sent((msg) => msg.get('MSH.2'))).toBe(received);
+    });
+
+    it('sends the header a script gives it, though that is how it was read', () => {
+      expect(sent((msg) => { msg.set('MSH.2', '^~\\&'); })).toBe('MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\rPID|1||000123');
+    });
+  });
+
+  it('returns the original text when a script wrote the header that is there', () => {
+    const original = 'MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\nPID|1||000123';
+    const msg = parseForSandbox(original, 'HL7V2') as { set: (p: string, v: string) => void };
+    msg.set('MSH.2', '^~\\&');
+    expect(serializeTransformed(msg, original, 'HL7V2')).toBe(original);
+  });
+
   it('serializes a replacement string as given', () => {
     expect(serializeTransformed('replaced', '{"a":1}', 'JSON')).toBe('replaced');
   });
