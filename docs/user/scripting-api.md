@@ -77,7 +77,8 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
   `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` where XML needs them, so give the text
   itself and not a reference: `&#233;` in your text is sent as those six characters. A
   message with a reference to a character that XML does not allow, such as `&#0;` or
-  `&#1;`, cannot be read and is stored as ERROR, as in Mirth.
+  `&#1;`, cannot be read and is stored as ERROR, as in Mirth. White space between two
+  elements (`<b>5</b> <i>mg</i>`, `&#32;` too) is kept but not shown to your script.
 - **XML with a DOCTYPE** is read, but an entity that the DOCTYPE declares is never
   expanded: a message that uses one is stored as ERROR. The DOCTYPE itself is left out of a
   message that your script changes.

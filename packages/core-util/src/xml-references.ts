@@ -73,12 +73,15 @@ function reference(character: string): string {
   return NAMES.get(character) ?? `&#${String(character.codePointAt(0))};`;
 }
 
-/** A CR as a reference: a reader makes a line feed of a written one. */
+/**
+ * A CR as a reference: a reader makes a line feed of a written one. A control character that XML 1.0
+ * does not allow stays as it is: a strict reader refuses it either way, and ours refuses only the reference.
+ */
 export function escapeXmlText(text: string): string {
-  return text.replace(/[&<>"']|(?![\t\n])\p{Cc}/gu, reference);
+  return text.replace(/[&<>"'\r\x7f-\x9f]/g, reference);
 }
 
 /** Tabs and line breaks as references too: a reader makes spaces of written ones. */
 export function escapeXmlAttribute(value: string): string {
-  return value.replace(/[&<>"']|\p{Cc}/gu, reference);
+  return value.replace(/[&<>"'\t\n\r\x7f-\x9f]/g, reference);
 }

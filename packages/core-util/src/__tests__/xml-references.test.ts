@@ -63,9 +63,10 @@ describe('escapeXmlText and escapeXmlAttribute', () => {
     expect(escapeXmlAttribute('&<>"\'é')).toBe('&amp;&lt;&gt;&quot;&apos;é');
   });
 
-  it('write a control character as a reference where a reader would change or refuse it', () => {
-    const text = `a\t\n\r${String.fromCharCode(0x85, 0x7f)}`;
-    expect(escapeXmlText(text)).toBe('a\t\n&#13;&#133;&#127;');
-    expect(escapeXmlAttribute(text)).toBe('a&#9;&#10;&#13;&#133;&#127;');
+  it('write a control character as a reference where a reader would change it, and only when XML allows that', () => {
+    const verticalTab = String.fromCharCode(0xb);
+    const text = `a\t\n\r${String.fromCharCode(0x85, 0x7f)}${verticalTab}`;
+    expect(escapeXmlText(text)).toBe(`a\t\n&#13;&#133;&#127;${verticalTab}`);
+    expect(escapeXmlAttribute(text)).toBe(`a&#9;&#10;&#13;&#133;&#127;${verticalTab}`);
   });
 });

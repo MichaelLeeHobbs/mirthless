@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { XML_REFERENCE_FAULT } from '@galvanigraph/core-util';
 import { parseForSandbox, serializeFromSandbox, serializeTransformed } from '../data-type-handler.js';
 
 type Obj = Record<string, unknown>;
@@ -15,6 +16,7 @@ function changeZ(xml: string): string {
 }
 
 const EMOJI = String.fromCodePoint(0x1f600);
+const VERTICAL_TAB = String.fromCharCode(0xb);
 
 describe('DATA-DOC-03: a reference in an XML message reaches a script as its character', () => {
   it.each([
@@ -85,6 +87,21 @@ describe('XML text that a script changed', () => {
     expect(parseForSandbox(written, 'XML')).toEqual(value);
   });
 
+  it('can be read by the next script when it holds a control character, which XML does not allow', () => {
+    const value = { o: { '@_q': `a${VERTICAL_TAB}`, '#text': `a${VERTICAL_TAB}b` } };
+
+    expect(parseForSandbox(serializeFromSandbox(value, 'XML'), 'XML')).toEqual(value);
+  });
+
+  it.each(['&#32;', '&#160;', ' '])('keeps the space %j between two elements, which the script does not see', (space) => {
+    const original = `<p>Take <b>5</b>${space}<i>mg</i> daily</p>`;
+    const msg = parseForSandbox(original, 'XML') as { p: Obj };
+    expect(msg.p['#text']).toBe('Take  daily');
+    msg.p['#text'] = 'Give ';
+
+    expect(serializeTransformed(msg, original, 'XML')).toBe(`<p>Give <b>5</b>${space}<i>mg</i></p>`);
+  });
+
   it('never turns text into a reference', () => {
     expect(serializeFromSandbox({ o: 'Jos&#233;' }, 'XML')).toBe('<o>Jos&amp;#233;</o>');
   });
@@ -96,9 +113,12 @@ describe('DATA-DOC-02: an entity that a DOCTYPE declares is never expanded', () 
     ['in an attribute', '<!DOCTYPE o [<!ENTITY co "ZEBRA">]><o q="&co;"/>'],
     ['made of other entities', '<!DOCTYPE o [<!ENTITY a "ha"><!ENTITY b "&a;&a;">]><o>&b;</o>'],
     ['that a DTD elsewhere may declare', '<!DOCTYPE o SYSTEM "http://example.com/o.dtd"><o>&co;</o>'],
-    ['read from a file', '<!DOCTYPE o [<!ENTITY co SYSTEM "file:///etc/passwd">]><o>&co;</o>'],
   ])('%s: the message is refused', (_name, xml) => {
-    expect(() => parseForSandbox(xml, 'XML')).toThrow();
+    expect(() => parseForSandbox(xml, 'XML')).toThrow(XML_REFERENCE_FAULT.DOCTYPE_ENTITY);
+  });
+
+  it('is not read from a file', () => {
+    expect(() => parseForSandbox('<!DOCTYPE o [<!ENTITY co SYSTEM "file:///etc/passwd">]><o>&co;</o>', 'XML')).toThrow('External entities are not supported');
   });
 
   it('is not made from a numeric reference either', () => {
@@ -114,7 +134,7 @@ describe('DATA-DOC-02: an entity that a DOCTYPE declares is never expanded', () 
   });
 
   it('says nothing about the next message', () => {
-    expect(() => parseForSandbox('<!DOCTYPE o [<!ENTITY co "x">]><o>&co;</o>', 'XML')).toThrow();
+    expect(() => parseForSandbox('<!DOCTYPE o [<!ENTITY co "x">]><o>&co;</o>', 'XML')).toThrow(XML_REFERENCE_FAULT.DOCTYPE_ENTITY);
     expect(read('<o><id>&co;</id></o>')['id']).toBe('&co;');
   });
 });

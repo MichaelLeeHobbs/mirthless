@@ -5,7 +5,7 @@
 // parent, and comments, CDATA and whitespace the script cannot see stay put.
 
 import { XMLParser } from 'fast-xml-parser';
-import { escapeXmlAttribute, escapeXmlText, isPlainObject } from '@galvanigraph/core-util';
+import { escapeXmlAttribute, escapeXmlText, isPlainObject, xmlDecoder } from '@galvanigraph/core-util';
 
 const ATTR_PREFIX = '@_';
 const TEXT = '#text';
@@ -67,8 +67,12 @@ function textOf(value: unknown): string {
   return String(value);
 }
 
+// The original was read before, so nothing in it is left to refuse.
+const asRead = xmlDecoder({ anyCharacter: true });
+
+/** What the reader leaves out of the script's text, so by its rule: `&#32;` between elements is blank too. */
 function isBlankText(node: OrderedNode): boolean {
-  return typeof node[TEXT] === 'string' && node[TEXT].trim() === '';
+  return typeof node[TEXT] === 'string' && asRead.decode(node[TEXT]).trim() === '';
 }
 
 function own(holder: unknown, key: string): unknown {
@@ -143,16 +147,6 @@ function appendAdded(work: Work, used: Map<string, number>, stack: Work[]): void
   }
 }
 
-function parseOrdered(original: string | undefined): readonly OrderedNode[] {
-  if (original === undefined) return [];
-  try {
-    return orderedParser.parse(original) as OrderedNode[];
-  } catch {
-    // The original is not XML (the script built the document from other data).
-    return [];
-  }
-}
-
 function contentOf(node: OrderedNode, tag: string): string {
   return (node[tag] as readonly OrderedNode[]).map(textOf).join('');
 }
@@ -184,16 +178,20 @@ function write(root: readonly OrderedNode[]): string {
   return parts.join('');
 }
 
-/** The parser reads every line end as a line feed. A document that mixes them keeps that. */
+/** The parser reads every line end as a line feed. That stays so in a document that mixes them. */
 function withLineEndsOf(original: string | undefined, built: string): string {
   const onlyWindows = original !== undefined && original.includes('\r\n') && !/\r(?!\n)|(?<!\r)\n/.test(original);
   return onlyWindows ? built.replaceAll('\n', '\r\n') : built;
 }
 
-/** `before` is the object form of `original` before the script ran. */
+/**
+ * `before` is the object form of `original` before the script ran. It is undefined when the original is
+ * not XML, because the script built the document from other data.
+ */
 export function buildXmlInOriginalOrder(edited: unknown, before: unknown, original: string | undefined): string {
   const root: OrderedNode[] = [];
-  const stack: Work[] = [{ edited, before, original: parseOrdered(original), out: root, depth: 0 }];
+  const ordered = original === undefined || before === undefined ? [] : orderedParser.parse(original) as OrderedNode[];
+  const stack: Work[] = [{ edited, before, original: ordered, out: root, depth: 0 }];
   while (stack.length > 0) {
     const work = stack.pop()!;
     const used = new Map<string, number>();
