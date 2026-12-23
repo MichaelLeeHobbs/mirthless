@@ -44,6 +44,11 @@ updates:
       # This also holds back a security update to 1.66 or later.
       - dependency-name: "@playwright/test"
         versions: [">=1.66.0"]
+      # Held at 2.22.x: from 2.23.0 one stale answer of a broker counts as a deleted
+      # topic, and records can be skipped (D-572). #829 says how to lift it.
+      # This also holds back a security update to 2.23 or later.
+      - dependency-name: "@platformatic/kafka"
+        versions: [">=2.23.0"]
 
   # Base images in docker/Dockerfile.*. Node and Postgres majors are deliberate
   # choices (package.json engines, PostgreSQL 17), so only minor and patch tags.

@@ -138,6 +138,7 @@ describeKafka('Kafka connectors (real broker)', () => {
     redelivery: `e2e-redelivery-${RUN}`,
     halted: `e2e-halted-${RUN}`,
     sasl: `e2e-sasl-${RUN}`,
+    deleted: `e2e-deleted-${RUN}`,
   };
   const small = `e2e-small-${RUN}`;
   const groups = { cascade: `g-cascade-${RUN}`, redelivery: `g-redelivery-${RUN}`, halted: `g-halted-${RUN}`, sasl: `g-sasl-${RUN}` };
@@ -281,6 +282,30 @@ describeKafka('Kafka connectors (real broker)', () => {
     }));
     await send('second');
     await vi.waitFor(() => { expect(sink2.received.map((m) => m.content)).toEqual(['second']); }, WAIT);
+  }, TEST_TIMEOUT);
+
+  it('CONN-KFK-04: a source says which topic is missing, at its start and when the topic is deleted under it', async () => {
+    const missing = `e2e-missing-${RUN}`;
+    await expect(subscribeKafka({ ...connection(), topic: missing, groupId: `g-missing-${RUN}`, startFrom: 'EARLIEST' })).rejects.toThrow(missing);
+
+    const health: (string | null)[] = [];
+    const receiver = new KafkaReceiver({ ...connection(), topic: topics.deleted, groupId: `g-deleted-${RUN}`, startFrom: 'EARLIEST' }, undefined, undefined, RETRY_MS);
+    receiver.setDispatcher(async () => { throw new Error('No record was sent'); });
+    receiver.setHealthHandler((error) => { health.push(error?.message ?? null); });
+    expect((await receiver.onStart()).ok).toBe(true);
+    try {
+      await vi.waitFor(() => { expect(health.at(-1)).toBeNull(); }, WAIT);
+      const admin = new Admin({ clientId: 'galvanigraph-e2e-admin', bootstrapBrokers: [requireKafka().brokers] });
+      try {
+        await admin.deleteTopics({ topics: [topics.deleted] });
+      } finally {
+        await admin.close();
+      }
+      await vi.waitFor(() => { expect(health.at(-1)).toContain(topics.deleted); }, WAIT);
+    } finally {
+      await receiver.onStop();
+      await receiver.onUndeploy();
+    }
   }, TEST_TIMEOUT);
 
   it('publishes and consumes over SASL/PLAIN, and refuses a wrong password', async () => {

@@ -1,33 +1,16 @@
 import { WEEKDAYS, type ActiveHours } from '@galvanigraph/core-models';
+import { instantOf, utcOf, wallTime } from '@galvanigraph/core-util';
 
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatterFor(timeZone: string): Intl.DateTimeFormat {
-  const known = formatters.get(timeZone);
-  if (known) return known;
-  const made = new Intl.DateTimeFormat('en-US', {
-    timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
-  });
-  formatters.set(timeZone, made);
-  return made;
-}
-
 /** What the clocks there show at an instant, as if it were UTC. */
-function wallTime(at: number, timeZone: string): number {
-  const part = new Map(formatterFor(timeZone).formatToParts(at).map(({ type, value }) => [type, Number(value)]));
-  const of = (type: Intl.DateTimeFormatPartTypes): number => part.get(type) ?? 0;
-  return Date.UTC(of('year'), of('month') - 1, of('day'), of('hour'), of('minute'), of('second'));
+function clockAt(at: number, timeZone: string): number {
+  return utcOf(wallTime(at, timeZone));
 }
 
-/** Of a time that the clocks show twice, the first. One that they skip counts from before the change, so 02:30 is 03:30. */
-function instantOf(wall: number, timeZone: string): number {
-  const before = wall - (wallTime(wall - DAY_MS, timeZone) - (wall - DAY_MS));
-  if (wallTime(before, timeZone) === wall) return before;
-  const after = wall - (wallTime(wall + DAY_MS, timeZone) - (wall + DAY_MS));
-  return wallTime(after, timeZone) === wall ? after : before;
+function whenClockShows(clock: number, timeZone: string): number {
+  return instantOf(wallTime(clock, 'UTC'), timeZone);
 }
 
 function minutesOf(clock: string): number {
@@ -47,12 +30,12 @@ export function activeMsBetween(hours: ActiveHours, from: number, to: number, en
   const end = minutesOf(hours.end) * MINUTE_MS;
   const endOnDay = end > start ? end : end + DAY_MS;
   // The hours of the day before may run into the first one.
-  const firstDay = Math.floor(wallTime(from, timeZone) / DAY_MS) - 1;
+  const firstDay = Math.floor(clockAt(from, timeZone) / DAY_MS) - 1;
   let active = 0;
-  for (let day = Math.floor(wallTime(to, timeZone) / DAY_MS); day >= firstDay && active < enough; day--) {
+  for (let day = Math.floor(clockAt(to, timeZone) / DAY_MS); day >= firstDay && active < enough; day--) {
     if (!days.includes(weekdayOf(day))) continue;
-    const opens = instantOf(day * DAY_MS + start, timeZone);
-    const closes = instantOf(day * DAY_MS + endOnDay, timeZone);
+    const opens = whenClockShows(day * DAY_MS + start, timeZone);
+    const closes = whenClockShows(day * DAY_MS + endOnDay, timeZone);
     active += Math.max(0, Math.min(to, closes) - Math.max(from, opens));
   }
   return active;

@@ -1,6 +1,7 @@
 import os from 'node:os';
 import v8 from 'node:v8';
 import { sql } from 'drizzle-orm';
+import { serverTimeZone } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { db } from '../lib/db.js';
 import { getEngineStats, getMemoryStats } from './health.service.js';
@@ -22,6 +23,8 @@ export interface SystemInfo {
     readonly uptime: number;
     readonly startedAt: string;
     readonly hostname: string;
+    /** What a script's local times are in when it names no zone. */
+    readonly timeZone: string;
   };
   readonly os: {
     readonly platform: string;
@@ -107,6 +110,7 @@ export class SystemInfoService {
           uptime,
           startedAt: new Date(Date.now() - uptime * 1000).toISOString(),
           hostname: os.hostname(),
+          timeZone: serverTimeZone() ?? 'UTC',
         },
         os: {
           platform: os.platform(),
