@@ -1,5 +1,5 @@
 import { plural, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
-import { STOPPED_STATEMENT_TIMEOUT_MS, type DatabasePool, type PoolConfig, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
+import { leftOpen, STOPPED_STATEMENT_TIMEOUT_MS, type DatabasePool, type PoolConfig, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
 import { isReadingSelect, readsOnly } from './reads-only.js';
 import { SqlServerLink } from './sqlserver-link.js';
 import { readValuesExactly } from './sqlserver-values.js';
@@ -159,7 +159,7 @@ export class SqlServerPool implements DatabasePool {
     return tryCatch(() => this.use(async (link) => {
       const result = await link.run(sql, params);
       // The connection is closed after this, which undoes it.
-      if (link.inTransaction) throw new Error('The statement began a transaction and did not end it, so what it wrote is undone. Add a COMMIT TRANSACTION');
+      if (link.inTransaction) throw leftOpen('COMMIT TRANSACTION');
       return result;
     }));
   }
