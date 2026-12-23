@@ -782,6 +782,7 @@ describe('ChannelService', () => {
     async function written(scripts: NonNullable<Parameters<typeof ChannelService.update>[1]['scripts']>): Promise<Record<string, unknown>> {
       mockInsertValues.mockClear();
       mockOnConflictDoUpdate.mockClear();
+      resetSelectState();
       pushResponse([makeChannel()]);
       setupGetByIdMocks(makeChannel({ revision: 2 }));
       const result = await ChannelService.update(CHANNEL_ID, { revision: 1, scripts });
