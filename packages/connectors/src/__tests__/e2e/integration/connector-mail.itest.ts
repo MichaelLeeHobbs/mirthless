@@ -11,6 +11,7 @@ import { mllpSource, sendMllp } from '../support/tcp-helpers.js';
 import { describeMail, requireMail } from './gates.js';
 import { freePort } from '../../../__fixtures__/free-port.js';
 import { DISPATCHED_KEYWORD, ERROR_KEYWORD } from '../../../email/imap-client.js';
+import { Pop3Receiver } from '../../../email/pop3-receiver.js';
 
 const TCP_PORT = await freePort();
 
@@ -339,6 +340,42 @@ describeMail('SMTP + IMAP connector cascade (real GreenMail)', () => {
     await vi.waitFor(async () => {
       expect([...await inMailbox(run)].map(([subject, flags]) => [subject, flags.has('\\Seen')])).toEqual([[`${run}-latin1`, true]]);
     }, WAIT);
+  }, TEST_TIMEOUT);
+
+  it('reads over POP3, removes each email it recorded and no other, and sends none again after a redeploy (#172)', async () => {
+    const cfg = requireMail();
+    const run = `E2E-POP3-${String(Date.now())}`;
+    const filter = `${run}-HL7`;
+    // No empty line at the end: GreenMail leaves that one out over POP3.
+    const raw = Buffer.from(`Subject: ${filter}-raw\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\nM\u00fcller\r\n.\r\n..two\r\n`, 'latin1');
+    await withMailbox((client) => client.append('INBOX', raw));
+    await sendEmail(`${run}-other`, 'OTHER');
+    await sendEmail(`${filter}-error`, 'MAKE-IT-FAIL');
+    const deployPop3 = async (n: number): Promise<{ readonly channel: DeployedChannel; readonly sink: CaptureDestination }> => {
+      const sink = new CaptureDestination();
+      const channel = await deployChannel({
+        channelId: `00000000-0000-0000-0000-connmailpop${String(n)}`,
+        dataType: 'RAW',
+        source: new Pop3Receiver({
+          host: cfg.host, port: cfg.pop3Port, secure: false, requireTLS: false, username: cfg.username, password: cfg.password, pollingIntervalMs: 200, subjectFilter: filter,
+        }),
+        transformer: "if (String(msg).includes('MAKE-IT-FAIL')) throw new Error('cannot be transformed'); return msg;",
+        destinations: [{ metaDataId: 1, name: 'sink', connector: sink }],
+      });
+      deployed.push(channel);
+      return { channel, sink };
+    };
+    const left = async (): Promise<readonly string[]> => [...(await inMailbox(run)).keys()].sort();
+
+    const first = await deployPop3(1);
+    await vi.waitFor(async () => { expect(await left()).toEqual([`${filter}-error`, `${run}-other`]); }, WAIT);
+    expect(first.sink.received.map(({ content }) => Buffer.from(content, 'latin1'))).toEqual([raw]);
+    await redeploy(first.channel);
+
+    const second = await deployPop3(2);
+    await sendEmail(`${filter}-behind`, 'BEHIND');
+    await vi.waitFor(() => { expect(second.sink.received).toHaveLength(1); }, WAIT);
+    expect(second.sink.lastContent()).toContain('BEHIND');
   }, TEST_TIMEOUT);
 
   it('DELETE removes the emails it recorded and no other, whoever flagged that deleted (#413)', async () => {

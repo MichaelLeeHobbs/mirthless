@@ -95,7 +95,7 @@ An install upgrading to it has no records yet. On the first start after the upgr
 After that start:
 
 - A channel comes back as it was last deployed. A code template or global script change reaches a channel only when the channel is deployed again.
-- A channel you undeploy stays undeployed after a restart. So does one whose script hung the server, until it is deployed again ([operations](resource-and-observability.md#a-script-that-hangs-the-server)).
+- A channel you undeploy stays undeployed after a restart.
 - An enabled channel that has never been deployed is not deployed at startup; the log and a `CHANNEL_NOT_REDEPLOYED` event name it. This includes channels restored from a backup onto a new server: deploy them after the restore.
 - Enabling or disabling a channel needs `channels:deploy`.
 
@@ -340,7 +340,7 @@ An EMAIL channel now fails to deploy when it has:
 - any other key its table doesn't list. Before, such a key was ignored.
 - a `secure` that is not `true` or `false`. Before, any text, `"false"` included, turned it on.
 - a `postAction` other than `DELETE`, `MARK_READ` or `MOVE`, or a `pollingIntervalMs` above 2147483647.
-- a `host`, `username`, `password` or `folder` of only spaces. An empty one, `POP3`, a polling interval below 1000 ms, and `MOVE` without `moveToFolder` failed before as well, when the connector deployed, without naming the key.
+- a `host`, `username`, `password` or `folder` of only spaces. An empty one, a polling interval below 1000 ms, and `MOVE` without `moveToFolder` failed before as well, when the connector deployed, without naming the key.
 
 ```sql
 SELECT id, name, k AS unknown_key FROM channels, jsonb_object_keys(source_connector_properties) k

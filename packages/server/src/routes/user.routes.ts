@@ -7,9 +7,12 @@ import {
   userIdParamSchema,
   setAssignmentsSchema,
   deleteUserQuerySchema,
+  identityParamsSchema,
+  linkIdentitySchema,
   type DeleteUserQuery,
   type UpdateUserInput,
 } from '@galvanigraph/core-models';
+import { SingleSignOnController } from '../controllers/single-sign-on.controller.js';
 import { UserController } from '../controllers/user.controller.js';
 import { requirePermission } from '../middleware/permission.middleware.js';
 import { requireRecentCheck, requireRecentCheckWhen } from '../middleware/recent-check.middleware.js';
@@ -103,6 +106,28 @@ router.post(
   requirePermission('users:write'),
   validate({ params: userIdParamSchema }),
   UserController.unlock,
+);
+
+router.get(
+  '/:id/identities',
+  requirePermission('users:read'),
+  validate({ params: userIdParamSchema }),
+  SingleSignOnController.listLinks,
+);
+
+router.post(
+  '/:id/identities',
+  requirePermission('users:write'),
+  validate({ params: userIdParamSchema, body: linkIdentitySchema }),
+  requireRecentCheck,
+  SingleSignOnController.link,
+);
+
+router.delete(
+  '/:id/identities/:identityId',
+  requirePermission('users:write'),
+  validate({ params: identityParamsSchema }),
+  SingleSignOnController.unlink,
 );
 
 export default router;

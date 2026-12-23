@@ -44,6 +44,7 @@ vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn(), emitAuditEven
 vi.mock('../../middleware/rate-limit.middleware.js', () => ({
   authRateLimiter: (_req: unknown, _res: unknown, next: () => void): void => { next(); },
   refreshRateLimiter: (_req: unknown, _res: unknown, next: () => void): void => { next(); },
+  singleSignOnRateLimiter: (_req: unknown, _res: unknown, next: () => void): void => { next(); },
 }));
 
 const authRoutes = (await import('../auth.routes.js')).default;

@@ -131,10 +131,11 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 | AUTH-SSO-03 | The system shall skip its own second factor for a single sign-on only when an administrator has allowed that and the provider's answer for that sign-in says it checked a second factor. | P2 | Test | Proposed |
 | AUTH-SSO-04 | The system shall let a user sign in through a SAML 2.0 identity provider under the same account rules as AUTH-SSO-06 and AUTH-SSO-07. | P3 | Demonstration | Proposed |
 | AUTH-SSO-05 | The system shall let a user sign in with a username and password checked by an LDAP or Active Directory server, over TLS only, under the same account rules as AUTH-SSO-06 and AUTH-SSO-07. | P3 | Demonstration | Proposed |
-| AUTH-SSO-06 | The system shall let a person sign in through an OpenID Connect provider, Microsoft Entra ID among them, only as the enabled account linked, by someone who may manage it or under AUTH-SSO-07, to that provider's issuer and subject, and never by matching an email address or a username. | P2 | Test | Proposed |
-| AUTH-SSO-07 | The system shall refuse a verified identity with no linked account or, when an administrator has turned on account creation, create one that holds no permission. | P2 | Test | Proposed |
+| AUTH-SSO-06 | The system shall let a person sign in through an OpenID Connect provider, Microsoft Entra ID among them, only as the enabled account linked, by someone who may manage it or under AUTH-SSO-10, to that provider's issuer and subject, and never by matching an email address or a username. | P2 | Test | Proposed |
+| AUTH-SSO-07 | The system shall refuse a verified identity with no linked account, unless AUTH-SSO-10 applies. | P2 | Test | Proposed |
 | AUTH-SSO-08 | The system shall refuse a provider answer that is altered, expired, already used, meant for another application, or not for a sign-in the same browser started. | P2 | Test | Proposed |
 | AUTH-SSO-09 | The system shall ask the provider at least every 60 minutes to renew each single sign-on session, and shall end the session when the provider refuses. | P2 | Test | Proposed |
+| AUTH-SSO-10 | When an administrator has turned on account creation, the system shall create, for a verified identity with no linked account, an account that is linked to it and holds no permission. | P3 | Test | Proposed |
 
 - AUTH-SSO-01: source: #148; capabilities.md "Single sign-on (OIDC or SAML)" (No); ROADMAP V4. #148 links by verified email address within allowed domains; the row leaves the link key open. Roles stay assigned in the product (#148, open question 1), which is ACC's.
 - AUTH-SSO-02: source: #148 "Policy".
@@ -142,9 +143,10 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-SSO-04: source: capabilities.md "Single sign-on (OIDC or SAML)" (No); ROADMAP V4. conflict: #140 puts SAML out of scope of its sign-in structure and no issue plans it; ROADMAP V4 keeps it planned; P3. conflict: ROADMAP "Auth provider plugins" and docs/design/00-architecture-overview.md want sign-in methods as installable packages, and #140 says the structure is not a plugin system; no row for plugins.
 - AUTH-SSO-05: source: capabilities.md "LDAP or Active Directory sign-in" (No); ROADMAP V4 (no issue). conflict: as AUTH-SSO-04. The TLS rule is the drafter's.
 - AUTH-SSO-06: source: srs-debate 2026-11-24, finding A16 (Tester 3, Contractor 4). conflict: #148 links by verified email address; the panels found that some providers' email claims are not proof of identity. Decision D-A6. Replaces AUTH-SSO-01: when this row is accepted, that row becomes Superseded by AUTH-SSO-06.
-- AUTH-SSO-07: source: srs-debate 2026-11-24, finding A16 (Contractor 4).
+- AUTH-SSO-07: source: srs-debate 2026-11-24, finding A16 (Contractor 4); D-633. Its second half is AUTH-SSO-10 now, because D-633 builds only the refusal.
 - AUTH-SSO-08: source: srs-debate 2026-11-24, finding A16 (Tester 3).
 - AUTH-SSO-09: source: srs-debate 2026-11-24, finding A17 (Customer 8, reworded by Tester; Scope against). Decision D-A7.
+- AUTH-SSO-10: source: the second half of AUTH-SSO-07 as it was drafted (srs-debate 2026-11-24, finding A16); #905.
 
 ## API keys (KEY)
 

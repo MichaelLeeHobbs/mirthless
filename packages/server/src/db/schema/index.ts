@@ -35,3 +35,4 @@ export * from './channel-deployments.js';
 export * from './certificates.js';
 export * from './image-removals.js';
 export * from './reprocess-jobs.js';
+export * from './single-sign-on.js';

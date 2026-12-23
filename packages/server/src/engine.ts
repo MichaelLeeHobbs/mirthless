@@ -50,7 +50,7 @@ import {
   type JobItem,
   type MessageOrigin,
 } from '@galvanigraph/engine';
-import { charsetFlag, errorInfo, halfCharacter, isPlainObject, loneSurrogate, settleUnlessAborted, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
+import { charsetFlag, errorInfo, halfCharacter, hl7BatchMessages, isPlainObject, loneSurrogate, settleUnlessAborted, settleWithin } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import {
   createSourceConnector,
@@ -290,7 +290,8 @@ interface MessageHooks {
 export interface BatchRun extends BatchRules {
   /** The channel's halt signal when the batch came in; every message of the batch takes it (#484). */
   readonly haltSignal: AbortSignal;
-  readonly split: (content: string) => string[];
+  /** Gone through twice: whole before any message is processed, then a message at a time. */
+  readonly split: (content: string) => Iterable<string>;
   readonly processOne: (part: string) => Promise<Result<SourceDispatchOutcome>>;
 }
 
@@ -299,15 +300,27 @@ export interface BatchRun extends BatchRules {
  * early answer, so that what the source logs names that message; with what a source that keeps
  * its input needs from every message of the batch.
  */
-function batchOutcome(recorded: readonly SourceDispatchOutcome[]): SourceDispatchOutcome {
-  const reported = recorded.find((o) => o.status === DISPATCH_STATUS.ERROR)
-    ?? recorded.find((o) => o.destinationFailed === true)
-    ?? recorded.at(-1)!;
-  return {
-    ...reported,
-    ...(recorded.some((o) => o.queued === true) ? { queued: true as const } : {}),
-    ...(recorded.some((o) => o.destinationFailed === true) ? { destinationFailed: true as const } : {}),
-  };
+class BatchOutcome {
+  private failed: SourceDispatchOutcome | undefined;
+  private destinationFailed: SourceDispatchOutcome | undefined;
+  private last: SourceDispatchOutcome | undefined;
+  private queued = false;
+
+  add(outcome: SourceDispatchOutcome): void {
+    if (outcome.status === DISPATCH_STATUS.ERROR) this.failed ??= outcome;
+    if (outcome.destinationFailed === true) this.destinationFailed ??= outcome;
+    if (outcome.queued === true) this.queued = true;
+    this.last = outcome;
+  }
+
+  /** Of a batch with at least one message recorded. */
+  whole(): SourceDispatchOutcome {
+    return {
+      ...(this.failed ?? this.destinationFailed ?? this.last!),
+      ...(this.queued ? { queued: true as const } : {}),
+      ...(this.destinationFailed === undefined ? {} : { destinationFailed: true as const }),
+    };
+  }
 }
 
 function batchNotTaken(message: string, cause?: unknown): Result<SourceDispatchOutcome> {
@@ -324,33 +337,41 @@ function haltedText(at: number, total: number): string {
   return `${position}; ${rest} not processed`;
 }
 
-function splitBatch(content: string, run: BatchRules & Pick<BatchRun, 'split'>): readonly string[] {
+/** A batch that can be processed, and how many messages it has. */
+function checkedBatch(content: string, run: BatchRules & Pick<BatchRun, 'split'>): { readonly parts: Iterable<string>; readonly total: number } {
   const parts = run.split(content);
-  if (parts.length === 0) throw new Error('The batch holds no messages');
-  const unstorable = run.storesPlainText && !run.offeredOnce ? parts.findIndex((part) => part.includes('\0')) : -1;
-  if (unstorable !== -1) {
-    throw new Error(`Message ${String(unstorable + 1)} of ${String(parts.length)} in the batch holds U+0000, which the message store cannot hold as plain text; none of the batch was processed`);
+  let total = 0;
+  let unstorable = 0;
+  for (const part of parts) {
+    total += 1;
+    if (unstorable === 0 && part.includes('\0')) unstorable = total;
   }
-  return parts;
+  if (total === 0) throw new Error('The batch holds no messages');
+  if (unstorable > 0 && run.storesPlainText && !run.offeredOnce) {
+    throw new Error(`Message ${String(unstorable)} of ${String(total)} in the batch holds U+0000, which the message store cannot hold as plain text; none of the batch was processed`);
+  }
+  return { parts, total };
 }
 
 /**
  * Process each message of a batch, in order, as Mirth does, and report the batch as one outcome.
  * A message that was not recorded ends it and the batch is not taken, so the source offers it
  * again, and the messages before that one are then processed again (D-254, D-364). So does a halt,
- * after the message in flight, also the last one (D-394). Otherwise `batchOutcome`.
+ * after the message in flight, also the last one (D-394). Otherwise a `BatchOutcome`.
  */
 export async function processBatch(content: string, run: BatchRun): Promise<Result<SourceDispatchOutcome>> {
-  const parts = tryCatch(() => splitBatch(content, run));
-  if (!parts.ok) return { ok: false, value: null, error: parts.error } as Result<SourceDispatchOutcome>;
-  const total = parts.value.length;
-  const recorded: SourceDispatchOutcome[] = [];
+  const batch = tryCatch(() => checkedBatch(content, run));
+  if (!batch.ok) return { ok: false, value: null, error: batch.error } as Result<SourceDispatchOutcome>;
+  const { parts, total } = batch.value;
+  const recorded = new BatchOutcome();
   const unrecorded: { readonly number: number; readonly error: Error }[] = [];
-  for (const [index, part] of parts.value.entries()) {
+  let index = -1;
+  for (const part of parts) {
+    index += 1;
     if (unrecorded.length > 0 && !run.offeredOnce) break;
     if (run.haltSignal.aborted && !run.offeredOnce) return batchNotTaken(haltedText(index, total));
     const outcome = await run.processOne(part);
-    if (outcome.ok) recorded.push(outcome.value);
+    if (outcome.ok) recorded.add(outcome.value);
     else unrecorded.push({ number: index + 1, error: outcome.error });
   }
   const [first] = unrecorded;
@@ -359,7 +380,7 @@ export async function processBatch(content: string, run: BatchRun): Promise<Resu
     return batchNotTaken(`Not recorded of the ${String(total)} messages in the batch: ${numbers}. ${first.error.message}`, first.error);
   }
   if (run.haltSignal.aborted && !run.offeredOnce) return batchNotTaken(haltedText(total, total));
-  return { ok: true, value: batchOutcome(recorded), error: null };
+  return { ok: true, value: recorded.whole(), error: null };
 }
 
 export interface StorageConfig {
@@ -1033,8 +1054,8 @@ export class EngineManager {
     const processHl7Batch = async (raw: { readonly content: string; readonly sourceMap: Record<string, unknown>; readonly variablesWanted?: readonly string[] | undefined }): Promise<Result<SourceDispatchOutcome>> => {
       // Read once: a halt issues a new signal, which the messages after it must not take.
       const { haltSignal } = runtime;
-      const rules = { ...batchRulesFor(channel), split: splitHl7Batch };
-      const parts = answersOnReceipt && !rules.offeredOnce ? tryCatch(() => splitBatch(raw.content, rules)) : null;
+      const rules = { ...batchRulesFor(channel), split: hl7BatchMessages };
+      const parts = answersOnReceipt && !rules.offeredOnce ? tryCatch(() => [...checkedBatch(raw.content, rules).parts]) : null;
       const result = parts === null
         ? await processBatch(raw.content, { ...rules, haltSignal, processOne: (part) => take(part, raw.sourceMap, { haltSignal, variablesWanted: raw.variablesWanted }) })
         : parts.ok ? await this.track(channel.id, receive(parts.value, raw.sourceMap)) : fail<SourceDispatchOutcome>(parts.error);

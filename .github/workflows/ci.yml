@@ -206,7 +206,7 @@ jobs:
       # SFTP and GreenMail have no healthcheck; their ports open once they serve.
       - name: Wait for SFTP and mail
         run: |
-          for port in 2222 3025 3143; do
+          for port in 2222 3025 3110 3143; do
             timeout 60 bash -c "until (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 1; done"
           done
 

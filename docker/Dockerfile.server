@@ -45,8 +45,7 @@ RUN pnpm install --frozen-lockfile --prod
 # Stage 4: Production image
 FROM base AS production
 ENV NODE_ENV=production
-# PID 1 in a container cannot be ended from inside it, which the script watchdog
-# must be able to do to the server (D-340), so tini is PID 1.
+# tini is PID 1: a shell there ignores a stop while the migrations of a start run.
 RUN apk add --no-cache tini
 
 # Copy root and per-package node_modules from prod-deps stage (prod-only)
