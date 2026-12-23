@@ -485,14 +485,14 @@ describeMysql('a data source on a real MySQL', () => {
 
     expect(!result.ok && result.error.message).toContain('interrupted');
     expect(performance.now() - since).toBeGreaterThan(STATEMENT_TIMEOUT_MS - 100);
-    expect(await read('SELECT 1 AS n')).toEqual([{ n: 1 }]);
+    expect(await read('SELECT 1 AS n')).toEqual([{ n: '1' }]);
   });
 
   it('does not run a statement that no connection came free for', async () => {
     const waited = await pool.transaction(() => pool.query(`UPDATE ${TABLE} SET done = 1`, []));
 
     expect(waited.ok && !waited.value.ok && waited.value.error.message).toBe('No connection to the MySQL server within 2 seconds, so the statement was not run');
-    expect(await sql('SELECT 1 AS n')).toEqual([{ n: 1 }]);
+    expect(await sql('SELECT 1 AS n')).toEqual([{ n: '1' }]);
     expect(await doneIds()).toEqual([]);
   });
 
@@ -515,7 +515,7 @@ describeMysql('a data source on a real MySQL', () => {
     await sql(`LOCK TABLES ${TABLE} WRITE`);
 
     expect(await sql("SELECT @@sql_mode <> '' AS mode, @last AS last, IS_FREE_LOCK('itest_db') AS free, @@max_execution_time AS max, CONNECTION_ID() AS id"))
-      .toEqual([{ mode: 1, last: null, free: 1, max: STATEMENT_TIMEOUT_MS, id }]);
+      .toEqual([{ mode: '1', last: null, free: '1', max: String(STATEMENT_TIMEOUT_MS), id }]);
     expect((await pool.query('SELECT id FROM itest_db_temp', [])).ok).toBe(false);
     expect(await sql(`SELECT id FROM ${TABLE} WHERE id = 1`, [], admin)).toEqual([{ id: 1 }]);
   });
