@@ -120,6 +120,17 @@ binary may require the pending migrations to run — the server container runs m
 on start automatically. Restoring a **newer** dump onto an **older** binary is not
 supported.
 
+### DICOM images are not in the dump
+
+A DICOM Listener's messages hold only the paths of their images. The images are files in the channel's `storageDir`, and what an association still has to be made a message of is under `.galvanigraph-pending` there. Back up that folder too if you need them. After a restore of the database alone:
+
+- An image whose message came after the dump stays in the folder, and nothing sends it on. The Listener counts such images in a warning in the server log (`DICOM images have no message in the channel any more`), once they are older than an hour. Send them again from the modality, or by hand.
+- The images of a channel that the restored database does not have, or has under a new id, are not even counted. Look in the folder.
+- A message that was waiting when the dump was taken is sent again, and fails if its image was deleted since.
+- A file that someone put back for a reprocess after the dump can be deleted when the channel starts. Take it out of the folder first.
+
+A restore of the folder alone brings back associations under `.galvanigraph-pending` whose messages were made already, and the Listener makes them a second time. Empty `.galvanigraph-pending` before the start if the database is newer than the folder. See [How long an image is kept](../user/connector-reference.md#how-long-an-image-is-kept).
+
 ### Volume-level backup (alternative)
 
 You can also back up the raw `postgres_data` volume, but only while Postgres is

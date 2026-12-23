@@ -7,7 +7,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * what is done with the message after it ({@link withHopsOf}).
  */
 const MAX_CHANNEL_HOPS = 25;
-const hopDepth = new AsyncLocalStorage<number>();
+
+interface InHand {
+  readonly hops: number;
+  /** What a hand-off passes on, so that an input which messages name is kept for all of them (#753). */
+  readonly correlationId?: string | undefined;
+}
+const inHand = new AsyncLocalStorage<InHand>();
 
 /** The `connectorType` in the source map of a message that a script handed on; a Channel Writer's says CHANNEL. */
 export const SCRIPT_HAND_OFF = 'SCRIPT';
@@ -28,17 +34,29 @@ export function hopsIn(sourceMap: Readonly<Record<string, unknown>>): number {
  * that a hand-off in it counts on from the hops the message has made.
  */
 export function withHopsOf<T>(sourceMap: Readonly<Record<string, unknown>>, run: () => T): T {
-  return hopDepth.run(hopsIn(sourceMap), run);
+  return inHand.run({ hops: hopsIn(sourceMap) }, run);
+}
+
+/** Runs work on a message whose correlation id each message that it hands on gets. */
+export function withCorrelationId<T>(correlationId: string | undefined, run: () => T): T {
+  return inHand.run({ hops: inHand.getStore()?.hops ?? 0, correlationId }, run);
 }
 
 /** Why the message being worked on is not handed on to `target`, or null when it may be. */
 export function hopRefusal(target: string): string | null {
-  if ((hopDepth.getStore() ?? 0) < MAX_CHANNEL_HOPS) return null;
+  if ((inHand.getStore()?.hops ?? 0) < MAX_CHANNEL_HOPS) return null;
   return `Channel routing loop detected: exceeded ${String(MAX_CHANNEL_HOPS)} chained channel hops (target ${target}). Once the loop is gone, reprocess the message: a resend is refused again`;
 }
 
-/** Runs a hand-off that {@link hopRefusal} lets through, with the `channelHops` for the source map of the message it makes. */
-export function onNextHop<T>(handOff: (channelHops: number) => T): T {
-  const channelHops = (hopDepth.getStore() ?? 0) + 1;
-  return hopDepth.run(channelHops, () => handOff(channelHops));
+/** What the source map of a message says of the one it was made from. */
+export interface HandedOn {
+  readonly channelHops: number;
+  readonly correlationId?: string;
+}
+
+/** Runs a hand-off that {@link hopRefusal} lets through, with what goes into the source map of the message it makes. */
+export function onNextHop<T>(handOff: (from: HandedOn) => T): T {
+  const { hops, correlationId } = inHand.getStore() ?? { hops: 0 };
+  const channelHops = hops + 1;
+  return inHand.run({ hops: channelHops, correlationId }, () => handOff({ channelHops, ...(correlationId === undefined ? {} : { correlationId }) }));
 }

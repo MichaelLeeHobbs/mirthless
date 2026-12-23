@@ -10,7 +10,7 @@ import type { DispatchResult, MessageDispatcher, RawMessage } from '../../base.j
 import type { Result } from '@galvanigraph/core-util';
 import { DicomReceiver } from '../dicom-receiver.js';
 import { freePort } from '../../__fixtures__/free-port.js';
-import { imageName } from '../../__fixtures__/stored-image.js';
+import { imageName, LISTENER_CHANNEL } from '../../__fixtures__/stored-image.js';
 
 const { Client, Dataset, association: associations, constants, requests } = pkg;
 const { PresentationContext } = associations;
@@ -47,7 +47,7 @@ function build(pipeline: (raw: RawMessage) => Promise<Result<DispatchResult>> = 
     dispatchMode: 'PER_FILE',
     postAction: 'NONE',
     moveToDirectory: '',
-    channelId: 'channel-1',
+    channelId: LISTENER_CHANNEL,
     roots: { allowed: [dir], denied: [] },
   });
   receiver.setDispatcher(pipeline as MessageDispatcher);
@@ -162,7 +162,10 @@ describe('the transfer syntaxes the listener takes', () => {
   ])('include %s', async (_name, transferSyntax) => {
     await start();
     expect(await store(CT, transferSyntax)).toEqual({ status: Status.Success });
-    expect((await fs.readdir(dir)).filter((name) => name.endsWith('.dcm')).map(imageName)).toEqual(['1.2.3.4.dcm']);
+    const stored = (await fs.readdir(dir)).filter((name) => name.endsWith('.dcm'));
+    expect(stored.map(imageName)).toEqual(['1.2.3.4.dcm']);
+    // The channel has no post-action, so none it gets later may take the image.
+    expect(stored[0]).toMatch(/_keep\.dcm$/);
   });
 
   // The image would be a URL at the sender's.

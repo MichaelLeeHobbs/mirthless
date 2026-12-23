@@ -10,10 +10,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import pkg from 'dcmjs-dimse';
 import { createDimseReceiver } from '../dcmjs-dimse-adapter.js';
-import type { DcmtkFileData, DcmtkReceiver } from '../dicom-receiver.js';
+import type { DcmtkFileData, DcmtkReceiver, DicomDispatchMode } from '../dicom-receiver.js';
+import { correlationIdOf } from '../image-name.js';
 import type { FileRoots } from '../../file/file-roots.js';
 import { freePort } from '../../__fixtures__/free-port.js';
-import { imageName } from '../../__fixtures__/stored-image.js';
+import { imageName, LISTENER_CHANNEL } from '../../__fixtures__/stored-image.js';
 
 const { Client, Dataset, constants, requests } = pkg;
 const { CStoreRequest } = requests;
@@ -39,8 +40,8 @@ afterEach(async () => {
   await fs.rm(base, { recursive: true, force: true });
 });
 
-async function startScp(roots: FileRoots, dir = storageDir): Promise<void> {
-  const created = createDimseReceiver({ port: PORT, storageDir: dir, aeTitle: 'SCP', connectionTimeoutMs: 5_000, maxInstanceBytes: 1_000_000, roots });
+async function startScp(roots: FileRoots, dir = storageDir, dispatchMode: DicomDispatchMode = 'PER_FILE'): Promise<void> {
+  const created = createDimseReceiver({ port: PORT, storageDir: dir, aeTitle: 'SCP', connectionTimeoutMs: 5_000, maxInstanceBytes: 1_000_000, dispatchMode, keepsImages: false, channelId: LISTENER_CHANNEL, roots });
   if (!created.ok) throw created.error;
   receiver = created.value;
   receiver.onFileReceived(async (data) => { received.push(data); });
@@ -74,13 +75,28 @@ async function filesUnder(dir: string): Promise<string[]> {
 }
 
 describe('DICOM SCP storage', () => {
-  it('writes <SOPInstanceUID>_<16 hex digits>.dcm inside the storage directory', async () => {
+  it('names a file by its UID, the channel, the correlation id of its message and 8 hex digits, inside the storage directory', async () => {
     await startScp({ allowed: [base], denied: [] });
 
     expect(await store('1.2.840.113619.2.55.3')).toBe(Status.Success);
 
-    expect(await filesUnder(storageDir)).toEqual([expect.stringMatching(/^1\.2\.840\.113619\.2\.55\.3_[0-9a-f]{16}\.dcm$/)]);
+    expect(await filesUnder(storageDir)).toEqual([expect.stringMatching(/^1\.2\.840\.113619\.2\.55\.3_c0ffee00_[0-9a-f-]{36}_[0-9a-f]{8}\.dcm$/)]);
     expect(received[0]?.filePath).toBe(path.join(storageDir, (await filesUnder(storageDir))[0]!));
+  });
+
+  it('gives each image an id of its own, or with PER_ASSOCIATION that of its association', async () => {
+    const ids = (): (string | null)[] => received.map(({ filePath }) => correlationIdOf(filePath, LISTENER_CHANNEL));
+    await startScp({ allowed: [base], denied: [] });
+    await store('1.2.3');
+    await store('1.2.4');
+    expect(new Set(ids()).size).toBe(2);
+    expect(ids()).not.toContain(null);
+
+    await receiver?.stop();
+    received = [];
+    await startScp({ allowed: [base], denied: [] }, storageDir, 'PER_ASSOCIATION');
+    await store('1.2.3');
+    expect(received.map(({ associationId }) => associationId)).toEqual([`assoc-${String(ids()[0])}`]);
   });
 
   // The UID is read as the dataset's bytes hold it and names the file, so this check alone keeps the file in the directory.
