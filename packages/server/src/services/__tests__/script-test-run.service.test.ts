@@ -34,7 +34,7 @@ function ok<T>(value: T): { ok: true; value: T; error: null } {
 beforeEach(() => {
   vi.clearAllMocks();
   mockChannelService.getById.mockResolvedValue(ok({
-    id: CHANNEL_ID, scriptTimeoutSeconds: 5, destinations: [{ name: 'To EHR', metaDataId: 1 }, { name: 'Archive', metaDataId: 2 }],
+    id: CHANNEL_ID, scriptTimeoutSeconds: 5, destinations: [{ name: 'To EHR', metaDataId: 1, enabled: true }, { name: 'Archive', metaDataId: 2, enabled: true }, { name: 'Old', metaDataId: 3, enabled: false }],
   }));
   mockTemplates.listTemplatesForChannel.mockResolvedValue(ok([
     { type: 'FUNCTION', contexts: ['SOURCE_FILTER_TRANSFORMER'], code: "function family(m: any): string { return m.get('PID.5.1'); }" },
@@ -65,6 +65,18 @@ describe('ScriptTestRunService.run', () => {
     expect(result.value.logs.map((l) => l.message)).toEqual(['NGUYEN', 'from-resource']);
     expect(result.value.destinations).toEqual(['To EHR']);
     expect(mockTemplates.listTemplatesForChannel).toHaveBeenCalledWith(CHANNEL_ID);
+  });
+
+  it.each([
+    ['a channel that is not saved', undefined], ['a saved channel', CHANNEL_ID],
+  ])('goes by the destinations as they are in the editor: %s', async (_what, channelId) => {
+    const routed = await run({
+      kind: 'transformer', dataType: 'HL7V2', templateContext: 'SOURCE_FILTER_TRANSFORMER', destinationSet: true, channelId, sample: ADT,
+      destinations: [{ name: 'Lab', metaDataId: null, enabled: true }, { name: 'EHR renamed', metaDataId: 1, enabled: true }, { name: 'Off', metaDataId: null, enabled: false }],
+      script: "destinationSet.removeAllExcept(['Lab', 'Off']);",
+    }, undefined, BOTH_READS);
+
+    expect(routed).toMatchObject({ ok: true, value: { error: null, outcome: 'completed', destinations: ['Lab'], logs: [] } });
   });
 
   it.each([

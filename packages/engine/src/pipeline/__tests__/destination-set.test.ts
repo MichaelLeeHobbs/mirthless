@@ -49,11 +49,53 @@ describe('DestinationSet', () => {
     expect(ds.getConnectorNames()).toEqual(['Billing']);
   });
 
-  it('removeAllExcept with no known destination removes them all', () => {
-    ds.removeAllExcept(['Nowhere']);
+  it.each([
+    ['Unknown', '"Unknown"'], [['Nowhere', 9], '"Nowhere" or 9'], [4, '4'],
+  ])('PIPE-RTE-10: removeAllExcept with no known destination fails and removes none: %j', (target, asked) => {
+    expect(() => ds.removeAllExcept(target)).toThrow(`destinationSet.removeAllExcept: the channel has no destination ${asked}; it has "Lab" (1), "Pharmacy" (2), "Billing" (3)`);
+    expect(ds.getConnectorNames()).toEqual(['Lab', 'Pharmacy', 'Billing']);
+  });
+
+  it('removeAllExcept with an empty list removes them all', () => {
+    expect(ds.removeAllExcept([])).toBeNull();
     expect(ds.getConnectorNames()).toEqual([]);
-    ds.add(null);
+  });
+
+  it('PIPE-RTE-10: tells which of the targets the channel does not have, and goes on with the others', () => {
+    const has = 'it has "Lab" (1), "Pharmacy" (2), "Billing" (3)';
+    expect(ds.removeAllExcept(['Lab', 'Labb'])).toBe(`destinationSet.removeAllExcept: the channel has no destination "Labb"; ${has}`);
+    expect(ds.getConnectorNames()).toEqual(['Lab']);
+    expect(ds.remove(['Lab', 7])).toBe(`destinationSet.remove: the channel has no destination 7; ${has}`);
     expect(ds.getConnectorNames()).toEqual([]);
+    expect(ds.add(['Billing', 'Bill'])).toBe(`destinationSet.add: the channel has no destination "Bill"; ${has}`);
+    expect(ds.getConnectorNames()).toEqual(['Billing']);
+    expect(ds.remove('Lab')).toBeNull();
+  });
+
+  it('contains goes by the destinations that are switched on, and is false for a list with one the channel does not have', () => {
+    const twins = new DestinationSet([{ name: 'Lab', metaDataId: 1 }, { name: 'Lab', metaDataId: 2, enabled: false }, { name: 'Old', metaDataId: 3, enabled: false }]);
+    expect(['Lab', 1, ['Lab', 1], 2, 'Old', ['Lab', 'Old'], ['Lab', 'Labb'], 'Labb', []].map((target) => twins.contains(target)))
+      .toEqual([true, true, true, false, false, false, false, false, false]);
+  });
+
+  it('knows a destination that has no number yet by its name', () => {
+    const unsaved = new DestinationSet([{ name: 'Lab', metaDataId: 1 }, { name: 'New', metaDataId: null }, { name: 'Newer', metaDataId: null }]);
+    expect(() => unsaved.removeAllExcept('Labb')).toThrow('it has "Lab" (1), "New" (not saved), "Newer" (not saved)');
+    expect(unsaved.removeAllExcept('New')).toBeNull();
+    expect(unsaved.getConnectorNames()).toEqual(['New']);
+  });
+
+  it('quotes no more than the start of a target, which can be a whole message', () => {
+    expect(() => ds.removeAllExcept('x'.repeat(5_000))).toThrow(`has no destination "${'x'.repeat(100)}... (4900 more characters)"; it has`);
+  });
+
+  it('knows a destination that is switched off, and never sends to it', () => {
+    const partly = new DestinationSet([{ name: 'Lab', metaDataId: 1 }, { name: 'Old', metaDataId: 2, enabled: false }]);
+    expect(partly.add('Old')).toBeNull();
+    expect(partly.getConnectorNames()).toEqual(['Lab']);
+    expect(partly.contains('Old')).toBe(false);
+    expect(partly.removeAllExcept('Old')).toBeNull();
+    expect(partly.getConnectorNames()).toEqual([]);
   });
 
   it('contains takes a metaDataId', () => {
@@ -83,11 +125,6 @@ describe('DestinationSet', () => {
     expect(ds.contains('Pharmacy')).toBe(false);
     expect(ds.contains('Billing')).toBe(false);
     expect(ds.getConnectorNames()).toEqual(['Lab']);
-  });
-
-  it('removeAllExcept with unknown name clears all', () => {
-    ds.removeAllExcept('Unknown');
-    expect(ds.getConnectorNames()).toHaveLength(0);
   });
 
   it('add re-adds a previously removed destination', () => {
