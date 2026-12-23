@@ -450,7 +450,7 @@ describeIntegration('the access lock (real Postgres)', () => {
       'enabling the key': call(two.who, 'PATCH', `/api-keys/${keyId}/enabled`, { enabled: true }),
       'setting the channel\'s groups': call(two.who, 'PUT', `/channels/${CHANNEL}/groups`, { groupIds: scopes }),
       'setting them in the other order': call(admin, 'PUT', `/channels/${CHANNEL}/groups`, { groupIds: [...scopes].reverse() }),
-      'setting them with the key': call(asKey, 'PUT', `/channels/${CHANNEL}/groups`, { groupIds: [other] }),
+      'emptying them with the key': call(asKey, 'PUT', `/channels/${CHANNEL}/groups`, { groupIds: [] }),
       'changing the second actor': call(admin, 'PUT', `/users/${two.who.id}`, { role: reader.name, enabled: round % 3 !== 0 }),
       'deleting the first actor and taking the key over': call(admin, 'DELETE', `/users/${one.who.id}?takeOwnership=${keyId}`),
       'disabling the first actor': call(admin, 'PUT', `/users/${one.who.id}`, { email: `${one.who.id}@example.test`, enabled: false }),
