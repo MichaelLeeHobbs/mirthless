@@ -1189,3 +1189,7 @@ a bad upgrade:
 Because rollback means a database restore, **the pre-upgrade `pg_dump` is mandatory** —
 do not skip step 2 of the upgrade. Test upgrades in staging first whenever a release
 includes migrations.
+
+## Response mode None sends no response (D-493, #416)
+
+An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode.

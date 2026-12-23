@@ -330,7 +330,7 @@ async function buildConnectors(channel: ChannelDetail): Promise<BuiltConnectors>
   const sourceProperties = resolveSourceTls
     ? withTls(await resolveSourceTls(channel.sourceConnectorProperties), `Channel ${channel.id} source`)
     : channel.sourceConnectorProperties;
-  const source = createSourceConnector(channel.sourceConnectorType, sourceProperties, connectorEnv) as SourceConnectorRuntime;
+  const source = createSourceConnector(channel.sourceConnectorType, sourceProperties, { ...connectorEnv, noResponse: channel.responseMode === RESPONSE_MODE.NONE }) as SourceConnectorRuntime;
 
   const destinations = new Map<number, DestinationConnectorRuntime>();
   for (const dest of channel.destinations) {
