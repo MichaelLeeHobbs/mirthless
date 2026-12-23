@@ -3,7 +3,7 @@ import { messageExportQuerySchema } from '@galvanigraph/core-models';
 import { buildSearchQuery, type MessageSearchParams } from '../use-messages.js';
 import { buildExportQuery } from '../use-message-export.js';
 
-const PAGING = { limit: 50, offset: 100, sort: 'receivedAt', sortDir: 'desc' } as const;
+const PAGING = { limit: 50, offset: 100, sort: { by: 'receivedAt', dir: 'desc' } } as const;
 
 const ALL_FILTERS = {
   status: ['ERROR', 'SENT'],
@@ -12,13 +12,16 @@ const ALL_FILTERS = {
   metaDataId: 0,
   messageId: 42,
   contentSearch: 'PID|Doe John',
+  metaDataColumn: 'Patient MRN',
+  metaDataValue: 'E2E&1',
 } as const;
 
 const ALL_FILTERS_QUERY =
   'status=ERROR&status=SENT'
   + '&receivedFrom=2026-01-01T00%3A00%3A00.000Z'
   + '&receivedTo=2026-01-02T00%3A00%3A00.000Z'
-  + '&metaDataId=0&messageId=42&contentSearch=PID%7CDoe%20John';
+  + '&metaDataId=0&messageId=42&contentSearch=PID%7CDoe%20John'
+  + '&metaDataColumn=Patient%20MRN&metaDataValue=E2E%261';
 
 const BLANK_FILTERS = { status: [], receivedFrom: '', receivedTo: '', contentSearch: '' } as const;
 
@@ -43,6 +46,16 @@ describe('buildSearchQuery', () => {
 
   it('sends only the filters that are set', () => {
     expect(search(PARTIAL_FILTERS)).toBe('status=QUEUED&messageId=7&limit=50&offset=100&sort=receivedAt&sortDir=desc');
+  });
+});
+
+describe('buildSearchQuery by a metadata column', () => {
+  it('orders by the column in the place of a field of the message', () => {
+    expect(search({ sort: { by: { column: 'Patient MRN' }, dir: 'asc' } })).toBe('limit=50&offset=100&sortMetaDataColumn=Patient%20MRN&sortDir=asc');
+  });
+
+  it('without a value asks for the messages that have the column', () => {
+    expect(search({ metaDataColumn: 'MRN', metaDataValue: '' })).toBe('metaDataColumn=MRN&limit=50&offset=100&sort=receivedAt&sortDir=desc');
   });
 });
 

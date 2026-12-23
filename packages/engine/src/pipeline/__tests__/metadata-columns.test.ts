@@ -74,6 +74,21 @@ describe('the pipeline stores metadata columns', () => {
     expect(store.storeCustomMetadata).toHaveBeenCalledWith('00000000-0000-0000-0000-000000000010', 7, 0, { ACCESSION: 'ACC-9', SITE: 'NORTH' });
   });
 
+  it('stores a date of a script as its ISO time, without quotes (MSG-SRCH-03)', async () => {
+    const store = makeStore();
+    const processor = new MessageProcessor(new VmSandboxExecutor(), store, vi.fn().mockResolvedValue(ok({ status: 'SENT', content: '' })), config({
+      scripts: { sourceTransformer: { code: '$c("collected", new Date("2026-12-23T08:30:00Z")); $c("list", ["a", 1]);' } },
+      metadataColumns: [
+        { name: 'COLLECTED', dataType: 'TIMESTAMP', mapping: 'collected' },
+        { name: 'LIST', dataType: 'STRING', mapping: 'list' },
+      ],
+    }), DEFAULT_EXECUTION_OPTIONS);
+
+    await processor.processMessage({ rawContent: 'x', sourceMap: {} }, noDeadline());
+
+    expect(store.storeCustomMetadata).toHaveBeenCalledWith('00000000-0000-0000-0000-000000000010', 7, 0, { COLLECTED: '2026-12-23T08:30:00.000Z', LIST: '["a",1]' });
+  });
+
   it('fails the message when its metadata cannot be stored', async () => {
     const store = makeStore();
     store.storeCustomMetadata.mockResolvedValue({ ok: false, value: null, error: new Error('db down') });

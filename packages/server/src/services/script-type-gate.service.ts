@@ -109,7 +109,7 @@ function connectorScripts(channel: ChannelDetail): TypedScript[] {
 /**
  * Their language is `scriptLanguage` in the connector's properties, missing
  * means JavaScript (D-296). The polling script runs with no message; a
- * destination's script also gets the connector message (engine.ts).
+ * destination's script also gets the connector message (channel-scripts.ts).
  */
 function javascriptConnectorScripts(channel: ChannelDetail): TypedScript[] {
   const out: TypedScript[] = [];

@@ -12,7 +12,7 @@
 The expectation going in was "there won't be much here." That held for **channel lifecycle, alerts, events, and monitoring** — those are at parity or ahead. But there is **more than expected** in two places, and it's worth knowing:
 
 1. **Data types & the scripting API** — the richest gap area. **EDI/X12 and NCPDP serializers are entirely absent** (blocks X12 billing/eligibility and pharmacy channels); **HL7v3, Delimited, and DICOM are declared but only pass through as raw strings** (no XML serialization, so `msg`-based mapping is impossible on them). The user-facing JS API implements ~10 of Mirth's ~40 `userutil` objects.
-2. **Engine internals that are "half-built"** — schema/flags exist but the runtime never uses them: **custom metadata columns** (stored, never populated, not searchable), **the pruner archive** (`pruningArchiveEnabled` flag, no archiver), and **destination-queue thread-buckets/groupBy/rotation** (schema fields, single-poll consumer). These read as "done" in the data model but aren't wired end-to-end.
+2. **Engine internals that are "half-built"** — schema/flags exist but the runtime never uses them: **custom metadata columns** (built since, D-240 and D-579), **the pruner archive** (`pruningArchiveEnabled` flag, no archiver), and **destination-queue thread-buckets/groupBy/rotation** (schema fields, single-poll consumer). These read as "done" in the data model but aren't wired end-to-end.
 
 Two structural themes tie most of this together:
 
@@ -104,7 +104,7 @@ GalvaniGraph reproduces the *coarse* model well (5 `MessageStorageMode` levels, 
 | Capability | Mirth | GalvaniGraph | Sev |
 |---|---|---|---|
 | Storage modes | 5 modes + ~20 per-content-type `StorageSettings` booleans | Same 5 modes, gating collapses to 3 fixed content sets (`shouldStoreContent`) | 🟡 |
-| **Custom metadata columns** | Defined, **populated via MetaDataReplacer**, typed, **searchable** | Populated after the source transformer from map variables, typed, searchable by equality through the API (2026-11-12, D-240). No editor or message-browser UI yet | 🟡 API only |
+| **Custom metadata columns** | Defined, **populated via MetaDataReplacer**, typed, **searchable** | Populated after the source transformer from map variables, typed, searchable by equality (2026-11-12, D-240); defined in the editor, shown and sorted by in the message browser (2026-12-23, D-579) | ✅ |
 | **Message pruner** | Separate `pruneContentDays` vs `pruneMetaDataDays`, **archive-then-prune**, skipIncomplete, events | Whole-message age delete; `pruningArchiveEnabled` flag exists but **no archiver**; no content/metadata split | 🔴 half-built |
 | **Destination queue** | queueEnabled, retryCount/interval, **threadCount buckets + groupBy hashing, rotate, queueBufferSize** | queueMode/retry + `rotateQueue` honoured since 2026-11-11 (D-230); `threadCount` **in schema but consumer ignores it** (single poll loop) | 🟡 partial |
 | **Message search operators** | regex text, metadata operators (EQ/GT/LT/CONTAINS), error, send-attempt range, id ranges, content-type search | status, date, id, metaDataId, content **ILIKE substring only** | 🔴 daily-use gap |
@@ -116,7 +116,7 @@ GalvaniGraph reproduces the *coarse* model well (5 `MessageStorageMode` levels, 
 
 **What needs to be fixed (priority order within this section).**
 1. **Message search operators** — add metadata-column search, regex, error and send-attempt filters. Highest daily-use pain for operators triaging messages.
-2. **Custom metadata columns** — populate them from `mappingExpression` during the pipeline and expose in search (this and #1 are complementary — the columns are useless until both land).
+2. ~~**Custom metadata columns**~~ (done, D-240 and D-579) — populate them from `mappingExpression` during the pipeline and expose in search (this and #1 are complementary — the columns are useless until both land).
 3. **Destination-queue threading** — honor `threadCount`/`groupBy`/`rotate`/buffer in the consumer, or remove the dead schema fields. Affects throughput and ordering guarantees at volume.
 4. **Pruner** — implement the archiver behind `pruningArchiveEnabled` and split content-days vs metadata-days (HIPAA retention often wants metadata kept longer than PHI content).
 
@@ -207,7 +207,7 @@ Ranked by real-world impact (channels blocked / correctness / daily-use pain), n
 | 2 | **Finish declared-but-pass-through datatypes** (Delimited, HL7v3, DICOM→XML) | 1 | 🔴 | M |
 | 3 | **Fix `$gc` collision + add `$cfg`/`$c`/`$co`/`$s`** | 2.1 | 🔴 | S |
 | 4 | **Message search operators** (metadata, regex, error, send-attempt) | 4 | 🔴 | M |
-| 5 | ~~Populate custom metadata columns + make searchable~~ engine and API done 2026-11-12; editor and message-browser UI remain | 4 | 🟡 | S |
+| 5 | ~~Populate custom metadata columns + make searchable~~ engine and API done 2026-11-12, editor and message browser 2026-12-23 | 4 | 🟡 | S |
 | 6 | **Dependency-ordered deploy** (topological sort) | 5 | 🔴 | S |
 | 7 | **Destination-queue threading** (threadCount/groupBy/rotate) or remove dead fields | 4 | 🔴 | M |
 | 8 | **Pruner archiver + content/metadata-day split** | 4 | 🟡 | M |

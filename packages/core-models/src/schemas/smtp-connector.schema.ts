@@ -3,6 +3,7 @@
 import { z } from 'zod/v4';
 import {
   connectorPortSchema,
+  mailTlsSchema,
   requiredTextSchema,
   trimmedTextSchema,
   destinationCommonProperties,
@@ -25,6 +26,7 @@ export const smtpDestinationObjectSchema = z.strictObject({
   secure: z.boolean().default(false),
   /** Refuse to send unless the server offers STARTTLS. */
   requireTLS: z.boolean().default(false),
+  tls: mailTlsSchema,
   /** With no user, the server is used as an anonymous relay. */
   authUser: z.string().optional(),
   authPass: z.string().optional(),

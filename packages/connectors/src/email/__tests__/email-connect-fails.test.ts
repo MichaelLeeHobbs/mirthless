@@ -49,6 +49,7 @@ function makeReceiver(): EmailReceiver {
     host: '127.0.0.1',
     port: (server.address() as AddressInfo).port,
     secure: false,
+    requireTLS: false,
     username: 'lab',
     password: 'secret',
     protocol: EMAIL_PROTOCOL.IMAP,

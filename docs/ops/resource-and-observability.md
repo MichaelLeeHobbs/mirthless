@@ -132,7 +132,7 @@ To check who sent a request, enter a signing secret: `whsec_` and then the outpu
 
 ## When an alert does not arrive
 
-Each action of an alert is sent by itself, so a mail server that is away does not hold up the others. A try that has not ended after 30 seconds counts as failed. A failed one is tried again after 10 seconds, 1 minute and 5 minutes, by the action and the mail server settings as they are then; switching the alert off or removing the action ends it. It is not tried again when the mail server refused the message for good or only some of its recipients, when a webhook's receiver answers with a redirect or a 4xx status other than 408, 425 and 429, when the alert would go into the channel it is about, or when a target channel did not finish in 30 seconds and may already have it (D-527).
+Each action of an alert is sent by itself, so a mail server that is away does not hold up the others. A try that has not ended after 30 seconds counts as failed. A failed one is tried again after 10 seconds, 1 minute and 5 minutes, by the action and the mail server settings as they are then; switching the alert off or removing the action ends it. It is not tried again when the mail server refused the message for good or only some of its recipients, when a recipient cannot be read as an address, when a webhook's receiver answers with a redirect or a 4xx status other than 408, 425 and 429, when the alert would go into the channel it is about, or when a target channel did not finish in 30 seconds and may already have it (D-527).
 
 An email to a slow mail server goes on until the next try, which ends it. When the mail server takes it before then, the alert was delivered and is not sent again. One that takes longer can get the alert more than once.
 

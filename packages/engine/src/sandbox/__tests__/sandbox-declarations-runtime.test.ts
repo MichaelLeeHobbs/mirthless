@@ -60,7 +60,7 @@ describe('script declarations match the sandbox', () => {
     expect(drift(declaredGlobals(scriptDeclarations({ message: false })), runtime)).toEqual({ undeclared: [], missing: [] });
   });
 
-  // The server runs a JavaScript destination's script with these extras (engine.ts, wireJavaScriptDestinations).
+  // The server runs a JavaScript destination's script with these extras (channel-scripts.ts, destinationScriptRunner).
   it('in a JavaScript destination script, which also gets the channel identity and the connector message', async () => {
     const connectorMessage = { channelId: 'c1', messageId: 7, metaDataId: 1, content: 'MSH|^~\\&|', dataType: 'HL7V2' };
     const context: SandboxContext = {
