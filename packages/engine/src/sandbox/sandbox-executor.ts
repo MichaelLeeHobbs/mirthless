@@ -123,6 +123,8 @@ function hl7Op(state: HostBridgeState, op: string, args: readonly unknown[]): un
     case 'hl7.find': return proxy.find(str(args[1]));
     case 'hl7.getRaw': return proxy.getRaw(str(args[1]));
     case 'hl7.getText': return proxy.getText(str(args[1]));
+    case 'hl7.isNull': return proxy.isNull(str(args[1]));
+    case 'hl7.setNull': proxy.setNull(str(args[1])); return undefined;
     case 'hl7.set': proxy.set(str(args[1]), str(args[2])); return undefined;
     case 'hl7.setText': proxy.setText(str(args[1]), str(args[2])); return undefined;
     case 'hl7.delete': proxy.delete(str(args[1])); return undefined;
@@ -515,6 +517,8 @@ ${SCRIPT_HELPERS_SRC}
       find: function (p) { return dispatch('hl7.find', handle, text(p)); },
       getRaw: function (p) { return dispatch('hl7.getRaw', handle, text(p)); },
       getText: function (p) { return dispatch('hl7.getText', handle, text(p)); },
+      isNull: function (p) { return dispatch('hl7.isNull', handle, text(p)); },
+      setNull: function (p) { dispatch('hl7.setNull', handle, text(p)); },
       set: function (p, v) { dispatch('hl7.set', handle, text(p), text(v)); },
       setText: function (p, v) { dispatch('hl7.setText', handle, text(p), text(v)); },
       delete: function (p) { dispatch('hl7.delete', handle, text(p)); },

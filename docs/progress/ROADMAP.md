@@ -28,7 +28,7 @@ What is built, in this order:
 1. The transformer steps Mirth's own editor makes: Mapper, Message Builder and Iterator (#800, #801).
 2. Contain a bad script (#402, #348): done 2026-12-23.
 3. Script helpers (#343) and the draft conversion of Mirth scripts (#819): built (D-530 to D-534).
-4. Whole-channel tests and replay (#345). A run of one case over the API is in (D-603); saved cases, the editor, CI and replay are not.
+4. Whole-channel tests and replay (#345). Cases saved with a channel, and run in the editor and over the API with a JUnit report, are in (D-603 to D-606); replay is not.
 5. Alerts (#338, #336).
 6. SQL Server (#833): done 2026-12-23.
 7. HTTP (#861): done 2026-12-23.
@@ -104,7 +104,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[B2] HA / clustering / automatic failover** — 🟢 genuine production gap; multi-node today duplicates inbound on singleton sources.
 - [ ] **[B3] Keyed partitioning / per-key ordering + scale** — 🟢 per-patient order + horizontal scale; the real fix for doc 13 N7 (dead threadCount/groupBy).
 - [ ] **[B4] End-to-end lineage + OpenTelemetry tracing** — 🟢 cross-channel message journeys.
-- [ ] **[B5] Interface test framework** — 🟢 assertion-based per-channel regression in CI; on-brand with testing mandate.
+- [x] **[B5] Interface test framework** — 🟢 assertion-based per-channel regression in CI; on-brand with testing mandate.
 - [ ] **[B6] Environment promotion / config-as-code** — 🟢 formalize JSON export into dev→test→prod.
 - [ ] **[B7] FHIR-native transform + IG/US-Core validation (in-pipeline) + HL7v2→FHIR mapping templates** — 🟢 biggest strategic direction; engine work, not becoming a FHIR server.
 - [ ] **[B8] AI-assisted mapping + first-class LLM step** — 🟢 modern differentiator; PHI governance required for runtime use.
@@ -128,7 +128,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **[V8]** Standard helper library, repeating-segment iteration (SCR4, SCR5): #343, D-530
 - [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
-- [ ] **[V10]** HL7 round-trip corpus test, conformance-profile validation (DT1, DT3): #344, #189 to #191, #194. The HL7 viewer with field names (UI11, #351) and comparing two stages (#834) are done (D-578, D-646)
+- [ ] **[V10]** Conformance-profile validation (DT3). Decided against: a list of warnings for malformed input (#189, D-691). The corpus and random messages that prove HL7 fidelity (DT1, #344, D-657), hex escapes (#194), line breaks and explicit nulls (#190, #191, D-658) are done. The HL7 viewer with field names (UI11, #351) and comparing two stages (#834) are done (D-578, D-646)
 - [x] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #861. Done in #342: status and headers of answers both ways, several methods, repeated parameters and headers, binary bodies. Done in #861: multipart forms, form fields, Digest, OAuth2 client credentials (D-653; without SMART backend services and the FHIR destination), repeated headers in `httpFetch` (D-654)
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349
 - [ ] **[V13]** Docs site, recipe gallery, generated channel docs, guided first channel (DOC1, DOC3, UI13, UI3): docs cleanup is #193, the rest has no issue
@@ -178,9 +178,9 @@ Make writing transformers and debugging channels a joy, not a chore.
 - [ ] **Visual pipeline builder** — React Flow drag-drop editor as alternative to tree-table
 - [ ] **In-browser script debugging** — V8 Inspector Protocol + Monaco breakpoints
 - [ ] **Hot reload for scripts** — edit transformer, see result on next message without redeploy
-- [ ] **Test harness in editor** — send test message and see pipeline trace inline. One script at a time is done (D-286); a whole channel over the API is too (D-603); showing it in the editor, saved test messages with expected output, and the other tools ranked in `docs/design/19-script-editor-tools.md` are not
+- [ ] **Test harness in editor** — send test message and see pipeline trace inline. One script at a time is done (D-286); a whole channel, with saved cases, is too (D-603, D-604, D-605); the other tools ranked in `docs/design/19-script-editor-tools.md` are not
 - [ ] **Message generator** — create realistic HL7v2/FHIR/JSON test data from templates
-- [ ] **Channel diff viewer** — side-by-side revision comparison with Monaco diff editor
+- [ ] **Channel diff viewer** — two revisions compared script by script. As raw JSON, side by side, they are already
 
 ---
 

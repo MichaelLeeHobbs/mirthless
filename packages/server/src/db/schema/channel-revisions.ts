@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, integer, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, uniqueIndex, uuid, text, timestamp, integer, jsonb } from 'drizzle-orm/pg-core';
 
 export const channelRevisions = pgTable('channel_revisions', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -8,7 +8,9 @@ export const channelRevisions = pgTable('channel_revisions', {
   snapshot: jsonb('snapshot').notNull().$type<Record<string, unknown>>(),
   comment: text('comment'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [
+  uniqueIndex('channel_revisions_channel_revision_idx').on(table.channelId, table.revision),
+]);
 
 export type ChannelRevision = typeof channelRevisions.$inferSelect;
 export type NewChannelRevision = typeof channelRevisions.$inferInsert;

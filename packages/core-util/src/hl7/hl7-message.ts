@@ -5,7 +5,9 @@ import {
 import { type Hl7Path, numbered, parsePath } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
 import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
-import { type SegmentData, deleteAt, firstText, parseSegment, readFirst, readRaw, serializeSegment, valuesOf, writeAt } from './hl7-segment-data.js';
+import {
+  EXPLICIT_NULL, type SegmentData, deleteAt, firstText, parseSegment, readFirst, readRaw, serializeSegment, valuesOf, writeAt,
+} from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
   /** The sender writes a hex escape of 4, 8, 12… digits as Unicode code points (a channel's HL7 v2 setting, D-392). */
@@ -104,9 +106,14 @@ export class Hl7Message {
    * there but empty has one, and one past the end of its segment none.
    */
   getRepetitionCount(path: string): number {
+    const p = this.parseField(path);
+    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + valuesOf(segment, p, this._encoding).length, 0);
+  }
+
+  private parseField(path: string): Hl7Path {
     const p = parsePath(path, false);
     if (p.field === undefined) throw new Error(`"${path}" names no field`);
-    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + valuesOf(segment, p, this._encoding).length, 0);
+    return p;
   }
 
   private segmentsAt(p: Hl7Path, one: boolean): readonly SegmentData[] {
@@ -134,6 +141,17 @@ export class Hl7Message {
     const segment = this.findSegment(p.segment, p.segmentIndex);
     if (!segment) return undefined;
     return readRaw(segment, p, this._encoding);
+  }
+
+  /** Whether everything at the path is the explicit null `""`. A null field is not null at a component after its first. */
+  isNull(path: string): boolean {
+    this.parseField(path);
+    return this.getRaw(path) === EXPLICIT_NULL;
+  }
+
+  setNull(path: string): void {
+    this.parseField(path);
+    this.set(path, EXPLICIT_NULL);
   }
 
   /**

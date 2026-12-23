@@ -16,7 +16,8 @@ Allow about 10 minutes.
 2. Give it a name, e.g. `Quickstart ADT`. New channels start **undeployed** and are
    added to the **Default** group automatically.
 3. You land in the channel editor, which has tabs for **Source**, **Destinations**,
-   **Transformers/Filters**, **Scripts**, and **Settings**.
+   **Transformers/Filters**, **Scripts**, and **Settings**. Once the channel is saved there
+   is also a **Tests** tab, for [testing the whole channel](channel-tests.md).
 
 ## 2. Configure the source connector
 

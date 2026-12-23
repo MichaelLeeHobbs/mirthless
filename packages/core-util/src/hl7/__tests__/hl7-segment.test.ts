@@ -57,6 +57,15 @@ describe('a segment', () => {
     expect(message.listSegments('NTE')[0]!.getText('NTE.3')).toBe('café');
   });
 
+  it('tells an explicit null from an empty value, and writes one', () => {
+    const msg = Hl7Message.parse('MSH|^~\\&|A\rPID|1\rPID|2||""|');
+    const [first, second] = msg.listSegments('PID');
+    first!.setNull('PID.3.4');
+    expect([first!.isNull('PID.3'), first!.isNull('PID.3.4'), second!.isNull('PID.3'), second!.isNull('PID.4')]).toEqual([false, true, true, false]);
+    expect(first!.toString()).toBe('PID|1||^^^""');
+    expect(() => first!.isNull('PID')).toThrow('names no field');
+  });
+
   it('writes into its message', () => {
     const message = oru();
     const obx = message.listSegments('OBX')[1]!;

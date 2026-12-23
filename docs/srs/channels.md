@@ -65,7 +65,7 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 | CHAN-REV-03 | The system shall let an authorized user restore an earlier revision of a channel as a new revision, which runs only once someone deploys it. | P2 | Test | Proposed |
 | CHAN-REV-04 | The system shall show for each deployed channel the revision it runs, who deployed it and when, and whether the saved channel differs from it. | P2 | Test | Proposed |
 
-- CHAN-REV-01: source: docs/user/capabilities.md "Keep channel revision history" (Yes); D-328 says the history has gaps (kept only on update, written without waiting for it, none for an import or for enabling). Keeping every change is this draft's reading of what a history is for.
+- CHAN-REV-01: source: docs/user/capabilities.md "Keep channel revision history" (Yes); D-328 says the history has gaps (kept only on update, written without waiting for it, none for an import or for enabling), which D-626 closes. Keeping every change is this draft's reading of what a history is for.
 - CHAN-REV-02: source: issue #337; ROADMAP V2 and "Channel diff viewer"; docs/user/capabilities.md "Git, CI/CD and revision diff for channels" (Partial). Masking is as in the revision view today.
 - CHAN-REV-03: source: issue #337 ("Restoring makes a new revision"); ROADMAP V2.
 - CHAN-REV-04: source: D-328 (the deployment record holds revision, who and when); issue #225 (saved and deployed can differ). Showing the difference is this draft's; no issue asks for it.
@@ -117,12 +117,14 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 | CHAN-TEST-03 | The system shall run a channel's saved test cases through the whole channel, from filter to response, with the filtering, routing, output and response the deployed channel would give, shall compare the result with what each case expects, shall take every value from outside the channel from the case, and shall send nothing to any system and store no message, queue entry or file in doing so. | P2 | Test | Proposed |
 | CHAN-TEST-04 | The system shall run a channel's test cases on an API request and answer with a JUnit report and a failing result when any case fails. | P2 | Test | Proposed |
 | CHAN-TEST-05 | When a user makes a test case or a sample from a stored message, the system shall remove its patient identifiers (for HL7 v2, the PID, NK1, GT1 and IN1 fields the documentation lists) and show the result for approval before saving it. | P1 | Test | Proposed |
+| CHAN-TEST-06 | The channel editor shall let an authorized user write, run and save a channel's test cases, shall show for each check that fails what was expected beside what came out, and shall save a case only after the user has said that it is made up. | P2 | Test | Proposed |
 
 - CHAN-TEST-01: source: docs/user/capabilities.md "Send a test message to a channel" (Yes). Recording the send before it happens is Audit's. 
 - CHAN-TEST-02: source: docs/user/capabilities.md "Generate sample HL7 v2 messages" (Yes, with these four types and 100 per request). ROADMAP "Message generator" also wants FHIR, JSON and user templates; left out until someone asks.
-- CHAN-TEST-03: source: D-603; issue #345 (including "The same case gives the same result in the editor, over the API and when deployed", and replay of stored messages through the deployed and the edited version); ROADMAP V3 and B5. Values from the case and not live: D-603, or a case would pass for one person and fail for the next. Limits on time and memory are in D-603.
-- CHAN-TEST-04: source: issue #345 ("from CI over the API, with a JUnit result and a failing status"); ROADMAP V3.
+- CHAN-TEST-03: source: D-603; issue #345 (including "The same case gives the same result in the editor, over the API and when deployed", and replay of stored messages through the deployed and the edited version); ROADMAP V3 and B5. Values from the case and not live: D-603, or a case would pass for one person and fail for the next. Limits on time and memory are in D-603. What a case expects, and what counts as a pass: D-604.
+- CHAN-TEST-04: source: issue #345 ("from CI over the API, with a JUnit result and a failing status"); ROADMAP V3. What fails, and what a channel without cases gives: D-606.
 - CHAN-TEST-05: source: issue #345 ("de-identification first. A saved case must not become a place PHI collects"). P1 because it is a PHI rule, though the feature it guards is P2.
+- CHAN-TEST-06: source: D-605; issue #345 ("in the editor", and "save a case, break the transformer, see the diff").
 
 ## Documentation and first steps (DOC)
 

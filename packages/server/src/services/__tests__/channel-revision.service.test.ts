@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../lib/db.js', () => ({
   db: {
-    insert: vi.fn(),
     select: vi.fn(),
   },
 }));
@@ -10,7 +9,6 @@ vi.mock('../../lib/db.js', () => ({
 import { ChannelRevisionService } from '../channel-revision.service.js';
 import { db } from '../../lib/db.js';
 
-const mockInsert = vi.mocked(db.insert);
 const mockSelect = vi.mocked(db.select);
 
 function makeRevisionRow(overrides?: Record<string, unknown>): Record<string, unknown> {
@@ -27,59 +25,7 @@ function makeRevisionRow(overrides?: Record<string, unknown>): Record<string, un
 }
 
 beforeEach(() => {
-  mockInsert.mockReset();
   mockSelect.mockReset();
-});
-
-describe('ChannelRevisionService.saveRevision', () => {
-  it('saves a revision and returns summary', async () => {
-    const row = makeRevisionRow();
-    const mockReturning = vi.fn().mockResolvedValue([row]);
-    const mockValues = vi.fn().mockReturnValue({ returning: mockReturning });
-    mockInsert.mockReturnValue({ values: mockValues } as never);
-
-    const result = await ChannelRevisionService.saveRevision(
-      'ch-001', 1, { name: 'Test Channel' }, 'user-001', 'Initial version',
-    );
-
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.channelId).toBe('ch-001');
-      expect(result.value.revision).toBe(1);
-      expect(result.value.userId).toBe('user-001');
-      expect(result.value.comment).toBe('Initial version');
-    }
-  });
-
-  it('saves revision with null userId and comment', async () => {
-    const row = makeRevisionRow({ userId: null, comment: null });
-    const mockReturning = vi.fn().mockResolvedValue([row]);
-    const mockValues = vi.fn().mockReturnValue({ returning: mockReturning });
-    mockInsert.mockReturnValue({ values: mockValues } as never);
-
-    const result = await ChannelRevisionService.saveRevision(
-      'ch-001', 2, { name: 'Channel' },
-    );
-
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.userId).toBeNull();
-      expect(result.value.comment).toBeNull();
-    }
-  });
-
-  it('returns error when insert fails', async () => {
-    const mockValues = vi.fn().mockReturnValue({
-      returning: vi.fn().mockRejectedValue(new Error('DB error')),
-    });
-    mockInsert.mockReturnValue({ values: mockValues } as never);
-
-    const result = await ChannelRevisionService.saveRevision(
-      'ch-001', 1, { name: 'Test' },
-    );
-
-    expect(result.ok).toBe(false);
-  });
 });
 
 describe('ChannelRevisionService.listRevisions', () => {

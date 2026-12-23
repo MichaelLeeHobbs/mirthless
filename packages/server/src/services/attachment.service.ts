@@ -2,6 +2,7 @@ import { tryCatch, type Result } from 'stderr-lib';
 import { and, eq } from 'drizzle-orm';
 import { ServiceError } from '../lib/service-error.js';
 import { db } from '../lib/db.js';
+import { decryptContent } from '../lib/content-crypto.js';
 import { messageAttachments } from '../db/schema/index.js';
 
 export interface AttachmentSummary {
@@ -14,6 +15,14 @@ export interface AttachmentSummary {
 
 export interface AttachmentDetail extends AttachmentSummary {
   readonly content: string;
+}
+
+/** By the flag, not by how the text begins: a partner's own text may begin as an encrypted one does. */
+export function attachmentText(row: { readonly content: string; readonly isEncrypted: boolean }): string {
+  if (!row.isEncrypted) return row.content;
+  const decrypted = decryptContent(row.content);
+  if (!decrypted.ok) throw decrypted.error;
+  return decrypted.value;
 }
 
 export class AttachmentService {
@@ -69,7 +78,7 @@ export class AttachmentService {
         mimeType: row.mimeType,
         attachmentSize: row.attachmentSize,
         isEncrypted: row.isEncrypted,
-        content: row.content,
+        content: attachmentText(row),
       };
     });
   }

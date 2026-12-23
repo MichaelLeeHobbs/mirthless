@@ -35,6 +35,7 @@ describeIntegration('DataPruner (real Postgres)', () => {
       unwrap(await MessageService.createConnectorMessage(channelId, messageId, 1, 'dest', state.destinationStatus));
     }
     unwrap(await MessageService.storeContent(channelId, messageId, 0, 1, 'MSH|^~\\&|', 'HL7V2'));
+    unwrap(await MessageService.storeAttachment(channelId, messageId, randomUUID(), 'text/plain', 'PHI', 3, false));
     return messageId;
   }
 
@@ -68,6 +69,9 @@ describeIntegration('DataPruner (real Postgres)', () => {
       .from(schema.messageContent)
       .where(and(eq(schema.messageContent.channelId, channelId), eq(schema.messageContent.messageId, recentId)));
     expect(keptContent.length).toBeGreaterThan(0);
+
+    const attachments = await db.select({ messageId: schema.messageAttachments.messageId }).from(schema.messageAttachments).where(eq(schema.messageAttachments.channelId, channelId));
+    expect(attachments).toEqual([{ messageId: recentId }]);
   });
 
   async function remainingIds(channelId: string): Promise<number[]> {

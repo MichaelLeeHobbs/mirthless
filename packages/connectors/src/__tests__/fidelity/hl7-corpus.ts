@@ -60,7 +60,7 @@ const PARTS: readonly CorpusMessage[] = [
   { name: 'empty first parts', why: 'empty parts before the value', segments: [msh('ADT^A01', '2.5'), 'PID|||~^^^NORTH~^&X||^ANNA|&&MIDDLE'] },
   { name: 'segments without fields', why: 'a name alone, and a name with one separator', segments: [msh('ADT^A01', '2.5'), 'EVN', 'PID|', 'PV1'] },
   { name: 'MSH alone', why: 'the shortest message', segments: [String.raw`MSH|^~\&`] },
-  { name: 'explicit nulls', why: '`""` says to delete, an empty field says nothing', known: '#190: a script tells the two apart by comparing text', segments: [msh('ADT^A08', '2.5'), 'PID|1||100200||TESTER^""^""||""|""|||""^^""', 'PV1|""|I'] },
+  { name: 'explicit nulls', why: '`""` says to delete, an empty field says nothing, at every level (D-658)', segments: [msh('ADT^A08', '2.5'), 'PID|1||100200||TESTER^""^""||""|""|||""^^""', 'PV1|""|I', 'NK1|1|""~""|A&""&B^""&|"" |"|""""'] },
   { name: 'spaces', why: 'padding is content, and so is a field of spaces', segments: [msh('ADT^A01', '2.5'), 'PID| 1 |   |  100200  ^ ^ NORTH |\t|TESTER ^ ANNA', 'NTE|1||   indented', 'NTE|2||ends   '] },
   { name: 'numbers as text', why: 'leading zeros, trailing zeros and signs', segments: [msh('ORU^R01', '2.5'), 'PID|1||000123', 'OBX|1|NM|X||1.50|||||F', 'OBX|2|NM|X||+0.0', 'OBX|3|NM|X||1e5'] },
   { name: 'names of object members', why: 'values that are names of members of every JavaScript object', segments: [msh('ADT^A01', '2.5'), 'PID|__proto__|constructor^prototype|toString', 'ZZZ|hasOwnProperty&valueOf'] },
@@ -75,7 +75,8 @@ const DELIMITERS: readonly CorpusMessage[] = [
 ];
 
 const ESCAPES: readonly CorpusMessage[] = [
-  { name: 'every escape', why: 'each sequence of the standard, as it is written', known: String.raw`#191: getText leaves \.br\ as it is written`, segments: [msh('ORU^R01', '2.5'), String.raw`OBX|1|FT|X||\F\\S\\T\\R\\E\ \X0D0A\ \H\bold\N\ \.br\ \.sp 3\\.in+2\\.ti-1\\.ce\ \C2842\ \M2442\ \P\ `] },
+  { name: 'every escape', why: 'each sequence of the standard, as it is written', known: String.raw`D-658: getText reads \.br\ as a line feed, and setText writes \X0A\ for one`, segments: [msh('ORU^R01', '2.5'), String.raw`OBX|1|FT|X||\F\\S\\T\\R\\E\ \X0D0A\ \H\bold\N\ \.br\ \.sp 3\\.in+2\\.ti-1\\.ce\ \C2842\ \M2442\ \P\ `] },
+  { name: 'line breaks of every kind', why: 'the ways that senders write a line break in a report (#191)', known: String.raw`D-658: getText reads the first three as line breaks, and keeps \.br without its end and RTF`, segments: [msh('ORU^R01', '2.5'), String.raw`OBX|1|FT|X||a\.br\b`, String.raw`OBX|2|TX|X||a\X0A\b\X0D\c\X0D\\X0A\d\X0D0A\e`, String.raw`OBX|3|TX|X||a\\.br\\b\\X0A\\c`, String.raw`OBX|4|TX|X||a\.br b`, String.raw`OBX|5|TX|X||{\rtf1 a\par b}`] },
   { name: 'hex escapes', why: 'bytes of several charsets, which no change may decode', known: '#194: getText reads them by MSH-18 (D-392), and the message keeps them as written', segments: [msh('ORU^R01', '2.5', '|||||8859/1'), String.raw`OBX|1|TX|X||caf\XE9\ \X93\q\X94\ \XC3A9\ \X2019\ \X000D\ \xe9\ `] },
   { name: 'broken escapes', why: 'an escape that never ends, one that is empty and one that no table names', segments: [msh('ORU^R01', '2.5'), String.raw`OBX|1|TX|X||C:\TEMP\FILE`, String.raw`OBX|2|TX|X||a \ b`, String.raw`OBX|3|TX|X||\\`, String.raw`OBX|4|TX|X||\Zlocal\ \XZZ\ ends with \ `.trimEnd()] },
 ];
@@ -111,15 +112,15 @@ const SIZES: readonly CorpusMessage[] = [
 const MALFORMED: readonly CorpusMessage[] = [
   { name: 'a line feed in a text', why: 'a sender that does not escape it', known: 'D-224: `set` writes a line break in a value as an escape', segments: [msh('ORU^R01', '2.5'), 'OBX|1|TX|X||line one\nline two\n  line three', 'OBX|2|TX|X||next'] },
   { name: 'a line feed in a text that is ended by line feeds', why: 'only the start of the next line tells the two apart (#187)', ending: LF, segments: [msh('ORU^R01', '2.5'), 'OBX|1|TX|X||line one\nline two', 'NTE|1||next'], known: 'D-224: `set` writes a line break in a value as an escape' },
-  { name: 'a segment name in small letters', why: 'no path can name it', known: '#189: nothing records it', segments: [msh('ADT^A01', '2.5'), 'pid|1||100200', PV1] },
-  { name: 'a segment name in small letters after a line feed', why: 'it does not start as a segment, so it is text of the field before it', known: '#189: nothing records it', ending: LF, segments: [msh('ADT^A01', '2.5'), 'EVN|A01', 'pid|1||100200', PV1], readAs: [msh('ADT^A01', '2.5'), 'EVN|A01\npid|1||100200', PV1] },
-  { name: 'names that are too short, too long or start with a space', why: 'no path can name them', known: '#189: nothing records them', segments: [msh('ADT^A01', '2.5'), 'Z1|1', 'ZLONG|1^2', ' PID|1', '|1|2', '1AB|x', PID] },
-  { name: 'text that is no segment', why: 'a line that a person or a program put in', known: '#189: nothing records it', segments: [msh('ADT^A01', '2.5'), 'see attachment', PID, '--- end of message ---'] },
+  { name: 'a segment name in small letters', why: 'no path can name it', known: 'D-691: nothing records it', segments: [msh('ADT^A01', '2.5'), 'pid|1||100200', PV1] },
+  { name: 'a segment name in small letters after a line feed', why: 'it does not start as a segment, so it is text of the field before it', known: 'D-691: nothing records it', ending: LF, segments: [msh('ADT^A01', '2.5'), 'EVN|A01', 'pid|1||100200', PV1], readAs: [msh('ADT^A01', '2.5'), 'EVN|A01\npid|1||100200', PV1] },
+  { name: 'names that are too short, too long or start with a space', why: 'no path can name them', known: 'D-691: nothing records them', segments: [msh('ADT^A01', '2.5'), 'Z1|1', 'ZLONG|1^2', ' PID|1', '|1|2', '1AB|x', PID] },
+  { name: 'text that is no segment', why: 'a line that a person or a program put in', known: 'D-691: nothing records it', segments: [msh('ADT^A01', '2.5'), 'see attachment', PID, '--- end of message ---'] },
   { name: 'a second header', why: 'two messages that lost what stood between them', segments: [msh('ADT^A01', '2.5'), PID, msh('ADT^A08', '2.5'), 'PID|1||200300'] },
   { name: 'a second header with other delimiters', why: 'its first separator is not that of the message (#344)', segments: [msh('ADT^A01', '2.5'), PID, 'MSH#^~\\&#LAB#NORTH###20260105##ADT^A08#2#P#2.5', 'PID#1##200300'] },
   { name: 'a second header with a line feed in its delimiters', why: 'no path writes MSH-2, so the line feed stays', known: 'D-224: `set` writes a line break in a value as an escape', segments: [msh('ADT^A01', '2.5'), 'MSH|^~\n&|LAB\n2', PID] },
   { name: 'names that start as the header does', why: 'they are no header (#344)', segments: [msh('ADT^A01', '2.5'), 'MSHX|1|2', 'MSH', PID] },
-  { name: 'an end-of-block byte', why: 'a frame that was cut at the wrong place', known: '#189: nothing records it', segments: [msh('ADT^A01', '2.5'), PID, String.fromCharCode(0x1c)] },
+  { name: 'an end-of-block byte', why: 'a frame that was cut at the wrong place', known: 'D-691: nothing records it', segments: [msh('ADT^A01', '2.5'), PID, String.fromCharCode(0x1c)] },
   { name: 'delimiters in a text', why: 'a sender that does not escape `&` and `^`', segments: [msh('ORU^R01', '2.5'), 'OBX|1|TX|X||Smith & Sons ^ Co ~ 5', 'OBR|1|||A&B & C'] },
   { name: 'a field too many', why: 'more fields than the standard has', segments: [msh('ADT^A01', '2.5'), `EVN${'|x'.repeat(300)}`, PID] },
 ];

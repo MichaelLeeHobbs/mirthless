@@ -29,7 +29,9 @@ export class AttachmentController {
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
-      logger.warn({ errMsg: result.error.message, channelId, messageId, attachmentId }, 'Failed to get attachment');
+      const log = { ...errorInfo(result.error), channelId, messageId, attachmentId };
+      if (status >= 500) logger.error(log, 'Failed to get attachment');
+      else logger.warn(log, 'Failed to get attachment');
       res.status(status).json({ success: false, error: errorResponse(result.error) });
       return;
     }

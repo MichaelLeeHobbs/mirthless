@@ -309,6 +309,20 @@
       "when": 1798061234354,
       "tag": "0043_milky_patriot",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798063095221,
+      "tag": "0044_bizarre_power_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798063619422,
+      "tag": "0045_unique_channel_revision",
+      "breakpoints": true
     }
   ]
 }

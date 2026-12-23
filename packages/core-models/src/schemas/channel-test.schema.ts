@@ -17,6 +17,7 @@ export type TestCallKind = (typeof TEST_CALL_KINDS)[number];
 export const TEST_CALL_AT_DEPLOY = 'DEPLOY';
 
 const metaDataIdSchema = z.number().int().min(0);
+export const testedDestinationNumberSchema = metaDataIdSchema.min(1);
 
 const mapSchema = z.record(z.string(), z.unknown());
 
@@ -77,7 +78,7 @@ const callSchema = z.strictObject({
 
 /** What the partner of a destination answers. */
 const answerSchema = z.strictObject({
-  metaDataId: metaDataIdSchema.min(1),
+  metaDataId: testedDestinationNumberSchema,
   status: z.enum(['SENT', 'ERROR']),
   /** The answer itself, also one that refuses. */
   content: z.string().default(''),
@@ -86,8 +87,8 @@ const answerSchema = z.strictObject({
   final: z.boolean().default(false),
 }).refine((a) => a.status === 'ERROR' || (a.error === undefined && !a.final), { message: 'Only an ERROR has an error or is final' });
 
-function onceEach(answers: ReadonlyArray<{ readonly metaDataId: number }>): boolean {
-  return new Set(answers.map((a) => a.metaDataId)).size === answers.length;
+export function oncePerDestination(entries: ReadonlyArray<{ readonly metaDataId: number }>): boolean {
+  return new Set(entries.map((entry) => entry.metaDataId)).size === entries.length;
 }
 
 export const channelTestCaseSchema = z.strictObject({
@@ -102,7 +103,7 @@ export const channelTestCaseSchema = z.strictObject({
     /** By `category.name`. */
     configuration: z.record(z.string(), z.string()).default({}),
   }).default({ global: {}, globalChannel: {}, configuration: {} }),
-  answers: z.array(answerSchema).max(200).refine(onceEach, { message: 'A destination has one answer' }).default([]),
+  answers: z.array(answerSchema).max(200).refine(oncePerDestination, { message: 'A destination has one answer' }).default([]),
   calls: z.array(callSchema).max(MAX_TEST_CALLS).default([]),
 });
 
@@ -111,12 +112,7 @@ export type ChannelTestCase = z.output<typeof channelTestCaseSchema>;
 
 export const TEST_CHANNEL_VERSIONS = ['SAVED', 'DEPLOYED'] as const;
 
-export const runChannelTestSchema = z.strictObject({
-  version: z.enum(TEST_CHANNEL_VERSIONS).default('SAVED'),
-  case: channelTestCaseSchema,
-});
-
-export type RunChannelTestInput = z.output<typeof runChannelTestSchema>;
+export type TestChannelVersion = (typeof TEST_CHANNEL_VERSIONS)[number];
 
 export interface TestLogLine {
   readonly at: typeof TEST_CALL_AT_DEPLOY | number;

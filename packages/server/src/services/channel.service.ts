@@ -1,4 +1,3 @@
-import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { eq, isNull, and, count, asc, inArray, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -22,13 +21,13 @@ import { holdsRedacted, REDACTED } from '../lib/secret-redaction.js';
 import { ServiceError } from '../lib/service-error.js';
 import { connectorLookup, nextNumber, planDestinations, type ConnectorLookup, type DestinationRow } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
-import { acceptedDrafts, draftRefusal, openDrafts, type ScriptedChannel } from '../lib/mirth-drafts.js';
-import { db, type DbReader } from '../lib/db.js';
+import { acceptedDrafts, draftRefusal, type ScriptedChannel } from '../lib/mirth-drafts.js';
+import { db, type DbReader, type DbTransaction } from '../lib/db.js';
 import { AuditService, type AuditTransaction } from './audit.service.js';
 import { PartitionManagerService } from './partition-manager.service.js';
 import { ChannelRevisionService } from './channel-revision.service.js';
+import { ChannelTestCaseService } from './channel-test-case.service.js';
 import { GrantService } from './grant.service.js';
-import logger from '../lib/logger.js';
 import {
   channels,
   channelScripts,
@@ -458,6 +457,18 @@ function assembleDetail(
   };
 }
 
+async function importStateOf({ id, nextMetaDataId, sourcePendingCredentials: source }: typeof channels.$inferSelect, reader: DbReader): Promise<ChannelImportState> {
+  const rows = await reader.select({ id: channelConnectors.id, pending: channelConnectors.pendingCredentials })
+    .from(channelConnectors).where(eq(channelConnectors.channelId, id));
+  return { nextMetaDataId, pending: { source, destinations: new Map(rows.map((r) => [r.id, r.pending])) } };
+}
+
+async function keepRevisionOf(tx: DbTransaction, channel: typeof channels.$inferSelect, comment: string | null, context?: AuditContext): Promise<ChannelDetail> {
+  const detail = assembleDetail(channel, await fetchChannelRelations(channel.id, tx));
+  await ChannelRevisionService.keep(tx, { detail, importState: await importStateOf(channel, tx) }, comment, context);
+  return detail;
+}
+
 /** A channel read with its credentials masked, then sent back, would lose them. */
 function refuseMaskedCredentials(input: Pick<UpdateChannelInput, 'sourceConnectorProperties'> & { readonly destinations?: readonly Pick<DestinationInput, 'name' | 'properties'>[] | undefined }): void {
   const masked = [
@@ -814,12 +825,7 @@ export class ChannelService {
 
   /** For an export. Not part of a channel's detail, which a deployment records. */
   static async getImportState(id: string, reader: DbReader = db): Promise<Result<ChannelImportState>> {
-    return tryCatch(async () => {
-      const { nextMetaDataId, sourcePendingCredentials: source } = await findChannel(id, reader);
-      const rows = await reader.select({ id: channelConnectors.id, pending: channelConnectors.pendingCredentials })
-        .from(channelConnectors).where(eq(channelConnectors.channelId, id));
-      return { nextMetaDataId, pending: { source, destinations: new Map(rows.map((r) => [r.id, r.pending])) } };
-    });
+    return tryCatch(async () => importStateOf(await findChannel(id, reader), reader));
   }
 
   /** A deploy passes its transaction, so the parts are read from one snapshot. */
@@ -829,6 +835,11 @@ export class ChannelService {
       const relations = await fetchChannelRelations(id, reader);
       return assembleDetail(channel, relations);
     });
+  }
+
+  /** Last of what a transaction does to a channel; see `ChannelRevisionService.keep`. */
+  static async keepRevision(tx: DbTransaction, id: string, comment: string | null, context?: AuditContext): Promise<ChannelDetail> {
+    return keepRevisionOf(tx, await findChannel(id, tx), comment, context);
   }
 
   /**
@@ -882,7 +893,7 @@ export class ChannelService {
       const rows = destinations.map((_dest, index) => ({ id: randomUUID(), metaDataId: cloneOf?.destinations[index]?.metaDataId ?? index + 1 }));
       channelValues.nextMetaDataId = nextNumber(1, rows);
 
-      const [created] = await db.transaction(async (tx) => {
+      const detail = await db.transaction(async (tx) => {
         const inserted = await tx.insert(channels).values(channelValues).returning();
 
         const channelId = inserted[0]!.id;
@@ -917,10 +928,14 @@ export class ChannelService {
         if (input.transformers && input.transformers.length > 0) {
           await syncTransformers(tx, channelId, input.transformers, lookup);
         }
-        if (cloneOf !== undefined) await addCloneToLibraries(tx, cloneOf.id, channelId);
+        if (cloneOf !== undefined) {
+          await addCloneToLibraries(tx, cloneOf.id, channelId);
+          await ChannelTestCaseService.copyInTx(tx, cloneOf.id, channelId);
+        }
         // Into a group inside the creator's channels:write scope (D-310), or the
         // channel would be out of a scoped creator's own reach.
         await GrantService.placeNewChannel(tx, channelId, input.groupId, { userId: context?.userId ?? null, ipAddress: context?.ipAddress ?? null });
+        const made = await keepRevisionOf(tx, inserted[0]!, cloneOf === undefined ? 'Created' : `Copied from "${cloneOf.name}"`, context);
 
         // Partitions in the same transaction: a channel without them would put
         // its messages in the default partitions, so a failure rolls it back
@@ -930,17 +945,12 @@ export class ChannelService {
           throw new ServiceError('INTERNAL', `Channel "${input.name}" was not created: its message partitions could not be created: ${partitions.error.message}`, undefined, { cause: partitions.error });
         }
 
-        return inserted;
+        return made;
       });
-
-      const channel = created!;
-
-      const relations = await fetchChannelRelations(channel.id);
-      const detail = assembleDetail(channel, relations);
 
       emitEvent({
         level: 'INFO', name: 'CHANNEL_CREATED', outcome: 'SUCCESS',
-        userId: context?.userId ?? null, channelId: channel.id,
+        userId: context?.userId ?? null, channelId: detail.id,
         serverId: null, ipAddress: context?.ipAddress ?? null,
         attributes: { channelName: input.name },
       });
@@ -1006,7 +1016,7 @@ export class ChannelService {
       // destinations/filters/transformers deleted-but-not-reinserted. The UPDATE
       // carries the expected revision in its WHERE: 0 rows means a concurrent
       // writer won the race (409).
-      await db.transaction(async (tx) => {
+      const detail = await db.transaction(async (tx) => {
         const updatedRows = await tx
           .update(channels)
           .set(updateValues)
@@ -1046,35 +1056,17 @@ export class ChannelService {
 
         if (input.filters && lookup) await syncFilters(tx, id, input.filters, lookup);
         if (input.transformers && lookup) await syncTransformers(tx, id, input.transformers, lookup);
-        const isEnabling = input.enabled === true && !existing.enabled;
-        if (isEnabling || openDrafts(before).length > 0) {
-          const after = assembleDetail(await findChannel(id, tx), await fetchChannelRelations(id, tx));
-          if (isEnabling) refuseDrafts(after);
-          await recordAccepted(tx, { before, after, revision: after.revision }, context);
-        }
+        const after = await ChannelService.keepRevision(tx, id, null, context);
+        if (input.enabled === true && !existing.enabled) refuseDrafts(after);
+        await recordAccepted(tx, { before, after, revision: after.revision }, context);
+        return after;
       });
-
-      const channel = await findChannel(id);
-      const relations = await fetchChannelRelations(id);
-      const detail = assembleDetail(channel, relations);
 
       emitEvent({
         level: 'INFO', name: 'CHANNEL_UPDATED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId: id,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { channelName: channel.name },
-      });
-
-      // Fire-and-forget: don't block the update response.
-      void ChannelRevisionService.saveRevision(
-        id,
-        channel.revision,
-        detail as unknown as Record<string, unknown>,
-        context?.userId,
-      ).then((result) => {
-        if (!result.ok) {
-          logger.error({ ...errorInfo(result.error), channelId: id }, 'Failed to save channel revision');
-        }
+        attributes: { channelName: detail.name },
       });
 
       return detail;
@@ -1138,22 +1130,23 @@ export class ChannelService {
    */
   static async setEnabled(id: string, enabled: boolean, context?: AuditContext): Promise<Result<ChannelDetail>> {
     return tryCatch(async () => {
-      const existing = await findChannel(id);
-      if (enabled) refuseDrafts(assembleDetail(existing, await fetchChannelRelations(id)));
+      await findChannel(id);
 
-      await db
-        .update(channels)
-        .set({ enabled, revision: sql`${channels.revision} + 1`, updatedAt: new Date() })
-        .where(eq(channels.id, id));
-
-      const channel = await findChannel(id);
-      const relations = await fetchChannelRelations(id);
+      const detail = await db.transaction(async (tx) => {
+        await tx
+          .update(channels)
+          .set({ enabled, revision: sql`${channels.revision} + 1`, updatedAt: new Date() })
+          .where(eq(channels.id, id));
+        const after = await ChannelService.keepRevision(tx, id, enabled ? 'Enabled' : 'Disabled', context);
+        if (enabled) refuseDrafts(after);
+        return after;
+      });
       emitEvent({
         level: 'INFO', name: enabled ? EVENT_NAME.CHANNEL_ENABLED : EVENT_NAME.CHANNEL_DISABLED, outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId: id,
-        serverId: null, ipAddress: context?.ipAddress ?? null, attributes: { channelName: channel.name },
+        serverId: null, ipAddress: context?.ipAddress ?? null, attributes: { channelName: detail.name },
       });
-      return assembleDetail(channel, relations);
+      return detail;
     });
   }
 }
