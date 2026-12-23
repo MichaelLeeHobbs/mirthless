@@ -169,7 +169,7 @@ Core alerting, events, statistics, and message browsing are present, and Galvani
 | **Per-connector connection state** | dashboardstatus plugin: IDLE/READING/WRITING/POLLING/CONNECTED/WAITING/DISCONNECTED | Channel-level STARTED/STOPPED/PAUSED only | 🔴 (ops visibility) |
 | **Current connections / queue depth per connector** | connectionCount / maxConnectionCount | None | 🔴 |
 | Per-connector connection log | timestamped `ConnectionLogItem` feed | None | 🟡 |
-| Alert error-stage granularity | 13 `ErrorEventType`s (serializer/filter/transformer/response/deploy/…) + regex | `CHANNEL_ERROR` + `errorTypes[]`/regex (stage mapping thin) | 🟡 |
+| Alert error-stage granularity | 13 `ErrorEventType`s (serializer/filter/transformer/response/deploy/…) + regex | `CHANNEL_ERROR` + `errorTypes[]`/regex; a failed script is raised under its own stage since D-497 | 🟢 |
 | Alert scope | per-channel **and per-connector** | per-channel only | 🟡 |
 | Alert action types | Email, Channel, **User (dashboard notify)** | Email, Channel, Log (**no dashboard notify**) | 🟢 low |
 | Alert throttling | bare count + reset | **interval + max-count** | 🟢 ahead |
@@ -217,7 +217,7 @@ Ranked by real-world impact (channels blocked / correctness / daily-use pain), n
 | 12 | ~~Code-template per-channel library scoping~~ done in engine/API 2026-11-12 (D-249); editor control remains | 5 | 🟢 | S |
 | 13 | **Custom RBAC roles** (roles as permission sets) | 6 | 🟡 | M |
 | 14 | **Export completeness** (templates/deps/groups/tags + set export) | 5 | 🟡 | S |
-| 15 | **Alert per-connector scope + error-stage granularity** | 7 | 🟡 | M |
+| 15 | **Alert per-connector scope** (error stages done, D-497) | 7 | 🟡 | M |
 | — | **Extension/plugin platform** | 6 | 🔴 | XL — *strategic decision, not a scheduled task* |
 
 ---

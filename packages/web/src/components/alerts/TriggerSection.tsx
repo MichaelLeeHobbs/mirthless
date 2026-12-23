@@ -6,7 +6,7 @@ import MenuItem from '@mui/material/MenuItem';
 import FormGroup from '@mui/material/FormGroup';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Checkbox from '@mui/material/Checkbox';
-import { ERROR_EVENT_TYPES, regexError, type AlertTriggerInput } from '@galvanigraph/core-models';
+import { ERROR_EVENT_TYPES, regexError, type AlertTriggerInput, type ErrorEventType } from '@galvanigraph/core-models';
 import { humanize } from '../../lib/format.js';
 
 export type TriggerType = 'CHANNEL_ERROR' | 'NO_MESSAGES';
@@ -17,8 +17,6 @@ export interface TriggerFormValues {
   readonly regex: string;
   readonly windowMinutes: number;
 }
-
-type ErrorEventType = (typeof ERROR_EVENT_TYPES)[number];
 
 function isErrorEventType(value: string): value is ErrorEventType {
   return (ERROR_EVENT_TYPES as readonly string[]).includes(value);
@@ -112,6 +110,9 @@ function ChannelErrorFields({ values, onChange }: TriggerSectionProps): ReactNod
           />
         ))}
       </FormGroup>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Source connector and Destination connector include the scripts that run for them, and Destination transformer includes the response transformer. Choose a script alone to be told only of that one.
+      </Typography>
 
       <TextField
         label="Regex Filter (optional)"

@@ -20,7 +20,7 @@ const alert: LoadedAlert = {
 
 const event: ChannelErrorEvent = {
   channelId: 'ch-1',
-  errorType: 'SOURCE_CONNECTOR',
+  errorTypes: ['SOURCE_CONNECTOR'],
   errorMessage: 'bad ${alertName}',
   timestamp: 1709337600000,
 };

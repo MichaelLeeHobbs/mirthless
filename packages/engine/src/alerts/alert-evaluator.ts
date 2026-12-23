@@ -1,6 +1,11 @@
+import type { ErrorEventType } from '@galvanigraph/core-models';
+
+export type RaisedErrorType = Exclude<ErrorEventType, 'ANY'>;
+
 export interface ChannelErrorEvent {
   readonly channelId: string;
-  readonly errorType: string;
+  /** Each as exact as it is known: an alert for a connector is for the scripts that run for it too. */
+  readonly errorTypes: readonly (RaisedErrorType | 'NO_MESSAGES')[];
   readonly errorMessage: string;
   readonly timestamp: number;
 }
@@ -56,7 +61,7 @@ function matchesTrigger(event: ChannelErrorEvent, alert: LoadedAlert): boolean {
     return false;
   }
 
-  if (!matchesErrorType(event.errorType, alert.trigger.errorTypes)) {
+  if (!matchesErrorType(event.errorTypes, alert.trigger.errorTypes)) {
     return false;
   }
 
@@ -69,12 +74,21 @@ function matchesTrigger(event: ChannelErrorEvent, alert: LoadedAlert): boolean {
   return true;
 }
 
+const CONNECTOR_OF: Readonly<Partial<Record<string, RaisedErrorType>>> = {
+  PREPROCESSOR_SCRIPT: 'SOURCE_CONNECTOR',
+  SOURCE_FILTER: 'SOURCE_CONNECTOR',
+  SOURCE_TRANSFORMER: 'SOURCE_CONNECTOR',
+  POSTPROCESSOR_SCRIPT: 'SOURCE_CONNECTOR',
+  DESTINATION_FILTER: 'DESTINATION_CONNECTOR',
+  DESTINATION_TRANSFORMER: 'DESTINATION_CONNECTOR',
+} satisfies Partial<Record<RaisedErrorType, RaisedErrorType>>;
+
 function matchesErrorType(
-  eventType: string,
+  raised: ChannelErrorEvent['errorTypes'],
   triggerTypes: readonly string[],
 ): boolean {
   if (triggerTypes.includes('ANY')) return true;
-  return triggerTypes.includes(eventType);
+  return raised.some((type) => triggerTypes.includes(type) || triggerTypes.includes(CONNECTOR_OF[type] ?? type));
 }
 
 function matchesRegex(message: string, pattern: string): boolean {
