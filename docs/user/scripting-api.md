@@ -150,6 +150,8 @@ A delivery after the message was routed gives it `channelMap`, `connectorMap` an
 All maps are plain objects. What a script that ends without an error did to the read/write
 maps is carried to later pipeline stages.
 
+A counter in `globalChannelMap` or `globalMap`, such as `$gc('n', ($gc('n') || 0) + 1)`, counts every message, also of messages that run at the same time: scripts that name the same map take turns, each from its start to its end. Two things end a turn early, and a change another script makes to the same key after that can be lost: the script waits for a call (`httpFetch`, `dbQuery`, `routeMessage`, `getResource`, a collection), or it has computed for a second with `globalMap`, which other channels wait for too. So count before or after a call in a script of its own, not across one.
+
 The script of a JavaScript destination has the maps of its message as the destination's
 transformer left them. What it changes in them goes to the destination's own response
 transformer, and what it changes in `channelMap` and `responseMap` also to the destinations that

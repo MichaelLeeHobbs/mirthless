@@ -11,12 +11,14 @@ Named data that every channel's scripts can use, whoever wrote the channel: the 
 | SHR-MAP-03 | After an unexpected stop, the system shall have lost no global map change made more than 10 seconds before the stop, except a change it had already reported in the server log as not yet saved, by its key and without its value. | P1 | Test | Proposed |
 | SHR-MAP-04 | When a person adds, changes, deletes or clears global map entries, the system shall give the result to every script that starts afterwards in any running channel, without a redeploy, and shall not let an earlier script's unsaved change to the same key replace it. | P1 | Test | Proposed |
 | SHR-MAP-05 | The system shall keep a channel's global channel map from message to message and across a stop and start of that channel, show it to no other channel, and empty it when the channel is undeployed, redeployed or the server restarts. | P1 | Test | Proposed |
+| SHR-MAP-06 | When scripts that change the global map or the global channel map run at the same time, each shall see what the one before it changed, unless one of them waits for a call or has computed for more than 1 second with the global map, so that a count kept in a map loses none. | P1 | Test | Proposed |
 
 - SHR-MAP-01: source: D-214; docs/user/scripting-api.md "Maps". Two scripts that change the same key at the same time: the later write wins, which no source makes a requirement.
 - SHR-MAP-02: source: docs/user/capabilities.md "Global map kept across restarts" (Yes); D-214 for the types.
 - SHR-MAP-03: source: docs/user/capabilities.md "Global map kept across restarts" (Yes, "changes reach the database every 5 seconds, so a crash can lose the last few seconds"). The 10 seconds is the 5-second interval plus time for the write; the report of a failed save is from code only.
 - SHR-MAP-04: source: D-214; the rule about an earlier script's change is from the comments and tests of the global map code (#92).
 - SHR-MAP-05: source: docs/user/scripting-api.md "Maps" ("persists across messages within a deployment"); D-191 for Mirth parity; that a stop and start keeps it is from code only.
+- SHR-MAP-06: source: D-573, #348. Not a decision of the developer's: scripts that run beside each other would otherwise lose counts that one thread kept.
 
 ## Configuration map (CFG)
 
