@@ -3,14 +3,14 @@
 import { MAPPER_TARGET_MAP, type ChannelExportEntry, type MapperTargetMap, type TextReplacement } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { mappedValueScript, putInMap } from '@galvanigraph/engine';
-import { convertExpression, type ConvertedExpression, type MessageViews } from './mirth-expression.js';
+import { convertExpression, type ConvertedExpression, type MessageViews, type OnMissing } from './mirth-expression.js';
 import type { MessageView } from './mirth-fields.js';
 import { dataTypes, templateText } from './mirth-outbound.js';
 import { convertReplacement } from './mirth-regex.js';
 import { getBoolean, getNestedRecord, getString, stringEntries, stringList, toRecordList } from './mirth-xml.js';
 
 type TransformerStep = ChannelExportEntry['transformers'][number]['steps'][number];
-type StepFields = Pick<TransformerStep, 'type' | 'script' | 'sourceField' | 'targetField' | 'targetMap' | 'defaultValue' | 'replacements'>;
+export type StepFields = Pick<TransformerStep, 'type' | 'script' | 'sourceField' | 'targetField' | 'targetMap' | 'defaultValue' | 'replacements'>;
 
 export interface StepReading {
   /** What GalvaniGraph parses the channel's messages as. */
@@ -60,8 +60,10 @@ export function messageViews(transformer: Record<string, unknown>, reading: Step
   };
 }
 
-interface MapperSettings {
-  readonly variable: string;
+/** Of a Mapper step or a Message Builder step. */
+interface StepSettings {
+  /** The variable or the field that gets the value. */
+  readonly target: string;
   readonly mapping: string;
   readonly defaultValue: string;
   readonly replacements: ReadonlyArray<readonly [string, string]>;
@@ -74,20 +76,20 @@ const OLD_MAP_NAMES: Readonly<Record<string, MapperTargetMap>> = {
 };
 
 /** A Mirth list of `Pair`s, whose elements are named by the pair's class. */
-export function pairList(node: unknown): ReadonlyArray<readonly [string, string]> {
+function pairList(node: unknown): ReadonlyArray<readonly [string, string]> {
   if (!isPlainObject(node)) return [];
   return Object.values(node).flatMap(toRecordList)
     .map((pair) => [getString(pair, 'left') ?? '', getString(pair, 'right') ?? ''] as const);
 }
 
 /** Before 3.5 a step keeps its settings in a map, and its replacements there as arrays of two. */
-function oldSettings(data: Record<string, unknown>): MapperSettings {
+function oldSettings(data: Record<string, unknown>): StepSettings {
   const values = new Map(stringEntries(data));
   const list = toRecordList(data['entry']).find((entry) => stringList(entry)[0] === 'RegularExpressions')?.['list'];
   const pairs = isPlainObject(list) ? toRecordList(list['string-array']).map(stringList) : [];
   const map = values.get('isGlobal') ?? 'channel';
   return {
-    variable: values.get('Variable') ?? '',
+    target: values.get('Variable') ?? '',
     mapping: values.get('Mapping') ?? '',
     defaultValue: values.get('DefaultValue') ?? '',
     replacements: pairs.map(([from, to]) => [from ?? '', to ?? ''] as const),
@@ -95,11 +97,11 @@ function oldSettings(data: Record<string, unknown>): MapperSettings {
   };
 }
 
-function settings(node: Record<string, unknown>): MapperSettings {
+export function stepSettings(node: Record<string, unknown>, targetKey: 'variable' | 'messageSegment'): StepSettings {
   const data = getNestedRecord(node, 'data');
   if (data) return oldSettings(data);
   return {
-    variable: getString(node, 'variable') ?? '',
+    target: getString(node, targetKey) ?? '',
     mapping: getString(node, 'mapping') ?? '',
     defaultValue: getString(node, 'defaultValue') ?? '',
     replacements: pairList(node['replacements']),
@@ -108,16 +110,16 @@ function settings(node: Record<string, unknown>): MapperSettings {
 }
 
 /** Mirth's own settings of the step, for the comment that keeps those of one that cannot run here. */
-export function mapperSettingsText(node: Record<string, unknown>): string {
-  const { variable, map, mapping, defaultValue, replacements } = settings(node);
+export function settingsText(node: Record<string, unknown>, type: 'MAPPER' | 'MESSAGE_BUILDER'): string {
+  const { target, map, mapping, defaultValue, replacements } = stepSettings(node, type === 'MAPPER' ? 'variable' : 'messageSegment');
   return [
-    `Variable: ${variable}`, `Map: ${map}`, `Mapping: ${mapping}`, `Default value: ${defaultValue}`,
+    ...(type === 'MAPPER' ? [`Variable: ${target}`, `Map: ${map}`] : [`Message segment: ${target}`]), `Mapping: ${mapping}`, `Default value: ${defaultValue}`,
     ...replacements.map(([from, to]) => `Replace: ${from} with ${to}`),
   ].join('\n');
 }
 
 /** Both sides are JavaScript in Mirth, and only quoted text says for certain what they are. */
-function replacementsOf(pairs: MapperSettings['replacements'], views: MessageViews): readonly TextReplacement[] | string {
+function replacementsOf(pairs: StepSettings['replacements'], views: MessageViews): readonly TextReplacement[] | string {
   const result: TextReplacement[] = [];
   for (const [from, to] of pairs) {
     const [pattern, text] = [convertExpression(from, views), convertExpression(to, views)];
@@ -135,23 +137,23 @@ function isMap(name: string): name is MapperTargetMap {
 
 type Readable = Exclude<ConvertedExpression, { kind: 'refused' }>;
 
-interface ConvertedMapper {
+export interface ConvertedValue {
   readonly mapping: Readable;
   readonly fallback: Readable;
   readonly replacements: readonly TextReplacement[];
 }
 
-function convertExpressions({ mapping, defaultValue, replacements }: MapperSettings, views: MessageViews): ConvertedMapper | string {
-  const value = convertExpression(mapping, views);
+export function convertExpressions({ mapping, defaultValue, replacements }: StepSettings, views: MessageViews, onMissing: OnMissing): ConvertedValue | string {
+  const value = convertExpression(mapping, views, onMissing);
   if (value.kind === 'refused') return `its mapping ${value.why}`;
-  const fallback = convertExpression(defaultValue, views);
+  const fallback = convertExpression(defaultValue, views, onMissing);
   if (fallback.kind === 'refused') return `its default value ${fallback.why}`;
   const replaced = replacementsOf(replacements, views);
   return typeof replaced === 'string' ? replaced : { mapping: value, fallback, replacements: replaced };
 }
 
-/** Null when the settings are nothing a Mapper step's fields can say. */
-function stepFields({ mapping, fallback, replacements }: ConvertedMapper): Pick<StepFields, 'sourceField' | 'defaultValue' | 'replacements'> | null {
+/** Null when the settings are nothing the fields of a step can say. */
+export function stepFields({ mapping, fallback, replacements }: ConvertedValue): Pick<StepFields, 'sourceField' | 'defaultValue' | 'replacements'> | null {
   if (fallback.kind !== 'text') return null;
   const defaultValue = fallback.text === '' ? null : fallback.text;
   const rest = { replacements: replacements.length === 0 ? null : [...replacements] };
@@ -161,14 +163,14 @@ function stepFields({ mapping, fallback, replacements }: ConvertedMapper): Pick<
   return text === null ? null : { sourceField: null, defaultValue: text, ...rest };
 }
 
-/** The script that does the same, or why none can. */
-function stepScript({ mapping, fallback, replacements }: ConvertedMapper, store: string): { readonly script: string } | string {
+/** The script that does the same, or why none can. `onMissing` is what the expressions were converted with. */
+export function stepScript({ mapping, fallback, replacements }: ConvertedValue, store: string, onMissing: OnMissing): { readonly script: string } | string {
   const [value, otherwise] = [mapping, fallback].map((read) => (read.kind === 'text' ? JSON.stringify(read.text) : read.script));
-  if (value == null || otherwise == null) return `its ${value == null ? 'mapping' : 'default value'} reads an XML field, which only a Mapper step with a fixed default value can`;
+  if (value == null || otherwise == null) return `its ${value == null ? 'mapping' : 'default value'} reads an XML field, which only a step with a fixed default value can`;
   return {
     script: mappedValueScript({
       expression: value,
-      failsEmpty: mapping.kind === 'script' && mapping.canThrow,
+      failsEmpty: onMissing === 'empty' && mapping.kind === 'script' && mapping.canThrow,
       trims: false,
       fallback: fallback.kind === 'text' ? otherwise : `(${otherwise}) ?? ''`,
       replacements,
@@ -182,18 +184,19 @@ function variableProblem(variable: string): string | null {
   return /['"\\\r\n]/.test(variable) ? `its variable ${JSON.stringify(variable)} is no plain name` : null;
 }
 
+export const noFields = { sourceField: null, targetField: null, targetMap: null, defaultValue: null, replacements: null, script: null } as const;
+
 /** The step as GalvaniGraph runs it, or why it cannot. `asScript` is for a response transformer, which has no steps. */
 export function convertMapper(node: Record<string, unknown>, views: MessageViews, asScript: boolean): StepFields | string {
-  const mapper = settings(node);
-  const { variable, map } = mapper;
+  const mapper = stepSettings(node, 'variable');
+  const { target: variable, map } = mapper;
   const problem = variableProblem(variable);
   if (problem !== null) return problem;
   if (!isMap(map)) return `it puts its value in ${map}, which is no map here`;
-  const converted = convertExpressions(mapper, views);
+  const converted = convertExpressions(mapper, views, 'empty');
   if (typeof converted === 'string') return converted;
-  const none = { sourceField: null, targetField: null, targetMap: null, defaultValue: null, replacements: null, script: null };
   const fields = asScript ? null : stepFields(converted);
-  if (fields) return { ...none, type: 'MAPPER', targetField: variable, targetMap: map, ...fields };
-  const written = stepScript(converted, putInMap(map, variable));
-  return typeof written === 'string' ? written : { ...none, type: 'JAVASCRIPT', ...written };
+  if (fields) return { ...noFields, type: 'MAPPER', targetField: variable, targetMap: map, ...fields };
+  const written = stepScript(converted, putInMap(map, variable), 'empty');
+  return typeof written === 'string' ? written : { ...noFields, type: 'JAVASCRIPT', ...written };
 }
