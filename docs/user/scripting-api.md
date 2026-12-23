@@ -94,18 +94,24 @@ A channel whose response mode is `POSTPROCESSOR` answers the sender with whateve
 
 It runs on the answer to every delivery: a direct one, one from the destination's queue (Resend too), and one by crash recovery. Its message is delivered by then, so an error in it leaves the destination SENT, keeps the reason with the message and raises an alert.
 
-A delivery after the message was routed gives it `channelMap`, `connectorMap` and `responseMap` as they were when the message was routed, never values read again. Such a delivery differs in three ways:
+A delivery after the message was routed gives it `channelMap`, `connectorMap` and `responseMap` as they were when the message was routed, with what the script of a JavaScript destination changed in them, never values read again. Such a delivery differs in three ways:
 
 - `sourceMap` is empty where the storage mode does not keep it. Production keeps it only for a channel that takes messages from other channels or answers on receipt. Put what the script needs in `connectorMap` in the destination's transformer.
-- What the script puts in those three maps is gone when it ends: the later destinations and the postprocessor have run. `globalChannelMap` and `globalMap` keep what it puts there.
+- What the script puts in those three maps is gone when it ends: the later destinations and the postprocessor have run, or do not run after a server stop. `globalChannelMap` and `globalMap` keep what it puts there.
 - A script that began to use the maps after a message was routed fails for that message, and the reason names the maps it uses.
 
 ## Maps
 
 All maps are plain objects. What a script that ends without an error did to the read/write
-maps is carried to later pipeline stages. Of the script of a JavaScript destination, only
-changes to the two global maps are carried
-([#728](https://github.com/MichaelLeeHobbs/mirthless/issues/728)).
+maps is carried to later pipeline stages.
+
+The script of a JavaScript destination has the maps of its message as the destination's
+transformer left them. What it changes in them goes to the destination's own response
+transformer, and what it changes in `channelMap` and `responseMap` also to the destinations that
+wait for it and to the postprocessor. That is for a direct send. After a send from the queue or
+by crash recovery only the response transformer gets the changes: the other two have run without
+them, or do not run after a server stop. Each retry starts with the maps as they were when the
+message was routed, and those are the maps that the message browser shows.
 
 Destinations that do not wait for each other run at the same time, so, as in Mirth, each starts
 with the channel and response maps as the source left them and does not see what another puts
@@ -147,6 +153,44 @@ down the list decides.
 
 These match Mirth Connect's shortcuts, so ported scripts read the same maps. Before
 2026-10, `$gc` read `configMap`; scripts written against that must use `$cfg`.
+
+## Choosing destinations
+
+A source filter or a source transformer chooses with `destinationSet` which destinations get the message. At first it holds every destination of the channel that is switched on.
+
+| Function | Behavior |
+|---|---|
+| `destinationSet.removeAll()` | Sends to no destination. |
+| `destinationSet.remove(target)` | Takes these destinations out. |
+| `destinationSet.removeAllExcept(target)` | Keeps only these destinations. An empty list keeps none. |
+| `destinationSet.add(target)` | Puts destinations back that were taken out. |
+| `destinationSet.contains(target)` | Whether the message still goes to all of these destinations. False for one that the channel does not have or that is switched off. |
+| `destinationSet.getConnectorNames()` | The names of the destinations that the message still goes to. |
+
+A target is the name of a destination, its number (`1` for `#1` in the channel editor), or a list of either. A name has to match exactly.
+
+A message that goes to no destination is delivered nowhere and counts as done, so the calls that change the set tell you of a wrong target (D-549):
+
+- **A target without a value** (`undefined`, `null`, `NaN` or an infinite number, also in a list) is a script error in `remove`, `removeAllExcept` and `add`: `destinationSet.removeAllExcept: the target is undefined, which names no destination`. It is mostly a lookup that found nothing.
+- **`removeAllExcept` with only targets that the channel does not have** is a script error that names them and the destinations the channel has. The message ends in ERROR, and an alert can tell you.
+- **Any other target that the channel does not have** is ignored, with a warning in the [script log](#logging).
+
+A destination that is switched off is no wrong target. Naming it gives no error and no warning, and nothing is sent to it, so `removeAllExcept` with only that one sends to no destination.
+
+An error or a warning quotes up to 100 characters of each target. An error is also in the alert, so do not route by something that identifies a patient.
+
+When a target comes from the message and may be unknown, say what happens then:
+
+```js
+const path = String($s('contextPath'));
+if (destinationSet.contains(path)) {
+  destinationSet.removeAllExcept(path);
+} else {
+  destinationSet.removeAll(); // no destination handles this path
+}
+```
+
+Mirth Connect has no error or warning for any of these. There, `removeAllExcept` with one name that the channel does not have takes out nothing, so the message goes to **every** destination, and with a list of such names, or a number, it goes to none.
 
 ## Logging
 

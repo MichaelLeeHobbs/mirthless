@@ -7,6 +7,7 @@ import * as vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import type { Result } from '@galvanigraph/core-util';
 import { isPlainObject, tryCatch } from '@galvanigraph/core-util';
+import { firstChars } from './first-chars.js';
 import { MAX_SCRIPT_LOG_LATER_LINE_CHARS, MAX_SCRIPT_LOG_LINES, MAX_SCRIPT_LOG_LINE_CHARS, MAX_SCRIPT_LOG_RUN_CHARS, type ScriptLogLevel } from '@galvanigraph/core-models';
 import type { SandboxContext } from './sandbox-context.js';
 import { createBridgeFunctions, isRefusedCall, RefusedCallError, type BridgeDependencies, type BridgeFunctions, type Hl7MessageProxy, type HttpFetchOptions, type CollectionScalar, type CollectionStoreOptions, type CollectionFindOptions, type CollectionUpdateChanges } from './bridge-functions.js';
@@ -173,11 +174,15 @@ function dsOp(state: HostBridgeState, op: string, args: readonly unknown[]): unk
   if (!set) return undefined;
   const call = (name: string, ...a: unknown[]): unknown =>
     (set[name] as (...x: unknown[]) => unknown)(...a);
+  const change = (name: string): undefined => {
+    const warning = call(name, fromJson(args[0]));
+    if (typeof warning === 'string') writeLog(state, 'WARN', warning);
+  };
   switch (op) {
     case 'ds.removeAll': call('removeAll'); return undefined;
-    case 'ds.remove': call('remove', fromJson(args[0])); return undefined;
-    case 'ds.removeAllExcept': call('removeAllExcept', fromJson(args[0])); return undefined;
-    case 'ds.add': call('add', fromJson(args[0])); return undefined;
+    case 'ds.remove': return change('remove');
+    case 'ds.removeAllExcept': return change('removeAllExcept');
+    case 'ds.add': return change('add');
     case 'ds.contains': return call('contains', fromJson(args[0]));
     case 'ds.getConnectorNames': return JSON.stringify(call('getConnectorNames'));
     default: return undefined;
@@ -223,13 +228,6 @@ function makeNonThrowingDispatch(
       return errToken;
     }
   };
-}
-
-/** A copy of its own: a part of a string keeps all of that in memory. */
-function firstChars(text: string, max: number): string {
-  const first = Buffer.from(text.slice(0, max), 'utf16le').toString('utf16le');
-  const cut = text.length - first.length;
-  return cut > 0 ? `${first}... (${String(cut)} more characters)` : first;
 }
 
 function writeLog(state: HostBridgeState, level: ScriptLogLevel, text: string): void {
@@ -718,11 +716,19 @@ globalThis.__build = function (hostDispatch, payload) {
     };
   }
   if (payload.hasDestinationSet) {
+    // Mostly a lookup that found nothing. As a name it is one that no destination has (D-549).
+    var targets = function (call, n) {
+      var valueless = function (v) { return v === undefined || v === null || (typeof v === 'number' && !finite(v)); };
+      var refuse = function (at, v) { throw new TypeError('destinationSet.' + call + ': ' + at + ' is ' + S(v) + ', which names no destination'); };
+      if (valueless(n)) { refuse('the target', n); }
+      if (isList(n)) { for (var i = 0; i < n.length; i += 1) { if (valueless(n[i])) { refuse('target[' + i + ']', n[i]); } } }
+      return json(n, null);
+    };
     globalThis.destinationSet = {
       removeAll: function () { dispatch('ds.removeAll'); },
-      remove: function (n) { dispatch('ds.remove', json(n, null)); },
-      removeAllExcept: function (n) { dispatch('ds.removeAllExcept', json(n, null)); },
-      add: function (n) { dispatch('ds.add', json(n, null)); },
+      remove: function (n) { dispatch('ds.remove', targets('remove', n)); },
+      removeAllExcept: function (n) { dispatch('ds.removeAllExcept', targets('removeAllExcept', n)); },
+      add: function (n) { dispatch('ds.add', targets('add', n)); },
       contains: function (n) { return dispatch('ds.contains', json(n, null)); },
       getConnectorNames: function () { return JSON.parse(dispatch('ds.getConnectorNames')); }
     };

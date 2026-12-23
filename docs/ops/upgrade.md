@@ -1124,6 +1124,25 @@ A script that gives `NaN`, `Infinity` or a date that is not valid to `httpFetch`
 
 `getCollection(name).find()` now fails when a condition in `match` or `filter` is `undefined`, or when `match` or `filter` itself is given as `undefined` or `null`. It searched without that condition before, and could return the record of another patient. Leave out the key of a condition you do not want.
 
+## What a JavaScript destination's script changes in the maps is kept (D-544, #728)
+
+The script of a JavaScript destination now has the three maps of its message, as every other script does. It had the entries of all three in `channelMap`, and `connectorMap` and `responseMap` were empty. In such a script, read an entry of the connector map with `$co` and one of the response map with `$r`; `$` still finds an entry in any map. When more than one map has the name, `$` takes the entry of the response map, then the connector map, then the channel map, as in every other script; the channel map's came before the connector map's.
+
+What the script changes in the maps was lost when it ended. It now reaches the destination's response transformer, and the changes to the channel and response maps also reach the destinations that wait for it and the postprocessor, as in Mirth. Look for such a script that sets or deletes an entry that one of those reads.
+
+A message that waits on the queue of such a destination during the upgrade was stored without the three maps apart. When the script uses a map, that message ends in ERROR with "they were not kept when the message was routed", and a resend of it is refused. So let these queues empty before you upgrade, or reprocess those messages afterwards.
+
+## A target that names no destination is an error or a warning (D-549, #746)
+
+`destinationSet` ignored a target that the channel does not have. So `removeAllExcept` with a misspelled name, or with a lookup that found nothing, sent the message to no destination, and it counted as done. Now, in a source filter or transformer:
+
+- A target that is `undefined`, `null`, `NaN` or an infinite number is a script error in `remove`, `removeAllExcept` and `add`, and the message ends in ERROR.
+- `removeAllExcept` with only destinations that the channel does not have is a script error too. `removeAll()` and an empty list still send to none.
+- Any other target that the channel does not have writes a warning in the message's script log.
+- `contains` with a list is false when the channel does not have one of them. It left that one out before, so `contains(['Lab', 'Labb'])` was true when the message goes to Lab.
+
+Look for channels that route by a value of the message, such as `removeAllExcept([$s('contextPath')])`, and that get values no destination is named for. Those messages end in ERROR now, and an HTTP client gets an error answer. To send them nowhere on purpose, ask `destinationSet.contains(...)` first and call `removeAll()`: see [Choosing destinations](../user/scripting-api.md#choosing-destinations).
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

@@ -14,6 +14,7 @@ import { explicitToImplicit, fileHeader, imageUids, readDicomFile } from '../dic
 import type { DcmtkFileData, DcmtkReceiver } from '../dicom-receiver.js';
 import { startFakeScp, type FakeScp } from '../../__fixtures__/fake-scp.js';
 import { freePort } from '../../__fixtures__/free-port.js';
+import { imageName } from '../../__fixtures__/stored-image.js';
 
 const { Client, Dataset, association, constants, requests } = pkg;
 const { PresentationContext } = association;
@@ -200,12 +201,13 @@ describe('a received image', () => {
 
     expect(await store([[transferSyntax, bytes]])).toEqual([Status.Success]);
 
-    const file = await fs.readFile(path.join(dir, 'in', `${SOP_INSTANCE}.dcm`));
+    const stored = received[0]!.filePath;
+    const file = await fs.readFile(stored);
     const read = readDicomFile(file);
     expect(read.transferSyntax).toBe(transferSyntax);
     expect(read.dataset.equals(bytes)).toBe(true);
     // The library reads it as the DICOM file it is.
-    const meta = Dataset.fromFile(path.join(dir, 'in', `${SOP_INSTANCE}.dcm`));
+    const meta = Dataset.fromFile(stored);
     expect(meta?.getElement('SOPInstanceUID')).toBe(SOP_INSTANCE);
   });
 
@@ -229,7 +231,7 @@ describe('a received image', () => {
 
     expect(await store([[transferSyntax, bytes], [IMPLICIT, encode(NATIVE, false)]])).toEqual([0xc000, Status.Success]);
 
-    expect(await fs.readdir(path.join(dir, 'in'))).toEqual([`${SOP_INSTANCE}.dcm`]);
+    expect((await fs.readdir(path.join(dir, 'in'))).map(imageName)).toEqual([`${SOP_INSTANCE}.dcm`]);
   });
 });
 
@@ -372,7 +374,7 @@ describe('an image whose UID holds other characters than digits and dots', () =>
     expect(await send(explicit(`${SOP_CLASS} `, sopInstance), EXPLICIT, null)).toBe('sent');
     await startListener();
     expect(await store([[EXPLICIT, explicit(`${SOP_CLASS} `, sopInstance)]])).toEqual([Status.Success]);
-    expect(await fs.readdir(path.join(dir, 'in'))).toEqual(['1.2.840.99.dcm']);
+    expect((await fs.readdir(path.join(dir, 'in'))).map(imageName)).toEqual(['1.2.840.99.dcm']);
   });
 
   it('is found in every way a dataset is written', () => {

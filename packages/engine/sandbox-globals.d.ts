@@ -44,7 +44,7 @@ declare var destinationSet: {
   remove(destinations: string | number | ReadonlyArray<string | number>): void;
   removeAllExcept(destinations: string | number | ReadonlyArray<string | number>): void;
   add(destinations: string | number | ReadonlyArray<string | number>): void;
-  contains(destination: string | number): boolean;
+  contains(destinations: string | number | ReadonlyArray<string | number>): boolean;
   getConnectorNames(): string[];
 };
 /** Original inbound raw data string. Empty in deploy and undeploy scripts. */

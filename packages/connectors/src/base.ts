@@ -1,4 +1,5 @@
 import { fillPlaceholders, halfCharacter, loneSurrogate, placeholderNames, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
+import type { DestinationMaps, MessageMapChanges } from '@galvanigraph/engine';
 
 export interface ConnectorLifecycle {
   onDeploy(): Promise<Result<void>>;
@@ -112,6 +113,8 @@ export interface ConnectorMessage {
   readonly correlationId?: string | undefined;
   /** Script map values as this destination saw them (connector, channel, response maps; the first with a name wins). */
   readonly variables?: Readonly<Record<string, unknown>> | undefined;
+  /** The same values, each in its own map: for a destination that runs a script, unless they were not kept for a later send. */
+  readonly maps?: DestinationMaps | undefined;
 }
 
 /** By {@link fillPlaceholders}. A name the message lacks is left as written, so a mistake shows in what is sent. */
@@ -159,6 +162,8 @@ export interface ConnectorResponse {
    * The send ends ERROR and is not queued for a retry.
    */
   readonly final?: true;
+  /** Of a SENT: what a script that is the destination changed in the message's maps (D-544). */
+  readonly mapChanges?: MessageMapChanges;
 }
 
 export interface DestinationConnectorRuntime extends ConnectorLifecycle {

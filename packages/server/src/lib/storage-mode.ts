@@ -12,7 +12,7 @@ export const ERROR_CONTENT_TYPES: ReadonlySet<number> = new Set([
  * "Production" semantics). RAW must be present or crash recovery and reprocess
  * break; SENT and a queued destination's variables (CHANNEL_MAP) must be present
  * or the queue cannot deliver what was routed; DESTINATION_MAPS must be present
- * or the response transformer of such a delivery fails.
+ * or the response transformer of such a delivery fails, and the script of a JavaScript destination.
  */
 const PRODUCTION_CONTENT_TYPES: ReadonlySet<number> = new Set([
   CONTENT_TYPE.RAW, CONTENT_TYPE.TRANSFORMED, CONTENT_TYPE.ENCODED,

@@ -10,7 +10,7 @@ import { DatabaseDispatcher, type DatabaseDispatcherConfig } from '../database/d
 import type { DatabasePool } from '../database/connection-pool.js';
 import { DATABASE_VENDOR } from '../database/database-vendor.js';
 import { HttpDispatcher } from '../http/http-dispatcher.js';
-import { JavaScriptDispatcher } from '../javascript/javascript-dispatcher.js';
+import { JavaScriptDispatcher, type DestScriptRunner } from '../javascript/javascript-dispatcher.js';
 import { KafkaDispatcher } from '../kafka/kafka-dispatcher.js';
 import { SmtpDispatcher } from '../smtp/smtp-dispatcher.js';
 import { createDestinationConnector } from '../registry.js';
@@ -136,7 +136,7 @@ describe('variablesUsed names every variable that a send looks up', () => {
   });
 
   describe('JavaScript', () => {
-    const runner = async (): Promise<{ ok: true; value: string; error: null }> => ({ ok: true, value: '', error: null });
+    const runner: DestScriptRunner = () => Promise.reject(new Error('not run'));
 
     it('is what the engine found its script to read', () => {
       const connector = new JavaScriptDispatcher({ script: 'return $c("mrn");' });

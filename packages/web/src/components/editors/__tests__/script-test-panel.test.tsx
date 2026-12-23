@@ -70,7 +70,7 @@ describe('ScriptTestPanel', () => {
 });
 
 describe('ScriptEditor test run button', () => {
-  const sample = { channelId: undefined, sample: '', setSample: vi.fn(), dataTypeProperties: {}, mayRun: true, refusal: '' };
+  const sample = { channelId: undefined, sample: '', setSample: vi.fn(), dataTypeProperties: {}, destinations: [], mayRun: true, refusal: '' };
 
   it('is off, with the reason, where the server would refuse the run', () => {
     wrap(
@@ -106,6 +106,23 @@ describe('ScriptEditor test run button', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     await waitFor(() => { expect(post).toHaveBeenCalledOnce(); });
     expect(post).toHaveBeenCalledWith('/scripts/test-run', expect.objectContaining({ dataType: 'DELIMITED', sample: '1|a\n', dataTypeProperties }));
+    post.mockRestore();
+  });
+
+  it.each([
+    ['a source script', { destinationSet: true }, true], ['another script', {}, false],
+  ])("sends the channel's destinations as edited with %s, which may route by them: %s", async (_what, surface, sent) => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ success: true, data: BASE });
+    const destinations = [{ name: 'Lab', metaDataId: 1, enabled: true }, { name: 'New', metaDataId: null, enabled: false }];
+    wrap(
+      <ScriptTestSampleContext.Provider value={{ ...sample, destinations }}>
+        <ScriptEditor value="return true;" onChange={vi.fn()} testKind="filter" surface={surface} />
+      </ScriptTestSampleContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Test run' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => { expect(post).toHaveBeenCalledOnce(); });
+    expect((post.mock.calls[0]![1] as { destinations?: unknown }).destinations).toEqual(sent ? destinations : undefined);
     post.mockRestore();
   });
 

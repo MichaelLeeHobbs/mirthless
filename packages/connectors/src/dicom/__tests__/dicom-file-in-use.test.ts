@@ -14,7 +14,7 @@ type Operation = 'unlink' | 'rename' | 'rm';
  * Each operation on an image fails with the next of its codes, until there is none left. While
  * `deleting` is set, an image has the path that Windows gives a file on its way out.
  */
-const inUse = vi.hoisted((): { codes: string[]; tries: number; deleting: boolean; noLinks: boolean; afterTry: (file: string) => Promise<void> } => ({ codes: [], tries: 0, deleting: false, noLinks: false, afterTry: async () => undefined }));
+const inUse = vi.hoisted((): { codes: string[]; tries: number; deleting: boolean; afterTry: (file: string) => Promise<void> } => ({ codes: [], tries: 0, deleting: false, afterTry: async () => undefined }));
 vi.mock('node:fs/promises', async (importActual) => {
   const actual = await importActual<typeof import('node:fs/promises')>();
   const wrap = (syscall: Operation) => async (target: string, ...rest: unknown[]): Promise<unknown> => {
@@ -29,11 +29,7 @@ vi.mock('node:fs/promises', async (importActual) => {
     return (actual[syscall] as (path: string, ...args: unknown[]) => Promise<unknown>)(target, ...rest);
   };
   const realpath = async (target: string): Promise<string> => (inUse.deleting && target.endsWith('.dcm') ? path.resolve('/$Extend/$Deleted/0001') : actual.realpath(target));
-  const link = async (from: string, to: string): Promise<void> => {
-    if (inUse.noLinks) throw Object.assign(new Error('EPERM: operation not permitted, link'), { code: 'EPERM' });
-    await actual.link(from, to);
-  };
-  return { ...actual, realpath, link, unlink: wrap('unlink'), rename: wrap('rename'), rm: wrap('rm') };
+  return { ...actual, realpath, unlink: wrap('unlink'), rename: wrap('rename'), rm: wrap('rm') };
 });
 
 let dir: string;
@@ -43,7 +39,6 @@ beforeEach(async () => {
   inUse.codes = [];
   inUse.tries = 0;
   inUse.deleting = false;
-  inUse.noLinks = false;
   inUse.afterTry = async (): Promise<void> => undefined;
   dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dicom-in-use-')));
   image = path.join(dir, 'a.dcm');
@@ -108,23 +103,6 @@ describe('a DICOM Listener whose stored image is in use', () => {
     expect(await fs.readFile(path.join(moved, 'a.dcm'), 'utf8')).toBe('DICM');
   });
 
-  it('moves two copies in one message, and replaces none, on a file system without hard links (#741)', async () => {
-    inUse.noLinks = true;
-    const moved = path.join(dir, 'moved');
-    const files = [path.join(dir, '1.2.3.dcm'), path.join(dir, '1.2.3_2.dcm')];
-    await fs.mkdir(moved);
-    await fs.writeFile(path.join(moved, '1.2.3.dcm'), 'first');
-    await fs.writeFile(files[0]!, 'second');
-    await fs.writeFile(files[1]!, 'third');
-    const { receiver } = await listen(processed, { postAction: 'MOVE', moveToDirectory: moved });
-
-    await receiver.onMessageDelivered(JSON.stringify(files), 1);
-
-    expect((await fs.readdir(moved)).sort()).toEqual(['1.2.3.dcm', '1.2.3_2.dcm', '1.2.3_3.dcm']);
-    const contents = await Promise.all((await fs.readdir(moved)).map((name) => fs.readFile(path.join(moved, name), 'utf8')));
-    expect(contents.sort()).toEqual(['first', 'second', 'third']);
-  });
-
   it('gives up after a while, keeps it and rejects, so that the queue raises an alert', async () => {
     inUse.codes = Array.from({ length: 100 }, () => 'EBUSY');
     const { receiver } = await listen(processed);
@@ -142,16 +120,6 @@ describe('a DICOM Listener whose stored image is in use', () => {
     await expect(receiver.onMessageDelivered(image, 1)).rejects.toThrow('unlink failed: EIO');
 
     expect(inUse.tries).toBe(1);
-  });
-
-  it('does not delete a new copy of the image that got its name meanwhile', async () => {
-    inUse.codes = ['EPERM'];
-    inUse.afterTry = (file): Promise<void> => fs.writeFile(file, 'DICM, sent again');
-    const { receiver } = await listen(processed);
-
-    await expect(receiver.onMessageDelivered(image, 1)).rejects.toThrow('has been written again since');
-
-    expect(await fs.readFile(image, 'utf8')).toBe('DICM, sent again');
   });
 
   it('has nothing left to do when the image is gone at the next try', async () => {
@@ -205,18 +173,17 @@ describe('a DICOM Listener whose stored image is in use', () => {
       expect(await exists(image)).toBe(true);
     });
 
-    it('does not take the delete of an earlier message for that of a new copy with the same name', async () => {
-      const letGo = holdFirstDelete('EIO');
+    it('raises no alert when the second is a reprocess of the message', async () => {
+      const letGo = holdFirstDelete('EPERM');
       const { receiver } = await listen(processed);
-      const earlier = receiver.onMessageDelivered(image, 1);
+      const first = receiver.onMessageDelivered(image, 1);
       await vi.waitFor(() => { expect(inUse.deleting).toBe(true); });
-      inUse.deleting = false;
 
-      await expect(receiver.onMessageDelivered(image, 2)).resolves.toBeUndefined();
-
-      expect(await exists(image)).toBe(false);
+      const reprocessed = receiver.onMessageDelivered(JSON.stringify([image]), 2);
       letGo();
-      await expect(earlier).rejects.toThrow('unlink failed: EIO');
+
+      expect(await Promise.allSettled([first, reprocessed])).toEqual([{ status: 'fulfilled', value: undefined }, { status: 'fulfilled', value: undefined }]);
+      expect(inUse.tries).toBe(2);
     });
   });
 

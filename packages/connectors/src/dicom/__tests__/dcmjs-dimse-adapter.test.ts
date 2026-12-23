@@ -13,6 +13,7 @@ import { createDimseReceiver } from '../dcmjs-dimse-adapter.js';
 import type { DcmtkFileData, DcmtkReceiver } from '../dicom-receiver.js';
 import type { FileRoots } from '../../file/file-roots.js';
 import { freePort } from '../../__fixtures__/free-port.js';
+import { imageName } from '../../__fixtures__/stored-image.js';
 
 const { Client, Dataset, constants, requests } = pkg;
 const { CStoreRequest } = requests;
@@ -73,13 +74,13 @@ async function filesUnder(dir: string): Promise<string[]> {
 }
 
 describe('DICOM SCP storage', () => {
-  it('writes <SOPInstanceUID>.dcm inside the storage directory', async () => {
+  it('writes <SOPInstanceUID>_<16 hex digits>.dcm inside the storage directory', async () => {
     await startScp({ allowed: [base], denied: [] });
 
     expect(await store('1.2.840.113619.2.55.3')).toBe(Status.Success);
 
-    expect(await filesUnder(storageDir)).toEqual(['1.2.840.113619.2.55.3.dcm']);
-    expect(received[0]?.filePath).toBe(path.join(storageDir, '1.2.840.113619.2.55.3.dcm'));
+    expect(await filesUnder(storageDir)).toEqual([expect.stringMatching(/^1\.2\.840\.113619\.2\.55\.3_[0-9a-f]{16}\.dcm$/)]);
+    expect(received[0]?.filePath).toBe(path.join(storageDir, (await filesUnder(storageDir))[0]!));
   });
 
   // The UID is read as the dataset's bytes hold it and names the file, so this check alone keeps the file in the directory.
@@ -106,8 +107,18 @@ describe('DICOM SCP storage', () => {
     expect(await store('1.2.3')).toBe(Status.Success);
     expect(await store('1.2.3')).toBe(Status.Success);
 
-    expect(await filesUnder(storageDir)).toEqual(['1.2.3.dcm', '1.2.3_2.dcm']);
-    expect(received.map((r) => path.basename(r.filePath))).toEqual(['1.2.3.dcm', '1.2.3_2.dcm']);
+    expect((await filesUnder(storageDir)).map(imageName)).toEqual(['1.2.3.dcm', '1.2.3.dcm']);
+    expect(received.map((r) => path.basename(r.filePath)).sort()).toEqual(await filesUnder(storageDir));
+  });
+
+  it('gives a re-sent instance a new name also when the first file is gone (#748)', async () => {
+    await startScp({ allowed: [base], denied: [] });
+
+    expect(await store('1.2.3')).toBe(Status.Success);
+    await fs.unlink(received[0]!.filePath);
+    expect(await store('1.2.3')).toBe(Status.Success);
+
+    expect(received[1]!.filePath).not.toBe(received[0]!.filePath);
   });
 
   it('refuses to write when the storage directory is outside the roots', async () => {
