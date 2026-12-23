@@ -1,13 +1,15 @@
 // A run of a channel's test cases as JUnit XML, which CI servers read (D-606).
 
 import type { TestCaseRun, TestCasesRun } from '@galvanigraph/core-models';
-import { escapeXmlAttribute, plural } from '@galvanigraph/core-util';
+import { escapeXmlAttribute, escapeXmlText, plural } from '@galvanigraph/core-util';
 
 /** What XML 1.0 takes. A reader refuses the whole report for one character of another kind, and a name or an error can hold any. */
 const NOT_XML = /[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
 
+const readable = (text: string): string => text.replace(NOT_XML, '\uFFFD');
+
 function attributes(values: Readonly<Record<string, string | number>>): string {
-  return Object.entries(values).map(([name, value]) => ` ${name}="${escapeXmlAttribute(String(value).replace(NOT_XML, '\uFFFD'))}"`).join('');
+  return Object.entries(values).map(([name, value]) => ` ${name}="${escapeXmlAttribute(readable(String(value)))}"`).join('');
 }
 
 const seconds = (ms: number): string => (ms / 1_000).toFixed(3);
@@ -26,7 +28,9 @@ function testCase(suite: string, run: TestCaseRun): string {
   if (run.verdict === 'PASSED') return `${open}/>`;
   // An error and not `skipped`, which CI servers count as passed.
   const element = run.verdict === 'NOT_RUN' ? 'error' : 'failure';
-  return `${open}>\n      <${element}${attributes({ type: run.verdict, message: whyNotPassed(run) })}/>\n    </testcase>`;
+  const why = whyNotPassed(run);
+  // Twice: GitLab shows the text of the element, and Jenkins its message.
+  return `${open}>\n      <${element}${attributes({ type: run.verdict, message: why })}>${escapeXmlText(readable(why))}</${element}>\n    </testcase>`;
 }
 
 /** A report without a test reads as passed. */

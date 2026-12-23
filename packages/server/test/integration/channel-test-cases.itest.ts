@@ -105,7 +105,7 @@ describeIntegration('The test cases of a channel (real Postgres)', () => {
     expect(await ChannelTestCaseService.delete(id, saved.id, actor)).toMatchObject({ ok: true });
   });
 
-  it('CHAN-TEST-03: run for a CI job that may only deploy, and say which one failed', async () => {
+  it('CHAN-TEST-03 CHAN-TEST-04: run for a CI job that may only deploy, and say which one failed', async () => {
     const id = await channel();
     await call('POST', `${id}/test-cases`, fields('Good'));
     await call('POST', `${id}/test-cases`, fields('Wrong', 'hello', { expected: { destinations: [{ metaDataId: 1, content: 'bye' }] } }));
@@ -125,6 +125,7 @@ describeIntegration('The test cases of a channel (real Postgres)', () => {
     expect(await report(await channel(), {})).toEqual([422, xml, expect.stringContaining('The channel has no test cases')]);
     expect(await report(id, { version: 'DEPLOYED' })).toEqual([409, 'application/json; charset=utf-8', expect.stringContaining('"code":"CONFLICT"')]);
     expect((await call('POST', `${id}/test-cases/run?format=xml`, {}, job)).status).toBe(400);
+    expect((await call('POST', `${id}/test-cases/run?fromat=junit`, {}, job)).status).toBe(400);
     expect((await call('POST', `${id}/test-cases/try`, { case: { input: 'a', time: '2026-12-24T08:30:00Z' } }, job)).status).toBe(403);
     const { token: viewer } = await userWithRole(mods.pool, 'viewer', null);
     expect((await call('POST', `${id}/test-cases/run`, {}, viewer)).status).toBe(403);

@@ -121,9 +121,11 @@ curl -sS --fail-with-body -o channel-tests.xml -H "Authorization: Bearer $GALVAN
   "$GALVANIGRAPH_URL/api/v1/channels/$CHANNEL_ID/test-cases/run?format=junit"
 ```
 
-A case that is `FAILED` or `INCOMPLETE` is a failure in the report, and one that is `NOT_RUN` an error. The report has the names, where the result differs and the errors, and not the messages. When the run itself is refused, such as for a wrong token or a channel that is not deployed, the answer is the usual JSON with its own status, so the file holds that.
+A case that is `FAILED` or `INCOMPLETE` is a failure in the report, and one that is `NOT_RUN` an error. The report has the names, where the result differs and the errors, and not the messages. When the run itself is refused, such as for a wrong token or a channel that is not deployed, the answer is the usual JSON with its own status, so the file holds that. A CI step that reads the report has to run after a failure too, such as with `if: always()` on GitHub Actions.
 
-To test a change before it goes live, import the channel on a test server, run the cases there, and deploy only when they pass. An API key for the job needs `channels:deploy` and nothing more: [Scripting the REST API](../ops/api-automation.md#run-its-test-cases).
+When the cases need more than about 35 seconds together, those that were not reached are errors. Run them in several requests, each with its `ids`.
+
+To test a change before it goes live, import the channel on a test server, run the cases there, and deploy only when they pass. An API key with `channels:deploy` can run the cases and deploy, and a job that also imports needs `channels:write`: [Scripting the REST API](../ops/api-automation.md#run-its-test-cases).
 
 ## Read the result
 

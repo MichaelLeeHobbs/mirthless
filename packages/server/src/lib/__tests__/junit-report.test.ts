@@ -7,6 +7,8 @@ import { junitReport } from '../junit-report.js';
 const ran = (name: string, verdict: TestCaseRun['verdict'], more: Partial<TestCaseRun> = {}): TestCaseRun => (
   { id: name, name, revision: 1, verdict, error: null, differences: [], missing: 0, durationMs: 1_250, ...more }
 );
+/** One reader shows the message, and another the text. */
+const why = (text: string): object => ({ message: text, '#text': text });
 const report = (...cases: TestCaseRun[]): string => junitReport({ channelName: 'ADT', passed: false, cases });
 
 interface Suite { readonly testcase: ReadonlyArray<Record<string, unknown>>; readonly [attribute: string]: unknown }
@@ -27,9 +29,9 @@ describe('a run of test cases as JUnit XML', () => {
     expect(suite).toMatchObject({ name: 'ADT', tests: '4', failures: '2', errors: '1', skipped: '0', time: '5.000' });
     expect(suite.testcase).toEqual([
       { classname: 'ADT', name: 'Good', time: '1.250' },
-      { classname: 'ADT', name: 'Wrong', time: '1.250', failure: { type: 'FAILED', message: 'Differs: destination 2 content, reply.status' } },
-      { classname: 'ADT', name: 'Short', time: '1.250', failure: { type: 'INCOMPLETE', message: 'The case lacks 1 thing that the channel asks for' } },
-      { classname: 'ADT', name: 'Late', time: '1.250', error: { type: 'NOT_RUN', message: 'No time left' } },
+      { classname: 'ADT', name: 'Wrong', time: '1.250', failure: { type: 'FAILED', ...why('Differs: destination 2 content, reply.status') } },
+      { classname: 'ADT', name: 'Short', time: '1.250', failure: { type: 'INCOMPLETE', ...why('The case lacks 1 thing that the channel asks for') } },
+      { classname: 'ADT', name: 'Late', time: '1.250', error: { type: 'NOT_RUN', ...why('No time left') } },
     ]);
   });
 
@@ -40,6 +42,6 @@ describe('a run of test cases as JUnit XML', () => {
   it('gives a name and an error back as they are, but for a character that no XML can hold', () => {
     const name = `<"A" & 'B'>\u{1F600} é`;
     const [one] = read(report(ran(name, 'NOT_RUN', { error: `MSH|\rPID|\x0B${String.fromCharCode(0xD800)}\x01end` }))).testcase;
-    expect(one).toMatchObject({ name, error: { message: 'MSH|\rPID|\uFFFD\uFFFD\uFFFDend' } });
+    expect(one).toMatchObject({ name, error: why('MSH|\rPID|\uFFFD\uFFFD\uFFFDend') });
   });
 });
