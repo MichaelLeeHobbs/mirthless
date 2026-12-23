@@ -9,15 +9,16 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { tryCatch, type Result } from '@galvanigraph/core-util';
-import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage, DispatchResult } from '../base.js';
-import { dispatchFailure } from '../base.js';
+import { createThrottle, settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
+import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage, DispatchResult, InputLookup } from '../base.js';
+import { dispatchFailure, INPUT_STATE } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
 import { folderWithinRoots } from '../file/file-write.js';
 import { moveWithoutReplacing } from '../file/file-move.js';
 import { retryWhileInUse } from '../file-in-use.js';
 import { createDimseReceiver, DIMSE_SOURCE } from './dcmjs-dimse-adapter.js';
+import { ASSOCIATION_PREFIX, correlationIdOf, isKept } from './image-name.js';
 import { fileHash, resolveImage, withoutPath } from './image-path.js';
 import { PendingAssociations, pendingDirectory, type PendingAssociation } from './pending-associations.js';
 
@@ -98,21 +99,13 @@ export type ReceiverFactory = (options: {
   readonly aeTitle: string;
   readonly connectionTimeoutMs: number;
   readonly maxInstanceBytes: number;
+  readonly dispatchMode: DicomDispatchMode;
+  /** Nothing deletes or moves the images, not even once the channel has a post-action. */
+  readonly keepsImages: boolean;
+  readonly channelId: string;
   /** Checked before each file is written, as well as at deploy. */
   readonly roots: FileRoots;
 }) => Result<DcmtkReceiver>;
-
-/** The file paths in what the receiver dispatched: a JSON list of paths, or one path. */
-function filesIn(content: string): string[] {
-  const text = content.trim();
-  if (!text.startsWith('[')) return [text];
-  try {
-    const list: unknown = JSON.parse(text);
-    return Array.isArray(list) ? list.filter((f): f is string => typeof f === 'string') : [];
-  } catch {
-    return [];
-  }
-}
 
 /**
  * The post-actions under way, by file. Process-wide because a redeployed channel's listener starts
@@ -120,8 +113,19 @@ function filesIn(content: string): string[] {
  */
 const acting = new Map<string, { readonly channelId: string; readonly work: Promise<string | null> }>();
 
-/** How often a listener looks for associations whose message still has to be made. */
+/** How often a listener looks for associations whose message still has to be made, and for images that are done with. */
 const SWEEP_MS = 30_000;
+
+/** Runs that end within this time are looked up together. */
+const SETTLE_ENDED_MS = 1_000;
+
+const IDS_PER_LOOKUP = 500;
+
+/** The rest is found at the next start, so a stop does not wait for a store that hangs. */
+const STOP_LOOKUP_MS = 10_000;
+
+/** Longer than an image takes to arrive and be stored: one without a message for this long will not get one. */
+const NO_MESSAGE_AFTER_MS = 3_600_000;
 
 // ----- Receiver -----
 
@@ -137,8 +141,25 @@ export class DicomReceiver implements SourceConnectorRuntime {
   private receiver: DcmtkReceiver | null = null;
   private readonly pending: PendingAssociations;
   private stopping = false;
+  /** A lookup that a halt or a stop did not wait for may answer after the channel got another post-action. */
+  private over = false;
   private sweeping = false;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private lookup: InputLookup = () => Promise.resolve(tryCatch((): never => { throw new Error('Nothing tells which images are done with'); }));
+  /** The files of runs that ended, until they are looked up. */
+  private readonly ended = new Set<string>();
+  private readonly endedSoon = createThrottle(() => { void this.settleEnded(); }, SETTLE_ENDED_MS);
+  private settling: Promise<void> = Promise.resolve();
+  /**
+   * Images that came to this listener, or lay there when it started. One that turns up later was put back by
+   * someone, who has not reprocessed its message yet.
+   */
+  private readonly known = new Set<string>();
+  private listed = false;
+  /** Files whose post-action failed, so that each is logged once and not at every pass. */
+  private readonly failing = new Set<string>();
+  /** Images whose message is gone, so that each is looked up and counted once. */
+  private readonly withoutMessage = new Set<string>();
 
   constructor(config: DicomReceiverConfig, createReceiver?: ReceiverFactory, private readonly sweepMs = SWEEP_MS) {
     this.config = config;
@@ -152,6 +173,10 @@ export class DicomReceiver implements SourceConnectorRuntime {
 
   setHealthHandler(handler: SourceHealthHandler): void {
     this.health = handler;
+  }
+
+  setInputLookup(lookup: InputLookup): void {
+    this.lookup = lookup;
   }
 
   async onDeploy(): Promise<Result<void>> {
@@ -187,6 +212,9 @@ export class DicomReceiver implements SourceConnectorRuntime {
         aeTitle: this.config.aeTitle,
         connectionTimeoutMs: this.config.connectionTimeoutMs,
         maxInstanceBytes: this.config.maxInstanceBytes,
+        dispatchMode: this.config.dispatchMode,
+        keepsImages: await this.imagesStay(),
+        channelId: this.config.channelId,
         roots: this.config.roots,
       });
       if (!result.ok) {
@@ -202,6 +230,9 @@ export class DicomReceiver implements SourceConnectorRuntime {
       });
 
       this.stopping = false;
+      this.over = false;
+      this.listed = false;
+      for (const files of [this.known, this.failing, this.withoutMessage]) files.clear();
       this.receiver.onFileReceived((data) => this.takeFile(data));
       if (this.config.dispatchMode === DICOM_DISPATCH_MODE.PER_ASSOCIATION) {
         this.receiver.onAssociationComplete((data) => {
@@ -245,7 +276,10 @@ export class DicomReceiver implements SourceConnectorRuntime {
       if (this.receiver) {
         await this.receiver.stop();
       }
-      // The process may end after the stop, and nothing would say that a file was left.
+      // The process may end after the stop, and the channel may not start again.
+      this.endedSoon.cancel();
+      await settleWithin(this.settleEnded(), STOP_LOOKUP_MS);
+      this.over = true;
       await Promise.all([...acting.values()].filter(({ channelId }) => channelId === this.config.channelId).map(({ work }) => work));
     });
   }
@@ -253,6 +287,8 @@ export class DicomReceiver implements SourceConnectorRuntime {
   async onHalt(): Promise<Result<void>> {
     return tryCatch(async () => {
       this.endSweeps();
+      this.endedSoon.cancel();
+      this.over = true;
       if (this.receiver) {
         await this.receiver.halt();
       }
@@ -277,6 +313,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
     if (this.config.dispatchMode === DICOM_DISPATCH_MODE.PER_ASSOCIATION) {
       const list = await this.orDiscard(data.filePath, () => this.pending.prepare(data.associationId));
       await this.pending.append(list, data, data.filePath);
+      this.known.add(data.filePath);
       return;
     }
     const raw: RawMessage = {
@@ -287,6 +324,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
         calledAE: data.calledAE,
         associationId: data.associationId,
         source: data.source,
+        ...this.correlationOf([data.filePath]),
       },
     };
     const dispatched = await this.orDiscard(data.filePath, async () => {
@@ -294,9 +332,10 @@ export class DicomReceiver implements SourceConnectorRuntime {
       await stored;
       return { done };
     });
+    this.known.add(data.filePath);
     // Not awaited: the destinations can take longer than a sender waits for its answer.
     const context = { associationId: data.associationId, callingAE: data.callingAE, file: fileHash(data.filePath) };
-    void dispatched.done.then((result) => this.finish(result, [data.filePath], context));
+    void dispatched.done.then((result) => { this.finish(result, [data.filePath], context); });
   }
 
   /** Nothing has the file if the step fails, and its sender has the image: copies of it would fill the disk during an outage. */
@@ -333,7 +372,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
     const { associationId, callingAE, calledAE, files } = association;
     const { stored, done } = this.dispatch({
       content: JSON.stringify(files),
-      sourceMap: { callingAE, calledAE, associationId, associationDir: this.config.storageDir, fileCount: files.length, ...extra },
+      sourceMap: { callingAE, calledAE, associationId, associationDir: this.config.storageDir, fileCount: files.length, ...extra, ...this.correlationOf(files) },
     });
     const taken = await tryCatch(async () => {
       if (await stored) return;
@@ -352,26 +391,42 @@ export class DicomReceiver implements SourceConnectorRuntime {
     // Before the post-action, so it takes no file that a list names.
     const removed = await this.pending.remove(associationId);
     const result = await done;
-    if (removed) await this.finish(result, files, { associationId, fileCount: files.length });
+    if (removed) this.finish(result, files, { associationId, fileCount: files.length });
     return true;
   }
 
-  /** Make the messages of associations whose message was not stored: a crash, a stop, or a store that was down. */
+  private correlationOf([file]: readonly string[]): { readonly correlationId?: string } {
+    const correlationId = file === undefined ? null : correlationIdOf(file, this.config.channelId);
+    return correlationId === null ? {} : { correlationId };
+  }
+
   private async sweep(): Promise<void> {
     if (this.sweeping) return;
     this.sweeping = true;
+    try {
+      if (await this.recoverPending()) await this.settleDirectory();
+    } finally {
+      this.sweeping = false;
+    }
+  }
+
+  /**
+   * Make the messages of associations whose message was not stored: a crash, a stop, or a store that
+   * was down. False when the store is still down, or the listener stops.
+   */
+  private async recoverPending(): Promise<boolean> {
     try {
       const ids = await this.pending.ids();
       this.reportHealth(null);
       for (const id of ids) {
         // The store is down: the rest would fail too.
-        if (this.stopping || !(await this.recover(id))) return;
+        if (this.stopping || !(await this.recover(id))) return false;
       }
+      return !this.stopping;
     } catch (err) {
       this.logger.error(this.failed(err), 'DICOM associations waiting for their message could not be listed; tried again');
       this.reportHealth(new Error(`Associations waiting for their message could not be listed (${this.withoutImage(err).message})`));
-    } finally {
-      this.sweeping = false;
+      return false;
     }
   }
 
@@ -418,86 +473,184 @@ export class DicomReceiver implements SourceConnectorRuntime {
     return { stored, done };
   }
 
-  /** The message is in the store, so from here the files are its own: act on them, or leave them for it. */
-  private async finish(result: Result<DispatchResult>, files: readonly string[], of: Readonly<Record<string, unknown>>): Promise<void> {
+  /** The message is in the store, so from here its files wait for it. */
+  private finish(result: Result<DispatchResult>, files: readonly string[], of: Readonly<Record<string, unknown>>): void {
     const context = result.ok ? { ...of, messageId: result.value.messageId } : of;
     const failure = dispatchFailure(result);
     if (failure !== null) {
       this.logger.error({ ...this.failed(failure), ...context }, 'DICOM message failed; its files are kept for reprocessing or manual recovery');
       return;
     }
-    if (result.ok && !this.keepsInput(result, context)) await this.applyPostActions(files, context);
-  }
-
-  /**
-   * Every destination has delivered a message that waited in a queue: apply
-   * the post-action now. `content` is what this source dispatched, a file path
-   * (PER_FILE) or a JSON list of them (PER_ASSOCIATION). It is read by its
-   * shape, not the current mode, since the mode may have changed since.
-   */
-  async onMessageDelivered(content: string, messageId: number): Promise<void> {
-    const failures = await this.applyPostActions(filesIn(content), { messageId });
-    // Thrown so the queue consumer raises an alert, not only a log line.
-    if (failures.length > 0) {
-      throw new Error(`DICOM post-action failed for ${String(failures.length)} file(s), left in place: ${failures.join('; ')}`);
-    }
-  }
-
-  /**
-   * Whether the stored files must stay although the pipeline accepted the
-   * message: a queued destination still reads them when it sends, until
-   * onMessageDelivered says the last one has (#243, D-325), or a destination
-   * failed under a response mode that answers before destinations.
-   */
-  private keepsInput(result: Result<DispatchResult>, context: Readonly<Record<string, unknown>>): boolean {
-    if (!result.ok) return false;
+    if (!result.ok || result.value.queued === true) return;
     if (result.value.destinationFailed === true) {
       this.logger.error(
         { ...context, directory: this.config.storageDir },
         'DICOM message had a destination fail; file retained for reprocessing or manual recovery',
       );
-      return true;
+      return;
     }
-    return result.value.queued === true;
+    for (const file of files) this.ended.add(file);
+    // A stop looks them up itself, and after a halt the next start does.
+    if (!this.stopping) this.endedSoon.call();
   }
 
-  /** Apply the post-action to each file; the failures, each already logged. */
-  private async applyPostActions(files: readonly string[], context: Readonly<Record<string, unknown>>): Promise<string[]> {
-    const results = await Promise.all(files.filter((f) => f !== '').map((f) => this.actOnce(f, context)));
+  /** One after the other, so that a stop waits for the one under way too. What fails here is found again in the directory. */
+  private settleEnded(): Promise<void> {
+    this.settling = this.settling.then(async () => {
+      const files = [...this.ended];
+      this.ended.clear();
+      if (files.length === 0 || this.config.postAction === DICOM_POST_ACTION.NONE) return;
+      try {
+        const { done } = await this.lookUp(this.byMessage(files));
+        if (!this.over) await this.applyPostActions(done);
+      } catch (err) {
+        this.logger.error(this.failed(err), 'Whether DICOM images are done with could not be read; they are kept, and it is tried again');
+      }
+    });
+    return this.settling;
+  }
+
+  /**
+   * Apply the post-action to each image in the storage directory that no message can still need,
+   * whichever channel, queue, reprocess or resend the last delivery came from (#753).
+   */
+  private async settleDirectory(): Promise<void> {
+    try {
+      const images = await this.waitingImages();
+      const failures: string[] = [];
+      const gone: string[] = [];
+      for (let from = 0; from < images.length; from += IDS_PER_LOOKUP) {
+        const found = await this.lookUp(new Map(images.slice(from, from + IDS_PER_LOOKUP)));
+        if (this.stopping) return;
+        for (const file of found.needed) this.known.add(file);
+        failures.push(...await this.applyPostActions(found.done.filter((file) => this.known.has(file))));
+        gone.push(...await this.untouched(found.withoutMessage));
+      }
+      this.reportWithoutMessage(gone);
+      // An alert, not only a log line: images pile up.
+      if (failures.length > 0) {
+        this.reportHealth(new Error(`DICOM post-action failed for ${String(failures.length)} file(s), left in place: ${failures.slice(0, 5).join('; ')}`));
+      }
+    } catch (err) {
+      this.logger.error(this.failed(err), 'Whether DICOM images are done with could not be read; they are kept, and it is tried again');
+      this.reportHealth(new Error(`Whether DICOM images are done with could not be read, so they pile up (${this.withoutImage(err).message})`));
+    }
+  }
+
+  /** Also with a move into the directory where they are. One that cannot be resolved fails each image, which raises the alert. */
+  private async imagesStay(): Promise<boolean> {
+    const { postAction, storageDir, moveToDirectory, roots } = this.config;
+    if (postAction !== DICOM_POST_ACTION.MOVE) return postAction === DICOM_POST_ACTION.NONE;
+    const [from, to] = await Promise.all([storageDir, moveToDirectory].map((dir) => resolveWithinRoots(dir, roots).catch(() => null)));
+    return from !== null && from === to;
+  }
+
+  /** The images of this channel in the storage directory, by the correlation id of their message. */
+  private async waitingImages(): Promise<(readonly [string, readonly string[]])[]> {
+    if (await this.imagesStay()) return [];
+    const dir = await resolveWithinRoots(this.config.storageDir, this.config.roots);
+    // The first image makes the directory.
+    const names = await fs.readdir(dir).catch((err: unknown) => {
+      if (isMissing(err)) return [];
+      throw err;
+    });
+    const files = names.map((name) => path.join(dir, name));
+    this.keepTrackOf(files);
+    // A list names images whose message still has to be made, though a server stop can leave one behind that has it.
+    const pending = new Set(await this.pending.ids());
+    const byMessage = this.byMessage(files.filter((file) => !this.withoutMessage.has(file)));
+    return [...byMessage].filter(([correlationId]) => !pending.has(`${ASSOCIATION_PREFIX}${correlationId}`));
+  }
+
+  private keepTrackOf(present: readonly string[]): void {
+    const there = new Set(present);
+    for (const files of [this.failing, this.withoutMessage]) {
+      for (const file of files) if (!there.has(file)) files.delete(file);
+    }
+    if (!this.listed) for (const file of present) this.known.add(file);
+    this.listed = true;
+  }
+
+  /** Leaves out every file that this channel did not store, or stored to stay. */
+  private byMessage(files: readonly string[]): Map<string, readonly string[]> {
+    const byMessage = new Map<string, string[]>();
+    for (const file of files) {
+      const correlationId = correlationIdOf(file, this.config.channelId);
+      if (correlationId === null || isKept(file)) continue;
+      const others = byMessage.get(correlationId);
+      if (others === undefined) byMessage.set(correlationId, [file]);
+      else others.push(file);
+    }
+    return byMessage;
+  }
+
+  private async lookUp(images: ReadonlyMap<string, readonly string[]>): Promise<{ readonly done: readonly string[]; readonly needed: readonly string[]; readonly withoutMessage: readonly string[] }> {
+    if (images.size === 0) return { done: [], needed: [], withoutMessage: [] };
+    const states = await this.lookup([...images.keys()]);
+    if (!states.ok) throw states.error;
+    const those = (state: string | undefined): string[] => [...images].flatMap(([id, files]) => (states.value.get(id) === state ? files : []));
+    return { done: those(INPUT_STATE.DONE), needed: those(INPUT_STATE.NEEDED), withoutMessage: those(undefined) };
+  }
+
+  /** Those of the files that are not being received or stored now. */
+  private async untouched(files: readonly string[]): Promise<string[]> {
+    const before = Date.now() - NO_MESSAGE_AFTER_MS;
+    const old = await Promise.all(files.map((file) => fs.stat(file).then((stat) => stat.mtimeMs < before, () => false)));
+    return files.filter((_file, i) => old[i]);
+  }
+
+  private reportWithoutMessage(files: readonly string[]): void {
+    if (files.length === 0) return;
+    for (const file of files) this.withoutMessage.add(file);
+    this.logger.warn(
+      { channelId: this.config.channelId, directory: this.config.storageDir, images: files.length, total: this.withoutMessage.size },
+      'DICOM images have no message in the channel any more, or never had one: it was deleted or pruned, or a server stop came before it. They stay until someone removes them',
+    );
+  }
+
+  /** The failures. */
+  private async applyPostActions(files: readonly string[]): Promise<string[]> {
+    const results = await Promise.all(files.map((file) => this.actOnce(file)));
     return results.filter((failure) => failure !== null);
   }
 
   /**
-   * The pipeline and the queue consumer can both finish a message (D-325), and a message can be
-   * reprocessed while its first run ends. The second gets the result of the first, since Windows
-   * gives no sound answer about a file that is being deleted (#742).
+   * The end of a run and a pass over the directory can both find an image done with. The second gets
+   * the result of the first, since Windows gives no sound answer about a file that is being deleted (#742).
    */
-  private actOnce(filePath: string, context: Readonly<Record<string, unknown>>): Promise<string | null> {
+  private actOnce(filePath: string): Promise<string | null> {
     const underWay = acting.get(filePath);
     if (underWay !== undefined) return underWay.work;
-    const work = this.applyPostAction(filePath, context).finally(() => { acting.delete(filePath); });
+    const work = this.applyPostAction(filePath).finally(() => { acting.delete(filePath); });
     acting.set(filePath, { channelId: this.config.channelId, work });
     return work;
   }
 
   /**
    * Delete or move one stored file. A file already gone is fine: an earlier
-   * finish of the message did it. Anything else leaves the file where it is,
-   * is logged, and is returned.
+   * post-action did it. Anything else leaves the file where it is, is logged,
+   * and is returned.
    */
-  private async applyPostAction(filePath: string, context: Readonly<Record<string, unknown>>): Promise<string | null> {
+  private async applyPostAction(filePath: string): Promise<string | null> {
     const { postAction, moveToDirectory } = this.config;
-    if (postAction === DICOM_POST_ACTION.NONE) return null;
     try {
       await this.deleteOrMove(await this.storedFile(filePath));
+      this.failing.delete(filePath);
+      this.known.delete(filePath);
       return null;
     } catch (err) {
-      if (isMissing(err)) return null;
+      if (isMissing(err)) {
+        this.known.delete(filePath);
+        return null;
+      }
       const file = fileHash(filePath);
-      this.logger.error(
-        { ...this.failed(err), ...context, file, postAction, moveToDirectory },
-        'DICOM post-action failed; file left in place',
-      );
+      if (!this.failing.has(filePath)) {
+        this.logger.error(
+          { ...this.failed(err), ...this.correlationOf([filePath]), file, postAction, moveToDirectory },
+          'DICOM post-action failed; file left in place, and tried again',
+        );
+      }
+      this.failing.add(filePath);
       return `${file} (${this.withoutImage(err).message})`;
     }
   }
@@ -512,11 +665,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
     await retryWhileInUse(() => moveWithoutReplacing(file, path.join(target, path.basename(file))));
   }
 
-  /**
-   * The real path of a file this listener stored, or throw when the path is
-   * not a file directly in the storage directory. The path comes from the
-   * stored message when a queue finishes it, so it is checked, not trusted.
-   */
+  /** The real path of a file this listener stored. Throws for one that is not directly in the storage directory, as a link is not. */
   private async storedFile(filePath: string): Promise<string> {
     const dir = await resolveWithinRoots(this.config.storageDir, this.config.roots);
     const file = await resolveImage(filePath, this.config.roots);

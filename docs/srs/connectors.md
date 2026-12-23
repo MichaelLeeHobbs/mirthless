@@ -272,7 +272,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 |---|---|---|---|---|
 | CONN-DCM-01 | The DICOM source shall accept C-ECHO, and C-STORE for every storage SOP class of the DICOM standard in the Implicit, Explicit and Deflated VR, RLE, JPEG, JPEG-LS and JPEG 2000 transfer syntaxes, and shall reject only the presentation contexts it does not support. | P1 | Test | Proposed |
 | CONN-DCM-02 | The DICOM source shall answer a C-STORE with success only after the whole instance is on disk, and shall record a message for every instance it so answered, also when the channel stops or the server crashes in between. | P1 | Test | Proposed |
-| CONN-DCM-03 | The DICOM source shall keep the file a message names, unchanged and not overwritten by a later copy of the same instance, until every destination has delivered the message, queued ones included, and shall keep it when one fails. | P1 | Test | Proposed |
+| CONN-DCM-03 | The DICOM source shall keep the file a message names, unchanged and not overwritten by a later copy of the same instance, until every destination has delivered the message, queued ones included, and so has every channel that a Channel Writer or a script handed it to, and shall keep it when one fails until a resend or a reprocess of that message delivers it there, or the message is gone; and shall never delete or move a file that it stored while the channel had no after-processing action. | P1 | Test | Proposed |
 | CONN-DCM-04 | The DICOM destination shall record a message as SENT only when the receiver answered the C-STORE of every instance in it with a success or warning status, and shall record an error for a failure status, a rejected association or presentation context, or an association that ends before the answer. | P1 | Test | Proposed |
 | CONN-DCM-05 | An instance the DICOM source stores and the DICOM destination sends on shall have every attribute value, private attributes included, and the pixel data that the sender sent. | P1 | Test | Proposed |
 | CONN-DCM-06 | The DICOM source and destination shall be able to run over TLS, and to require and present a certificate on both sides. | P2 | Test | Proposed |
@@ -288,7 +288,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 
 - CONN-DCM-01: source: D-088, D-181; docs/user/connector-reference.md "DICOM: what it does". The list of transfer syntaxes is from `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`.
 - CONN-DCM-02: source: docs/user/connector-reference.md "DICOM: what it does"; D-211, D-325; interfaces/connector.md CPI-SRC-04. From code: success follows the file write, the message is recorded after it, and a file whose message was not recorded stays on disk with a log line and is not taken up again.
-- CONN-DCM-03: source: D-325, #243; docs/user/connector-reference.md "DICOM as a source" `postAction`.
+- CONN-DCM-03: source: D-325, #243; D-551, #753; docs/user/connector-reference.md "DICOM as a source" `postAction`.
 - CONN-DCM-04: source: docs/user/connector-reference.md "DICOM: what it does" ("sends with C-STORE"); D-136 (a refusal is an error for MLLP). #410 (a refused instance reads SENT today).
 - CONN-DCM-05: source: AGENTS.md "Data integrity is non-negotiable". No source states it for DICOM; the receiver writes a parsed dataset back out (D-181).
 - CONN-DCM-06: source: docs/user/capabilities.md "DICOM over TLS" (No); ROADMAP connector gap 8; #350 step 1. Until then a DICOM connector set to TLS refuses to deploy (D-274).

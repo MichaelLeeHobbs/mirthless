@@ -144,7 +144,7 @@ export function DicomSourceForm({ properties, onChange }: SourceConnectorFormPro
             label="Move-To Directory"
             value={getStr(properties, 'moveToDirectory', '')}
             onChange={handleText('moveToDirectory')}
-            helperText="Absolute path under FILE_CONNECTOR_ROOTS; files move here once every destination has them"
+            helperText="Absolute path under FILE_CONNECTOR_ROOTS; files move here once no message can still need them"
             fullWidth
             sx={{ mb: 2 }}
           />

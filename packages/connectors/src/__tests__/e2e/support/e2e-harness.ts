@@ -27,6 +27,7 @@ import type {
   ConnectorResponse,
 } from '../../../index.js';
 import type { Result } from '@galvanigraph/core-util';
+import { INPUT_STATE } from '../../../base.js';
 
 function ok<T>(value: T): Result<T> {
   return { ok: true, value, error: null } as Result<T>;
@@ -85,6 +86,7 @@ export interface StoredStatRow {
 export interface StoredMessageRow {
   readonly channelId: string;
   readonly messageId: number;
+  readonly correlationId: string;
   processed: boolean;
 }
 
@@ -120,8 +122,9 @@ export function createInMemoryStore(): InMemoryStore {
 
     createMessage: async (channelId, _serverId, correlationId) => {
       const messageId = nextMessageId++;
-      messages.push({ channelId, messageId, processed: false });
-      return ok({ messageId, correlationId: correlationId ?? `corr-${channelId}-${String(messageId)}` });
+      const message = { channelId, messageId, correlationId: correlationId ?? `corr-${channelId}-${String(messageId)}`, processed: false };
+      messages.push(message);
+      return ok({ messageId, correlationId: message.correlationId });
     },
     createConnectorMessage: async (channelId, messageId, metaDataId, name, status) => {
       connectorMessages.push({ channelId, messageId, metaDataId, connectorName: name, status, sendAttempts: 0 });
@@ -357,10 +360,6 @@ export async function deployChannel(spec: ChannelSpec): Promise<DeployedChannel>
       retryIntervalMs: d.retryIntervalMs ?? 200,
       batchSize: 10,
       pollIntervalMs: 100,
-      // As the server wires it (engine.ts).
-      onMessageDelivered: spec.source.onMessageDelivered
-        ? (messageId, rawContent) => spec.source.onMessageDelivered?.(rawContent, messageId) ?? Promise.resolve()
-        : undefined,
     }, store, sendFn));
 
   const runtimeConfig: ChannelRuntimeConfig = {
@@ -369,11 +368,17 @@ export async function deployChannel(spec: ChannelSpec): Promise<DeployedChannel>
     destinations,
     queues: queueConsumers,
     onMessage: async (raw) => toDispatchResult(await processor.processMessage(
-      { rawContent: raw.content, sourceMap: raw.sourceMap, onStored: () => raw.onStored?.({ recoverable: true }) },
+      { rawContent: raw.content, sourceMap: raw.sourceMap, correlationId: raw.sourceMap['correlationId'] as string | undefined, onStored: () => raw.onStored?.({ recoverable: true }) },
       // Only a halt's (#496).
       new AbortController().signal,
     ), spec.answersBeforeDestinations),
   };
+
+  // As the server's inputStates, for a channel whose messages have an id each.
+  spec.source.setInputLookup?.(async (ids) => ok(new Map(store.messages.filter((m) => ids.includes(m.correlationId)).map((m) => {
+    const delivered = store.connectorMessages.filter((c) => c.messageId === m.messageId).every((c) => c.status === 'SENT' || c.status === 'FILTERED');
+    return [m.correlationId, m.processed && delivered ? INPUT_STATE.DONE : INPUT_STATE.NEEDED];
+  }))));
 
   const deployResult = await runtime.deploy(runtimeConfig);
   if (!deployResult.ok) throw new Error(`deploy failed: ${deployResult.error.message}`);
