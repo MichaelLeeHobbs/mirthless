@@ -706,7 +706,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       vendor: 'postgresql', host: 'db.example.org', port: 5433, database: 'partner', tls: true, username: 'mirth', password: '0123', query: 'INSERT INTO t (a) VALUES (${mrn})',
     });
     expect(channel.sourceConnectorProperties).toEqual({
-      vendor: 'postgresql', host: 'db.example.org', database: 'orders', username: 'mirth', password: 'pw',
+      vendor: 'postgresql', host: 'db.example.org', database: 'orders', tls: true, username: 'mirth', password: 'pw',
       selectQuery: 'SELECT id FROM o', updateQuery: 'UPDATE o SET s = 1 WHERE id = ${id}', updateMode: 'ON_SUCCESS',
       pollingIntervalMs: 2000, processBatch: true,
     });
@@ -740,15 +740,15 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
   });
 
   it.each([
-    ['jdbc:mysql://partner.example.org:3307/results', 'mysql', { host: 'partner.example.org', port: 3307, database: 'results' }],
+    ['jdbc:mysql://partner.example.org:3307/results', 'mysql', { host: 'partner.example.org', port: 3307, database: 'results', tls: true }],
     ['jdbc:mariadb://partner.example.org/results', 'mysql', { host: 'partner.example.org', database: 'results' }],
     ['jdbc:sqlserver://partner.example.org:1433;databaseName=results', 'sqlserver', { host: 'partner.example.org', port: 1433, database: 'results' }],
     ['jdbc:sqlserver://partner.example.org;encrypt=true;database=results', 'sqlserver', { host: 'partner.example.org', database: 'results' }],
     ['jdbc:sqlserver://partner.example.org\\LAB:1433', 'sqlserver', { host: 'partner.example.org\\LAB', port: 1433 }],
     // Configuration map references stay as written for the deploy to resolve (#227).
-    ['jdbc:postgresql://${DB_HOST}:${DB_PORT}/lab', 'postgresql', { host: '${DB_HOST}', port: '${DB_PORT}', database: 'lab' }],
-    ['jdbc:postgresql://dbhost:${DB_PORT}/orders', 'postgresql', { host: 'dbhost', port: '${DB_PORT}', database: 'orders' }],
-    ['jdbc:mysql://${DB_HOST}/${DB_NAME}', 'mysql', { host: '${DB_HOST}', database: '${DB_NAME}' }],
+    ['jdbc:postgresql://${DB_HOST}:${DB_PORT}/lab', 'postgresql', { host: '${DB_HOST}', port: '${DB_PORT}', database: 'lab', tls: true }],
+    ['jdbc:postgresql://dbhost:${DB_PORT}/orders', 'postgresql', { host: 'dbhost', port: '${DB_PORT}', database: 'orders', tls: true }],
+    ['jdbc:mysql://${DB_HOST}/${DB_NAME}', 'mysql', { host: '${DB_HOST}', database: '${DB_NAME}', tls: true }],
     ['jdbc:sqlserver://${DB_HOST}:${DB_PORT};databaseName=results', 'sqlserver', { host: '${DB_HOST}', port: '${DB_PORT}', database: 'results' }],
   ])('takes the database vendor from the JDBC URL %s', (url, vendor, location) => {
     const writer = `<properties class="com.mirth.connect.connectors.jdbc.DatabaseDispatcherProperties" version="4.5.0"><url>${url}</url><query>INSERT INTO t (a) VALUES (\${mrn})</query></properties>`;

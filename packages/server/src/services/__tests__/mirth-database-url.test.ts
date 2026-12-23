@@ -1,4 +1,4 @@
-// D-426: what a Mirth database URL asks for after its `?` is carried, named or holds the channel.
+// D-426, D-476: what a Mirth database URL asks for after its `?` is carried, named or holds the channel.
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -45,10 +45,13 @@ describe('TLS in a Mirth database URL', () => {
     expectWarned(reader(url), TLS_ON);
   });
 
-  it.each([PG, `${PG}?ssl=false`, `${PG}?ssl=no`, `${PG}?ssl=0`, 'jdbc:postgresql://localhost:5432,db2.example:5432/app', `${PG}?sslmode=prefer`, `${PG}?sslmode=allow`, MYSQL, `${MYSQL}?sslMode=PREFERRED&useSSL=true`, `${MYSQL}?usessl=false`, `${MYSQL}?sslmode=DISABLED`])('that the server may offer is named for %s', (url) => {
-    const result = writer(url);
-    expect(destinationSettings(result)).not.toHaveProperty('tls');
-    expectWarned(result, TLS_OFFERED);
+  it.each([PG, `${PG}?ssl=false`, `${PG}?ssl=no`, `${PG}?ssl=0`, 'jdbc:postgresql://localhost:5432,db2.example:5432/app', `${PG}?sslmode=prefer`, `${PG}?sslmode=allow`, MYSQL, `${MYSQL}?sslMode=PREFERRED&useSSL=true`, `${MYSQL}?usessl=false`, `${MYSQL}?sslmode=DISABLED`, 'jdbc:postgresql://${DB_HOST}/app', 'jdbc:${DB_TYPE}://db.example/app', '${DB_URL}', '${DB_BASE}?connectTimeout=5'])('that the server may offer is on for %s, and the preview says what to do when it does not connect', (url) => {
+    for (const [settings, result] of [[destinationSettings(writer(url)), writer(url)], [sourceSettings(reader(url)), reader(url)]] as const) {
+      expect(settings).toMatchObject({ tls: true });
+      expectWarned(result, TLS_OFFERED);
+      expectWarned(result, 'cannot connect when the server has no TLS, or has a certificate that Node does not trust or that is for another host name');
+      expect(result.holds).toEqual({});
+    }
   });
 
   it.each([
@@ -59,6 +62,10 @@ describe('TLS in a Mirth database URL', () => {
     expect(destinationSettings(writer(url))).not.toHaveProperty('tls');
   });
 
+  it.each(['${DB_BASE}?sslmode=disable', '${DB_BASE}?sslMode=DISABLED', '${DB_BASE}?useSSL=false'])('stays off for %s, which turns it off for one of the drivers', (url) => {
+    expect(destinationSettings(writer(url))).not.toHaveProperty('tls');
+  });
+
   it('is kept for a URL of several hosts, whose host is filled in by hand', () => {
     expect(destinationSettings(writer('jdbc:mysql://a.example,b.example/app?useSSL=true'))).toMatchObject({ vendor: 'mysql', tls: true });
   });
@@ -66,7 +73,7 @@ describe('TLS in a Mirth database URL', () => {
   it.each(['jdbc:${DB_TYPE}://db.example/app?ssl=true', '${DB_BASE}?useSSL=true'])('is read of %s, whose database type is a reference', (url) => {
     expect(destinationSettings(writer(url))).toMatchObject({ tls: true });
     expectWarned(writer(url), TLS_ON);
-    expectWarned(writer(url), 'fill in the database type, host, port and database by hand before deploying, and TLS if the URL asks for it');
+    expectWarned(writer(url), 'fill in the database type, host, port and database by hand before deploying, and check what the URL says of TLS');
   });
 
   it('is not read for a script, which connects by itself in Mirth', () => {
@@ -140,6 +147,7 @@ describe('another option of a Mirth database URL', () => {
   });
 
   it('is not named for a database that does not run here', () => {
+    expect(destinationSettings(writer('jdbc:sqlserver://db.example:1433;databaseName=lab'))).not.toHaveProperty('tls');
     expect(writer('jdbc:sqlserver://db.example:1433;databaseName=lab;encrypt=true').warnings).toEqual([expect.stringContaining('will not deploy')]);
   });
 });
