@@ -71,7 +71,7 @@ Individual connectors carry their own optional TLS configuration, independent of
 | DATABASE source and destination | `tls: true` | None to set: the server certificate is always verified against the system's trusted CAs, and must be for the `host` |
 | SMTP destination | `secure: true` (TLS from connect, usually port 465) or `requireTLS: true` (STARTTLS required before sending, usually port 587) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
 | Alert email (system settings, not a connector) | `smtp.secure: true` (TLS from connect) or `smtp.require_tls: true` (STARTTLS required before sending). With `smtp.auth_user` set, STARTTLS is required even with both off | Optional certificate store id in `smtp.ca_cert_id`; the Node runtime's trust store otherwise. A certificate that is no longer stored fails the email |
-| EMAIL source | `secure` (default `true`), or `requireTLS: true` (STARTTLS required before the sign-in, usually port 143) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
+| EMAIL source | `secure` (default `true`), or `requireTLS: true` (STARTTLS required before the sign-in, usually port 143, or 110 for POP3) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
 | Alert webhook | An `https://` URL | The Node runtime's trust store |
 | FHIR destination | An `https://` base URL | The Node runtime's trust store |
 
@@ -140,6 +140,16 @@ After deploying a TCP/MLLP or HTTPS listener with TLS, check from another machin
    ```
 
    The frame is MLLP: a VT byte (`\013`, 0x0B) before the message and FS CR (`\034\015`, 0x1C 0x0D) after it. A TLS listener closes the connection or prints nothing readable. If an acknowledgement containing `MSA|` comes back, the listener is plaintext: undeploy it and set a `tls` object with both `cert` and `key`. A plaintext listener also takes the test message into the channel, so find message control ID `TLSCHECK` and remove it.
+
+---
+
+## 3. Stored content
+
+**Encrypt stored data** on a channel stores the content of its messages, their variables, responses and attachments encrypted with AES-256-GCM, with `CONTENT_ENCRYPTION_KEY` as the key. It is off by default. A channel with it on does not deploy without the key, and content that cannot be encrypted is not stored. What was stored before you turn it on stays as it is.
+
+Nothing else of a message is encrypted, on any channel. That leaves readable, among other things, the values of custom metadata columns, the correlation id, times, statuses, and an attachment's id, type and size. What scripts keep outside the message (collections, the global map) and the search terms in the audit log are readable too, and DICOM images are plain files on the server's disk. So encrypt the volumes of the database and of those files as well.
+
+There is one key and no way to change it: with another key, or without it, what is stored encrypted cannot be read. Keep a copy apart from the database backups.
 
 ---
 

@@ -3,7 +3,7 @@ import * as tls from 'node:tls';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as genericPool from 'generic-pool';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import { partnerAnswer, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, partnerAnswer, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { MllpParser, wrapMllp, type Framing } from '../transmission/mllp-mode.js';
 import { connectFailureText } from '../nested-errors.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
@@ -142,7 +142,7 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
   }
 
   async send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>> {
-    return tryCatch(async () => {
+    return attemptSend(async () => {
       if (!this.run) {
         throw new Error('Dispatcher not started');
       }

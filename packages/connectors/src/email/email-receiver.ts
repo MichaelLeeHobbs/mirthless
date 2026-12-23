@@ -1,29 +1,23 @@
-import { isUtf8 } from 'node:buffer';
 import { settleUnlessAborted, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
-import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage, DispatchResult } from '../base.js';
-import { dispatchFailure } from '../base.js';
+import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { withTimeout } from '../timeout.js';
 import { connectFresh, closeQuietly } from '../client-lifecycle.js';
 import { PollBackoff } from '../retry-wait.js';
-import { countAttachments } from './attachments.js';
+import { dispatchEmail, matchesSubject, REPORTED_EMAILS, unrecorded, type EmailCharset } from './email-dispatch.js';
+import type { MailServerOptions } from './mail-server.js';
 import {
   createImapClient,
   DISPATCHED_KEYWORD,
   ERROR_KEYWORD,
   ImapRefusal,
-  type EmailHead,
   type EmailMessage,
   type ImapClient,
-  type ImapConnectionOptions,
   type UnreadEmail,
   type UnreadEmails,
 } from './imap-client.js';
 
 const IMAP_OP_TIMEOUT_MS = 30_000;
-
-/** How many UIDs one log line names. */
-const REPORTED_UIDS = 20;
 
 const EMAIL_PROTOCOL = {
   IMAP: 'IMAP',
@@ -38,7 +32,7 @@ const EMAIL_POST_ACTION = {
 } as const;
 type EmailPostAction = typeof EMAIL_POST_ACTION[keyof typeof EMAIL_POST_ACTION];
 
-export interface EmailReceiverConfig extends ImapConnectionOptions {
+export interface EmailReceiverConfig extends MailServerOptions {
   readonly protocol: EmailProtocol;
   readonly folder: string;
   readonly pollingIntervalMs: number;
@@ -50,7 +44,7 @@ export interface EmailReceiverConfig extends ImapConnectionOptions {
 export { EMAIL_PROTOCOL, EMAIL_POST_ACTION };
 export type { EmailProtocol, EmailPostAction };
 
-export type ImapClientFactory = (options: ImapConnectionOptions) => ImapClient;
+export type ImapClientFactory = (options: MailServerOptions) => ImapClient;
 
 /** One start of the source and its connection. A cycle that outlives a halt keeps its own, not a later start's. */
 interface Session {
@@ -74,8 +68,6 @@ interface LeftEmails {
   readonly held: string[];
   failure: Error | null;
 }
-
-type EmailCharset = 'utf-8' | 'latin1';
 
 export class EmailReceiver implements SourceConnectorRuntime {
   private readonly config: EmailReceiverConfig;
@@ -127,10 +119,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
 
   async onDeploy(): Promise<Result<void>> {
     return tryCatch(async () => {
-      // Only IMAP is implemented; reject POP3 rather than silently use IMAP.
-      if (this.config.protocol !== EMAIL_PROTOCOL.IMAP) {
-        throw new Error(`Unsupported email protocol: ${this.config.protocol}. Only IMAP is supported.`);
-      }
+      if (this.config.protocol !== EMAIL_PROTOCOL.IMAP) throw new Error('This source reads over IMAP only');
       if (!this.config.host) throw new Error('Host is required');
       if (this.config.port < 1 || this.config.port > 65535) {
         throw new Error('Port must be between 1 and 65535');
@@ -294,7 +283,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
     if (this.config.subjectFilter !== '' || recorded || listed.dispatched) {
       const head = await this.read(session, key, uid, left, () => client.readHead(uid));
       if (head === null || !session.live) return null;
-      if (!recorded && !this.matchesSubjectFilter(head)) {
+      if (!recorded && !matchesSubject(head, this.config.subjectFilter)) {
         this.failed.delete(key);
         this.filteredOut.add(key);
         return null;
@@ -405,11 +394,6 @@ export class EmailReceiver implements SourceConnectorRuntime {
     return session.closed;
   }
 
-  private matchesSubjectFilter(msg: EmailHead): boolean {
-    if (!this.config.subjectFilter) return true;
-    return msg.subject.toLowerCase().includes(this.config.subjectFilter.toLowerCase());
-  }
-
   /** Rejects when the connection is in doubt, so no further email is dispatched that it could not mark. */
   private async processEmail(client: ImapClient, key: string, email: UnreadEmail | EmailMessage, left: LeftEmails): Promise<void> {
     if (email.held) {
@@ -492,7 +476,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
     const unreported = keys.filter((key) => !reported.has(key));
     if (unreported.length === 0) return;
     for (const key of unreported) reported.add(key);
-    const uids = unreported.slice(0, REPORTED_UIDS).map((key) => Number(key.slice(key.lastIndexOf(':') + 1)));
+    const uids = unreported.slice(0, REPORTED_EMAILS).map((key) => Number(key.slice(key.lastIndexOf(':') + 1)));
     this.logger.warn({ emails: unreported.length, uids, folder: this.config.folder }, message);
   }
 
@@ -500,27 +484,14 @@ export class EmailReceiver implements SourceConnectorRuntime {
   private async dispatch(client: ImapClient, email: EmailMessage, key: string): Promise<boolean> {
     const { dispatcher } = this;
     if (!dispatcher) return false;
-    const { uid, source } = email;
-    const charset = charsetOf(email);
-    const raw: RawMessage = {
-      content: source.toString(charset),
-      sourceMap: {
-        subject: email.subject,
-        from: email.from,
-        to: email.to,
-        date: email.date,
-        attachmentCount: countAttachments(source),
-        charset,
-      },
-    };
-
-    const result = await this.dispatchRaw(dispatcher, raw);
+    const { uid } = email;
+    const { charset, result } = await dispatchEmail(dispatcher, email.source, email);
     if (!result.ok) {
       // Left unread on the server, so the next poll retries it.
       this.logger.error({ ...errorInfo(result.error), uid }, 'Email dispatch failed; message left unread for retry');
       return false;
     }
-    const failure = this.failureOf(result);
+    const failure = unrecorded(result, this.config.postAction === EMAIL_POST_ACTION.DELETE);
     if (failure !== null) {
       // Recorded with an error: no post-action (it would report success) and no second dispatch.
       this.heldAfterError.add(key);
@@ -534,20 +505,6 @@ export class EmailReceiver implements SourceConnectorRuntime {
     this.recorded.set(key, { done: false, charset });
     await this.markOnServer(client, uid, DISPATCHED_KEYWORD);
     return true;
-  }
-
-  /** A throw becomes a failed result: the email stays unread, and those after it are still taken. */
-  private async dispatchRaw(dispatcher: MessageDispatcher, raw: RawMessage): Promise<Result<DispatchResult>> {
-    const called = await tryCatch(() => dispatcher(raw));
-    return called.ok ? called.value : called;
-  }
-
-  /** `DELETE` takes away what a message with a failed destination is reprocessed from, when the channel does not store it. */
-  private failureOf(result: Result<DispatchResult>): Error | null {
-    if (result.ok && result.value.destinationFailed === true && this.config.postAction === EMAIL_POST_ACTION.DELETE) {
-      return new Error(`A destination or the postprocessor failed for message ${String(result.value.messageId)}`);
-    }
-    return dispatchFailure(result);
   }
 
   /** What is in memory still prevents a duplicate when this fails, until a restart or a redeploy. */
@@ -603,9 +560,4 @@ function destroyIdle(session: Session): void {
 
 function keyOf(uidValidity: string, uid: number | ''): string {
   return `${uidValidity}:${String(uid)}`;
-}
-
-/** No byte is replaced: an email that is not valid UTF-8 is read with each as the character of its number. */
-function charsetOf({ source }: EmailMessage): EmailCharset {
-  return isUtf8(source) ? 'utf-8' : 'latin1';
 }

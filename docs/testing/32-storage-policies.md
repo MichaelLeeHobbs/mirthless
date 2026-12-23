@@ -64,7 +64,7 @@
 
 - [ ] 7.1 Enable removeContentOnCompletion on a DEVELOPMENT mode channel, redeploy
 - [ ] 7.2 Send a message, wait for processing to complete
-- [ ] 7.3 Verify message detail shows no content (deleted after processed=true)
+- [ ] 7.3 Verify message detail shows no content (deleted after processed=true, attachments with it)
 - [ ] 7.4 Verify statistics were counted before cleanup
 - [ ] 7.5 Disable flag, send another message, verify content persists
 

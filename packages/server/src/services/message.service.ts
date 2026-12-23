@@ -741,6 +741,7 @@ export class MessageService {
     mimeType: string,
     content: string,
     size: number,
+    isEncrypted: boolean,
   ): Promise<Result<void>> {
     return tryCatch(async () => {
       await db
@@ -752,6 +753,7 @@ export class MessageService {
           mimeType,
           content,
           attachmentSize: size,
+          isEncrypted,
         });
     });
   }
