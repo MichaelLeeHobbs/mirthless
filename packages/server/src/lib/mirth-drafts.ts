@@ -8,6 +8,8 @@ import {
 } from './script-names.js';
 
 interface NamedScript {
+  /** A step or rule of another type keeps the text of a script it was before. */
+  readonly type?: string | undefined;
   readonly enabled: boolean;
   readonly name: string | null;
   readonly script: string | null;
@@ -58,7 +60,7 @@ function stageScripts(channel: ScriptedChannel): readonly PlacedScript[] {
   const placed = (kind: 'filter' | 'transformer', stage: StageRef, scripts: readonly NamedScript[], nameOf: typeof ruleName): readonly PlacedScript[] => {
     const isOn = isSourceStage(stage) || destinationOf(channel.destinations, stage)?.enabled !== false;
     const place = stageOf(kind, channel.destinations, stage);
-    return scripts.map(({ enabled, name, script }, at) => ({ place, name: nameOf(stageName(channel.destinations, stage), name, at), script: script ?? '', runs: enabled && isOn }));
+    return scripts.map(({ type = 'JAVASCRIPT', enabled, name, script }, at) => ({ place, name: nameOf(stageName(channel.destinations, stage), name, at), script: type === 'JAVASCRIPT' ? script ?? '' : '', runs: enabled && isOn }));
   };
   return [
     ...channel.filters.flatMap((filter) => placed('filter', filter, filter.rules, ruleName)),

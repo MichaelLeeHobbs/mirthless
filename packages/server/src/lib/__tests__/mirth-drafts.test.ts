@@ -45,6 +45,13 @@ describe('draftRefusal', () => {
     expect(draftRefusal(source(step(acceptMirthDraft(draft('x'))), step('return;')))).toBeNull();
   });
 
+  it('lets a channel pass where a Mapper took the place of a draft, whose text the step still holds', () => {
+    const replaced: ScriptedChannel = { ...EMPTY, transformers: [{ connectorId: null, steps: [{ ...step(draft('x')), type: 'MAPPER' }] }] };
+    expect(draftRefusal(replaced)).toBeNull();
+    expect(openDrafts(replaced)).toEqual([]);
+    expect(acceptedDrafts(source(step(draft('x'))), replaced)).toEqual([]);
+  });
+
   it('names the first five of many', () => {
     const why = draftRefusal(source(...['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => step(draft(name), name))));
     expect(why).toContain('step "e"');
