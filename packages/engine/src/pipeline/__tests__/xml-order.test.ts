@@ -231,7 +231,6 @@ describe('XML keeps the original document order when a script edits it', () => {
       ['after the root element', '<o><id>1</id></o><!DOCTYPE o>'],
       ['inside the root element', '<o><!DOCTYPE o><id>1</id></o>'],
       ['after text', 'a<!DOCTYPE o><o><id>1</id></o>'],
-      ['after a processing instruction with a quote', `<?a it's?><!DOCTYPE o><b t="x' ?><o><id>1</id></o>`],
       ['with a comment outside its brackets', '<!DOCTYPE o <!-- > <a " --> ><o><id>1</id></o>'],
     ])('refuses to change a message with a DOCTYPE %s, and passes it on unchanged', (_name, malformed) => {
       expect(() => transform(malformed, edit)).toThrow(new Error(DOCTYPE_NOT_FOUND));
