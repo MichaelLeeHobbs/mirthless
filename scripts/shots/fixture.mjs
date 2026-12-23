@@ -510,8 +510,9 @@ export function route(pathname, search) {
   if (p === '/collections/k1') return collection;
   if (p === '/collections/k1/records') return { items: collectionRecords, total: 214 };
   if (p === '/datasources') return [
-    { id: 'ds1', name: 'ehr-replica', description: 'Read-only EHR reporting replica', driver: 'postgres', host: 'ehr-replica.example.test', port: 5432, database: 'ehr', user: 'galvanigraph_ro', readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 10000, maxRows: 1000, createdAt: ago(90000), updatedAt: ago(9000) },
-    { id: 'ds2', name: 'lis-orders', description: 'Orders of the laboratory system', driver: 'sqlserver', host: 'lis-db.example.test\\LAB', port: 1433, database: 'lis', user: 'galvanigraph', readOnly: false, tls: true, maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
+    { id: 'ds3', name: 'billing', description: 'Billing codes', driver: 'mysql', host: 'billing-db.example.test', port: 3306, database: 'billing', user: 'galvanigraph_ro', readOnly: true, tls: false, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
+    { id: 'ds1', name: 'ehr-replica', description: 'Read-only EHR reporting replica', driver: 'postgres', host: 'ehr-replica.example.test', port: 5432, database: 'ehr', user: 'galvanigraph_ro', readOnly: true, tls: true, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 10000, maxRows: 1000, createdAt: ago(90000), updatedAt: ago(9000) },
+    { id: 'ds2', name: 'lis-orders', description: 'Orders of the laboratory system', driver: 'sqlserver', host: 'lis-db.example.test\\LAB', port: 1433, database: 'lis', user: 'galvanigraph', readOnly: false, tls: true, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
   ];
   if (p === '/global-map') return [
     { key: 'lastAdtSequence', value: '48211', updatedAt: ago(1) },

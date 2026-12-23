@@ -7,17 +7,17 @@
 ## Prerequisites
 - Logged in as admin (or a role with `datasources:*`)
 - `CONTENT_ENCRYPTION_KEY` configured (required to store credentials)
-- A reachable PostgreSQL or SQL Server database to point at (the app DB works for a smoke test)
+- A reachable PostgreSQL, MySQL or SQL Server database to point at (the app DB works for a smoke test)
 
 ## API Tests
 
 - [ ] `POST /datasources` — creates a source (requires `datasources:write`); response omits the password
 - [ ] `POST /datasources` without `CONTENT_ENCRYPTION_KEY` configured → 500 CONFIG_ERROR, no row created
 - [ ] `POST /datasources` duplicate name → 409
-- [ ] `POST /datasources` invalid port / a driver other than `postgres` and `sqlserver` → 400
+- [ ] `POST /datasources` invalid port / a driver other than `postgres`, `mysql` and `sqlserver` / a `serverPublicKey` that is no public key → 400
 - [ ] `GET /datasources` / `GET /datasources/:id` — never include `password`/`passwordEncrypted`
 - [ ] `PUT /datasources/:id` without `password` → credential unchanged; with `password` → rotated
-- [ ] `PUT /datasources/:id` with another `driver`, `host`, `port`, `database`, `user` or `tls` and no `password` → 400, nothing changed
+- [ ] `PUT /datasources/:id` with another `driver`, `host`, `port`, `database`, `user`, `tls` or `serverPublicKey` and no `password` → 400, nothing changed
 - [ ] `POST /datasources/test` — `{ connected: true }` for good creds, `{ connected: false, error }` for bad
 - [ ] `DELETE /datasources/:id` — removes the source; requires `datasources:delete`
 - [ ] Viewer role: read allowed; write/delete/test forbidden (403)
@@ -29,6 +29,7 @@
 | 1 | Page loads | Open Data Sources (sidebar) | Heading, table, "Create Data Source" button | |
 | 2 | Create | Fill name/host/port/database/user/password, leave Read-only on, Create | Row appears with a "Read-only" chip | |
 | 2a | Create on SQL Server | Choose Microsoft SQL Server as the database type | Port changes to 1433, the Host help names `server\INSTANCE`, the row shows the type | |
+| 2b | Create on MySQL | Choose MySQL or MariaDB as the database type | Port changes to 3306, a Server public key field shows until TLS is on, the row shows the type | |
 | 3 | Test Connection (good) | Enter valid creds, click "Test Connection" | Green "Connected successfully" | |
 | 4 | Test Connection (bad) | Enter a wrong password, Test | Red error message | |
 | 5 | Read-write chip | Create with Read-only off | Row shows a "Read-write" chip (warning color) | |
@@ -43,8 +44,8 @@
 In a channel transformer against a configured data source:
 
 - [ ] `await dbQuery('reporting-db', 'SELECT 1 AS n', [])` returns `[{ n: 1 }]`
-- [ ] Positional params work: `dbQuery(name, 'SELECT $1::int AS a', [7])` → `[{ a: 7 }]`; on SQL Server `'SELECT CAST(@p1 AS int) AS a'`
-- [ ] A write against a **read-only** source throws ("read-only transaction"; on SQL Server "takes one SELECT")
+- [ ] Positional params work: `dbQuery(name, 'SELECT $1::int AS a', [7])` → `[{ a: 7 }]`; on MySQL `'SELECT ? AS a'`, on SQL Server `'SELECT CAST(@p1 AS int) AS a'`
+- [ ] A write against a **read-only** source throws ("read-only transaction"; on MySQL "takes one query", on SQL Server "takes one SELECT")
 - [ ] A write against a **read-write** source succeeds
 - [ ] A result set larger than the source's `maxRows` throws (fails loud)
 - [ ] After the source is edited, the next query uses the new config (pool rebuilt)

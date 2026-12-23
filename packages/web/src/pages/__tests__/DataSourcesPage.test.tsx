@@ -8,7 +8,7 @@ const createMutate = vi.fn();
 const testMutate = vi.fn();
 const SOURCE = {
   id: 'ds1', name: 'reporting-db', description: '', driver: 'postgres', host: 'db.example.test', port: 5432, database: 'reports', user: 'ro',
-  readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z',
+  readOnly: true, tls: true, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z',
 };
 
 vi.mock('../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true }) }));
@@ -46,13 +46,30 @@ describe('creating a data source', () => {
     expect(screen.getByText(/server\\INSTANCE/)).toBeTruthy();
     expect(field('Port')).toHaveProperty('value', '1433');
     fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
-    expect(testMutate.mock.calls[0]![0]).toEqual({ driver: 'sqlserver', host: 'db.example.test', port: 1433, database: 'lab', user: 'reader', password: 'typed', tls: false });
+    expect(testMutate.mock.calls[0]![0]).toEqual({ driver: 'sqlserver', host: 'db.example.test', port: 1433, database: 'lab', user: 'reader', password: 'typed', tls: false, serverPublicKey: '' });
 
     type('Port', '1500');
     choose('PostgreSQL');
     choose('Microsoft SQL Server');
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(createMutate.mock.calls[0]![0]).toMatchObject({ name: 'lis', driver: 'sqlserver', port: 1500 });
+  });
+
+  it('tests and saves one on MySQL with the key of its server, which TLS makes needless', () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Create Data Source' }));
+    for (const [label, value] of [['Name', 'ris'], ['Host', 'db.example.test'], ['Database', 'ris'], ['User', 'reader'], ['Password', 'typed']] as const) type(label, value);
+    expect(screen.queryByLabelText('Server public key')).toBeNull();
+
+    choose('MySQL or MariaDB');
+    expect(field('Port')).toHaveProperty('value', '3306');
+    type('Server public key', '-----BEGIN PUBLIC KEY-----');
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(testMutate.mock.calls[0]![0]).toMatchObject({ driver: 'mysql', port: 3306, serverPublicKey: '-----BEGIN PUBLIC KEY-----' });
+    expect(createMutate.mock.calls[0]![0]).toMatchObject({ driver: 'mysql', port: 3306, serverPublicKey: '-----BEGIN PUBLIC KEY-----' });
+
+    fireEvent.click(field('Encrypt the connection (TLS)'));
+    expect(screen.queryByLabelText('Server public key')).toBeNull();
   });
 });
 
