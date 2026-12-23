@@ -92,7 +92,7 @@ A channel whose response mode is `POSTPROCESSOR` answers the sender with whateve
 
 ### When a response transformer runs
 
-It runs on the answer to every delivery: a direct one, one from the destination's queue (Resend too), and one by crash recovery. Its message is delivered by then, so an error in it leaves the destination SENT, keeps the reason with the message and raises an alert.
+It runs on the answer to every delivery: a direct one, one from the destination's queue (Resend too), and one by crash recovery. The message browser shows what it made of the answer under **Transformed Response**, and the partner's own answer under **Response**. Its message is delivered by then, so an error in it leaves the destination SENT, keeps the reason with the message and raises an alert.
 
 A delivery after the message was routed gives it `channelMap`, `connectorMap` and `responseMap` as they were when the message was routed, with what the script of a JavaScript destination changed in them, never values read again. Such a delivery differs in three ways:
 

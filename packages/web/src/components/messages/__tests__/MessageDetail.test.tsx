@@ -77,6 +77,23 @@ describe('an answer that could not be read as it was sent (#722)', () => {
   });
 });
 
+describe('MSG-SRCH-08: what a response transformer made of the answer (#759)', () => {
+  it('has a tab of its own beside the answer of the partner', () => {
+    open({ sent: 'MSH|^~', response: 'MSA|AE|1', responseTransformed: 'MSA|AA|1' });
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Sent', 'Response', 'Transformed Response']);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Transformed Response' }));
+
+    expect(screen.getByText('MSA|AA|1')).toBeTruthy();
+    expect(screen.queryByText('MSA|AE|1')).toBeNull();
+  });
+
+  it('has no tab when no response transformer ran', () => {
+    open({ sent: 'MSH|^~', response: 'MSA|AE|1' });
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Sent', 'Response']);
+  });
+});
+
 describe('the script log of a message', () => {
   it('has a tab after the contents, which shows its lines', () => {
     open({ raw: 'MSH|^~', scriptLog: LOG });

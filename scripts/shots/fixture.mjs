@@ -192,6 +192,7 @@ const messages = Array.from({ length: 14 }, (_, i) => ({
 const UNREAD_ANSWER = {
   response: 'MSH|^~\\&|EHR|HOSP|ADT|HOSP|20261223091400||ACK^A08|ACK48210|P|2.5\rMSA|AA|48210|Reg\u{FFFD} par M\u{FFFD}lanie',
   responseError: "The answer could not be read as it was sent: it is not valid in the connector's charset, utf8. Bytes that could not be read are U+FFFD.",
+  responseTransformed: 'MSH|^~\\&|EHR|HOSP|ADT|HOSP|20261223091400||ACK^A08|ACK48210|P|2.5\rMSA|AA|48210|Accepted by the EHR',
 };
 
 const SCRIPT_LOG = JSON.stringify({
