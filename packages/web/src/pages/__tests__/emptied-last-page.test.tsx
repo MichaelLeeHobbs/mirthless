@@ -55,7 +55,7 @@ function answer(path: string): unknown {
   }
   if (url.pathname === '/alerts') {
     return {
-      data: shown.map((name) => ({ id: name, name, description: null, triggerType: 'CHANNEL_ERROR', channelCount: 0, actionCount: 0, enabled: true })),
+      data: shown.map((name) => ({ id: name, name, description: null, triggerType: 'CHANNEL_ERROR', channelCount: 0, actionCount: 0, enabled: true, failures: [] })),
       pagination: { total: rows.length },
     };
   }

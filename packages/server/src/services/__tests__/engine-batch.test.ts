@@ -40,6 +40,8 @@ vi.mock('../config-map.service.js', () => ({ ConfigMapService: { list: vi.fn().m
 const alerts = vi.hoisted(() => ({ listEnabled: vi.fn(), onChange: vi.fn(), sendMail: vi.fn() }));
 vi.mock('../alert.service.js', () => ({ AlertService: { listEnabled: alerts.listEnabled, onChange: alerts.onChange } }));
 vi.mock('../email.service.js', () => ({ EmailService: { sendMail: alerts.sendMail } }));
+/** Each alert is on record before it is sent. */
+vi.mock('../alert-delivery.service.js', () => ({ AlertDeliveryService: { report: vi.fn(), opened: async () => undefined, delivered: async () => undefined } }));
 
 const log = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('../../lib/logger.js', () => ({ default: log }));

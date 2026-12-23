@@ -21,7 +21,7 @@ interface Harness {
   readonly emitEvent: ReturnType<typeof vi.fn>;
 }
 
-function harness(overrides: Partial<Pick<StartupDeps, 'startQueue' | 'startPrunerScheduler' | 'applySettings' | 'redeployChannels' | 'ensureAuditPartitions' | 'deleteExpiredRecords'>> = {}): Harness {
+function harness(overrides: Partial<Pick<StartupDeps, 'startQueue' | 'startPrunerScheduler' | 'applySettings' | 'recordCutShortAlerts' | 'redeployChannels' | 'ensureAuditPartitions' | 'deleteExpiredRecords'>> = {}): Harness {
   const status = new StartupStatus();
   const logError = vi.fn();
   const logWarn = vi.fn();
@@ -32,6 +32,7 @@ function harness(overrides: Partial<Pick<StartupDeps, 'startQueue' | 'startPrune
     startQueue: vi.fn(async () => OK),
     startPrunerScheduler: vi.fn(async () => OK),
     applySettings: vi.fn(async () => undefined),
+    recordCutShortAlerts: vi.fn(async () => OK),
     redeployChannels: vi.fn(async () => OK),
     ensureAuditPartitions: vi.fn(async () => OK),
     deleteExpiredRecords: vi.fn(async () => OK),
@@ -74,6 +75,16 @@ describe('runStartupSteps', () => {
 
     expect(h.deps.redeployChannels).toHaveBeenCalledOnce();
     expect(h.logError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'connection terminated' }), 'Settings could not be put into force');
+  });
+
+  it('records the alerts that the last stop cut short, and redeploys channels also when that fails (#336)', async () => {
+    const h = harness({ recordCutShortAlerts: vi.fn(async () => failed('connection terminated')) });
+
+    await runStartupSteps(h.deps);
+
+    expect(h.deps.recordCutShortAlerts).toHaveBeenCalledOnce();
+    expect(h.deps.redeployChannels).toHaveBeenCalledOnce();
+    expect(h.logError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'connection terminated' }), 'The alerts that the last stop cut short could not be recorded');
   });
 
   it('still redeploys channels when the queue fails, and reports the queue and the pruner as failed', async () => {

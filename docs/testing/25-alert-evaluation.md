@@ -41,11 +41,8 @@
 
 | # | Scenario | Steps | Expected | Pass? |
 |---|---|---|---|---|
-| 21 | EMAIL action logs warning (deferred) | Create alert with EMAIL action, trigger error | Warning logged with alertId, alertName, channelId, recipients | |
-| 22 | CHANNEL action routes to target | Create alert with CHANNEL action targeting channelX, trigger error | Alert content dispatched to channelX via channelSender | |
-| 23 | CHANNEL action with no channelSender | CHANNEL action but channelSender not provided | Warning logged instead of dispatch | |
-| 24 | CHANNEL action with send failure | channelSender throws an error | Warning logged with "Failed to dispatch alert to channel" and the reason in `errMsg` | |
-| 25 | Multiple actions on one alert | Alert has EMAIL + CHANNEL actions, trigger error | Both actions executed (EMAIL logged, CHANNEL dispatched) | |
+| 21 | An alert reaches a real mailbox | Set the mail server on the Settings page, create an alert with an EMAIL action, trigger an error | The email arrives, with the subject and the text of the alert | |
+| 22 | A mail server that comes back in time | As 21, but stop the mail server first and start it within a minute | The email arrives within about 2 minutes, and the Alerts page has no mark | |
 | 26 | Alert content uses body template | bodyTemplate="${alertName}: ${errorMessage} on ${channelId}" | Template variables substituted in dispatched content | |
 | 27 | Default alert body format | No bodyTemplate configured | Content includes "Alert: name", "Channel: id", "Error Type: type", "Error: message", "Time: ISO timestamp" | |
 | 28 | Subject template substitution | subjectTemplate="${alertName} - ${errorType}" | Template variables substituted correctly | |

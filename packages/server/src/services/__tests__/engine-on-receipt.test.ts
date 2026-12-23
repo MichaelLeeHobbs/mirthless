@@ -45,6 +45,8 @@ const alert = vi.hoisted(() => ({
 vi.mock('../alert.service.js', () => ({ AlertService: { listEnabled: vi.fn().mockResolvedValue({ ok: true, value: [alert], error: null }), onChange: vi.fn() } }));
 const sendMail = vi.hoisted(() => vi.fn());
 vi.mock('../email.service.js', () => ({ EmailService: { sendMail } }));
+/** Each alert is on record before it is sent. */
+vi.mock('../alert-delivery.service.js', () => ({ AlertDeliveryService: { report: vi.fn(), opened: async () => undefined, delivered: async () => undefined } }));
 vi.mock('../../lib/logger.js', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 vi.mock('../../config/index.js', () => ({ config: { LOG_LEVEL: 'info', NODE_ENV: 'test' } }));
 
@@ -160,6 +162,6 @@ describe('a batch', () => {
     const answer = await received.dispatch!({ content: batch, sourceMap: {} });
 
     expect(answer).toMatchObject({ ok: false, error: { message: 'Failed to initialize message: db down' } });
-    expect(alerts()).toEqual([expect.stringContaining('HL7 batch not recorded whole')]);
+    await vi.waitFor(() => { expect(alerts()).toEqual([expect.stringContaining('HL7 batch not recorded whole')]); }, UNIT_WAIT);
   });
 });
