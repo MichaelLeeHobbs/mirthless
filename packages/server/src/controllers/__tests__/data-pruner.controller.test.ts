@@ -12,7 +12,6 @@ const { DataPrunerController } = await import('../data-pruner.controller.js');
 
 const PRUNED = {
   channelsPruned: 1, totalDeleted: 2, failedChannelIds: [], leftoverRowsDeleted: 0, leftoverRowsComplete: true,
-  expiredRecordsDeleted: 5, expiredRecordsComplete: true, expiredRecordsFailed: false,
 };
 
 async function runNow(result: Record<string, unknown>): Promise<unknown> {
@@ -32,10 +31,11 @@ describe('POST /admin/prune', () => {
     expect(log.error).not.toHaveBeenCalled();
   });
 
-  it.each([['a channel', { failedChannelIds: ['c1'] }], ['the expired records', { expiredRecordsFailed: true }]])('is an error in the log when %s could not be pruned', async (_what, failure) => {
-    await runNow({ ...PRUNED, ...failure });
+  it('is an error in the log when a channel could not be pruned', async () => {
+    const result = { ...PRUNED, failedChannelIds: ['c1'] };
+    await runNow(result);
 
-    expect(log.error).toHaveBeenCalledWith({ result: { ...PRUNED, ...failure } }, expect.stringContaining('not everything'));
+    expect(log.error).toHaveBeenCalledWith({ result }, expect.stringContaining('not everything'));
     expect(log.info).not.toHaveBeenCalled();
   });
 });

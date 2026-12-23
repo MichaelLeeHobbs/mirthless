@@ -1,21 +1,20 @@
-// Which collection records a pruner run deletes (#417, D-390). Real SQL: row locks, batches and clocks.
+// Which collection records the daily cleanup deletes (#417, D-499). Real SQL: row locks, batches and clocks.
 
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
 
-/** Rows of other suites may be pruned with these, so only a collection's own are asserted. */
-describeIntegration('pruneExpiredRecords (real Postgres)', () => {
-  const LONG = 60_000;
+/** Rows of other suites may be deleted with these, so only a collection's own are asserted. */
+describeIntegration('deleteExpiredRecords (real Postgres)', () => {
   let mods: ServerModules;
-  let pruneExpiredRecords: typeof import('../../src/services/expired-records.js').pruneExpiredRecords;
+  let deleteExpiredRecords: typeof import('../../src/services/expired-records.js').deleteExpiredRecords;
   const created: string[] = [];
 
   beforeAll(async () => {
     mods = await loadServerModules();
-    ({ pruneExpiredRecords } = await import('../../src/services/expired-records.js'));
+    ({ deleteExpiredRecords } = await import('../../src/services/expired-records.js'));
     // What other suites left would take up room in this one's batches.
-    await pruneExpiredRecords(LONG);
+    await deleteExpiredRecords();
   });
 
   afterEach(async () => {
@@ -27,7 +26,7 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
   });
 
   async function collection(defaultTtlSeconds: number | null = null): Promise<{ readonly id: string; readonly name: string }> {
-    const name = `itest-prune-${randomUUID()}`;
+    const name = `itest-expired-${randomUUID()}`;
     const { id } = unwrap(await mods.CollectionService.create({ name, description: '', indexedFields: ['k'], defaultTtlSeconds }));
     created.push(id);
     return { id, name };
@@ -47,16 +46,23 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
     return rows.map((r) => r.payload);
   }
 
+  async function recorded(collectionId: string): Promise<{ readonly outcome: string; readonly n: string } | undefined> {
+    const { rows } = await mods.pool.query<{ outcome: string; n: string }>(
+      `SELECT outcome, attributes->'byCollection'->>$1 AS n FROM events
+       WHERE name = 'EXPIRED_RECORDS_DELETED' AND attributes->'byCollection' ? $1`, [collectionId],
+    );
+    return rows[0];
+  }
+
   it('deletes the records whose life is over, and none that live on or have no life set', async () => {
     const { id, name } = await collection();
     await records(id, 3, `CASE n WHEN 1 THEN NULL WHEN 2 THEN now() + interval '1 hour' ELSE now() - interval '1 second' END`);
     // A default set later is for new records.
     unwrap(await mods.CollectionService.update(id, { defaultTtlSeconds: 1, revision: 1 }));
 
-    const run = await pruneExpiredRecords(LONG);
+    const run = unwrap(await deleteExpiredRecords());
 
     expect(await left(id)).toEqual(['1', '2']);
-    expect(run).toMatchObject({ complete: true, failed: false });
     expect(run.byCollection[id]).toBe(1);
     expect(unwrap(await mods.CollectionService.find(name, { match: { k: 'a' }, latest: false, order: 'desc' }))).toHaveLength(2);
   });
@@ -66,7 +72,7 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
     await records(id, 1, `now() - interval '1 second'`);
     unwrap(await mods.CollectionService.update(id, { defaultTtlSeconds: null, revision: 1 }));
 
-    await pruneExpiredRecords(LONG);
+    await deleteExpiredRecords();
 
     expect(await left(id)).toEqual([]);
   });
@@ -75,7 +81,7 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
     const { id } = await collection();
     await records(id, count, `now() - interval '1 hour'`);
 
-    const run = await pruneExpiredRecords(LONG);
+    const run = unwrap(await deleteExpiredRecords());
 
     expect(await left(id)).toEqual([]);
     expect(run.byCollection[id]).toBe(count);
@@ -86,7 +92,7 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
     await records(a.id, 2, `now() - interval '1 hour'`);
     await records(b.id, 3, `now() - interval '1 hour'`);
 
-    const run = await pruneExpiredRecords(LONG);
+    const run = unwrap(await deleteExpiredRecords());
 
     expect(run.byCollection).toMatchObject({ [a.id]: 2, [b.id]: 3 });
     expect(run.deleted).toBe(Object.values(run.byCollection).reduce((sum, n) => sum + n, 0));
@@ -100,7 +106,7 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
       await client.query('BEGIN');
       await client.query(`UPDATE collection_records SET expire_at = now() + interval '1 hour' WHERE collection_id = $1 AND payload = '1'`, [id]);
 
-      const run = await pruneExpiredRecords(LONG);
+      const run = unwrap(await deleteExpiredRecords());
 
       expect(run.byCollection[id]).toBe(1_199);
       await client.query('COMMIT');
@@ -109,7 +115,7 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
       await client.query('ROLLBACK');
       client.release();
     }
-    await pruneExpiredRecords(LONG);
+    await deleteExpiredRecords();
     expect(await left(id)).toEqual(['1']);
   });
 
@@ -117,55 +123,44 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
     const { id } = await collection();
     await records(id, 3_000, `now() - interval '1 hour'`);
 
-    const runs = await Promise.all([pruneExpiredRecords(LONG), pruneExpiredRecords(LONG)]);
+    const runs = await Promise.all([deleteExpiredRecords(), deleteExpiredRecords()]);
 
-    expect(runs.map((run) => run.failed)).toEqual([false, false]);
     expect(await left(id)).toEqual([]);
-    expect((runs[0].byCollection[id] ?? 0) + (runs[1].byCollection[id] ?? 0)).toBe(3_000);
+    expect(runs.reduce((sum, run) => sum + (unwrap(run).byCollection[id] ?? 0), 0)).toBe(3_000);
   });
 
-  it('stops after the batch in which its time was up, and the next run goes on', async () => {
-    const { id } = await collection();
-    await records(id, 1_500, `now() - interval '1 hour'`);
-
-    const first = await pruneExpiredRecords(0);
-
-    expect(first).toMatchObject({ deleted: 1_000, complete: false, failed: false });
-    expect(await left(id)).toHaveLength(500);
-    expect((await pruneExpiredRecords(LONG)).byCollection[id]).toBe(500);
-  });
-
-  it('says how many it deleted when a later batch fails, and that it failed', async () => {
+  it('fails when a batch does, and records how many it had deleted', async () => {
     const { id } = await collection();
     await records(id, 1_500, `now() - interval '1 hour' + n * interval '1 second'`);
     await mods.pool.query(`CREATE FUNCTION itest_refuse_1400() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.payload = '1400' THEN RAISE EXCEPTION 'refused'; END IF; RETURN OLD; END $$`);
     await mods.pool.query('CREATE TRIGGER itest_refuse_1400 BEFORE DELETE ON collection_records FOR EACH ROW EXECUTE FUNCTION itest_refuse_1400()');
     try {
-      const run = await pruneExpiredRecords(LONG);
+      expect(await deleteExpiredRecords()).toMatchObject({ ok: false });
 
-      expect(run).toMatchObject({ complete: false, failed: true });
-      expect(run.byCollection[id]).toBe(1_000);
       expect(await left(id)).toHaveLength(500);
+      await expect.poll(() => recorded(id)).toEqual({ outcome: 'FAILURE', n: '1000' });
     } finally {
       await mods.pool.query('DROP TRIGGER itest_refuse_1400 ON collection_records');
       await mods.pool.query('DROP FUNCTION itest_refuse_1400()');
     }
   });
 
-  it('is run by the data pruner, which records it', async () => {
+  it('records how many it deleted of which collection', async () => {
     const { id } = await collection();
     await records(id, 4, `now() - interval '1 hour'`);
 
-    const run = unwrap(await mods.DataPrunerService.pruneAll());
+    unwrap(await deleteExpiredRecords());
 
-    expect(run.expiredRecordsDeleted).toBeGreaterThanOrEqual(4);
-    expect(run).toMatchObject({ expiredRecordsComplete: true, expiredRecordsFailed: false });
-    await expect.poll(async () => {
-      const { rows } = await mods.pool.query<{ n: string | null }>(
-        `SELECT attributes->'expiredRecordsByCollection'->>$1 AS n FROM events WHERE name = 'DATA_PRUNER_RAN' ORDER BY id DESC LIMIT 1`, [id],
-      );
-      return rows[0]?.n;
-    }).toBe('4');
+    await expect.poll(() => recorded(id)).toEqual({ outcome: 'SUCCESS', n: '4' });
+  });
+
+  it('is not the work of the data pruner, which leaves them', async () => {
+    const { id } = await collection();
+    await records(id, 1, `now() - interval '1 hour'`);
+
+    unwrap(await mods.DataPrunerService.pruneAll());
+
+    expect(await left(id)).toEqual(['1']);
   });
 
   it.each([
@@ -177,7 +172,7 @@ describeIntegration('pruneExpiredRecords (real Postgres)', () => {
 
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + years * 365 * 86_400_000 });
     try {
-      await pruneExpiredRecords(LONG);
+      await deleteExpiredRecords();
     } finally {
       vi.useRealTimers();
     }

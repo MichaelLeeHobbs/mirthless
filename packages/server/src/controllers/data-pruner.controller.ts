@@ -28,7 +28,7 @@ export class DataPrunerController {
       return;
     }
 
-    if (result.value.failedChannelIds.length > 0 || result.value.expiredRecordsFailed) {
+    if (result.value.failedChannelIds.length > 0) {
       logger.error({ result: result.value }, 'Data pruner completed, but not everything could be pruned');
     } else {
       logger.info({ result: result.value }, 'Data pruner completed');

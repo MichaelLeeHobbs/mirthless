@@ -96,9 +96,7 @@ not per-message). At `store()`:
   expires.
 - Override is an optional `{ expireAt }` (or `{ ttlSeconds }`) on the write.
 
-Pruning reuses the existing data-pruner scheduler, which is off until an
-administrator turns it on: each run deletes expired records in batches (D-390).
-Until then an expired record stays stored and does not match (D-377).
+A cleanup of their own deletes expired records in batches, when the server starts and every 24 hours after, whatever the data pruner's switch says (D-499). Until then an expired record stays stored and does not match (D-377).
 
 ## Script bridge
 
