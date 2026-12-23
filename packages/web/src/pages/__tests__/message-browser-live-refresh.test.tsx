@@ -25,12 +25,12 @@ vi.mock('../../hooks/use-messages.js', async (importOriginal) => ({
   useMessageSearch: () => ({ data: { items: [], total: 0, limit: 25, offset: 0 }, isLoading: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock('../../hooks/use-permissions.js', () => ({ usePermissions: () => ({ has: () => true, hasEverywhere: () => true, hasOnGroups: () => true }) }));
-vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: { name: 'ADT', destinations: [], encryptData: false } }), useChannels: () => ({ data: [] }) }));
+vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: { name: 'ADT', destinations: [], metadataColumns: [], encryptData: false } }), useChannels: () => ({ data: [] }) }));
 vi.mock('../../hooks/use-message-actions.js', () => ({
   useReprocessMessage: () => ({ mutate: vi.fn() }),
   useBulkDeleteMessages: () => ({ mutate: vi.fn() }),
 }));
-vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false }) }));
+vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false, cut: null }) }));
 vi.mock('../../components/messages/MessageSearchBar.js', () => ({ MessageSearchBar: () => null }));
 vi.mock('../../components/messages/MessageDetail.js', () => ({ MessageDetailPanel: () => null }));
 vi.mock('../../components/messages/BulkMessageActionsToolbar.js', () => ({ BulkMessageActionsToolbar: () => null }));

@@ -1,11 +1,13 @@
-// Read-only sources run in a READ ONLY transaction, so a write fails at the database even
-// when the DB role could write. See docs/design/11-datasources.md.
+// A write through a read-only source fails at the database even when the DB role could
+// write. See docs/design/11-datasources.md.
 
-import { ConnectionPool, type PoolConfig } from '@galvanigraph/connectors';
+import { DRIVER_VENDOR, type DbDriver } from '@galvanigraph/core-models';
+import { createPool, type DatabasePool, type PoolConfig } from '@galvanigraph/connectors';
 
 /** `password` is decrypted. */
 export interface PooledDataSource {
   readonly id: string;
+  readonly driver: DbDriver;
   readonly host: string;
   readonly port: number;
   readonly database: string;
@@ -19,7 +21,7 @@ export interface PooledDataSource {
 }
 
 interface CachedPool {
-  readonly pool: ConnectionPool;
+  readonly pool: DatabasePool;
   readonly signature: string;
 }
 
@@ -31,10 +33,10 @@ export class DataSourcePoolManager {
 
   /** Connection-affecting fields; a change rebuilds the pool. */
   private signatureOf(s: PooledDataSource): string {
-    return [s.host, s.port, s.database, s.user, s.password, s.tls, s.maxConnections, s.statementTimeoutMs].join('\0');
+    return [s.driver, s.host, s.port, s.database, s.user, s.password, s.tls, s.maxConnections, s.statementTimeoutMs].join('\0');
   }
 
-  private async getPool(s: PooledDataSource): Promise<ConnectionPool> {
+  private async getPool(s: PooledDataSource): Promise<DatabasePool> {
     const signature = this.signatureOf(s);
     const cached = this.pools.get(s.id);
     if (cached && cached.signature === signature) return cached.pool;
@@ -42,7 +44,7 @@ export class DataSourcePoolManager {
       this.pools.delete(s.id);
       await cached.pool.destroy();
     }
-    const pool = new ConnectionPool();
+    const pool = createPool(DRIVER_VENDOR[s.driver]);
     const config: PoolConfig = {
       host: s.host,
       port: s.port,
@@ -70,13 +72,13 @@ export class DataSourcePoolManager {
     return rows;
   }
 
-  private async runReadOnly(pool: ConnectionPool, sql: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> {
+  private async runReadOnly(pool: DatabasePool, sql: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> {
     const result = await pool.queryReadOnly(sql, params);
     if (!result.ok) throw new Error(result.error.message);
     return result.value.rows;
   }
 
-  private async runReadWrite(pool: ConnectionPool, sql: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> {
+  private async runReadWrite(pool: DatabasePool, sql: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> {
     const result = await pool.query(sql, params);
     if (!result.ok) throw new Error(result.error.message);
     return result.value.rows;

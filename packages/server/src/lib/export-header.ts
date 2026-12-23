@@ -2,7 +2,7 @@
 // traced to its record.
 
 import os from 'node:os';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { escapeCsvField } from './csv.js';
 
 export interface ExportHeader {
@@ -12,6 +12,26 @@ export interface ExportHeader {
   readonly exportedAt: string;
   readonly auditRecordId: number;
   readonly reason: string;
+  /** How many rows matched, and how many of them the file holds: the newest, when it holds fewer. */
+  readonly matched?: number;
+  readonly exported?: number;
+}
+
+export interface ExportCount {
+  readonly matched: number;
+  readonly exported: number;
+}
+
+/** The same count for the caller, who may not open the file: the web says when it was cut. */
+export function setCountHeaders(res: Response, { matched, exported }: ExportCount): void {
+  res.setHeader('X-Export-Matched', String(matched));
+  res.setHeader('X-Export-Count', String(exported));
+  res.setHeader('X-Export-Truncated', String(matched > exported));
+}
+
+function countLine({ matched, exported }: ExportHeader): readonly string[] {
+  if (matched === undefined || exported === undefined) return [];
+  return [matched > exported ? `INCOMPLETE: the newest ${String(exported)} of ${String(matched)} that matched` : `complete: all ${String(matched)} that matched`];
 }
 
 export function exportHeader(req: Request, auditRecordId: number, reason: string, now: Date = new Date()): ExportHeader {
@@ -43,6 +63,7 @@ export function csvHeaderLines(header: ExportHeader): string {
     `exported at: ${header.exportedAt}`,
     `audit record: ${String(header.auditRecordId)}`,
     `reason: ${header.reason}`,
+    ...countLine(header),
   ];
   return lines.map((l) => `${escapeCsvField(`# ${l.replace(/[\r\n]+/g, ' ')}`)}\r\n`).join('');
 }

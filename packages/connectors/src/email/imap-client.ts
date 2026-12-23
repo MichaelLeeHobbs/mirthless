@@ -89,6 +89,10 @@ export interface ImapConnectionOptions {
   readonly host: string;
   readonly port: number;
   readonly secure: boolean;
+  /** STARTTLS before the login, so the password never crosses a plaintext connection. */
+  readonly requireTLS: boolean;
+  /** PEM of the CA to trust in place of those that come with Node. */
+  readonly ca?: string | undefined;
   readonly username: string;
   readonly password: string;
 }
@@ -286,6 +290,9 @@ export function createImapClient(options: ImapConnectionOptions): ImapClient {
     host: options.host,
     port: options.port,
     secure: options.secure,
+    // Left out, imapflow takes STARTTLS when it is offered. With `secure` it refuses the setting.
+    ...(options.requireTLS && !options.secure ? { doSTARTTLS: true } : {}),
+    ...(options.ca ? { tls: { ca: options.ca } } : {}),
     auth: { user: options.username, pass: options.password },
     logger: false,
     // The longest text there can be: a larger email could not become a message, and is not downloaded.

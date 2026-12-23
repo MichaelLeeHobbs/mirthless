@@ -1,6 +1,13 @@
 import type { Response } from 'express';
 import { isServiceError } from './service-error.js';
 
+/** Aborts when the caller goes before it has its answer. */
+export function untilCallerLeaves(res: Response): AbortSignal {
+  const left = new AbortController();
+  res.once('close', () => { if (!res.writableFinished) left.abort(); });
+  return left.signal;
+}
+
 export function mapErrorToStatus(error: unknown): number {
   if (isServiceError(error, 'NOT_FOUND')) return 404;
   if (isServiceError(error, 'ALREADY_EXISTS')) return 409;

@@ -1,15 +1,15 @@
-import { Hl7Message, X12Message, parseDelimited, serializeDelimited, trimEndOf, type Hl7Segment, type SegmentPlace } from '@galvanigraph/core-util';
+import { isDeepStrictEqual } from 'node:util';
+import { Hl7Message, X12Message, parseDelimited, serializeDelimited, trimEndOf, xmlDecoder, type Hl7Segment, type SegmentPlace } from '@galvanigraph/core-util';
 import { delimitedOptionsSchema, type DelimitedOptions, type Hl7Options } from '@galvanigraph/core-models';
 import { XMLParser } from 'fast-xml-parser';
-import { buildXmlInOriginalOrder } from './xml-order.js';
+import { DOCTYPE_LIMITS, buildXmlInOriginalOrder } from './xml-order.js';
+import { isMessageObject } from '../sandbox/sandbox-value.js';
+import { readableXml } from './xml-doctype.js';
 import type { Hl7MessageProxy } from '../sandbox/bridge-functions.js';
 
 const HL7_PROXY_BRAND = '__hl7Proxy';
+const WROTE_ENCODING = '__wroteEncoding';
 
-// Inbound XML comes from the network, so entity expansion is explicitly bounded
-// (billion-laughs / quadratic-blowup DoS). Standard entities (&amp; &lt; ...)
-// still decode; DOCTYPE-declared entities are capped in count and expanded size.
-//
 // Element and attribute values are ALWAYS text. Nothing is converted to a number
 // or boolean and nothing is trimmed: "000123" is an MRN, "02134" a ZIP code and
 // "1.0" a dose, and turning them into 123, 2134 and 1 corrupts the message.
@@ -25,14 +25,10 @@ const xmlParser = new XMLParser({
   // content (a leaf), where the whitespace is the value.
   tagValueProcessor: (_name: string, value: string, _path: unknown, _hasAttributes: boolean, isLeaf: boolean): string =>
     (!isLeaf && value.trim() === '' ? '' : value),
-  processEntities: {
-    enabled: true,
-    maxEntityCount: 100,
-    maxEntitySize: 10_000,
-    maxExpansionDepth: 10,
-    maxTotalExpansions: 10_000,
-    maxExpandedLength: 1_000_000,
-  },
+  processEntities: DOCTYPE_LIMITS,
+  entityDecoder: xmlDecoder(),
+  // The library renames an element or attribute called `toString` unless told not to.
+  onDangerousProperty: (name: string): string => name,
 });
 
 export function isHl7MessageProxy(value: unknown): value is Hl7MessageProxy {
@@ -47,6 +43,7 @@ export function createHl7Proxy(msg: Hl7Message): Hl7MessageProxy {
   // The type and control id are getters so they follow a script's edits to MSH.
   const proxy: Record<string, unknown> = {
     [HL7_PROXY_BRAND]: true,
+    get [WROTE_ENCODING](): boolean { return msg.wroteEncoding; },
     get: (path: string): string | undefined => msg.get(path),
     find: (path: string): string | undefined => msg.find(path),
     getRaw: (path: string): string | undefined => msg.getRaw(path),
@@ -219,7 +216,7 @@ export function parseForSandbox(content: string, dataType: string, options?: Dat
       return JSON.parse(content, keepInexactNumbersAsText) as unknown;
     }
     case 'XML': {
-      return xmlParser.parse(content) as unknown;
+      return xmlParser.parse(readableXml(content)) as unknown;
     }
     default:
       return content;
@@ -229,7 +226,7 @@ export function parseForSandbox(content: string, dataType: string, options?: Dat
 function parseXmlOrUndefined(text: string | undefined): unknown {
   if (text === undefined) return undefined;
   try {
-    return xmlParser.parse(text) as unknown;
+    return xmlParser.parse(readableXml(text)) as unknown;
   } catch {
     return undefined;
   }
@@ -243,12 +240,15 @@ function parseXmlOrUndefined(text: string | undefined): unknown {
 export function serializeFromSandbox(value: unknown, dataType: string, original?: string, options?: DataTypeOptions): string {
   if (typeof value === 'string') return value;
   if (value == null) return '';
-  if (isHl7MessageProxy(value) || isX12MessageProxy(value)) return value.toString();
+  if (typeof value === 'object' && isMessageObject(value)) return value.toString();
   if (dataType === 'DELIMITED' && typeof value === 'object') {
     return serializeDelimited(value, options?.delimited ?? DEFAULT_DELIMITED);
   }
   if (dataType === 'XML' && typeof value === 'object') {
-    return buildXmlInOriginalOrder(value, parseXmlOrUndefined(original), original);
+    const before = parseXmlOrUndefined(original);
+    // Not only for speed: a message that could not be written again can still pass unchanged.
+    if (original !== undefined && isDeepStrictEqual(value, before)) return original;
+    return buildXmlInOriginalOrder(value, before, original);
   }
   if (dataType === 'JSON' && typeof value === 'object' && original !== undefined) {
     return stringifyJsonKeepingNumbers(value, original);
@@ -257,18 +257,24 @@ export function serializeFromSandbox(value: unknown, dataType: string, original?
   return String(value);
 }
 
+/** Whether a script gave the message the MSH-2 that it was already read with, and that the original does not have (D-617). */
+function repairsHeader(value: unknown, original: string): boolean {
+  if (!isHl7MessageProxy(value) || (value as unknown as Record<string, unknown>)[WROTE_ENCODING] !== true) return false;
+  return !original.trimStart().slice('MSH|'.length).startsWith(value.get('MSH.2') ?? '');
+}
+
 /**
  * Keeps the original text when the script did not change the message: parsing
- * and re-serializing is not an exact round trip (XML entity and empty-element
+ * and re-serializing is not an exact round trip (XML empty-element and quote
  * spelling, JSON number formatting), so a transformer that only reads the
  * message must not rewrite it.
  */
 export function serializeTransformed(value: unknown, original: string, dataType: string, options?: DataTypeOptions): string {
   const serialized = serializeFromSandbox(value, dataType, original, options);
-  if (typeof value === 'string') return serialized;
+  if (typeof value === 'string' || serialized === original) return serialized;
   try {
     const untouched = serializeFromSandbox(parseForSandbox(original, dataType, options), dataType, original, options);
-    return untouched === serialized ? original : serialized;
+    return untouched === serialized && !repairsHeader(value, original) ? original : serialized;
   } catch {
     // The original is not valid for this data type, so there is nothing to compare with.
     return serialized;

@@ -1,4 +1,5 @@
-import { DatabaseReceiver, type DatabaseReceiverConfig, type PoolConfig, type RawMessage } from '../../../index.js';
+import { stderr } from '@galvanigraph/core-util';
+import { DatabaseReceiver, type DatabasePool, type DatabaseReceiverConfig, type PoolConfig, type RawMessage } from '../../../index.js';
 import { makeMockLogger, type MockLogger } from '../../../__fixtures__/mock-logger.js';
 
 type Row = Readonly<Record<string, unknown>>;
@@ -17,6 +18,7 @@ export async function startSource(
   pool: PoolConfig,
   settings: SourceSettings,
   onRow: (row: Row) => Promise<void> = async () => {},
+  connections?: DatabasePool,
 ): Promise<RunningSource> {
   const rows: Row[] = [];
   const log = makeMockLogger();
@@ -31,7 +33,7 @@ export async function startSource(
     pollingIntervalMs: 100,
     rowFormat: 'JSON',
     ...settings,
-  }, undefined, log.logger);
+  }, connections, log.logger);
   receiver.setDispatcher(async (raw: RawMessage) => {
     const row = JSON.parse(raw.content) as Row;
     rows.push(row);
@@ -46,6 +48,19 @@ export async function startSource(
 export async function stopSource(source: RunningSource | null): Promise<void> {
   await source?.receiver.onStop();
   await source?.receiver.onUndeploy();
+}
+
+/** The pool makes its next commit, and the answer to it is lost. */
+export function losingOneAnswer<T extends DatabasePool>(pool: T): T {
+  const transaction = pool.transaction.bind(pool);
+  let lost = false;
+  pool.transaction = async (fn) => {
+    const result = await transaction(fn);
+    if (lost || !result.ok) return result;
+    lost = true;
+    return { ok: false, value: null, error: stderr(new Error('Connection terminated unexpectedly')) };
+  };
+  return pool;
 }
 
 const gates = new Set<() => void>();

@@ -1,7 +1,7 @@
 export { prepare, type PreparedQuery, type PlaceholderStyle } from './query-builder.js';
 export { ConnectionPool, toPoolConfig, type DatabasePool, type PoolConfig, type QueryResult } from './connection-pool.js';
 export { resultColumns } from './result-columns.js';
-export { skipsLockedRows } from './lock-clause.js';
+export { codeOnly, skipsLockedRows } from './lock-clause.js';
 export { unpollable } from './reads-only.js';
 export { MysqlPool } from './mysql-pool.js';
 export { SqlServerPool } from './sqlserver-pool.js';

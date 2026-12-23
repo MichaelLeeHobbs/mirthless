@@ -32,7 +32,7 @@ The protected record of who signed in, who was refused, who saw patient data, an
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| AUD-PHI-01 | Before anything is sent to the caller, the system shall record each message search in one channel or across channels, message view, message export, attachment download, message sent from the console, script test run that returns a result, event export and backup download. | P1 | Test | Proposed |
+| AUD-PHI-01 | Before anything is sent to the caller, the system shall record each message search in one channel or across channels, message view, message export, attachment download, message sent from the console, test run of a script or a channel that returns a result, event export and backup download. | P1 | Test | Proposed |
 | AUD-PHI-02 | When a record AUD-PHI-01 requires cannot be written within 2 seconds, the system shall refuse the request, send none of the data, and offer no way to go on without the record. | P1 | Test | Proposed |
 | AUD-PHI-03 | The record of a search shall hold the search term as typed, the filters, the total found and the identifier of every message returned, and the record of an export the identifier of every message exported. | P1 | Test | Proposed |
 | AUD-PHI-04 | When a person repeats the same search page or message view within 15 minutes, the system may omit a new record only if every message returned was already recorded for that person and read, and shall otherwise record the newly shown identifiers at once. | P1 | Test | Proposed |

@@ -49,6 +49,10 @@ export class UnmarkedRows {
     return found;
   }
 
+  has(key: string): boolean {
+    return this.entries.has(key);
+  }
+
   hasMoreThan(found: ReadonlyMap<string, number>): boolean {
     return [...this.entries].some(([key, rows]) => rows.length > (found.get(key) ?? 0));
   }

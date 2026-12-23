@@ -8,11 +8,14 @@ import {
   setChannelGroupsSchema,
   channelAccessQuerySchema,
   idSchema,
+  runChannelTestSchema,
 } from '@galvanigraph/core-models';
 import { ChannelController } from '../controllers/channel.controller.js';
 import { ChannelGroupController } from '../controllers/channel-group.controller.js';
 import { requirePermission, scopeToChannel } from '../middleware/permission.middleware.js';
+import { testRunRateLimiter } from '../middleware/rate-limit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
+import { ChannelTestController } from '../controllers/channel-test.controller.js';
 
 const uuidParamsSchema = z.object({
   id: idSchema,
@@ -55,6 +58,15 @@ router.delete(
   requirePermission('channels:delete'),
   validate({ params: uuidParamsSchema }),
   ChannelController.delete
+);
+
+// Runs the channel's code on the server, as a script test run does and under the same limits (D-286, D-603).
+router.post(
+  '/:id/test-cases/run',
+  requirePermission('channels:write'),
+  testRunRateLimiter,
+  validate({ params: uuidParamsSchema, body: runChannelTestSchema }),
+  ChannelTestController.run
 );
 
 // Whether an enabled channel comes back at a restart is deploy control (#225).

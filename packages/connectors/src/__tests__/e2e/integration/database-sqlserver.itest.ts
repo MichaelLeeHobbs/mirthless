@@ -2,12 +2,11 @@ import * as tls from 'node:tls';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { DatabaseDispatcher, DATABASE_VENDOR, SqlServerPool, type DatabaseDispatcherConfig, type PoolConfig } from '../../../index.js';
 import { appendLockClause, unheldRowsReason, withoutLocks } from '../../../database/lock-clause.js';
-import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
+import { gate, losingOneAnswer, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeSqlServer, requireSqlServer } from './gates.js';
 
 const DATABASE = 'itest_db_connector';
-/** A statement is stopped 5 s before this. */
-const STATEMENT_TIMEOUT_MS = 6_500;
+const STATEMENT_TIMEOUT_MS = 1_500;
 const vendor = DATABASE_VENDOR.SQLSERVER;
 
 describeSqlServer('DATABASE on a real SQL Server', () => {
@@ -213,8 +212,8 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
     });
 
-    it('stops a result that keeps coming', async () => {
-      const result = await limited.query('SELECT a.name, b.name AS other FROM sys.all_columns a CROSS JOIN sys.all_columns b', []);
+    it.each(['query', 'queryReadOnly'] as const)('stops a result of %s that keeps coming', async (method) => {
+      const result = await limited[method]('SELECT a.name, b.name AS other FROM sys.all_columns a CROSS JOIN sys.all_columns b', []);
       expect(!result.ok && result.error.message).toContain('stopped after');
     });
 
@@ -270,6 +269,31 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect((await limited.firstReadOnly(query, 10)).ok).toBe(false);
       expect(await doneIds()).toEqual([]);
       expect(await sql("SELECT OBJECT_ID('r') AS r")).toEqual([{ r: null }]);
+    });
+
+    it.each(["EXEC ('SELECT 1 AS a')", 'SELECT 1 AS a; SELECT 2 AS b', 'DECLARE @a INT = 1; SELECT @a AS a', 'SELECT id FROM q FOR JSON PATH', "SELECT id FROM q FOR XML PATH('')"])('says that it takes one SELECT, for %s', async (query) => {
+      const result = await limited.queryReadOnly(query, []);
+      expect(!result.ok && result.error.message).toContain('takes one SELECT');
+    });
+
+    it('changes nothing that a SELECT or a procedure could, and says that it takes one SELECT', async () => {
+      await sql('CREATE SEQUENCE numbers START WITH 1');
+      await sql('CREATE PROCEDURE taken AS SELECT NEXT VALUE FOR numbers AS n');
+      const refused = ['SELECT NEXT VALUE FOR numbers AS n', 'SELECT NEXT /**/ VALUE FOR numbers AS n FROM q', 'EXEC taken', 'taken', '[taken]', "SELECT * FROM OPENQUERY(other, 'DELETE t')", "SELECT * FROM OPENROWSET('MSOLEDBSQL', 'x', 'DELETE t')"];
+      for (const query of refused) {
+        const result = await limited.queryReadOnly(query, []);
+        expect(!result.ok && result.error.message, query).toContain('takes one SELECT');
+      }
+      expect(await sql("SELECT CAST(current_value AS int) AS n FROM sys.sequences WHERE name = 'numbers'")).toEqual([{ n: 1 }]);
+      const named = await limited.queryReadOnly(";WITH x AS (SELECT 'next value for' AS [next value for], 1 AS [openquery (]) SELECT * FROM x", []);
+      expect(named.ok && named.value.rows).toEqual([{ 'next value for': 'next value for', 'openquery (': 1 }]);
+    });
+
+    it('reads FOR JSON and FOR XML in a subquery, and says what else is wrong with a query', async () => {
+      const result = await limited.queryReadOnly("SELECT (SELECT id FROM q WHERE id < @p1 FOR JSON PATH) AS j, (SELECT id FROM q WHERE id = 1 FOR XML PATH('')) AS x", [3]);
+      expect(result.ok && result.value.rows).toEqual([{ j: '[{"id":1},{"id":2}]', x: '<id>1</id>' }]);
+      const wrong = await limited.queryReadOnly('SELECT missing FROM q', []);
+      expect(!wrong.ok && wrong.error.message).toContain('Invalid column name');
     });
 
     it('reads a result of any length, with parameters', async () => {
@@ -357,10 +381,10 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
     it('sends all rows of a function that reads more than one poll takes', async () => {
       await fill(3_000);
       await sql(`CREATE OR ALTER FUNCTION all_due() RETURNS @due TABLE (id INT, urgent BIT) AS
-        BEGIN INSERT @due SELECT id, CASE WHEN id > 1500 THEN 1 ELSE 0 END FROM q WHERE done = 0; RETURN END`);
+        BEGIN INSERT @due SELECT id, CASE WHEN id > 2990 THEN 1 ELSE 0 END FROM q WHERE done = 0; RETURN END`);
       const source = await start({ selectQuery: 'SELECT id FROM dbo.all_due() WHERE urgent = 1 ORDER BY id', updateQuery: 'UPDATE q SET done = 1 WHERE id = ${id}' });
-      await expect.poll(async () => (await doneIds()).length).toBe(1_500);
-      expect(ids(source)).toEqual(Array.from({ length: 1_500 }, (_, i) => i + 1_501));
+      await expect.poll(async () => (await doneIds()).length).toBe(10);
+      expect(ids(source)).toEqual(Array.from({ length: 10 }, (_, i) => i + 2_991));
     });
 
     it('sends a correction that waited for the lock of the poll, of a row that could not be marked before', async () => {
@@ -371,11 +395,95 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       await sql('INSERT q (id) VALUES (4)');
       await expect.poll(() => source.rows.length).toBe(4);
       const corrected = sql("UPDATE q SET note = 'right' WHERE id = 2");
-      await expect.poll(() => sql('SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0')).toHaveLength(1);
+      await expect.poll(() => sql('SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0 AND database_id = DB_ID()')).toHaveLength(1);
       four.open();
       await corrected;
       await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
       expect(source.rows.slice(4)).toEqual([{ id: 2, note: 'right' }]);
+    });
+
+    it.each([
+      ['only reads', 'SELECT id, note FROM q WHERE done = 0 AND id < 3 ORDER BY id'],
+      ['may write', 'EXEC due_orders'],
+    ])('sends a correction that waited for the lock of a poll that lost its connection, and the other row once, for a query that %s (#849)', async (_what, selectQuery) => {
+      await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id, note FROM q WITH (UPDLOCK) WHERE done = 0 AND id < 3 ORDER BY id');
+      const second = gate();
+      const source = await start({ selectQuery, updateQuery: mark }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const corrected = sql("UPDATE q SET note = 'right' WHERE id = 1");
+      const holders = (): Promise<readonly Record<string, unknown>[]> => sql('SELECT blocking_session_id AS id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0 AND database_id = DB_ID()');
+      await expect.poll(holders).toHaveLength(1);
+      await sql(`KILL ${String((await holders())[0]?.['id'])}`);
+      second.open();
+      await corrected;
+
+      await expect.poll(doneIds).toEqual([1, 2]);
+      expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
+    });
+
+    const THROWS_FOR_TWO = "CREATE TRIGGER no_two ON q AFTER UPDATE AS IF EXISTS (SELECT * FROM inserted WHERE id = 2 AND done = 1) THROW 50001, 'not two', 1";
+
+    it.each([
+      ['only reads', 'SELECT id, note FROM q WHERE done = 0 ORDER BY id'],
+      ['may write', 'EXEC due_orders'],
+    ])('sends a correction that waited for the lock of a poll whose next row ended its transaction, for a query that %s (#849)', async (_what, selectQuery) => {
+      await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id, note FROM q WITH (UPDLOCK) WHERE done = 0 ORDER BY id');
+      await sql(THROWS_FOR_TWO);
+      const second = gate();
+      const source = await start({ selectQuery, updateQuery: mark }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const corrected = sql("UPDATE q SET note = 'right' WHERE id = 1");
+      await expect.poll(() => sql('SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0 AND database_id = DB_ID()')).toHaveLength(1);
+      second.open();
+      await corrected;
+
+      await expect.poll(doneIds).toEqual([1, 3]);
+      expect(source.rows.filter((row) => row['id'] === 1)).toEqual([{ id: 1, note: null }, { id: 1, note: 'right' }]);
+      expect(ids(source).filter((id) => id !== 1)).toEqual([2, 3]);
+    });
+
+    it.each([
+      ['only reads', 'SELECT id, note FROM q WHERE done = 0 AND id < 3 ORDER BY id'],
+      ['may write', 'EXEC due_orders'],
+    ])('sends a correction that won a deadlock against the poll, and the other row once, for a query that %s (#849)', async (_what, selectQuery) => {
+      await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id, note FROM q WITH (UPDLOCK) WHERE done = 0 AND id < 3 ORDER BY id');
+      await sql('CREATE TABLE r (id INT PRIMARY KEY, n INT)');
+      await sql('INSERT r VALUES (1, 0)');
+      const second = gate();
+      const updateQuery = 'UPDATE r SET n = n + 1 WHERE ${id} = 2; UPDATE q SET done = 1 WHERE id = ${id}';
+      const source = await start({ selectQuery, updateQuery }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const corrected = sql("SET DEADLOCK_PRIORITY HIGH; BEGIN TRAN; UPDATE r SET n = 10; UPDATE q SET note = 'right' WHERE id = 1; COMMIT");
+      await expect.poll(() => sql('SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0 AND database_id = DB_ID()')).toHaveLength(1);
+      second.open();
+      await corrected;
+
+      await expect.poll(doneIds).toEqual([1, 2]);
+      expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
+    });
+
+    it('sends a row again that was put back after a commit whose answer was lost, for a statement with READPAST that writes (#849)', async () => {
+      const selectQuery = 'UPDATE TOP (100) q WITH (ROWLOCK, READPAST) SET note = NULL OUTPUT inserted.id WHERE done = 0';
+      const source = await start({ selectQuery, updateQuery: mark }, undefined, losingOneAnswer(new SqlServerPool()));
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+      await sql('INSERT q (id) VALUES (4)');
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      await sql('UPDATE q SET done = 0 WHERE id = 1');
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+
+      expect(ids(source)).toEqual([1, 2, 3, 4, 1]);
+      expect(source.log.errors.map(({ msg }) => msg)).toEqual(['Database poll transaction failed']);
+    });
+
+    it.each([waiting, 'EXEC due_orders'])('goes on when several rows end their transaction, for %s', async (selectQuery) => {
+      await fill(8);
+      await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id FROM q WITH (UPDLOCK) WHERE done = 0 ORDER BY id');
+      await sql(THROWS_FOR_TWO.replace('id = 2', 'id < 5'));
+      const source = await start({ selectQuery, updateQuery: mark });
+      await expect.poll(doneIds).toEqual([5, 6, 7, 8]);
+      await sql('INSERT q (id) VALUES (9)');
+      await expect.poll(doneIds).toEqual([5, 6, 7, 8, 9]);
+      expect(ids(source)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     });
 
     it.each([
