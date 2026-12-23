@@ -214,6 +214,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
   it.each([
     ['AUTO_BEFORE', 'its transformer', 'SENT'],
     ['AUTO_AFTER_TRANSFORMER', 'its transformer', 'ERROR'],
+    ['NONE', 'its transformer', 'SENT'],
     ['AUTO_AFTER_TRANSFORMER', 'its destination', 'SENT'],
     ['AUTO_AFTER_DESTINATIONS', 'its destination', 'ERROR'],
   ])('reads what a send that returned would have, for a target that answers by %s and failed in %s: %s', async (targetAnswers, failsIn, status) => {

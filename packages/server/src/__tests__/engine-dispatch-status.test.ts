@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { reportedState, toDispatchStatus, toResponseSource, toSourceOutcome } from '../engine.js';
+import { reportedState, toDispatchStatus, toHandOffOutcome, toResponseSource, toSourceOutcome } from '../engine.js';
 
 const AFTER_SOURCE = ['AUTO_BEFORE', 'AUTO_AFTER_TRANSFORMER'] as const;
 const AFTER_DESTINATIONS = ['AUTO_AFTER_DESTINATIONS', 'POSTPROCESSOR', 'DESTINATION', 'NONE', 'SOMETHING_NEW'] as const;
@@ -59,17 +59,29 @@ describe('toSourceOutcome', () => {
   });
 });
 
+describe('toHandOffOutcome', () => {
+  it.each(['SOURCE', 'DESTINATION'] as const)('tells of no failure and gives no response under NONE (%s)', (errorStage) => {
+    expect(toHandOffOutcome({ messageId: 7, status: 'ERROR', errorStage, response: 'MSA|AE' }, 'NONE'))
+      .toEqual({ messageId: 7, status: 'PROCESSED', destinationFailed: true });
+  });
+
+  it.each(ALL_MODES.filter((m) => m !== 'NONE'))('is what the channel\'s own sender is told under %s', (mode) => {
+    const processed = { messageId: 7, status: 'ERROR', errorStage: 'DESTINATION', response: 'MSA|AE' } as const;
+    expect(toHandOffOutcome(processed, mode)).toEqual(toSourceOutcome(processed, mode));
+  });
+});
+
 describe('reportedState', () => {
   const failed = { processed: true, status: 'ERROR' };
 
   it.each(ALL_MODES)('reads the ERROR of a message whose destinations were tried as a send that returned would, under %s', (responseMode) => {
-    const returned = toDispatchStatus({ status: 'ERROR', errorStage: 'DESTINATION' }, responseMode);
-    expect(reportedState({ ...failed, routed: true, responseMode })).toEqual({ processed: true, status: returned === 'ERROR' ? 'ERROR' : 'SENT' });
+    const { status } = toHandOffOutcome({ messageId: 7, status: 'ERROR', errorStage: 'DESTINATION' }, responseMode);
+    expect(reportedState({ ...failed, routed: true, responseMode })).toEqual({ processed: true, status: status === 'ERROR' ? 'ERROR' : 'SENT' });
   });
 
   it.each(ALL_MODES)('reads the ERROR of a message that reached no destination as one of its source, under %s', (responseMode) => {
-    const returned = toDispatchStatus({ status: 'ERROR', errorStage: 'SOURCE' }, responseMode);
-    expect(reportedState({ ...failed, routed: false, responseMode })).toEqual({ processed: true, status: returned === 'ERROR' ? 'ERROR' : 'SENT' });
+    const { status } = toHandOffOutcome({ messageId: 7, status: 'ERROR', errorStage: 'SOURCE' }, responseMode);
+    expect(reportedState({ ...failed, routed: false, responseMode })).toEqual({ processed: true, status: status === 'ERROR' ? 'ERROR' : 'SENT' });
   });
 
   it('keeps an ERROR when the response mode is not known', () => {

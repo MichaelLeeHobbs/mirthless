@@ -1082,10 +1082,10 @@ if (!r.success) throw new Error(r.error);
 - In a JavaScript destination that queues, a script that throws there is run again at each retry, and each run makes another message in the target. That is what every such error did until now; without the line, the target gets the message once.
 - It still throws when there is no answer: the target is not started, or did not store the message.
 
-**A target that answers early keeps its later errors to itself.** That is a target with response mode "On receipt", which reports no error of a message it stored, or "After source transformer", which reports none of its destinations or its postprocessor. For such an error `routeMessage` gives `success: true`, and a CHANNEL destination reads SENT.
+**A target that answers early, or not at all, keeps its errors to itself.** That is a target with response mode "On receipt" or "None", which reports no error of a message it stored, or "After source transformer", which reports none of its destinations or its postprocessor. For such an error `routeMessage` gives `success: true`, and a CHANNEL destination reads SENT. "None" gives no `response` either; it was treated as "After destinations" until now, and still is for the sender of the target's own source.
 
 - The sending channel then shows no error and raises no alert, and its own sender gets no error. The target needs an alert of its own: look at each channel that receives messages from another and has one of these response modes, and add one, or set its response mode to "After destinations".
-- It was like this until 2026-11-25 for CHANNEL destinations and until 2026-12-22 for `routeMessage`. Only builds after those dates showed such an error in the sending channel.
+- But for "None", it was like this until 2026-11-25 for CHANNEL destinations and until 2026-12-22 for `routeMessage`. Only builds after those dates showed such an error in the sending channel.
 
 A CHANNEL destination whose target reports the error reads ERROR as before, and no queue sends it again.
 

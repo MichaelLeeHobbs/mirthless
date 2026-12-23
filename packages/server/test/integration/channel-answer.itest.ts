@@ -78,7 +78,7 @@ describeIntegration('What a target channel answers to the channel that hands it 
 
   const send = async (channelId: string): Promise<void> => { unwrap(await engineMod.getEngine().sendMessage(channelId, 'order')); };
 
-  const answerOf = (name: string): string => `const r = await routeMessage('${name}', rawData); return JSON.stringify({ success: r.success, filtered: r.filtered, error: r.error });`;
+  const answerOf = (name: string): string => `const r = await routeMessage('${name}', rawData); return JSON.stringify({ success: r.success, filtered: r.filtered, error: r.error, response: r.response });`;
 
   it('tells a script of the error, once: a queue makes no second message in the target when the script goes on', async () => {
     const { id, name } = await target('AUTO_AFTER_DESTINATIONS');
@@ -90,7 +90,7 @@ describeIntegration('What a target channel answers to the channel that hands it 
     expect(await messagesIn(id)).toBe(1);
     const destination = await destinationOf(from);
     expect(destination?.status).toBe('SENT');
-    expect(JSON.parse(destination!.response!)).toEqual({ success: false, filtered: false, error: expect.stringMatching(/^Channel "itest-582-target-.*" recorded message \d+ with an ERROR status$/) });
+    expect(JSON.parse(destination!.response!)).toEqual({ success: false, filtered: false, response: '1', error: expect.stringMatching(/^Channel "itest-582-target-.*" recorded message \d+ with an ERROR status$/) });
   });
 
   it('runs a script again from the queue when it throws on the error, as on any other', async () => {
@@ -103,7 +103,11 @@ describeIntegration('What a target channel answers to the channel that hands it 
     expect((await destinationOf(from))?.status).toMatch(/^(QUEUED|PENDING)$/);
   });
 
-  it.each(['AUTO_BEFORE', 'AUTO_AFTER_TRANSFORMER'])('tells a script of a success when the target answers before its destinations (%s)', async (responseMode) => {
+  it.each([
+    ['answers before its destinations', 'AUTO_BEFORE', { response: '1' }],
+    ['answers before its destinations', 'AUTO_AFTER_TRANSFORMER', { response: '1' }],
+    ['sends no response', 'NONE', {}],
+  ])('tells a script of a success when the target %s (%s)', async (_what, responseMode, response) => {
     const { id, name } = await target(responseMode);
     const from = await sender(script('To target', answerOf(name)));
 
@@ -111,7 +115,7 @@ describeIntegration('What a target channel answers to the channel that hands it 
 
     const destination = await destinationOf(from);
     expect(destination?.status).toBe('SENT');
-    expect(JSON.parse(destination!.response!)).toEqual({ success: true, filtered: false });
+    expect(JSON.parse(destination!.response!)).toEqual({ success: true, filtered: false, ...response });
     expect(await messagesIn(id)).toBe(1);
   });
 
@@ -132,6 +136,7 @@ describeIntegration('What a target channel answers to the channel that hands it 
   it.each([
     ['AUTO_BEFORE', 'SENT'],
     ['AUTO_AFTER_TRANSFORMER', 'SENT'],
+    ['NONE', 'SENT'],
     ['AUTO_AFTER_DESTINATIONS', 'ERROR'],
   ])('makes a Channel Writer to a target that answers by %s read %s, with one message there', async (responseMode, status) => {
     const { id } = await target(responseMode);
