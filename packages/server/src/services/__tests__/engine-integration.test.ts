@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { bundleOf } from '../../../test/deployment-bundle.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const mockAlertManager = {
   loadAlerts: vi.fn(),
@@ -447,7 +448,7 @@ describe('EngineManager', () => {
       let ended = false;
 
       const sending = send('', 'hello', { channelId: 'ch', messageId: 7, metaDataId: 1, dataType: 'RAW', maps: { channelMap: {}, connectorMap: {}, responseMap: {} } }).then(() => { ended = true; });
-      await vi.waitFor(() => { expect(MessageService.storeContent).toHaveBeenCalledWith(expect.anything(), 7, 1, 14, JSON.stringify({ runs: [run], runsLeftOut: 0 }), 'JSON', false); });
+      await vi.waitFor(() => { expect(MessageService.storeContent).toHaveBeenCalledWith(expect.anything(), 7, 1, 14, JSON.stringify({ runs: [run], runsLeftOut: 0 }), 'JSON', false); }, UNIT_WAIT);
       expect(ended).toBe(false);
       stored();
       await sending;
