@@ -39,7 +39,7 @@ function Row({ item, destinations, onOpenMessage }: { readonly item: ReprocessIt
       <TableCell>{link(item.messageId)}</TableCell>
       {item.metaDataId !== null && <TableCell>{destinations.find((d) => d.metaDataId === item.metaDataId)?.name ?? `Destination ${String(item.metaDataId)}`}</TableCell>}
       <TableCell><StatusChip label={label} level={level} /></TableCell>
-      <TableCell>{item.newMessageId !== null ? link(item.newMessageId) : item.reason ?? ''}</TableCell>
+      <TableCell sx={{ minWidth: 200, overflowWrap: 'anywhere' }}>{item.newMessageId !== null ? link(item.newMessageId) : item.reason ?? ''}</TableCell>
     </TableRow>
   );
 }

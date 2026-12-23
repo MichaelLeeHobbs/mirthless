@@ -79,7 +79,7 @@ export function ReprocessDialog({ channelId, selection, selected, destinations, 
         />
         {found && <ReprocessDryRun preview={found} whole={choice.destinations === null} />}
         {mustType && (
-          <TextField label={`Type ${String(found.items)} to confirm`} size="small" value={typed} disabled={busy} sx={{ width: { sm: 260 } }} onChange={(e) => { setTyped(e.target.value); }} />
+          <TextField autoFocus label={`Type ${String(found.items)} to confirm`} size="small" value={typed} disabled={busy} sx={{ width: { sm: 260 } }} onChange={(e) => { setTyped(e.target.value); }} />
         )}
         {(preview.error ?? start.error) && <Alert severity="error">{(preview.error ?? start.error)?.message}</Alert>}
       </DialogContent>

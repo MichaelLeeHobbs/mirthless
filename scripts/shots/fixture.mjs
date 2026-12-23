@@ -1,7 +1,7 @@
 // Fake API for `pnpm shots`. No real PHI: every name, id and message here is made up.
 //
 // `route(pathname, search, method)` returns the `data` for the standard
-// { success: true, data } envelope, or `undefined` for an empty list. Add a
+// { success: true, data } envelope, or `undefined` for an empty list (`null` stays null). Add a
 // branch here when a page needs data it doesn't get yet.
 
 import { PERMISSIONS } from '../../packages/core-models/dist/index.js';
@@ -478,6 +478,12 @@ export function route(pathname, search) {
   if (p === '/channels/c1/messages' || p === '/channels/c5/messages') return { items: messages, total: 48211, limit: 25, offset: 0 };
   const opened = messages.find((m) => p === `/channels/c1/messages/${String(m.messageId)}` || p === `/channels/c5/messages/${String(m.messageId)}`);
   if (opened) return { ...opened, serverId: 'server-01', lineage: { original: opened.messageId === 48211 ? { messageId: 48102, stored: true } : null, later: [], moreLater: false }, connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? (opened.messageId === 48211 ? { raw: HL7_RAW, transformed: HL7_TRANSFORMED, scriptLog: SCRIPT_LOG } : { scriptLog: SCRIPT_LOG }) : STORED_ANSWER })) };
+  if (/^\/channels\/[^/]+\/reprocess-jobs\/latest$/.test(p)) return null;
+  if (p === '/channels/c1/reprocess-jobs/j1/items') {
+    const FAILURES = { 48210: 'The raw content of this message was pruned, so it cannot be reprocessed', 48209: 'The image of this message is gone. Put it back under /var/lib/galvanigraph/dicom/1.2.840.113619.2.55.3.604688119.868.1234567890.1.dcm to reprocess it' };
+    const items = messages.map(({ messageId }, i) => ({ messageId, metaDataId: null, state: FAILURES[messageId] ? 'FAILED' : i < 8 ? 'DONE' : 'WAITING', newMessageId: FAILURES[messageId] || i >= 8 ? null : 48300 + i, reason: FAILURES[messageId] ?? null }));
+    return { items, total: 3120 };
+  }
   if (p === '/messages') {
     const items = search.includes('status=ERROR') ? traffic.filter((t) => t.status === 'ERROR') : traffic;
     return { items, total: items.length, limit: 25, offset: 0 };
