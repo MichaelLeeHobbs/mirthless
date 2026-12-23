@@ -30,6 +30,7 @@ import { stripRedactedProperties } from '../lib/secret-redaction.js';
 import { numberError, planImport, type ImportedRow, type ImportPlan, type ImportTarget, type StoredDestination } from '../lib/import-destinations.js';
 import { overwriteProperties } from '../lib/stored-credentials.js';
 import { withCopies } from '../lib/import-copies.js';
+import { endPurge } from '../lib/image-removals.js';
 import { MessageService } from './message.service.js';
 import {
   channels,
@@ -338,6 +339,8 @@ interface BroughtBack {
   readonly oldName: string;
   readonly undelivered: number;
   readonly inGroup: boolean;
+  /** Whether DICOM images of messages that were purged may still be in its storage folder. */
+  readonly purgedImages: boolean;
 }
 
 interface KeptMessages {
@@ -359,24 +362,26 @@ async function keptMessages(tx: ImportTx, channelId: string): Promise<KeptMessag
  * A channel in no group stays in none: a group's people would get its kept messages, which only
  * someone who holds what they do may give them, and placing a new channel does not check that.
  */
-async function finishBringingBack(tx: ImportTx, channelId: string, kept: KeptMessages): Promise<Pick<BroughtBack, 'undelivered' | 'inGroup'>> {
+async function finishBringingBack(tx: ImportTx, channelId: string, kept: KeptMessages): Promise<Pick<BroughtBack, 'undelivered' | 'inGroup' | 'purgedImages'>> {
   await tx.update(channelDeployments).set({ undeployedAt: new Date() })
     .where(and(eq(channelDeployments.channelId, channelId), isNull(channelDeployments.undeployedAt)));
+  const purgedImages = await endPurge(tx, channelId);
   // Postgres refuses a partition for rows that are in the default one, where a channel without partitions has them.
   if (!kept.any) await createPartitions(tx, channelId);
-  return { undelivered: kept.undelivered, inGroup: (await groupsOf(tx, channelId)).length > 0 };
+  return { undelivered: kept.undelivered, inGroup: (await groupsOf(tx, channelId)).length > 0, purgedImages };
 }
 
-function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt, oldName, undelivered, inGroup }: BroughtBack): void {
+function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt, oldName, undelivered, inGroup, purgedImages }: BroughtBack): void {
   const named = oldName === entry.name ? '' : `, then named "${oldName}",`;
   const groups = inGroup ? 'in the channel groups it was in' : 'in no channel group, as before';
   run.notices.push(`Channel "${entry.name}"${named} was deleted here on ${deletedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC and is back under its ID, with the messages that were kept, ${groups}`
-    + (undelivered === 0 ? '' : `. Messages not delivered yet: ${String(undelivered)}. Once it is deployed and started, it goes on with those its destinations can still take, however old they are`));
+    + (undelivered === 0 ? '' : `. Messages not delivered yet: ${String(undelivered)}. Once it is deployed and started, it goes on with those its destinations can still take, however old they are`)
+    + (purgedImages ? '. The DICOM images of its messages that were purged were not all removed yet, and now stay in its storage folder until someone removes them' : ''));
   emitEvent({
     level: 'INFO', name: EVENT_NAME.CHANNEL_UNDELETED, outcome: 'SUCCESS',
     userId: run.context?.userId ?? null, channelId: entry.id,
     serverId: null, ipAddress: run.context?.ipAddress ?? null,
-    attributes: { channelName: entry.name, deletedAt: deletedAt.toISOString(), undelivered },
+    attributes: { channelName: entry.name, deletedAt: deletedAt.toISOString(), undelivered, ...(purgedImages ? { purgedImages } : {}) },
   });
 }
 
