@@ -54,7 +54,7 @@ The Docker healthcheck for the server container uses `/health/live` (see
 Channel scripts run in child processes of the server, so one that loops, uses too much memory or crashes takes neither the server nor another channel with it (D-574). In `ps` they are `node … script-process.js` under the server's process.
 
 - **How many:** three for each core but one, at least 6 and at most 18, and no more than one for each 96 MB of memory, but never fewer than 3. They start when they are needed, and an unused one ends after 30 seconds, except the last. One channel computes in at most a third of them, so its scripts wait for each other before they take the place of other channels.
-- **Memory:** a process takes about 50 MB and may grow by the limit for scripts: a quarter of the memory of the container or computer, between 256 and 1,024 MB, or `SCRIPT_MEMORY_LIMIT_MB`. The one that goes over is ended. The limit is for one process, so several large scripts at once can take more than the container has. The kernel then ends a script's process before the server.
+- **Memory:** a process takes about 50 MB and may grow by the limit for scripts: a quarter of the memory of the container or computer, between 256 and 1,024 MB, or `SCRIPT_MEMORY_LIMIT_MB`. The one that goes over is ended. The limit is for one process, so several large scripts at once can take more than the container has, and scripts that share a process while they wait for calls share its limit. The kernel then ends a script's process before the server.
 - **A script that was ended** makes its message an ERROR with the reason, and the log has the line `A process for scripts ended` with `reason` `memory`, `time` or `unexpected`. A process that several scripts shared, because they waited for calls, ends all of them. No queue sends such a message again by itself, because the script may have sent something already: look at what it did, then reprocess it.
 - **When to act:** a script that needs the memory needs a higher `SCRIPT_MEMORY_LIMIT_MB` and a container with that much more. `A process for scripts could not be started` means that the machine is out of memory or processes; messages that need a script fail while none can be started.
 
@@ -266,7 +266,7 @@ Levers that dominate resource use:
 - **Script timeout** (`scriptTimeoutSeconds`, default 30) bounds CPU per message in the
   sandbox, and `SCRIPT_MEMORY_LIMIT_MB` the memory of a script
   ([above](#scripts-run-in-processes-of-their-own)).
-- **Node heap** — watch `memory.heapUsed` from `/health`; raise the container limit /
+- **Node heap** — watch `memory.heapUsed` from `/health` (the server's own, without its script processes); raise the container limit /
   `--max-old-space-size` if you run large batches or DICOM (100 MB+ objects).
 
 Because it's single-instance, plan a maintenance window for restarts/upgrades rather than

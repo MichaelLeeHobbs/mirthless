@@ -19,7 +19,7 @@ skipped the pipeline. The destination queues on failure with 3 retries.
 
 Every minute it prints one JSON line: messages sent and acknowledged, ACK codes, errors,
 messages the sink received, duplicates, untransformed messages, the server's stored-message
-total, ACK latency percentiles, and server RSS (with `--server-pid`). At the end it drains
+total, ACK latency percentiles, and the RSS of the server and of its script processes together (with `--server-pid`). At the end it drains
 for up to two minutes and fails (exit 1) if any acknowledged message never reached the sink,
 arrived twice, arrived untransformed, or was not stored.
 

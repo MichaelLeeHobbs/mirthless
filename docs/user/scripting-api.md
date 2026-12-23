@@ -14,7 +14,7 @@ exposed** to your scripts, sourced from `packages/engine/src/sandbox/sandbox-exe
 >
 > - One that reaches the channel's script timeout fails, and its message is an ERROR. One that does not stop then is ended 5 seconds later.
 > - One that uses more memory than the server allows for scripts is ended, and its message is an ERROR. Unless `SCRIPT_MEMORY_LIMIT_MB` is set, the limit is a quarter of the server's memory, between 256 and 1,024 MB.
-> - A script may leave 134 million characters in its message, its maps and what it returns together. It may wait for 10,000 calls at once (`dbQuery`, `httpFetch` and the like), which may carry as many characters together.
+> - What a script leaves in its message, its maps and what it returns may take 256 MB of the server's memory together: about 130 million characters of text, or 5 million small values in lists. A server with less than 3 GB of memory for its own data allows less, and the error says how much. A script may wait for 10,000 calls at once (`dbQuery`, `httpFetch` and the like), which may take as much together.
 > - A script that was ended may have sent something before, so no queue tries its message again. Look at what it did, then reprocess the message yourself.
 >
 > Channel scripts are isolated on a best-effort basis. The sandbox blocks accidental and casual access to the host, but it is not a security boundary. Treat anyone who can create or edit a channel, code template or global script as able to run code on the GalvaniGraph server.
