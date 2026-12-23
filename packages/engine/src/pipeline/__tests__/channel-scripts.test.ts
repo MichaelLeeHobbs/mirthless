@@ -385,6 +385,16 @@ describe('response to the sender', () => {
     expect(JSON.parse(response ?? '')).toEqual({ status: 'ok', count: 2 });
   });
 
+  it('is HL7 text when the postprocessor returns a parsed HL7 message (#559)', async () => {
+    const response = await respond({
+      responseSource: { kind: 'POSTPROCESSOR' },
+      scripts: { postprocessor: { code: 'const ack = parseHL7(createACK(rawData, "AA")); return ack;' } },
+    });
+    expect(response).toBeDefined();
+    expect(response).toMatch(/^MSH\|[\s\S]*\rMSA\|AA/);
+    expect(response).not.toContain('__hl7Proxy');
+  });
+
   it('is absent when the postprocessor returns nothing, so the source falls back to its own ACK', async () => {
     const response = await respond({
       responseSource: { kind: 'POSTPROCESSOR' },
