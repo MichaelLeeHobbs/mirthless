@@ -300,7 +300,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
     const before = await mods.pool.query<{ id: string }>('SELECT id FROM channels WHERE name = $1', [file.name]);
     expect(await importFile(file, 'CREATE_NEW')).toEqual({
       created: 1, updated: 0, skipped: 0, errors: [],
-      notices: [`Channel "${file.name}" has no value for credentials that the file does not show: the source (auth); destination "Archive" (password); destination "To API" (headers, basicAuth). Enter them before you deploy it: some connectors send without one`],
+      notices: [`Channel "${file.name}" has no value for credentials that the file does not show: the source (auth); destination "Archive" (password); destination "To API" (auth, headers). Enter them before you deploy it: some connectors send without one`],
     });
     const after = await mods.pool.query<{ id: string }>('SELECT id FROM channels WHERE name = $1', [file.name]);
     const copies = after.rows.map((r) => r.id).filter((id) => !before.rows.some((r) => r.id === id));
@@ -327,7 +327,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
       const before = await exportOf();
       await forget();
       const { notices } = await importFile(file);
-      expect(notices).toEqual([expect.stringContaining('the source (auth); destination "Archive" (password); destination "To API" (headers, basicAuth)')]);
+      expect(notices).toEqual([expect.stringContaining('the source (auth); destination "Archive" (password); destination "To API" (auth, headers)')]);
       expect(await exportOf()).toEqual(before);
       expect((await importFile(await exportedFile())).notices).toEqual(notices);
       expect(await exportOf()).toEqual(before);
@@ -351,7 +351,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
         destinations: detail.destinations.map((d) => (d.name === 'To API' ? { ...d, properties: { ...d.properties, headers: { Accept: 'text/plain' } } } : d)),
       }), actor));
       expect((await exportedFile()).destinations[1]?.properties).toEqual({
-        ...HTTP, headers: { Accept: 'text/plain', Authorization: '__REDACTED__' }, basicAuth: { username: 'svc', password: '__REDACTED__' },
+        ...HTTP, headers: { Accept: 'text/plain', Authorization: '__REDACTED__' }, auth: { type: 'BASIC', username: 'svc', password: '__REDACTED__' },
       });
     });
 
