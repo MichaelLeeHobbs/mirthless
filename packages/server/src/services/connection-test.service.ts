@@ -360,7 +360,8 @@ async function testFile(directory: string, access: number): Promise<ConnectionTe
 async function testDatabase(settings: z.output<typeof SOURCE_SCHEMAS.DATABASE> | z.output<typeof DEST_SCHEMAS.DATABASE>): Promise<ConnectionTestResult> {
   const { host, database } = settings;
   const { vendor, port } = databaseTarget(settings);
-  await assertHostAllowed(host);
+  // SQL Server's `server\INSTANCE`.
+  await assertHostAllowed(host.split('\\', 1)[0] ?? host);
 
   const start = performance.now();
   const pool = poolFactory(vendor);

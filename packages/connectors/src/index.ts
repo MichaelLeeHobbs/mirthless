@@ -67,6 +67,7 @@ export {
   prepare,
   ConnectionPool,
   MysqlPool,
+  SqlServerPool,
   DatabaseReceiver,
   DatabaseDispatcher,
   UPDATE_MODE,

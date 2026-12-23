@@ -1,9 +1,11 @@
 import { DATABASE_VENDOR, type DatabaseVendor } from './database-vendor.js';
+import { readsPast, unheldReason, withClaims, withoutHints } from './sqlserver-locks.js';
 
 /** What a comment or a quoted text starts with. MySQL escapes with a backslash, PostgreSQL only in E'' strings. */
 const OPENERS: Readonly<Record<DatabaseVendor, RegExp>> = {
   [DATABASE_VENDOR.POSTGRESQL]: /--|\/\*|\b[eE]'|['"]|\$\w*\$/g,
   [DATABASE_VENDOR.MYSQL]: /--(?=\s|$)|#|\/\*|['"`]/g,
+  [DATABASE_VENDOR.SQLSERVER]: /--|\/\*|['"[]/g,
 };
 /**
  * What stands before the parenthesis of a query whose rows are the outer query's: a CTE, a derived table, a query in
@@ -31,6 +33,18 @@ function quoteEnd(sql: string, from: number, quote: string, escapes: boolean): n
   return doubled;
 }
 
+/** On SQL Server a comment can hold others. */
+function nestedCommentEnd(sql: string, from: number): number | null {
+  const marks = /\/\*|\*\//g;
+  marks.lastIndex = from;
+  let depth = 1;
+  for (let mark = marks.exec(sql); mark !== null; mark = marks.exec(sql)) {
+    depth += mark[0] === '/*' ? 1 : -1;
+    if (depth === 0) return marks.lastIndex;
+  }
+  return null;
+}
+
 /** The last place of each `$tag$`, so that one without an end is not looked for in the rest of the text. */
 function lastDollarQuotes(sql: string): ReadonlyMap<string, number> {
   return new Map(Array.from(sql.matchAll(/\$(?=(\w*\$))/g), (m) => [`$${m[1] ?? ''}`, m.index]));
@@ -44,11 +58,12 @@ function endOf(sql: string, at: number, opener: string, vendor: DatabaseVendor, 
     return line === -1 ? sql.length : line;
   }
   if (opener === '/*') {
+    if (vendor === DATABASE_VENDOR.SQLSERVER) return nestedCommentEnd(sql, from);
     const close = sql.indexOf('*/', from);
     return close === -1 ? null : close + 2;
   }
   if (opener.startsWith('$')) return (dollars.get(opener) ?? -1) < from ? null : sql.indexOf(opener, from) + opener.length;
-  const quote = opener.slice(-1);
+  const quote = opener === '[' ? ']' : opener.slice(-1);
   return quoteEnd(sql, from, quote, opener.length > 1 || (vendor === DATABASE_VENDOR.MYSQL && quote !== '`'));
 }
 
@@ -157,6 +172,7 @@ function structureOf(code: string): { readonly parentheses: readonly Parenthesis
 export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = DATABASE_VENDOR.POSTGRESQL): string {
   const trimmed = selectQuery.trim();
   const code = wordsOnly(trimmed, vendor);
+  if (vendor === DATABASE_VENDOR.SQLSERVER) return withClaims(trimmed, code);
   // A comment at the end would hide a clause put after it.
   const sql = trimmed.slice(0, codeLength(trimmed, vendor));
   if (/\bfor\s+update\b/i.test(code)) return sql;
@@ -181,12 +197,14 @@ const LOCK_CLAUSE = /\bfor\s+(?:no\s+key\s+update|key\s+share|update|share)\b(?:
 
 /** Whether the query leaves out the rows that another transaction holds. */
 export function skipsLockedRows(query: string, vendor: DatabaseVendor): boolean {
-  return /\bskip\s+locked\b/i.test(wordsOnly(query, vendor));
+  const code = wordsOnly(query, vendor);
+  return vendor === DATABASE_VENDOR.SQLSERVER ? readsPast(code) : /\bskip\s+locked\b/i.test(code);
 }
 
 /** The query without its locks: also the rows that another transaction holds, and a read-only transaction takes it. */
 export function withoutLocks(lockingQuery: string, vendor: DatabaseVendor): string {
   const code = wordsOnly(lockingQuery, vendor);
+  if (vendor === DATABASE_VENDOR.SQLSERVER) return withoutHints(lockingQuery, code);
   let all = '';
   let copied = 0;
   for (const found of code.matchAll(LOCK_CLAUSE)) {
@@ -226,7 +244,9 @@ const COMBINES = /\b(?:union|intersect|except)\b/i;
  * FROM is not seen.
  */
 export function unheldRowsReason(selectQuery: string, vendor: DatabaseVendor = DATABASE_VENDOR.POSTGRESQL): string | null {
-  const code = wordsOnly(appendLockClause(selectQuery, vendor), vendor);
+  const claiming = appendLockClause(selectQuery, vendor);
+  const code = wordsOnly(claiming, vendor);
+  if (vendor === DATABASE_VENDOR.SQLSERVER) return unheldReason(claiming, code);
   if (!SELECTS.test(code)) return null;
   const { parentheses, locks } = structureOf(code);
   const held = heldBy(locks.filter((lock) => CLAIMS.test(lock.text)));

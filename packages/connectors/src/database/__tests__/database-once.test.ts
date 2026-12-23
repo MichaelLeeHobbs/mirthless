@@ -272,6 +272,7 @@ describe('A database source that marks once per poll', () => {
     it('refuses a query that skips locked rows, which the statement would mark', async () => {
       expect(await deploy({ selectQuery: 'SELECT id FROM t FOR UPDATE skip  locked' })).toContain('selectQuery has SKIP LOCKED');
       expect(await deploy({ selectQuery: "SELECT id FROM t WHERE note <> 'skip locked' FOR UPDATE" })).toBeNull();
+      expect(await deploy({ vendor: 'sqlserver', selectQuery: 'SELECT id FROM t WITH (READPAST)' })).toContain('selectQuery has READPAST');
     });
 
     it('needs a statement', async () => {
