@@ -22,8 +22,7 @@ export async function replaceEarlierAnswer(
   const flagged = charsetError === undefined
     ? undefined
     : await store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE_ERROR, charsetError, 'TEXT');
-  const left = [CONTENT_TYPE.RESPONSE_TRANSFORMED, CONTENT_TYPE.PROCESSING_ERROR, ...(flagged ? [] : [CONTENT_TYPE.RESPONSE_ERROR])];
-  const removed = await store.removeContent?.(channelId, messageId, metaDataId, ...left);
   if (flagged && !flagged.ok) return flagged;
-  return removed ?? { ok: true, value: undefined, error: null } as Result<void>;
+  const left = [CONTENT_TYPE.RESPONSE_TRANSFORMED, CONTENT_TYPE.PROCESSING_ERROR, ...(flagged ? [] : [CONTENT_TYPE.RESPONSE_ERROR])];
+  return await store.removeContent?.(channelId, messageId, metaDataId, ...left) ?? { ok: true, value: undefined, error: null } as Result<void>;
 }

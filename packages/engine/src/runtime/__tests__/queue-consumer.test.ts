@@ -290,8 +290,9 @@ describe('QueueConsumer', () => {
       it.each([
         ['a flag that was not saved', 'storeContent', 'Bytes could not be read'],
         ['an older flag that was not removed', 'removeContent', undefined],
+        ['an older transformed response that was not removed beside a new flag', 'removeContent', 'Bytes could not be read'],
       ] as const)('alerts on %s, because the message then says something wrong of its answer', async (_name, write, charsetError) => {
-        const fails = vi.fn().mockImplementation((...args: readonly unknown[]) => Promise.resolve(args.slice(3).includes(CONTENT_TYPE.RESPONSE_ERROR) ? fail('db down') : ok(undefined)));
+        const fails = vi.fn().mockImplementation((...args: readonly unknown[]) => Promise.resolve(args.slice(3).some((arg) => arg === CONTENT_TYPE.RESPONSE_ERROR || arg === CONTENT_TYPE.RESPONSE_TRANSFORMED) ? fail('db down') : ok(undefined)));
         const store: MessageStore = { ...makeStore(), removeContent: vi.fn().mockResolvedValue(ok(undefined)), [write]: fails };
         const onError = vi.fn().mockResolvedValue(undefined);
         queue(store, 0);
