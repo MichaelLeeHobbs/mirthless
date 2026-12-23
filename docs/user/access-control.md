@@ -7,7 +7,8 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 | Capability | Supported | Notes |
 |---|---|---|
 | Local accounts | Yes | An admin creates each account. There is no self-registration. Passwords are stored as bcrypt hashes (cost 12); one of 72 bytes or more is reduced to a digest first, because bcrypt reads only 72. |
-| SSO (OIDC, SAML) | No | |
+| Single sign-on by OpenID Connect | Yes | At one provider, such as Microsoft Entra ID, for accounts that an administrator linked. Passwords keep working, and single sign-on cannot be required. See [Single sign-on](#single-sign-on). |
+| Single sign-on by SAML | No | |
 | LDAP or Active Directory | No | |
 | Multi-factor authentication | No | |
 | API keys | Yes | A machine caller sends `Authorization: Bearer gf_<keyId>_<secret>`. Each key holds chosen permissions on every channel or on chosen channel groups, until a required end time, within what its issuer holds; see [API keys](#api-keys). They are issued and managed on the API keys page (Administration), or through `/api/v1/api-keys`. |
@@ -40,13 +41,41 @@ Someone with access to the server's shell can let one administrator back in, by 
 docker compose -f docker/docker-compose.prod.yml exec server node packages/server/dist/commands/recover-admin.js <username>
 ```
 
-It enables and unlocks that account, ends its sessions and prints a one-time password, which the person must change when they sign in. It works while the server runs, refuses a user who does not hold the admin role, and changes no other account. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in; when that cannot be written, nothing is changed. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover <username>`.
+It enables and unlocks that account, removes its [single sign-on links](#single-sign-on), ends its sessions and prints a one-time password, which the person must change when they sign in. It works while the server runs, refuses a user who does not hold the admin role, and changes no other account. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in; when that cannot be written, nothing is changed. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover <username>`.
 
 If the sign-in page then says that there were too many attempts, the new password is still good: the wrong ones typed before count against the network address for up to 15 minutes, and the command cannot clear that count. Wait, or sign in from another address. If the command says that it failed and may have taken effect, run it again.
 
 API keys that the administrator made keep working. If the account was misused, and the password not just forgotten, look at those too.
 
 To be ready for it, a site needs to know beforehand who may open a shell on the server, and the username of an administrator. Write both down where they can be found when nobody can sign in. The seed makes one named `admin`.
+
+## Single sign-on
+
+People can sign in with their account at an OpenID Connect provider, such as Microsoft Entra ID, Okta or Keycloak. A button for it is then on the sign-in page, under the password. Roles and assignments stay here: nothing is read from the provider's groups.
+
+**Setting it up**
+
+1. On the Settings page, under **Single sign-on**, copy the redirect URI. It is made of `FRONTEND_URL`, so set that first to the address people open.
+2. Register an application at the provider: a web application with a client secret and that redirect URI. At Microsoft Entra ID that is **App registrations**, **New registration**, accounts in this organizational directory only, platform **Web**; then **Certificates & secrets**, **New client secret**.
+3. Back on the Settings page, enter the issuer, the client ID and the client secret, and turn it on. For Entra the issuer is `https://login.microsoftonline.com/<tenant ID>/v2.0`, the client ID is the application's, and the secret is its value, not its ID. The server asks the provider before it saves, and refuses an issuer that lets people of any organization in (`common`, `organizations`, `consumers`).
+4. Link the people: edit a user, and enter their ID at the provider under **Single sign-on**. Someone who tries before they are linked is refused, and the sign-in page shows them the ID to give to you. For Entra it is the **Object ID** of the user. For other providers it is the `sub`.
+
+**Who gets in.** Only the enabled account that is linked to the person's ID at that issuer. An email address or a username at the provider never decides it, because some providers let people change those themselves. An ID belongs to one account, and an account has one ID for each issuer. A link is made with `users:write` by someone who may give the account all of its access, never for one's own account, and both making and removing one are in the audit log (`IDENTITY_LINKED`, `IDENTITY_UNLINKED`). So are each sign-in (`USER_LOGIN`, with `method` `oidc`) and each refused one, with the reason, also one that came to a browser which did not start it.
+
+**Check the provider when you link someone.** The user's page names the issuer that a new link is for. Whoever runs that server decides who the ID belongs to, so be sure that it is yours. If someone sets another one while you type, the link is refused.
+
+**Email domains** narrow it further: with some entered, a person is refused whose email address at the provider is of another domain, is missing, or is one that the provider says it has not verified.
+
+**Asking every time.** The provider is told to ask for the sign-in each time, so that on a shared workstation nobody is signed in as the person before them with one click. You can turn that off. It is a convenience and no protection: the person at the browser can leave it out.
+
+**What to know before you rely on it**
+
+- **Someone disabled at the provider keeps the session that is open here**, until it ends or you end it. Disable them here too: that works at once.
+- **A new password does not remove a link.** When someone else may have used an account, look at its links as well. Removing one ends the account's sessions.
+- **The lock after wrong passwords does not stop a single sign-on**, and a single sign-on does not end it.
+- **A client secret expires.** At Entra after 24 months at most. From that day nobody can sign in this way until a new one is entered, so write the date down. The passwords of the accounts still work.
+- **When the issuer changes, everyone needs a new link**, because the old ones are for the old issuer. The client secret has to be entered again too.
+- **The provider must be reachable** from the server and from the browsers. In production it must have an `https://` address with a certificate that Node trusts, and cannot be on the server itself.
 
 ## Confirming who you are
 
@@ -57,12 +86,13 @@ A session can be stolen, or left open on a shared computer. So a change that giv
 - disabling a user while taking over their API keys;
 - creating, editing and deleting a role;
 - issuing, replacing and enabling an API key;
+- linking an account for single sign-on, and changing the settings of single sign-on;
 - putting an existing channel in a group through which someone gets permissions on it;
 - restoring a backup.
 
-Disabling a user or an API key, revoking a key and unlocking an account never ask, so cutting someone off is never held up. An API key is refused the changes above with 403. A new channel (created, cloned or imported) joins its group without a confirmation, also when an API key makes it.
+Disabling a user or an API key, revoking a key, removing a single sign-on link and unlocking an account never ask, so cutting someone off is never held up. An API key is refused the changes above with 403. A new channel (created, cloned or imported) joins its group without a confirmation, also when an API key makes it.
 
-The password goes to `POST /api/v1/auth/reauthenticate`. A wrong one answers 400 and counts towards the [account lockout](#signing-in); while the account is locked the right one is refused too, with 423. A right one does not start the count again. Each is in the audit log, as `REAUTHENTICATED` or `REAUTHENTICATION_FAILED` with the reason. A token refresh is no confirmation: the renewed session keeps the time of the last one.
+The password goes to `POST /api/v1/auth/reauthenticate`. A wrong one answers 400 and counts towards the [account lockout](#signing-in); while the account is locked the right one is refused too, with 423. A right one does not start the count again. Each is in the audit log, as `REAUTHENTICATED` or `REAUTHENTICATION_FAILED` with the reason. A token refresh is no confirmation: the renewed session keeps the time of the last one. A single sign-on is one only when the provider says that it asked the person in the last 5 minutes; otherwise the console asks for the password of the account here.
 
 ## Sessions and tokens
 
@@ -103,14 +133,15 @@ Issuing, disabling, enabling and revoking a key are recorded in the audit log, i
 | Action | How | REST API | Open Socket.IO connections |
 |---|---|---|---|
 | Disable another user | Users page, or `PUT /api/v1/users/:id` with `enabled: false` (`users:write`) | All of the user's sessions are deleted. The next request fails, and refresh fails. The account's email address cannot be changed until it is enabled again. | Disconnected at the next re-check |
-| Reset another user's password | Users page, editing the user, or `POST /api/v1/users/:id/password` (`users:write`) | All of the user's sessions are deleted. The account stays enabled, and the user can sign in with the new password without being made to change it. | Disconnected at the next re-check |
+| Reset another user's password | Users page, editing the user, or `POST /api/v1/users/:id/password` (`users:write`) | All of the user's sessions are deleted. The account stays enabled, and the user can sign in with the new password without being made to change it. A [single sign-on](#single-sign-on) link stays too: whoever has the linked ID can still sign in. Disable the account, or remove the link, to stop that. | Disconnected at the next re-check |
+| Remove another user's single sign-on link | Users page, editing the user, or `DELETE /api/v1/users/:id/identities/:identityId` (`users:write`) | All of the user's sessions are deleted. The account stays enabled, and its password still works. | Disconnected at the next re-check |
 | Delete another user | `DELETE /api/v1/users/:id` (`users:delete`) | Same as disabling: the account is disabled and its sessions deleted. The row stays: nobody can change its id or username or give them to another account, so the audit log still names it. Its email address stays its own: it cannot be changed until the account is enabled again (409), nor given to another account. Its name can be edited. Each change of a name or an email address is recorded with what it was and became. | Disconnected at the next re-check |
 | Disable or revoke an API key | `PATCH /api/v1/api-keys/:id/enabled` with `enabled: false`, or `POST /api/v1/api-keys/:id/revoke` with a reason (`api_keys:manage`) | The key's next request fails. A revoked or ended key can never be enabled again. Disabling or deleting a user disables the keys they issued, except any an admin takes over with a new token; taking away what their keys hold disables those keys. | Keys do not use Socket.IO |
 | Change the access | Users page, editing the user, or `PUT /api/v1/users/:id/assignments` (`users:write`) | Sessions are kept. The new access applies from the next request. An open web UI shows the new role's pages and buttons at the first request after its access token expires, which refreshes the session (at most `JWT_ACCESS_EXPIRES_IN`, default 15 minutes). Reloading the page does not refresh it sooner. | Leaves any room the new role may not join, at the next re-check |
 
 The server re-checks every open Socket.IO connection against the database every 60 seconds, and again whenever the connection asks to join a room. So a cut-off user can keep receiving live updates for up to a minute.
 
-You cannot disable, demote or delete the last enabled admin, and you cannot disable or delete your own account, reset your own password, or change your own role or access.
+You cannot disable, demote or delete the last enabled admin, and you cannot disable or delete your own account, reset your own password, make or remove a single sign-on link of your own account, or change your own role or access.
 
 None of these actions changes a secret the person knew. Rotate them yourself: database and API passwords in connector settings, data source passwords, values in the configuration map and global map, the SMTP password, and, if the person had access to the server, `JWT_SECRET` and `CONTENT_ENCRYPTION_KEY`. Changing `JWT_SECRET` signs everyone out. Message exports and backups the person downloaded stay with them, and channel scripts and code templates they wrote keep running until someone changes them.
 
@@ -146,10 +177,10 @@ Every user had one of the first four roles before roles were stored in the datab
 | `alerts:write` | Yes | Yes | No | No | No | No | No | Alert emails carry the error text of the failure that triggered them to any address the alert names. A webhook goes to any address but a loopback or reserved one, private networks included, and carries the error text only when that is turned on. |
 | `alerts:delete` | Yes | Yes | No | No | No | No | No | |
 | `users:read` | Yes | No | No | No | No | No | No | Lists every user's email address, role and lock state. Also shows who can access a channel (the channel's Access tab, `GET /api/v1/channels/:id/access`): each person whose assignments cover it, their permissions there and the role and scope that give them, and who reaches every channel through code or shared data. The As of field rebuilds the same answer for a past time from the audit log, back to when the history starts (the upgrade that added it, or the install). |
-| `users:write` | Yes | No | No | No | No | No | No | Creates users and changes other users' roles, so it is as strong as admin, up to the permissions its holder has: a role can be given only by someone holding every permission in it, and a user can be changed, disabled, deleted, unlocked or given a new password only by someone holding every permission that user holds. Nobody can change their own role. Also sets a user's assignments (`PUT /api/v1/users/:id/assignments`): each gives a role on every channel or on chosen channel groups, optionally until a time and with a reason. Giving a role on groups needs every permission in it on each of those groups; a role holding a permission marked all channels only can be given only on every channel; the Default group cannot be a scope. Giving a single role through the Users page (or `role` on `POST`/`PUT /api/v1/users`) gives it on every channel, so it needs every permission in it on every channel, and it is refused for a user whose access is set per group or until a time. Changing another user needs each of their permissions over the channels they hold it on. Resetting someone's password, or enabling a user, also needs those permissions and this one for as long as that user's own access lasts, because whoever sets a password can sign in with it (an API key always has an end time, so it can do neither for a user with access that does not end before it). Nobody can give access that outlasts their own: an assignment needs the giver's access until it ends, and a single role, which has no end, needs access with no end. An assignment the user already has may be sent again, shortened or narrowed to fewer groups by someone who holds its permissions there now, for however long. |
+| `users:write` | Yes | No | No | No | No | No | No | Creates users, changes other users' roles, and makes and removes [single sign-on](#single-sign-on) links, so it is as strong as admin, up to the permissions its holder has: a role can be given only by someone holding every permission in it, and a user can be changed, disabled, deleted, unlocked or given a new password only by someone holding every permission that user holds. Nobody can change their own role. Also sets a user's assignments (`PUT /api/v1/users/:id/assignments`): each gives a role on every channel or on chosen channel groups, optionally until a time and with a reason. Giving a role on groups needs every permission in it on each of those groups; a role holding a permission marked all channels only can be given only on every channel; the Default group cannot be a scope. Giving a single role through the Users page (or `role` on `POST`/`PUT /api/v1/users`) gives it on every channel, so it needs every permission in it on every channel, and it is refused for a user whose access is set per group or until a time. Changing another user needs each of their permissions over the channels they hold it on. Resetting someone's password, or enabling a user, also needs those permissions and this one for as long as that user's own access lasts, because whoever sets a password can sign in with it (an API key always has an end time, so it can do neither for a user with access that does not end before it). Nobody can give access that outlasts their own: an assignment needs the giver's access until it ends, and a single role, which has no end, needs access with no end. An assignment the user already has may be sent again, shortened or narrowed to fewer groups by someone who holds its permissions there now, for however long. |
 | `users:delete` | Yes | No | No | No | No | No | No | Deleting disables the account and ends its sessions; the row is kept. |
 | `settings:read` | Yes | No | No | No | No | No | No | Also reads certificates (not private keys), extensions, the pruner schedule and statistics, and which deleted channels still have messages and how many. Secret settings are masked. Someone holding it on some groups sees pruner statistics for the channels in their access only. |
-| `settings:write` | Yes | No | No | No | No | No | No | Purges audit events older than a chosen number of days (minimum 1). Runs the message pruner now, for all channels or for one channel with any age of 1 day or more, which deletes messages, and changes its schedule. Removes all messages of a deleted channel, undelivered ones too (below). For all channels it also deletes rows that deleted messages left behind ([upgrade](../ops/upgrade.md#deleting-a-message-that-is-still-being-processed-403)). Also uploads certificates and private keys, manages tags and enables or disables extensions. Changing the alert email server, or the CA it is trusted by, clears the password saved for the old one, so it is not sent to the new one. The certificate of that CA cannot be replaced while a password is saved. |
+| `settings:write` | Yes | No | No | No | No | No | No | Purges audit events older than a chosen number of days (minimum 1). Runs the message pruner now, for all channels or for one channel with any age of 1 day or more, which deletes messages, and changes its schedule. Removes all messages of a deleted channel, undelivered ones too (below). For all channels it also deletes rows that deleted messages left behind ([upgrade](../ops/upgrade.md#deleting-a-message-that-is-still-being-processed-403)). Also uploads certificates and private keys, manages tags and enables or disables extensions. Sets the [single sign-on](#single-sign-on) provider, which is the server that says who people are: give it only to someone you trust with that. Changing the alert email server, or the CA it is trusted by, clears the password saved for the old one, so it is not sent to the new one. The certificate of that CA cannot be replaced while a password is saved. |
 | `events:read` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Reads and exports the whole audit log, including every user's sign-ins and client addresses. Searches are recorded in the audit log, best effort; exports fail-closed, with a reason. |
 | `resources:read` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | |
 | `resources:write` | Yes | Yes | Yes | No | No | No | No | Channel scripts read resources with `getResource`, so an edit changes what they receive. |
@@ -267,6 +298,10 @@ Anyone, without signing in:
 | `GET /api-docs`, `GET /api-docs/spec.json` | Swagger UI and the OpenAPI description, served when `API_DOCS_ENABLED=true`, or by default when `NODE_ENV` is not `production` |
 | `POST /api/v1/auth/login` | Sign in (rate limited, see [Signing in](#signing-in)) |
 | `POST /api/v1/auth/refresh` | Exchange the refresh cookie for new tokens |
+| `GET /api/v1/auth/methods` | Whether [single sign-on](#single-sign-on) is on, and the text of its button |
+| `POST /api/v1/auth/oidc/start` | Start a single sign-on (rate limited) |
+| `GET /api/v1/auth/oidc/callback` | Where the provider sends the browser back (rate limited) |
+| `GET /api/v1/auth/oidc/identity` | The person's own ID at the provider, after a single sign-on that no account is linked to: only for the browser it happened in, for 10 minutes |
 
 Any signed-in user:
 

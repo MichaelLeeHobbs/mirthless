@@ -7,6 +7,11 @@ export function auditContext(req: Request): AuditContext {
   return { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
 }
 
+/** Who a change is by, for a route behind the guard. */
+export function actorOf(req: Request): { readonly userId: string; readonly ipAddress: string | null } {
+  return { userId: req.user!.id, ipAddress: req.ip ?? null };
+}
+
 /** Aborts when the caller goes before it has its answer. */
 export function untilCallerLeaves(res: Response): AbortSignal {
   const left = new AbortController();

@@ -54,6 +54,10 @@ export function apiKeyLevel(status: ApiKeyStatus): StatusLevel {
   }
 }
 
+export function onOffLevel(on: boolean): StatusLevel {
+  return on ? 'healthy' : 'neutral';
+}
+
 /** An expired assignment gives nothing until renewed. */
 export function assignmentLevel(expired: boolean): StatusLevel {
   return expired ? 'warning' : 'healthy';
