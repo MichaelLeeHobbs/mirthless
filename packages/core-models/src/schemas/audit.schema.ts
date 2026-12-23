@@ -26,6 +26,8 @@ export const AUDIT_ACTION = {
   MESSAGE_CONTENT_VIEWED: 'MESSAGE_CONTENT_VIEWED',
   MESSAGES_EXPORTED: 'MESSAGES_EXPORTED',
   ATTACHMENT_DOWNLOADED: 'ATTACHMENT_DOWNLOADED',
+  /** A reprocess job, with the filter as it was typed: its event leaves out the text (D-680). In the job's transaction. */
+  MESSAGES_REPROCESS_STARTED: 'MESSAGES_REPROCESS_STARTED',
   MESSAGES_SEARCHED_ALL_CHANNELS: 'MESSAGES_SEARCHED_ALL_CHANNELS',
   /** The response of a message sent into a channel from the UI. Fail-closed. */
   MESSAGE_SENT: 'MESSAGE_SENT',
