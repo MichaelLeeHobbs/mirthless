@@ -14,6 +14,7 @@ export * from './channel-test-case.schema.js';
 export * from './global-script.schema.js';
 export * from './message.schema.js';
 export * from './setting.schema.js';
+export * from './single-sign-on.schema.js';
 export * from './transformer.schema.js';
 export * from './user.schema.js';
 export * from './channel-group.schema.js';

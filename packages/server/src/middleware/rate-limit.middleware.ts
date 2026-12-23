@@ -72,9 +72,21 @@ export const refreshRateLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Not the login limit: every answer of the callback is a redirect, which that one takes for a success, and
+// nothing can be guessed here. A site signs in from one address, with two requests each.
+export const singleSignOnRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProduction ? 600 : 1000,
+  message: {
+    success: false,
+    error: { code: 'RATE_LIMITED', message: 'Too many sign-ins from this address. Try again in 15 minutes.' },
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // Test runs wait in one short line per server (see test-turn.ts), which one user
 // clicking Run must not fill for the others.
-
 export const testRunRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: isProduction ? 30 : 1000,
