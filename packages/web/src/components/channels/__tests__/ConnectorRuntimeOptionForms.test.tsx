@@ -150,6 +150,67 @@ describe('CONN-HTTP-11 and 12: the binary settings of HTTP', () => {
   });
 });
 
+describe('the sign-in of an HTTP connector', () => {
+  const Source = HttpSourceForm as unknown as FormLike;
+  const Destination = HttpDestinationForm as unknown as FormLike;
+  const type = (label: string, value: string): void => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); };
+
+  it('is none for a source without one, and says what that means', () => {
+    renderForm(Source, { scheme: 'HTTP' });
+    expect(screen.getByLabelText('Sign-in').textContent).toBe('None');
+    expect(screen.getByText('Anyone who can reach the port can send messages')).toBeDefined();
+  });
+
+  it('keeps only the settings of the type that is chosen', () => {
+    renderForm(Source, { scheme: 'HTTP' });
+    selectOption('Sign-in', 'Basic');
+    type('Username', 'lab');
+    type('Password', 'pw');
+    expect(lastProps['auth']).toEqual({ type: 'BASIC', username: 'lab', password: 'pw' });
+    cleanup();
+    renderForm(Source, lastProps);
+    selectOption('Sign-in', 'Bearer token');
+    expect(lastProps['auth']).toEqual({ type: 'TOKEN', token: '' });
+    type('Token', 't');
+    expect(lastProps['auth']).toEqual({ type: 'TOKEN', token: 't' });
+    cleanup();
+    renderForm(Source, lastProps);
+    selectOption('Sign-in', 'None');
+    expect(lastProps['auth']).toBeUndefined();
+  });
+
+  it('hides what is secret, and says which setting is missing', () => {
+    renderForm(Source, { scheme: 'HTTP', auth: { type: 'BASIC', username: '', password: 'pw' } });
+    expect(screen.getByLabelText('Password')).toHaveProperty('type', 'password');
+    expect(screen.getByText('Username is required: the channel does not deploy without it')).toBeDefined();
+    expect(screen.queryByText(/^Password is required/)).toBeNull();
+  });
+
+  it('may have a blank password on a destination, whose partner may take a key as the user name alone', () => {
+    renderForm(Destination, { url: 'http://lis', auth: { type: 'BASIC', username: 'key', password: '' } });
+    expect(screen.queryByText(/is required/)).toBeNull();
+  });
+
+  it('shows the credentials a destination was saved with before D-651, and saves them the new way', () => {
+    renderForm(Destination, { url: 'http://lis', basicAuth: { username: 'svc', password: 'pw' } });
+    expect(screen.getByLabelText('Username')).toHaveProperty('value', 'svc');
+    type('Username', 'other');
+    expect(lastProps).toEqual({ url: 'http://lis', auth: { type: 'BASIC', username: 'other', password: 'pw' } });
+  });
+});
+
+describe('HttpDestinationForm — query parameters', () => {
+  it('shows those that are saved, and writes what is typed', () => {
+    renderForm(HttpDestinationForm as unknown as FormLike, { url: 'http://lis', headers: {}, parameters: { site: 'north' } });
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '${site}' } });
+    expect(lastProps['parameters']).toEqual({ site: '${site}' });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Parameter' }));
+    expect(lastProps['parameters']).toEqual({ site: '${site}', '': '' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'remove parameter' })[1]!);
+    expect(lastProps['parameters']).toEqual({ site: '${site}' });
+  });
+});
+
 describe('CONN-HTTP-14: the parts of a form of an HTTP destination', () => {
   const Form = HttpDestinationForm as unknown as FormLike;
   const type = (label: string, value: string): void => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); };

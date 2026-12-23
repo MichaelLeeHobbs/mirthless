@@ -146,7 +146,7 @@ describe('httpDestinationPropertiesSchema', () => {
   it('accepts every key the connector reads', () => {
     const all = {
       url: 'https://lis/${accession}', method: 'PATCH', headers: { 'X-Site': '${site}' }, parameters: { a: 'b' },
-      basicAuth: { username: 'u', password: 'p' }, contentType: 'application/json', responseTimeout: 5000, maxResponseBytes: 268_435_456,
+      auth: { type: 'BASIC', username: 'u', password: 'p' }, contentType: 'application/json', responseTimeout: 5000, maxResponseBytes: 268_435_456,
       scheme: 'HTTPS', tls: { caCertId: 'ca', clientCertId: 'client', rejectUnauthorized: false }, template: '${message.encodedData}',
       acceptedStatusCodes: [404, 409], binary: true, responseBinaryContentTypes: 'application/pdf',
     };
@@ -179,6 +179,11 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', headers: { 'X-Count': 1 } }],
     [{ url: 'http://lis', parameters: 'a=b' }],
     [{ url: 'http://lis', basicAuth: { username: 'u' } }],
+    [{ url: 'http://lis', basicAuth: 'u:p' }],
+    [{ url: 'http://lis', basicAuth: { username: 'u', password: 'p' }, auth: { type: 'BASIC', username: 'v', password: 'q' } }],
+    [{ url: 'http://lis', auth: { type: 'BASIC', username: '', password: 'p' } }],
+    [{ url: 'http://lis', auth: { type: 'BASIC', username: 'u' } }],
+    [{ url: 'http://lis', auth: { username: 'u', password: 'p' } }],
     [{ url: 'http://lis', responseTimeout: 0 }],
     [{ url: 'http://lis', maxResponseBytes: 0 }],
     [{ url: 'http://lis', maxResponseBytes: 268_435_457 }],
@@ -209,6 +214,22 @@ describe('httpDestinationPropertiesSchema', () => {
     [' ', []],
   ])('reads the accepted statuses a person types: %j', (typed, codes) => {
     expect(httpDestinationPropertiesSchema.parse({ url: 'http://lis', acceptedStatusCodes: typed }).acceptedStatusCodes).toEqual(codes);
+  });
+
+  it.each([
+    [{ username: 'u', password: 'p' }, { type: 'BASIC', username: 'u', password: 'p' }],
+    [{ username: 'u', password: '' }, { type: 'BASIC', username: 'u', password: '' }],
+    [{ username: '', password: 'p' }, undefined],
+    [undefined, undefined],
+  ])('reads the credentials that were saved as basicAuth: %j', (basicAuth, auth) => {
+    const { auth: read, ...others } = httpDestinationPropertiesSchema.parse({ url: 'http://lis', basicAuth });
+    expect(read).toEqual(auth);
+    expect(others).not.toHaveProperty('basicAuth');
+  });
+
+  it('leaves out the header and the parameter that the editor added and nobody named', () => {
+    const { headers, parameters } = httpDestinationPropertiesSchema.parse({ url: 'http://lis', headers: { '': '', 'X-A': '1' }, parameters: { '': '', site: 'n' } });
+    expect({ headers, parameters }).toEqual({ headers: { 'X-A': '1' }, parameters: { site: 'n' } });
   });
 
   // ea01d81 to 349a666: the form saved headers as text and a charset nothing read.

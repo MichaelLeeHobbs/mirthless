@@ -127,7 +127,7 @@ export function httpSenderProperties(propsNode: Record<string, unknown>): Record
     if (sentType) result['contentType'] = sentType;
   }
   if (getBoolean(propsNode, 'useAuthentication', false) && getString(propsNode, 'authenticationType') === 'Basic') {
-    result['basicAuth'] = { username: getString(propsNode, 'username') ?? '', password: getString(propsNode, 'password') ?? '' };
+    result['auth'] = { type: 'BASIC', username: getString(propsNode, 'username') ?? '', password: getString(propsNode, 'password') ?? '' };
   }
   return result;
 }

@@ -5,6 +5,7 @@ import { exchange, type Answer, type OutboundRequest } from '../http-exchange.js
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { redirectMessage } from '../redirect.js';
 import type { TlsClientOptions } from '../tls.js';
+import type { HttpDestinationProperties } from '@galvanigraph/core-models';
 import { bytesOf, formVariables, writeForm, type FormPartConfig } from './form-parts.js';
 
 export interface HttpDispatcherConfig {
@@ -24,7 +25,7 @@ export interface HttpDispatcherConfig {
   readonly acceptedStatusCodes?: readonly number[] | undefined;
   /** Values, the URL and header values may hold `${name}` message variables. */
   readonly parameters?: Readonly<Record<string, string>> | undefined;
-  readonly basicAuth?: { readonly username: string; readonly password: string } | undefined;
+  readonly auth?: HttpDestinationProperties['auth'];
   /** 'HTTPS' takes only an https URL; otherwise the URL decides. */
   readonly scheme?: string | undefined;
   /** Applied only to HTTPS. Verification defaults to on. */
@@ -91,7 +92,7 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
     const { contentType, body } = this.bodyFor(message);
     const headers: Record<string, string> = { 'Content-Type': contentType };
     for (const [name, value] of Object.entries(this.config.headers)) headers[name] = fillVariables(value, message);
-    const auth = this.config.basicAuth;
+    const { auth } = this.config;
     if (auth) headers['Authorization'] = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`;
     return {
       url,

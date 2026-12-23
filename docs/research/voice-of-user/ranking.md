@@ -8,7 +8,7 @@ Rank is by demand score only. Call: build, have (already ours), consider, partne
 
 | Rank | ID | Theme | Score | Status | Note |
 |---|---|---|---|---|---|
-| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | Partial | Open in #861: form fields for some settings, Digest and OAuth2. Done: multipart forms (D-649, D-650), matchSubpaths (D-243), gzip request bodies (D-334), methods, reply status and headers (D-582, D-583), repeated headers (D-584) and binary (D-585). |
+| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | Partial | Open in #861: Digest and OAuth2. Done: multipart forms (D-649, D-650), form fields (D-651), matchSubpaths (D-243), gzip request bodies (D-334), methods, reply status and headers (D-582, D-583), repeated headers (D-584) and binary (D-585). |
 | 4 | SCR4 | Thin standard library: dates/timezones, hashing, base64, UUID, identifiers, PDF | 55.3 | Partial | #343, N9. Dates, base64, hex, SHA-256, UUID: done, typed and documented (D-530). Open: identifiers, PDF. A helper library is the most-built community workaround. |
 | 5 | PERF1 | Throughput and memory: large messages, OOM, benchmarks | 55.2 | Partial | Published soak baseline; server stalls under load (#257), worker threads (#348) and streaming large payloads (batch files: #192) open. |
 | 6 | SEC1 | Unpatched dependencies and CVEs; slow security fixes; disclosure process | 54 | Partial | #341. Dependency audit in CI, Dependabot and SECURITY.md exist; SBOM, image scan, scheduled audit and a CVE list per release open. |

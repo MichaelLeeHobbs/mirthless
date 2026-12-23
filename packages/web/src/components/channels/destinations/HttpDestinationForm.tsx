@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import Box from '@mui/material/Box';
 import Grid from '@mui/material/Grid';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
@@ -13,8 +14,15 @@ import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { HeadersEditor, coerceHeaders } from '../../common/HeadersEditor.js';
 import { CertificateSelect } from '../common/CertificateSelect.js';
 import { ContentTypePatternField } from '../common/ContentTypePatternField.js';
-import { getStr, getNum, getBool, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
+import { DESTINATION_SIGN_IN, SignInFields } from '../common/SignInFields.js';
+import { getRecord, getStr, getNum, getBool, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
 import { DEFAULT_MAX_BODY_BYTES, HTTP_METHODS, HTTP_SCHEMES as SCHEMES, MAX_RESPONSE_BYTES_LIMIT } from '@galvanigraph/core-models';
+
+/** The API and the import saved Basic credentials as `basicAuth` until D-651. */
+function authOf(properties: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
+  const saved = getRecord(properties, 'basicAuth');
+  return getRecord(properties, 'auth') ?? (saved && getStr(saved, 'username', '') !== '' ? { type: 'BASIC', ...saved } : undefined);
+}
 
 export function HttpDestinationForm({ properties, onChange }: DestConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
@@ -95,6 +103,15 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           onChange={(headers) => { update('headers', headers); }}
           label="Additional request headers"
         />
+
+        <Box sx={{ mt: 2 }}>
+          <HeadersEditor
+            value={coerceHeaders(properties['parameters'])}
+            onChange={(parameters) => { update('parameters', parameters); }}
+            label={'Query parameters, added to the URL (values may use ${name})'}
+            noun="Parameter"
+          />
+        </Box>
       </Grid>
 
       <Grid
@@ -148,6 +165,16 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           value={getStr(properties, 'responseBinaryContentTypes', '')}
           onChange={handleText('responseBinaryContentTypes')}
           effect="An answer of such a type is stored as base64, and any other as text."
+        />
+
+        <SignInFields
+          types={DESTINATION_SIGN_IN}
+          value={authOf(properties)}
+          onChange={(auth) => {
+            const { basicAuth: _saved, ...others } = properties;
+            onChange({ ...others, auth });
+          }}
+          none="Requests go without credentials, but for those in the URL or the headers"
         />
       </Grid>
 

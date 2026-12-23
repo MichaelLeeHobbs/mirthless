@@ -17,9 +17,13 @@ export function getBool(props: Props, key: string, fallback: boolean): boolean {
   return typeof val === 'boolean' ? val : fallback;
 }
 
+export function getRecord(props: Props, key: string): Record<string, unknown> | undefined {
+  const val = props[key];
+  return val !== null && typeof val === 'object' && !Array.isArray(val) ? val as Record<string, unknown> : undefined;
+}
+
 export function getTls(props: Props): Record<string, unknown> {
-  const tls = props['tls'];
-  return tls !== null && typeof tls === 'object' ? tls as Record<string, unknown> : {};
+  return getRecord(props, 'tls') ?? {};
 }
 
 export function getTlsStr(props: Props, key: string): string {

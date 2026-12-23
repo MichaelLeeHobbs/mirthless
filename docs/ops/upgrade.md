@@ -166,7 +166,7 @@ WHERE source_connector_type = 'HTTP'
                 'maxBodyBytes','bodyCharset','auth','scheme','tls','processBatch','contextPath','methods','charset');
 SELECT channel_id, name, k AS unknown_key FROM channel_connectors, jsonb_object_keys(properties) k
 WHERE connector_type = 'HTTP'
-  AND k NOT IN ('url','method','headers','parameters','basicAuth','contentType','responseTimeout','scheme','tls','template','charset');
+  AND k NOT IN ('url','method','headers','parameters','basicAuth','auth','contentType','responseTimeout','scheme','tls','template','charset');
 ```
 
 **DATABASE** is the third. Channels saved by this app's own editor keep deploying: the Database Reader and Writer forms have saved the same keys since 2026-03, plus `tls` since 2026-11, so there is nothing to drop or map. Nothing in the database is rewritten.

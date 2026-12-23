@@ -22,7 +22,7 @@ const DATABASE = {
 };
 const HTTP = {
   url: 'https://api.example.org/in', headers: { Accept: 'application/json', Authorization: 'Bearer header-secret' },
-  basicAuth: { username: 'svc', password: 'basic-secret' },
+  auth: { type: 'BASIC', username: 'svc', password: 'basic-secret' },
 };
 
 const UNCHANGED: Stored = { source: SOURCE, destinations: new Map<number, Properties>([[1, DATABASE], [2, HTTP]]) };
@@ -129,7 +129,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
     ['scheme', { scheme: 'HTTP' }],
     ['query parameters', { parameters: { to: 'elsewhere' } }],
     ['Host header', { headers: { Accept: 'application/json', Authorization: '__REDACTED__', Host: 'attacker.example' } }],
-    ['Basic user name', { basicAuth: { username: 'other', password: '__REDACTED__' } }],
+    ['Basic user name', { auth: { type: 'BASIC', username: 'other', password: '__REDACTED__' } }],
   ])('drops an HTTP destination\'s credentials when the %s changed', async (_what, changes) => {
     await importFile(withDestination(2, changes));
     const { source, destinations } = await stored();

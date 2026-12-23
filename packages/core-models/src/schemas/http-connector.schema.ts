@@ -73,8 +73,8 @@ const acceptedStatusCodes = z.preprocess(
   z.array(wholeNumberSchema(400, 599)),
 );
 
-/** Values may use `${name}`. */
-const textMap = z.record(z.string(), z.string());
+/** Values may use `${name}`. Without the row that the editor adds and nobody has named yet. */
+const textMap = z.record(z.string(), z.string()).transform((entries) => Object.fromEntries(Object.entries(entries).filter(([name]) => name !== '')));
 
 /** Old HTTP and FHIR forms saved headers as `Name: value` lines, read the way the editor shows them. */
 export const headerMapSchema = z.preprocess((value) => (typeof value === 'string' ? parseHeaderLines(value) : value), textMap);
@@ -92,12 +92,9 @@ function headerProblem([name, value]: readonly [string, string]): string | null 
   return HEADER_VALUE.test(value) ? null : `${name} holds a line break or another character that a header cannot`;
 }
 
-/** Without the row that the editor adds and nobody has named yet. */
-const replyHeaderMap = headerMapSchema
-  .transform((headers) => Object.fromEntries(Object.entries(headers).filter(([name]) => name !== '')))
-  .superRefine((headers, context) => {
-    for (const message of Object.entries(headers).map(headerProblem)) if (message !== null) context.addIssue({ code: 'custom', message });
-  });
+const replyHeaderMap = headerMapSchema.superRefine((headers, context) => {
+  for (const message of Object.entries(headers).map(headerProblem)) if (message !== null) context.addIssue({ code: 'custom', message });
+});
 
 /** For the media type as a whole, without its parameters; blank for none (D-585). */
 const contentTypePattern = z.string().trim().pipe(regexSchema);
@@ -163,7 +160,10 @@ export const httpDestinationObjectSchema = z.strictObject({
   method,
   headers: headerMapSchema.default({}),
   parameters: textMap.optional(),
-  basicAuth: z.strictObject({ username: z.string(), password: z.string() }).optional(),
+  /** Its password may be blank: some partners take a key as the user name alone. */
+  auth: z.discriminatedUnion('type', [
+    z.strictObject({ type: z.literal('BASIC'), username: z.string().min(1), password: z.string() }),
+  ]).optional(),
   contentType: z.string().default('text/plain'),
   /** Milliseconds; 0 would abort every send at once. */
   responseTimeout: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
@@ -191,9 +191,17 @@ const DESTINATION_LEGACY_KEYS: ReadonlySet<string> = new Set(['charset']);
 /** Inline-PEM fields of `tls` the destination editor saved on 2026-07-14 (85a4575 to 6437e13), empty unless pasted into. */
 const LEGACY_PEM_KEYS = ['ca', 'cert', 'key'] as const;
 
+/** Until D-651 the API and the import saved Basic credentials so, and none were sent without a user name. */
+function withAuth(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || !('basicAuth' in value) || ('auth' in value && value.auth !== undefined)) return value;
+  const { basicAuth, ...props } = value;
+  if (typeof basicAuth !== 'object' || basicAuth === null) return basicAuth === undefined ? props : value;
+  return 'username' in basicAuth && basicAuth.username === '' ? props : { ...props, auth: { type: 'BASIC', ...basicAuth } };
+}
+
 /** A filled inline-PEM field is kept, so it still fails. */
 function dropDestinationLegacy(value: unknown): unknown {
-  const props = withoutKeys(value, DESTINATION_LEGACY_KEYS);
+  const props = withAuth(withoutKeys(value, DESTINATION_LEGACY_KEYS));
   if (typeof props !== 'object' || props === null || !('tls' in props)) return props;
   const tls: unknown = props.tls;
   if (typeof tls !== 'object' || tls === null || Array.isArray(tls)) return props;

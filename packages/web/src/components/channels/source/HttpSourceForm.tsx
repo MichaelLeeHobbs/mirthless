@@ -15,8 +15,9 @@ import { HeadersEditor, coerceHeaders } from '../../common/HeadersEditor.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { CertificateSelect } from '../common/CertificateSelect.js';
 import { ContentTypePatternField } from '../common/ContentTypePatternField.js';
+import { SignInFields, SOURCE_SIGN_IN } from '../common/SignInFields.js';
 import { QUEUE_CHARSET_OPTIONS } from '../common/charset-options.js';
-import { getBool, getStr, getNum, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
+import { getBool, getRecord, getStr, getNum, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
 import { HTTP_SCHEMES as SCHEMES, HTTP_SOURCE_METHODS } from '@galvanigraph/core-models';
 
 /** Saved as one method by hand, by the API and by older versions. */
@@ -147,6 +148,13 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
           control={<Switch checked={getBool(properties, 'readForms', false)} onChange={handleBool('readForms')} />}
           label="Read multipart forms into a JSON message of their parts"
           sx={{ mb: 2 }}
+        />
+
+        <SignInFields
+          types={SOURCE_SIGN_IN}
+          value={getRecord(properties, 'auth')}
+          onChange={(auth) => { update('auth', auth); }}
+          none="Anyone who can reach the port can send messages"
         />
       </Grid>
 

@@ -14,6 +14,8 @@ interface HeadersEditorProps {
   readonly value: Record<string, string>;
   readonly onChange: (headers: Record<string, string>) => void;
   readonly label?: string;
+  /** What a row is. */
+  readonly noun?: string;
 }
 
 /** Also accepts header text, as records saved before this editor hold. */
@@ -30,7 +32,7 @@ export function coerceHeaders(raw: unknown): Record<string, string> {
 }
 
 /** Ordered rows so typing an empty key doesn't collapse the row. */
-export function HeadersEditor({ value, onChange, label = 'Headers' }: HeadersEditorProps): ReactNode {
+export function HeadersEditor({ value, onChange, label = 'Headers', noun = 'Header' }: HeadersEditorProps): ReactNode {
   const rows = Object.entries(value);
 
   const rebuild = (next: readonly (readonly [string, string])[]): void => {
@@ -87,13 +89,13 @@ export function HeadersEditor({ value, onChange, label = 'Headers' }: HeadersEdi
             size="small"
             sx={{ flex: 2 }}
           />
-          <IconButton size="small" onClick={handleRemove(index)} aria-label="remove header">
+          <IconButton size="small" onClick={handleRemove(index)} aria-label={`remove ${noun.toLowerCase()}`}>
             <DeleteIcon fontSize="small" />
           </IconButton>
         </Box>
       ))}
       <Button size="small" startIcon={<AddIcon />} onClick={handleAdd} sx={{ mt: 0.5 }}>
-        Add Header
+        Add {noun}
       </Button>
     </Box>
   );

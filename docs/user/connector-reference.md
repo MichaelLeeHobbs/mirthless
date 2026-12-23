@@ -329,7 +329,7 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `bodyCharset` | No | How a body is read when its Content-Type declares no charset: `utf-8` (default), `latin1` (ISO-8859-1) or `windows-1252`. A declared charset wins over these. `base64` keeps the bytes of every body, text included, whatever its Content-Type says. The `charset` key older editors saved is still ignored. |
 | `binaryContentTypes` | No | A regular expression for the content types whose body is kept as base64: see [binary bodies](#binary-bodies). None by default. |
 | `readForms` | No | `true` makes one JSON message of the parts of a `multipart/form-data` body: see [multipart forms](#multipart-forms). Off by default. |
-| `auth.type` | No | `BASIC` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. API only. |
+| `auth.type` | No | `BASIC` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. |
 | `auth.username` | No | Expected Basic username. Required with `BASIC`: a guard without it refuses to deploy. |
 | `auth.password` | No | Expected Basic password. Required with `BASIC`: a guard without it refuses to deploy. |
 | `auth.token` | No | Expected bearer token, compared with `Authorization: Bearer <token>`. Required with `TOKEN`: a guard without it refuses to deploy. |
@@ -342,11 +342,13 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 
 | Property | Required | Notes |
 |---|---|---|
-| `url` | Yes | Target URL. May use `${name}` [message variables](#variables-that-decide-where-a-message-goes). A user name and password in it sign in with Basic, unless there is an `Authorization` header; `basicAuth` is the better place for them. |
+| `url` | Yes | Target URL. May use `${name}` [message variables](#variables-that-decide-where-a-message-goes). A user name and password in it sign in with Basic, unless there is an `Authorization` header; `auth` is the better place for them, and wins over both. |
 | `method` | No | `GET`, `POST` (default), `PUT`, `PATCH` or `DELETE`, in any case. |
 | `headers` | No | Name and value pairs; values may use `${name}`. Text saved by older editors is read as `Name: value` lines. |
-| `parameters` | No | Query parameters added to the URL; values may use `${name}`, and a variable the message lacks is an ERROR. API or Mirth import only. |
-| `basicAuth` | No | Object with `username` and `password`; sent only when the username is set. API or Mirth import only. |
+| `parameters` | No | Query parameters added to the URL; values may use `${name}`, and a variable the message lacks is an ERROR. |
+| `auth.type` | No | `BASIC`. With no `auth` object, only what the URL and the headers hold is sent. Credentials saved as `basicAuth` are read as `BASIC`. |
+| `auth.username` | No | User name. Required with `BASIC`. |
+| `auth.password` | No | Password; may be blank. Required with `BASIC`. |
 | `contentType` | No | Content-Type of the request body. |
 | `responseTimeout` | No | Milliseconds before the send is an ERROR, from 1 to 2147483647; `30000` by default. |
 | `maxResponseBytes` | No | Largest answer in bytes, as received and once decompressed: from 1 to 268435456 (256 MiB), `52428800` (50 MiB) by default. A larger one is not stored, and the message is an ERROR. |
@@ -362,7 +364,6 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 ### HTTP limits
 
 - Redirects are not followed; set the final URL.
-- The source's `auth`, and the destination's `parameters` and `basicAuth` have no editor control.
 - No `multipart` type but `multipart/form-data` is taken apart or sent, and a multipart answer is stored as its own text.
 - A form has the parts that are set. A script cannot make their number depend on the message.
 
