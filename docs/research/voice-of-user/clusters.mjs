@@ -76,7 +76,7 @@ export const CLUSTERS = [
   c('DT7', 'DT', 'Delimited, CSV, Excel and Parquet', 'MG22 QA92 MG21', 'partial', 'build', 'Rows by column name shipped (D-257); fixed-width, Process Batch per row, Excel and Parquet open.'),
   c('DT8', 'DT', 'Binary content: PDFs, images, base64, multipart corruption', 'QA30 OB94 OS49', 'partial', 'build', 'Connector parity [10] binary data type. HTTP carries it both ways as base64 (D-334, D-585); TCP does not, and multipart is #861.'),
   c('DT9', 'DT', 'Custom schemas and Z-segments', 'QA85 OS26', 'have', 'have', 'Path API reads any segment; keep an example.'),
-  c('DT10', 'DT', 'Batch files (FHS/BHS), split and aggregate', 'MG23 QA31 OS68', 'partial', 'build', 'HL7 batch split done (D-254), but whole files are held in memory (#192); aggregator is B9.'),
+  c('DT10', 'DT', 'Batch files (FHS/BHS), split and aggregate', 'MG23 QA31 OS68', 'partial', 'build', 'HL7 batch split done, one message at a time (D-254, D-659); a batch that ends partway starts again from its first message (#921); aggregator is B9.'),
   c('DT11', 'DT', 'Lab instruments: ASTM, serial', 'OB85 QA79 WP78 WP79', 'gap', 'consider', 'Someday list. Niche but Gold-tier paid in Mirth.'),
 
   c('FHIR1', 'FHIR', 'First-class FHIR: listener, client, validation, R4/R5, bundles', 'MG28 QA19 CR74 WP86 OB12 OS51 OS41', 'partial', 'build', '#349. FHIR destination (R4) sends one resource. Add FHIR source, bundle/transaction support, profile validation (B7).'),
@@ -137,7 +137,7 @@ export const CLUSTERS = [
   c('MON8', 'MON', 'End-to-end visual trace of a message across channels', 'CR40 WP35 OS63 OS13', 'partial', 'build', 'InterSystems Visual Trace is the most-praised competitor feature. correlationId exists; B4.'),
   c('MON9', 'MON', 'JVM thread viewer and deadlock detection', 'OB132 WP19', 'n/a', 'wont', 'JVM-specific. Event-loop lag metric is the Node equivalent.'),
 
-  c('PERF1', 'PERF', 'Throughput and memory: large messages, OOM, benchmarks', 'MG69 QA66 QA67 CR25 CR96 OS22 OS64 WP89 CR27 MG70 OB77 CR92', 'partial', 'build', 'Published soak baseline; server stalls under load (#257), worker threads (#348) and streaming large payloads (batch files: #192) open.'),
+  c('PERF1', 'PERF', 'Throughput and memory: large messages, OOM, benchmarks', 'MG69 QA66 QA67 CR25 CR96 OS22 OS64 WP89 CR27 MG70 OB77 CR92', 'partial', 'build', 'Published soak baseline; server stalls under load (#257), and worker threads (#348) open; a batch is split one message at a time (D-659), and large payloads are read whole.'),
   c('PERF2', 'PERF', 'Choose speed vs audit trail per channel', 'CR26', 'have', 'have', 'Per-channel storage policy.'),
 
   c('HA1', 'HA', 'Free high availability: active-active, takeover, shared database', 'MG71 OB148 QA68 CR28 WP73 WP74 OS46 CR29 CR95', 'gap', 'build', 'B2; notes in #308, with #312 a requirement. Paid Platinum in Mirth and reported buggy.'),

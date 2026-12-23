@@ -157,6 +157,8 @@ Each of these is an error, because the script would go on with less than it aske
 
 ## From Mirth to here
 
+The import converts most of these by itself, in a draft that you accept: see [Scripts from Mirth](mirth-scripts.md).
+
 | Mirth | Here |
 |---|---|
 | `DateUtil.getCurrentDate('yyyyMMdd')` | `Dates.now('yyyyMMdd')` |

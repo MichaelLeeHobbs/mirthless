@@ -10,7 +10,7 @@ export { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from './script-run
 export { createSandboxContext } from './sandbox-context.js';
 export { MessageText } from './script-input.js';
 export type { CompileOptions, FilterRuleInput, TransformerStepInput } from './script-compiler.js';
-export { compileScript, globalsNamed, compileErrorMessages, clearScriptCache, scriptCacheSize, compileFilterRulesToScript, compileTransformerStepsToScript } from './script-compiler.js';
+export { compileScript, globalsNamed, compileErrorMessages, clearScriptCache, scriptCacheSize, compileFilterRulesToScript, compileTransformerStepsToScript, runsOwnScript } from './script-compiler.js';
 export { mappedValueScript, putInMap, xmlElements, xmlText, type MappedValue, type XmlKey } from './field-steps.js';
 export { pathProblem } from './field-paths.js';
 export { failWhen, fieldWrite, xmlAssignment, type WriteTarget, type XmlLevel } from './field-writes.js';

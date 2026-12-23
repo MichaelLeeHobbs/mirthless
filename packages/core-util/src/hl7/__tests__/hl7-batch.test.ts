@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { splitHl7Batch } from '../hl7-batch.js';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { hl7BatchMessages, splitHl7Batch } from '../hl7-batch.js';
 import { Hl7Message } from '../hl7-message.js';
 
 const MSG1 = 'MSH|^~\\&|LAB|A|HUB|V|20261110||ORU^R01|1|P|2.5\rPID|||MRN1';
@@ -60,5 +62,33 @@ describe('splitHl7Batch', () => {
 
   it('gives nothing for an empty batch', () => {
     expect(splitHl7Batch('\r\n')).toEqual([]);
+  });
+});
+
+describe('hl7BatchMessages', () => {
+  it('can be gone through more than once', () => {
+    const messages = hl7BatchMessages(`${MSG1}\r${MSG2}`);
+
+    expect([...messages]).toEqual([MSG1, MSG2]);
+    expect([...messages]).toEqual([MSG1, MSG2]);
+  });
+
+  it('does not hold the messages of a large batch (#192)', () => {
+    setFlagsFromString('--expose-gc');
+    const collect = runInNewContext('gc') as () => void;
+    const held = (): number => { collect(); return process.memoryUsage().heapUsed; };
+    const count = 40_000;
+    const batch = Buffer.from(`${MSG1}\r`.repeat(count)).toString('latin1');
+    const before = held();
+
+    let seen = 0;
+    let grown = 0;
+    for (const message of hl7BatchMessages(batch)) {
+      seen += message === MSG1 ? 1 : 0;
+      if (seen === count - 1) grown = held() - before;
+    }
+
+    expect(seen).toBe(count);
+    expect(grown).toBeLessThan(batch.length / 4);
   });
 });

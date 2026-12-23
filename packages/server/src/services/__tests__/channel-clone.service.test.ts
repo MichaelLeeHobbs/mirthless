@@ -80,6 +80,8 @@ vi.mock('../../lib/event-emitter.js', () => ({
 }));
 
 // Placing a new channel in a group is covered against Postgres (create-in-scope.itest.ts).
+const copyCases = vi.fn();
+vi.mock('../channel-test-case.service.js', () => ({ ChannelTestCaseService: { copyInTx: copyCases } }));
 vi.mock('../grant.service.js', () => ({ GrantService: { placeNewChannel: vi.fn().mockResolvedValue(null), newChannelGroup: vi.fn().mockResolvedValue(null) } }));
 
 vi.mock('../partition-manager.service.js', () => ({

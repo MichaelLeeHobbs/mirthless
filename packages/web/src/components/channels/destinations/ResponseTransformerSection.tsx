@@ -7,6 +7,7 @@ import Typography from '@mui/material/Typography';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { ScriptLanguageCode } from '@galvanigraph/core-models';
 import { ScriptEditor } from '../../editors/ScriptEditor.js';
+import { DraftMark } from '../common/DraftMark.js';
 
 interface ResponseTransformerSectionProps {
   readonly value: string;
@@ -30,6 +31,7 @@ export function ResponseTransformerSection({ value, onChange, language, onLangua
           color: 'text.secondary'
         }}>
           {hasScript ? 'Script configured' : 'No script'}
+          <DraftMark script={value} />
         </Typography>
       </AccordionSummary>
       <AccordionDetails>

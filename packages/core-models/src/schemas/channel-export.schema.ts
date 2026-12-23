@@ -124,6 +124,8 @@ export const channelExportEntrySchema = z.object({
   metadataColumns: z.array(channelExportMetadataColumnSchema),
   filters: z.array(channelExportFilterSchema),
   transformers: z.array(channelExportTransformerSchema),
+  /** Left out, an import keeps the cases that are stored. The import checks each with `importedTestCaseSchema`, so one that it cannot read does not stop the channel. */
+  testCases: z.array(z.unknown()).optional(),
 });
 
 export const channelExportSchema = z.object({
@@ -221,7 +223,7 @@ export interface ImportResult {
   readonly updated: number;
   readonly skipped: number;
   readonly errors: readonly string[];
-  /** What the importer has to know of channels that were imported. One can have several. */
+  /** What the importer has to know of channels that were imported, and each test case that was left out. A channel can have several. */
   readonly notices: readonly string[];
   /** Of a dry run only: nothing of what the rest of the result says was done. */
   readonly preview?: ImportPreview;

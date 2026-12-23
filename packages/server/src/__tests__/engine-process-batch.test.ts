@@ -22,6 +22,15 @@ function playing(...outcomes: readonly unknown[]): { readonly processOne: BatchR
 }
 
 describe('processBatch', () => {
+  it('makes a message only when the one before it is processed, once the whole batch was looked through (#192)', async () => {
+    const steps: string[] = [];
+    const split = (): Iterable<string> => ({ *[Symbol.iterator]() { for (const part of PARTS) { steps.push(`made ${part}`); yield part; } } });
+
+    await processBatch('abc', run({ split, processOne: async (part) => { steps.push(`processed ${part}`); return ok(1); } }));
+
+    expect(steps).toEqual(['made a', 'made b', 'made c', 'made a', 'processed a', 'made b', 'processed b', 'made c', 'processed c']);
+  });
+
   it('processes every message in order and reports the last outcome', async () => {
     const { processOne, seen } = playing(ok(1), ok(2), ok(3));
 

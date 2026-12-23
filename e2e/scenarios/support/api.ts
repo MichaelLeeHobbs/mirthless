@@ -1,6 +1,7 @@
 // Every call fails the scenario on a non-2xx with the response body, so a failing scenario says why.
 
 import { expect, request, type APIRequestContext } from '@playwright/test';
+import { acceptMirthDraft, isOpenMirthDraft, mirthDraftText, readMirthDraft } from '../../../packages/core-models/src/scripting/mirth-draft.js';
 import { INTEGRATION_WAIT_MS } from '../../../packages/server/test/time-budgets.js';
 
 export const API_BASE = 'http://localhost:3100/api/v1';
@@ -31,9 +32,15 @@ export interface MessageDetail {
 }
 
 export interface ImportResult {
-  readonly convertResult: { readonly channels: ReadonlyArray<{ readonly id: string; readonly name: string }>; readonly warnings: readonly string[] };
+  readonly convertResult: { readonly channels: ReadonlyArray<{ readonly id: string; readonly name: string }>; readonly warnings: readonly string[]; readonly holds: Readonly<Record<string, readonly string[]>> };
   readonly importResult: { readonly created: number; readonly updated: number; readonly skipped: number; readonly errors: readonly unknown[] };
 }
+
+/** What an operator does with a draft. The scripts of a fixture are in GalvaniGraph's API already, as if rewritten, unless its scenario is about the conversion. */
+const REWRITTEN = (draft: string): string => {
+  const { original } = readMirthDraft(draft)!;
+  return acceptMirthDraft(mirthDraftText({ script: original, notes: [], original }));
+};
 
 export class Api {
   private constructor(readonly ctx: APIRequestContext) {}
@@ -85,6 +92,18 @@ export class Api {
     return result;
   }
 
+  /** Accepts the drafts of a channel, and enables it if they were all that kept it off. */
+  async acceptDrafts(channelId: string, holds: readonly string[], finish: (draft: string) => string = acceptMirthDraft): Promise<void> {
+    const file = await this.get<{ channels: ReadonlyArray<{ description: string | null }> }>(`/channels/${channelId}/export`);
+    const accepted = JSON.parse(JSON.stringify(file), (_key, value: unknown) => (typeof value === 'string' && isOpenMirthDraft(value) ? finish(value) : value)) as object;
+    const { errors } = await this.post<{ errors: readonly unknown[] }>('/channels/import', { ...accepted, collisionMode: 'OVERWRITE' });
+    expect(errors).toEqual([]);
+    const wasEnabled = file.channels[0]?.description?.includes('Imported disabled from Mirth') === true;
+    if (!wasEnabled || holds.length !== 1) return;
+    const res = await this.ctx.patch(`${API_BASE}/channels/${channelId}/enabled`, { data: { enabled: true } });
+    expect(res.ok(), `enabling ${channelId} -> ${await res.text()}`).toBeTruthy();
+  }
+
   /** Looks at every channel, where `/channels` gives a page of them (#581). */
   async findChannel(name: string): Promise<string | undefined> {
     const all = await this.get<Array<{ channelId: string; channelName: string }>>('/channels/statistics');
@@ -107,7 +126,8 @@ export class Api {
   }
 
   async importAndDeploy(xml: string, names: readonly string[]): Promise<Record<string, string>> {
-    await this.importMirth(xml);
+    const { convertResult } = await this.importMirth(xml);
+    for (const { id } of convertResult.channels) await this.acceptDrafts(id, convertResult.holds[id] ?? [], REWRITTEN);
     const ids: Record<string, string> = {};
     for (const name of names) {
       const id = await this.channelId(name);

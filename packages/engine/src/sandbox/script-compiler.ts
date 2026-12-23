@@ -212,6 +212,13 @@ function ruleBuilderBody(rule: FilterRuleInput, position: number): Result<string
   return { ok: true, value: body, error: null };
 }
 
+const BUILT_HERE = { rule: new Set(['RULE_BUILDER']), step: new Set(['MAPPER', 'MESSAGE_BUILDER']) } as const;
+
+/** Whether a rule or step of a type runs the script it has. A rule or step of another type can still hold the script it was before. */
+export function runsOwnScript(kind: 'rule' | 'step', type: string): boolean {
+  return !BUILT_HERE[kind].has(type);
+}
+
 function filterRuleBody(rule: FilterRuleInput, position: number): Result<string | null> {
   if (rule.type === 'RULE_BUILDER') return ruleBuilderBody(rule, position);
   const script = rule.script ?? '';
