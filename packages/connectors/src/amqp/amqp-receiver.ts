@@ -1,12 +1,11 @@
 // At-least-once (D-266): a message is acked only after the pipeline stores it.
 // One the pipeline never stores stops the channel and stays on the queue (D-271).
 
-import { settleUnlessAborted, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
+import { retryWaitMs, settleUnlessAborted, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceFatalHandler, SourceHealthHandler, MessageDispatcher, RawMessage, DispatchResult } from '../base.js';
 import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { HALT_CLOSE_MS, STOP_CLOSE_MS } from '../client-lifecycle.js';
-import { retryWaitMs } from '../retry-wait.js';
 import { charsetFlag, decodePayload, warnOfCharset } from '../encoding.js';
 import { DEFAULT_MAX_STORE_ATTEMPTS, type QueueCharset } from '@galvanigraph/core-models';
 import { consumeAmqp, headersToRecord, type AmqpConnectionConfig, type AmqpConsume, type AmqpConsumer, type AmqpDelivery } from './amqp-client.js';

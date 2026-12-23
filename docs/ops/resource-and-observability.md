@@ -68,9 +68,18 @@ Crash recovery runs an interrupted message again. When the process has died 3 ti
 - A stop with SIGTERM or SIGINT is not counted, also when it has to end by force. An uncaught exception, a kill by the watchdog or for memory, and a power failure are.
 - Crash recovery runs a message that was interrupted before alone, so that the channel's other interrupted messages are not counted with it. One that a queue or another channel was working on at that moment is, so more than one can end in ERROR.
 
+## Messages that wait in a channel that answers on receipt
+
+A channel with the response mode "On receipt" answers a sender once its message is stored and processes the messages afterwards, one at a time and in order (D-501).
+
+- **How many wait** is part of the channel's Queued number on the dashboard. There is no limit: a sender that is faster than the channel fills the database, so watch that number, and give a slow destination a queue. In the message browser they are RECEIVED.
+- **A stop** lets the message under way end and leaves the rest for the next start. **A pause** stops only the source. **A halt** ends the message under way in ERROR and leaves the rest. To give up what waits, stop the channel and delete the messages.
+- Waiting messages run with the configuration that is deployed when they run. The global channel map starts empty at each deploy, and scripts read the source map as it was stored: a date is text there.
+- The alert `The messages that the source has taken are not processed` (`SOURCE_CONNECTOR`), with an ERROR line in the log, means that the database failed a read or a write. The channel tries the same message again, at most a minute apart, and none behind it runs meanwhile. Senders are still answered while the database takes their messages.
+
 ## A send to another channel that a server stop interrupts
 
-A CHANNEL destination waits for its target channel's whole pipeline. A stop in between leaves the sender's destination RECEIVED (or PENDING on its queue) and the target's message open. At the next start the target's crash recovery runs its message, and the sender's send finds what the target recorded and does not make a second message (D-403):
+A CHANNEL destination waits for its target channel's whole pipeline, unless the target answers on receipt. A stop in between leaves the sender's destination RECEIVED (or PENDING on its queue) and the target's message open. At the next start the target's crash recovery runs its message, and the sender's send finds what the target recorded and does not make a second message (D-403):
 
 - The log has an INFO line, `A send to another channel that a server stop interrupted had been delivered there; it is not sent again`, naming the sending message and destination and the target's message. The destination reads SENT with `messageId=<n>`, or ERROR when the target failed that message and its response mode reports that (D-480): reprocess it in the target.
 - The send waits, at most 5 minutes, while the target channel runs the message. A target that takes longer does not get the message twice (D-506): the sender's destination goes back on its queue and looks again later, or ends in ERROR when it has no queue or has used up its retries. Both say `Target channel <id> has not finished message <n>, which an earlier send of this message made there, so it was not sent a second time`. Open that message in the target. If nothing works on it, deploy the target again: its crash recovery runs it, and the sender's queue goes on. If that leaves it open too, the log says why (`Crash recovery could not run a message again and left it as it was`), as when its content cannot be decrypted. Then stop the target, delete the message there and start the target again: the sender's queue finds it gone and sends the message again. A sender whose target is not started yet sends again, as before: give it a dependency on the target, so the target starts first.

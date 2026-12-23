@@ -220,7 +220,7 @@ describe('EngineManager recovery', () => {
     expect([...statuses]).toEqual([[0, 'RECEIVED']]);
     expect(ms.markProcessed).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'cannot decrypt' }), expect.stringContaining('left it as it was'),
+      expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'cannot decrypt' }), expect.stringContaining('left as it was'),
     );
     await engine.dispose();
   });
@@ -785,7 +785,7 @@ describe('EngineManager recovery', () => {
 
       expect(ms.resetToReceived).not.toHaveBeenCalled();
       expect(mockSend).not.toHaveBeenCalled();
-      expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: expect.stringContaining(errMsg) }), expect.stringContaining('could not run a message again'));
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: expect.stringContaining(errMsg) }), expect.stringContaining('could not be run and was left as it was'));
       expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain('DOE');
       await engine.dispose();
     });
@@ -854,7 +854,7 @@ describe('EngineManager recovery', () => {
         expect(storedFor(0)).toEqual([]);
         expect(ms.incrementStats).not.toHaveBeenCalled();
         expect(alerts).not.toHaveBeenCalled();
-        expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'db down' }), expect.stringContaining('left it as it was'));
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'db down' }), expect.stringContaining('left as it was'));
         await engine.dispose();
       });
 
@@ -909,7 +909,7 @@ describe('EngineManager recovery', () => {
 
       expect(mockSend).not.toHaveBeenCalled();
       expect(ms.markProcessed).not.toHaveBeenCalled();
-      expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'it has been routed' }), expect.stringContaining('could not run a message again'));
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'it has been routed' }), expect.stringContaining('could not be run and was left as it was'));
       await engine.dispose();
     });
 

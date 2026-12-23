@@ -339,6 +339,7 @@ export class DeploymentService {
         throw new ServiceError('CONFLICT', 'Cannot start channel: it was stopped before it had started');
       }
       deployed.queueConsumers.forEach((c) => c.start());
+      deployed.receiptQueue?.start();
 
       // Crash recovery needs started destination dispatchers, so it runs here
       // (once per deploy), not at deploy time. It runs in the background: a
@@ -495,10 +496,12 @@ export class DeploymentService {
 
       // The API is already serving: each channel's record is read just before
       // it deploys, in turn with any deploy or undeploy of it made meanwhile.
-      for (const ch of channels) {
-        if (notAdopted.has(ch.id)) continue;
-        if (!(await inTurn(ch.id, () => redeployLatestRecord(ch)))) failedNames.push(ch.name);
-      }
+      await getEngine().deployAll(async () => {
+        for (const ch of channels) {
+          if (notAdopted.has(ch.id)) continue;
+          if (!(await inTurn(ch.id, () => redeployLatestRecord(ch)))) failedNames.push(ch.name);
+        }
+      });
       if (failedNames.length > 0) {
         throw new ServiceError('INTERNAL', `${failedNames.length} of ${channels.length} channels failed to redeploy: ${failedNames.join(', ')}`);
       }

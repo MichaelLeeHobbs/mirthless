@@ -20,7 +20,7 @@ describe('the response mode of a channel', () => {
   it.each([
     ['POSTPROCESSOR', 'Postprocessor (what the script returns)', 'Errors are reported to the sender as with After destinations.'],
     ['DESTINATION', 'Destination (the answer that one destination got)', 'Errors are reported to the sender as with After destinations.'],
-    ['AUTO_BEFORE', 'On receipt', 'The answer still comes after the destinations.'],
+    ['AUTO_BEFORE', 'On receipt', 'The sender gets a success as soon as the message is stored.'],
   ])('%s is shown as "%s", with what it does', (mode, label, help) => {
     render(<Section mode={mode} />);
     expect(screen.getByText(label)).toBeTruthy();

@@ -1,0 +1,161 @@
+// What a channel that answers on receipt does around the run of a message (#718). The runs themselves are
+// in test/integration/on-receipt.itest.ts.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CONTENT_TYPE } from '@galvanigraph/core-models';
+import { bundleOf } from '../../../test/deployment-bundle.js';
+
+const calls = vi.hoisted((): string[] => []);
+const source = vi.hoisted(() => ({ onMessageDelivered: undefined as ((content: string, messageId: number) => Promise<void>) | undefined }));
+const send = vi.hoisted(() => vi.fn());
+type Dispatcher = (raw: { readonly content: string; readonly sourceMap: Record<string, unknown> }) => Promise<unknown>;
+const received = vi.hoisted(() => ({ dispatch: undefined as Dispatcher | undefined }));
+
+vi.mock('@galvanigraph/connectors', () => {
+  const done = { ok: true, value: undefined, error: null };
+  const lifecycle = (): Record<string, unknown> => Object.fromEntries(['onDeploy', 'onStart', 'onStop', 'onHalt', 'onUndeploy'].map((name) => [name, async () => done]));
+  return {
+    isHandedOn: () => false,
+    withHopsOf: (_sourceMap: unknown, work: () => unknown) => work(),
+    createSourceConnector: () => ({ ...lifecycle(), setDispatcher: (dispatch: Dispatcher) => { received.dispatch = dispatch; }, ...(source.onMessageDelivered ? { onMessageDelivered: source.onMessageDelivered } : {}) }),
+    createDestinationConnector: () => ({ ...lifecycle(), variablesUsed: () => [], send }),
+    DISPATCH_STATUS: { PROCESSED: 'PROCESSED', FILTERED: 'FILTERED', ERROR: 'ERROR' },
+  };
+});
+
+const ms = vi.hoisted(() => ({
+  getLatestMessageId: vi.fn(), getConnectorMessages: vi.fn(), loadContent: vi.fn(), unfinishedIds: vi.fn(), receiveMessages: vi.fn(),
+  countRun: vi.fn(), giveBackRuns: vi.fn(), resetToReceived: vi.fn(), storeContent: vi.fn(), updateConnectorMessageStatus: vi.fn(),
+  incrementStats: vi.fn(), markProcessed: vi.fn(), resetPending: vi.fn(), waitingByDestination: vi.fn(), finalizeMessage: vi.fn(),
+  createConnectorMessage: vi.fn(), enqueue: vi.fn(), isFullyDelivered: vi.fn(), storeScriptLog: vi.fn(),
+}));
+vi.mock('../message.service.js', () => ({ MessageService: ms }));
+
+const EMPTY = vi.hoisted(() => ({ ok: true, value: [], error: null }));
+vi.mock('../global-map.service.js', () => ({
+  GlobalMapService: { list: vi.fn().mockResolvedValue(EMPTY), persist: vi.fn(), persistRemoval: vi.fn(), onChange: vi.fn() },
+}));
+vi.mock('../config-map.service.js', () => ({ ConfigMapService: { list: vi.fn().mockResolvedValue(EMPTY) } }));
+const alert = vi.hoisted(() => ({
+  id: 'a1', name: 'Any error', enabled: true, channelIds: [], trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null },
+  actions: [{ actionType: 'EMAIL', recipients: ['oncall@example.com'], properties: null }],
+  subjectTemplate: null, bodyTemplate: '${errorMessage}', reAlertIntervalMs: null, maxAlerts: null,
+}));
+vi.mock('../alert.service.js', () => ({ AlertService: { listEnabled: vi.fn().mockResolvedValue({ ok: true, value: [alert], error: null }), onChange: vi.fn() } }));
+const sendMail = vi.hoisted(() => vi.fn());
+vi.mock('../email.service.js', () => ({ EmailService: { sendMail } }));
+vi.mock('../../lib/logger.js', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+vi.mock('../../config/index.js', () => ({ config: { LOG_LEVEL: 'info', NODE_ENV: 'test' } }));
+
+const { EngineManager } = await import('../../engine.js');
+
+const CHANNEL_ID = '00000000-0000-0000-0000-000000000001';
+const ok = <T>(value: T): { ok: true; value: T; error: null } => ({ ok: true, value, error: null });
+const failed = (message: string): { ok: false; value: null; error: Error } => ({ ok: false, value: null, error: new Error(message) });
+
+let engine: InstanceType<typeof EngineManager>;
+let waiting: number[];
+
+async function started(settings: Record<string, unknown> = {}): Promise<void> {
+  await engine.deploy(bundleOf({
+    id: CHANNEL_ID, name: 'Images', enabled: true, sourceConnectorType: 'DICOM', sourceConnectorProperties: {}, responseMode: 'AUTO_BEFORE',
+    inboundDataType: 'RAW', outboundDataType: 'RAW', messageStorageMode: 'DEVELOPMENT', encryptData: false, metadataColumns: [],
+    destinations: [{ id: 'd1', metaDataId: 1, name: 'PACS', enabled: true, connectorType: 'HTTP', properties: {}, queueMode: 'NEVER' }],
+    scripts: [], filters: [], transformers: [], ...settings,
+  } as never));
+  const { runtime, receiptQueue } = engine.getRuntime(CHANNEL_ID)!;
+  await runtime.start();
+  receiptQueue!.start();
+}
+
+const alerts = (): string[] => sendMail.mock.calls.map((call) => JSON.stringify(call));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  calls.length = 0;
+  waiting = [7];
+  source.onMessageDelivered = async (content, messageId) => { calls.push(`delivered ${content} ${String(messageId)}`); };
+  engine = new EngineManager('test-server');
+  for (const fn of Object.values(ms)) fn.mockResolvedValue(ok(undefined));
+  sendMail.mockResolvedValue(ok(undefined));
+  send.mockImplementation(async () => { calls.push('sent'); return ok({ status: 'SENT', content: 'ACK' }); });
+  ms.getLatestMessageId.mockResolvedValue(ok(0));
+  ms.waitingByDestination.mockResolvedValue(EMPTY);
+  ms.unfinishedIds.mockImplementation(async (_id: string, except: readonly number[]) => ok(waiting.filter((id) => !except.includes(id))));
+  ms.getConnectorMessages.mockImplementation(async (_id: string, messageId: number) => ok([{ messageId, metaDataId: 0, status: 'RECEIVED', connectorName: 'Source' }]));
+  ms.countRun.mockResolvedValue(ok(0));
+  ms.resetToReceived.mockImplementation(async (_id: string, messageId: number) => ok({ messageId, correlationId: '00000000-0000-0000-0000-000000000099' }));
+  ms.loadContent.mockImplementation(async (_id: string, _message: number, _connector: number, type: number) => ok(type === CONTENT_TYPE.SOURCE_MAP ? '{}' : '/in/1.dcm'));
+  ms.finalizeMessage.mockImplementation(async (_id: string, messageId: number) => { waiting = waiting.filter((id) => id !== messageId); return ok(undefined); });
+  ms.isFullyDelivered.mockResolvedValue(ok(true));
+});
+
+afterEach(async () => {
+  await engine.undeploy(CHANNEL_ID);
+  await engine.dispose();
+});
+
+describe('a source that keeps its input until every destination has delivered', () => {
+  it('is told once the message has been delivered', async () => {
+    await started();
+
+    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'delivered /in/1.dcm 7']); });
+  });
+
+  it('is not told of a message that a destination failed or still has queued', async () => {
+    ms.isFullyDelivered.mockResolvedValue(ok(false));
+    await started();
+
+    await vi.waitFor(() => { expect(ms.isFullyDelivered).toHaveBeenCalled(); });
+    expect(calls).toEqual(['sent']);
+  });
+
+  it('raises an alert when it fails, and the next message runs', async () => {
+    waiting = [7, 8];
+    source.onMessageDelivered = async (_content, messageId) => { calls.push(`told ${String(messageId)}`); if (messageId === 7) throw new Error('disk full'); };
+    await started();
+
+    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'told 7', 'sent', 'told 8']); });
+    expect(alerts()).toEqual([expect.stringContaining('disk full')]);
+  });
+});
+
+describe('messages that cannot be read', () => {
+  it('hold the channel, with one alert, and nothing is sent', async () => {
+    source.onMessageDelivered = undefined;
+    ms.getConnectorMessages.mockResolvedValue(failed('db down'));
+    await started();
+
+    await vi.waitFor(() => { expect(alerts()).toEqual([expect.stringContaining('The messages that the source has taken are not processed')]); });
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('a batch', () => {
+  const MSH = 'MSH|^~\\&|A|B|C|D|20261223||ADT^A01|';
+  const batch = `BHS|^~\\&|A\r${MSH}1|P|2.5\r${MSH}2|P|2.5\rBTS|2`;
+  const settings = { sourceConnectorType: 'TCP_MLLP', sourceConnectorProperties: { port: 6661, processBatch: true }, inboundDataType: 'HL7V2' };
+
+  it('is stored whole, in one step, and answered for its last message', async () => {
+    waiting = [];
+    ms.receiveMessages.mockResolvedValue(ok([{ messageId: 1, correlationId: 'a' }, { messageId: 2, correlationId: 'b' }]));
+    await started(settings);
+
+    const answer = await received.dispatch!({ content: batch, sourceMap: {} });
+
+    expect(answer).toMatchObject({ ok: true, value: { messageId: 2, status: 'PROCESSED', queued: true } });
+    expect(ms.receiveMessages).toHaveBeenCalledOnce();
+    expect(ms.receiveMessages.mock.calls[0]![2]).toHaveLength(2);
+  });
+
+  it('is refused whole, with an alert, when it cannot be stored', async () => {
+    waiting = [];
+    ms.receiveMessages.mockResolvedValue(failed('db down'));
+    await started(settings);
+
+    const answer = await received.dispatch!({ content: batch, sourceMap: {} });
+
+    expect(answer).toMatchObject({ ok: false, error: { message: 'Failed to initialize message: db down' } });
+    expect(alerts()).toEqual([expect.stringContaining('HL7 batch not recorded whole')]);
+  });
+});

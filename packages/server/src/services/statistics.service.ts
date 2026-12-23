@@ -3,9 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import { db } from '../lib/db.js';
 import { ALL_CHANNELS } from '@galvanigraph/core-models';
 import type { ChannelScope } from '../lib/channel-scope.js';
-import {
-  messageStatistics,
-} from '../db/schema/index.js';
+import { messageStatistics, WAITS_ON_RECEIPT } from '../db/schema/index.js';
 
 export interface ConnectorStats {
   readonly metaDataId: number | null;
@@ -69,7 +67,7 @@ export class StatisticsService {
   }
 
   /**
-   * The scope filters the QUEUED count in SQL too, so a scoped reader's
+   * The scope filters the count of what waits in SQL too, so a scoped reader's
    * request never aggregates other channels' queues (D-310).
    */
   static async getAllChannelStatistics(scope: ChannelScope = ALL_CHANNELS): Promise<Result<readonly ChannelStatisticsSummary[]>> {
@@ -109,9 +107,11 @@ export class StatisticsService {
           COALESCE(q.queued, 0) as queued
         FROM channels c
         LEFT JOIN (
-          SELECT channel_id, COUNT(*) as queued
-          FROM connector_messages
-          WHERE status = 'QUEUED' ${inQueued}
+          SELECT channel_id, COUNT(*) as queued FROM (
+            SELECT channel_id FROM connector_messages WHERE status = 'QUEUED' ${inQueued}
+            UNION ALL
+            SELECT channel_id FROM connector_messages WHERE ${WAITS_ON_RECEIPT} ${inQueued}
+          ) waiting
           GROUP BY channel_id
         ) q ON q.channel_id = c.id
         LEFT JOIN message_statistics ms ON ms.channel_id = c.id

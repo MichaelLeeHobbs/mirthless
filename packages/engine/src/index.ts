@@ -1,7 +1,7 @@
 export * from './sandbox/index.js';
 export { BatchProcessor, BATCH_MODE } from './batch/index.js';
 export type { BatchConfig, BatchMode, BatchJsOptions } from './batch/index.js';
-export { MessageProcessor } from './pipeline/message-processor.js';
+export { MessageProcessor, receivedContent } from './pipeline/message-processor.js';
 export { parseForSandbox, type DataTypeOptions } from './pipeline/data-type-handler.js';
 export { reportUnsaved } from './pipeline/report-unsaved.js';
 export type {
@@ -13,6 +13,8 @@ export type {
   VariablesUsed,
   DestinationResponse,
   MessageStore,
+  ReceiptStore,
+  NewMessage,
   PipelineInput,
   ProcessedMessage,
   ReceivedMessage,
@@ -35,6 +37,7 @@ export type {
   ChannelRuntimeConfig,
 } from './runtime/channel-runtime.js';
 export { QueueConsumer } from './runtime/queue-consumer.js';
+export { ReceiptQueue } from './runtime/receipt-queue.js';
 export { SourceHealth } from './runtime/source-health.js';
 export type { QueueConsumerConfig } from './runtime/queue-consumer.js';
 export { GlobalChannelMap } from './runtime/global-channel-map.js';

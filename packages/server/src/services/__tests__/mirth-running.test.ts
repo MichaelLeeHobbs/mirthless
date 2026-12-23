@@ -127,6 +127,24 @@ describe('a source', () => {
     expectWarned(listener({ respondAfterProcessing: 'false' }), 'answers before it processes a message');
   });
 
+  it('that answers before it processes a message imports as On receipt, which does that too', () => {
+    const result = listener({ responseVariable: 'Auto-generate (Before processing)', respondAfterProcessing: 'false' });
+    expect(channelOf(result).responseMode).toBe('AUTO_BEFORE');
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('that answers a success once a message is processed imports as On receipt, and is named: its sender no longer waits', () => {
+    const result = listener({ responseVariable: 'Auto-generate (Before processing)' });
+    expect(channelOf(result).responseMode).toBe('AUTO_BEFORE');
+    expectWarned(result, 'its sender waits in Mirth until the message is processed');
+  });
+
+  it('that answers on receipt works on one message at a time, and gives a batch no answer of its own', () => {
+    const result = listener({ responseVariable: 'Auto-generate (Before processing)', respondAfterProcessing: 'false', processingThreads: '4', processBatch: 'true', firstResponse: 'true' });
+    expectWarned(result, 'here it works on one at a time');
+    expect(result.warnings.join(' ')).not.toContain('answers a batch');
+  });
+
   it.each([
     ['JavaScript Reader', 'js.JavaScriptReceiverProperties', '<script>return [];</script>'],
     ['DICOM Listener', 'dimse.DICOMReceiverProperties', '<listenerConnectorProperties><host>0.0.0.0</host><port>104</port></listenerConnectorProperties>'],

@@ -1,11 +1,6 @@
-const LONGEST_WAIT_MS = 60_000;
+import { retryWaitMs } from '@galvanigraph/core-util';
 
-/** Doubles with each failure in a row, up to a minute, or to `baseMs` when that is longer. */
-export function retryWaitMs(failures: number, baseMs: number): number {
-  return Math.min(baseMs * 2 ** (failures - 1), Math.max(baseMs, LONGEST_WAIT_MS));
-}
-
-/** The same for a source that polls on a timer: which ticks it lets pass while its partner is away. */
+/** `retryWaitMs` for a source that polls on a timer: which ticks it lets pass while its partner is away. */
 export class PollBackoff {
   private failures = 0;
   private skipped = 0;

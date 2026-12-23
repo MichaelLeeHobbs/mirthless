@@ -21,7 +21,7 @@ const RESPONSE_MODES: ReadonlyArray<{ readonly value: string; readonly label: st
   },
   {
     value: 'AUTO_BEFORE', label: 'On receipt',
-    help: 'The sender gets a success for every message that is stored. A failure is recorded and alerted but not reported back. The answer still comes after the destinations.',
+    help: 'The sender gets a success as soon as the message is stored. The channel then processes its messages one at a time, in order. A failure is recorded and alerted but not reported back. Needs a storage mode that keeps the received message.',
   },
   { value: 'NONE', label: 'None (no response)', help: 'The sender gets no response. A DICOM sender still gets a status.' },
   { value: 'POSTPROCESSOR', label: 'Postprocessor (what the script returns)', help: PASSED_ON },

@@ -32,7 +32,7 @@ import {
   isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings,
 } from './mirth-not-carried.js';
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
-import { destinationRunHolds, destinationRunWarnings, queueThreads, runWarnings, splitsBatches, storageHolds, storageSettings } from './mirth-running.js';
+import { RESPONDS_ON_RECEIPT, destinationRunHolds, destinationRunWarnings, queueThreads, runWarnings, splitsBatches, storageHolds, storageSettings } from './mirth-running.js';
 import {
   filterOf, unrunnableStepWarnings, mirthDataType, responseTransformer, responseTransformerWarnings, scriptElements, transforms, transformerSteps,
 } from './mirth-steps.js';
@@ -415,7 +415,7 @@ interface ResponseSetting {
 /** Mirth's fixed "Respond from" choices. Any other value names a destination ("d1") or a response map key. */
 const RESPONSE_VARIABLE_MAP: ReadonlyMap<string, string> = new Map([
   ['None', 'NONE'],
-  ['Auto-generate (Before processing)', 'AUTO_BEFORE'],
+  [RESPONDS_ON_RECEIPT, 'AUTO_BEFORE'],
   ['Auto-generate (After source transformer)', 'AUTO_AFTER_TRANSFORMER'],
   ['Auto-generate (Destinations completed)', 'AUTO_AFTER_DESTINATIONS'],
   ['Postprocessor', 'POSTPROCESSOR'],
