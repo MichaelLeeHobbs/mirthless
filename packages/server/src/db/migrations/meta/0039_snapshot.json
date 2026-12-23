@@ -1,5 +1,5 @@
 {
-  "id": "f43a2c20-6a78-440c-b2a8-71be8acb67d1",
+  "id": "345ccc30-61e0-4597-b81c-513e5138f5b8",
   "prevId": "61f0e3cd-e08f-4992-b927-0b8ab1c21f43",
   "version": "7",
   "dialect": "postgresql",
@@ -187,12 +187,6 @@
         },
         "last_used_at": {
           "name": "last_used_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "checked_at": {
-          "name": "checked_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -1006,6 +1000,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "source_pending_credentials": {
+          "name": "source_pending_credentials",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "response_mode": {
           "name": "response_mode",
           "type": "varchar(30)",
@@ -1120,6 +1120,12 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "pending_credentials": {
+          "name": "pending_credentials",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "response_transformer": {
           "name": "response_transformer",

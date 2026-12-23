@@ -4,7 +4,7 @@ import { CONTENT_TYPE, type ContentType, type MessageSearchQuery } from '@galvan
 import { db } from '../lib/db.js';
 import { ServiceError } from '../lib/service-error.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
-import { messageConditions } from '../lib/message-filter.js';
+import { findFirstLimit, matchedMessages, messageConditions } from '../lib/message-filter.js';
 import {
   messages,
   connectorMessages,
@@ -106,9 +106,10 @@ export class MessageQueryService {
       const order = byColumn === undefined
         ? sql`${filters.sort === 'messageId' ? messages.id : messages.receivedAt} ${direction}`
         : sql`sorted.metadata -> ${byColumn} ${direction} NULLS LAST`;
+      // By the channel's id and not `messages.channel_id`, or the plan has the partition of every channel.
       const sortedMetadata = byColumn === undefined ? sql`` : sql`
         LEFT JOIN message_custom_metadata sorted
-          ON sorted.channel_id = ${messages.channelId} AND sorted.message_id = ${messages.id} AND sorted.meta_data_id = 0`;
+          ON sorted.channel_id = ${channelId} AND sorted.message_id = ${messages.id} AND sorted.meta_data_id = 0`;
 
       const messageRows = await db.execute<{
         id: number;
@@ -118,8 +119,7 @@ export class MessageQueryService {
         processed_at: string | null;
       }>(sql`
         SELECT id, correlation_id, received_at, processed, processed_at
-        FROM messages ${sortedMetadata}
-        WHERE ${whereClause}
+        FROM ${matchedMessages(whereClause, total, findFirstLimit(filters))} ${sortedMetadata}
         ORDER BY ${order}, ${messages.id} ${direction}
         LIMIT ${filters.limit}
         OFFSET ${filters.offset}
