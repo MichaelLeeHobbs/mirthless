@@ -11,18 +11,19 @@ function isInUse(err: unknown): boolean {
 }
 
 /**
- * Tries a delete or move again while the file is in use, then rejects with the last failure. The
- * program that has it may be writing it, or another file may have its name by the next try, so
- * `act` checks each time that the file is still the one it is meant for.
+ * Tries a delete or move again while the file is in use, then rejects with the last failure, at
+ * once when `signal` aborts. By the next try the file may have been written again, or another one
+ * may have its name: `act` must check that, or act on a name that no other file gets.
  */
-export async function retryWhileInUse<T>(act: () => Promise<T>): Promise<T> {
+export async function retryWhileInUse<T>(act: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   for (const wait of WAITS_MS) {
     try {
       return await act();
     } catch (err) {
       if (!isInUse(err)) throw err;
+      const waited = await sleep(wait, true, signal === undefined ? {} : { signal }).catch(() => false);
+      if (!waited) throw err;
     }
-    await sleep(wait);
   }
   return act();
 }

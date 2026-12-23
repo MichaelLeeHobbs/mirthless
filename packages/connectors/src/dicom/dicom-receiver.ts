@@ -14,9 +14,8 @@ import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, Ra
 import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
-import { versionOf } from '../file/file-version.js';
+import { retryUnlessWritten } from '../file/file-version.js';
 import { retryWhileInUse } from '../file-in-use.js';
-import { sameVersion } from '../quarantine-ledger.js';
 import { createDimseReceiver, DIMSE_SOURCE } from './dcmjs-dimse-adapter.js';
 import { fileHash, resolveImage, withoutPath } from './image-path.js';
 import { PendingAssociations, pendingDirectory, type PendingAssociation } from './pending-associations.js';
@@ -488,22 +487,15 @@ export class DicomReceiver implements SourceConnectorRuntime {
     }
   }
 
+  /** Once an image is gone, a new copy of it gets its name, and has a message of its own. */
   private async deleteOrMove(file: string): Promise<void> {
-    const image = await versionOf(file);
-    if (image === null) return;
-    let act = (): Promise<void> => fs.unlink(file);
-    if (this.config.postAction === DICOM_POST_ACTION.MOVE) {
-      const target = await resolveWithinRoots(this.config.moveToDirectory, this.config.roots);
-      await fs.mkdir(target, { recursive: true });
-      act = (): Promise<void> => fs.rename(file, path.join(target, path.basename(file)));
+    if (this.config.postAction === DICOM_POST_ACTION.DELETE) {
+      await retryUnlessWritten(file, () => fs.unlink(file));
+      return;
     }
-    await retryWhileInUse(async () => {
-      const now = await versionOf(file);
-      if (now === null) return;
-      // Once ours is gone, a new copy of the image gets its name, and has a message of its own.
-      if (!sameVersion(now, image)) throw new Error('another file has its name now');
-      await act();
-    });
+    const target = await resolveWithinRoots(this.config.moveToDirectory, this.config.roots);
+    await fs.mkdir(target, { recursive: true });
+    await retryUnlessWritten(file, () => fs.rename(file, path.join(target, path.basename(file))));
   }
 
   /**

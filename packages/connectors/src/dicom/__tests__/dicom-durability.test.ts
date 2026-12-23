@@ -423,6 +423,20 @@ describe('PER_ASSOCIATION', () => {
     expect(await images()).toEqual(['1.2.1.dcm']);
   });
 
+  it('removes the list once the program that has it open lets go (#709)', async () => {
+    broken.remove = true;
+    const seen: RawMessage[] = [];
+    await listen(async (raw) => { seen.push(raw); raw.onStored?.(RECOVERABLE); return PROCESSED; }, { ...PER_ASSOCIATION, postAction: 'DELETE' });
+
+    expect(await store(['1.2.1'])).toEqual([Status.Success]);
+    await waitFor(() => { expect(seen).toHaveLength(1); });
+    broken.remove = false;
+
+    await waitFor(async () => { expect(await images()).toEqual([]); });
+    expect(await lists()).toEqual([]);
+    expect(seen).toHaveLength(1);
+  });
+
   describe('a list left on disk', () => {
     async function leftBehind(lines: readonly string[]): Promise<void> {
       await fs.mkdir(pendingDir(), { recursive: true });

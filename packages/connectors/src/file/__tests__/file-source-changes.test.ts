@@ -264,6 +264,22 @@ describe('a File source that moves what it read (#412)', () => {
     if (postAction === FILE_POST_ACTION.MOVE) expect(await fs.readFile(path.join(archive, 'a.hl7'), 'utf8')).toBe('A');
   });
 
+  it('does not send a file in use again when the channel is halted and deployed again (#709)', async () => {
+    vi.mocked(fs.unlink).mockRejectedValue(Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY' }));
+    await drop('a.hl7', 'A');
+    const first = await start({});
+    // The fourth wait, 400 ms, is under way.
+    await soon(() => { expect(vi.mocked(fs.unlink)).toHaveBeenCalledTimes(4); });
+    await first.receiver.onHalt();
+    await soon(async () => { expect(await fs.readFile(path.join(inbound, LEDGER), 'utf8')).toContain('a.hl7:'); });
+    expect(vi.mocked(fs.unlink)).toHaveBeenCalledTimes(4);
+
+    const second = await start({});
+    await pollsPass(3);
+    expect(first.seen).toEqual(['A']);
+    expect(second.seen).toEqual([]);
+  });
+
   it('reads, and does not delete unread, what the program that had the file open wrote (#709)', async () => {
     const a = path.join(inbound, 'a.hl7');
     vi.mocked(fs.unlink).mockImplementationOnce(async () => {

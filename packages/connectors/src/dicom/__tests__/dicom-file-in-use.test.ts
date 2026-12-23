@@ -122,7 +122,7 @@ describe('a DICOM Listener whose stored image is in use', () => {
     inUse.afterTry = (file): Promise<void> => fs.writeFile(file, 'DICM, sent again');
     const { receiver } = await listen(processed);
 
-    await expect(receiver.onMessageDelivered(image, 1)).rejects.toThrow('another file has its name now');
+    await expect(receiver.onMessageDelivered(image, 1)).rejects.toThrow('has been written again since');
 
     expect(await fs.readFile(image, 'utf8')).toBe('DICM, sent again');
   });

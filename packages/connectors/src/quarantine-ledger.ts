@@ -125,6 +125,8 @@ export interface QuarantinedFile {
   readonly stopped?: () => boolean;
   /** False once a stop or halt is asked for: a message it cut off is no failure. */
   readonly live: () => boolean;
+  /** Ends the wait for a file in use: a redeploy after a halt must find it in the ledger, or it is sent twice. */
+  readonly halted?: AbortSignal;
   /** `null` leaves the file where it is, to be read again. */
   readonly postProcess: (() => Promise<void>) | null;
 }
@@ -199,7 +201,7 @@ async function settle(job: QuarantinedFile, postProcess: () => Promise<void>, ve
         return;
       }
       await postProcess();
-    });
+    }, job.halted);
   } catch (err) {
     await ledger.add(quarantineKey(name, version));
     logger.error({ ...errorInfo(err), file }, 'Post-action failed after successful dispatch; quarantining file');

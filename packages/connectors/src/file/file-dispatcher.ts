@@ -7,6 +7,7 @@ import { retryWhileInUse } from '../file-in-use.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { tempFileName } from '../temp-file.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from './file-roots.js';
+import { retryUnlessWritten } from './file-version.js';
 
 export interface FileDispatcherConfig {
   readonly directory: string;
@@ -114,7 +115,7 @@ export class FileDispatcher implements DestinationConnectorRuntime {
       if (this.config.appendMode) {
         await this.naming(outputPath, fs.appendFile(outputPath, bytes));
       } else if (this.config.tempFileEnabled) {
-        await this.writeViaTempFile(outputPath, bytes);
+        await this.writeViaTempFile(outputPath, bytes, signal);
       } else {
         await this.naming(outputPath, fs.writeFile(outputPath, bytes));
       }
@@ -152,20 +153,21 @@ export class FileDispatcher implements DestinationConnectorRuntime {
     }
   }
 
-  private async writeViaTempFile(outputPath: string, bytes: Buffer): Promise<void> {
+  private async writeViaTempFile(outputPath: string, bytes: Buffer, signal: AbortSignal): Promise<void> {
     const tmpPath = path.join(path.dirname(outputPath), tempFileName());
     try {
       await fs.writeFile(tmpPath, bytes);
-      await retryWhileInUse(() => fs.rename(tmpPath, outputPath));
+      // A later message may have written the same file while this one waited.
+      await retryUnlessWritten(outputPath, () => fs.rename(tmpPath, outputPath), signal);
     } catch (err) {
-      await this.removeTempFile(tmpPath);
+      await this.removeTempFile(tmpPath, signal);
       throw err;
     }
   }
 
-  private async removeTempFile(tmpPath: string): Promise<void> {
+  private async removeTempFile(tmpPath: string, signal: AbortSignal): Promise<void> {
     try {
-      await retryWhileInUse(() => fs.unlink(tmpPath));
+      await retryWhileInUse(() => fs.unlink(tmpPath), signal);
     } catch (err) {
       if (!isMissing(err)) this.logger.warn({ ...errorInfo(err), file: tmpPath }, 'Temporary file could not be removed');
     }

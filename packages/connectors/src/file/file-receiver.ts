@@ -123,6 +123,7 @@ export class FileReceiver implements SourceConnectorRuntime {
   private polling = false;
   /** False once stop or halt is requested: the cycle in flight takes no more files. */
   private running = false;
+  private halting = new AbortController();
   /** When the listing under way last went on. */
   private listingSince: number | null = null;
   private lateListingLogged = false;
@@ -184,6 +185,7 @@ export class FileReceiver implements SourceConnectorRuntime {
       await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map((name) => path.join(this.config.directory, name)));
 
       this.running = true;
+      this.halting = new AbortController();
       this.pollTimer = setInterval(() => {
         if (this.polling) {
           this.reportLateListing();
@@ -205,6 +207,7 @@ export class FileReceiver implements SourceConnectorRuntime {
   async onHalt(): Promise<Result<void>> {
     return tryCatch(async () => {
       this.running = false;
+      this.halting.abort();
       this.clearPollTimer();
     });
   }
@@ -338,6 +341,7 @@ export class FileReceiver implements SourceConnectorRuntime {
       read: (version) => this.readMessage(entry, version),
       dispatcher: this.dispatcher,
       live: () => this.running,
+      halted: this.halting.signal,
       postProcess: this.config.postAction === FILE_POST_ACTION.NONE ? null : () => this.postProcess(entry),
     });
   }

@@ -21,6 +21,7 @@ const mockWriteFile = vi.mocked(fs.writeFile);
 const mockAppendFile = vi.mocked(fs.appendFile);
 const mockRename = vi.mocked(fs.rename);
 const mockUnlink = vi.mocked(fs.unlink);
+const mockStat = vi.mocked(fs.stat);
 const mockMkdir = vi.mocked(fs.mkdir);
 const mockRealpath = vi.mocked(fs.realpath);
 
@@ -59,6 +60,7 @@ beforeEach(() => {
   mockAppendFile.mockResolvedValue(undefined);
   mockRename.mockResolvedValue(undefined);
   mockUnlink.mockResolvedValue(undefined);
+  mockStat.mockResolvedValue({ mtimeMs: 1, size: 3 } as never);
 });
 
 afterEach(async () => {
@@ -303,8 +305,48 @@ describe('FileDispatcher', () => {
       await dispatcher.onStart();
       const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
       expect(result).toMatchObject({ ok: true, value: { status: 'SENT' } });
-      expect(mockWriteFile).toHaveBeenCalledTimes(1);
+      expect(mockRename).toHaveBeenCalledTimes(3);
       expect(mockUnlink).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['replaced', { mtimeMs: 1, size: 3 }],
+      ['written for the first time', null],
+    ])('does not put an earlier message over a later one, when the file in use was %s meanwhile (#709)', async (_label, before) => {
+      if (before === null) mockStat.mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+      else mockStat.mockResolvedValueOnce(before as never);
+      mockStat.mockResolvedValue({ mtimeMs: 2, size: 3 } as never);
+      mockRename.mockRejectedValueOnce(Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }));
+      dispatcher = new FileDispatcher(makeConfig());
+      await dispatcher.onStart();
+      const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+      expect(result.error?.message).toBe('The file was in use and has been written again since, so it was left as it is');
+      expect(mockRename).toHaveBeenCalledTimes(1);
+      expect(mockUnlink).toHaveBeenCalledWith(mockWriteFile.mock.calls[0]![0]);
+    });
+
+    it('waits no longer for a file in use once the channel is halted (#709)', async () => {
+      const halt = new AbortController();
+      mockRename.mockImplementation(async () => {
+        halt.abort();
+        throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+      });
+      dispatcher = new FileDispatcher(makeConfig());
+      await dispatcher.onStart();
+      const result = await dispatcher.send(makeMessage(), halt.signal);
+      expect(result.error?.message).toBe('EPERM: operation not permitted, rename');
+      expect(mockRename).toHaveBeenCalledTimes(1);
+    });
+
+    it('removes the temp file of a failed write once the program that has it open lets go (#709)', async () => {
+      const { logger, warnings } = makeMockLogger();
+      mockRename.mockRejectedValue(new Error('EIO: rename'));
+      mockUnlink.mockRejectedValueOnce(Object.assign(new Error('EBUSY: unlink'), { code: 'EBUSY' }));
+      dispatcher = new FileDispatcher(makeConfig(), logger);
+      await dispatcher.onStart();
+      expect((await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000))).ok).toBe(false);
+      expect(mockUnlink).toHaveBeenCalledTimes(2);
+      expect(warnings).toEqual([]);
     });
 
     it.each([
