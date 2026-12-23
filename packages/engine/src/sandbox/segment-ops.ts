@@ -72,6 +72,7 @@ export function segmentOp(handles: SegmentHandles, op: string, args: readonly un
   const segment = handles.get(args[0]);
   switch (op) {
     case 'seg.get': return segment.get(text(args[1]));
+    case 'seg.find': return segment.find(text(args[1]));
     case 'seg.getRaw': return segment.getRaw(text(args[1]));
     case 'seg.getText': return segment.getText(text(args[1]));
     case 'seg.set': segment.set(text(args[1]), text(args[2])); return undefined;

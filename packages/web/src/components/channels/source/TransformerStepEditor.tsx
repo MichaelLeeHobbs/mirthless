@@ -7,6 +7,7 @@ import Switch from '@mui/material/Switch';
 import { ScriptEditor } from '../../editors/ScriptEditor.js';
 import { ItemOrderActions } from './ItemOrderActions.js';
 import { ItemCard } from './ItemCard.js';
+import { DraftMark } from '../common/DraftMark.js';
 import { FieldStepFields } from './FieldStepFields.js';
 import { FILTER_TRANSFORMER_SURFACE, type ScriptStage } from '../../editors/script-context.js';
 import type { TransformerStepFormValues } from './types.js';
@@ -43,6 +44,7 @@ export function TransformerStepEditor({
   const summary = (
     <>
       {typeLabel}
+      <DraftMark script={step.type === 'JAVASCRIPT' ? step.script : ''} />
       {!step.enabled ? <Box component="span" sx={{ color: 'warning.main', ml: 1 }}>Disabled</Box> : null}
     </>
   );
