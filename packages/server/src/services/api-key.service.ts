@@ -20,6 +20,7 @@ import { db } from '../lib/db.js';
 import { queryUserStanding, type UserStanding } from '../lib/principal.js';
 import { keyToken, newKeySecret, parseKeyToken } from '../lib/api-key-token.js';
 import { hashToken, matchesTokenHash } from '../lib/token-hash.js';
+import { NO_PASSWORD } from '../lib/password.js';
 import { apiKeys, assignmentGroups, assignments, rolePermissions, roles, users } from '../db/schema/index.js';
 import { AuditService, type AuditTransaction } from './audit.service.js';
 import {
@@ -28,9 +29,6 @@ import {
 } from './grant.service.js';
 
 const PLANNED_REPLACE_OVERLAP_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** A password hash no password matches: a key's user never signs in with one. */
-const NO_PASSWORD = '!';
 
 const issuer = alias(users, 'issuer');
 

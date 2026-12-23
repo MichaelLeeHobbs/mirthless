@@ -136,6 +136,8 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 | AUTH-SSO-08 | The system shall refuse a provider answer that is altered, expired, already used, meant for another application, or not for a sign-in the same browser started. | P2 | Test | Proposed |
 | AUTH-SSO-09 | The system shall ask the provider at least every 60 minutes to renew each single sign-on session, and shall end the session when the provider refuses. | P2 | Test | Proposed |
 | AUTH-SSO-10 | When an administrator has turned on account creation, the system shall create, for a verified identity with no linked account, an account that is linked to it and holds no permission. | P3 | Test | Proposed |
+| AUTH-SSO-11 | The system shall let an account that is linked at the provider have no password, and shall answer a password given for it as a wrong one, without locking the account. | P2 | Test | Proposed |
+| AUTH-SSO-12 | The system shall take an answer of the provider as a check of the person of an open session only when it is for an identity linked to that person's account, and says that the provider asked the person no earlier than 60 seconds before the check began. | P2 | Test | Proposed |
 
 - AUTH-SSO-01: source: #148; capabilities.md "Single sign-on (OIDC or SAML)" (No); ROADMAP V4. #148 links by verified email address within allowed domains; the row leaves the link key open. Roles stay assigned in the product (#148, open question 1), which is ACC's.
 - AUTH-SSO-02: source: #148 "Policy".
@@ -147,6 +149,8 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-SSO-08: source: srs-debate 2026-11-24, finding A16 (Tester 3).
 - AUTH-SSO-09: source: srs-debate 2026-11-24, finding A17 (Customer 8, reworded by Tester; Scope against). Decision D-A7.
 - AUTH-SSO-10: source: the second half of AUTH-SSO-07 as it was drafted (srs-debate 2026-11-24, finding A16); #905.
+- AUTH-SSO-11: source: #148; D-634.
+- AUTH-SSO-12: source: D-634. It says what the "fresh sign-in at their identity provider" of AUTH-MFA-10 is. The 60 seconds are for clocks that differ.
 
 ## API keys (KEY)
 

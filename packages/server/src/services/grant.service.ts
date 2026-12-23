@@ -28,6 +28,7 @@ import { db } from '../lib/db.js';
 import { apiKeys, assignmentGroups, assignments, auditLog, channelGroupMembers, channelGroups, channels, rolePermissions, roles, users } from '../db/schema/index.js';
 import { AuditService, type AuditTransaction } from './audit.service.js';
 import { GRANT_REPLAY_ACTIONS, replayGrants } from '../lib/grant-replay.js';
+import { NO_PASSWORD } from '../lib/password.js';
 import { PG_ERROR, pgCode } from '../lib/pg-error.js';
 
 export interface GrantActor {
@@ -78,13 +79,13 @@ async function holdsAdmin(tx: AuditTransaction, adminRoleId: string, userId: str
   return row !== undefined;
 }
 
-/** A time-limited admin does not count: it would lapse and leave nobody. */
+/** A time-limited admin does not count: it would lapse and leave nobody. Nor one without a password, who is out while the provider is. */
 async function otherLastingAdmins(tx: AuditTransaction, adminRoleId: string, userId: string): Promise<number> {
   const [row] = await tx
     .select({ n: sql<number>`count(DISTINCT ${assignments.userId})::int` })
     .from(assignments)
     .innerJoin(users, eq(users.id, assignments.userId))
-    .where(and(eq(assignments.roleId, adminRoleId), isNull(assignments.expiresAt), eq(users.enabled, true), ne(users.id, userId)));
+    .where(and(eq(assignments.roleId, adminRoleId), isNull(assignments.expiresAt), eq(users.enabled, true), ne(users.passwordHash, NO_PASSWORD), ne(users.id, userId)));
   return row?.n ?? 0;
 }
 
@@ -461,7 +462,7 @@ export class GrantService {
     if (!(await holdsAdmin(tx, adminRoleId, check.userId))) return;
     const losesAdmin = check.disabling || (check.newRoleName !== undefined && (await roleByName(tx, check.newRoleName)).id !== adminRoleId);
     if (losesAdmin && (await otherLastingAdmins(tx, adminRoleId, check.userId)) === 0) {
-      throw new ServiceError('CONFLICT', 'Cannot disable, delete or demote the last enabled admin user');
+      throw new ServiceError('CONFLICT', 'Cannot disable, delete or demote the last enabled admin user who has a password');
     }
   }
 
@@ -709,7 +710,7 @@ export class GrantService {
     const resolved = await resolveAssignments(tx, wanted, actor.userId, before);
     const keepsAdmin = resolved.some((a) => a.role.id === adminRoleId && a.input.groupIds === null && a.expiresAt === null);
     if (!keepsAdmin && await holdsAdmin(tx, adminRoleId, userId) && (await otherLastingAdmins(tx, adminRoleId, userId)) === 0) {
-      throw new ServiceError('CONFLICT', 'Cannot take the admin role from the last enabled admin user');
+      throw new ServiceError('CONFLICT', 'Cannot take the admin role from the last enabled admin user who has a password');
     }
     await tx.delete(assignments).where(eq(assignments.userId, userId));
     for (const a of resolved) {

@@ -6,7 +6,7 @@ import type { Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { LinkedIdentities, SingleSignOnView, UpdateSingleSignOnInput } from '@galvanigraph/core-models';
 import { startProvider, type ProviderPerson, type TestProvider } from '../oidc-provider.js';
-import { apiCall, closeServer, describeIntegration, heldTransactions, listen, loadServerModules, userWithRole, waitForBlocked, type ApiAnswer, type ServerModules, type TestUser } from './_setup.js';
+import { apiCall, closeServer, describeIntegration, heldTransactions, issueKey, listen, loadServerModules, userWithRole, waitForBlocked, type ApiAnswer, type ServerModules, type TestUser } from './_setup.js';
 
 interface Finished {
   readonly location: string;
@@ -73,6 +73,37 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
 
   async function sessionsOf(id: string): Promise<ReadonlyArray<{ checked_at: Date | null }>> {
     return (await mods.pool.query<{ checked_at: Date | null }>('SELECT checked_at FROM sessions WHERE user_id = $1', [id])).rows;
+  }
+
+  const checkedWith = (outcome: string): string => `http://localhost:5173/identity-checked?outcome=${outcome}`;
+  const now = (): number => Math.floor(Date.now() / 1000);
+
+  /** An administrator with a link, whose session has no recent check. */
+  async function unchecked(): Promise<TestUser & { readonly sub: string }> {
+    const user = await person('admin');
+    const sub = `sub-${randomUUID()}`;
+    expect((await call(admin, 'POST', `/users/${user.id}/identities`, { issuer: provider.issuer, subject: sub })).status).toBe(204);
+    await mods.pool.query('UPDATE sessions SET checked_at = NULL WHERE user_id = $1', [user.id]);
+    return { ...user, sub };
+  }
+
+  async function startCheck(who: TestUser): Promise<{ readonly url: string; readonly checks: string }> {
+    const res = await fetch(`${base}/api/v1/auth/oidc/check`, { method: 'POST', headers: { authorization: `Bearer ${who.token}` } });
+    expect(res.status).toBe(200);
+    const { data } = await res.json() as { data: { url: string } };
+    return { url: data.url, checks: cookiesOf(res).get('sso-checks') ?? '' };
+  }
+
+  async function check(who: TestUser, as: ProviderPerson): Promise<Finished> {
+    const { url, checks } = await startCheck(who);
+    return comeBack(provider.signIn(url, as), checks);
+  }
+
+  async function checksRecorded(who: TestUser): Promise<ReadonlyArray<{ action: string; reason: string | null }>> {
+    const read = async (): Promise<Array<{ action: string; reason: string | null }>> => (await mods.pool.query<{ action: string; reason: string | null }>(
+      `SELECT action, attributes->>'reason' AS reason FROM audit_log WHERE user_id = $1 AND action LIKE 'REAUTHENTICAT%' AND attributes->>'method' = 'oidc' ORDER BY id`, [who.id])).rows;
+    await expect.poll(async () => (await read()).length).toBeGreaterThan(0);
+    return read();
   }
 
   /** Sign-ins are recorded after the answer. */
@@ -230,6 +261,102 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
     expect((await fetch(`${base}/api/v1/auth/oidc/start`, { method: 'POST' })).status).toBe(404);
     expect(await (await fetch(`${base}/api/v1/auth/methods`)).json()).toEqual({ success: true, data: { singleSignOn: null } });
     expect((await comeBack(answer, checks)).location).toBe(refusedAs('failed'));
+  });
+
+  it('lets someone who confirms at the provider make a change that needs it, and opens no session for that', async () => {
+    const user = await unchecked();
+    const target = await person();
+    const promote = (): Promise<ApiAnswer<unknown>> => call(user, 'PUT', `/users/${target.id}`, { role: 'developer' });
+    expect((await promote()).json.error?.code).toBe('REAUTH_REQUIRED');
+    const { url, checks } = await startCheck(user);
+    expect(new URL(url).searchParams.get('max_age')).toBe('0');
+    const asked = now() - 20;
+    const answer = provider.signIn(url, { sub: user.sub, auth_time: asked });
+
+    const finished = await comeBack(answer, checks);
+
+    expect(finished.location).toBe(checkedWith('confirmed'));
+    expect(finished.cookies.has('refreshToken')).toBe(false);
+    expect(await sessionsOf(user.id)).toEqual([{ checked_at: new Date(asked * 1000) }]);
+    expect((await promote()).status).toBe(200);
+    expect(await checksRecorded(user)).toEqual([{ action: 'REAUTHENTICATED', reason: null }]);
+    expect((await comeBack(answer, checks)).location).toBe(checkedWith('failed'));
+  });
+
+  it.each([
+    ['as someone else, who has an account too', async () => ({ sub: (await linked()).sub, auth_time: now() }), 'other_person', 'other_person'],
+    ['and the provider does not say when it asked them', () => Promise.resolve({}), 'not_asked', 'no_auth_time'],
+    ['and the provider answers from before', () => Promise.resolve({ auth_time: now() - 120 }), 'not_asked', 'not_asked_now'],
+  ])('does not take it when they sign in there %s', async (_how, claims, outcome, reason) => {
+    const user = await unchecked();
+
+    expect((await check(user, { sub: user.sub, ...await claims() })).location).toBe(checkedWith(outcome));
+
+    expect(await sessionsOf(user.id)).toEqual([{ checked_at: null }]);
+    expect(await checksRecorded(user)).toEqual([{ action: 'REAUTHENTICATION_FAILED', reason }]);
+  });
+
+  it.each([
+    ['their session was renewed', 'UPDATE sessions SET id = gen_random_uuid() WHERE user_id = $1', 'session_ended'],
+    ['their account was disabled', 'UPDATE users SET enabled = false WHERE id = $1', 'refused'],
+    ['their link was removed', 'DELETE FROM user_identities WHERE user_id = $1', 'other_person'],
+  ])('does not take it when %s meanwhile', async (_what, change, outcome) => {
+    const user = await unchecked();
+    const { url, checks } = await startCheck(user);
+    await mods.pool.query(change, [user.id]);
+
+    expect((await comeBack(provider.signIn(url, { sub: user.sub, auth_time: now() }), checks)).location).toBe(checkedWith(outcome));
+    expect(await sessionsOf(user.id)).toEqual([{ checked_at: null }]);
+  });
+
+  it('starts a check only for someone who is linked, and not for an API key', async () => {
+    const user = await person('admin');
+    expect((await call(user, 'POST', '/auth/oidc/check')).json.error).toMatchObject({ code: 'CONFLICT' });
+    const key = await issueKey(base, user, ['channels:read']);
+    try {
+      expect((await call({ token: key.token }, 'POST', '/auth/oidc/check')).status).toBe(403);
+    } finally {
+      await mods.pool.query('DELETE FROM users WHERE id IN (SELECT user_id FROM api_keys WHERE issued_by = $1)', [user.id]);
+      await mods.pool.query('DELETE FROM roles WHERE key_role AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.role_id = roles.id)');
+    }
+    await save({ enabled: false });
+    expect((await call(user, 'POST', '/auth/oidc/check')).status).toBe(404);
+  });
+
+  it('makes an account without a password, which signs in and confirms at the provider only', async () => {
+    const name = `itest-user-${randomUUID().slice(0, 8)}`;
+    const sub = `sub-${randomUUID()}`;
+    const wanted = { username: name, email: `${name}@example.test`, role: 'admin' };
+    const made = await call<{ id: string; hasPassword: boolean }>(admin, 'POST', '/users', { ...wanted, link: { issuer: provider.issuer, subject: sub } });
+    expect(made.json.error).toBeUndefined();
+    const { id, hasPassword } = made.json.data!;
+    users.push(id);
+    expect(hasPassword).toBe(false);
+
+    const login = (password: string): Promise<Response> => fetch(`${base}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: name, password }) });
+    for (const guess of ['!', 'Admin123!', 'a', 'b', 'c', 'd']) expect((await login(guess)).status).toBe(401);
+    const { rows } = await mods.pool.query('SELECT failed_login_attempts AS attempts, locked_until AS locked FROM users WHERE id = $1', [id]);
+    expect(rows).toEqual([{ attempts: 0, locked: null }]);
+
+    const finished = await signIn({ sub });
+    expect(finished.location).toBe(SIGNED_IN);
+    const refreshed = await fetch(`${base}/api/v1/auth/refresh`, { method: 'POST', headers: { cookie: `refreshToken=${finished.cookies.get('refreshToken') ?? ''}` } });
+    const who = { id, token: (await refreshed.json() as { data: { accessToken: string } }).data.accessToken };
+    expect((await call(who, 'GET', '/auth/reauthenticate')).json.data).toEqual({ password: false, singleSignOn: { label: 'Hospital account' } });
+    expect((await call(who, 'POST', '/auth/reauthenticate', { password: '!' })).json.error).toMatchObject({ code: 'CONFLICT' });
+    expect((await call(who, 'POST', '/users/me/password', { currentPassword: '!', newPassword: 'Another-horse-7' })).status).toBe(409);
+    expect((await check(who, { sub, auth_time: now() })).location).toBe(checkedWith('confirmed'));
+    expect((await call(who, 'POST', `/users/${admin.id}/identities`, { issuer: 'https://nowhere.example', subject: 'a-sub' })).json.error?.code).toBe('CONFLICT');
+  });
+
+  it('leaves no account behind when its link cannot be made', async () => {
+    const user = await linked();
+    const name = `itest-user-${randomUUID().slice(0, 8)}`;
+
+    const refused = await call(admin, 'POST', '/users', { username: name, email: `${name}@example.test`, role: 'viewer', link: { issuer: provider.issuer, subject: user.sub } });
+
+    expect(refused.json.error).toMatchObject({ code: 'CONFLICT', message: expect.stringContaining('another account') as unknown });
+    expect((await mods.pool.query('SELECT 1 FROM users WHERE username = $1', [name])).rows).toEqual([]);
   });
 
   it('stores the client secret encrypted, shows it to nobody, and keeps it only for its own issuer', async () => {

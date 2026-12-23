@@ -13,7 +13,7 @@ const passwordAsync = vi.fn();
 const mutation = (mutate = vi.fn(), mutateAsync = vi.fn()): Record<string, unknown> => ({ mutate, mutateAsync, isPending: false });
 
 function user(id: string, username: string, enabled: boolean): Record<string, unknown> {
-  return { id, username, email: `${username}@example.test`, firstName: null, lastName: null, role: 'deployer', enabled, lastLoginAt: null };
+  return { id, username, email: `${username}@example.test`, firstName: null, lastName: null, role: 'deployer', enabled, hasPassword: true, lastLoginAt: null };
 }
 
 vi.mock('../../hooks/use-permissions.js', () => ({
@@ -21,6 +21,8 @@ vi.mock('../../hooks/use-permissions.js', () => ({
 }));
 
 vi.mock('../../components/users/LinkedIdentities.js', () => ({ LinkedIdentities: () => null }));
+
+vi.mock('../../hooks/use-single-sign-on.js', () => ({ useLinkIssuer: () => null }));
 
 vi.mock('../../hooks/use-roles.js', () => ({
   useRoles: () => ({ data: undefined, error: null }),

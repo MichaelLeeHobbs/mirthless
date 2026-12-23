@@ -186,7 +186,8 @@ export async function beginSignIn(provider: Provider, redirectUri: string, askEa
     nonce: checks.nonce,
     code_challenge: await client.calculatePKCECodeChallenge(checks.verifier),
     code_challenge_method: 'S256',
-    ...(askEachTime ? { prompt: 'login' } : {}),
+    // With max_age a provider must also say when it asked, which makes the sign-in a recent check.
+    ...(askEachTime ? { prompt: 'login', max_age: '0' } : {}),
   });
   return { url: url.href, checks };
 }
