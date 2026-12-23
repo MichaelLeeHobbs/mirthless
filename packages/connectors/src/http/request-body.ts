@@ -3,6 +3,7 @@
 
 import type { IncomingMessage } from 'node:http';
 import type { QueueCharset } from '@galvanigraph/core-models';
+import { isBinaryType } from '../binary-type.js';
 import { declaredCharset, decodePayload, strictDecoder } from '../encoding.js';
 import { contentCoding, type Decompressor } from './decompression.js';
 import { RefusedBodyError, stoppingStillArriving, tooLarge, tooLargeStillArriving } from './refused-body.js';
@@ -10,6 +11,7 @@ import { RefusedBodyError, stoppingStillArriving, tooLarge, tooLargeStillArrivin
 export interface RequestBodyConfig {
   readonly maxBodyBytes: number;
   readonly bodyCharset: QueueCharset;
+  readonly binaryContentTypes?: string | undefined;
 }
 
 export interface BodyOnTheWay {
@@ -40,7 +42,8 @@ export async function readRequestBody(body: BodyOnTheWay, config: RequestBodyCon
   // Nothing to decode: a GET may name a coding it has no body for.
   if (received.length === 0) return { text: '', release: () => undefined };
   const coding = contentCoding(req.headers['content-encoding']);
-  const decode = bodyDecoder(req.headers['content-type'], config.bodyCharset);
+  const contentType = req.headers['content-type'];
+  const decode = bodyDecoder(contentType, isBinaryType(config.binaryContentTypes, contentType) ? 'base64' : config.bodyCharset);
   if (!coding) return { text: decode(received), release: () => undefined };
   const { bytes, release } = await decompressor.run(coding, received, () => req.socket.destroyed);
   try {
@@ -123,5 +126,5 @@ function bodyDecoder(contentType: string | undefined, bodyCharset: QueueCharset)
 }
 
 function invalidText(charset: string): RefusedBodyError {
-  return new RefusedBodyError(415, `Request body is not valid ${charset}. Declare the character set it is in (charset in Content-Type), or set bodyCharset on the HTTP source: the character set of a body that declares none, or base64 to keep binary bodies.`);
+  return new RefusedBodyError(415, `Request body is not valid ${charset}. Declare the character set it is in (charset in Content-Type), or set bodyCharset on the HTTP source: the character set of a body that declares none, or base64 to keep every body as base64. binaryContentTypes keeps those of some content types so.`);
 }

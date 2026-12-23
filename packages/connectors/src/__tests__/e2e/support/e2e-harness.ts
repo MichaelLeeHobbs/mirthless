@@ -43,13 +43,14 @@ export function toDispatchResult(
   answersBeforeDestinations = false,
 ): Awaited<ReturnType<ChannelRuntimeConfig['onMessage']>> {
   if (!result.ok) return result;
-  const { messageId, status, errorStage, response, queued } = result.value;
+  const { messageId, status, errorStage, response, queued, variables } = result.value;
   const hidden = answersBeforeDestinations && status === 'ERROR' && errorStage === 'DESTINATION';
   const dispatchStatus = status === 'FILTERED' ? 'FILTERED' : status === 'ERROR' && !hidden ? 'ERROR' : 'PROCESSED';
   return ok({
     messageId,
     status: dispatchStatus,
     ...(response === undefined ? {} : { response }),
+    ...(variables === undefined ? {} : { variables }),
     ...(queued ? { queued } : {}),
     ...(hidden ? { destinationFailed: true } : {}),
   });
@@ -224,6 +225,8 @@ export interface ChannelSpec {
   readonly filter?: string;
   readonly transformer?: string;
   readonly destinations: ReadonlyArray<DestinationSpec>;
+  /** Answers the source with what it returns, as the response mode "Postprocessor" does. */
+  readonly postprocessor?: string;
   /** A fresh in-memory store when absent. */
   readonly store?: InMemoryStore;
   /** The destination whose response answers the source, as the response mode "Destination" sets it. */
@@ -298,7 +301,11 @@ export async function deployChannel(spec: ChannelSpec): Promise<DeployedChannel>
     preprocessor?: CompiledScript;
     sourceFilter?: CompiledScript;
     sourceTransformer?: CompiledScript;
+    postprocessor?: CompiledScript;
   } = {};
+  if (spec.postprocessor !== undefined) {
+    sourceScripts.postprocessor = await compile(spec.postprocessor, templates, 'postprocessor', `${spec.channelId}/postprocessor.ts`);
+  }
   if (spec.preprocessor !== undefined) {
     sourceScripts.preprocessor = await compile(
       spec.preprocessor, templates, 'preprocessor', `${spec.channelId}/preprocessor.ts`,
@@ -323,6 +330,7 @@ export async function deployChannel(spec: ChannelSpec): Promise<DeployedChannel>
     dataType: spec.dataType,
     scripts: sourceScripts as ChannelScripts,
     destinations: destConfigs,
+    ...(spec.postprocessor === undefined ? {} : { responseSource: { kind: 'POSTPROCESSOR' as const } }),
     ...(spec.responseFrom === undefined ? {} : { responseSource: { kind: 'DESTINATION' as const, destinationName: spec.responseFrom } }),
   };
 
@@ -360,6 +368,7 @@ export async function deployChannel(spec: ChannelSpec): Promise<DeployedChannel>
       retryIntervalMs: d.retryIntervalMs ?? 200,
       batchSize: 10,
       pollIntervalMs: 100,
+      transformResponse: processor.transformLaterResponse,
     }, store, sendFn));
 
   const runtimeConfig: ChannelRuntimeConfig = {
@@ -368,7 +377,7 @@ export async function deployChannel(spec: ChannelSpec): Promise<DeployedChannel>
     destinations,
     queues: queueConsumers,
     onMessage: async (raw) => toDispatchResult(await processor.processMessage(
-      { rawContent: raw.content, sourceMap: raw.sourceMap, correlationId: raw.sourceMap['correlationId'] as string | undefined, onStored: () => raw.onStored?.({ recoverable: true }) },
+      { rawContent: raw.content, sourceMap: raw.sourceMap, variablesWanted: raw.variablesWanted, correlationId: raw.sourceMap['correlationId'] as string | undefined, onStored: () => raw.onStored?.({ recoverable: true }) },
       // Only a halt's (#496).
       new AbortController().signal,
     ), spec.answersBeforeDestinations),

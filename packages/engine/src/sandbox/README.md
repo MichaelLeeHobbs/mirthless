@@ -1,8 +1,9 @@
 # Sandbox security model
 
 User channel scripts (filters, transformers, pre/postprocessors, JS connectors) run
-in `VmSandboxExecutor` (`sandbox-executor.ts`). This document explains why the
-implementation looks the way it does.
+in `VmSandboxExecutor` (`sandbox-executor.ts`), in child processes of the server
+([below](#where-a-script-runs)). This document explains why the implementation looks the
+way it does.
 
 ## Threat
 
@@ -75,6 +76,21 @@ Result: `logger.info.constructor`, `({}).constructor.constructor`,
 `__tests__/sandbox-boundary.test.ts`, and for points 9, 11 and 12 by
 `__tests__/hostile-scripts.test.ts`, in child processes (D-339).
 
+## Where a script runs
+
+The server runs channel scripts through `ProcessSandboxExecutor`, which gives each to a child process that runs the sandbox above (D-574). "The host" in this document is that child. Only a Test run is elsewhere, in a worker thread of the server.
+
+- **What crosses** is plain data: `scriptInput` makes it from the context, and `script-process-protocol.ts` has the messages. A script's calls (`dbQuery`, `httpFetch`, `routeMessage`, `getResource`, `getCollection`) are made by the server, with the hop count and correlation id of the script's message, so the child has none of the server's credentials. Its environment is the time zone, the language and what Node needs to start.
+- **What a script leaves is measured first,** in the child, by what the server needs to read it (`crossing-size.ts`): a short JSON text can become many times its size in memory. The limit follows the server's heap (`crossingMb` in `script-pool.ts`). What the calls under way carry has the same limit.
+- **Which process:** `script-pool.ts`. A script gets a process to itself while there is one to be had. When there is none, it may join a process whose scripts all wait for a call, because the script they wait for may be this one. One channel computes in at most a third of the processes.
+- **The guard** (`script-guard.ts`) is a thread in each child. It ends the process when a script runs 5 seconds past a limit, or when the process has grown by more than the memory limit since it was last empty. It has to be in the child: the server cannot see how far a script is, and a process at its heap limit takes seconds to die.
+- **A run whose process ended** fails with a `ScriptEndedError`, every run in the process with it. `isScriptEnded` tells one, also after a `tryCatch`. What the script had done by then is not known, so nothing may run it again by itself.
+- **A halt** ends the child of a filter or transformer that computes at once, unless a script of another channel is in it. Its answer is given up either way. The script of a JavaScript connector that has begun runs to its end (D-342, D-371).
+- **When the server ends,** so do its processes: an idle or waiting one because its channel to the server closes, one that computes because its guard looks every second whether the server is still there.
+- **The shared maps** are read when the script has its place, not before (`atStart`), so that a wait for a process holds no other script's turn.
+
+The suites that say what a script sees and may do run twice: in the test process, and with `VmSandboxExecutor` replaced by the process executor (the `scripts in processes` project in `vitest.config.ts`). A new suite of that kind goes into its list.
+
 ## Timeouts
 
 `vm.runInContext({ timeout })` bounds only synchronous work. When IO bridges are
@@ -83,19 +99,16 @@ promise against the abort signal for an async wall-clock timeout.
 
 The script's code and its IO settles share one deadline that starts when the script does. Building the sandbox's globals and collecting the script's result are not counted against it: each has a limit of its own, as long as the script's, so a script that finished in time is never reported as timed out because a busy host reached its result late (D-323). One execution can therefore take the setup time, the limit, and the collection time; a toJSON or getter in the result that loops is stopped by the collection's limit. A worker test run is terminated 5 s after both limits. IO results that are ready are settled together in one timed call, one result at a time inside it, because each timed call starts a watchdog thread that a busy machine is slow to schedule (D-300). A timeout always names the whole limit.
 
-The limit does not stop every script. Each timed call is shown in shared memory while it runs (`script-watch.ts`), and a thread of the server ends the process when one is still running a minute past its limit; the supervisor restarts the server and the script's channel stays undeployed (D-340, [operations](../../../../docs/ops/resource-and-observability.md#a-script-that-hangs-the-server)). A Test run's worker is not watched.
+The limit does not stop every script. Each timed call is shown in shared memory while it runs (`script-watch.ts`), and the guard ends the process when one is still running 5 seconds past its limit.
 
 ## Notes / limitations
 
-- There is **no** `memoryLimit` knob — `node:vm` cannot enforce one, so it was
-  removed rather than left as a dead security control.
+- The memory limit is one for a process, not for a script: `node:vm` cannot enforce one. The guard reads the resident memory every 20 ms, so a single large allocation is seen after it is made, and memory that the machine has paged out is not seen.
 - A test run's worker has a heap limit, which counts no typed arrays. Their memory is sampled from the main thread every 20 ms, in two ways: the growth of the process's resident memory, and of the worker's own `external_memory` (D-373). It is a sample, so what it bounds is memory that a script goes on keeping: a single large allocation is seen after it is made, a thread inside one long fill ends when the fill does, and while the main thread is busy nothing is sampled, so a script that fills memory and ends within that time is not stopped. A `SharedArrayBuffer` shows in the resident memory only, so one that the machine has paged out is not seen. The resident memory is the whole process's: a script is also stopped when the server grows by the limit while it runs.
 - Data injection is a JSON round-trip per execution (deep-clones, drops functions/
   `Date`s in maps). This is intentional (correctness/security over microseconds).
   Revisit only if profiling shows it matters.
-- A time limit is not a guarantee against a hostile script, or a very unlucky one: some native code of V8 and Node never sees the stop, or can lose it (point 12), and the sandbox has no say over it. In the server the watchdog above then ends the process. Terminating a test run's worker does not help there either: the caller gets its answer, but the thread runs on.
+- A time limit is not a guarantee against a hostile script, or a very unlucky one: some native code of V8 and Node never sees the stop, or can lose it (point 12), and the sandbox has no say over it. The guard then ends the process. Terminating a test run's worker does not help there either: the caller gets its answer, but the thread runs on.
 - Run the server without source maps (`--enable-source-maps`): they add host code to what a script can reach.
 - The removals are part of the defense: before returning one to scripts, find what it is listed for above.
-- If a genuine hard isolate is ever needed (fully untrusted multi-tenant scripts),
-  move to `isolated-vm` or a `worker_thread` with a scrubbed `process`; the
-  `SandboxExecutor` interface is designed to allow swapping the implementation.
+- The child process is there to contain loops, memory and crashes. It runs as the server's user, so it is no barrier against a script that got out of the sandbox.

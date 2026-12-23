@@ -19,7 +19,7 @@ skipped the pipeline. The destination queues on failure with 3 retries.
 
 Every minute it prints one JSON line: messages sent and acknowledged, ACK codes, errors,
 messages the sink received, duplicates, untransformed messages, the server's stored-message
-total, ACK latency percentiles, and server RSS (with `--server-pid`). At the end it drains
+total, ACK latency percentiles, and the RSS of the server and of its script processes together (with `--server-pid`). At the end it drains
 for up to two minutes and fails (exit 1) if any acknowledged message never reached the sink,
 arrived twice, arrived untransformed, or was not stored.
 
@@ -56,7 +56,22 @@ storage mode DEVELOPMENT (all content stored), no pruning, no encryption.
 Verdict: **pass**. No message was lost, duplicated or skipped the transformer, latency
 stayed flat, and memory did not climb with message count.
 
-Observations worth knowing:
+### With scripts in processes of their own (2026-12-23)
+
+On a GitHub runner with 4 cores, 100 msg/s, storage mode DEVELOPMENT: 25 minutes alone, then 5 minutes beside a channel whose script loops until its time limit, again and again. The rows "before" are the commit before #348 on another runner of the same kind.
+
+| | Before | Scripts in processes |
+|---|---|---|
+| 25 minutes: sent, received, lost, twice | 150,004, 150,004, 0, 0 | 150,003, 150,003, 0, 0 |
+| Acknowledgement, last minute: p50, p95, p99 | 7.7, 12.4, 24.5 ms | 11.9, 16.7, 23.3 ms |
+| Resident memory: server, script processes | 592 MB, none | 549 MB, 3 with 350 MB |
+| 5 minutes beside the loop | 588 of 30,000 sent, 40 without an answer | 30,003 sent and received |
+| Acknowledgement beside the loop, last minute: p50, p95, p99 | none came | 13.1, 21.3, 28.2 ms |
+| Resident memory beside the loop | 318 MB, none | 549 MB, 4 with 495 MB |
+
+Resident memory counts what the processes share, such as Node's own code, once for each.
+
+Observations from the first baseline:
 
 - **Size the disk and turn on pruning.** At 100 msg/s with full content storage the
   database grows ~17 GB a day. Use PRODUCTION or a lighter storage mode, pruning, or

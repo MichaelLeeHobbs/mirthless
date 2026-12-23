@@ -1,18 +1,16 @@
-// Channels and code template libraries as files for Git (D-622), over the API and from real rows.
+// Channels and code template libraries as files for Git (D-622), out and in, over the API and from real rows.
 
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import { Readable } from 'node:stream';
-import { text } from 'node:stream/consumers';
-import { extract } from 'tar-stream';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createChannelSchema, createTestCaseSchema, updateChannelSchema } from '@galvanigraph/core-models';
 import {
   apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole,
   type ServerModules, type TestUser,
 } from './_setup.js';
+import { changedTar, filesOf } from '../tar-files.js';
 
-describeIntegration('export as files (real Postgres)', () => {
+describeIntegration('files for Git (real Postgres)', () => {
   let mods: ServerModules;
   let server: Server;
   let base: string;
@@ -31,10 +29,10 @@ describeIntegration('export as files (real Postgres)', () => {
     return Buffer.from(await res.arrayBuffer());
   }
 
-  async function filesOf(tar: Buffer): Promise<Readonly<Record<string, string>>> {
-    const files: Record<string, string> = {};
-    for await (const entry of Readable.from([tar]).pipe(extract())) files[entry.header.name] = await text(entry);
-    return files;
+  async function send(who: TestUser, tar: Buffer, query: string, type = 'application/x-tar'): Promise<{ readonly status: number; readonly data: unknown; readonly error: string | undefined }> {
+    const res = await fetch(`${base}/api/v1/channels/import/files?${query}`, { method: 'POST', headers: { authorization: `Bearer ${who.token}`, 'content-type': type }, body: new Uint8Array(tar) });
+    const json = await res.json() as { data?: unknown; error?: { message: string } };
+    return { status: res.status, data: json.data, error: json.error?.message };
   }
 
   async function createChannel(name: string): Promise<string> {
@@ -96,11 +94,15 @@ describeIntegration('export as files (real Postgres)', () => {
     expect(tar.includes('itest-secret')).toBe(false);
   });
 
-  it('has the test cases of the channel', async () => {
+  async function saveTestCase(channelId: string): Promise<void> {
     const { ChannelTestCaseService } = await import('../../src/services/channel-test-case.service.js');
-    unwrap(await ChannelTestCaseService.create(labChannel, createTestCaseSchema.parse({
+    unwrap(await ChannelTestCaseService.create(channelId, createTestCaseSchema.parse({
       name: 'Admit', description: '', madeUp: true, case: { input: 'MSH|a\rPID|b\r', time: '2026-12-01T10:00:00Z' }, expected: { outcome: 'PROCESSED' },
     }), { userId: admin.id, ipAddress: null }));
+  }
+
+  it('has the test cases of the channel', async () => {
+    await saveTestCase(labChannel);
     const files = await filesOf(await archive(admin, `/channels/${labChannel}/export/files`));
     const folder = folderOf(NAME, labChannel);
     expect(JSON.parse(files[`${folder}/channel.json`]!)).toMatchObject({ testCases: [{ file: 'cases/admit.json' }] });
@@ -124,6 +126,54 @@ describeIntegration('export as files (real Postgres)', () => {
     const json = unwrap(await ChannelExportService.exportChannel(labChannel));
     expect(unwrap(await ChannelImportService.importChannels(json.channels, 'OVERWRITE', actor))).toMatchObject({ updated: 1, errors: [] });
     expect((await archive(admin, path)).equals(before)).toBe(true);
+  });
+
+  it('makes the channel again on a server that has never had it, and exports the same bytes from there', async () => {
+    const id = await createChannel(`${NAME} again`);
+    await saveTestCase(id);
+    const path = `/channels/${id}/export/files`;
+    const before = await archive(admin, path);
+    await deleteTestChannel(mods, id);
+    try {
+      expect(await send(admin, before, 'collisionMode=SKIP')).toEqual({
+        status: 200, error: undefined,
+        data: { created: 1, updated: 0, skipped: 0, errors: [], notices: [expect.stringContaining('destination "Lab" (password)')] },
+      });
+      expect((await archive(admin, path)).equals(before)).toBe(true);
+    } finally {
+      await deleteTestChannel(mods, id);
+    }
+  });
+
+  it('writes what was changed in a file over the channel, and keeps its credential', async () => {
+    const path = `/channels/${labChannel}/export/files`;
+    const edited = await changedTar(await archive(admin, path), (file, content) => (file.endsWith('query.sql') ? 'SELECT 2\n' : content.replace('"enabled": false', '"enabled": true')));
+    // As `curl --data-binary` sends it, and as a client that calls everything JSON does.
+    for (const type of ['application/x-www-form-urlencoded', 'application/json']) {
+      expect(await send(admin, edited, 'collisionMode=OVERWRITE', type)).toEqual({
+        status: 200, error: undefined,
+        data: { created: 0, updated: 1, skipped: 0, errors: [], notices: [expect.stringContaining('stays disabled, as it is here, and the file has it enabled')] },
+      });
+    }
+    const stored = unwrap(await mods.ChannelService.getById(labChannel));
+    expect(stored.destinations[0]!.properties).toMatchObject({ query: 'SELECT 2', password: 'itest-secret' });
+    expect(stored.enabled).toBe(false);
+  });
+
+  it('refuses an archive that it cannot use, the wrong mode, and a caller who may not write', async () => {
+    const good = await archive(admin, `/channels/${labChannel}/export/files`);
+    const revision = async (): Promise<number> => unwrap(await mods.ChannelService.getById(labChannel)).revision;
+    const before = await revision();
+    const broken = await changedTar(good, (file, content) => (file.endsWith('channel.json') ? content.replace('query.sql', 'gone.sql') : content));
+    const damaged = Buffer.from(good);
+    // In the header of the second entry, whose checksum then does not fit.
+    damaged.fill(0x41, 1024, 1100);
+    expect(await send(admin, broken, 'collisionMode=OVERWRITE')).toMatchObject({ status: 400, error: expect.stringContaining('gone.sql is named in the JSON, and is not in the archive') });
+    expect((await send(admin, damaged, 'collisionMode=OVERWRITE')).status).toBe(400);
+    expect(await send(admin, Buffer.alloc(0), 'collisionMode=OVERWRITE')).toMatchObject({ status: 400, error: expect.stringContaining('not a tar') });
+    expect((await send(admin, good, 'collisionMode=REPLACE')).status).toBe(400);
+    expect((await send(labViewer, good, 'collisionMode=OVERWRITE')).status).toBe(403);
+    expect(await revision()).toBe(before);
   });
 
   it('exports the channels that the caller may read, and answers 404 for another', async () => {

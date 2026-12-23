@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
 import { MessageProcessor, type DestinationConfig, type DestinationResponse, type MessageMapChanges, type MessageStore, type PipelineConfig, type ProcessedMessage, type StoreReadFailure } from '../message-processor.js';
+import { GlobalChannelMap } from '../../runtime/global-channel-map.js';
 import { QueueConsumer } from '../../runtime/queue-consumer.js';
 import { DestinationRedispatcher } from '../../runtime/destination-redispatcher.js';
 import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor } from '../../sandbox/sandbox-executor.js';
@@ -94,13 +95,13 @@ interface Run {
 }
 
 /** The message routed, and not sent yet unless it is sent directly. */
-async function routed(delivery: Delivery, destination: DestinationConfig, overrides: Partial<PipelineConfig> = {}, mapChanges?: MessageMapChanges): Promise<Run> {
+async function routed(delivery: Delivery, destination: DestinationConfig, overrides: Partial<PipelineConfig> = {}, answer: Partial<DestinationResponse> = {}): Promise<Run> {
   const store = memoryStore();
   const alerts: string[] = [];
   const unread: StoreReadFailure[] = [];
   const onError: PipelineConfig['onError'] = async ({ errorMessage }) => { alerts.push(errorMessage); };
   const destinations = [{ ...destination, queueMode: delivery === 'from the queue' ? 'ALWAYS' as const : 'NEVER' as const }];
-  const send = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: 'ACK', ...(mapChanges ? { mapChanges } : {}) }));
+  const send = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: 'ACK', ...answer }));
   if (delivery === 'after a server stop') send.mockImplementationOnce(() => { throw new Error('the server stopped'); });
   const processor = new MessageProcessor(new VmSandboxExecutor(), store, send, {
     channelId: CHANNEL, serverId: 's', dataType: 'RAW', scripts: { sourceTransformer: { code: "channelMap.mrn = 'of the source';" } }, destinations, onError, onReadFailure: (failure) => { unread.push(failure); }, ...overrides,
@@ -138,11 +139,36 @@ describe('A response transformer', () => {
   it.each(['direct', ...LATER] as const)('reads what the script of a JavaScript destination changed, with the answer of the destination in place: %s (#728)', async (delivery) => {
     const set = (key: string, value: unknown): MessageMapChanges['channelMap'] => ({ set: [[key, value]], removed: [] });
     const { store, deliver } = await routed(delivery, lab("return [$c('mrn') ?? 'gone', $c('orderId'), $co('mrn'), $co('step'), $r('earlier'), $r('Lab').content].join('|');"), {}, {
-      channelMap: { set: [['orderId', 7]], removed: ['mrn'] }, connectorMap: set('step', 'ordered'), responseMap: set('Lab', 'of the script'),
+      mapChanges: { channelMap: { set: [['orderId', 7]], removed: ['mrn'] }, connectorMap: set('step', 'ordered'), responseMap: set('Lab', 'of the script') },
     });
     await deliver();
 
     expect(store.of(LAB, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('gone|7|of the destination|ordered|kept|ACK');
+  });
+
+  it.each(['direct', ...LATER] as const)('CONN-HTTP-06: reads the status and the headers of an HTTP answer: %s (#342)', async (delivery) => {
+    const { store, deliver } = await routed(delivery, lab("const { statusCode, headers } = $r('Lab'); return statusCode + ' ' + headers.location + ' ' + headers['x-warning'].length;"), {}, {
+      statusCode: 404, headers: { location: '/orders/7', 'x-warning': ['late', 'partial'] },
+    });
+    await deliver();
+
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('404 /orders/7 2');
+  });
+
+  it('CONN-HTTP-06: leaves them for the postprocessor and a destination that waits for this one (#342)', async () => {
+    const read = "$r('Lab').statusCode + ' ' + $r('Lab').headers.location";
+    const globalChannelMap = new GlobalChannelMap();
+    const { store } = await routed('direct', lab('return msg;'), {
+      globalChannelMap,
+      scripts: { postprocessor: { code: `globalChannelMap.seen = ${read};` } },
+      destinations: [
+        { metaDataId: LAB, name: 'Lab', enabled: true, queueMode: 'NEVER', scripts: {} },
+        { metaDataId: 2, name: 'Archive', enabled: true, queueMode: 'NEVER', waitForPrevious: true, scripts: { transformer: { code: `return ${read};` } } },
+      ],
+    }, { statusCode: 201, headers: { location: '/orders/7' } });
+
+    expect(store.of(2, CONTENT_TYPE.SENT)).toBe('201 /orders/7');
+    expect(globalChannelMap.toRecord()).toEqual({ seen: '201 /orders/7' });
   });
 
   it.each(['direct', ...LATER] as const)('that fails leaves the message delivered, with the reason and an alert: %s', async (delivery) => {
