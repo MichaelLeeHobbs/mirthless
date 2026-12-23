@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { ConnectionPool } from '../../../index.js';
-import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
+import { gate, losingOneAnswer, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeDb, requireDb } from './gates.js';
 
 const TABLE = 'itest_db_source';
@@ -432,6 +432,77 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
 
       expect(source.rows.map((row) => row['id'])).toEqual([1, 2, 1, 2, 3]);
       expect(source.log.errors.map(({ msg }) => msg)).toEqual(['Database poll transaction failed']);
+    });
+
+    it('sends a row again that was corrected and then put back before the next interval (#849)', async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, note text, done boolean NOT NULL DEFAULT false)`);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const source = await start({ selectQuery: `SELECT id, note FROM ${TABLE} WHERE NOT done ORDER BY id`, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}`, pollingIntervalMs: 1_500 }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const corrected = sql(`UPDATE ${TABLE} SET note = 'B' WHERE id = 1`);
+      await expect.poll(() => sql("SELECT 1 AS waits FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).toHaveLength(1);
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      second.open();
+      await corrected;
+      await expect.poll(doneIds).toEqual([1, 2]);
+      await sql(`UPDATE ${TABLE} SET note = NULL, done = false WHERE id = 1`);
+
+      await expect.poll(doneIds).toEqual([1, 2]);
+      expect(source.rows.filter((row) => row['id'] === 1).map((row) => row['note'])).toEqual([null, 'B', null]);
+    });
+
+    it.each([
+      ['a query that only reads', `SELECT id FROM ${TABLE} WHERE NOT done ORDER BY id`],
+      ['a WITH query that writes', `WITH due AS (UPDATE ${TABLE} SET taken = true WHERE id IN (SELECT id FROM ${TABLE} WHERE NOT done ORDER BY id FOR UPDATE SKIP LOCKED) RETURNING id) SELECT * FROM due`],
+    ])('sends a row again that was put back after a commit whose answer was lost, for %s (#849)', async (_what, selectQuery) => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, taken boolean, done boolean NOT NULL DEFAULT false)`);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const source = await start({ selectQuery, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, undefined, losingOneAnswer(new ConnectionPool()));
+      await expect.poll(doneIds).toEqual([1, 2]);
+      // Read by the poll after the one at once, which forgets what the first sent.
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (3)`);
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+      await sql(`UPDATE ${TABLE} SET done = false WHERE id = 1`);
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+
+      expect(source.rows.map((row) => row['id'])).toEqual([1, 2, 3, 1]);
+      expect(source.log.errors.map(({ msg }) => msg)).toEqual(['Database poll transaction failed']);
+    });
+
+    it('marks no row that it did not send when it is stopped as the connection breaks, though the query is a view that marks its rows itself (#849)', async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, done boolean NOT NULL DEFAULT false)`);
+      await sql(`CREATE OR REPLACE FUNCTION itest_db_claim() RETURNS TABLE (id int) LANGUAGE sql AS $$ UPDATE ${TABLE} SET done = true WHERE NOT done RETURNING id $$`);
+      await sql('CREATE OR REPLACE VIEW itest_db_claimed AS SELECT * FROM itest_db_claim()');
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const source = await start({ selectQuery: 'SELECT id FROM itest_db_claimed', updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (3)`);
+      const stopped = source.receiver.onStop();
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      second.open();
+      await stopped;
+
+      expect(await doneIds()).toEqual([1, 2]);
+    });
+
+    it('says how many rows it sent and left unmarked when it is stopped as the connection breaks (#849)', async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, done boolean NOT NULL DEFAULT false)`);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const source = await start({ selectQuery: `SELECT id, now() AS at FROM ${TABLE} WHERE NOT done ORDER BY id`, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const stopped = source.receiver.onStop();
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      second.open();
+      await stopped;
+
+      expect(await doneIds()).toEqual([]);
+      expect(source.log.warnings.filter(({ msg }) => msg.startsWith('Rows were sent and are not marked')).map(({ obj }) => obj)).toEqual([expect.objectContaining({ rows: 2 })]);
     });
 
     it('sends a row that came meanwhile, though the query is a view that marks its rows itself (#849)', async () => {

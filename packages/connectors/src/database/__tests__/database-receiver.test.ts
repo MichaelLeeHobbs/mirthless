@@ -1378,6 +1378,33 @@ describe('DatabaseReceiver on SQL Server, where the failed mark of a row can end
     expect(sent).toEqual([...wrong, 26, 27, 28]);
   });
 
+  it('gives each of many such rows its turn', async () => {
+    const wrong = Array.from({ length: 25 }, (_, i) => i + 1);
+    const bad = new Set<unknown>(wrong);
+    const table = makeTable(wrong, bad);
+    await run(table.pool);
+    await vi.advanceTimersByTimeAsync(300_000);
+    bad.delete(25);
+    bad.delete(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(table.left).toEqual(wrong.slice(1, 24));
+  });
+
+  it('offers a row that the pipeline refuses, and that ends the transaction, twice in a poll at most, and marks those after it', async () => {
+    const table = makeTable([1, 2], new Set<unknown>([1]));
+    const offered: number[] = [];
+    receiver = new DatabaseReceiver(makeConfig({ vendor: 'sqlserver', selectQuery: 'SELECT id FROM t', updateMode: UPDATE_MODE.ALWAYS, updateQuery: 'UPDATE t SET done = 1 WHERE id = ${id}' }), table.pool, makeMockLogger().logger);
+    receiver.setDispatcher(async (raw) => {
+      const { id } = JSON.parse(raw.content) as { id: number };
+      offered.push(id);
+      return id === 1 ? makeFailDispatcher()(raw) : { ok: true, value: { messageId: id }, error: null };
+    });
+    await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(offered).toEqual([1, 1, 2]);
+    expect(table.left).toEqual([1]);
+  });
+
   it('sends a row again that was corrected before it could be marked', async () => {
     const bad = new Set<unknown>([1]);
     const table = makeTable([1], bad);

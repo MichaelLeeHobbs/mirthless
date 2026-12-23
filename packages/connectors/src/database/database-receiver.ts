@@ -70,6 +70,7 @@ const CHANGED_AGAIN = 'Rows changed twice while they were sent, so updateQuery m
 const HALTED_AMONG_ROWS = 'The channel was halted while it sent rows that selectQuery may have marked itself';
 const ALL_AT_ONCE = 'selectQuery may mark rows itself, so a poll sends every row it returns and holds them all in memory. Put a limit inside the statement or function that marks them, such as UPDATE ... WHERE id IN (SELECT id ... LIMIT 1000) RETURNING *';
 const MORE_MAY_WAIT = 'A poll read as many rows as one poll sends, and more may wait. The next poll reads them only if selectQuery leaves out the rows that were sent';
+const LEFT_UNMARKED = 'Rows were sent and are not marked, because they no longer read as they were sent or could not be marked. The next start sends them again';
 const COMMIT_UNANSWERED = 'The database did not answer the commit after updateQuery, so the rows may be marked or not. The next poll sends those that are not';
 
 const hasCode = (error: Error, code: string): boolean => (error as { readonly code?: unknown }).code === code;
@@ -447,8 +448,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     const txResult = await session.pool.transaction(async (tx) => {
       const rows = await this.claim(tx);
       this.tellOfMany(session, rows.length);
-      // Not at once: the transaction that failed can hold its rows a moment longer.
-      if (first) await this.forgetGone(session, rows);
+      await this.forgetGone(session, rows, first);
       await this.takeRows(session, tx, rows, taken, alone);
     });
     if (txResult.ok) {
@@ -456,11 +456,22 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       await this.markAlone(session, alone);
     } else {
       this.takeFailed(session, txResult.error, taken);
-      // No poll follows, and rows that stay unmarked are sent again at the next start.
-      if (!session.live) await this.markAlone(session, [...taken, ...alone]);
+      if (!session.live) await this.markAtEnd(session, [...taken, ...alone]);
     }
     this.unmarked.settle([...taken, ...alone]);
     return !txResult.ok && session.live && taken.length + alone.length > 0 ? txResult.error : null;
+  }
+
+  /** No poll follows, and a row that stays unmarked is sent again at the next start. */
+  private async markAtEnd(session: Session, rows: readonly TakenRow[]): Promise<void> {
+    if (this.readsOnly && rows.length > 0) {
+      const first = await session.pool.firstReadOnly(withoutLocks(this.claimQuery, this.vendor), 1);
+      // A view that marks rows itself, say. Asked again, it would mark rows that were not sent.
+      if (!first.ok && isWriteRefused(first.error)) this.readsOnly = false;
+    }
+    await this.markAlone(session, rows);
+    const left = rows.filter(({ recorded, marked }) => recorded && !marked).length;
+    if (left > 0) this.logger.warn({ database: this.config.database, rows: left }, LEFT_UNMARKED);
   }
 
   private takeFailed(session: Session, error: Error, taken: readonly TakenRow[]): void {
@@ -482,23 +493,22 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
 
   /**
    * A row that another transaction holds, or that comes after the last one a poll reads, is missing too, and is not gone.
-   * Read-only, because the query may be one that writes: the database refuses that one, and what it misses counts as gone.
+   * Read-only, because the query may be one that writes: the database refuses that one, and what it misses counts as gone,
+   * but not at once after a lost transaction, which can hold its rows a moment longer.
    */
-  private async forgetGone(session: Session, rows: readonly Row[]): Promise<void> {
+  private async forgetGone(session: Session, rows: readonly Row[], first: boolean): Promise<void> {
     const claimed = this.unmarked.countIn(rows);
     if (!this.unmarked.hasMoreThan(claimed)) return;
     const cut = this.readsOnly && rows.length >= MAX_ROWS_PER_POLL;
-    // A statement that writes is no query, which is what a scan reads.
-    const scans = unpollable(this.config.selectQuery, this.vendor, 'ONCE') === null;
-    if (!cut && !(scans && skipsLockedRows(this.claimQuery, this.vendor))) {
+    if (!cut && !skipsLockedRows(this.claimQuery, this.vendor)) {
       this.unmarked.keepOnly(claimed);
       return;
     }
     const all = await session.pool.scanReadOnly(withoutLocks(this.claimQuery, this.vendor), (batches) => this.countUnmarked(session, batches));
     if (all.ok) {
       if (all.value !== null) this.unmarked.keepOnly(all.value);
-    } else if (!cut && isWriteRefused(all.error)) {
-      this.unmarked.keepOnly(claimed);
+    } else if (!this.readsOnly || (!cut && isWriteRefused(all.error))) {
+      if (first) this.unmarked.keepOnly(claimed);
     } else {
       this.logger.error(
         { ...errorInfo(all.error), database: this.config.database },
@@ -533,7 +543,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       }
       const dispatched = known ? { recorded: true, variables: earlier.shift() } : await this.dispatchRow(session, { row, content });
       const entry: TakenRow = { row, key, ...dispatched, known, marked: false };
-      if (known && this.enders.has(key)) {
+      if (this.enders.has(key)) {
         alone.push(entry);
         continue;
       }
