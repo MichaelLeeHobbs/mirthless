@@ -124,6 +124,7 @@ describe('HTTP connector (POST in → transform → POST out to a downstream ser
           headers: {},
           contentType: 'text/plain',
           responseTimeout: 5_000,
+          maxResponseBytes: 100_000,
         }),
       }],
     });
@@ -184,6 +185,7 @@ describe('FHIR connector (POST a resource in → transform to FHIR → POST to a
           authConfig: {},
           format: 'json',
           timeout: 5_000,
+          maxResponseBytes: 100_000,
           headers: {},
         }),
       }],
@@ -233,7 +235,7 @@ describe('FHIR connector: what it posts, and where (#414)', () => {
         name: 'FHIR Out',
         connector: new FhirDispatcher({
           baseUrl: `http://127.0.0.1:${String(port)}/\${tenant}`, resourceType: 'Patient', method: 'POST',
-          authType: 'NONE', authConfig: {}, format: 'json', timeout: 5_000, headers: { 'X-Site': '${site}' },
+          authType: 'NONE', authConfig: {}, format: 'json', timeout: 5_000, maxResponseBytes: 100_000, headers: { 'X-Site': '${site}' },
         }),
       }],
     });

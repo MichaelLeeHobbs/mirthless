@@ -1,0 +1,139 @@
+// The one way HTTP and FHIR destinations send. Not fetch: it hides that a compressed answer
+// ended early, so part of it would be stored as if it were all (#577), and it takes no TLS options.
+
+import * as http from 'node:http';
+import * as https from 'node:https';
+import { readAnswer } from './answer.js';
+import type { ConnectorMessage, ConnectorResponse } from './base.js';
+import type { ConnectorLogger } from './logger.js';
+import { connectFailureText } from './nested-errors.js';
+import type { TlsClientOptions } from './tls.js';
+
+/**
+ * Many servers close an idle connection after 5 seconds, which is also Node's default. A send on a
+ * connection that is being closed fails, so ours goes first.
+ */
+const IDLE_CONNECTION_MS = 4_000;
+
+/** The options of Node's own agents hold the proxy that NODE_USE_ENV_PROXY sets. The types leave them out for http. */
+const { options: httpDefaults } = http.globalAgent as http.Agent & { readonly options: http.AgentOptions };
+const httpAgent = new http.Agent({ ...httpDefaults, timeout: IDLE_CONNECTION_MS });
+const httpsAgent = new https.Agent({ ...https.globalAgent.options, timeout: IDLE_CONNECTION_MS });
+
+/** What `fetch` sent, which destinations used until D-474. A partner's server or firewall may turn away a request without them. */
+const DEFAULT_HEADERS = { 'Accept': '*/*', 'Accept-Language': '*', 'Sec-Fetch-Mode': 'cors', 'User-Agent': 'node' };
+
+export interface OutboundRequest {
+  readonly url: URL;
+  readonly method: string;
+  /** May hold credentials: never log them. */
+  readonly headers: Readonly<Record<string, string>>;
+  /** Undefined for a method without one. */
+  readonly body: string | undefined;
+  /** Of an https URL. With none, Node's defaults and its environment settings decide. */
+  readonly tls?: TlsClientOptions | undefined;
+}
+
+export interface SendContext {
+  readonly message: ConnectorMessage;
+  readonly logger: ConnectorLogger;
+  readonly signal: AbortSignal;
+  /** Of the answer, as it arrives and once it is decompressed. */
+  readonly maxResponseBytes: number;
+}
+
+export interface Answer {
+  readonly status: number;
+  readonly location: string | null;
+  readonly content: string;
+}
+
+/** One value a name, in whatever case it is configured. The framing is ours, or a configured length could cut the message. */
+function headersOf({ url, method, headers, body }: OutboundRequest): Record<string, string> {
+  const encodings = url.protocol === 'https:' ? 'br, gzip, deflate' : 'gzip, deflate';
+  const sent = new Map<string, readonly [string, string]>();
+  for (const [name, value] of Object.entries({ ...DEFAULT_HEADERS, 'Accept-Encoding': encodings })) sent.set(name.toLowerCase(), [name, value]);
+  for (const [name, value] of Object.entries(headers)) sent.set(name.toLowerCase(), [name, value.trim()]);
+  sent.delete('content-length');
+  sent.delete('transfer-encoding');
+  const length = Buffer.byteLength(body ?? '');
+  if (length > 0 || (body !== undefined && method !== 'DELETE')) sent.set('content-length', ['Content-Length', String(length)]);
+  return Object.fromEntries(sent.values());
+}
+
+interface RawAnswer {
+  readonly res: http.IncomingMessage;
+  /** Null when there are more than the limit. */
+  readonly bytes: Buffer | null;
+}
+
+/** Node's own error for an abort does not say that the send took too long. */
+function failureOf(err: Error, signal: AbortSignal): unknown {
+  if (signal.aborted) return signal.reason;
+  return err.message === '' ? new Error(connectFailureText(err), { cause: err }) : err;
+}
+
+/** Never follows a redirect: the message would arrive as a GET without a body, or at a sign-in page that answers 200. */
+function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendContext): Promise<RawAnswer> {
+  const { url, method, tls } = request;
+  const secure = url.protocol === 'https:';
+  return new Promise((resolve, reject) => {
+    const fail = (err: Error): void => { reject(failureOf(err, signal)); };
+    const req = (secure ? https : http).request(url, {
+      method,
+      headers: headersOf(request),
+      signal,
+      agent: secure ? httpsAgent : httpAgent,
+      ...(tls && { ca: tls.ca, cert: tls.cert, key: tls.key, rejectUnauthorized: tls.rejectUnauthorized !== false }),
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size <= maxResponseBytes) {
+          chunks.push(chunk);
+          return;
+        }
+        resolve({ res, bytes: null });
+        req.destroy();
+      });
+      res.on('end', () => { resolve({ res, bytes: Buffer.concat(chunks) }); });
+      res.on('error', fail);
+    });
+    req.on('error', fail);
+    req.end(request.body);
+  });
+}
+
+/** The partner has the message, so a queue that sent it again would give it a second copy (D-474). */
+function notStored(status: number, why: string): ConnectorResponse {
+  return {
+    status: 'ERROR',
+    content: '',
+    errorMessage: `HTTP ${String(status)}: the partner received the message, but its answer ${why}. None of the answer was stored, and the message is not sent again.`,
+    final: true,
+  };
+}
+
+/** Sends the message and gives what `outcome` makes of the answer. Of an answer that is not whole, nothing is stored. */
+export async function exchange(request: OutboundRequest, context: SendContext, outcome: (answer: Answer) => ConnectorResponse): Promise<ConnectorResponse> {
+  const { maxResponseBytes, message, logger } = context;
+  const { res, bytes } = await roundTrip(request, context);
+  const status = res.statusCode ?? 0;
+  const tooLarge = `is larger than the limit of ${String(maxResponseBytes)} bytes (maxResponseBytes)`;
+  if (bytes === null) return notStored(status, tooLarge);
+
+  const contentType = res.headers['content-type'] ?? null;
+  const contentEncoding = res.headers['content-encoding'];
+  const { text, problem, lost } = await readAnswer(bytes, { contentType, contentEncoding }, maxResponseBytes);
+  if (lost === 'tooLarge') return notStored(status, tooLarge);
+  if (lost === 'damaged') return notStored(status, `is compressed (${contentEncoding ?? ''}) and is damaged or ends too early`);
+  if (problem !== null) {
+    const { channelId, messageId, metaDataId } = message;
+    logger.warn(
+      { channelId, messageId, metaDataId, status, contentType, problem },
+      'The answer to a message could not be read as it was sent; bytes that could not be read are stored as U+FFFD',
+    );
+  }
+  return outcome({ status, location: res.headers.location ?? null, content: text });
+}

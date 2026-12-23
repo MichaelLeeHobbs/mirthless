@@ -89,7 +89,7 @@ const DESTINATION_KEYS: Readonly<Record<DestinationConnectorType, ConnectorKeys>
   HTTP: {
     // `parameters` is the rest of the URL, and a Host header picks the server behind it.
     deciding: ['url', 'parameters', 'headers', 'basicAuth', 'scheme', 'tls'],
-    free: ['method', 'contentType', 'responseTimeout', ...DESTINATION_COMMON],
+    free: ['method', 'contentType', 'responseTimeout', 'maxResponseBytes', ...DESTINATION_COMMON],
     credentials: [],
   },
   FILE: withoutCredentials('directory', 'outputPattern', 'charset', 'binary', 'tempFileEnabled', 'appendMode', ...DESTINATION_COMMON),
@@ -104,7 +104,7 @@ const DESTINATION_KEYS: Readonly<Record<DestinationConnectorType, ConnectorKeys>
   FHIR: {
     // `resourceType` is the rest of the URL.
     deciding: ['baseUrl', 'resourceType', 'authType', 'authUsername', 'authHeaderName', 'headers'],
-    free: ['method', 'format', 'timeout', ...DESTINATION_COMMON],
+    free: ['method', 'format', 'timeout', 'maxResponseBytes', ...DESTINATION_COMMON],
     credentials: ['authPassword', 'authToken', 'authApiKey'],
   },
   DICOM: withoutCredentials(

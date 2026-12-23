@@ -1,5 +1,4 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
-import { gzipSync } from 'node:zlib';
 import { DEFAULT_MAX_BODY_BYTES } from '@galvanigraph/core-models';
 import * as http from 'node:http';
 import * as https from 'node:https';
@@ -8,6 +7,7 @@ import { HttpDispatcher, type HttpDispatcherConfig } from '../http-dispatcher.js
 import { TEST_CERT_PEM, TEST_KEY_PEM } from '../../__fixtures__/tls-certs.js';
 import type { ConnectorMessage } from '../../base.js';
 import { freePort } from '../../__fixtures__/free-port.js';
+import { startPartner } from '../../__fixtures__/http-partner.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
 
 // New for each test. Node keeps a connection to a port open for the next request, and one to the
@@ -27,6 +27,7 @@ function makeConfig(overrides?: Partial<HttpDispatcherConfig>): HttpDispatcherCo
     headers: {},
     contentType: 'text/plain',
     responseTimeout: 5_000,
+    maxResponseBytes: DEFAULT_MAX_BODY_BYTES,
     ...overrides,
   };
 }
@@ -316,7 +317,7 @@ describe('HttpDispatcher', () => {
     expect(result.value.content).toBe('SECURE-OK');
   });
 
-  it('reads an answer in the charset it declares, over node:https too (#415)', async () => {
+  it('reads an answer in the charset it declares, over HTTPS too (#415)', async () => {
     mockHttpsServer = {
       server: https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, (_req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=ISO-8859-1' });
@@ -334,39 +335,18 @@ describe('HttpDispatcher', () => {
   });
 
   it.each([
-    ['decompresses an answer', gzipSync(Buffer.from('M\u00fcl', 'latin1')), 'M\u00fcl', []],
-    ['keeps an answer that is not valid gzip, and says so,', Buffer.from('M\u00fcl', 'latin1'), 'M\u00fcl', ['it is not valid gzip, so it was not decompressed']],
-  ])('%s over node:https (#441)', async (_what, body, content, problems) => {
-    const { logger, warnings } = makeMockLogger();
-    mockHttpsServer = {
-      server: https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, (_req, res) => {
-        res.writeHead(200, { 'Content-Type': 'text/plain; charset=ISO-8859-1', 'Content-Encoding': 'gzip' });
-        res.end(body);
-      }),
-      close: () => new Promise<void>((resolve) => { mockHttpsServer!.server.close(() => { resolve(); }); }),
-    };
-    await new Promise<void>((resolve) => { mockHttpsServer!.server.listen(destHttpsPort, '127.0.0.1', () => { resolve(); }); });
-    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl(), tls: { rejectUnauthorized: false } }), logger);
+    ['an answer over maxResponseBytes', {}, 'is larger than the limit of 10 bytes'],
+    ['an answer that is not valid in its coding', { 'Content-Encoding': 'gzip' }, 'is damaged or ends too early'],
+  ])('CONN-DST-15: ends in an ERROR that no queue retries for %s, and stores none of it', async (_what, headers, why) => {
+    const partner = await startPartner({ status: 201, headers, body: 'x'.repeat(headers['Content-Encoding'] ? 5 : 11) });
+    dispatcher = new HttpDispatcher(makeConfig({ url: partner.url, maxResponseBytes: 10 }));
     await dispatcher.onStart();
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+    await partner.close();
 
-    expect(result.value).toEqual({ status: 'SENT', content });
-    expect(warnings.map((w) => w.obj['problem'])).toEqual(problems);
-  });
-
-  it('counts a message as sent when its answer is not valid in its coding (#562)', async () => {
-    const { logger, warnings } = makeMockLogger();
-    const server = http.createServer((_req, res) => { res.writeHead(200, { 'Content-Encoding': 'gzip' }); res.end('OK'); });
-    mockServer = { server, requests: [], close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
-    await new Promise<void>((resolve) => { server.listen(destPort, '127.0.0.1', () => { resolve(); }); });
-    dispatcher = new HttpDispatcher(makeConfig(), logger);
-    await dispatcher.onStart();
-
-    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
-
-    expect(result.value).toEqual({ status: 'SENT', content: '' });
-    expect(warnings.map((w) => w.obj['problem'])).toEqual(['it is not valid gzip, so only what could be decompressed was kept']);
+    expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringContaining(why) });
+    expect(result.ok && result.value.errorMessage).toMatch(/^HTTP 201: the partner received the message/);
   });
 
   it.each(['HTTP', 'HTTPS'] as const)('CONN-DST-14: does not count a message as sent when the connection drops in an answer of success, over %s (#562)', async (scheme) => {
@@ -383,33 +363,12 @@ describe('HttpDispatcher', () => {
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result).toMatchObject({ ok: false, error: { message: secure ? 'aborted' : 'terminated' } });
-  });
-
-  it('counts a message as sent when its answer is too large to decompress (#441)', async () => {
-    const { logger, warnings } = makeMockLogger();
-    const answer = gzipSync(Buffer.alloc(DEFAULT_MAX_BODY_BYTES + 1, 'a'));
-    mockHttpsServer = {
-      server: https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, (_req, res) => {
-        res.writeHead(200, { 'Content-Encoding': 'gzip' });
-        res.end(answer);
-      }),
-      close: () => new Promise<void>((resolve) => { mockHttpsServer!.server.close(() => { resolve(); }); }),
-    };
-    await new Promise<void>((resolve) => { mockHttpsServer!.server.listen(destHttpsPort, '127.0.0.1', () => { resolve(); }); });
-    dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl(), tls: { rejectUnauthorized: false } }), logger);
-    await dispatcher.onStart();
-
-    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
-
-    expect(result.value).toMatchObject({ status: 'SENT' });
-    expect(warnings.map((w) => w.obj['problem'])).toEqual([`it is compressed (gzip) and larger than ${String(DEFAULT_MAX_BODY_BYTES)} bytes decompressed, so it was not decompressed`]);
+    expect(result).toMatchObject({ ok: false, error: { message: 'aborted' } });
   });
 
   it('rejects a self-signed HTTPS server when no TLS options are provided', async () => {
     await startHttpsServer();
 
-    // No tls options → routed through fetch, which rejects the untrusted cert.
     dispatcher = new HttpDispatcher(makeConfig({ url: httpsUrl() }));
     await dispatcher.onDeploy();
     await dispatcher.onStart();
@@ -419,10 +378,9 @@ describe('HttpDispatcher', () => {
     expect(result.ok).toBe(false);
   });
 
-  it('surfaces a TLS verification failure over node:https as a failed Result', async () => {
+  it('fails a send with a client certificate to a server whose own is not trusted', async () => {
     await startHttpsServer();
 
-    // The client cert takes the node:https path; the self-signed server cert is not trusted.
     dispatcher = new HttpDispatcher(makeConfig({
       url: httpsUrl(),
       tls: { cert: TEST_CERT_PEM, key: TEST_KEY_PEM, rejectUnauthorized: true },
@@ -502,19 +460,19 @@ describe('HttpDispatcher per-message values, parameters and Basic auth', () => {
 describe('HttpDispatcher URL credentials', () => {
   const withCredentials = (scheme: string, port: number): string => `${scheme}://svc:hunter2@127.0.0.1:${String(port)}/receive`;
 
-  it('deploys, and fails each send without quoting the URL', async () => {
+  it.each([
+    ['its URL', withCredentials('http', 0), {}],
+    ['a message variable', 'http://${login}@127.0.0.1:0/receive', { login: 'svc:hunter2' }],
+  ])('signs in with those in %s', async (_where, url, variables) => {
     mockServer = createMockServer(destPort);
-    dispatcher = new HttpDispatcher(makeConfig({ url: withCredentials('http', destPort) }));
+    dispatcher = new HttpDispatcher(makeConfig({ url: url.replace(':0/', `:${String(destPort)}/`) }));
     expect((await dispatcher.onDeploy()).ok).toBe(true);
     await dispatcher.onStart();
 
-    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+    const result = await dispatcher.send(makeMessage({ variables }), AbortSignal.timeout(5_000));
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.message).toContain('user name or password');
-    expect(result.error.message).not.toContain('hunter2');
-    expect(mockServer.requests).toEqual([]);
+    expect(result.ok && result.value.status).toBe('SENT');
+    expect(mockServer.requests[0]?.headers.authorization).toBe(`Basic ${Buffer.from('svc:hunter2').toString('base64')}`);
   });
 
   it('names a header whose value holds a line break, and not its value', async () => {
@@ -528,7 +486,7 @@ describe('HttpDispatcher URL credentials', () => {
     if (!result.ok) expect(result.error.message).toMatch(/^(?!.*hunter2).*Authorization/s);
   });
 
-  it('sends a header value that ends in a line break, which fetch trims', async () => {
+  it('sends a header value without the line break at its end', async () => {
     mockServer = createMockServer(destPort);
     dispatcher = new HttpDispatcher(makeConfig({ headers: { 'X-Token': 'abc\n' } }));
     await dispatcher.onStart();
@@ -547,20 +505,18 @@ describe('HttpDispatcher URL credentials', () => {
     if (!result.ok) expect(result.error.message).not.toMatch(/hun|ter2/);
   });
 
-  it('fails a send whose message variables make the URL hold them, without quoting it', async () => {
+  it('does not send over HTTP what is set to go over HTTPS', async () => {
     mockServer = createMockServer(destPort);
-    dispatcher = new HttpDispatcher(makeConfig({ url: `http://\${login}@127.0.0.1:${String(destPort)}/receive` }));
-    expect((await dispatcher.onDeploy()).ok).toBe(true);
+    dispatcher = new HttpDispatcher(makeConfig({ url: withCredentials('http', destPort), scheme: 'HTTPS' }));
     await dispatcher.onStart();
 
-    const result = await dispatcher.send(makeMessage({ variables: { login: 'svc:hunter2' } }), AbortSignal.timeout(5_000));
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.message).not.toContain('hunter2');
+    expect(result.ok || result.error.message).toBe('The mode is HTTPS, so the URL must start with https://');
     expect(mockServer.requests).toEqual([]);
   });
 
-  it('still sends them over node:https, which signs in with them', async () => {
+  it('signs in with those in its URL over HTTPS too', async () => {
     let authorization: string | undefined;
     const server = https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, (req, res) => {
       authorization = req.headers.authorization;

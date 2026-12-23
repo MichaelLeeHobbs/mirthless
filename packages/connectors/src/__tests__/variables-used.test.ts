@@ -16,6 +16,7 @@ import { SmtpDispatcher } from '../smtp/smtp-dispatcher.js';
 import { createDestinationConnector } from '../registry.js';
 import { FakeAmqpPublisher } from '../__fixtures__/fake-amqp.js';
 import { FakeKafkaProducer } from '../__fixtures__/fake-kafka.js';
+import { startPartner, type HttpPartner } from '../__fixtures__/http-partner.js';
 
 const signal = (): AbortSignal => new AbortController().signal;
 
@@ -36,7 +37,12 @@ function recorded(): { readonly variables: Readonly<Record<string, unknown>>; re
   return { variables, names };
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+let partner: HttpPartner | undefined;
+
+afterEach(async () => {
+  await partner?.close();
+  partner = undefined;
+});
 
 describe('variableNames', () => {
   it('names each placeholder once, and none for an empty one', () => {
@@ -47,7 +53,7 @@ describe('variableNames', () => {
 describe('variablesUsed names every variable that a send looks up', () => {
   const CASES: readonly (readonly [string, () => DestinationConnectorRuntime, readonly string[]])[] = [
     ['HTTP', (): DestinationConnectorRuntime => new HttpDispatcher({
-      url: 'http://${host}.test/${path}', method: 'POST', contentType: 'text/plain', responseTimeout: 1_000,
+      url: `${partner?.url ?? ''}/\${host}/\${path}`, method: 'POST', contentType: 'text/plain', responseTimeout: 1_000, maxResponseBytes: 1_000,
       headers: { trace: '${trace}', fixed: 'x' }, parameters: { mrn: '${mrn}', fixed: 'x' }, basicAuth: { username: '${u}', password: '${p}' },
     }), ['host', 'path', 'trace', 'mrn']],
     ['Kafka', (): DestinationConnectorRuntime => new KafkaDispatcher({
@@ -70,19 +76,18 @@ describe('variablesUsed names every variable that a send looks up', () => {
 
   // A queue would otherwise hold it for good: the stored variables are the same at each try (D-419).
   it.each(CASES.filter(([name]) => name !== 'Channel' && name !== 'SMTP addresses'))('%s sends nothing, and is not retried, when each holds half of a character', async (_name, create, expected) => {
-    const fetched = vi.fn();
-    vi.stubGlobal('fetch', fetched);
+    partner = await startPartner();
     const connector = create();
     await connector.onStart();
 
     const result = await connector.send(message({ variables: Object.fromEntries(expected.map((name) => [name, 'a\ud83d'])) }), signal());
 
     expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringContaining('half of a character (U+D83D)') });
-    expect(fetched).not.toHaveBeenCalled();
+    expect(partner.requests).toEqual([]);
   });
 
   it.each(CASES)('%s', async (_name, create, expected) => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('ok')));
+    partner = await startPartner();
     const connector = create();
     expect((await connector.onStart()).ok).toBe(true);
     const { variables, names } = recorded();
