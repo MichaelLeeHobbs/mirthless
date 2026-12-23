@@ -1,8 +1,7 @@
 import app from './app.js';
 import { config } from './config/index.js';
 import logger from './lib/logger.js';
-import { buildPoolConfig, pool } from './lib/db.js';
-import { startScriptWatchdog } from './lib/script-watchdog.js';
+import { pool } from './lib/db.js';
 import { startQueue, stopQueue } from './lib/queue.js';
 import { initializeSocketIO, shutdownSocketIO } from './lib/socket.js';
 import { setLogCaptureStream } from './lib/logger.js';
@@ -64,8 +63,6 @@ const startupDeps = {
   ensureAuditPartitions,
   deleteExpiredRecords: deleteExpired,
 };
-// Before any channel can run a script.
-startScriptWatchdog({ logger, db: buildPoolConfig() });
 void runStartupSteps(startupDeps);
 // At start, then daily: audit partitions are kept three months ahead (D-312), expired records deleted (D-499).
 setInterval(() => {

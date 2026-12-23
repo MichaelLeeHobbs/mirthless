@@ -18,7 +18,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'scripts in processes',
-          include: [...SCRIPT_SUITES, 'src/pipeline/__tests__/{channel-scripts,map-continuity,map-values,outbound-template,script-log}.test.ts', 'src/runtime/__tests__/shared-maps.test.ts'],
+          include: [...SCRIPT_SUITES, 'src/pipeline/__tests__/{channel-scripts,later-response,map-continuity,map-values,outbound-template,script-log}.test.ts', 'src/runtime/__tests__/shared-maps.test.ts'],
           setupFiles: ['src/sandbox/__tests__/support/scripts-in-processes.ts'],
         },
       },

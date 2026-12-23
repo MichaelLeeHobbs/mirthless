@@ -1,48 +1,26 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { VmSandboxExecutor } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
-import { beatScriptWatch, readScriptWatch, scriptWatchBuffer, StuckDetector, watchScript, type ScriptWatch } from '../script-watch.js';
-
-const CHANNEL = 'b5a7c1de-0000-4000-8000-00000000000a';
+import { readScriptWatch, scriptWatchBuffer, StuckDetector, watchScript, type ScriptWatch } from '../script-watch.js';
 
 const now = (): ScriptWatch => readScriptWatch(scriptWatchBuffer());
 
 describe('watchScript', () => {
-  it('shows the limit and the channel while the script runs, and nothing afterwards', () => {
-    const during = watchScript(500, CHANNEL, now);
-    expect(during).toMatchObject({ limitMs: 500, channelId: CHANNEL });
-    expect(now()).toMatchObject({ limitMs: 0, channelId: null });
+  it('shows the limit while the script runs, and nothing afterwards', () => {
+    const during = watchScript(500, now);
+    expect(during).toMatchObject({ limitMs: 500 });
+    expect(now()).toMatchObject({ limitMs: 0 });
   });
 
   it('shows nothing after a script that throws', () => {
-    expect(() => watchScript(500, CHANNEL, () => { throw new Error('boom'); })).toThrow('boom');
-    expect(now()).toMatchObject({ limitMs: 0, channelId: null });
+    expect(() => watchScript(500, () => { throw new Error('boom'); })).toThrow('boom');
+    expect(now()).toMatchObject({ limitMs: 0 });
   });
 
-  it('shows no channel for a script that has none, whatever ran before', () => {
-    watchScript(500, CHANNEL, now);
-    expect(watchScript(500, undefined, now)).toMatchObject({ limitMs: 500, channelId: null });
-  });
-
-  it('shows the whole of a shorter channel id after a longer one', () => {
-    watchScript(500, CHANNEL, now);
-    expect(watchScript(500, 'short', now).channelId).toBe('short');
-  });
-
-  it('shows nothing while a debugger is open: a script at a breakpoint is not stuck', () => {
-    beatScriptWatch(true);
-    expect(watchScript(500, CHANNEL, now)).toMatchObject({ limitMs: 0, channelId: null });
-    beatScriptWatch(false);
-    expect(watchScript(500, CHANNEL, now)).toMatchObject({ limitMs: 500, channelId: CHANNEL });
-  });
-
-  it('counts each script and each beat as a sign of life', () => {
+  it('counts each script as a sign of life', () => {
     const before = now().sequence;
-    watchScript(500, CHANNEL, now);
-    const afterScript = now().sequence;
-    beatScriptWatch(false);
-    expect(afterScript).not.toBe(before);
-    expect(now().sequence).not.toBe(afterScript);
+    watchScript(500, now);
+    expect(now().sequence).not.toBe(before);
   });
 });
 
@@ -53,14 +31,13 @@ describe('VmSandboxExecutor under watch', () => {
   async function run(code: string, async: boolean): Promise<void> {
     const executor = new VmSandboxExecutor(async ? { getResource: async () => 'r' } : undefined);
     const context = { ...createSandboxContext({}, ''), extras: { destinationSet: { removeAll: (): void => { seen.push(now()); } } } };
-    const result = await executor.execute({ code }, context, { timeout: 30_000, channelId: CHANNEL });
+    const result = await executor.execute({ code }, context, { timeout: 30_000 });
     expect(result.ok).toBe(true);
   }
 
-  it('watches a synchronous script under its channel and its own limit', async () => {
+  it('watches a synchronous script under its own limit', async () => {
     await run('destinationSet.removeAll();', false);
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.channelId).toBe(CHANNEL);
     expect(seen[0]?.limitMs).toBeGreaterThan(0);
     expect(seen[0]?.limitMs).toBeLessThanOrEqual(30_000);
     expect(now().limitMs).toBe(0);
@@ -69,27 +46,27 @@ describe('VmSandboxExecutor under watch', () => {
   it('watches the part of a script that follows an await', async () => {
     await run('await getResource("x"); destinationSet.removeAll();', true);
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.channelId).toBe(CHANNEL);
+    expect(seen[0]?.limitMs).toBeGreaterThan(0);
     expect(now().limitMs).toBe(0);
   });
 
-  it('watches reading the result, under the same channel', async () => {
+  it('watches reading the result', async () => {
     await run('return { toJSON() { destinationSet.removeAll(); return 1; } };', false);
-    expect(seen.map((s) => s.channelId)).toContain(CHANNEL);
-    expect(seen.map((s) => s.channelId)).not.toContain(null);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.map((s) => s.limitMs)).not.toContain(0);
   });
 
   it('does not watch while the script waits for a bridge', async () => {
     let whileWaiting: ScriptWatch | undefined;
     const executor = new VmSandboxExecutor({ getResource: async () => { await new Promise((r) => { setImmediate(r); }); whileWaiting = now(); return 'r'; } });
-    const result = await executor.execute({ code: 'return await getResource("x");' }, createSandboxContext({}, ''), { timeout: 30_000, channelId: CHANNEL });
+    const result = await executor.execute({ code: 'return await getResource("x");' }, createSandboxContext({}, ''), { timeout: 30_000 });
     expect(result.ok).toBe(true);
-    expect(whileWaiting).toMatchObject({ limitMs: 0, channelId: null });
+    expect(whileWaiting).toMatchObject({ limitMs: 0 });
   });
 });
 
 describe('StuckDetector', () => {
-  const running = (sequence: number, limitMs = 1_000): ScriptWatch => ({ sequence, limitMs, channelId: CHANNEL });
+  const running = (sequence: number, limitMs = 1_000): ScriptWatch => ({ sequence, limitMs });
   const detector = (): StuckDetector => new StuckDetector({ graceMs: 5_000, tickMs: 1_000 });
 
   /** Ticks the same reading every `elapsed` ms; the number of the first tick that says stuck, or null. */
@@ -109,7 +86,7 @@ describe('StuckDetector', () => {
   });
 
   it('never says stuck when no script runs', () => {
-    expect(firstStuck(detector(), { sequence: 1, limitMs: 0, channelId: null }, 1_000)).toBeNull();
+    expect(firstStuck(detector(), { sequence: 1, limitMs: 0 }, 1_000)).toBeNull();
   });
 
   it('starts again at every sign of life, so a busy server is never taken for a stuck one', () => {
