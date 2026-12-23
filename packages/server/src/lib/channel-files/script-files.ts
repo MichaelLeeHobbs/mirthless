@@ -1,7 +1,7 @@
 import { stableJson } from './stable-json.js';
 import type { ExportedFile } from './tar.js';
 
-/** What stands in the JSON for a script that has a file: its path in the folder of the JSON. */
+/** What stands in the JSON for a script or a test case that has a file: its path in the folder of the JSON. */
 export interface FileRef {
   readonly file: string;
 }
@@ -36,7 +36,7 @@ export class ScriptFiles {
     return { file };
   }
 
-  /** The JSON that names these scripts, and the scripts, in one folder. */
+  /** The JSON that names these files, and the files, in one folder. */
   in(folder: string, jsonName: string, json: object): readonly ExportedFile[] {
     return [{ path: jsonName, text: stableJson(json) }, ...this.#files].map((f) => ({ ...f, path: `${folder}/${f.path}` }));
   }

@@ -51,10 +51,10 @@ libraries/
 ```
 
 - **`channel.json`** has every setting of the channel, under the names of the JSON export. Where a script would be, it says which file has it: `{ "file": "source/filter/only-a01.js" }`. A script that is empty has no file.
-- **Text of several lines** that is not a script, such as a message template, is a list: `{ "lines": ["MSH|^~\\&|LAB\r", "PID|1\r"] }`. Each line has its own line end.
+- **Text of several lines** that is not a script, such as a message template, is a list: `{ "lines": ["MSH|^~\\&|LAB\r", "PID|1\r"] }`. Each line has its own line end. An object of somebody's own that has only a key `lines` is written with `=lines`.
 - **The number of a destination's folder** is its [`metaDataId`](../user/connector-reference.md#every-destination), which stays the same when it is renamed or moved.
 - **A script has the name of its rule, step or template.** Without a name, or when two have the same, it has a key at the end that stays the same. A script connector's code is `script.js` or `script.ts`, and a database connector's queries are `query.sql`, `select-query.sql` and `update-query.sql`.
-- **A [test case](../user/channel-tests.md) has a file in `cases/`** with the name of the case. `channel.json` lists them.
+- **A [test case](../user/channel-tests.md) has a file in `cases/`** with the name of the case, and with a key at the end when two names give the same. `channel.json` lists them. Nothing in them is masked.
 - **A channel's folder** has its name and the start of its ID. Renaming a channel moves its folder, which Git shows as a rename.
 - **Each script file ends with one line end more than the script has,** so that an editor which adds one at the end changes nothing.
 
@@ -62,6 +62,6 @@ Groups, tags, dependencies, alerts, global scripts and the configuration map are
 
 ## Before you push
 
-- **Credentials that GalvaniGraph recognises are `__REDACTED__`,** by the rules under [Credentials](api-automation.md#credentials). One that somebody wrote into a script, a query, a template, or a setting that does not look like a secret goes into the file as it is, and Git keeps it for good. Look through the first commit before you push it.
-- **Scripts and templates can hold patient data** that somebody pasted in as an example. Treat the repository like the server.
+- **Credentials that GalvaniGraph recognises are `__REDACTED__`,** by the rules under [Credentials](api-automation.md#credentials). One that somebody wrote into a script, a query, a template, a test case, or a setting that does not look like a secret goes into the file as it is, and Git keeps it for good. Look through the first commit before you push it.
+- **Scripts, templates and test cases can hold patient data** that somebody pasted in as an example. Treat the repository like the server.
 - **Keep formatters away from both folders.** Prettier, or an `.editorconfig` that changes indents or trailing spaces, makes differences that are in no channel. The `.gitattributes` files keep Git from changing line ends; leave them in.

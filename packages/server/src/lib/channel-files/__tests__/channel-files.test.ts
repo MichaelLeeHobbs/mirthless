@@ -75,12 +75,24 @@ describe('the test cases of a channel as files', () => {
     expect(JSON.parse(textOf(files, 'cases/admit.json')!)).toEqual({ ...testCase('Admit'), case: { ...testCase('Admit').case, input: { lines: ['MSH|a\r', 'PID|b\r'] } } });
   });
 
-  it('keep their file names when another is added or their order changes', () => {
+  it('keep each its own file when one with nearly the same name is added or their order changes', () => {
+    const casesOf = (testCases: ImportedTestCase[]): readonly ExportedFile[] => channelFiles(entry({ testCases })).filter((f) => f.path.includes('/cases/'));
     const cases = [testCase('Admit'), testCase('admit!'), testCase('?')];
-    const before = pathsOf(channelFiles(entry({ testCases: cases }))).filter((p) => p.startsWith('cases/'));
-    const after = pathsOf(channelFiles(entry({ testCases: [testCase('Zulu'), ...reversed(cases)] })));
-    expect(new Set(before).size).toBe(3);
-    expect(after).toEqual(expect.arrayContaining([...before]));
+    const before = casesOf(cases);
+    expect(new Set(before.map((f) => f.path)).size).toBe(3);
+    expect(casesOf([testCase('ADMIT'), ...reversed(cases)])).toEqual(expect.arrayContaining([...before]));
+  });
+
+  it('tell an object that has only a list named lines from a text of several lines', () => {
+    const { case: given, ...rest } = testCase('Admit');
+    const written = (value: unknown): unknown => {
+      const files = channelFiles(entry({ testCases: [{ ...rest, case: { ...given, sourceMap: { value } } }] }));
+      return (JSON.parse(textOf(files, 'cases/admit.json')!) as { case: { sourceMap: { value: unknown } } }).case.sourceMap.value;
+    };
+    expect(written('a\nb')).toEqual({ lines: ['a\n', 'b'] });
+    expect(written({ lines: ['a\n', 'b'] })).toEqual({ '=lines': ['a\n', 'b'] });
+    expect(written({ '=lines': 'a\nb' })).toEqual({ '==lines': { lines: ['a\n', 'b'] } });
+    expect(written({ lines: [], more: 1 })).toEqual({ lines: [], more: 1 });
   });
 
   it('are an empty list when there are none, which is not the same as no list', () => {
@@ -119,17 +131,20 @@ describe('a channel as files', () => {
   });
 
   it('has the fields of version 1; one added later is written only when it differs from its default, or each repository changes with the server (D-622)', () => {
-    const json = jsonOf(channelFiles(entry({
+    const files = channelFiles(entry({
       metadataColumns: [{ name: 'MRN', dataType: 'STRING', mappingExpression: null }],
       filters: [{ connectorId: null, metaDataId: null, rules: [rule('A', 'return true;')] }],
       transformers: [transformer(1, [step('B', 'x();')])],
-    })));
+      testCases: [testCase('Admit')],
+    }));
+    const json = jsonOf(files);
+    const testFile = JSON.parse(textOf(files, 'cases/admit.json')!) as { case: { maps: object } };
     const first = (list: unknown): Record<string, unknown> => (list as Record<string, unknown>[])[0]!;
     const [scripts, column, filter, target, transform] = [json['scripts'], json['metadataColumns'], json['filters'], json['destinations'], json['transformers']].map(first);
-    const fields = [json, scripts, column, filter, first(filter!['rules']), target, transform, first(transform!['steps'])].map((o) => Object.keys(o!).join(' '));
+    const fields = [json, scripts, column, filter, first(filter!['rules']), target, transform, first(transform!['steps']), testFile, testFile.case, testFile.case.maps].map((o) => Object.keys(o!).join(' '));
     expect(fields).toMatchInlineSnapshot(`
       [
-        "description destinations enabled encryptData filters formatVersion id inboundDataType initialState messageStorageMode metadataColumns name nextMetaDataId outboundDataType pruningArchiveEnabled pruningEnabled pruningMaxAgeDays removeAttachmentsOnCompletion removeContentOnCompletion responseConnectorName responseMode scriptTimeoutSeconds scripts sourceConnectorProperties sourceConnectorType transformers",
+        "description destinations enabled encryptData filters formatVersion id inboundDataType initialState messageStorageMode metadataColumns name nextMetaDataId outboundDataType pruningArchiveEnabled pruningEnabled pruningMaxAgeDays removeAttachmentsOnCompletion removeContentOnCompletion responseConnectorName responseMode scriptTimeoutSeconds scripts sourceConnectorProperties sourceConnectorType testCases transformers",
         "language script scriptType",
         "dataType mappingExpression name",
         "metaDataId rules",
@@ -137,6 +152,9 @@ describe('a channel as files', () => {
         "connectorType enabled id metaDataId name properties queueMode queueThreadCount responseTransformer responseTransformerLanguage retryCount retryIntervalMs rotateQueue waitForPrevious",
         "inboundDataType inboundProperties inboundTemplate metaDataId outboundDataType outboundProperties outboundTemplate steps",
         "defaultValue enabled key language name replacements script sourceField targetField targetMap type",
+        "case description expected name",
+        "answers calls input maps sourceMap time",
+        "configuration global globalChannel",
       ]
     `);
   });

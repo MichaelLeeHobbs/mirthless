@@ -168,7 +168,7 @@ Scripts run in a `node:vm` sandbox. [SECURITY.md](../../SECURITY.md) says this s
 | Global map and configuration map values | `global_map:read`, `config_map:read` | admin, deployer, developer | Best effort: `GLOBAL_MAP_READ`, `CONFIG_MAP_READ` |
 | Configuration map values in a Test Connection, to the server the settings name and in its answer | `channels:deploy`, with `config_map:read` or `channels:write` on the channel | admin, deployer, channel-deployer | Best effort, with the entries' names: `CONFIG_MAP_READ` |
 | Audit event export (`GET /api/v1/events/export`) | `events:read` | All four | Yes, fail-closed in the audit log with its reason: `EVENTS_EXPORTED` |
-| Channel export, as JSON or as files (scripts, connector settings and test cases, secret fields masked) | `channels:read` | All four | Yes: `CHANNEL_EXPORTED` |
+| Channel export, as JSON or as files (scripts, connector settings with secret fields masked, and test cases as they are) | `channels:read` | All four | Yes: `CHANNEL_EXPORTED` |
 | Connector credentials (channel and revision reads with secrets unmasked) | `channels:write` on that channel | admin, deployer, developer | Best effort: `CHANNEL_SECRETS_READ` |
 | Server log and live log stream | `system:info` | admin, deployer | The log page, best effort: `SERVER_LOG_READ`. The live stream is not |
 | Server backup | `system:backup` | admin | Yes, fail-closed in the audit log, with its reason and the SHA-256 of the file as the Backup page saves it, less its `exportInfo` header: `SERVER_BACKUP_EXPORTED` |
