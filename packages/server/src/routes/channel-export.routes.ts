@@ -1,8 +1,8 @@
 import { Router, type IRouter } from 'express';
 import { z } from 'zod/v4';
-import { channelImportSchema, idSchema } from '@galvanigraph/core-models';
+import { channelFilesImportQuerySchema, channelImportSchema, idSchema } from '@galvanigraph/core-models';
 import { ChannelExportController } from '../controllers/channel-export.controller.js';
-import { largeJsonBody } from '../middleware/body-limit.middleware.js';
+import { archiveBody, largeJsonBody } from '../middleware/body-limit.middleware.js';
 import { requirePermission, scopeToChannel } from '../middleware/permission.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 
@@ -46,8 +46,17 @@ router.get(
 router.post(
   '/import',
   requirePermission('channels:write'),
-  validate({ body: channelImportSchema }),
+  // Its options are in the body: one in the query, such as dryRun, would be ignored.
+  validate({ query: z.strictObject({}), body: channelImportSchema }),
   ChannelExportController.importChannels
+);
+
+router.post(
+  '/import/files',
+  requirePermission('channels:write'),
+  validate({ query: channelFilesImportQuerySchema }),
+  archiveBody,
+  ChannelExportController.importChannelFiles
 );
 
 export default router;

@@ -1,5 +1,16 @@
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import type { AuditContext } from './event-emitter.js';
 import { isServiceError } from './service-error.js';
+
+/** Who asks, for the audit log. */
+export function auditContext(req: Request): AuditContext {
+  return { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
+}
+
+/** Who a change is by, for a route behind the guard. */
+export function actorOf(req: Request): { readonly userId: string; readonly ipAddress: string | null } {
+  return { userId: req.user!.id, ipAddress: req.ip ?? null };
+}
 
 /** Aborts when the caller goes before it has its answer. */
 export function untilCallerLeaves(res: Response): AbortSignal {
@@ -17,6 +28,7 @@ export function mapErrorToStatus(error: unknown): number {
   if (isServiceError(error, 'SYSTEM_PROTECTED')) return 403;
   if (isServiceError(error, 'INVALID_CREDENTIALS')) return 401;
   if (isServiceError(error, 'UNAUTHORIZED')) return 401;
+  if (isServiceError(error, 'REAUTH_REQUIRED')) return 401;
   if (isServiceError(error, 'PASSWORD_CHANGE_REQUIRED')) return 403;
   if (isServiceError(error, 'ACCOUNT_LOCKED')) return 423;
   if (isServiceError(error, 'ACCOUNT_DEACTIVATED')) return 403;

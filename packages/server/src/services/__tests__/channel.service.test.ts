@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { acceptMirthDraft, mirthDraftText } from '@galvanigraph/core-models';
 import { StdError } from 'stderr-lib';
 import { PartitionManagerService } from '../partition-manager.service.js';
 
@@ -32,7 +33,7 @@ const mockSelectWhere = vi.fn().mockImplementation(() => {
   const fn = selectResponses[selectCallIndex];
   selectCallIndex++;
   if (fn) return fn();
-  return [];
+  return Object.assign(Promise.resolve([]), { orderBy: () => Promise.resolve([]) });
 });
 
 const mockInnerJoin = vi.fn().mockImplementation(() => ({
@@ -93,6 +94,9 @@ vi.mock('../../lib/event-emitter.js', () => ({
 }));
 
 // Placing a new channel in a group is covered against Postgres (create-in-scope.itest.ts).
+const mockRecordInTx = vi.fn().mockResolvedValue(undefined);
+vi.mock('../audit.service.js', () => ({ AuditService: { recordInTx: mockRecordInTx } }));
+
 vi.mock('../grant.service.js', () => ({ GrantService: { placeNewChannel: vi.fn().mockResolvedValue(null), newChannelGroup: vi.fn().mockResolvedValue(null) } }));
 
 vi.mock('../partition-manager.service.js', () => ({
@@ -341,6 +345,7 @@ describe('ChannelService', () => {
       mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         let insertCallCount = 0;
         const tx = {
+          select: mockSelect,
           insert: vi.fn().mockImplementation(() => {
             insertCallCount++;
             if (insertCallCount === 1) {
@@ -366,9 +371,10 @@ describe('ChannelService', () => {
     });
 
     /** A transaction whose channel insert returns `channel`; `rejected` says whether its callback threw. */
-    function channelTx(channel: Record<string, unknown>): { readonly tx: { insert: ReturnType<typeof vi.fn> }; readonly rejected: () => boolean } {
+    function channelTx(channel: Record<string, unknown>): { readonly tx: { select: ReturnType<typeof vi.fn>; insert: ReturnType<typeof vi.fn> }; readonly rejected: () => boolean } {
       let threw = false;
       const tx = {
+        select: mockSelect,
         insert: vi.fn().mockImplementation(() => (
           { values: vi.fn().mockReturnValue(Object.assign(Promise.resolve(undefined), { returning: vi.fn().mockResolvedValue([channel]) })) }
         )),
@@ -441,7 +447,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2, name: 'Updated Channel' });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel);
 
@@ -574,6 +580,61 @@ describe('ChannelService', () => {
     });
   });
 
+  describe('drafts of a Mirth import', () => {
+    const DRAFT = mirthDraftText({ script: "$c('a', 1);", notes: [], original: "channelMap.put('a', 1);" });
+    const withStep = (script: string): Parameters<typeof setupGetByIdMocks>[1] => ({
+      transformers: [{ id: 't1', connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null }],
+      transformerStepsData: [{ id: 's1', transformerId: 't1', sequenceNumber: 0, enabled: true, name: 'Map', type: 'JAVASCRIPT', script, language: 'JAVASCRIPT' }],
+    });
+    const REFUSED = 'Channel Test Channel cannot be enabled: Source transformer step "Map" is a draft made from a Mirth script, which nobody has accepted. Read each in the channel editor, and accept it there';
+
+    it('keep the channel from being enabled', async () => {
+      pushResponse([makeChannel({ enabled: false })]);
+      setupGetByIdMocks(makeChannel({ enabled: true }), withStep(DRAFT));
+      const result = await ChannelService.setEnabled(CHANNEL_ID, true);
+      expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message: REFUSED });
+      expect(mockEmitEvent).not.toHaveBeenCalled();
+    });
+
+    it('do not keep it from being disabled', async () => {
+      pushResponse([makeChannel({ enabled: true })]);
+      setupGetByIdMocks(makeChannel({ enabled: false }), withStep(DRAFT));
+      expect((await ChannelService.setEnabled(CHANNEL_ID, false)).ok).toBe(true);
+    });
+
+    it('keep a save from enabling the channel, as it stands after the save', async () => {
+      setupGetByIdMocks(makeChannel({ enabled: false }), withStep(DRAFT));
+      setupGetByIdMocks(makeChannel({ enabled: true }), withStep(DRAFT));
+      const result = await ChannelService.update(CHANNEL_ID, { revision: 1, enabled: true });
+      expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message: REFUSED });
+    });
+
+    const save = async (script: string): ReturnType<typeof ChannelService.update> => {
+      setupGetByIdMocks(makeChannel(), withStep(DRAFT));
+      setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(script));
+      return ChannelService.update(CHANNEL_ID, { revision: 1 }, { userId: 'user-1', ipAddress: '10.0.0.1' });
+    };
+
+    it('are recorded with who accepted them when a save takes the mark away', async () => {
+      expect((await save(acceptMirthDraft(DRAFT))).ok).toBe(true);
+      expect(mockRecordInTx).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        action: 'MIRTH_DRAFT_ACCEPTED', outcome: 'SUCCESS', userId: 'user-1', channelId: CHANNEL_ID, ipAddress: '10.0.0.1',
+        attributes: { channelName: 'Test Channel', script: 'Source transformer step "Map"', revision: 2 },
+      });
+    });
+
+    it('are not accepted by a save that cannot be recorded', async () => {
+      mockRecordInTx.mockRejectedValueOnce(new Error('no partition'));
+      expect((await save(acceptMirthDraft(DRAFT))).error?.message).toBe('no partition');
+      expect(mockEmitEvent).not.toHaveBeenCalled();
+    });
+
+    it('are not recorded by a save that leaves them as they were', async () => {
+      expect((await save(DRAFT)).ok).toBe(true);
+      expect(mockRecordInTx).not.toHaveBeenCalled();
+    });
+  });
+
   describe('update — destinations sync', () => {
     const DEST_ROWS = [
       {
@@ -596,7 +657,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([{ id: 'd1', metaDataId: 1 }, { id: 'd2', metaDataId: 2 }]);
       setupGetByIdMocks(updatedChannel, { destinations: DEST_ROWS });
 
@@ -645,7 +706,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([{ id: 'd1', metaDataId: 1 }]);
       setupGetByIdMocks(updatedChannel);
 
@@ -664,7 +725,7 @@ describe('ChannelService', () => {
   describe('update — transaction & atomic optimistic lock', () => {
     it('returns CONFLICT when the atomic UPDATE affects 0 rows (concurrent writer won)', async () => {
       const channel = makeChannel({ revision: 1 });
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       mockUpdateWhere.mockImplementationOnce(() =>
         Object.assign(Promise.resolve(undefined), {
           returning: vi.fn().mockResolvedValue([]),
@@ -680,7 +741,7 @@ describe('ChannelService', () => {
 
     it('wraps mutations in a transaction and fails the whole update if one step throws (rollback)', async () => {
       const channel = makeChannel({ revision: 1 });
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       mockTransaction.mockImplementationOnce(async () => {
         throw new Error('insert failed mid-update');
       });
@@ -713,6 +774,7 @@ describe('ChannelService', () => {
       mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         let insertCallCount = 0;
         const tx = {
+          select: mockSelect,
           insert: vi.fn().mockImplementation(() => {
             insertCallCount++;
             if (insertCallCount === 1) {
@@ -750,7 +812,7 @@ describe('ChannelService', () => {
 
     it('accepts update with encryptData enabled and writes the flag', async () => {
       const channel = makeChannel();
-      pushResponse([{ ...channel, revision: 1 }]);
+      setupGetByIdMocks(channel);
       setupGetByIdMocks({ ...channel, encryptData: true });
 
       const result = await ChannelService.update(CHANNEL_ID, {
@@ -779,7 +841,8 @@ describe('ChannelService', () => {
     async function written(scripts: NonNullable<Parameters<typeof ChannelService.update>[1]['scripts']>): Promise<Record<string, unknown>> {
       mockInsertValues.mockClear();
       mockOnConflictDoUpdate.mockClear();
-      pushResponse([makeChannel()]);
+      resetSelectState();
+      setupGetByIdMocks(makeChannel());
       setupGetByIdMocks(makeChannel({ revision: 2 }));
       const result = await ChannelService.update(CHANNEL_ID, { revision: 1, scripts });
       expect(result.ok).toBe(true);
@@ -872,6 +935,7 @@ describe('ChannelService', () => {
       mockTransaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         let insertCallCount = 0;
         const tx = {
+          select: mockSelect,
           insert: vi.fn().mockImplementation(() => {
             insertCallCount++;
             const rows = insertCallCount === 1 ? [channel] : [];
@@ -1082,7 +1146,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel, {
         filters: [{ id: 'f1', connectorId: null }],
@@ -1129,7 +1193,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel, {
         transformers: [{
@@ -1187,7 +1251,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel);
 
@@ -1206,7 +1270,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel);
 
@@ -1225,7 +1289,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel, {
         filters: [{ id: 'f1', connectorId: null }],
@@ -1253,7 +1317,7 @@ describe('ChannelService', () => {
       const channel = makeChannel();
       const updatedChannel = makeChannel({ revision: 2 });
 
-      pushResponse([channel]);
+      setupGetByIdMocks(channel);
       pushResponse([]);
       setupGetByIdMocks(updatedChannel, {
         transformers: [{

@@ -342,6 +342,28 @@ describe('a message written back after a change (#415)', () => {
   });
 });
 
+describe('a line that only looks like a header (#344)', () => {
+  const header = 'MSH|^~\\&|LAB|HOSP|||20260101||ORU^R01|1|P|2.5';
+
+  it.each([
+    ['one with another field separator', 'MSH#^~\\&#OTHER#HOSP'],
+    ['one with a longer name', 'MSHX|1|2'],
+    ['one without a separator', 'MSH'],
+  ])('keeps %s as it is when the message changes', (_name, line) => {
+    const message = Hl7Message.parse([header, 'PID|1||A', line, 'PV1|1'].join('\r'));
+
+    message.set('PID.3', 'B');
+
+    expect(message.toString()).toBe([header, 'PID|1||B', line, 'PV1|1'].join('\r'));
+  });
+});
+
+it.each([['repetitions', '~'], ['components', '^'], ['subcomponents', '&']])('writes a field of 200,000 %s back (#344)', (_name, separator) => {
+  const long = `MSH|^~\\&|LAB\rOBX|1|TX|||${`a${separator}`.repeat(200_000)}`;
+
+  expect(Hl7Message.parse(long).toString() === long).toBe(true);
+});
+
 describe('delete removes everything at the depth the path names', () => {
   const RAW = [
     'MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5',
@@ -500,6 +522,63 @@ describe('Hl7Message escaping', () => {
     expect(out.split('\r')).toHaveLength(2);
     expect(Hl7Message.parse(out).getSegmentCount('PID')).toBe(0);
     expect(Hl7Message.parse(out).getText('OBX.5')).toBe('one|two\rPID|1||999\nZZZ|x');
+  });
+});
+
+describe('Hl7Message getText line breaks (#191)', () => {
+  const withNote = (note: string): Hl7Message => Hl7Message.parse(`MSH|^~\\&|A\rNTE|1||${note}`);
+
+  it.each([
+    ['a\\.br\\b', 'a\nb'],
+    ['a\\.br\\\\.br\\b', 'a\n\nb'],
+    ['a\\X0A\\b\\X0D\\\\X0A\\c', 'a\nb\r\nc'],
+    ['\\XC3\\\\.br\\\\XA9\\', 'Ã\n©'],
+    // Escaped twice by a sender: the inner escape is read, and the outer characters stay.
+    ['a\\\\.br\\\\b\\\\X0A\\\\c', 'a\\\n\\b\\\n\\c'],
+    ['\\E\\.br\\E\\', '\\.br\\'],
+    ['a\\.br b', 'a\\.br b'],
+    ['a\\.BR\\b\\.sp2\\c\\.ce\\d\\H\\e\\N\\', 'a\\.BR\\b\\.sp2\\c\\.ce\\d\\H\\e\\N\\'],
+    ['{\\rtf1 a\\par b}', '{\\rtf1 a\\par b}'],
+  ])('reads %s as %j', (note, text) => {
+    const msg = withNote(note);
+    expect(msg.getText('NTE.3')).toBe(text);
+    expect(msg.getRaw('NTE.3')).toBe(note);
+  });
+
+  it('writes a line feed as a hex escape, which a text field may hold', () => {
+    const msg = withNote('a\\.br\\b');
+    msg.setText('NTE.3', msg.getText('NTE.3')!);
+    expect(msg.getRaw('NTE.3')).toBe('a\\X0A\\b');
+  });
+});
+
+describe('Hl7Message explicit nulls (#190)', () => {
+  const RAW_NULLS = 'MSH|^~\\&|A\rPID|1||""~7^""^C&""|""||"" |"|""""\rPID|2';
+
+  it.each([
+    ['PID.4', true], ['PID.4.1', true], ['PID.4.1.1', true], ['PID.3[1]', true], ['PID.3[2].2', true], ['PID.3[2].3.2', true],
+    ['PID.3', false], ['PID.3[2]', false], ['PID.4.2', false], ['PID.5', false], ['PID.6', false], ['PID.7', false], ['PID.8', false],
+    ['PID.30', false], ['PID[2].4', false], ['ZZZ.1', false],
+  ])('at %s: %s', (path, expected) => {
+    expect(Hl7Message.parse(RAW_NULLS).isNull(path)).toBe(expected);
+  });
+
+  it('keeps get as it was', () => {
+    expect(Hl7Message.parse(RAW_NULLS).get('PID.4')).toBe('""');
+  });
+
+  it('writes one in place of all that was there', () => {
+    const msg = Hl7Message.parse(RAW_NULLS);
+    msg.setNull('PID.3');
+    msg.setNull('PID[2].5.2');
+    expect(msg.toString()).toBe('MSH|^~\\&|A\rPID|1||""|""||"" |"|""""\rPID|2||||^""');
+  });
+
+  it('refuses a path without a field', () => {
+    const msg = Hl7Message.parse(RAW_NULLS);
+    expect(() => msg.isNull('PID')).toThrow('"PID" names no field');
+    expect(() => { msg.setNull('ZZZ'); }).toThrow('"ZZZ" names no field');
+    expect(msg.getSegmentCount('ZZZ')).toBe(0);
   });
 });
 

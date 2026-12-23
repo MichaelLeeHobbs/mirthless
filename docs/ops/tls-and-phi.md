@@ -52,7 +52,8 @@ for one on another machine set `WEB_BIND` to the address of the trusted interfac
 set appropriately (`true` behind a single proxy, or a hop count) so rate limiting and
 client-IP logging work.
 
-Either way: set `FRONTEND_URL=https://your-domain.com` so CORS matches the TLS origin.
+Either way: set `FRONTEND_URL=https://your-domain.com` so CORS matches the TLS origin, and so that
+[single sign-on](../user/access-control.md#single-sign-on) comes back to it.
 
 ---
 
@@ -70,7 +71,7 @@ Individual connectors carry their own optional TLS configuration, independent of
 | DATABASE source and destination | `tls: true` | None to set: the server certificate is always verified against the system's trusted CAs, and must be for the `host` |
 | SMTP destination | `secure: true` (TLS from connect, usually port 465) or `requireTLS: true` (STARTTLS required before sending, usually port 587) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
 | Alert email (system settings, not a connector) | `smtp.secure: true` (TLS from connect) or `smtp.require_tls: true` (STARTTLS required before sending). With `smtp.auth_user` set, STARTTLS is required even with both off | Optional certificate store id in `smtp.ca_cert_id`; the Node runtime's trust store otherwise. A certificate that is no longer stored fails the email |
-| EMAIL source | `secure` (default `true`), or `requireTLS: true` (STARTTLS required before the sign-in, usually port 143) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
+| EMAIL source | `secure` (default `true`), or `requireTLS: true` (STARTTLS required before the sign-in, usually port 143, or 110 for POP3) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
 | Alert webhook | An `https://` URL | The Node runtime's trust store |
 | FHIR destination | An `https://` base URL | The Node runtime's trust store |
 

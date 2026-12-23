@@ -4,6 +4,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
+import { seededRandom } from '@galvanigraph/core-util';
 import { resolveWithinRoots } from '../file-roots.js';
 
 const TREES = 150;
@@ -14,15 +15,9 @@ let base: string;
 beforeAll(async () => { base = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), 'gg-kernel-'))); });
 afterAll(async () => { await fs.rm(base, { recursive: true, force: true }); });
 
-/** The same numbers for the same seed (mulberry32). */
 function numbers(seed: number): (below: number) => number {
-  let state = seed;
-  return (below) => {
-    state = (state + 0x6D2B79F5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) % below;
-  };
+  const random = seededRandom(seed);
+  return (below) => Math.floor(random() * below);
 }
 
 interface Tree {

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { bundleOf } from '../../../test/deployment-bundle.js';
+import { startedAsReal } from '../../../test/started-script.js';
 
 const mockAlertManager = {
   loadAlerts: vi.fn(),
@@ -41,9 +42,9 @@ const mockSandboxExecute = vi.fn().mockResolvedValue({
   error: null,
 });
 const mockSandboxDispose = vi.fn();
-const MockVmSandboxExecutor = vi.fn().mockImplementation(function () {
+const MockProcessSandboxExecutor = vi.fn().mockImplementation(function () {
   return {
-    execute: mockSandboxExecute,
+    execute: startedAsReal(mockSandboxExecute),
     dispose: mockSandboxDispose,
   };
 });
@@ -56,7 +57,7 @@ const mockCompileScript = vi.fn().mockImplementation(async (source: string) => (
 vi.mock('@galvanigraph/engine', async (importOriginal) => ({
   runWithSharedMaps: (await importOriginal<typeof import('@galvanigraph/engine')>()).runWithSharedMaps,
   ChannelRuntime: MockChannelRuntime,
-  VmSandboxExecutor: MockVmSandboxExecutor,
+  ProcessSandboxExecutor: MockProcessSandboxExecutor,
   MessageProcessor: vi.fn().mockImplementation(function () {
     return {
       processMessage: vi.fn().mockResolvedValue({
@@ -211,7 +212,7 @@ describe('EngineManager deploy/undeploy scripts', () => {
       expect(extras['channelName']).toBe('Test Channel');
     });
 
-    it('executes it as the channel, so the watchdog knows whose script it is', async () => {
+    it('executes it as the channel, so that the pool of processes knows whose script it is', async () => {
       const channel = makeChannel({ scriptTimeoutSeconds: 7, scripts: [{ scriptType: 'DEPLOY', script: 'logger.info("deploying");' }] });
 
       await new EngineManager('test-server').deploy(bundleOf(channel as never));

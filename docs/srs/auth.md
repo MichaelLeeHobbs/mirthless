@@ -109,7 +109,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 | AUTH-MFA-07 | The system shall refuse a change to a user's second factors, to the sign-in policy, to a role or an assignment, and the issue or replacement of an API key, unless the caller is a signed-in person who passed a password or factor check in the last 5 minutes. | P2 | Test | Proposed |
 | AUTH-MFA-08 | The system shall open no session for a password sign-in until a second factor is verified, when the user has an active factor or the policy covers that user. | P1 | Test | Proposed |
 | AUTH-MFA-09 | From a correct password until a due second factor is verified, the system shall refuse that caller everything except verifying it, or enrolling one the policy requires, and shall ask for the password again after 5 minutes. | P1 | Test | Proposed |
-| AUTH-MFA-10 | Except under the enrolment AUTH-MFA-09 allows or AUTH-BRK recovery, the system shall refuse a change to second factors, the sign-in policy, a role or an assignment, and the issue or replacement of an API key, unless the caller is a person who, in the last 5 minutes, passed a check of their second factor, else their password, else a fresh sign-in at their identity provider. | P2 | Test | Proposed |
+| AUTH-MFA-10 | Except under the enrolment AUTH-MFA-09 allows or AUTH-BRK recovery, the system shall refuse a change to second factors, the sign-in policy, a role or an assignment, the creation or enabling of an account, the reset of another person's password, the issue, replacement or enabling of an API key, putting an existing channel in a group through which someone gets permissions on it, and the restore of a backup, unless the caller is a person who, in the last 5 minutes, passed a check of their second factor, else their password, else a fresh sign-in at their identity provider. | P2 | Test | Proposed |
 
 - AUTH-MFA-01: source: #140 (a pending credential of 5 minutes that only the second-factor and enrolment steps accept), #141 (a covered user without a factor reaches nothing but enrolment, with no grace period).
 - AUTH-MFA-02: source: #142; capabilities.md "Second factor at sign-in (MFA)" (No); ROADMAP V4.
@@ -120,7 +120,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-MFA-07: source: #140 "A re-authentication window". docs/design/20-rbac-access-plan.md "Won't build and deferred" defers it for access changes until #140 lands. conflict: #144 said an API key never writes settings, where the sign-in policy would live, but D-313 bars keys only from identity permissions; the policy is kept out of a key's reach here.
 - AUTH-MFA-08: source: srs-debate 2026-11-24, finding A14 (Contractor 1). "Due" was undefined.
 - AUTH-MFA-09: source: srs-debate 2026-11-24, finding A14 (Scope 10). States the behaviour without the credential design. Replaces AUTH-MFA-01: when this row is accepted, that row becomes Superseded by AUTH-MFA-09.
-- AUTH-MFA-10: source: srs-debate 2026-11-24, finding A15 (Contractor 2; Customer 4, Tester and Scope agree). The old row shut single sign-on users out of changing a role and contradicted enrolment and recovery. Replaces AUTH-MFA-07: when this row is accepted, that row becomes Superseded by AUTH-MFA-10.
+- AUTH-MFA-10: source: srs-debate 2026-11-24, finding A15 (Contractor 2; Customer 4, Tester and Scope agree). The old row shut single sign-on users out of changing a role and contradicted enrolment and recovery. Replaces AUTH-MFA-07: when this row is accepted, that row becomes Superseded by AUTH-MFA-10. Reworded in place for #140 (D-631): accounts, password resets, enabling a key, a channel's groups and restores give access too.
 
 ## Single sign-on (SSO)
 
@@ -131,10 +131,11 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 | AUTH-SSO-03 | The system shall skip its own second factor for a single sign-on only when an administrator has allowed that and the provider's answer for that sign-in says it checked a second factor. | P2 | Test | Proposed |
 | AUTH-SSO-04 | The system shall let a user sign in through a SAML 2.0 identity provider under the same account rules as AUTH-SSO-06 and AUTH-SSO-07. | P3 | Demonstration | Proposed |
 | AUTH-SSO-05 | The system shall let a user sign in with a username and password checked by an LDAP or Active Directory server, over TLS only, under the same account rules as AUTH-SSO-06 and AUTH-SSO-07. | P3 | Demonstration | Proposed |
-| AUTH-SSO-06 | The system shall let a person sign in through an OpenID Connect provider, Microsoft Entra ID among them, only as the enabled account linked, by someone who may manage it or under AUTH-SSO-07, to that provider's issuer and subject, and never by matching an email address or a username. | P2 | Test | Proposed |
-| AUTH-SSO-07 | The system shall refuse a verified identity with no linked account or, when an administrator has turned on account creation, create one that holds no permission. | P2 | Test | Proposed |
+| AUTH-SSO-06 | The system shall let a person sign in through an OpenID Connect provider, Microsoft Entra ID among them, only as the enabled account linked, by someone who may manage it or under AUTH-SSO-10, to that provider's issuer and subject, and never by matching an email address or a username. | P2 | Test | Proposed |
+| AUTH-SSO-07 | The system shall refuse a verified identity with no linked account, unless AUTH-SSO-10 applies. | P2 | Test | Proposed |
 | AUTH-SSO-08 | The system shall refuse a provider answer that is altered, expired, already used, meant for another application, or not for a sign-in the same browser started. | P2 | Test | Proposed |
 | AUTH-SSO-09 | The system shall ask the provider at least every 60 minutes to renew each single sign-on session, and shall end the session when the provider refuses. | P2 | Test | Proposed |
+| AUTH-SSO-10 | When an administrator has turned on account creation, the system shall create, for a verified identity with no linked account, an account that is linked to it and holds no permission. | P3 | Test | Proposed |
 
 - AUTH-SSO-01: source: #148; capabilities.md "Single sign-on (OIDC or SAML)" (No); ROADMAP V4. #148 links by verified email address within allowed domains; the row leaves the link key open. Roles stay assigned in the product (#148, open question 1), which is ACC's.
 - AUTH-SSO-02: source: #148 "Policy".
@@ -142,9 +143,10 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-SSO-04: source: capabilities.md "Single sign-on (OIDC or SAML)" (No); ROADMAP V4. conflict: #140 puts SAML out of scope of its sign-in structure and no issue plans it; ROADMAP V4 keeps it planned; P3. conflict: ROADMAP "Auth provider plugins" and docs/design/00-architecture-overview.md want sign-in methods as installable packages, and #140 says the structure is not a plugin system; no row for plugins.
 - AUTH-SSO-05: source: capabilities.md "LDAP or Active Directory sign-in" (No); ROADMAP V4 (no issue). conflict: as AUTH-SSO-04. The TLS rule is the drafter's.
 - AUTH-SSO-06: source: srs-debate 2026-11-24, finding A16 (Tester 3, Contractor 4). conflict: #148 links by verified email address; the panels found that some providers' email claims are not proof of identity. Decision D-A6. Replaces AUTH-SSO-01: when this row is accepted, that row becomes Superseded by AUTH-SSO-06.
-- AUTH-SSO-07: source: srs-debate 2026-11-24, finding A16 (Contractor 4).
+- AUTH-SSO-07: source: srs-debate 2026-11-24, finding A16 (Contractor 4); D-633. Its second half is AUTH-SSO-10 now, because D-633 builds only the refusal.
 - AUTH-SSO-08: source: srs-debate 2026-11-24, finding A16 (Tester 3).
 - AUTH-SSO-09: source: srs-debate 2026-11-24, finding A17 (Customer 8, reworded by Tester; Scope against). Decision D-A7.
+- AUTH-SSO-10: source: the second half of AUTH-SSO-07 as it was drafted (srs-debate 2026-11-24, finding A16); #905.
 
 ## API keys (KEY)
 

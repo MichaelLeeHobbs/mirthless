@@ -5,10 +5,17 @@ run inside a sandbox for each message. This reference documents the surface **ac
 exposed** to your scripts, sourced from `packages/engine/src/sandbox/sandbox-executor.ts`,
 `sandbox-context.ts`, and `bridge-functions.ts`.
 
-> **Execution model.** Scripts run under `VmSandboxExecutor`, a `node:vm`-based sandbox.
+> **Execution model.** Scripts run in a `node:vm`-based sandbox, in processes of their own beside the server.
 > Your code is wrapped in a `'use strict'` IIFE and executed with a timeout. The value you
 > `return` becomes the script result (a filter returns a boolean; a transformer typically
 > mutates `msg`/`tmp` and the maps).
+>
+> A script that loops, uses too much memory or crashes costs its own message and leaves the other channels alone:
+>
+> - One that reaches the channel's script timeout fails, and its message is an ERROR. One that does not stop then is ended 5 seconds later.
+> - One that uses more memory than the server allows for scripts is ended, and its message is an ERROR. Unless `SCRIPT_MEMORY_LIMIT_MB` is set, the limit is a quarter of the server's memory, between 256 and 1,024 MB.
+> - What a script leaves in its message, its maps and what it returns may take 256 MB of the server's memory together: about 130 million characters of text, or 5 million small values in lists. A server with less than 3 GB of memory for its own data allows less, and the error says how much. A script may wait for 10,000 calls at once (`dbQuery`, `httpFetch` and the like), which may take as much together.
+> - A script that was ended may have sent something before, so no queue tries its message again. Look at what it did, then reprocess the message yourself.
 >
 > Channel scripts are isolated on a best-effort basis. The sandbox blocks accidental and casual access to the host, but it is not a security boundary. Treat anyone who can create or edit a channel, code template or global script as able to run code on the GalvaniGraph server.
 >
@@ -32,6 +39,8 @@ The type check does not know about these, so a script that uses one deploys (all
 The `then`, `catch` and `finally` of a promise subclass give a plain promise, not one of the subclass. They set the promise's own `constructor` to `Promise`, so they throw a `TypeError` on a frozen promise.
 
 The word `import` in a script shows up as `i\u006dport` where a script reads source text: `regex.source`, a function's `toString()`, and the raw strings of a tag function of its own. `String.raw` gives it back unchanged.
+
+`notConverted(mirth, why)` is in the drafts that the import makes of Mirth's scripts, for each piece that you have to write. It throws, and a script with one does not deploy. See [Scripts from Mirth](mirth-scripts.md).
 
 ### What a script returns
 
@@ -129,7 +138,7 @@ A step that cannot set its field fails the message. It never leaves the field ou
 - A script that changes nothing passes the original bytes through.
 >
 > Design doc `docs/design/04` describes the original `isolated-vm` plan and says so at the
-> top. The engine uses `node:vm` (`VmSandboxExecutor`). Treat this page as current.
+> top. The engine uses `node:vm`. Treat this page as current.
 
 ## Message data
 
@@ -288,9 +297,11 @@ The returned object exposes:
 | `get(path)` | Read the first value at a path, e.g. `msg.get('PID.3.1')`. A path that stops above a single value returns the first value below it: `get('PID.5')` on `DOE^JOHN` is `DOE` and `get('MSH.9')` is the message code. Use `get('MSH.9.2')` for the trigger event. |
 | `find(path)` | Read the first value that is not blank among the segments and repetitions the path does not number, as it is encoded: `find('OBX.5.1')` goes on to the second OBX when the first has no result, where `get('OBX.5.1')` reads only the first. A component comes whole, with its subcomponents: `H&P`. A repetition with a number, of a segment without one, is counted over all the segments: `find('OBX.5[2].1')` is in the second OBX when the first has one value. Returns `undefined` when there is none. |
 | `getRaw(path)` | Read everything at a path as it is encoded: `getRaw('PID.5')` is `DOE^JOHN`, `getRaw('PID.3')` includes every repetition (`1^^^MRN~2^^^SSN`), `getRaw('PID.3[2]')` is one repetition. |
-| `getText(path)` | Like `get`, but decodes HL7 escape sequences: `Smith \T\ Sons` is returned as `Smith & Sons`. Use it to read free text. `get` returns the value as it is encoded in the message. |
+| `getText(path)` | Like `get`, but decodes HL7 escape sequences: `Smith \T\ Sons` is returned as `Smith & Sons`, and the line break `\.br\` as a line feed. Use it to read free text. `get` returns the value as it is encoded in the message. |
 | `set(path, value)` | Replace whatever the path names: `set('PID.5', 'SMITH^ANNA')` replaces the whole field with every repetition and component, `set('PID.3[2]', ...)` one repetition, `set('PID.5.2', ...)` one component. Nothing that was there before is left behind, and `set('PID.5', '')` empties the field. `^`, `~` and `&` in the value are kept, so a composite can be set in one call (`msg.set('OBX.3', 'CODE^Text')`). A `|` or a line break is always encoded so it cannot add fields or segments. |
 | `setText(path, value)` | Store free text: every delimiter in the value is encoded, so it stays one value whatever it contains. |
+| `isNull(path)` | Whether everything at the path is the explicit null `""`. In HL7 that says "delete what you have", where an empty field says "no change". `get` and `find` give `""` for it, the two quotes. |
+| `setNull(path)` | Write the explicit null, in place of everything at the path: `msg.setNull('PID.13')`. |
 | `delete(path)` | Remove a field. |
 | `toString()` | Serialize back to an HL7 string. |
 | `messageType` | Message type (read-only). Follows edits to `MSH.9`. |
@@ -301,6 +312,37 @@ The returned object exposes:
 | `segments(name?)`, `groups(start, { until }?)`, `repetitions(field)`, `insertSegment(segment, place?)` | The segments, groups of segments and repetitions as objects to go through, change, copy and remove. See [Script helpers](script-helpers.md#segments-groups-and-repetitions). |
 
 `set` and `setText` throw for a field number above 1,000, or a repetition, component or subcomponent above 65,536: everything before it would be written out empty. X12's `set` has the same limits.
+
+A null field is null as a whole. Only its first component is null too, and the ones after it are absent: with `PID|1||||""`, `isNull('PID.5')` and `isNull('PID.5.1')` are true and `isNull('PID.5.2')` is not. So ask for the field before you ask for one of its components:
+
+```js
+if (msg.isNull('PID.13') || msg.isNull('PID.13.1')) channelMap.phone = 'clear';
+else if (msg.get('PID.13.1')) channelMap.phone = msg.getText('PID.13.1');
+// Otherwise the sender says nothing about the phone number.
+```
+
+Senders write a line break in report text in several ways. `getText` reads them so:
+
+| In the message | `getText` gives |
+|---|---|
+| `\.br\`, `\X0A\` | a line feed (`\n`) |
+| `\X0D\`, `\X0D\\X0A\`, `\X0D0A\` | a carriage return (`\r`), or both (`\r\n`) |
+| a line feed in the text itself | a line feed; one before what looks like a segment ends the field |
+| a carriage return in the text itself, alone or before a line feed | only the text before it: a carriage return always ends the segment, and no path reads the rest |
+| `\\.br\\`, `\\X0A\\` (escaped twice) | a line feed between two backslashes |
+| `\.br` without its end, RTF such as `\par` | as written |
+
+To have one kind of line end, use `msg.getText('OBX.5').replace(/\r\n?/g, '\n')`. The other formatting (`\H\`, `\N\`, `\.sp\`, `\.in\`, `\.ti\`, `\.fi\`, `\.nf\`, `\.ce\`) stays as written, because it says how to lay the text out and stands for no character.
+
+`setText` writes a line feed as `\X0A\` and a carriage return as `\X0D\`, which every text field may hold. For a receiver that wants `\.br\`, which HL7 allows only in fields of the type FT, in a message whose escape character is `\`:
+
+```js
+const lines = report.split(/\r\n?|\n/).map((line) => {
+  msg.setText('OBX.5', line);
+  return msg.getRaw('OBX.5');
+});
+msg.set('OBX.5', lines.join('\\.br\\'));
+```
 
 `getText` decodes a hex escape (`\X..\`) as bytes in the character set MSH-18 names when you call it. Only the first repetition of MSH-18 counts. When MSH-18 is `UNICODE UTF-8`, or plain `UNICODE` as HL7 2.3 wrote it, the bytes are UTF-8: `caf\XC3A9\` is `café`. Case, spaces, `_` and `-` in that name are ignored, so `Unicode_UTF8`, `UTF-8` and `UTF 8` count too. A run of bytes that is not valid UTF-8, such as a lone Latin-1 byte (`caf\XE9\`), is read byte by byte as described next, so no byte is lost. Otherwise (no MSH-18, `ASCII`, `8859/1` or any other value), each byte is one character: 0x80 to 0x9F are read as Windows-1252, so `\X93\q\X94\` is `“q”`, and every other byte as Latin-1, so `\XE9\` is `é`. Windows-1252 leaves 0x81, 0x8D, 0x8F, 0x90 and 0x9D undefined; those stay as the C1 control characters with the same number. Escapes next to each other (`\XC3\\XA9\`) are decoded as one run of bytes. `\X000D\` and `\X000A\`, which HAPI writes, are a carriage return and a line feed. `setText` writes non-ASCII characters as they are, not as hex escapes.
 
@@ -318,6 +360,12 @@ The message browser shows a stored HL7 message field by field, each with the pat
 - Choose **Text** for the message as it is stored, with the end of each line, and any character that would not be seen, made visible. The copy button there copies it unchanged.
 
 Of 33 segments, the viewer shows the names of the fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
+
+### See what a transformer changed
+
+Open a message in the message browser, choose one stage, and under **Compare with** another one, of the same connector or of another: **Source: Raw** with **Lab: Sent**, for example. Two HL7 messages are compared by path. Each value that differs has a line with its path and both values, as they are encoded, and a segment that only one of them has is one line. A value that is missing counts as an empty one. **Text** shows the two texts beside each other, as it does for JSON, XML and anything else.
+
+Both choices stay while you go to another destination or message, so you can look at what each was sent.
 
 ### Find messages by a value of their own
 
@@ -393,7 +441,7 @@ Check the number first, and pass `null` for an empty value. A parameter of `dbQu
 
 `dbQuery(dataSourceName, sql, params?)` runs a parameterized query against a **Data Source** —
 a database connection profile an admin defines under **Data Sources** in the admin UI (database
-type, host, port, database, user, password). The database is PostgreSQL or Microsoft SQL Server. Credentials live server-side, encrypted at rest; scripts never
+type, host, port, database, user, password). The database is PostgreSQL, MySQL, MariaDB or Microsoft SQL Server. Credentials live server-side, encrypted at rest; scripts never
 see them and can only reach configured sources.
 
 ```js
@@ -402,12 +450,34 @@ const [order] = await dbQuery('reporting-db',
   [accession]);
 ```
 
-- **Parameterized only** — pass values as `params` (`$1, $2, …` for PostgreSQL, `@p1, @p2, …` for
-  SQL Server); never build SQL by string concatenation.
+- **Parameterized only** — pass values as `params` (`$1, $2, …` for PostgreSQL, `?` for each on MySQL
+  and MariaDB, `@p1, @p2, …` for SQL Server); never build SQL by string concatenation.
 - **Read-only by default** — a data source rejects writes unless an admin marks it read-write.
 - Bounded by a per-source statement timeout and a max-rows cap (a larger result set fails loud).
+- What a statement sets for its session (`SET`, a lock, a temporary table) is gone for the next one, but for what a trigger, a view, the default of a column or the like does.
+  A statement that begins a transaction must end it, or it fails and what it wrote in it is undone.
+  Read an id that PostgreSQL made with `RETURNING`: `lastval()` in a query of its own can give another message's.
+- PostgreSQL takes several statements in one text only without `params`, and gives the rows of the first that returns some.
 - Dates, times and large numbers come back as text, as they stand in a DATABASE source's message
   ([connector reference](connector-reference.md#database-what-it-does)).
+
+On MySQL and MariaDB (no test has run against MariaDB):
+
+```js
+const [slot] = await dbQuery('ris-schedule',
+  'SELECT id, room FROM slots WHERE accession = ? ORDER BY starts_at DESC LIMIT 1',
+  [accession]);
+```
+
+- A read-only data source takes one query: `SELECT`, which may start with `WITH`, or `TABLE`, `VALUES`, `SHOW`, `DESCRIBE` or `EXPLAIN`.
+  It refuses a `CALL`, also of a procedure that only reads, the words `OUTFILE` and `DUMPFILE`, also in quoted text (pass that text as a parameter),
+  and comments that the server runs (`/*! */`). Mark the data source read-write for those, and give it a login that may do no more than it needs.
+- A read-write data source runs one statement at a time. A role that a procedure chooses can stay for a later statement.
+- What the server works out, such as `COUNT(*)`, `SUM(...)` or a comparison, is a large number to MySQL, so it is text: `Number(row.n)`.
+- Pass a date or time as text in MySQL's own form, such as `'2026-01-15 08:30:00'`. An ISO text that ends in `Z` is refused for a `DATETIME`.
+- A write returns `[{ insertId }]` when it made a new id, and otherwise `[]`. A `CALL` returns the rows of its first result.
+- Without TLS, MySQL 8 needs its public key in the data source to log in after it restarts
+  ([connector reference](connector-reference.md#database-security)).
 
 On SQL Server:
 

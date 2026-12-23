@@ -27,7 +27,7 @@ function entry(destinations: readonly FileDestination[], sourceScript = ''): Cha
 }
 
 const row = (metaDataId: number, name: string, id: string, properties: Record<string, unknown> = DB): StoredDestination =>
-  ({ id, metaDataId, name, connectorType: 'DATABASE', properties });
+  ({ id, metaDataId, name, connectorType: 'DATABASE', properties, pending: null });
 
 function target(stored: readonly StoredDestination[], over: Partial<ImportTarget> = {}): ImportTarget {
   return { stored, next: Math.max(0, ...stored.map((s) => s.metaDataId)) + 1, waiting: new Set(), takenIds: new Set(), ...over };

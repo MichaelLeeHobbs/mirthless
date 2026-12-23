@@ -1,12 +1,12 @@
 // A developer trusts a test run before deploying (D-286), so it must read the sample as the channel
 // in the editor would, unsaved settings included (#474). Only the whole path shows that (#491).
 
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { login } from './fixtures/auth.js';
 import { adminApi, getData, postData, removeChannelsNamed } from './fixtures/api.js';
 
 const PREFIX = 'E2E Script Test Run';
-const NAMES = { raw: `${PREFIX} Raw`, delimited: `${PREFIX} Delimited`, hl7: `${PREFIX} HL7` } as const;
+const NAMES = { raw: `${PREFIX} Raw`, delimited: `${PREFIX} Delimited`, hl7: `${PREFIX} HL7`, whole: `${PREFIX} Whole Channel` } as const;
 
 const STEP = 'Step under test';
 
@@ -17,7 +17,7 @@ interface Channel {
 
 let api: APIRequestContext;
 
-async function createChannel(name: string, dataType: string, script: string, inboundProperties: Record<string, unknown> = {}): Promise<string> {
+async function createChannel(name: string, dataType: string, script: string, inboundProperties: Record<string, unknown> = {}, more: Record<string, unknown> = {}): Promise<string> {
   const { id } = await postData<Channel>(api, '/channels', {
     name, enabled: false, inboundDataType: dataType, outboundDataType: 'RAW',
     sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'return [];' },
@@ -25,16 +25,21 @@ async function createChannel(name: string, dataType: string, script: string, inb
       connectorId: null, inboundDataType: dataType, outboundDataType: 'RAW', inboundProperties,
       steps: [{ enabled: true, name: STEP, type: 'JAVASCRIPT', script }],
     }],
+    ...more,
   });
   return id;
+}
+
+async function openStep(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: 'Source' }).click();
+  await page.getByRole('button', { name: /^Source Transformer/ }).click();
+  await page.getByRole('button', { name: STEP }).click();
 }
 
 /** Opens the channel's one source transformer step and its test run, with this sample in it. */
 async function openTestRun(page: Page, id: string, sample: string): Promise<void> {
   await page.goto(`/channels/${id}`);
-  await page.getByRole('tab', { name: 'Source' }).click();
-  await page.getByRole('button', { name: /^Source Transformer/ }).click();
-  await page.getByRole('button', { name: STEP }).click();
+  await openStep(page);
   await page.getByRole('button', { name: 'Test run' }).click();
   const editor = testRun(page).getByRole('group', { name: 'Sample message' });
   await editor.locator('.view-lines').click();
@@ -52,6 +57,12 @@ async function expectOutput(page: Page, text: string): Promise<void> {
   await expect(testRun(page).getByText('Completed')).toBeVisible(RUN_WAIT);
   // The last run's "Completed" can still be there, so this is a wait for the run too.
   await expect(testRun(page).getByRole('group', { name: 'Output message' }).locator('.view-lines')).toHaveText(text, RUN_WAIT);
+}
+
+async function typeInto(page: Page, editor: Locator, text: string): Promise<void> {
+  await editor.locator('.view-lines').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.insertText(text);
 }
 
 async function removeAll(): Promise<void> {
@@ -98,5 +109,49 @@ test.describe('Script test run in the channel editor', () => {
     await openTestRun(page, id, 'MSH|^~\\&|LAB|HOSP|EHR|HOSP|20260101||ORU^R01|1|P|2.5\nNTE|1||it\\X2019\\s');
     await expect(page.getByLabel('The sender writes hex escapes as Unicode code points')).toBeChecked();
     await expectOutput(page, 'it’s');
+  });
+
+  test('CHAN-TEST-03, CHAN-TEST-06: a saved test case of the channel shows what a change to a script broke', async ({ page }) => {
+    const id = await createChannel(NAMES.whole, 'RAW', 'return String(msg).toUpperCase();', {}, {
+      destinations: [{ name: 'Lab', connectorType: 'JAVASCRIPT', properties: { script: "return 'taken';" } }],
+    });
+    const tests = page.getByRole('tab', { name: 'Tests' });
+    const runIt = async (): Promise<void> => {
+      await page.getByRole('button', { name: 'Run', exact: true }).click();
+      await expect(page.getByText('The message ended as: Processed')).toBeVisible(RUN_WAIT);
+    };
+    await page.goto(`/channels/${id}`);
+    await tests.click();
+    await page.getByRole('button', { name: 'New test case' }).click();
+    await page.getByRole('textbox', { name: 'Name' }).fill('Order in capitals');
+    await typeInto(page, page.getByRole('group', { name: 'Message that comes in' }), 'order-17');
+    await runIt();
+    await page.getByRole('button', { name: 'Expect this result' }).click();
+    await page.getByRole('button', { name: 'Save test case' }).click();
+    await page.getByRole('button', { name: 'It is made up, save' }).click();
+    await expect(page.getByRole('heading', { name: 'Order in capitals' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'All test cases' }).click();
+    const row = page.getByRole('row', { name: /Order in capitals/ });
+    await page.getByRole('button', { name: 'Run all' }).click();
+    await expect(row.getByText('Passed')).toBeVisible(RUN_WAIT);
+
+    await openStep(page);
+    await typeInto(page, page.getByRole('group', { name: `${STEP} script` }), 'return String(msg);');
+    await tests.click();
+    await expect(page.getByText('A test does not see them until you save the channel.')).toBeVisible();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Channel saved successfully.')).toBeVisible();
+    await expect(row.getByText('Not run yet')).toBeVisible();
+    await page.getByRole('button', { name: 'Run all' }).click();
+    await expect(row.getByText('Failed')).toBeVisible(RUN_WAIT);
+    await expect(row).toContainText('Lab: content');
+
+    await page.getByRole('button', { name: 'Order in capitals', exact: true }).click();
+    await runIt();
+    const content = page.getByRole('group', { name: 'Lab: Content', exact: true });
+    await expect(content).toContainText('ORDER-17');
+    await expect(content).toContainText('order-17');
+    expect(await getData<{ total: number }>(api, `/channels/${id}/messages`)).toMatchObject({ total: 0 });
   });
 });

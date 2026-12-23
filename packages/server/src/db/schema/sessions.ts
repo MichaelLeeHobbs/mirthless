@@ -10,6 +10,8 @@ export const sessions = pgTable('sessions', {
   userAgent: varchar('user_agent', { length: 500 }),
   ipAddress: varchar('ip_address', { length: 45 }),
   lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  /** When its person last proved who they are; a refresh is no proof and copies it. Null: never, as far as is known. */
+  checkedAt: timestamp('checked_at', { withTimezone: true }),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [

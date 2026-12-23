@@ -1,12 +1,12 @@
 import {
-  type Hl7Encoding, detectEncoding, encodingCharsString, splitSegments, escapeValue, unescapeValue, escapeStructural,
+  type Hl7Encoding, detectEncoding, isSameEncoding, splitSegments, escapeValue, unescapeValue, escapeStructural,
   hexEscapeCharset,
 } from './hl7-encoding.js';
-import { numbered, parsePath, type Hl7Path } from './hl7-path.js';
+import { type Hl7Path, numbered, parsePath } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
 import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
 import {
-  type SegmentData, asString, deleteAt, numericKeys, parseSegment, readFirst, readRaw, serializeSegment, serializeSubComponents, writeAt,
+  EXPLICIT_NULL, type SegmentData, deleteAt, firstText, parseSegment, readFirst, readRaw, serializeSegment, valuesOf, writeAt,
 } from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
@@ -98,9 +98,7 @@ export class Hl7Message {
     const p = parsePath(path, false);
     const only = numbered(path);
     if (p.field === undefined) return undefined;
-    const values = this.segmentsAt(p, only.segment).flatMap((segment) => this.valuesOf(segment, p.field!, p));
-    const named = only.repetition ? values.slice(p.fieldRepetition! - 1, p.fieldRepetition) : values;
-    return named.find((text) => text !== undefined && text.trim() !== '');
+    return firstText(this.segmentsAt(p, only.segment).flatMap((segment) => valuesOf(segment, p, this._encoding)), p, only.repetition);
   }
 
   /**
@@ -108,27 +106,19 @@ export class Hl7Message {
    * there but empty has one, and one past the end of its segment none.
    */
   getRepetitionCount(path: string): number {
+    const p = this.parseField(path);
+    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + valuesOf(segment, p, this._encoding).length, 0);
+  }
+
+  private parseField(path: string): Hl7Path {
     const p = parsePath(path, false);
     if (p.field === undefined) throw new Error(`"${path}" names no field`);
-    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + this.valuesOf(segment, p.field!, p).length, 0);
+    return p;
   }
 
   private segmentsAt(p: Hl7Path, one: boolean): readonly SegmentData[] {
     const segments = this.segments.filter((segment) => segment['0'] === p.segment);
     return one ? segments.slice(p.segmentIndex - 1, p.segmentIndex) : segments;
-  }
-
-  /** The value in each repetition of a field. */
-  private valuesOf(segment: SegmentData, field: number, p: Hl7Path): ReadonlyArray<string | undefined> {
-    if (field > numericKeys(segment).reduce((max, key) => Math.max(max, key), 0)) return [];
-    const repetitions = (segment[String(field)] ?? {}) as Record<string, Record<string, Record<string, string>>>;
-    if (p.segment === 'MSH' && field <= 2) return [asString(repetitions)];
-    const count = numericKeys(repetitions).reduce((max, key) => Math.max(max, key), 1);
-    return Array.from({ length: count }, (_, at) => at + 1).map((key) => {
-      const component = repetitions[String(key)]?.[String(p.component ?? 1)];
-      if (!component) return undefined;
-      return p.subComponent === undefined ? serializeSubComponents(component, this._encoding) : component[String(p.subComponent)];
-    });
   }
 
   /** Hex escapes (`\\X..\\`) decode in the charset MSH-18 names at the time of the call. */
@@ -151,6 +141,17 @@ export class Hl7Message {
     const segment = this.findSegment(p.segment, p.segmentIndex);
     if (!segment) return undefined;
     return readRaw(segment, p, this._encoding);
+  }
+
+  /** Whether everything at the path is the explicit null `""`. A null field is not null at a component after its first. */
+  isNull(path: string): boolean {
+    this.parseField(path);
+    return this.getRaw(path) === EXPLICIT_NULL;
+  }
+
+  setNull(path: string): void {
+    this.parseField(path);
+    this.set(path, EXPLICIT_NULL);
   }
 
   /**
@@ -239,9 +240,7 @@ export class Hl7Message {
   }
 
   private textToCopy(segment: Hl7Segment): string {
-    const other = segment.owner.encoding;
-    const same = other.fieldSep === this._encoding.fieldSep && encodingCharsString(other) === encodingCharsString(this._encoding);
-    if (!same) throw new Error('The other message has other encoding characters: insert the name of the segment and set its fields');
+    if (!isSameEncoding(segment.owner.encoding, this._encoding)) throw new Error('The other message has other encoding characters: insert the name of the segment and set its fields');
     return segment.toString();
   }
 

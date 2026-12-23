@@ -50,7 +50,7 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 - CHAN-DEP-04: source: docs/research/voice-of-user/ranking.md UI7 ("Validate on save in the editor and at server start"); issue #133. Saving a half-written channel stays allowed (D-229).
 - CHAN-DEP-05: source: D-215; D-119; docs/ops/api-automation.md "Deploy it". The developer decided on 2026-12-22 that a redeploy that fails after the running version stopped does not bring that version back (#503, D-487).
 - CHAN-DEP-06: source: docs/ops/api-automation.md "Deploy it".
-- CHAN-DEP-07: source: D-328 (#225). Not part of what is recorded, and read when the channel deploys: configuration map values, certificates, alerts, resources, data sources and collections. A channel held after a script hung (D-340) is the Scripting and Operations areas'. A channel an operator stopped follows its initial state at a restart, as a deploy does (D-119).
+- CHAN-DEP-07: source: D-328 (#225). Not part of what is recorded, and read when the channel deploys: configuration map values, certificates, alerts, resources, data sources and collections. A channel an operator stopped follows its initial state at a restart, as a deploy does (D-119).
 - CHAN-DEP-08: source: D-308.
 - CHAN-DEP-09: source: docs/user/capabilities.md "Deploy channels in dependency order" (Yes); ROADMAP N6; D-096 (no cycles), D-194 (none deployed when dependencies cannot be read). "Start together" covers a restart today; deploying several by hand is this draft's extension.
 - CHAN-DEP-10: source: issue #395 ("A queue that is turned off, or whose destination was removed, strands what is on it"). The refusal is this draft's proposal; the issue names the harm, not the answer. What a message shows when its destination is gone is the Pipeline area's.
@@ -65,7 +65,7 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 | CHAN-REV-03 | The system shall let an authorized user restore an earlier revision of a channel as a new revision, which runs only once someone deploys it. | P2 | Test | Proposed |
 | CHAN-REV-04 | The system shall show for each deployed channel the revision it runs, who deployed it and when, and whether the saved channel differs from it. | P2 | Test | Proposed |
 
-- CHAN-REV-01: source: docs/user/capabilities.md "Keep channel revision history" (Yes); D-328 says the history has gaps (kept only on update, written without waiting for it, none for an import or for enabling). Keeping every change is this draft's reading of what a history is for.
+- CHAN-REV-01: source: docs/user/capabilities.md "Keep channel revision history" (Yes); D-328 says the history has gaps (kept only on update, written without waiting for it, none for an import or for enabling), which D-626 closes. Keeping every change is this draft's reading of what a history is for.
 - CHAN-REV-02: source: issue #337; ROADMAP V2 and "Channel diff viewer"; docs/user/capabilities.md "Git, CI/CD and revision diff for channels" (Partial). Masking is as in the revision view today.
 - CHAN-REV-03: source: issue #337 ("Restoring makes a new revision"); ROADMAP V2.
 - CHAN-REV-04: source: D-328 (the deployment record holds revision, who and when); issue #225 (saved and deployed can differ). Showing the difference is this draft's; no issue asks for it.
@@ -87,12 +87,12 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 
 - CHAN-IMP-01: source: docs/user/capabilities.md "Export and import channels as JSON" (Yes); D-241 (filters and transformers on their own destination); #334 (an export dropped the script timeout); #323 (export-all dropped unreadable channels); D-621 (the file also says which destination number comes next, so that a retired one stays retired).
 - CHAN-IMP-02: source: D-335; docs/ops/api-automation.md "Credentials". D-145 ("re-import requires re-entering credentials") is refined by it. Masking in the file, and dropping a credential when where it goes changes, are Security's.
-- CHAN-IMP-03: source: docs/ops/api-automation.md "Credentials" ("The import's answer does not name the connectors that lost a credential", and some connectors then deploy and send without one); D-335 names it as not covered.
-- CHAN-IMP-04: source: D-059; D-328 (an import keeps the stored enabled flag); D-420 (a deleted channel comes back, #489). A backup restore sets the flag, which Operations owns.
+- CHAN-IMP-03: source: D-335, which named it as not covered (some connectors deploy and send without their credential); D-623, by which the import's `notices` name each connector and setting. One that had no credential here and whose file has neither one nor a mask is not named: the file says that it needs none.
+- CHAN-IMP-04: source: D-059; D-328 (an import keeps the stored enabled flag), and D-624, by which it says so when the file differs; D-420 (a deleted channel comes back, #489). A backup restore sets the flag, which Operations owns.
 - CHAN-IMP-05: source: code and docs/ops/api-automation.md "Import it on another server" (one outside the caller's scope is listed and left as it was); #109 (one bad channel is reported, the others import).
 - CHAN-IMP-06: source: ROADMAP N14; issue #346; docs/user/capabilities.md "Export a set of channels with their templates, dependencies, groups and tags" (Partial); issue #345 ("Cases export with the channel").
-- CHAN-IMP-07: source: issue #337; ROADMAP V2 and B6; D-280 (no CLI); D-621 (each filter rule and transformer step keeps a key, by which its file can be named); D-622 (the files). Its first version leaves out a server that pushes to or pulls from a Git remote.
-- CHAN-IMP-08: source: issue #337 (dry run) and issue #346 (preview and conflicts); ROADMAP B6.
+- CHAN-IMP-07: source: issue #337; ROADMAP V2 and B6; D-280 (no CLI); D-621 (each filter rule and transformer step keeps a key, by which its file can be named); D-622 (the files), D-624 (what an import of them refuses). Its first version leaves out a server that pushes to or pulls from a Git remote.
+- CHAN-IMP-08: source: issue #337 (dry run) and issue #346 (preview and conflicts); ROADMAP B6; D-625 (the dry run does the import and takes it back). Conflicts are for #346.
 - CHAN-IMP-09: source: issue #346 ("Required values"); D-246 (configuration map references in connector settings).
 - CHAN-IMP-10: source: issue #346 ("Hard-coded value warnings": the usual failure is a test host left in a production channel).
 
@@ -117,12 +117,14 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 | CHAN-TEST-03 | The system shall run a channel's saved test cases through the whole channel, from filter to response, with the filtering, routing, output and response the deployed channel would give, shall compare the result with what each case expects, shall take every value from outside the channel from the case, and shall send nothing to any system and store no message, queue entry or file in doing so. | P2 | Test | Proposed |
 | CHAN-TEST-04 | The system shall run a channel's test cases on an API request and answer with a JUnit report and a failing result when any case fails. | P2 | Test | Proposed |
 | CHAN-TEST-05 | When a user makes a test case or a sample from a stored message, the system shall remove its patient identifiers (for HL7 v2, the PID, NK1, GT1 and IN1 fields the documentation lists) and show the result for approval before saving it. | P1 | Test | Proposed |
+| CHAN-TEST-06 | The channel editor shall let an authorized user write, run and save a channel's test cases, shall show for each check that fails what was expected beside what came out, and shall save a case only after the user has said that it is made up. | P2 | Test | Proposed |
 
 - CHAN-TEST-01: source: docs/user/capabilities.md "Send a test message to a channel" (Yes). Recording the send before it happens is Audit's. 
 - CHAN-TEST-02: source: docs/user/capabilities.md "Generate sample HL7 v2 messages" (Yes, with these four types and 100 per request). ROADMAP "Message generator" also wants FHIR, JSON and user templates; left out until someone asks.
-- CHAN-TEST-03: source: D-603; issue #345 (including "The same case gives the same result in the editor, over the API and when deployed", and replay of stored messages through the deployed and the edited version); ROADMAP V3 and B5. Values from the case and not live: D-603, or a case would pass for one person and fail for the next. Limits on time and memory are in D-603.
-- CHAN-TEST-04: source: issue #345 ("from CI over the API, with a JUnit result and a failing status"); ROADMAP V3.
+- CHAN-TEST-03: source: D-603; issue #345 (including "The same case gives the same result in the editor, over the API and when deployed", and replay of stored messages through the deployed and the edited version); ROADMAP V3 and B5. Values from the case and not live: D-603, or a case would pass for one person and fail for the next. Limits on time and memory are in D-603. What a case expects, and what counts as a pass: D-604.
+- CHAN-TEST-04: source: issue #345 ("from CI over the API, with a JUnit result and a failing status"); ROADMAP V3. What fails, and what a channel without cases gives: D-606.
 - CHAN-TEST-05: source: issue #345 ("de-identification first. A saved case must not become a place PHI collects"). P1 because it is a PHI rule, though the feature it guards is P2.
+- CHAN-TEST-06: source: D-605; issue #345 ("in the editor", and "save a case, break the transformer, see the diff").
 
 ## Documentation and first steps (DOC)
 

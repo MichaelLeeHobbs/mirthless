@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { CreateChannelInput, TextReplacement, UpdateChannelInput } from '@galvanigraph/core-models';
 import { api } from '../api/client.js';
 import { GROUP_KEYS } from './use-channel-groups.js';
+import { REV_KEYS } from './use-channel-revisions.js';
 import { STATS_KEYS } from './use-statistics.js';
 
 // Mirror the server's ChannelSummary and ChannelDetail.
@@ -203,6 +204,7 @@ export function useUpdateChannel(): ReturnType<typeof useMutation<ChannelDetail,
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: CHANNEL_KEYS.lists() }),
         queryClient.invalidateQueries({ queryKey: CHANNEL_KEYS.detail(variables.id) }),
+        queryClient.invalidateQueries({ queryKey: REV_KEYS.list(variables.id) }),
       ]);
     },
   });

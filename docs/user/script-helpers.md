@@ -114,7 +114,7 @@ These are methods of an HL7 v2 message: `msg`, `tmp` or what `parseHL7` gives.
 
 `getRaw` is right for "is there anything in it": `get('OBX.5')` is the first component only, which is empty in `^application^pdf^Base64^...`.
 
-A **segment** has `name`, `get`, `getRaw`, `getText`, `set`, `setText` and `delete`, which work as [those of the message](scripting-api.md#hl7-helpers). Its paths have the name of the segment and no number: `obx.get('OBX.5.1')`. `obx.repetitions('OBX.5')` gives the repetitions of a field, and `obx.remove()` takes the segment out of the message. It stays the same segment when others are put in or removed.
+A **segment** has `name`, `get`, `find`, `getRaw`, `getText`, `isNull`, `set`, `setText`, `setNull` and `delete`, which work as [those of the message](scripting-api.md#hl7-helpers). Its paths have the name of the segment and no number: `obx.get('OBX.5.1')`. `obx.repetitions('OBX.5')` gives the repetitions of a field, and `obx.remove()` takes the segment out of the message. It stays the same segment when others are put in or removed.
 
 A **repetition** has the same calls but `delete`, with the paths of its field: `id.get('PID.3.5')`.
 
@@ -156,6 +156,8 @@ msg.set('PID.3', msg.repetitions('PID.3').filter((id) => id.get('PID.3.5') === '
 Each of these is an error, because the script would go on with less than it asked for: a name that is no segment name (`'obx'`), a path of another segment, a write to a segment that is no longer in the message, a place that is `undefined` because the message has no such segment, and a copy from a message with other encoding characters.
 
 ## From Mirth to here
+
+The import converts most of these by itself, in a draft that you accept: see [Scripts from Mirth](mirth-scripts.md).
 
 | Mirth | Here |
 |---|---|

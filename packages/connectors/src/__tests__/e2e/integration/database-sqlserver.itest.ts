@@ -2,7 +2,7 @@ import * as tls from 'node:tls';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { DatabaseDispatcher, DATABASE_VENDOR, SqlServerPool, type DatabaseDispatcherConfig, type PoolConfig } from '../../../index.js';
 import { appendLockClause, unheldRowsReason, withoutLocks } from '../../../database/lock-clause.js';
-import { gate, losingOneAnswer, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
+import { gate, losingOneAnswer, openGates, pollAfterLoss, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeSqlServer, requireSqlServer } from './gates.js';
 
 const DATABASE = 'itest_db_connector';
@@ -201,12 +201,13 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
   });
 
   describe('time limits and lost connections', () => {
+    // WAITFOR counts the server's own ticks (sys.dm_os_sys_info), which can run too fast in CI: 8 seconds were once over in half a second (#929).
     it.each([
-      ['a statement', "WAITFOR DELAY '00:00:08'; UPDATE q SET done = 1"],
-      ['a statement with a parameter', "WAITFOR DELAY '00:00:08'; UPDATE q SET done = 1 WHERE id <> @p1"],
+      ['a statement', "WAITFOR DELAY '01:00:00'; UPDATE q SET done = 1"],
+      ['a statement with a parameter', "WAITFOR DELAY '01:00:00'; UPDATE q SET done = 1 WHERE id <> @p1"],
     ])('stops %s over its limit, and it does not take effect', async (_what, statement) => {
       const result = await limited.query(statement, statement.includes('@p1') ? [9] : []);
-      expect(!result.ok && result.error.message).toContain('stopped after 1.5 seconds');
+      expect(result.ok ? 'done' : result.error.message).toContain('stopped after 1.5 seconds');
       expect(await sql("SELECT session_id FROM sys.dm_exec_requests WHERE wait_type = 'WAITFOR'")).toEqual([]);
       expect(await doneIds()).toEqual([]);
       expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
@@ -331,14 +332,14 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       ['a join in parentheses', 'SELECT q.id FROM (q JOIN r ON r.qid = q.id)', 'q=2 r=2'],
     ])('holds the rows of %s, and only its own', async (_what, query, held) => {
       expect(unheldRowsReason(query, vendor)).toBeNull();
-      const locked = await limited.transaction(async (tx) => {
+      const locked = await admin.transaction(async (tx) => {
         expect((await tx.first(appendLockClause(query, vendor), 1_000)).length).toBeGreaterThan(0);
         return tx.query(`SELECT o.name, count(*) AS n FROM sys.dm_tran_locks l JOIN sys.partitions p ON p.hobt_id = l.resource_associated_entity_id JOIN sys.objects o ON o.object_id = p.object_id
           WHERE l.request_session_id = @@SPID AND l.resource_type = 'KEY' AND l.request_mode = 'U' GROUP BY o.name ORDER BY o.name`, []);
       });
       if (!locked.ok) throw locked.error;
       expect(locked.value.rows.map((row) => `${String(row['name'])}=${String(row['n'])}`).join(' ')).toBe(held);
-      expect((await limited.scanReadOnly(withoutLocks(appendLockClause(query, vendor), vendor), async (parts) => { for await (const part of parts) return part.length; return 0; })).ok).toBe(true);
+      expect((await admin.scanReadOnly(withoutLocks(appendLockClause(query, vendor), vendor), async (parts) => { for await (const part of parts) return part.length; return 0; })).ok).toBe(true);
     });
 
     it('gives each row to one of two sources', async () => {
@@ -462,17 +463,90 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
     });
 
-    it('sends a row again that was put back after a commit whose answer was lost, for a statement with READPAST that writes (#849)', async () => {
-      const selectQuery = 'UPDATE TOP (100) q WITH (ROWLOCK, READPAST) SET note = NULL OUTPUT inserted.id WHERE done = 0';
-      const source = await start({ selectQuery, updateQuery: mark }, undefined, losingOneAnswer(new SqlServerPool()));
-      await expect.poll(doneIds).toEqual([1, 2, 3]);
-      await sql('INSERT q (id) VALUES (4)');
-      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
-      await sql('UPDATE q SET done = 0 WHERE id = 1');
-      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+    const writesAndSkips = 'UPDATE TOP (100) q WITH (ROWLOCK, READPAST) SET note = NULL OUTPUT inserted.id WHERE done = 0';
 
-      expect(ids(source)).toEqual([1, 2, 3, 4, 1]);
+    it('does not send rows twice that are still held during the poll at once, for a statement with READPAST that writes (#912)', async () => {
+      const pool = new SqlServerPool();
+      const transaction = pool.transaction.bind(pool);
+      const free = gate();
+      let polls = 0;
+      let holding: Promise<unknown> = Promise.resolve();
+      pool.transaction = async (fn) => {
+        polls += 1;
+        if (polls === 1) {
+          const lost = await transaction(async (tx) => { await fn(tx); throw new Error('Connection terminated unexpectedly'); });
+          await new Promise<void>((held) => {
+            holding = admin.transaction(async (tx) => { await tx.query('UPDATE q SET note = NULL', []); held(); await free.opened; });
+          });
+          return lost;
+        }
+        const result = await transaction(fn);
+        free.open();
+        await holding;
+        return result;
+      };
+      const source = await start({ selectQuery: writesAndSkips, updateQuery: mark }, undefined, pool);
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+
+      expect(ids(source)).toEqual([1, 2, 3]);
+      expect(polls).toBeGreaterThan(2);
+    });
+
+    it('sends a row again that was put back after a commit whose answer was lost, for a statement with READPAST that writes (#849)', async () => {
+      const pool = losingOneAnswer(new SqlServerPool());
+      const nextPoll = pollAfterLoss(pool);
+      const source = await start({ selectQuery: writesAndSkips, updateQuery: mark }, undefined, pool);
+      await nextPoll();
+      await sql('UPDATE q SET done = 0 WHERE id = 1');
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+
+      expect(ids(source)).toEqual([1, 2, 3, 1]);
       expect(source.log.errors.map(({ msg }) => msg)).toEqual(['Database poll transaction failed']);
+    });
+
+    it('sends a correction of a row whose mark ended the transaction, though its procedure cannot be asked again (#881)', async () => {
+      await sql('ALTER TABLE q ADD version ROWVERSION');
+      await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id, note, version FROM q WITH (UPDLOCK) WHERE done = 0 ORDER BY id');
+      await sql("CREATE TRIGGER no_two ON q AFTER UPDATE AS IF EXISTS (SELECT * FROM inserted WHERE id = 2 AND done = 1 AND ISNULL(note, '') <> 'right') THROW 50001, 'not two', 1");
+      const four = gate();
+      const source = await start(
+        { selectQuery: 'EXEC due_orders', updateQuery: 'UPDATE q SET done = 1 WHERE id = ${id} AND version = ${version}', compareColumns: 'id, version' },
+        async (row) => { if (row['id'] === 4) await four.opened; },
+      );
+      await expect.poll(doneIds).toEqual([1, 3]);
+      await sql('INSERT q (id) VALUES (4)');
+      await expect.poll(() => source.rows.length).toBe(4);
+      const corrected = sql("UPDATE q SET note = 'right' WHERE id = 2");
+      await expect.poll(() => sql('SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0 AND database_id = DB_ID()')).toHaveLength(1);
+      four.open();
+      await corrected;
+
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      expect(source.rows.map(({ id, note }) => ({ id, note }))).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 3, note: null }, { id: 4, note: null }, { id: 2, note: 'right' }]);
+      expect(source.log.errors.filter(({ msg }) => msg.startsWith('updateQuery marked no row'))).toHaveLength(1);
+    });
+
+    it('marks each row without a word when the session counts no rows (#881)', async () => {
+      await sql('ALTER TABLE q ADD version ROWVERSION');
+      await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id, version FROM q WITH (UPDLOCK) WHERE done = 0 ORDER BY id');
+      const source = await start({ selectQuery: 'SET NOCOUNT ON; EXEC due_orders', updateQuery: 'UPDATE q SET done = 1 WHERE id = ${id} AND version = ${version}', compareColumns: 'id, version' });
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+      expect(ids(source)).toEqual([1, 2, 3]);
+      expect(source.log.warnings.filter(({ msg }) => msg.startsWith('updateQuery marked no row'))).toEqual([]);
+    });
+
+    it('does not mark a row whose text was corrected in its case, its accent or a space at its end, by the comparison in the reference (#881)', async () => {
+      await sql("UPDATE q SET note = CASE id WHEN 1 THEN 'Smith' WHEN 2 THEN 'Muller' ELSE 'Jones' END; INSERT q (id) VALUES (4)");
+      const exact = (value: string): string => `CAST(CAST(${value} AS nvarchar(max)) AS varbinary(max))`;
+      const updateQuery = `UPDATE q SET done = 1 WHERE id = \${id} AND EXISTS (SELECT ${exact('note')} INTERSECT SELECT ${exact('${note}')})`;
+      const corrected: Record<string, string> = { Smith: 'SMITH', Jones: 'Jones ', Muller: 'M\u00fcller' };
+      // The source's own transaction holds the lock, so the query must not take one: it reads what was there before.
+      const source = await start({ selectQuery: 'SELECT id, note FROM q WITH (NOLOCK) WHERE done = 0 ORDER BY id', updateQuery, compareColumns: 'id, note' }, async (row) => {
+        const next = corrected[String(row['note'])];
+        if (next !== undefined) await sql(`UPDATE q SET note = N'${next}' WHERE id = ${String(row['id'])}`);
+      });
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      expect(source.rows.map(({ note }) => note).sort()).toEqual(['Muller', 'M\u00fcller', 'SMITH', 'Smith', 'Jones', 'Jones ', null].sort());
     });
 
     it.each([waiting, 'EXEC due_orders'])('goes on when several rows end their transaction, for %s', async (selectQuery) => {

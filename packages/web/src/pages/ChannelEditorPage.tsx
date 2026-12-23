@@ -26,6 +26,7 @@ import { useChannel, useCreateChannel, useUpdateChannel, type ChannelDetail } fr
 import { useNewChannelGroups } from '../hooks/use-new-channel-groups.js';
 import { NewChannelGroupField } from '../components/channels/NewChannelGroupField.js';
 import { AccessTab } from '../components/channels/AccessTab.js';
+import { TestsTab } from '../components/channels/tests/TestsTab.js';
 import type { ScriptsFormValues } from '../components/channels/ScriptsTab.js';
 import { refusedOnChannel, useChannelPermissions } from '../hooks/use-channel-permissions.js';
 import { usePermissions } from '../hooks/use-permissions.js';
@@ -34,6 +35,7 @@ import { columnNameProblems } from '../lib/metadata-columns.js';
 import { SummaryTab } from '../components/channels/SummaryTab.js';
 import { SourceTab } from '../components/channels/SourceTab.js';
 import { DestinationsTab } from '../components/channels/DestinationsTab.js';
+import { openDraftsText } from '../lib/open-drafts.js';
 import { ScriptsTab } from '../components/channels/ScriptsTab.js';
 import type { AdvancedFormValues } from '../components/channels/AdvancedTab.js';
 import type { DestinationFormValues } from '../components/channels/destinations/types.js';
@@ -145,6 +147,11 @@ function openingTab(state: unknown): number {
 
 const SETTINGS_TAB = 0;
 const SOURCE_TAB = 1;
+const TESTS_TAB = 4;
+const ACCESS_TAB = 5;
+
+/** While the groups, which say what the reader may do, load. */
+const CHECKING_ACCESS = 'Checking what you may do with this channel';
 
 function writeRefusal(mayWrite: boolean | undefined, isEditMode: boolean, groupsFailed: boolean, action: string): string {
   if (!isEditMode) return mayWrite === true ? '' : 'Requires channels:write permission';
@@ -175,6 +182,10 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const [sourceTransformer, setSourceTransformer] = useState<TransformerFormValues>(createDefaultTransformer());
 
   const [extraDirty, setExtraDirty] = useState(false);
+  /** Of a test case that is open. It is saved by itself, not with the channel. */
+  const [testsDirty, setTestsDirty] = useState(false);
+  // Kept while another tab is on screen: an open test case and the results of a run outlast a look at a script.
+  const [testsOpened, setTestsOpened] = useState(activeTab === TESTS_TAB);
   /** Of the channel the form was filled from. */
   const [revision, setRevision] = useState(0);
 
@@ -188,6 +199,9 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const mayWrite = id === undefined ? hasPermission(PERMISSION.CHANNELS_WRITE) : may(PERMISSION.CHANNELS_WRITE, id);
   // Who can access a channel lists people and their roles: users:read (D-310).
   const canSeeAccess = hasPermission(PERMISSION.USERS_READ);
+  const mayDeploy = id === undefined ? false : may(PERMISSION.CHANNELS_DEPLOY, id);
+  // Either is enough. No is only known once both are.
+  const mayRunTests = mayWrite === true || mayDeploy === true || (mayWrite === undefined || mayDeploy === undefined ? undefined : false);
 
   const {
     control,
@@ -334,7 +348,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     if (channel && !isDirty && channel.revision >= revision) fillForm(channel);
   }, [channel, isDirty, revision, fillForm]);
 
-  const question = useLeaveQuestion(isDirty);
+  const question = useLeaveQuestion(isDirty || testsDirty);
 
   useEffect(() => {
     if (!saveSuccess) return;
@@ -344,6 +358,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
 
   const handleTabChange = (_event: SyntheticEvent, newValue: number): void => {
     setActiveTab(newValue);
+    if (newValue === TESTS_TAB) setTestsOpened(true);
   };
 
   const handlePropertiesChange = useCallback((properties: Record<string, unknown>): void => {
@@ -634,7 +649,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   }
 
   // A failed read hides no unsaved edits.
-  if (isEditMode && isError && !isDirty) {
+  if (isEditMode && isError && !isDirty && !testsDirty) {
     return (
       <Box>
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -654,6 +669,10 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const responseProblem = watch('responseMode') === 'DESTINATION' && activeTab !== SOURCE_TAB
     ? responseDestinationProblem(watch('responseDestination'), destinations)
     : null;
+  const draftsText = openDraftsText({
+    sourceConnectorProperties, sourceFilter, sourceTransformer, destinations,
+    scripts: [scripts.deploy, scripts.undeploy, scripts.preprocessor, scripts.postprocessor],
+  });
   const pageTitle = isEditMode ? (nameValue || 'Edit Channel') : 'New Channel';
 
   return (
@@ -714,12 +733,15 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         </Alert>
       ) : null}
 
+      {draftsText ? <Alert severity="warning" sx={{ mb: 2 }}>{draftsText}</Alert> : null}
+
       <Tabs value={activeTab} onChange={handleTabChange} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
         <Tab label="Settings" />
         <Tab label="Source" />
         <Tab label="Destinations" />
         <Tab label="Scripts" />
-        {isEditMode && canSeeAccess ? <Tab label="Access" /> : null}
+        {isEditMode ? <Tab label="Tests" value={TESTS_TAB} /> : null}
+        {isEditMode && canSeeAccess ? <Tab label="Access" value={ACCESS_TAB} /> : null}
       </Tabs>
 
       <ChannelMessagesContext.Provider value={channelMessages}>
@@ -762,8 +784,21 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         <TabPanel value={activeTab} index={3}>
           <ScriptsTab scripts={scripts} onChange={handleScriptsChange} />
         </TabPanel>
+        {testsOpened && channel !== undefined ? (
+          <Box hidden={activeTab !== TESTS_TAB}>
+            <TestsTab
+              channel={{
+                id: channel.id, revision: channel.revision, destinations: channel.destinations, isHl7: channel.inboundDataType === 'HL7V2',
+                writeRefusal: mayWrite === true ? '' : writeRefusal(mayWrite, true, groupsError !== null, 'test this channel') || CHECKING_ACCESS,
+                runRefusal: mayRunTests === true ? '' : mayRunTests === false ? 'Requires channels:write or channels:deploy permission on this channel' : refusedOnChannel(PERMISSION.CHANNELS_DEPLOY, undefined, groupsError !== null, 'test this channel') || CHECKING_ACCESS,
+              }}
+              hasUnsavedChanges={isDirty}
+              onDirtyChange={setTestsDirty}
+            />
+          </Box>
+        ) : null}
         {isEditMode && canSeeAccess && id ? (
-          <TabPanel value={activeTab} index={4}>
+          <TabPanel value={activeTab} index={ACCESS_TAB}>
             <AccessTab channelId={id} channelName={channel?.name ?? id} />
           </TabPanel>
         ) : null}
@@ -775,7 +810,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         <DialogTitle>Unsaved Changes</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            You have unsaved changes. Are you sure you want to leave this page?
+            {testsDirty ? `${isDirty ? 'The channel and a test case on the Tests tab have' : 'A test case on the Tests tab has'} unsaved changes.` : 'You have unsaved changes.'} Are you sure you want to leave this page?
           </DialogContentText>
         </DialogContent>
         <DialogActions>

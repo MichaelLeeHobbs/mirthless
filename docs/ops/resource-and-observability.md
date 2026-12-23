@@ -19,7 +19,7 @@ The first three are **unauthenticated** and safe for load balancers / orchestrat
 
 ### Startup steps
 
-At startup the server starts the job queue (pg-boss), then the data pruner schedule, which needs the queue, and redeploys what each enabled channel last deployed (its recorded deployment, D-328), never configuration saved since. Channel redeploy does not use the queue, so it runs alongside it, and one failed step never skips another. A step fails when it throws or reports an error, and the queue and the pruner schedule also fail when they have not started after 60 seconds. Channel redeploy has no time limit; it reads every live channel in one query, deploys each once, and fails when any channel could not be redeployed, naming those channels (the others are still deployed). It does not redeploy a channel the script watchdog holds ([below](#a-script-that-hangs-the-server)), which counts as failed, a channel someone undeployed, or an enabled channel that has never been deployed: the last is logged and recorded as a `CHANNEL_NOT_REDEPLOYED` WARN event, and does not fail the step. A step reported failed by its timeout keeps running: if it then succeeds, its failure is cleared and a `Startup step finished after its timeout` WARN line is logged (a queue that starts late then starts the pruner schedule); if it fails, its real error replaces the timeout.
+At startup the server starts the job queue (pg-boss), then the data pruner schedule, which needs the queue, and redeploys what each enabled channel last deployed (its recorded deployment, D-328), never configuration saved since. Channel redeploy does not use the queue, so it runs alongside it, and one failed step never skips another. A step fails when it throws or reports an error, and the queue and the pruner schedule also fail when they have not started after 60 seconds. Channel redeploy has no time limit; it reads every live channel in one query, deploys each once, and fails when any channel could not be redeployed, naming those channels (the others are still deployed). It does not redeploy a channel someone undeployed, or an enabled channel that has never been deployed: the last is logged and recorded as a `CHANNEL_NOT_REDEPLOYED` WARN event, and does not fail the step. A step reported failed by its timeout keeps running: if it then succeeds, its failure is cleared and a `Startup step finished after its timeout` WARN line is logged (a queue that starts late then starts the pruner schedule); if it fails, its real error replaces the timeout.
 
 A failed step is logged at ERROR (`Startup step failed`, with `step`), recorded as a `SERVER_STARTUP_STEP_FAILED` event (Events page), and reported by health: `/health/ready` and `/health` answer `200` with `status:"degraded"` (`/health/ready` also names the steps in `startup.failedSteps`: `queue`, `pruner-scheduler`, `channel-redeploy`, `audit-partitions`, `expired-records`; the last two also rerun daily, for the [audit log](audit-log.md) and to delete collection records whose life is over), and `/health/full` adds each step's error and time. Both stay `200` so an instance is not pulled out of a load balancer, which would hide the UI an operator needs to fix it (D-308); alert on `status:"degraded"` instead. A failure stays recorded until the server restarts, or until that step later succeeds, so such an alert clears on the next restart that starts cleanly.
 
@@ -49,23 +49,20 @@ The Docker healthcheck for the server container uses `/health/live` (see
 
 ---
 
-## A script that hangs the server
+## Scripts run in processes of their own
 
-A channel script's time limit does not stop every script. One it does not stop holds the server's main thread: no channel, API request or health check runs. A watchdog thread ends the process when a script is still running 60 seconds past its limit, and the supervisor starts the server again.
+Channel scripts run in child processes of the server, so one that loops, uses too much memory or crashes takes neither the server nor another channel with it (D-574). In `ps` they are `node … script-process.js` under the server's process.
 
-- The channel whose script was stuck stays undeployed after the restart, so the same message can't hang the server again. The others come back. The log has a FATAL line from the watchdog naming the channel. The start logs an ERROR, records a `CHANNEL_NOT_REDEPLOYED` ERROR event with the reason, and reports the `channel-redeploy` step as failed, so health is `degraded`.
-- To bring the channel back, fix its script and deploy it. A message it had not finished runs again then, if its content is stored. To keep it off without the error at every start, disable the channel instead.
-- If the database does not answer within 8 seconds, the server is ended without holding the channel, and the channel comes back with the restart. If the script ends by itself meanwhile, the server runs on and the channel with it.
-- The server must run under something that restarts it: `restart: unless-stopped` (the production compose file), Kubernetes, systemd with `Restart=always`. It is ended with SIGKILL (exit code 137).
-- A process cannot end itself as PID 1. The image runs [tini](https://github.com/krallin/tini) as PID 1; another image needs `docker run --init`. The server logs a warning at start when it is PID 1.
-- A liveness probe that restarts the server sooner than the watchdog does loses the hold, and the same message can hang the server again, up to 3 times, before it ends in ERROR. Give it a failure window longer than twice your longest script timeout plus 70 seconds (reading a script's result has a limit of the same length).
-- The watchdog is off from when a debugger port is opened until it is closed or the server restarts: a breakpoint looks like a stuck script. The server logs a warning then, and an ERROR when the watchdog's thread stops, which is started again after 10 seconds.
+- **How many:** three for each core but one, at least 6 and at most 18, and no more than one for each 96 MB of memory that the server does not need itself (448 MB), but never fewer than 3. They start when they are needed, and an unused one ends after 30 seconds, except the last. One channel computes in at most a third of them, so its scripts wait for each other before they take the place of other channels.
+- **Memory:** a process takes about 50 MB when it starts and 120 MB once it has run many scripts, and may grow by the limit for scripts: a quarter of the memory of the container or computer, between 256 and 1,024 MB, or `SCRIPT_MEMORY_LIMIT_MB`. The one that goes over is ended. The limit is for one process, so several large scripts at once can take more than the container has, and scripts that share a process while they wait for calls share its limit. The kernel then ends a script's process before the server.
+- **A script that was ended** makes its message an ERROR with the reason, and the log has the line `A process for scripts ended` with `reason` `memory`, `time` or `unexpected`. A process that several scripts shared, because they waited for calls, ends all of them. No queue sends such a message again by itself, because the script may have sent something already: look at what it did, then reprocess it.
+- **When to act:** a script that needs the memory needs a higher `SCRIPT_MEMORY_LIMIT_MB` and a container with that much more. `A process for scripts could not be started` means that the machine is out of memory or processes; messages that need a script fail while none can be started.
 
 ## A message that is there each time the server dies
 
 Crash recovery runs an interrupted message again. When the process has died 3 times while the same message was run, recovery marks it ERROR instead, raises an alert (`SOURCE_CONNECTOR` when it had not been routed, else `DESTINATION_CONNECTOR`) and logs an ERROR line with its number (D-495). A message on a queue ends in the same way, with an alert and the reason on the message but no line in the log, when its send runs scripts: a JavaScript destination, a Channel Writer, or a response transformer. Find out why the server stops before you reprocess or resend it: look at the log before each stop, and at the memory the message's scripts need.
 
-- A stop with SIGTERM or SIGINT is not counted, also when it has to end by force. An uncaught exception, a kill by the watchdog or for memory, and a power failure are.
+- A stop with SIGTERM or SIGINT is not counted, also when it has to end by force. An uncaught exception, a kill for memory, and a power failure are.
 - Crash recovery runs a message that was interrupted before alone, so that the channel's other interrupted messages are not counted with it. One that a queue or another channel was working on at that moment is, so more than one can end in ERROR.
 
 ## Messages that wait in a channel that answers on receipt
@@ -239,7 +236,7 @@ how to reproduce it on your hardware.
 
 | Component | Small / dev | Production starting point | Scale driver |
 |-----------|-------------|---------------------------|--------------|
-| **Server (Node)** | 0.5 vCPU / 512 MB | 2 vCPU / 1–2 GB | Message rate, script complexity, connector count |
+| **Server (Node, with its script processes)** | 0.5 vCPU / 1 GB | 2 vCPU / 2–4 GB | Message rate, script complexity, connector count |
 | **Postgres** | 1 vCPU / 1 GB | 2–4 vCPU / 4–8 GB + fast SSD | Message volume + retention; this is usually the bottleneck |
 | **Disk (Postgres)** | a few GB | Size for retention: (msgs/day × avg message size × retention days) × ~2–3 | Message storage mode + pruning policy |
 
@@ -252,8 +249,9 @@ Levers that dominate resource use:
   and run the pruner so message tables don't grow unbounded. See
   [`docs/ops/backup-restore.md`](backup-restore.md) for the operational data lifecycle.
 - **Script timeout** (`scriptTimeoutSeconds`, default 30) bounds CPU per message in the
-  sandbox.
-- **Node heap** — watch `memory.heapUsed` from `/health`; raise the container limit /
+  sandbox, and `SCRIPT_MEMORY_LIMIT_MB` the memory of a script
+  ([above](#scripts-run-in-processes-of-their-own)).
+- **Node heap** — watch `memory.heapUsed` from `/health` (the server's own, without its script processes); raise the container limit /
   `--max-old-space-size` if you run large batches or DICOM (100 MB+ objects).
 
 - **Exports of messages with content** (`includeContent=true` in the API) are built in the server's memory. One of the largest allowed, 100 MB of content, takes 1 GB or more while it is built, and each export that runs at the same time takes its own (D-647). On a server with less memory than that to spare, export shorter time ranges: the process that would run out is the one that runs the channels.

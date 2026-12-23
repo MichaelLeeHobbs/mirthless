@@ -474,6 +474,22 @@ describe('TcpMllpReceiver message in another charset than it is set to (#415)', 
   });
 });
 
+describe('TcpMllpReceiver answer that holds the end bytes of a frame', () => {
+  it('is not cut: the sender gets the ACK, and the log says so without the response', async () => {
+    const { logger, errors } = makeLogger();
+    receiver = new TcpMllpReceiver(makeConfig({ responseMode: MLLP_RESPONSE_MODE.PASSTHROUGH }), logger);
+    receiver.setDispatcher(makeDispatcher(() => ({ messageId: 7, response: 'MSH|^~\\&|DOE\x1c\rMSA|AE|1' })));
+    await receiver.onDeploy();
+    await receiver.onStart();
+
+    const answer = await connectAndSend(TEST_PORT, VALID_HL7);
+
+    expect(answer).toContain('MSA|AA|MSGID123');
+    expect(errors).toMatchObject([{ msg: expect.stringContaining('sending an ACK or NAK instead') as string }]);
+    expect(JSON.stringify(errors[0])).not.toContain('DOE');
+  });
+});
+
 describe('TcpMllpReceiver answer charset (#415)', () => {
   it('answers with the ACK when the charset cannot hold the response, and logs it without the response', async () => {
     const { logger, errors } = makeLogger();

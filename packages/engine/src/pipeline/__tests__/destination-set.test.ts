@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { DestinationSet, createDestinationSetProxy } from '../destination-set.js';
+import { DestinationSet } from '../destination-set.js';
 
 const DESTINATIONS = [
   { name: 'Lab', metaDataId: 1 },
@@ -154,41 +154,5 @@ describe('DestinationSet', () => {
     expect(ids.has(1)).toBe(true);
     expect(ids.has(2)).toBe(false);
     expect(ids.has(3)).toBe(true);
-  });
-});
-
-describe('createDestinationSetProxy', () => {
-  it('proxy remove removes destination from underlying set', () => {
-    const ds = new DestinationSet(DESTINATIONS);
-    const proxy = createDestinationSetProxy(ds) as {
-      remove: (name: string) => void;
-      contains: (name: string) => boolean;
-    };
-
-    proxy.remove('Lab');
-    expect(proxy.contains('Lab')).toBe(false);
-    expect(ds.contains('Lab')).toBe(false);
-  });
-
-  it('proxy removeAll clears all destinations', () => {
-    const ds = new DestinationSet(DESTINATIONS);
-    const proxy = createDestinationSetProxy(ds) as {
-      removeAll: () => void;
-      getConnectorNames: () => ReadonlyArray<string>;
-    };
-
-    proxy.removeAll();
-    expect(proxy.getConnectorNames()).toHaveLength(0);
-  });
-
-  it('proxy removeAllExcept keeps only named destination', () => {
-    const ds = new DestinationSet(DESTINATIONS);
-    const proxy = createDestinationSetProxy(ds) as {
-      removeAllExcept: (name: string) => void;
-      getConnectorNames: () => ReadonlyArray<string>;
-    };
-
-    proxy.removeAllExcept('Pharmacy');
-    expect(proxy.getConnectorNames()).toEqual(['Pharmacy']);
   });
 });

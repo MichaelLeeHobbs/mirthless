@@ -43,7 +43,7 @@ The contract that scripts, other systems and the console itself call: response f
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
 | API-LIM-01 | In production the system shall by default accept at most 600 API requests a minute from one client address and 300 from one API key, both set by the operator, and shall refuse the excess with the rate-limited error and the time to wait, without affecting other addresses or keys. | P1 | Test | Proposed |
-| API-LIM-02 | The system shall read no request body from a caller it has not identified, other than a step of a sign-in, of at most 4 KB or 256 KB for an identity provider's answer, and at most 1 MB from an identified one, or 50 MB for a channel import, a backup restore or a sent message, and shall refuse a request whose body is larger. | P1 | Test | Proposed |
+| API-LIM-02 | The system shall read no request body from a caller it has not identified, other than a step of a sign-in, of at most 4 KB or 256 KB for an identity provider's answer, and at most 1 MB from an identified one, or 50 MB for an import of channels or code templates, a backup restore or a sent message, and shall refuse a request whose body is larger. | P1 | Test | Proposed |
 
 - API-LIM-01: source: docs/user/access-control.md "API keys" (rate limit); D-313; rate limits in packages/server/src/middleware for the address default, which no page states. The sign-in limit and the daily row limit of a key are in Authentication.
 - API-LIM-02: source: D-234, D-299 (#157); body limits in packages/server/src/middleware.

@@ -112,6 +112,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-TCP-10 | The TCP/MLLP source shall close a connection that has been idle for a time set on the channel, and never for idleness when none is set. | P1 | Test | Proposed |
 | CONN-TCP-11 | The TCP/MLLP source shall close, within 10 minutes, a connection whose partner vanished without closing it. | P1 | Test | Proposed |
 | CONN-TCP-12 | The TCP/MLLP source and destination shall be able to run over TLS, and to require and present a certificate on both sides. | P1 | Test | Proposed |
+| CONN-TCP-13 | The TCP/MLLP connector shall send no message, and pass no response through, of which a receiver would take only a part because it holds the bytes that end its frame, and shall record such a message with an error. | P1 | Test | Proposed |
 
 - CONN-TCP-01: source: docs/user/connector-reference.md "TCP_MLLP: what it does"; D-024; docs/design/12-connector-parity-gap-analysis.md "Split-packet / multi-msg-per-chunk resync".
 - CONN-TCP-02: source: docs/user/connector-reference.md "TCP_MLLP: what it does"; D-134, D-231. conflict: D-135 answers `AR` for a filtered message, D-231 `AA`; the later decision kept. What the acknowledgement contains is DATA-ACK-01 and DATA-ACK-02.
@@ -125,6 +126,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-TCP-10: source: srs-debate 2026-11-24, finding C21 (Customer 7; Domain and Scope agree). Mirth's default is never. Replaces CONN-TCP-07: when this row is accepted, that row becomes Superseded by CONN-TCP-10.
 - CONN-TCP-11: source: srs-debate 2026-11-24, finding C21 (Customer 7; Scope keeps). The other half of CONN-TCP-07.
 - CONN-TCP-12: source: srs-debate 2026-11-24, finding C22 (Customer 10; Scope keeps).
+- CONN-TCP-13: source: D-690, found while working on #189.
 
 ## HTTP (HTTP)
 
@@ -199,7 +201,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DB-01 | The Database source shall read PostgreSQL, MySQL and MariaDB and make one JSON message of each row its query returns, and the Database destination shall run its statement on them once for each message. | P1 | Test | Proposed |
 | CONN-DB-02 | The Database source shall give every column's value as the database holds it: no integer or decimal shall lose a digit, and no date or time shall change its day, its time of day or its time zone. | P1 | Test | Proposed |
 | CONN-DB-03 | Two sources that mark each row they read shall not both take the same row when they poll the same table, on one server or on two. | P1 | Test | Proposed |
-| CONN-DB-04 | A Database source that marks each row by itself shall mark each row whose message is recorded and that still reads as it was sent, also when marking another row fails or the poll's transaction is rolled back; one that was changed before it was marked, it shall send again. | P1 | Test | Proposed |
+| CONN-DB-04 | A Database source that marks each row by itself shall mark each row whose message is recorded and that still reads as it was sent, also when marking another row fails or the poll's transaction is rolled back; one that was changed before it was marked, it shall send again. Where the channel names the columns that tell a row apart, only those decide whether it still reads as it was sent, and a channel whose update statement does not name each of them shall not deploy. | P1 | Test | Proposed |
 | CONN-DB-05 | A value from a message shall reach a database only as a bound parameter and never as part of the statement's text. | P1 | Test | Proposed |
 | CONN-DB-06 | When the system gives up on a database statement, the statement shall be ended at the database too, so that it cannot take effect after its message is sent again. | P1 | Test | Proposed |
 | CONN-DB-07 | A Database connector shall send its password over a connection without TLS only encrypted with a key that someone has set on it, never with one the server offers, and a login that needs a key it does not have shall fail with an error that names the settings. SQL Server is the exception: its login has no such key and only obscures the password, which the connector reference shall say. | P1 | Test | Proposed |
@@ -207,11 +209,12 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DB-09 | A Database source that marks all rows with one statement per poll shall run it only after the messages of every row its query returned, however many, are recorded, and otherwise shall mark none and report the failure; a later poll shall not send a recorded row again as long as the channel stays deployed. | P1 | Test | Proposed |
 | CONN-DB-10 | When the text of a Database source's query shows that it only reads, the database has not refused to run it read-only, and its rows are not marked by one statement per poll, a poll shall process at most 1,000 rows and shall read no more than that, or than the query's own limit on MySQL and MariaDB, except to look for a row that it could not mark. | P1 | Test | Proposed |
 | CONN-DB-11 | When the text of a Database source's query does not show that it only reads, or the database has refused to run it read-only, a poll shall send every row the query returns, also when the channel is stopped meanwhile. | P1 | Test | Proposed |
+| CONN-DB-12 | On PostgreSQL, MySQL and MariaDB, a statement shall find nothing that an earlier transaction set for its session, but for what a trigger, a view, a column default or the like set and, on MySQL and MariaDB, a role that a procedure chose, and a statement outside a transaction of the system that begins one and does not end it shall fail with an error that says its writes in it are undone. | P1 | Test | Proposed |
 
 - CONN-DB-01: source: docs/user/capabilities.md "Read and write PostgreSQL", "Read and write MySQL/MariaDB" (Partial: no CI test against a real server); D-182 (JSON only), D-259. SQL Server and Oracle are CONN-NEW-05 (built, D-588) and CONN-NEW-06.
 - CONN-DB-02: source: D-259 ("MySQL values stay exact"), D-208 (values are never converted because of what they look like), D-182 (the same row shape for every vendor). PostgreSQL columns go through the driver's default conversion (`packages/connectors/src/database/connection-pool.ts`), which reads a date in the server's time zone.
 - CONN-DB-03: source: D-157; docs/design/12-connector-parity-gap-analysis.md "Concurrent-safe claim". A query the database cannot lock (a join, a grouping) fails the poll rather than reading without the lock, and a statement that is no query is refused at deploy (D-565). A query whose rows the lock does not reach (a `WITH` query, on MySQL a subquery in `FROM`) deploys with a warning: the developer decided on 2026-12-22 that this is enough (#445, D-486).
-- CONN-DB-04: source: D-216 (each row in its own savepoint), D-259 (rows dispatched before a failed transaction are marked again, not sent again); D-613 (only while they read the same, and the cases of a query that may write in which that is not compared).
+- CONN-DB-04: source: D-216 (each row in its own savepoint), D-259 (rows dispatched before a failed transaction are marked again, not sent again); D-613 (only while they read the same, and the cases in which that is not compared); D-614 (`compareColumns`, which closes them).
 - CONN-DB-05: source: docs/user/connector-reference.md "DATABASE: what it does"; AGENTS.md "No raw SQL".
 - CONN-DB-06: source: D-259 (the server's limit is 5 seconds below the client's on MySQL). On PostgreSQL both limits are 30 seconds.
 - CONN-DB-07: source: D-418, #538. The MySQL driver fetched the key by itself until 2026-12-21. SQL Server: D-588, #833.
@@ -219,6 +222,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DB-09: source: D-518, #775; Mirth's "Once" (`DatabaseReceiverQuery.afterPoll`), which also runs the statement after a poll that failed or was stopped. A row that is added or changed during a poll is safe on PostgreSQL and not on MySQL, and two such sources on one table each send every row: docs/user/connector-reference.md "DATABASE: what it does".
 - CONN-DB-10: source: D-563, #780; the limit of 1,000 rows is D-216's. A source that marks all its rows with one statement per poll (CONN-DB-09) has no such bound on MySQL and MariaDB (D-518).
 - CONN-DB-11: source: D-563, #780. A function which writes and is called only by a view, an operator or a cast is not noticed by a source that marks each row. A halt, and a server that shuts down with more than 30 seconds of rows left, cannot undo a statement that is committed: docs/user/connector-reference.md "DATABASE limits".
+- CONN-DB-12: source: D-660, #846 for MySQL and MariaDB; D-662, #900 for PostgreSQL.
 
 ## JavaScript (JS)
 
@@ -361,7 +365,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-NEW-07 | The system shall receive and send SOAP 1.1 and 1.2 messages from a service's WSDL, and shall record a SOAP fault as an error with its code and text. | P2 | Test | Proposed |
 | CONN-NEW-08 | The system shall have a destination that writes a message as a PDF or RTF document from a template, with a page size and, for PDF, a password when set. | P2 | Test | Proposed |
 | CONN-NEW-09 | The system shall send and receive messages over JMS. | P3 | Test | Proposed |
-| CONN-NEW-10 | The Email source shall read a mailbox over POP3. | P3 | Test | Proposed |
+| CONN-NEW-10 | The Email source shall read a mailbox over POP3, and shall remove an email from the server only after its message is recorded without an error. | P3 | Test | Proposed |
 
 - CONN-NEW-01: source: docs/user/capabilities.md "Read and write files over FTP or FTPS" (No); ROADMAP connector gap 2; docs/design/12-connector-parity-gap-analysis.md rank 2; D-182.
 - CONN-NEW-02: source: docs/user/capabilities.md "Read and write files on SMB shares" (No); ROADMAP connector gap 2; docs/design/03-connectors.md "Resolved Decisions" 2 (no OS mount needed). The SMB versions are assumed; Mirth offers SMB 1 as well.
@@ -372,7 +376,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-NEW-07: source: docs/user/capabilities.md "Web Service (SOAP) listener and sender" (No); ROADMAP connector gap 6; docs/design/12-connector-parity-gap-analysis.md section 2.8. conflict: docs/design/09-feature-comparison-and-vision.md 1.4 skips SOAP; doc 12 and the ROADMAP are later and plan it, kept.
 - CONN-NEW-08: source: docs/user/capabilities.md "Write PDF or RTF documents" (No, no workaround); ROADMAP connector gap 7; docs/design/12-connector-parity-gap-analysis.md section 2.8. conflict: docs/design/09-feature-comparison-and-vision.md 1.4 skips it; the later sources plan it, kept.
 - CONN-NEW-09: source: docs/user/capabilities.md "Send and receive JMS messages" (No); ROADMAP connector gap 11; D-182 (deferred until a customer needs it). conflict: D-261 says "JMS stays out", as does docs/design/09-feature-comparison-and-vision.md 1.4; the later D-261 is the intent, and the row exists for the owner to refuse or defer.
-- CONN-NEW-10: source: docs/user/capabilities.md "Read email over POP3" (No); #172 ("deciding not to build it is a fair answer").
+- CONN-NEW-10: source: docs/user/capabilities.md "Read email over POP3"; #172; D-615.
 
 ## Who may connect (INB)
 

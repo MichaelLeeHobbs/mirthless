@@ -2,6 +2,7 @@ import { constants } from 'node:buffer';
 import { createRequire } from 'node:module';
 import { createConnectorLogger, errorInfo } from '../logger.js';
 import { envelopeOf, type Envelope } from './email-header.js';
+import type { MailServerOptions } from './mail-server.js';
 
 // ESM has no bare `require` at runtime (vitest injects one, which hid this).
 const require = createRequire(import.meta.url);
@@ -83,18 +84,6 @@ export interface ImapClient {
   disconnect(): Promise<void>;
   /** Closes the connection without a word to the server. */
   destroy(): void;
-}
-
-export interface ImapConnectionOptions {
-  readonly host: string;
-  readonly port: number;
-  readonly secure: boolean;
-  /** STARTTLS before the login, so the password never crosses a plaintext connection. */
-  readonly requireTLS: boolean;
-  /** PEM of the CA to trust in place of those that come with Node. */
-  readonly ca?: string | undefined;
-  readonly username: string;
-  readonly password: string;
 }
 
 export interface ImapFlowFetchMessage {
@@ -283,7 +272,7 @@ export function wrapImapFlow(client: ImapFlowInstance): ImapClient {
   };
 }
 
-export function createImapClient(options: ImapConnectionOptions): ImapClient {
+export function createImapClient(options: MailServerOptions): ImapClient {
   const { ImapFlow } = require('imapflow') as { ImapFlow: new (opts: Record<string, unknown>) => ImapFlowInstance };
 
   const client = new ImapFlow({

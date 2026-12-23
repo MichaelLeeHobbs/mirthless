@@ -13,6 +13,7 @@ import { PageHeader } from '../components/common/PageHeader.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
 import { UnsavedChangesBar } from '../components/common/UnsavedChangesBar.js';
 import { SettingInput } from '../components/settings/SettingInput.js';
+import { SingleSignOnSection } from '../components/settings/SingleSignOnSection.js';
 import { EmptyState } from '../components/common/states/EmptyState.js';
 import { ErrorState } from '../components/common/states/ErrorState.js';
 import { LoadingBlock } from '../components/common/states/LoadingState.js';
@@ -228,6 +229,8 @@ export function SettingsPage(): ReactNode {
           ))}
         </Box>
       )}
+
+      <SingleSignOnSection canWrite={canWrite} />
 
       {dirty && canWrite ? (
         <UnsavedChangesBar

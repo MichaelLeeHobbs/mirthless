@@ -1,50 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import type { ChannelExportEntry } from '@galvanigraph/core-models';
+import type { ImportedTestCase } from '@galvanigraph/core-models';
 import { channelFiles } from '../channel-files.js';
 import { toTar, type ExportedFile } from '../tar.js';
-
-type Step = ChannelExportEntry['transformers'][number]['steps'][number];
-type Rule = ChannelExportEntry['filters'][number]['rules'][number];
-
-const ID = '3f2a9c1e-0000-4000-8000-000000000001';
-const FOLDER = 'channels/adt-inbound-3f2a9c1e';
-
-function step(name: string | null, script: string | null, language: Step['language'] = 'JAVASCRIPT', key = '7be01c44'): Step {
-  return { key, enabled: true, name, type: 'JAVASCRIPT', script, language, sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null };
-}
-
-function rule(name: string | null, script: string | null): Rule {
-  return { key: 'aaaa1111', enabled: true, name, operator: 'AND', type: 'JAVASCRIPT', script, language: 'JAVASCRIPT', field: null, condition: null, values: null };
-}
-
-function transformer(metaDataId: number | null, steps: readonly Step[]): ChannelExportEntry['transformers'][number] {
-  return {
-    connectorId: metaDataId === null ? null : `row-${String(metaDataId)}`, metaDataId,
-    inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundProperties: {}, outboundProperties: {},
-    inboundTemplate: null, outboundTemplate: null, steps: [...steps],
-  };
-}
-
-function destination(metaDataId: number, over: Partial<ChannelExportEntry['destinations'][number]> = {}): ChannelExportEntry['destinations'][number] {
-  return {
-    id: `3f2a9c1e-0000-4000-8000-00000000010${String(metaDataId)}`, metaDataId, name: `Destination ${String(metaDataId)}`, enabled: true,
-    connectorType: 'FILE', properties: { directory: '/out' }, queueMode: 'NEVER', retryCount: 0, retryIntervalMs: 10_000,
-    rotateQueue: false, queueThreadCount: 1, waitForPrevious: false, responseTransformer: null, responseTransformerLanguage: 'JAVASCRIPT', ...over,
-  };
-}
-
-function entry(over: Partial<ChannelExportEntry> = {}): ChannelExportEntry {
-  return {
-    id: ID, name: 'ADT Inbound', description: '', enabled: false, revision: 7,
-    inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', sourceConnectorType: 'TCP_MLLP', sourceConnectorProperties: { port: 6661, host: '0.0.0.0' },
-    responseMode: 'AUTO_AFTER_DESTINATIONS', responseConnectorName: null, initialState: 'STOPPED', messageStorageMode: 'DEVELOPMENT',
-    nextMetaDataId: 3, encryptData: false, removeContentOnCompletion: false, removeAttachmentsOnCompletion: false,
-    pruningEnabled: false, pruningMaxAgeDays: null, pruningArchiveEnabled: false, scriptTimeoutSeconds: 30,
-    scripts: [{ scriptType: 'PREPROCESSOR', script: 'return message;\n', language: 'JAVASCRIPT' }, { scriptType: 'DEPLOY', script: '', language: 'JAVASCRIPT' }],
-    destinations: [destination(1), destination(2)], metadataColumns: [], filters: [], transformers: [],
-    ...over,
-  };
-}
+import { destination, entry, FOLDER, rule, step, testCase, transformer } from './support/exported-channel.js';
 
 function textOf(files: readonly ExportedFile[], path: string): string | undefined {
   return files.find((f) => f.path === `${FOLDER}/${path}`)?.text;
@@ -61,6 +19,39 @@ function pathsOf(files: readonly ExportedFile[]): readonly string[] {
 function jsonOf(files: readonly ExportedFile[]): Record<string, unknown> {
   return JSON.parse(textOf(files, 'channel.json') ?? '') as Record<string, unknown>;
 }
+
+describe('the test cases of a channel as files', () => {
+  it('have one each, named in channel.json, with the lines of a message apart', () => {
+    const files = channelFiles(entry({ testCases: [testCase('Refuse a B01'), testCase('Admit')] }));
+    expect(jsonOf(files)['testCases']).toEqual([{ file: 'cases/admit.json' }, { file: 'cases/refuse-a-b01.json' }]);
+    expect(JSON.parse(textOf(files, 'cases/admit.json')!)).toEqual({ ...testCase('Admit'), case: { ...testCase('Admit').case, input: { lines: ['MSH|a\r', 'PID|b\r'] } } });
+  });
+
+  it('keep each its own file when one with nearly the same name is added or their order changes', () => {
+    const casesOf = (testCases: ImportedTestCase[]): readonly ExportedFile[] => channelFiles(entry({ testCases })).filter((f) => f.path.includes('/cases/'));
+    const cases = [testCase('Admit'), testCase('admit!'), testCase('?')];
+    const before = casesOf(cases);
+    expect(new Set(before.map((f) => f.path)).size).toBe(3);
+    expect(casesOf([testCase('ADMIT'), ...reversed(cases)])).toEqual(expect.arrayContaining([...before]));
+  });
+
+  it('tell an object that has only a list named lines from a text of several lines', () => {
+    const { case: given, ...rest } = testCase('Admit');
+    const written = (value: unknown): unknown => {
+      const files = channelFiles(entry({ testCases: [{ ...rest, case: { ...given, sourceMap: { value } } }] }));
+      return (JSON.parse(textOf(files, 'cases/admit.json')!) as { case: { sourceMap: { value: unknown } } }).case.sourceMap.value;
+    };
+    expect(written('a\nb')).toEqual({ lines: ['a\n', 'b'] });
+    expect(written({ lines: ['a\n', 'b'] })).toEqual({ '=lines': ['a\n', 'b'] });
+    expect(written({ '=lines': 'a\nb' })).toEqual({ '==lines': { lines: ['a\n', 'b'] } });
+    expect(written({ lines: [], more: 1 })).toEqual({ lines: [], more: 1 });
+  });
+
+  it('are an empty list when there are none, which is not the same as no list', () => {
+    expect(jsonOf(channelFiles(entry({ testCases: [] })))['testCases']).toEqual([]);
+    expect(jsonOf(channelFiles(entry()))).not.toHaveProperty('testCases');
+  });
+});
 
 describe('a channel as files', () => {
   it('puts each script in a file of its own, and says in channel.json where it is', () => {
@@ -92,17 +83,20 @@ describe('a channel as files', () => {
   });
 
   it('has the fields of version 1; one added later is written only when it differs from its default, or each repository changes with the server (D-622)', () => {
-    const json = jsonOf(channelFiles(entry({
+    const files = channelFiles(entry({
       metadataColumns: [{ name: 'MRN', dataType: 'STRING', mappingExpression: null }],
       filters: [{ connectorId: null, metaDataId: null, rules: [rule('A', 'return true;')] }],
       transformers: [transformer(1, [step('B', 'x();')])],
-    })));
+      testCases: [testCase('Admit')],
+    }));
+    const json = jsonOf(files);
+    const testFile = JSON.parse(textOf(files, 'cases/admit.json')!) as { case: { maps: object } };
     const first = (list: unknown): Record<string, unknown> => (list as Record<string, unknown>[])[0]!;
     const [scripts, column, filter, target, transform] = [json['scripts'], json['metadataColumns'], json['filters'], json['destinations'], json['transformers']].map(first);
-    const fields = [json, scripts, column, filter, first(filter!['rules']), target, transform, first(transform!['steps'])].map((o) => Object.keys(o!).join(' '));
+    const fields = [json, scripts, column, filter, first(filter!['rules']), target, transform, first(transform!['steps']), testFile, testFile.case, testFile.case.maps].map((o) => Object.keys(o!).join(' '));
     expect(fields).toMatchInlineSnapshot(`
       [
-        "description destinations enabled encryptData filters formatVersion id inboundDataType initialState messageStorageMode metadataColumns name nextMetaDataId outboundDataType pruningArchiveEnabled pruningEnabled pruningMaxAgeDays removeAttachmentsOnCompletion removeContentOnCompletion responseConnectorName responseMode scriptTimeoutSeconds scripts sourceConnectorProperties sourceConnectorType transformers",
+        "description destinations enabled encryptData filters formatVersion id inboundDataType initialState messageStorageMode metadataColumns name nextMetaDataId outboundDataType pruningArchiveEnabled pruningEnabled pruningMaxAgeDays removeAttachmentsOnCompletion removeContentOnCompletion responseConnectorName responseMode scriptTimeoutSeconds scripts sourceConnectorProperties sourceConnectorType testCases transformers",
         "language script scriptType",
         "dataType mappingExpression name",
         "metaDataId rules",
@@ -110,6 +104,9 @@ describe('a channel as files', () => {
         "connectorType enabled id metaDataId name properties queueMode queueThreadCount responseTransformer responseTransformerLanguage retryCount retryIntervalMs rotateQueue waitForPrevious",
         "inboundDataType inboundProperties inboundTemplate metaDataId outboundDataType outboundProperties outboundTemplate steps",
         "defaultValue enabled key language name replacements script sourceField targetField targetMap type",
+        "case description expected name",
+        "answers calls input maps sourceMap time",
+        "configuration global globalChannel",
       ]
     `);
   });
@@ -171,7 +168,7 @@ describe('a channel as files', () => {
       step('Map', '1;', 'JAVASCRIPT', 'k1'), step('map', '2;', 'JAVASCRIPT', 'k2'), step('Map 2', '3;', 'JAVASCRIPT', 'k3'),
       step(null, '4;', 'JAVASCRIPT', 'k4'), step('日本', '5;', 'JAVASCRIPT', 'k5'), step('aux', '6;', 'JAVASCRIPT', 'k6'),
     ];
-    const namesOf = (list: readonly Step[]): Record<string, string> => Object.fromEntries(
+    const namesOf = (list: ReadonlyArray<ReturnType<typeof step>>): Record<string, string> => Object.fromEntries(
       channelFiles(entry({ transformers: [transformer(null, list)] }))
         .filter((f) => f.path.includes('/transformer/')).map((f) => [f.path.split('/').at(-1), f.text]),
     );

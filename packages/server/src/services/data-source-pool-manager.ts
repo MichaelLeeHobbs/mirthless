@@ -15,35 +15,51 @@ export interface PooledDataSource {
   readonly password: string;
   readonly readOnly: boolean;
   readonly tls: boolean;
+  readonly serverPublicKey: string;
   readonly maxConnections: number;
   readonly statementTimeoutMs: number;
   readonly maxRows: number;
 }
 
 interface CachedPool {
-  readonly pool: DatabasePool;
+  /** Kept from its start, so that everyone who needs the pool meanwhile waits for this one. */
+  readonly opened: Promise<DatabasePool>;
   readonly signature: string;
+  /** The queries that need this pool, also those that wait for it to open. */
+  readonly running: Set<Promise<unknown>>;
 }
 
 const IDLE_TIMEOUT_MS = 30_000;
 const CONNECT_TIMEOUT_MS = 10_000;
+
+/** Once nobody needs it: a pool that is closed serves none that still waits. One that did not open has nothing to close. */
+async function close({ opened, running }: CachedPool): Promise<void> {
+  await Promise.allSettled(running);
+  const pool = await opened.catch(() => null);
+  await pool?.destroy();
+}
 
 export class DataSourcePoolManager {
   private readonly pools = new Map<string, CachedPool>();
 
   /** Connection-affecting fields; a change rebuilds the pool. */
   private signatureOf(s: PooledDataSource): string {
-    return [s.driver, s.host, s.port, s.database, s.user, s.password, s.tls, s.maxConnections, s.statementTimeoutMs].join('\0');
+    return [s.driver, s.host, s.port, s.database, s.user, s.password, s.tls, s.serverPublicKey, s.maxConnections, s.statementTimeoutMs].join('\0');
   }
 
-  private async getPool(s: PooledDataSource): Promise<DatabasePool> {
+  private poolOf(s: PooledDataSource): CachedPool {
     const signature = this.signatureOf(s);
     const cached = this.pools.get(s.id);
-    if (cached && cached.signature === signature) return cached.pool;
-    if (cached) {
-      this.pools.delete(s.id);
-      await cached.pool.destroy();
-    }
+    if (cached?.signature === signature) return cached;
+    const opened = cached ? close(cached).then(() => this.open(s)) : this.open(s);
+    const entry: CachedPool = { opened, signature, running: new Set() };
+    this.pools.set(s.id, entry);
+    // The next query tries again.
+    opened.catch(() => { if (this.pools.get(s.id) === entry) this.pools.delete(s.id); });
+    return entry;
+  }
+
+  private async open(s: PooledDataSource): Promise<DatabasePool> {
     const pool = createPool(DRIVER_VENDOR[s.driver]);
     const config: PoolConfig = {
       host: s.host,
@@ -56,16 +72,18 @@ export class DataSourcePoolManager {
       connectionTimeoutMs: CONNECT_TIMEOUT_MS,
       statementTimeoutMs: s.statementTimeoutMs,
       tls: s.tls,
+      serverPublicKey: s.serverPublicKey,
     };
     const created = await pool.create(config);
     if (!created.ok) throw new Error(created.error.message);
-    this.pools.set(s.id, { pool, signature });
     return pool;
   }
 
   async runQuery(s: PooledDataSource, sql: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> {
-    const pool = await this.getPool(s);
-    const rows = s.readOnly ? await this.runReadOnly(pool, sql, params) : await this.runReadWrite(pool, sql, params);
+    const { opened, running } = this.poolOf(s);
+    const query = opened.then((pool) => (s.readOnly ? this.runReadOnly(pool, sql, params) : this.runReadWrite(pool, sql, params)));
+    running.add(query);
+    const rows = await query.finally(() => running.delete(query));
     if (rows.length > s.maxRows) {
       throw new Error(`Query returned ${String(rows.length)} rows, exceeding maxRows=${String(s.maxRows)} for this data source`);
     }
@@ -89,14 +107,14 @@ export class DataSourcePoolManager {
     const cached = this.pools.get(id);
     if (!cached) return;
     this.pools.delete(id);
-    await cached.pool.destroy();
+    await close(cached);
   }
 
   /** Call on server shutdown. */
   async shutdown(): Promise<void> {
     const all = [...this.pools.values()];
     this.pools.clear();
-    await Promise.all(all.map((c) => c.pool.destroy()));
+    await Promise.all(all.map(close));
   }
 }
 

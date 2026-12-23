@@ -2,7 +2,7 @@
 
 GalvaniGraph has no command-line client (D-280). Scripts and CI jobs call the REST API directly. The full API is described at `/api-docs` on a running server. These recipes cover the usual pipeline: export a channel, commit it, then import and deploy it on another server.
 
-Every response has the shape `{ "success": true, "data": ... }` or `{ "success": false, "error": { "code", "message" } }`, and a failure has a non-2xx status. Use `curl --fail-with-body` so a failed call fails the script and still prints the error.
+Every response has the shape `{ "success": true, "data": ... }` or `{ "success": false, "error": { "code", "message" } }`, and a failure has a non-2xx status. The exceptions are the downloads and the [JUnit report](#run-its-test-cases) of a channel's test cases. Use `curl --fail-with-body` so a failed call fails the script and still prints the error.
 
 ## Get a token
 
@@ -34,7 +34,7 @@ curl -sS --fail-with-body "$GALVANIGRAPH_URL/api/v1/channels/$CHANNEL_ID/export"
   -H "Authorization: Bearer $GALVANIGRAPH_TOKEN" | jq '.data' > channels/my-channel.json
 ```
 
-`GET /api/v1/channels/export` exports every channel in the same format. For a repository that people read, [export them as files](channels-in-git.md), one per script.
+`GET /api/v1/channels/export` exports every channel in the same format. For a repository that people read, [export them as files](channels-in-git.md), one per script. Those can be imported too.
 
 ## Import it on another server
 
@@ -55,6 +55,12 @@ jq '. + {collisionMode: "OVERWRITE"}' channels/my-channel.json | \
     -H 'Content-Type: application/json' --data-binary @-
 ```
 
+With `"dryRun": true` in the body the server writes nothing, and answers what the import would do: the same counts, `errors` and `notices`, with a notice more for each credential that would change, and in `preview` what would be different in each channel ([how to read it](channels-in-git.md#see-what-an-import-would-change)). The body is refused when it has a field that the server does not know.
+
+### Its test cases
+
+A file from this version has the channel's [test cases](../user/channel-tests.md). An `OVERWRITE` puts them in place of the stored ones; a file without a `testCases` list leaves those alone, and an empty list removes them. A case that the import cannot read is left out and named in `notices`, and the channel is imported all the same. In an [archive of files](channels-in-git.md#import-from-a-repository) such a case is refused with the archive, as everything there that cannot be read.
+
 ### A channel that was deleted
 
 A deleted channel stays in the database with its messages, its groups and its stored credentials. When the file has a channel whose ID a deleted one has:
@@ -66,11 +72,14 @@ Bringing a channel back needs `channels:write` on it, by the groups it was in, a
 
 ## Credentials
 
-An export masks connector credentials, and so does a backup: where a connector setting named like a secret (a password, passphrase, private key, token, API key, `Authorization` or `Cookie` header, at any depth) has a value, the file has `__REDACTED__`. So it does for the user name and password in a setting named like a URL (`url`, `baseUrl`), for that URL's query parameters named like a secret, and for the lines so named, or unreadable, in headers saved as text. In a URL, a value that is only a `${name}` stays. A credential written into a script, a query or a message template, or under a name that does not say it is one, is not recognised and is exported as it is. An import never stores the mask itself:
+An export masks connector credentials, and so does a backup: where a connector setting named like a secret (a password, passphrase, private key, token, API key, `Authorization` or `Cookie` header, at any depth) has a value, the file has `__REDACTED__`. So it does for the user name and password in a setting named like a URL (`url`, `baseUrl`), for that URL's query parameters named like a secret, and for the lines so named, or unreadable, in headers saved as text. In a URL, a value that is only a `${name}` stays. A credential written into a script, a query, a message template or a test case, or under a name that does not say it is one, is not recognised and is exported as it is. An import never stores the mask itself:
 
 - A new channel (`CREATE_NEW`, or an ID the server has never had) gets no credentials. Enter them in the editor before you deploy it.
 - `OVERWRITE`, and a backup restore that overwrites, keeps a credential the target already has when the connector is the same one (the source, or the destination the import [found in the channel](#import-it-on-another-server); the credential kept is the one stored there now, whatever it was at export), has the same type, and nothing that decides where the credential goes or whose it is has changed: host, port, URL (with an HTTP source's path, an HTTP destination's query parameters and a FHIR destination's resource type), HTTP, FHIR and AMQP headers that are not secrets, brokers and client ID, virtual host, database and vendor, scheme, TLS settings and certificate checks, SFTP host key, user name, auth or SASL type, a Kafka destination's topic, and an AMQP destination's exchange and routing key. Queries, folders, file patterns, polling, timeouts, queue settings and scripts can change. A destination that is new to the channel gets no credential.
-- When one of those changed, the connector loses all its masked credentials, and you must enter them again before you redeploy. Some connectors refuse to deploy without them. Others deploy: a database connector signs in with an empty password, and an HTTP destination sends without its `Authorization` header. A URL that held a credential is removed whole, so an HTTP or FHIR destination does not deploy until you enter it. The import's answer does not name the connectors that lost a credential.
+- When one of those changed, the connector loses all its masked credentials, and you must enter them again before you redeploy. Some connectors refuse to deploy without them. Others deploy: a database connector signs in with an empty password, and an HTTP destination sends without its `Authorization` header. A URL that held a credential is removed whole, so an HTTP or FHIR destination does not deploy until you enter it.
+- The import's answer names in `notices` each connector that is left without a credential the file has a mask for, with the settings that miss one. Until you enter it, an export of the channel has the mask there too, so importing that file where the credential is known does not take it away. If the connector needs none, save that setting with an empty value, which ends the mask.
+- `notices` also names each connector that had a credential here for which the file has neither a value nor a mask. The import removes it.
+- `notices` also says when the file has a channel enabled that is disabled here, or the other way round: an overwrite leaves that as it is.
 - A credential in the file in clear is stored as given. In an HTTP connector's `headers`, `parameters`, `basicAuth` or `auth`, or the `headers` of a FHIR or AMQP connector, it also counts as a change, so the connector's other masked credentials are dropped.
 
 Settings are compared as saved. One that is missing on one side counts as changed, and a `${name}` is compared as text, so a channel whose hosts and user names are configuration map references keeps its credentials on every server it is promoted to.
@@ -89,6 +98,10 @@ The settings that may change for each connector type are in `packages/server/src
 - `filters` and `transformers`, with their rules and steps, and `metadataColumns`: give each one whole, as `GET` returns it, null included. Anything that is missing is refused with 400, but for the `name` of a rule or step and the `language` of one without a script: left out, it has no name and reads JAVASCRIPT. Send its `key` back too: 1 to 8 lower-case letters and digits, which exports know it by. A rule or step without one gets a new one, and runs the same. A filter or transformer names its destination by the destination's `id`, in `connectorId`; null is the source. With no `destinations` in the request, these are the stored ids. A `metaDataId` on a filter or transformer is refused with 400, and so is one for a destination the channel does not have.
 
 `POST /api/v1/channels` numbers the destinations from 1 in the order given. A filter or transformer there may name its destination by an `id` you gave it, or by its number in `metaDataId`.
+
+## Run its test cases
+
+`POST /api/v1/channels/<id>/test-cases/run?format=junit` runs the channel's saved [test cases](../user/channel-tests.md#in-a-ci-job) and answers with a JUnit report: 200 when all of them passed, 422 when not. Run it between the import and the deploy, so that a channel whose tests fail is not deployed. The key needs `channels:deploy` or `channels:write`.
 
 ## Deploy it
 

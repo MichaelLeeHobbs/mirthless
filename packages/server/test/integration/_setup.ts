@@ -124,7 +124,7 @@ export async function userWithRole(pool: ServerModules['pool'], role: string | n
     if (groupId !== null) await pool.query('INSERT INTO assignment_groups (assignment_id, channel_group_id) VALUES ($1, $2)', [assigned.rows[0]!.id, groupId]);
   }
   const session = await pool.query<{ id: string }>(
-    `INSERT INTO sessions (user_id, refresh_token, expires_at) VALUES ($1, $2, now() + interval '1 hour') RETURNING id`, [id, `itest-${randomUUID()}`],
+    `INSERT INTO sessions (user_id, refresh_token, expires_at, checked_at) VALUES ($1, $2, now() + interval '1 hour', now()) RETURNING id`, [id, `itest-${randomUUID()}`],
   );
   return { id, token: signAccessToken({ userId: id, sessionId: session.rows[0]!.id }) };
 }
@@ -180,7 +180,7 @@ export async function deleteTestChannel(mods: ServerModules, id: string): Promis
   unwrap(await mods.PartitionManagerService.dropPartitions(id));
   // A channel without partitions has its messages in the default ones.
   for (const table of mods.PARTITIONED_TABLES) await mods.pool.query(`DELETE FROM ${table} WHERE channel_id = $1`, [id]);
-  await mods.pool.query('DELETE FROM image_removals WHERE channel_id = $1', [id]);
+  for (const table of ['image_removals', 'channel_revisions']) await mods.pool.query(`DELETE FROM ${table} WHERE channel_id = $1`, [id]);
   await mods.db.execute(mods.sql`DELETE FROM channels WHERE id = ${id}`);
 }
 

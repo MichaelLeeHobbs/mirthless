@@ -1,5 +1,5 @@
-import { type Hl7Path, parsePath } from './hl7-path.js';
-import { type SegmentData, deleteAt, readFirst, readRaw, serializeSegment } from './hl7-segment-data.js';
+import { type Hl7Path, numbered, parsePath } from './hl7-path.js';
+import { EXPLICIT_NULL, type SegmentData, deleteAt, firstText, readFirst, readRaw, serializeSegment, valuesOf } from './hl7-segment-data.js';
 import type { Hl7Encoding } from './hl7-encoding.js';
 
 /** What a segment needs of the message it is in. */
@@ -34,6 +34,12 @@ export class Hl7Segment {
     return readFirst(this.data, this.parse(path, true));
   }
 
+  /** The first value that is not blank among the repetitions the path does not number, as `find` of the message. */
+  find(path: string): string | undefined {
+    const p = this.parse(path, false);
+    return p.field === undefined ? undefined : firstText(valuesOf(this.data, p, this.owner.encoding), p, numbered(path).repetition);
+  }
+
   getText(path: string): string | undefined {
     const raw = this.get(path);
     return raw === undefined ? undefined : this.owner.decode(raw);
@@ -41,6 +47,15 @@ export class Hl7Segment {
 
   getRaw(path: string): string | undefined {
     return readRaw(this.data, this.parse(path, false), this.owner.encoding);
+  }
+
+  isNull(path: string): boolean {
+    this.parseField(path);
+    return this.getRaw(path) === EXPLICIT_NULL;
+  }
+
+  setNull(path: string): void {
+    this.set(path, EXPLICIT_NULL);
   }
 
   set(path: string, value: string): void {

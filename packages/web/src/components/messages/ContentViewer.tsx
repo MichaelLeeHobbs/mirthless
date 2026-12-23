@@ -6,8 +6,7 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { plural } from '../../lib/format.js';
-import { indentJson } from '../../lib/indent-json.js';
-import { showControls, storedLines } from '../../lib/stored-text.js';
+import { laidOut, showControls, storedLines } from '../../lib/stored-text.js';
 import { useCopyText } from '../../hooks/use-copy-text.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 import { LongText } from './LongText.js';
@@ -19,18 +18,13 @@ interface ContentViewerProps {
   readonly showLineEnds?: boolean;
 }
 
-function formatContent(content: string): string {
-  const first = content.trimStart().charAt(0);
-  return (first === '{' || first === '[' ? indentJson(content) : null) ?? content;
-}
-
 const LINES_STEP = 1_000;
 const NOT_CONTENT = { color: 'text.disabled', userSelect: 'none' } as const;
 
 export function ContentViewer({ content, label, showLineEnds = false }: ContentViewerProps): ReactNode {
   const copy = useCopyText();
   const [shown, setShown] = useState(LINES_STEP);
-  const lines = useMemo(() => storedLines(formatContent(content)), [content]);
+  const lines = useMemo(() => storedLines(laidOut(content)), [content]);
   const left = lines.length - shown;
 
   return (

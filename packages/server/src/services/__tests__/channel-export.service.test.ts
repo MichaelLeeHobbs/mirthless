@@ -4,10 +4,13 @@ import { stderr } from '@galvanigraph/core-util';
 vi.mock('../channel.service.js', () => ({
   ChannelService: {
     getById: vi.fn(),
-    nextMetaDataId: vi.fn().mockResolvedValue({ ok: true, value: 4, error: null }),
+    getImportState: vi.fn().mockResolvedValue({ ok: true, value: { nextMetaDataId: 4, pending: { source: null, destinations: new Map() } }, error: null }),
     list: vi.fn(),
   },
 }));
+
+const listWhole = vi.fn();
+vi.mock('../channel-test-case.service.js', () => ({ ChannelTestCaseService: { listWhole } }));
 
 const snapshot = vi.hoisted(() => ({ tx: {}, transaction: vi.fn((run: (tx: unknown) => unknown) => run(snapshot.tx)) }));
 vi.mock('../../lib/db.js', () => ({ db: { transaction: snapshot.transaction } }));
@@ -20,10 +23,12 @@ vi.mock('../../lib/logger.js', () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-import { ChannelExportService } from '../channel-export.service.js';
-import { ChannelService } from '../channel.service.js';
-import { emitEvent } from '../../lib/event-emitter.js';
-import { isServiceError, ServiceError } from '../../lib/service-error.js';
+const { ChannelExportService } = await import('../channel-export.service.js');
+const { ChannelService } = await import('../channel.service.js');
+const { emitEvent } = await import('../../lib/event-emitter.js');
+const { isServiceError, ServiceError } = await import('../../lib/service-error.js');
+
+beforeEach(() => { listWhole.mockResolvedValue({ ok: true, value: [], error: null }); });
 
 const mockGetById = vi.mocked(ChannelService.getById);
 const mockList = vi.mocked(ChannelService.list);
@@ -100,7 +105,8 @@ describe('ChannelExportService.exportChannel', () => {
 
     expect(snapshot.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'repeatable read', accessMode: 'read only' });
     expect(mockGetById.mock.calls[0]?.[1]).toBe(snapshot.tx);
-    expect(vi.mocked(ChannelService.nextMetaDataId).mock.calls[0]?.[1]).toBe(snapshot.tx);
+    expect(vi.mocked(ChannelService.getImportState).mock.calls[0]?.[1]).toBe(snapshot.tx);
+    expect(listWhole).toHaveBeenCalledWith('ch-001', snapshot.tx);
   });
 
   it('exports the script timeout (#334)', async () => {
@@ -115,7 +121,7 @@ describe('ChannelExportService.exportChannel', () => {
 
   it.each([[4, 4], [1, 2]])('says which number the next destination gets, also when the stored one, %i, is behind', async (stored, next) => {
     mockGetById.mockResolvedValue({ ok: true, value: makeChannelDetail() as never, error: null });
-    vi.mocked(ChannelService.nextMetaDataId).mockResolvedValueOnce({ ok: true, value: stored, error: null });
+    vi.mocked(ChannelService.getImportState).mockResolvedValueOnce({ ok: true, value: { nextMetaDataId: stored, pending: { source: null, destinations: new Map() } }, error: null });
 
     const result = await ChannelExportService.exportChannel('ch-001');
 

@@ -54,7 +54,7 @@ export { DestinationRedispatcher, type RedispatchConfig, type RedispatchOutcome 
 export { RecoveryManager } from './runtime/recovery-manager.js';
 export type { RunCounter } from './runtime/run-limit.js';
 export type { RecoveryStore, RecoveryResult, UnprocessedMessage, ConnectorMessageRecord, ReprocessSourceFn, RedispatchDestinationFn } from './runtime/recovery-manager.js';
-export { DestinationSet, createDestinationSetProxy } from './pipeline/destination-set.js';
+export { DestinationSet } from './pipeline/destination-set.js';
 export { evaluateAlerts } from './alerts/alert-evaluator.js';
 export type { ChannelErrorEvent, LoadedAlert, AlertAction } from './alerts/alert-evaluator.js';
 export { dispatchActions, substituteAlertTemplate } from './alerts/action-dispatcher.js';

@@ -7,11 +7,14 @@ import { describeMysql, mysqlRootPassword, requireMysql } from './gates.js';
 const TABLE = 'itest_db_source';
 const PROCEDURE = 'itest_db_slow_insert';
 
+const FUNCTION = 'itest_db_writes';
+const ROLE = 'itest_db_role';
+
 /**
- * The server's own limit is 5 s below this: 1.5 s. A statement here sleeps 8 s for each of three rows; one SLEEP
- * alone would end early when it is stopped, and the statement would go on.
+ * A statement here sleeps 8 s for each of three rows; one SLEEP alone would end early when it is stopped, and the
+ * statement would go on.
  */
-const STATEMENT_TIMEOUT_MS = 6_500;
+const STATEMENT_TIMEOUT_MS = 1_500;
 
 describeMysql('DATABASE on a real MySQL', () => {
   const admin = new MysqlPool();
@@ -420,6 +423,52 @@ describeMysql('DATABASE on a real MySQL', () => {
       }
     });
 
+    it('sends each row once when the query returns a new time at each read and compareColumns leave it out (#881)', async () => {
+      await sql(`ALTER TABLE ${TABLE} ADD changed DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+      const settings = {
+        selectQuery: `SELECT id, changed, NOW(6) AS taken FROM ${TABLE} WHERE done = 0 ORDER BY id`,
+        updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id} AND changed = \${changed}`,
+        compareColumns: 'id, changed',
+      };
+      const { host, port } = requireMysql();
+      const root = await mysql.createConnection({ host, port, user: 'root', password: mysqlRootPassword, allowPublicKeyRetrieval: true });
+      try {
+        const third = gate();
+        const source = await start(settings, async (row) => { if (row['id'] === 3) await third.opened; });
+        await expect.poll(() => source.rows.length).toBe(3);
+        const [holders] = await root.query<mysql.RowDataPacket[]>('SELECT trx_mysql_thread_id AS id FROM information_schema.innodb_trx WHERE trx_rows_locked > 0');
+        expect(holders).toHaveLength(1);
+        await end(holders[0]?.['id']);
+        third.open();
+        await expect.poll(doneIds).toEqual([1, 2, 3]);
+
+        expect(source.rows.map((row) => row['id'])).toEqual([1, 2, 3]);
+        expect(source.log.warnings).toEqual([]);
+      } finally {
+        await root.end();
+      }
+    });
+
+    it('does not mark a row whose text was corrected in its case, its accent or a space at its end, by the comparison in the reference (#881)', async () => {
+      await sql(`ALTER TABLE ${TABLE} ADD note VARCHAR(20)`);
+      await sql(`UPDATE ${TABLE} SET note = CASE id WHEN 1 THEN 'Smith' WHEN 2 THEN 'Muller' ELSE 'Jones' END`);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (4)`);
+      const exact = (value: string): string => `CAST(CONVERT(${value} USING utf8mb4) AS BINARY)`;
+      const settings = {
+        // Under this name the query locks nothing, so that the row can be corrected while it is sent.
+        selectQuery: `SELECT id, note FROM (SELECT DISTINCT id, note FROM ${TABLE} WHERE done = 0) q ORDER BY id`,
+        updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id} AND ${exact('note')} <=> ${exact('${note}')}`,
+        compareColumns: 'id, note',
+      };
+      const corrected: Record<string, string> = { Smith: 'SMITH', Jones: 'Jones ', Muller: 'M\u00fcller' };
+      const source = await start(settings, async (row) => {
+        const next = corrected[String(row['note'])];
+        if (next !== undefined) await sql(`UPDATE ${TABLE} SET note = '${next}' WHERE id = ${String(row['id'])}`);
+      });
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      expect(source.rows.map(({ note }) => note).sort()).toEqual(['Muller', 'M\u00fcller', 'SMITH', 'Smith', 'Jones', 'Jones ', null].sort());
+    });
+
     it('sends a correction that won a deadlock against the poll, and the other row once (#849)', async () => {
       await sql(`ALTER TABLE ${TABLE} ADD note VARCHAR(20)`);
       await sql(`DELETE FROM ${TABLE} WHERE id = 3`);
@@ -457,6 +506,195 @@ describeMysql('DATABASE on a real MySQL', () => {
       expect(lost.ok).toBe(false);
       expect((await limited.transaction((tx) => tx.query(ID, []))).ok).toBe(true);
     });
+  });
+});
+
+describeMysql('a data source on a real MySQL', () => {
+  const admin = new MysqlPool();
+  let pool: MysqlPool;
+  let root: mysql.Connection;
+
+  async function sql(text: string, params: readonly unknown[] = [], on = pool): Promise<readonly Record<string, unknown>[]> {
+    const result = await on.query(text, params);
+    if (!result.ok) throw result.error;
+    return result.value.rows;
+  }
+
+  async function read(text: string, params: readonly unknown[] = []): Promise<readonly Record<string, unknown>[]> {
+    const result = await pool.queryReadOnly(text, params);
+    if (!result.ok) throw result.error;
+    return result.value.rows;
+  }
+
+  const doneIds = async (): Promise<readonly unknown[]> => (await sql(`SELECT id FROM ${TABLE} WHERE done = 1 ORDER BY id`, [], admin)).map((row) => row['id']);
+
+  beforeAll(async () => {
+    const { host, port, database } = requireMysql();
+    const created = await admin.create(requireMysql());
+    if (!created.ok) throw created.error;
+    root = await mysql.createConnection({ host, port, database, user: 'root', password: mysqlRootPassword, allowPublicKeyRetrieval: true });
+  });
+
+  beforeEach(async () => {
+    await root.query(`DROP TABLE IF EXISTS ${TABLE}`);
+    await root.query(`CREATE TABLE ${TABLE} (id INT PRIMARY KEY, done TINYINT NOT NULL DEFAULT 0, big BIGINT NULL, note VARCHAR(50) NULL, more JSON NULL)`);
+    await root.query(`INSERT INTO ${TABLE} (id) VALUES (1), (2), (3)`);
+    pool = new MysqlPool();
+    // One connection, so a statement gets the one that the statement before it used.
+    const created = await pool.create({ ...requireMysql(), maxConnections: 1, connectionTimeoutMs: 2_000, statementTimeoutMs: STATEMENT_TIMEOUT_MS });
+    if (!created.ok) throw created.error;
+  });
+
+  afterEach(async () => {
+    await pool.destroy();
+  });
+
+  afterAll(async () => {
+    await root.query(`DROP TABLE IF EXISTS ${TABLE}`);
+    await root.query(`DROP PROCEDURE IF EXISTS ${PROCEDURE}`);
+    await root.query(`DROP FUNCTION IF EXISTS ${FUNCTION}`);
+    await root.query(`DROP ROLE IF EXISTS ${ROLE}`);
+    await root.end();
+    await admin.destroy();
+  });
+
+  it('closes a connection that nobody used for the idle time, and opens another when it is needed', async () => {
+    const idle = new MysqlPool();
+    const created = await idle.create({ ...requireMysql(), maxConnections: 1, idleTimeoutMs: 200 });
+    if (!created.ok) throw created.error;
+    const [first] = await sql('SELECT CONNECTION_ID() AS id', [], idle);
+    await expect.poll(async () => (await root.query('SELECT id FROM information_schema.processlist WHERE id = ?', [first!['id']]))[0]).toEqual([]);
+
+    expect(await sql(`SELECT id FROM ${TABLE} WHERE id = 1`, [], idle)).toEqual([{ id: 1 }]);
+    await idle.destroy();
+  });
+
+  it('SHR-DSR-03: sends the values beside the SQL, a number for a LIMIT too', async () => {
+    await sql(`UPDATE ${TABLE} SET big = ?, note = ?, more = ?, done = ? WHERE id = ?`, ['9007199254740993', "' OR 1=1 -- é", { a: [1] }, true, 2]);
+
+    expect(await read(`SELECT id, done, big, note, more FROM ${TABLE} WHERE id >= ? AND note = ? AND ? IS NULL LIMIT ?`, [1, "' OR 1=1 -- é", null, 5]))
+      .toEqual([{ id: 2, done: 1, big: '9007199254740993', note: "' OR 1=1 -- é", more: { a: [1] } }]);
+    expect(await read(`SELECT id FROM ${TABLE} ORDER BY id LIMIT ? OFFSET ?`, [1, 1])).toEqual([{ id: 2 }]);
+  });
+
+  it.each([
+    `SELECT id FROM ${TABLE} ORDER BY id`, `(SELECT id FROM ${TABLE}) ORDER BY id;`, `WITH x AS (SELECT id FROM ${TABLE}) SELECT id FROM x ORDER BY id`,
+    '-- one row each\nVALUES ROW(1), ROW(2), ROW(3)', `EXPLAIN SELECT id FROM ${TABLE} UNION SELECT 4`, `SHOW COLUMNS FROM ${TABLE} WHERE Field IN ('id', 'done', 'big')`,
+  ])('SHR-DSR-02: reads %s through a read-only one', async (query) => {
+    expect(await read(query)).toHaveLength(3);
+  });
+
+  it.each([
+    `UPDATE ${TABLE} SET done = 1`, `DELETE FROM ${TABLE}`, `TRUNCATE ${TABLE}`, `DROP TABLE ${TABLE}`, `COMMIT; UPDATE ${TABLE} SET done = 1`,
+    `SELECT 1; UPDATE ${TABLE} SET done = 1`, `WITH x AS (SELECT 1 AS id) UPDATE ${TABLE} JOIN x USING (id) SET done = 1`, `CALL ${PROCEDURE}()`,
+    `SELECT ${FUNCTION}()`, `EXPLAIN ANALYZE SELECT ${FUNCTION}()`, 'CREATE TEMPORARY TABLE itest_db_temp (id INT)', `LOCK TABLES ${TABLE} WRITE`, `SELECT id FROM ${TABLE} INTO OUTFILE '/var/lib/mysql-files/itest'`,
+  ])('SHR-DSR-02: refuses %s through a read-only one, and nothing changes', async (query) => {
+    await root.query(`DROP PROCEDURE IF EXISTS ${PROCEDURE}`);
+    await root.query(`CREATE PROCEDURE ${PROCEDURE}() BEGIN COMMIT; UPDATE ${TABLE} SET done = 1; END`);
+    await root.query(`DROP FUNCTION IF EXISTS ${FUNCTION}`);
+    await root.query(`CREATE FUNCTION ${FUNCTION}() RETURNS INT DETERMINISTIC MODIFIES SQL DATA BEGIN UPDATE ${TABLE} SET done = 1; RETURN 1; END`);
+
+    const result = await pool.queryReadOnly(query, []);
+    expect(!result.ok && result.error.message).toMatch(/takes one query|READ ONLY|SQL syntax/);
+    expect(await sql(`SELECT id, done FROM ${TABLE} ORDER BY id`, [], admin)).toEqual([{ id: 1, done: 0 }, { id: 2, done: 0 }, { id: 3, done: 0 }]);
+  });
+
+  it.each(['query', 'queryReadOnly'] as const)('SHR-DSR-04: stops a result of %s that keeps coming at the limit, not after it', async (method) => {
+    const since = performance.now();
+    const result = await pool[method]('SELECT a.ORDINAL_POSITION FROM information_schema.COLUMNS a, information_schema.COLUMNS b, information_schema.COLUMNS c', []);
+
+    expect(!result.ok && result.error.message).toContain('interrupted');
+    const took = performance.now() - since;
+    expect(took).toBeGreaterThan(STATEMENT_TIMEOUT_MS - 100);
+    expect(took).toBeLessThan(STATEMENT_TIMEOUT_MS + 3_000);
+    expect(await read('SELECT 1 AS n')).toEqual([{ n: '1' }]);
+  });
+
+  it("takes a time in MySQL's own form, and refuses an ISO text with a Z", async () => {
+    await root.query(`ALTER TABLE ${TABLE} ADD COLUMN at DATETIME NULL`);
+    await sql(`UPDATE ${TABLE} SET at = ? WHERE id = 1`, ['2026-01-15 08:30:00']);
+    expect(await sql(`SELECT at FROM ${TABLE} WHERE id = 1`)).toEqual([{ at: '2026-01-15 08:30:00' }]);
+
+    const refused = await pool.query(`UPDATE ${TABLE} SET at = ? WHERE id = 1`, ['2026-01-15T08:30:00.000Z']);
+    expect(!refused.ok && refused.error.message).toContain('Incorrect datetime value');
+  });
+
+  it('does not run a statement that no connection came free for', async () => {
+    const waited = await pool.transaction(() => pool.query(`UPDATE ${TABLE} SET done = 1`, []));
+
+    expect(waited.ok && !waited.value.ok && waited.value.error.message).toBe('No connection to the MySQL server within 2 seconds, so the statement was not run');
+    expect(await sql('SELECT 1 AS n')).toEqual([{ n: '1' }]);
+    expect(await doneIds()).toEqual([]);
+  });
+
+  it.each(['START TRANSACTION', `CALL ${PROCEDURE}()`])('undoes the transaction that %s leaves open and says so, and the next statement is not part of it', async (statement) => {
+    await root.query(`DROP PROCEDURE IF EXISTS ${PROCEDURE}`);
+    await root.query(`CREATE PROCEDURE ${PROCEDURE}() BEGIN START TRANSACTION; UPDATE ${TABLE} SET done = 1; END`);
+
+    const result = await pool.query(statement, []);
+
+    expect(!result.ok && result.error.message).toContain('is undone');
+    await sql(`UPDATE ${TABLE} SET done = 1 WHERE id = ?`, [2]);
+    expect(await doneIds()).toEqual([2]);
+  });
+
+  it('undoes the transaction of a procedure that fails before it ends it', async () => {
+    await root.query(`DROP PROCEDURE IF EXISTS ${PROCEDURE}`);
+    await root.query(`CREATE PROCEDURE ${PROCEDURE}() BEGIN START TRANSACTION; UPDATE ${TABLE} SET done = 1; INSERT INTO ${TABLE} (id) VALUES (1); COMMIT; END`);
+
+    const result = await pool.query(`CALL ${PROCEDURE}()`, []);
+
+    expect(!result.ok && result.error.message).toContain('Duplicate entry');
+    await sql(`UPDATE ${TABLE} SET done = 1 WHERE id = ?`, [2]);
+    expect(await doneIds()).toEqual([2]);
+  });
+
+  it.each(['query', 'queryReadOnly'] as const)('ends the lock that a stored function takes in a %s', async (method) => {
+    await root.query(`DROP FUNCTION IF EXISTS ${FUNCTION}`);
+    await root.query(`CREATE FUNCTION ${FUNCTION}() RETURNS INT DETERMINISTIC NO SQL RETURN GET_LOCK('itest_db', 0)`);
+
+    expect((await pool[method](`SELECT ${FUNCTION}() AS got`, [])).ok).toBe(true);
+    expect(await sql("SELECT IS_FREE_LOCK('itest_db') AS free", [], admin)).toEqual([{ free: '1' }]);
+  });
+
+  it('keeps text whole after a reset, on a server whose own charset is latin1', async () => {
+    const names = ['character_set_client', 'character_set_connection', 'character_set_results'];
+    const [before] = await root.query<mysql.RowDataPacket[]>(`SELECT ${names.map((name) => `@@GLOBAL.${name} AS ${name}`).join(', ')}`);
+    const setAll = (value: (name: string) => string): Promise<unknown> => root.query(`SET ${names.map((name) => `GLOBAL ${name} = ${value(name)}`).join(', ')}`);
+    await setAll(() => 'latin1');
+    try {
+      await sql('DO 1');
+      await sql(`UPDATE ${TABLE} SET note = ? WHERE id = 1`, ['Łukasz 李']);
+      expect(await sql(`SELECT note, HEX(note) AS bytes FROM ${TABLE} WHERE id = 1`)).toEqual([{ note: 'Łukasz 李', bytes: Buffer.from('Łukasz 李').toString('hex').toUpperCase() }]);
+    } finally {
+      await setAll((name) => String(before[0]?.[name]));
+    }
+  });
+
+  it('gives the next statement the role of the login, not the one that a statement set', async () => {
+    await root.query(`CREATE ROLE IF NOT EXISTS ${ROLE}`);
+    await root.query(`GRANT ${ROLE} TO ${requireMysql().user}`);
+    await sql(`SET ROLE ${ROLE}`);
+    expect(await sql('SELECT CURRENT_ROLE() AS role')).toEqual([{ role: 'NONE' }]);
+  });
+
+  it('gives the connection to the next statement as a new one', async () => {
+    const HOW = 'SELECT CONNECTION_ID() AS id, DATABASE() AS db, @@character_set_client AS cs, @@collation_connection AS co, @@autocommit AS ac';
+    const fresh = await sql(HOW);
+    await sql('USE information_schema');
+    await sql('SET autocommit = 0');
+    await sql('SET NAMES latin1');
+    expect(await sql(HOW)).toEqual(fresh);
+    const id = fresh[0]?.['id'];
+    await sql("SET SESSION sql_mode = '', @last = 5");
+    await sql('CREATE TEMPORARY TABLE itest_db_temp (id INT)');
+    await sql("SELECT GET_LOCK('itest_db', 0)");
+    await sql(`LOCK TABLES ${TABLE} WRITE`);
+
+    expect(await sql("SELECT @@sql_mode <> '' AS mode, @last AS last, IS_FREE_LOCK('itest_db') AS free, @@max_execution_time AS max, CONNECTION_ID() AS id"))
+      .toEqual([{ mode: '1', last: null, free: '1', max: String(STATEMENT_TIMEOUT_MS), id }]);
+    expect((await pool.query('SELECT id FROM itest_db_temp', [])).ok).toBe(false);
+    expect(await sql(`SELECT id FROM ${TABLE} WHERE id = 1`, [], admin)).toEqual([{ id: 1 }]);
   });
 });
 

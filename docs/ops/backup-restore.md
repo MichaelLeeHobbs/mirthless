@@ -226,7 +226,9 @@ curl -s -X POST https://your-host/api/v1/system/backup \
   created. Safe default.
 - `OVERWRITE` — existing entities are updated in place from the backup.
 
-With either one, a channel in the backup that was deleted since comes back under its ID, with the messages that were kept ([details](api-automation.md#a-channel-that-was-deleted)). The channels section names it in `notices`, with the number of messages not delivered yet, which it goes on with once it is deployed and started.
+With either one, a channel in the backup that was deleted since comes back under its ID, with the messages that were kept ([details](api-automation.md#a-channel-that-was-deleted)). The channels section names it in `notices`, with the number of messages not delivered yet, which it goes on with once it is deployed and started. It also names each connector that is left [without a credential](api-automation.md#credentials).
+
+A channel's test cases are restored with it: `OVERWRITE` puts those of the backup in place of the stored ones. One that cannot be read is left out and named in `notices` too.
 
 Restore runs in dependency order (settings → tags → groups → resources → code
 templates → global scripts → channels → alerts → dependencies → maps → memberships →

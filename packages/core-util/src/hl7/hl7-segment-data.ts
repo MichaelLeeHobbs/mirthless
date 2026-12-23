@@ -4,6 +4,9 @@ import type { Hl7Path } from './hl7-path.js';
 /** Nested record: field → repetition → component → subComponent → value */
 export type SegmentData = Record<string, unknown>;
 
+/** Tells the receiver to delete what it has, where an empty value says nothing (HL7 v2 chapter 2). */
+export const EXPLICIT_NULL = '""';
+
 /** The first value at the depth the path names, as encoded. */
 export function readFirst(segment: SegmentData, p: Hl7Path): string | undefined {
   if (p.field === undefined) return undefined;
@@ -24,14 +27,37 @@ export function readFirst(segment: SegmentData, p: Hl7Path): string | undefined 
   return asString(value);
 }
 
+/**
+ * The value in each repetition of a field; a component is whole, with its subcomponents. A field that is
+ * there but empty has one repetition, and one past the end of its segment none.
+ */
+export function valuesOf(segment: SegmentData, p: Hl7Path, enc: Hl7Encoding): ReadonlyArray<string | undefined> {
+  const field = p.field ?? 0;
+  if (field > highestKey(segment)) return [];
+  const repetitions = (segment[String(field)] ?? {}) as Record<string, Record<string, Record<string, string>>>;
+  if (p.segment === 'MSH' && field <= 2) return [asString(repetitions)];
+  const count = Math.max(1, highestKey(repetitions));
+  return Array.from({ length: count }, (_, at) => at + 1).map((key) => {
+    const component = repetitions[String(key)]?.[String(p.component ?? 1)];
+    if (!component) return undefined;
+    return p.subComponent === undefined ? serializeSubComponents(component, enc) : component[String(p.subComponent)];
+  });
+}
+
+/** The first of them that is not blank, or the one repetition the path names if that is not. */
+export function firstText(values: ReadonlyArray<string | undefined>, p: Hl7Path, oneRepetition: boolean): string | undefined {
+  const named = oneRepetition ? values.slice(p.fieldRepetition! - 1, p.fieldRepetition) : values;
+  return named.find((text) => text !== undefined && text.trim() !== '');
+}
+
 /** Everything at the depth the path names, as encoded. */
 export function readRaw(segment: SegmentData, p: Hl7Path, enc: Hl7Encoding): string | undefined {
   if (p.field === undefined) return serializeSegment(segment, enc);
   if (p.segment === 'MSH' && p.field <= 2) return asString(segment[String(p.field)]);
 
   const fieldObj = segment[String(p.field)] as Record<string, unknown> | undefined;
-  if (!fieldObj || numericKeys(fieldObj).length === 0) return undefined;
-  if (p.fieldRepetition === undefined) return serializeFieldRepetitions(fieldObj, enc);
+  if (!fieldObj) return undefined;
+  if (p.fieldRepetition === undefined) return highestKey(fieldObj) === 0 ? undefined : serializeFieldRepetitions(fieldObj, enc);
 
   const repObj = fieldObj[String(p.fieldRepetition)] as Record<string, unknown> | undefined;
   if (!repObj) return undefined;
@@ -106,7 +132,8 @@ export function deleteAt(segment: SegmentData, p: Hl7Path): void {
 }
 
 export function parseSegment(line: string, enc: Hl7Encoding): SegmentData {
-  if (line.startsWith('MSH')) {
+  // A line such as `MSH#^~\&#` in a message with other delimiters is no header of it, and has to be kept as it is.
+  if (line.startsWith(`MSH${enc.fieldSep}`)) {
     return parseMshSegment(line, enc);
   }
   const fields = line.split(enc.fieldSep);
@@ -128,7 +155,7 @@ export function parseMshSegment(line: string, enc: Hl7Encoding): SegmentData {
 
   result['1'] = { '1': { '1': { '1': enc.fieldSep } } };
   // Otherwise kept as sent: HL7 2.7 adds a fifth (truncation) character after the four delimiters.
-  const encodingField = withMissingEscape(enc.fieldSep, fields.shift() ?? encodingCharsString(enc));
+  const encodingField = withMissingEscape(enc.fieldSep, fields.shift()!);
   result['2'] = { '1': { '1': { '1': encodingField } } };
 
   for (let i = 0; i < fields.length; i++) {
@@ -174,8 +201,7 @@ export function serializeSegment(segment: SegmentData, enc: Hl7Encoding): string
   const name = segment['0'] as string;
   const isMsh = name === 'MSH';
 
-  // Not Math.max(...keys): a call takes only so many arguments, and an empty field is a key too.
-  const maxField = numericKeys(segment).reduce((max, key) => Math.max(max, key), 0);
+  const maxField = highestKey(segment);
   if (maxField === 0) return name;
 
   const startField = isMsh ? 1 : 1;
@@ -202,9 +228,7 @@ export function serializeSegment(segment: SegmentData, enc: Hl7Encoding): string
 }
 
 export function serializeFieldRepetitions(fieldObj: Record<string, unknown>, enc: Hl7Encoding): string {
-  const keys = numericKeys(fieldObj);
-  if (keys.length === 0) return '';
-  const maxRep = Math.max(...keys);
+  const maxRep = highestKey(fieldObj);
   const reps: string[] = [];
   for (let r = 1; r <= maxRep; r++) {
     const repObj = fieldObj[String(r)] as Record<string, unknown> | undefined;
@@ -214,9 +238,7 @@ export function serializeFieldRepetitions(fieldObj: Record<string, unknown>, enc
 }
 
 export function serializeComponents(repObj: Record<string, unknown>, enc: Hl7Encoding): string {
-  const keys = numericKeys(repObj);
-  if (keys.length === 0) return '';
-  const maxComp = Math.max(...keys);
+  const maxComp = highestKey(repObj);
   const comps: string[] = [];
   for (let c = 1; c <= maxComp; c++) {
     const compObj = repObj[String(c)] as Record<string, string> | undefined;
@@ -226,9 +248,7 @@ export function serializeComponents(repObj: Record<string, unknown>, enc: Hl7Enc
 }
 
 export function serializeSubComponents(compObj: Record<string, string>, enc: Hl7Encoding): string {
-  const keys = numericKeys(compObj);
-  if (keys.length === 0) return '';
-  const maxSub = Math.max(...keys);
+  const maxSub = highestKey(compObj);
   const subs: string[] = [];
   for (let s = 1; s <= maxSub; s++) {
     subs.push(compObj[String(s)] ?? '');
@@ -236,13 +256,12 @@ export function serializeSubComponents(compObj: Record<string, string>, enc: Hl7
   return subs.join(enc.subComponentSep);
 }
 
-export function numericKeys(obj: Record<string, unknown>): number[] {
-  const keys: number[] = [];
-  for (const k of Object.keys(obj)) {
-    const n = parseInt(k, 10);
-    if (!isNaN(n) && n > 0) keys.push(n);
-  }
-  return keys;
+/** The last field, repetition, component or subcomponent there is, or 0. An empty field is a key too. */
+export function highestKey(obj: Record<string, unknown>): number {
+  let highest = 0;
+  // Not Math.max(...keys): a call takes only so many arguments, and a field can hold more values.
+  for (const key of Object.keys(obj)) highest = Math.max(highest, Number(key));
+  return highest;
 }
 
 export function asString(value: unknown): string | undefined {

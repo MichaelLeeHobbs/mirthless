@@ -8,11 +8,18 @@ import {
   setChannelGroupsSchema,
   channelAccessQuerySchema,
   idSchema,
-  runChannelTestSchema,
+  type SetChannelGroupsInput,
+  createTestCaseSchema,
+  replaceTestCaseSchema,
+  runTestCasesQuerySchema,
+  runTestCasesSchema,
+  tryTestCaseSchema,
 } from '@galvanigraph/core-models';
 import { ChannelController } from '../controllers/channel.controller.js';
 import { ChannelGroupController } from '../controllers/channel-group.controller.js';
 import { requirePermission, scopeToChannel } from '../middleware/permission.middleware.js';
+import { requireRecentCheckWhen } from '../middleware/recent-check.middleware.js';
+import { GrantService } from '../services/grant.service.js';
 import { testRunRateLimiter } from '../middleware/rate-limit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { ChannelTestController } from '../controllers/channel-test.controller.js';
@@ -20,6 +27,8 @@ import { ChannelTestController } from '../controllers/channel-test.controller.js
 const uuidParamsSchema = z.object({
   id: idSchema,
 });
+
+const testCaseParamsSchema = uuidParamsSchema.extend({ caseId: idSchema });
 
 const router: IRouter = Router();
 // Every route here that names a channel checks its permission on that channel (D-310).
@@ -62,11 +71,55 @@ router.delete(
 
 // Runs the channel's code on the server, as a script test run does and under the same limits (D-286, D-603).
 router.post(
-  '/:id/test-cases/run',
+  '/:id/test-cases/try',
   requirePermission('channels:write'),
   testRunRateLimiter,
-  validate({ params: uuidParamsSchema, body: runChannelTestSchema }),
-  ChannelTestController.run
+  validate({ params: uuidParamsSchema, body: tryTestCaseSchema }),
+  ChannelTestController.try
+);
+
+// Saved cases on the saved or the deployed channel: nothing here is the caller's own code. A CI job that deploys can run them.
+router.post(
+  '/:id/test-cases/run',
+  requirePermission('channels:write', 'channels:deploy'),
+  testRunRateLimiter,
+  validate({ params: uuidParamsSchema, query: runTestCasesQuerySchema, body: runTestCasesSchema }),
+  ChannelTestController.runSaved
+);
+
+router.get(
+  '/:id/test-cases',
+  requirePermission('channels:read'),
+  validate({ params: uuidParamsSchema }),
+  ChannelTestController.list
+);
+
+router.post(
+  '/:id/test-cases',
+  requirePermission('channels:write'),
+  validate({ params: uuidParamsSchema, body: createTestCaseSchema }),
+  ChannelTestController.create
+);
+
+router.get(
+  '/:id/test-cases/:caseId',
+  requirePermission('channels:read'),
+  validate({ params: testCaseParamsSchema }),
+  ChannelTestController.getById
+);
+
+router.put(
+  '/:id/test-cases/:caseId',
+  requirePermission('channels:write'),
+  validate({ params: testCaseParamsSchema, body: replaceTestCaseSchema }),
+  ChannelTestController.replace
+);
+
+router.delete(
+  '/:id/test-cases/:caseId',
+  requirePermission('channels:write'),
+  validate({ params: testCaseParamsSchema }),
+  ChannelTestController.delete
 );
 
 // Whether an enabled channel comes back at a restart is deploy control (#225).
@@ -90,6 +143,7 @@ router.put(
   '/:id/groups',
   requirePermission('channels:write'),
   validate({ params: uuidParamsSchema, body: setChannelGroupsSchema }),
+  requireRecentCheckWhen((req) => GrantService.givesAccessByGroups(req.params['id'] as string, (req.body as SetChannelGroupsInput).groupIds)),
   ChannelGroupController.setChannelGroups
 );
 

@@ -1,11 +1,9 @@
 import { plural, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
-import type { DatabasePool, PoolConfig, QueryResult, ReadingTx, TakingTx, TxQuery } from './connection-pool.js';
+import { leftOpen, STOPPED_STATEMENT_TIMEOUT_MS, type DatabasePool, type PoolConfig, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
 import { isReadingSelect, readsOnly } from './reads-only.js';
 import { SqlServerLink } from './sqlserver-link.js';
 import { readValuesExactly } from './sqlserver-values.js';
 
-/** A destination has 30 s for a message, in which the server must also confirm that it stopped a statement. */
-const DEFAULT_STATEMENT_TIMEOUT_MS = 25_000;
 const BATCH_ROWS = 1_000;
 /** 1 when the database keeps the versions of rows that a snapshot needs (ALLOW_SNAPSHOT_ISOLATION). */
 const SNAPSHOT_STATE = 'SELECT snapshot_isolation_state AS state FROM sys.databases WHERE database_id = DB_ID()';
@@ -116,7 +114,7 @@ export class SqlServerPool implements DatabasePool {
   private async open(config: PoolConfig): Promise<SqlServerLink> {
     this.size += 1;
     try {
-      return await SqlServerLink.open(config, config.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS);
+      return await SqlServerLink.open(config, config.statementTimeoutMs ?? STOPPED_STATEMENT_TIMEOUT_MS);
     } catch (err) {
       this.gone();
       throw err;
@@ -161,7 +159,7 @@ export class SqlServerPool implements DatabasePool {
     return tryCatch(() => this.use(async (link) => {
       const result = await link.run(sql, params);
       // The connection is closed after this, which undoes it.
-      if (link.inTransaction) throw new Error('The statement began a transaction and did not end it, so what it wrote is undone. Add a COMMIT TRANSACTION');
+      if (link.inTransaction) throw leftOpen('COMMIT TRANSACTION');
       return result;
     }));
   }
@@ -185,7 +183,7 @@ export class SqlServerPool implements DatabasePool {
     if (!isReadingSelect(query)) return { ok: false, value: null, error: stderr(new Error(ONE_SELECT)) };
     const result = await this.inTransaction('READ COMMITTED', 'ROLLBACK', async (_tx, link) => {
       const rows: Record<string, unknown>[] = [];
-      for await (const batch of link.cursor(query, params, { kind: 'FAST_FORWARD', size: BATCH_ROWS, inAllMs: this.config?.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS })) for (const row of batch) rows.push(row);
+      for await (const batch of link.cursor(query, params, { kind: 'FAST_FORWARD', size: BATCH_ROWS, inAllMs: this.config?.statementTimeoutMs ?? STOPPED_STATEMENT_TIMEOUT_MS })) for (const row of batch) rows.push(row);
       return { rows, rowCount: rows.length };
     });
     if (result.ok || !NO_CURSOR.has((result.error as { readonly code?: unknown }).code)) return result;

@@ -3,10 +3,10 @@
 ## API Tests
 
 - [ ] `GET /channels/:id/revisions` — returns revision list for channel
-- [ ] `GET /channels/:id/revisions` — returns empty array for channel with no revisions
+- [ ] `GET /channels/:id/revisions` — returns empty array for a channel that nobody has changed since revisions were kept for every change
 - [ ] `GET /channels/:id/revisions/:rev` — returns revision detail with snapshot
 - [ ] `GET /channels/:id/revisions/:rev` — returns 404 for non-existent revision
-- [ ] Updating a channel creates a new revision snapshot automatically
+- [ ] Creating, cloning, updating, importing, enabling and disabling a channel each create a new revision snapshot
 - [ ] Revision number matches the channel's current revision after update
 - [ ] Snapshot contains full channel configuration (source, destinations, filters, etc.)
 

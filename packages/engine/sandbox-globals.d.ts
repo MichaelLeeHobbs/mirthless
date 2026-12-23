@@ -4,14 +4,26 @@
 // At the package root, not under src/, on purpose: in the engine's own tsconfig
 // it would leak `msg`, `logger` and the rest into engine source as globals.
 // core-models' scripting/sandbox-declarations.ts declares the same surface; keep
-// the two in sync (sandbox-types-consistency.test.ts checks the names).
+// the two in sync (sandbox-types-consistency.test.ts checks the names, and the members of the HL7 objects).
 
 /** HL7 message proxy returned by parseHL7(). Path-based access to HL7 fields. */
 interface Hl7MessageProxy {
-  /** Get field value by HL7 path (e.g., "MSH.9.1", "PID.3"). */
+  /** Get the first value at an HL7 path (e.g., "MSH.9.1", "PID.3"). */
   get(path: string): string | undefined;
-  /** Set field value by HL7 path. */
+  /** Get the first value that is not blank among the segments and repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
+  /** Get everything at an HL7 path as encoded: the whole field, repetition or component. */
+  getRaw(path: string): string | undefined;
+  /** Get the decoded text at an HL7 path (escape sequences resolved, a line break as "\n"). */
+  getText(path: string): string | undefined;
+  /** Whether everything at a path is the explicit null "" (delete what you have), where an empty value means no change. */
+  isNull(path: string): boolean;
+  /** Write the explicit null "" at a path: the receiver deletes what it has. */
+  setNull(path: string): void;
+  /** Replace whatever the path names (field, repetition, component or subcomponent) with the value. */
   set(path: string, value: string): void;
+  /** Replace whatever the path names with free text; every delimiter is encoded. */
+  setText(path: string, value: string): void;
   /** Delete a field by HL7 path. */
   delete(path: string): void;
   /** Serialize back to HL7 pipe-delimited format. */
@@ -45,10 +57,16 @@ interface Hl7Segment {
   readonly name: string;
   /** Get the first value at a path, as encoded. */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Get everything at a path as encoded: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
-  /** Get the decoded text at a path (escape sequences resolved). */
+  /** Get the decoded text at a path (escape sequences resolved, a line break as "\n"). */
   getText(path: string): string | undefined;
+  /** Whether everything at a path is the explicit null "" (delete what you have), where an empty value means no change. */
+  isNull(path: string): boolean;
+  /** Write the explicit null "" at a path: the receiver deletes what it has. */
+  setNull(path: string): void;
   /** Replace whatever the path names; ^, ~ and & in the value are kept. */
   set(path: string, value: string | number): void;
   /** Replace whatever the path names with free text; every delimiter is encoded. */
@@ -66,8 +84,11 @@ interface Hl7Segment {
 /** One repetition of a field. Its paths are those of the field: repetition.get("PID.3.5"). */
 interface Hl7Repetition {
   get(path: string): string | undefined;
+  find(path: string): string | undefined;
   getRaw(path: string): string | undefined;
   getText(path: string): string | undefined;
+  isNull(path: string): boolean;
+  setNull(path: string): void;
   set(path: string, value: string | number): void;
   setText(path: string, value: string | number): void;
   /** The whole repetition as encoded. */
@@ -246,7 +267,7 @@ declare function routeMessage(channelName: string, rawData: string): Promise<{
   charsetError?: string;
 }>;
 
-/** Run a parameterized query against a named Data Source. Use params ($1, $2, … or, for SQL Server, @p1, @p2, …). */
+/** Run a parameterized query against a named Data Source. Use params ($1, $2, …; for MySQL ? each; for SQL Server @p1, @p2, …). */
 declare function dbQuery(
   dataSourceName: string,
   sql: string,
@@ -331,3 +352,9 @@ declare var Hash: HashHelpers;
 
 /** Make a new random UUID. */
 declare function newUUID(): string;
+
+/**
+ * Stands where the Mirth import could not convert a piece of a script, and stops the script. The
+ * channel cannot be deployed while there is one: put what it should do in its place.
+ */
+declare function notConverted(mirth: string, why: string): any;

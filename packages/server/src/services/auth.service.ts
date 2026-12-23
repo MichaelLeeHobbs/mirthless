@@ -1,9 +1,10 @@
 import { verifyPassword } from '../lib/password.js';
+import { checkOwnPassword, type CheckedPassword } from '../lib/own-password.js';
 import { hashToken } from '../lib/token-hash.js';
 import { tryCatch, type Result } from 'stderr-lib';
 import { ServiceError } from '../lib/service-error.js';
 import { db, type DbTransaction } from '../lib/db.js';
-import { users, sessions } from '../db/schema/index.js';
+import { users, sessions, userIdentities } from '../db/schema/index.js';
 import { queryUserStanding, roleLabel } from '../lib/principal.js';
 import { changedSince, lockedOutError, FAILED_ATTEMPT_REASON, recordFailedAttempt, stillAsChecked, type ChangedSince } from '../lib/account-lock.js';
 import { and, eq, or } from 'drizzle-orm';
@@ -104,7 +105,33 @@ async function openSession(
 
   const response = await currentUserResponse(tx, user.id);
   if (!response) throw new ServiceError('INTERNAL', 'The user could not be read');
-  return { user: response, ...(await createTokens(tx, user.id, metadata)) };
+  return { user: response, ...(await createTokens(tx, user.id, metadata, now)) };
+}
+
+export interface Identity {
+  readonly issuer: string;
+  readonly subject: string;
+}
+
+export type LinkedSignIn = LoginResult | { readonly refused: 'unknown_identity' | 'account_disabled'; readonly userId: string | null };
+
+/** The link is read again under the user's row: whoever removes one takes that row first, and then ends the sessions. */
+async function openLinkedSession(tx: DbTransaction, { issuer, subject }: Identity, checkedAt: Date | null, metadata: SessionMetadata | undefined): Promise<LinkedSignIn> {
+  const isTheirs = and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject));
+  const [linked] = await tx.select({ userId: userIdentities.userId }).from(userIdentities).where(isTheirs);
+  if (!linked) return { refused: 'unknown_identity', userId: null };
+  const [user] = await tx.select({ id: users.id, enabled: users.enabled }).from(users)
+    .where(and(eq(users.id, linked.userId), eq(users.kind, USER_KIND.PERSON))).for('no key update');
+  const [still] = await tx.select({ id: userIdentities.id }).from(userIdentities).where(and(isTheirs, eq(userIdentities.userId, linked.userId)));
+  if (!user || !still) return { refused: 'unknown_identity', userId: null };
+  if (!user.enabled) return { refused: 'account_disabled', userId: user.id };
+
+  const now = new Date();
+  // The count of wrong passwords and the lock stay: they are about the password.
+  await tx.update(users).set({ lastLoginAt: now, updatedAt: now }).where(eq(users.id, user.id));
+  const response = await currentUserResponse(tx, user.id);
+  if (!response) throw new ServiceError('INTERNAL', 'The user could not be read');
+  return { user: response, ...(await createTokens(tx, user.id, metadata, checkedAt !== null && checkedAt > now ? now : checkedAt)) };
 }
 
 const REFUSED_SINCE: Readonly<Record<ChangedSince, () => ServiceError>> = {
@@ -113,7 +140,7 @@ const REFUSED_SINCE: Readonly<Record<ChangedSince, () => ServiceError>> = {
   password_changed: () => new ServiceError('INVALID_CREDENTIALS', 'Invalid credentials'),
 };
 
-async function createTokens(tx: DbTransaction, userId: string, metadata: SessionMetadata | undefined): Promise<AuthTokens> {
+async function createTokens(tx: DbTransaction, userId: string, metadata: SessionMetadata | undefined, checkedAt: Date | null): Promise<AuthTokens> {
   const refreshToken = signRefreshToken({ userId });
 
   // The session ends when the token does, so JWT_REFRESH_EXPIRES_IN sets both.
@@ -127,6 +154,7 @@ async function createTokens(tx: DbTransaction, userId: string, metadata: Session
       userAgent: metadata?.userAgent,
       ipAddress: metadata?.ipAddress,
       lastUsedAt: new Date(),
+      checkedAt,
       expiresAt,
     })
     .returning({ id: sessions.id });
@@ -149,12 +177,22 @@ async function renewSession(tx: DbTransaction, refreshToken: string, metadata: S
 
   // Of two concurrent refreshes with the same token, only one gets the row
   // back, so a token works once (#174).
-  const [session] = await tx.delete(sessions).where(isThisSession).returning({ expiresAt: sessions.expiresAt });
+  const [session] = await tx.delete(sessions).where(isThisSession).returning({ expiresAt: sessions.expiresAt, checkedAt: sessions.checkedAt });
   if (!session || session.expiresAt < new Date()) return null;
 
   // A disabled or deleted user must not be able to keep rotating tokens.
   const user = await currentUserResponse(tx, found.userId);
-  return user === null ? null : { user, ...(await createTokens(tx, found.userId, metadata)) };
+  return user === null ? null : { user, ...(await createTokens(tx, found.userId, metadata, session.checkedAt)) };
+}
+
+/** Null once the session has it. The user's row comes first, as in a reset, which then either ends the session or waits. */
+async function confirmSession(tx: DbTransaction, user: CheckedPassword, sessionId: string): Promise<ChangedSince | 'session_ended' | null> {
+  const now = new Date();
+  const [same] = await tx.select({ id: users.id }).from(users).where(stillAsChecked(user, now)).for('no key update');
+  if (!same) return changedSince(tx, user.id, now);
+  const confirmed = await tx.update(sessions).set({ checkedAt: now })
+    .where(and(eq(sessions.id, sessionId), eq(sessions.userId, user.id))).returning({ id: sessions.id });
+  return confirmed.length === 0 ? 'session_ended' : null;
 }
 
 export class AuthService {
@@ -210,6 +248,11 @@ export class AuthService {
     });
   }
 
+  /** For an identity that the provider verified, never for anything a browser says. `checkedAt`: when the provider asked the person, if it said so. */
+  static async signInLinked(identity: Identity, checkedAt: Date | null, metadata: SessionMetadata): Promise<Result<LinkedSignIn>> {
+    return tryCatch(() => db.transaction((tx) => openLinkedSession(tx, identity, checkedAt, metadata)));
+  }
+
   /**
    * The new session records the client details of the request doing the
    * rotation. Returns the user as they are now, so the web picks up a role
@@ -229,6 +272,25 @@ export class AuthService {
       const renewed = await db.transaction((tx) => renewSession(tx, refreshToken, metadata));
       if (renewed === null) throw new ServiceError('UNAUTHORIZED', 'Invalid refresh token');
       return renewed;
+    });
+  }
+
+  /**
+   * The person of a session proves again who they are (D-631). UNAUTHORIZED when
+   * the session is no longer there: a refresh sent at the same time replaced it.
+   */
+  static async reauthenticate(userId: string, sessionId: string, password: string, ipAddress: string | null): Promise<Result<void>> {
+    return tryCatch(async () => {
+      const refused = (reason: string): void => {
+        emitAuditEvent({ action: AUDIT_ACTION.REAUTHENTICATION_FAILED, outcome: 'FAILURE', userId, ipAddress, attributes: { reason } });
+      };
+      const user = await checkOwnPassword(userId, password, refused);
+      const why = await db.transaction((tx) => confirmSession(tx, user, sessionId));
+      if (why !== null) {
+        refused(why);
+        throw why === 'account_locked' ? lockedOutError() : new ServiceError('UNAUTHORIZED', 'Session expired or revoked');
+      }
+      emitAuditEvent({ action: AUDIT_ACTION.REAUTHENTICATED, outcome: 'SUCCESS', userId, ipAddress, attributes: { method: 'password' } });
     });
   }
 
