@@ -14,6 +14,8 @@ export default defineConfig({
   timeout: 30_000,
   use: {
     baseURL: 'http://localhost:5173',
+    // The theme then animates nothing: a click on a menu that still opens can be lost (D-562).
+    contextOptions: { reducedMotion: 'reduce' },
     // Every test is recorded, also one that passes. With screenshots the run took half as long again.
     trace: { mode: 'retain-on-failure', screenshots: false },
   },

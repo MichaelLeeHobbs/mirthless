@@ -54,6 +54,8 @@ The repository is public, and so is the artifact. A trace holds what the specs t
 
 The trace has no screenshots, only the page's own content at each step. Playwright records every test and throws the trace away when it passes, and with screenshots its step took 267 s rather than 179 s on average, over three jobs each ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/51305968794)). Without them there was no measurable cost.
 
+The specs run with `prefers-reduced-motion`, under which the theme switches motion off, so no step meets a menu or dialog that still moves (D-562). A check of an animation itself has to ask for `no-preference` in its own context.
+
 ## The required check
 
 `ci-ok` needs every other job and runs even when they fail. It passes when each job passed or was skipped and fails when any failed or was cancelled. A skipped job never reports a status, so branch protection on `main` requires `ci-ok` alone, not the individual jobs. The check must come from the GitHub Actions app. A branch need not be up to date with `main` to merge; the full run on every push to `main` catches what two green pull requests break together. Force pushes to `main` and deleting it are blocked. Admins can still merge past a red `ci-ok`, for an emergency.
