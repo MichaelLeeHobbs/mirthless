@@ -36,10 +36,10 @@ import { conversionHold, dataTypes, mirthDataType, returnWarnings, templateHold,
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
 import { RESPONDS_ON_RECEIPT, destinationRunHolds, destinationRunWarnings, queueThreads, runWarnings, splitsBatches, storageHolds, storageSettings } from './mirth-running.js';
 import {
-  filterOf, iteratorRule, unrunnableStepWarnings, responseTransformer, responseTransformerWarnings, transforms, transformerSteps, type ConvertedSteps,
+  filterOf, filterRule, unrunnableStepWarnings, responseTransformer, responseTransformerWarnings, transforms, transformerSteps, type ConvertedSteps,
 } from './mirth-steps.js';
 import { ruleType, scriptElements } from './mirth-elements.js';
-import { RULE_BUILDER_CONDITION, ruleComparisons } from './mirth-rules.js';
+import { builderProblem, builderSettings, type BuilderSettings, type RuleFields } from './mirth-rules.js';
 import { tcpListenerHold, tcpListenerProperties, tcpListenerWarnings, tcpSenderHold, tcpSenderProperties, tcpSenderWarnings } from './mirth-tcp.js';
 import { destinationGroup, getBoolean, getNestedRecord, getNumber, getString, numberOrReference, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 import { withCopies } from '../lib/import-copies.js';
@@ -1188,7 +1188,10 @@ function databaseWarnings(propsNode: Record<string, unknown>, vendor: unknown, c
     warnings.push(`Channel "${channelName}": the ${connector}'s ${unreadable}; fill in the database type, host, port and database by hand before deploying, and check what the URL says of TLS`);
   }
   if (typeof vendor === 'string' && !RUNNABLE_DB_VENDORS.has(vendor)) {
-    warnings.push(`Channel "${channelName}": the ${connector} uses ${vendor}, which GalvaniGraph cannot connect to (PostgreSQL and MySQL/MariaDB only); it will not deploy`);
+    warnings.push(`Channel "${channelName}": the ${connector} uses ${vendor}, which GalvaniGraph cannot connect to (PostgreSQL, MySQL/MariaDB and SQL Server only); it will not deploy`);
+  }
+  if (vendor === DATABASE_VENDOR.SQLSERVER) {
+    warnings.push(`Channel "${channelName}": of the URL of the ${connector}, only the host, port and database are imported; check its other options, and turn TLS on for the connector if the URL asks for encryption`);
   }
   warnings.push(...databaseUrlWarnings(propsNode, connector, channelName));
   if (getBoolean(propsNode, 'useScript', false)) {
@@ -1202,7 +1205,7 @@ const DB_UPDATE_MODE: Readonly<Record<string, string>> = { '1': 'NEVER', '2': 'O
 
 /**
  * The vendor is the URL's scheme (MariaDB speaks MySQL's protocol). One with no driver here
- * (sqlserver, oracle) is kept, so the deploy refuses it by name and the preview warns (see
+ * (oracle) is kept, so the deploy refuses it by name and the preview warns (see
  * {@link databaseWarnings}). Queries keep their `${name}` parameters, which bind from the
  * row and then the script maps (reader), or from the message (writer).
  */
@@ -1470,13 +1473,15 @@ function extractFilterFromConnector(
       condition: getString(rule, 'condition'),
       values: stringList(rule['values']),
     };
-    if (base.type === 'ITERATOR') {
-      const { script, own, refused: why } = iteratorRule(rule, getNestedRecord(connector, 'transformer') ?? {}, reading);
-      sink.ownText.set(script, own);
-      if (why !== null && base.enabled) refused.push(why);
-      return { ...base, type: 'JAVASCRIPT', script };
-    }
-    return base.type === 'RULE_BUILDER' ? { ...base, ...ruleBuilderRule(base, sink) } : base;
+    const { type } = base;
+    if (type !== 'ITERATOR' && type !== 'RULE_BUILDER') return base;
+    const settings = builderSettings(rule);
+    const problem = type === 'RULE_BUILDER' ? builderProblem(settings) : null;
+    if (problem !== null) return { ...base, ...unfinishedRule(base, settings, problem, sink) };
+    const { fields, own, refused: why } = filterRule(type, rule, getNestedRecord(connector, 'transformer') ?? {}, reading);
+    if (fields.script !== null) sink.ownText.set(fields.script, own);
+    if (why !== null && base.enabled) refused.push(why);
+    return { ...base, ...fields };
   });
 
   if (rules.length === 0) return null;
@@ -1484,72 +1489,18 @@ function extractFilterFromConnector(
   return { filter: { connectorId: null, metaDataId, rules }, refused };
 }
 
-type RuleBuilderFields = Pick<ChannelExportEntry['filters'][number]['rules'][number], 'type' | 'script' | 'field' | 'condition' | 'values'>;
-
-interface MirthRule {
+interface ScriptRule {
   readonly enabled: boolean;
   readonly name: string | null;
   readonly script: string | null;
-  readonly field: string | null;
-  readonly condition: string | null;
-  readonly values: readonly string[];
 }
 
-/**
- * A Mirth Rule Builder rule, whose field and values are JavaScript
- * expressions. An MSH field (`msg['MSH']['MSH.9']['MSH.9.1'].toString()`)
- * compared with quoted text becomes an engine Rule Builder rule, with no
- * values read as Mirth's comparison with empty text; any other expression
- * becomes the JavaScript Mirth itself generates, which the script check reads
- * like any other. A legacy rule that carries only its generated script keeps
- * it. An enabled rule with no field or an unknown condition stays a Rule
- * Builder rule the deploy refuses, with a preview warning.
- */
-function ruleBuilderRule(rule: MirthRule, sink: WarningSink): RuleBuilderFields {
-  const field = rule.field?.trim() ?? '';
+/** One with nothing to compare fails in Mirth too: a rule with fields that the deploy refuses. An old one may have only its script. */
+function unfinishedRule(rule: ScriptRule, settings: BuilderSettings, problem: string, sink: WarningSink): RuleFields {
+  const { field, condition, values } = settings;
   if (field === '' && rule.script) return { type: 'JAVASCRIPT', script: rule.script, field: null, condition: null, values: [] };
-  const condition = RULE_BUILDER_CONDITION[rule.condition ?? ''];
-  if (field === '' || condition === undefined) {
-    if (rule.enabled) {
-      sink.warnings.push(`Channel "${sink.channelName}": Rule Builder rule "${rule.name ?? ''}" has ${field === '' ? 'no field' : `the unknown condition "${rule.condition ?? ''}"`}; it will not deploy until it is rewritten`);
-    }
-    return { type: 'RULE_BUILDER', script: null, field, condition: rule.condition, values: [...rule.values] };
-  }
-  const path = hl7FieldPath(field);
-  const texts = rule.values.map(quotedText);
-  const literals = texts.filter((t): t is string => t !== null);
-  if (path !== null && literals.length === texts.length) {
-    const values = condition.endsWith('EXISTS') ? [] : literals.length > 0 ? literals : [''];
-    return { type: 'RULE_BUILDER', script: null, field: path, condition, values };
-  }
-  return { type: 'JAVASCRIPT', script: mirthRuleScript(field, rule.condition ?? '', rule.values), field: null, condition: null, values: [] };
-}
-
-/** `msg['SEG']['SEG.n']...` with an optional `.toString()`: the bracketed names. */
-const E4X_FIELD = /^msg((?:\[\s*(?:'[^'\\]+'|"[^"\\]+")\s*\])+)(?:\.toString\(\))?$/;
-
-/**
- * The HL7 path (`MSH.9.1`) of an E4X field in MSH, or null. Only MSH: it
- * occurs once and its fields do not repeat, so the engine's first-occurrence
- * read agrees with Mirth's. In other segments a segment or field can repeat,
- * where Mirth's comparison sees every repetition.
- */
-function hl7FieldPath(field: string): string | null {
-  const brackets = E4X_FIELD.exec(field)?.[1];
-  if (brackets === undefined) return null;
-  const names = [...brackets.matchAll(/\[\s*['"]([^'"]+)['"]\s*\]/g)].map((m) => m[1] ?? '');
-  const last = names[names.length - 1] ?? '';
-  return names[0] === 'MSH' && last.startsWith('MSH.') ? last : null;
-}
-
-function quotedText(value: string): string | null {
-  return /^(['"])([^'"\\]*)\1$/.exec(value.trim())?.[2] ?? null;
-}
-
-/** The script Mirth's RuleBuilderRule.getScript generates for a field, condition and values. */
-function mirthRuleScript(field: string, condition: string, values: readonly string[]): string {
-  const { tests, join } = ruleComparisons(field, condition, values);
-  return `if(${tests.join(` ${join} `)}) {\n\treturn true;\n}\nreturn false;`;
+  if (rule.enabled) sink.warnings.push(`Channel "${sink.channelName}": Rule Builder rule "${rule.name ?? ''}" has ${problem}; it will not deploy until it is rewritten`);
+  return { type: 'RULE_BUILDER', script: null, field, condition: condition === '' ? null : condition, values: [...values] };
 }
 
 interface ConvertedTransformers {

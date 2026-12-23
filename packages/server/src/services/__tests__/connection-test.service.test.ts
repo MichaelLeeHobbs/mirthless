@@ -447,17 +447,18 @@ describe('ConnectionTestService', () => {
       expect(mockPoolCreate.mock.calls[1]![0]).toMatchObject({ user: '', password: '', tls: false });
     });
 
-    it('connects to MySQL with the MySQL pool, and refuses a database with no driver', async () => {
+    it('connects with the pool of the database, and refuses a database with no driver', async () => {
       await ConnectionTestService.testConnection('DATABASE', 'DESTINATION', { ...DATABASE_DESTINATION, vendor: 'mysql' });
       expect(mockPoolVendor).toHaveBeenCalledWith('mysql');
 
-      const refused = await ConnectionTestService.testConnection('DATABASE', 'DESTINATION', { ...DATABASE_DESTINATION, vendor: 'sqlserver' });
-      expect(refused.error?.message).toContain('vendor: database "sqlserver" is not supported (PostgreSQL and MySQL are)');
+      const refused = await ConnectionTestService.testConnection('DATABASE', 'DESTINATION', { ...DATABASE_DESTINATION, vendor: 'oracle' });
+      expect(refused.error?.message).toContain('vendor: database "oracle" is not supported (PostgreSQL, MySQL and SQL Server are)');
       expect(mockPoolVendor).toHaveBeenCalledTimes(1);
     });
 
     it.each([
       [{ vendor: 'mysql' }, 3306],
+      [{ vendor: 'sqlserver' }, 1433],
       [{ vendor: 'postgresql' }, 5432],
       [{}, 5432],
       [{ port: 5433 }, 5433],

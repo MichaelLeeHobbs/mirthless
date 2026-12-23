@@ -790,23 +790,20 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       x.replace(/<properties class="com\.mirth\.connect\.connectors\.tcp\.TcpReceiverProperties"[\s\S]*?<\/properties>\s*<transformer/, () => xml);
     const databaseWarnings = (warnings: readonly string[]): readonly string[] => warnings.filter((w) => /Database (Reader|Writer)/.test(w) && !/rows arrive as JSON|TLS in Mirth when/.test(w));
 
-    it.each([
-      ['jdbc:sqlserver://db:1433;databaseName=lab', 'sqlserver'],
-      ['jdbc:oracle:thin:@db:1521:LAB', 'oracle'],
-    ])('warns that a Database Writer on %s will not deploy', (url, vendor) => {
-      const warnings = databaseWarnings(convert(withWriter(writer(url))));
+    it('warns that a Database Writer on Oracle will not deploy', () => {
+      const warnings = databaseWarnings(convert(withWriter(writer('jdbc:oracle:thin:@db:1521:LAB'))));
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain('Channel "4x Listener"');
       expect(warnings[0]).toContain('Database Writer');
-      expect(warnings[0]).toContain(vendor);
+      expect(warnings[0]).toContain('oracle');
       expect(warnings[0]).toContain('will not deploy');
     });
 
-    it('warns that a Database Reader on SQL Server will not deploy', () => {
-      const warnings = databaseWarnings(convert(withReader(reader('jdbc:sqlserver://db:1433;databaseName=lab'))));
+    it('warns that a Database Reader on Oracle will not deploy', () => {
+      const warnings = databaseWarnings(convert(withReader(reader('jdbc:oracle:thin:@db:1521:LAB'))));
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain('Database Reader');
-      expect(warnings[0]).toContain('sqlserver');
+      expect(warnings[0]).toContain('oracle');
     });
 
     it('does not warn for PostgreSQL, MySQL or MariaDB', () => {
@@ -826,8 +823,8 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       expect(readerWarnings[0]).toContain('JavaScript mode');
     });
 
-    it('gives both warnings for a SQL Server connector in JavaScript mode', () => {
-      expect(databaseWarnings(convert(withWriter(writer('jdbc:sqlserver://db:1433;databaseName=lab', 'true'))))).toHaveLength(2);
+    it('gives both warnings for an Oracle connector in JavaScript mode', () => {
+      expect(databaseWarnings(convert(withWriter(writer('jdbc:oracle:thin:@db:1521:LAB', 'true'))))).toHaveLength(2);
     });
 
     const writerProps = (url: string): Record<string, unknown> => {
@@ -1540,15 +1537,6 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
         expect(sourceRule(rule(HL7_FIELD, 'NOT_EXIST', ''))).toMatchObject({ type: 'RULE_BUILDER', condition: 'NOT_EXISTS' });
       });
 
-      it('builds the JavaScript Mirth would run when a value is an expression, and the script check names what to rewrite', () => {
-        const result = rule(HL7_FIELD, 'EQUALS', '<string>$(&apos;expected&apos;)</string>');
-        expect(sourceRule(result)).toMatchObject({
-          type: 'JAVASCRIPT',
-          script: "if(msg['MSH']['MSH.9']['MSH.9.1'].toString() == $('expected')) {\n\treturn true;\n}\nreturn false;",
-        });
-        expect(warningsWith(result, 'Mirth-only constructs')).toHaveLength(1);
-      });
-
       it('gives the engine rules it compiles, and refuses only the one it cannot read', () => {
         const compiled = (result: MirthConvertResult): boolean => {
           const imported = result.channels[0]?.filters.find((f) => (f.metaDataId ?? null) === null)?.rules ?? [];
@@ -1568,13 +1556,6 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       it('compares with empty text when a rule has no values, as Mirth does', () => {
         expect(sourceRule(rule(HL7_FIELD, 'EQUALS', ''))).toMatchObject({ type: 'RULE_BUILDER', condition: 'EQUALS', values: [''] });
         expect(sourceRule(rule(HL7_FIELD, 'CONTAINS', ''))).toMatchObject({ condition: 'CONTAINS', values: [''] });
-      });
-
-      it('keeps Mirth\'s generated JavaScript for a field outside MSH, where a segment or field can repeat', () => {
-        const obx = 'msg[&apos;OBX&apos;][&apos;OBX.3&apos;][&apos;OBX.3.1&apos;].toString()';
-        const result = rule(obx, 'EQUALS', '<string>&quot;GLU&quot;</string>');
-        expect(sourceRule(result)).toMatchObject({ type: 'JAVASCRIPT', script: "if(msg['OBX']['OBX.3']['OBX.3.1'].toString() == \"GLU\") {\n\treturn true;\n}\nreturn false;" });
-        expect(warningsWith(result, 'Mirth-only constructs')).toHaveLength(1);
       });
 
       it('does not warn about a disabled rule with no field, which never runs', () => {

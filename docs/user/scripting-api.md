@@ -60,6 +60,12 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
   `JSON.stringify` makes them, and a warning in the [script log](#logging) names the first place,
   such as `msg.dose is NaN`.
 
+### Rule Builder rules
+
+A Rule Builder rule compares one field of the message with values, without a script. The field is a path: `PV1.2.1` in HL7, `patient.id` in JSON. In HL7 v2 an empty field counts as missing, the spaces around the text are left out, a component is read whole, with its subcomponents (`PID.3.4` of `123^^^HOSP&1.2&ISO` is `HOSP&1.2&ISO`, and `PID.3.4.1` is `HOSP`), and a field that repeats, with no number, gives the first that has a value, as the source field of a [Mapper step](#mapper-steps) does. To ask about every result of a message, write a script rule: `return msg.segments('OBX').some((obx) => obx.get('OBX.3.1') === 'GLU');`
+
+A rule imported from Mirth is a script when its field can have several values, because Mirth compares the XML of all of them ([Mirth compatibility](capabilities.md)).
+
 ### Mapper steps
 
 A Mapper step puts one field of the message in a map without a script, for a template such as `${mrn}` or a later script to use.
@@ -302,6 +308,17 @@ Some senders write a hex escape as a Unicode code point instead: `\X2019\` for `
 
 Every number in a path counts from 1, as in the HL7 spec: `PID.3[2]` is the 2nd repetition and `OBX[2]` the 2nd OBX segment. Mirth's E4X indexes count from 0, so when porting a script, Mirth's `[n]` becomes `[n+1]`: `msg['PID']['PID.3'][1]` is `msg.getRaw('PID.3[2]')`, and `msg['OBX'][1]['OBX.5']` is `msg.get('OBX[2].5')`.
 
+### Find the path of a value
+
+The message browser shows a stored HL7 message field by field, each with the path that `get`, `getRaw` and `getText` take, and the source field of a [Mapper](#mapper-steps) or [Message Builder](#message-builder-steps) step. Open a message, choose the stage (**Raw**, **Transformed**, **Sent**) and:
+
+- Type in **Find a field**: a path (`PID.5`, `OBX[2].5.1`, also `PID-5`), a part of a field's name (`birth`), or a part of a value.
+- Select a path to copy it. The button at the end of a row copies the value as `getText` returns it; on a row whose components follow in rows of their own, it copies what `getRaw` returns.
+- Turn on **Empty fields** to see the fields between the filled ones too.
+- Choose **Text** for the message as it is stored, with the end of each line, and any character that would not be seen, made visible. The copy button there copies it unchanged.
+
+Of 33 segments, the viewer shows the names of the fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
+
 ### `createACK(originalRaw, ackCode, textMessage?)`
 Builds an HL7 ACK for the original message. `ackCode` is the acknowledgment code
 (e.g. `AA`, `AE`, `AR`); `textMessage` is optional and goes in MSA-3. The ACK swaps the
@@ -360,8 +377,8 @@ Check the number first, and pass `null` for an empty value. A parameter of `dbQu
 ## Data Sources
 
 `dbQuery(dataSourceName, sql, params?)` runs a parameterized query against a **Data Source** —
-a database connection profile an admin defines under **Data Sources** in the admin UI (host,
-port, database, user, password). Credentials live server-side, encrypted at rest; scripts never
+a database connection profile an admin defines under **Data Sources** in the admin UI (database
+type, host, port, database, user, password). The database is PostgreSQL or Microsoft SQL Server. Credentials live server-side, encrypted at rest; scripts never
 see them and can only reach configured sources.
 
 ```js
@@ -370,13 +387,32 @@ const [order] = await dbQuery('reporting-db',
   [accession]);
 ```
 
-- **Parameterized only** — pass values as `params` (`$1, $2, …`); never build SQL by string
-  concatenation.
+- **Parameterized only** — pass values as `params` (`$1, $2, …` for PostgreSQL, `@p1, @p2, …` for
+  SQL Server); never build SQL by string concatenation.
 - **Read-only by default** — a data source rejects writes unless an admin marks it read-write.
 - Bounded by a per-source statement timeout and a max-rows cap (a larger result set fails loud).
 - Dates, times and large numbers come back as text, as they stand in a DATABASE source's message
   ([connector reference](connector-reference.md#database-what-it-does)).
-- PostgreSQL only in v1.
+
+On SQL Server:
+
+```js
+const [order] = await dbQuery('lis-orders',
+  'SELECT TOP (1) id, status FROM orders WHERE accession = @p1 ORDER BY created_at DESC',
+  [accession]);
+```
+
+- The login is a SQL Server login, not a Windows one. For a named instance, the host is `server\INSTANCE`.
+- A read-only data source takes one `SELECT`, which may start with `WITH`. It refuses a stored procedure, several statements and
+  `DECLARE`, also when they only read, and `NEXT VALUE FOR`, `OPENQUERY`, `OPENROWSET` and `OPENDATASOURCE`, which can change
+  something from inside a `SELECT`: mark the data source read-write for those, and give it a login that may do no more
+  than it needs. `FOR JSON` and `FOR XML` go in a subquery: `SELECT (SELECT id FROM orders FOR JSON PATH) AS orders`.
+- A value arrives as text, but for `true` and `false`, and SQL Server converts it to the type of the column it is
+  compared with. Where it must be a whole number, say so: `TOP (CAST(@p1 AS int))`.
+  Bytes go as hex text: `CONVERT(varbinary(max), @p1, 2)`.
+- A parameter that the SQL does not use is an error, so `'@p1'` in quotes is one too.
+- A read-write data source runs a text of several statements without a transaction, unless the text begins and ends one.
+  It returns the rows of the first result.
 
 ## Collections
 

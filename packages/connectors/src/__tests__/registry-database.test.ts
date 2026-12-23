@@ -36,8 +36,8 @@ describe('registry DATABASE factories', () => {
   });
 
   it('refuse a database with no driver, naming it', () => {
-    expect(() => createDestinationConnector('DATABASE', { vendor: 'sqlserver', host: 'db', database: 'lab', query: 'SELECT 1' }))
-      .toThrow(/database "sqlserver" is not supported/);
+    expect(() => createDestinationConnector('DATABASE', { vendor: 'oracle', host: 'db', database: 'lab', query: 'SELECT 1' }))
+      .toThrow(/database "oracle" is not supported/);
   });
 
   it('refuse a TLS setting that is not a switch, rather than connecting in plaintext', () => {

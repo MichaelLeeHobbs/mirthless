@@ -1,5 +1,6 @@
 import { DATABASE_VENDOR, type DatabaseVendor } from './database-vendor.js';
 import { RUN_COMMENT, SELECTS, codeOnly, wordsOnly } from './lock-clause.js';
+import { isOneSelect } from './sqlserver-locks.js';
 
 const OWN_LOCK = /\bfor\s+(?:no\s+key\s+)?update\b/gi;
 /** INTO also for SELECT ... INTO. As a column's name such a word is only a doubt. */
@@ -23,7 +24,7 @@ const EVERYWHERE: readonly string[] = [
   ...words('position reverse format md5 ascii abs round ceil ceiling floor mod power sqrt sign'),
 ];
 /** What may stand before a parenthesis in a query that only reads. Any other word may be a function that writes. */
-const HARMLESS: Readonly<Record<DatabaseVendor, ReadonlySet<string>>> = {
+const HARMLESS: Readonly<Record<Exclude<DatabaseVendor, 'sqlserver'>, ReadonlySet<string>>> = {
   [DATABASE_VENDOR.POSTGRESQL]: new Set([
     ...EVERYWHERE,
     ...words('materialized filter group within sets rollup cube array row character float bit array_agg string_agg json_agg jsonb_agg bool_and bool_or'),
@@ -38,7 +39,23 @@ const HARMLESS: Readonly<Record<DatabaseVendor, ReadonlySet<string>>> = {
   ]),
 };
 
-function mayCallAWriter(code: string, vendor: DatabaseVendor): boolean {
+/**
+ * A function of SQL Server cannot write, but for what runs on another server, and a sequence counts on. FOR XML and FOR
+ * JSON make one value of all rows, which the limit of a poll would cut. A sign is what `codeOnly` did not recognise.
+ */
+const SQLSERVER_DOUBTS = /\bnext\s+value\s+for\b|\bopen(?:query|rowset|datasource)\b|\bfor\s+(?:xml|json|browse)\b|['"[\]]|\/\*|\*\//i;
+const CAN_CHANGE = /\bnext\s+value\s+for\b|\bopen(?:query|rowset|datasource)\s*\(/i;
+
+/** Whether a text for SQL Server starts as a query, and has nothing that changes something from inside one. */
+export function isReadingSelect(query: string): boolean {
+  const code = codeOnly(query, DATABASE_VENDOR.SQLSERVER);
+  return /^[\s(]*(?:select|with)\b/i.test(code) && !CAN_CHANGE.test(code);
+}
+
+/** A SELECT that sets variables gives no rows. */
+const QUERY_STATEMENT = /^[\s(]*(?:with|select(?!\s+(?:(?:all|distinct)\s+)?(?:top\s*(?:\([^()]*\)|\d+)\s*(?:percent\s+)?)?@[\w$#@]+\s*[-+*/%&|^]?=))\b/i;
+
+function mayCallAWriter(code: string, vendor: keyof typeof HARMLESS): boolean {
   return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) => qualified !== undefined || !HARMLESS[vendor].has(word.toLowerCase()));
 }
 
@@ -95,15 +112,18 @@ export interface Unpollable {
  * a lock, unless the text has one. Marking all rows once reads through a cursor on PostgreSQL.
  */
 export function unpollable(query: string, vendor: DatabaseVendor, marks: 'EACH_ROW' | 'ONCE'): Unpollable | null {
+  // SQL Server runs any statement in either mode: a lock is added to a SELECT only.
+  if (vendor === DATABASE_VENDOR.SQLSERVER) return null;
   const code = codeOnly(query, vendor);
   if (marks === 'ONCE' ? vendor === DATABASE_VENDOR.MYSQL : HAS_OWN_LOCK.test(wordsOnly(query, vendor))) return null;
   const word = statementWord(query, code, vendor);
   return word === null ? null : { word, whatWorks: whatWorks(word, vendor) };
 }
 
-/** Whether there is surely a second statement. */
+/** Whether there is surely a second statement; on SQL Server, where a poll can run several, a second one that returns rows. */
 export function hasSecondStatement(query: string, vendor: DatabaseVendor): boolean {
   const code = codeOnly(query, vendor);
+  if (vendor === DATABASE_VENDOR.SQLSERVER) return code.split(';').filter((statement) => QUERY_STATEMENT.test(statement) && !WRITES.test(statement)).length > 1;
   return NEXT_STATEMENT.test(code) && !UNREAD.test(code);
 }
 
@@ -112,6 +132,10 @@ export function hasSecondStatement(query: string, vendor: DatabaseVendor): boole
  * at the next poll (D-563). In doubt false. It cannot see a function that a view, an operator or a cast calls.
  */
 export function readsOnly(query: string, vendor: DatabaseVendor): boolean {
+  if (vendor === DATABASE_VENDOR.SQLSERVER) {
+    const text = codeOnly(query, vendor);
+    return isOneSelect(text) && !SQLSERVER_DOUBTS.test(text);
+  }
   if (vendor === DATABASE_VENDOR.MYSQL && RUN_COMMENT.test(query)) return false;
   const code = codeOnly(query, vendor).replace(OWN_LOCK, ' ');
   return SELECTS.test(code) && ![NEXT_STATEMENT, WRITES, UNREAD].some((doubt) => doubt.test(code)) && !mayCallAWriter(code, vendor);
