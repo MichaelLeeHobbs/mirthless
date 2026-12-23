@@ -30,17 +30,6 @@ const NO_IDLE_LIMIT = "SELECT set_config(name, '0', true) FROM pg_settings WHERE
 /** PostgreSQL's code for a write to a row that changed after the transaction's snapshot. */
 export const SNAPSHOT_CONFLICT = '40001';
 
-/**
- * Whether the server itself refused what failed, a COMMIT too, so that nothing of the transaction is kept. False
- * when no answer came, or one that leaves it open: PostgreSQL's 08, 40003 and 57P are a lost or ended connection.
- */
-export function isRefusedByServer(error: Error): boolean {
-  const { code } = error as { readonly code?: unknown };
-  if (typeof code !== 'string') return false;
-  if (code.startsWith('ER_')) return code !== 'ER_SERVER_SHUTDOWN';
-  return /^(?=.*\d)[0-9A-Z]{5}$/.test(code) && !/^(?:08|40003|57P)/.test(code);
-}
-
 export interface ConnectorConnection {
   readonly host: string;
   readonly port: number;

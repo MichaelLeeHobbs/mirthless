@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseReceiver, ROW_FORMAT, UPDATE_MODE, type DatabaseReceiverConfig } from '../database-receiver.js';
-import { SNAPSHOT_CONFLICT, isRefusedByServer, type DatabasePool, type ReadingTx } from '../connection-pool.js';
+import { SNAPSHOT_CONFLICT, type DatabasePool, type ReadingTx } from '../connection-pool.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
 
 interface Row { readonly id: number; readonly name?: string; readonly ack?: number }
@@ -59,15 +59,6 @@ function table(rows: Row[], batch = 1_000) {
 }
 
 const numbered = (from: number, to: number): Row[] => Array.from({ length: to - from + 1 }, (_, i) => ({ id: from + i }));
-
-describe('isRefusedByServer', () => {
-  it.each([
-    ['23503', true], [SNAPSHOT_CONFLICT, true], ['ER_LOCK_DEADLOCK', true],
-    ['08006', false], ['40003', false], ['57P01', false], ['ER_SERVER_SHUTDOWN', false], ['ECONNRESET', false], ['EPIPE', false], ['PROTOCOL_CONNECTION_LOST', false], [undefined, false],
-  ])('takes %s as %s', (code, refused) => {
-    expect(isRefusedByServer(Object.assign(new Error('x'), { code }))).toBe(refused);
-  });
-});
 
 describe('A database source that marks once per poll', () => {
   let receiver: DatabaseReceiver;

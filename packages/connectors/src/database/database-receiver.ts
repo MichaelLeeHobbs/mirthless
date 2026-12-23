@@ -1,10 +1,11 @@
 import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure, variableNames } from '../base.js';
-import { SNAPSHOT_CONFLICT, isRefusedByServer, toPoolConfig, type DatabasePool, type ReadingTx, type TxQuery } from './connection-pool.js';
+import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type ReadingTx, type TxQuery } from './connection-pool.js';
 import { appendLockClause, skipsLockedRows, unheldRowsReason, withSkippedRows } from './lock-clause.js';
 import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
+import { isRefusedStatement } from './refused-statement.js';
 import { SentRows } from './sent-rows.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
 import { namesNotInRow, updateValues, type RowVariables } from './update-values.js';
@@ -315,7 +316,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       await tx.query(this.config.updateQuery, []);
       committing = true;
     });
-    if (!committing || (!result.ok && isRefusedByServer(result.error))) return result;
+    if (!committing || (!result.ok && isRefusedStatement(result.error, this.vendor))) return result;
     // Also without an answer to the commit: a marked row that comes back must not count as sent.
     this.sent.clear();
     return result.ok ? result : { ok: false, value: null, error: stderr(new Error(COMMIT_UNANSWERED, { cause: result.error })) };
