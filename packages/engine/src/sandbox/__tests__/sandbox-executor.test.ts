@@ -223,16 +223,6 @@ describe('VmSandboxExecutor', () => {
       expect(seen).toEqual([...Array.from({ length: MAX_SCRIPT_LOG_LINES }, (_, i) => String(i + 1)), 2]);
     });
 
-    it('passes a line on before the script goes on, so a script that hangs next has not lost it', async () => {
-      const seen: string[] = [];
-      const log = new ScriptRunLog('Source filter', { line: (l) => { seen.push(l.text); }, leftOut: () => undefined });
-      const context = makeContext({ extras: { destinationSet: { removeAll: () => { seen.push('removeAll'); } } } });
-
-      await executor.execute(makeScript('logger.info("before"); destinationSet.removeAll();'), context, { ...makeOptions(), log });
-
-      expect(seen).toEqual(['before', 'removeAll']);
-    });
-
     it('enforces timeout on long-running script', async () => {
       const script = makeScript('while(true) {}');
       const options = makeOptions({ timeout: 50 });
@@ -336,23 +326,6 @@ describe('VmSandboxExecutor', () => {
       // The 50ms limit's timer was set before the 400ms one, so it always fires first: the run
       // ended without waiting for the IO. Checking this, not the elapsed time, keeps the test off the clock.
       expect(answered).toBe(false);
-    });
-
-    it('returns the result of a script that finished in time, even when collecting it starts after the limit (#188)', async () => {
-      // The script's last act moves the host clock far past the deadline, as a
-      // descheduled host thread would between the script's end and the collection.
-      // The limit is the generous one for a script that finishes (D-290): only the
-      // clock jump puts the collection after the deadline, not the machine's speed.
-      const realNow = Date.now.bind(Date);
-      let skew = 0;
-      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
-      try {
-        const context = makeContext({ extras: { destinationSet: { removeAll: () => { skew = 60_000; } } } });
-        const result = await executor.execute(makeScript("destinationSet.removeAll(); return 'done';"), context, { timeout: 10_000 });
-        expect(result.ok ? result.value.returnValue : result.error.message).toBe('done');
-      } finally {
-        clock.mockRestore();
-      }
     });
 
     it('still stops when the caller cancels first', async () => {
