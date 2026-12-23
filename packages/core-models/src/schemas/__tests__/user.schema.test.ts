@@ -94,6 +94,18 @@ describe('changeOwnPasswordSchema', () => {
 });
 
 describe('createUserSchema', () => {
+  const user = { username: 'jdoe', email: 'jdoe@example.com' };
+  const link = { issuer: 'https://login.example', subject: 'jdoe-1' };
+
+  it.each([
+    ['a password', { password: 'horse-battery-7' }, true],
+    ['a link', { link }, true],
+    ['neither', {}, false],
+    ['both', { password: 'horse-battery-7', link }, false],
+  ])('with %s for the sign-in: %j is taken: %s', (_what, signIn, taken) => {
+    expect(createUserSchema.safeParse({ ...user, ...signIn }).success).toBe(taken);
+  });
+
   it('enforces the password policy on user creation', () => {
     const result = createUserSchema.safeParse({
       username: 'jdoe',

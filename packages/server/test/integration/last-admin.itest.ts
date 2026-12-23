@@ -36,11 +36,11 @@ describeIntegration('UserService last enabled admin (real Postgres)', () => {
     await pool?.end();
   });
 
-  async function createAdmin(name: string): Promise<string> {
+  async function createAdmin(name: string, passwordHash = 'not-a-real-hash'): Promise<string> {
     const { rows } = await pool.query<{ id: string }>(
       `INSERT INTO users (username, email, password_hash, enabled)
-       VALUES ($1, $2, 'not-a-real-hash', true) RETURNING id`,
-      [name, `${name}@example.test`],
+       VALUES ($1, $2, $3, true) RETURNING id`,
+      [name, `${name}@example.test`, passwordHash],
     );
     const id = rows[0]?.id;
     if (!id) throw new Error('admin insert returned no id');
@@ -82,6 +82,22 @@ describeIntegration('UserService last enabled admin (real Postgres)', () => {
 
   it('lets only one of two admins demote the other at the same moment', async () => {
     for (let i = 0; i < ROUNDS; i++) await round(i, 'demote');
+  });
+
+  it('does not count an admin without a password, who is out while the sign-in provider is', async () => {
+    const tag = `itest-admin-sso-${String(Date.now())}`;
+    const withPassword = await createAdmin(`${tag}-a`);
+    const without = await createAdmin(`${tag}-b`, '!');
+
+    const refused = [
+      await UserService.updateUser(withPassword, { enabled: false }, without),
+      await UserService.updateUser(withPassword, { role: 'viewer' }, without),
+      await UserService.setAssignments(withPassword, [], { userId: without }),
+      await UserService.deleteUser(withPassword, without),
+    ];
+
+    expect(refused.map((r) => (r.ok ? 'done' : (r.error as { code?: string }).code))).toEqual(['CONFLICT', 'CONFLICT', 'CONFLICT', 'CONFLICT']);
+    expect((await UserService.updateUser(without, { enabled: false }, withPassword)).ok).toBe(true);
   });
 
   it('lets only one of two admins remove the other at the same moment', async () => {

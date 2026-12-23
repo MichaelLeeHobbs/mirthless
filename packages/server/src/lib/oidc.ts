@@ -176,9 +176,10 @@ export async function issuerNameOf(issuer: string, clientId: string): Promise<st
   }
 }
 
-export async function beginSignIn(provider: Provider, redirectUri: string, askEachTime: boolean): Promise<{ readonly url: string; readonly checks: SignInChecks }> {
+/** `statePrefix`: what an answer is to be known by before anything of it is checked. */
+export async function beginSignIn(provider: Provider, redirectUri: string, askEachTime: boolean, statePrefix = ''): Promise<{ readonly url: string; readonly checks: SignInChecks }> {
   const configuration = await configurationOf(provider);
-  const checks = { state: client.randomState(), nonce: client.randomNonce(), verifier: client.randomPKCECodeVerifier() };
+  const checks = { state: `${statePrefix}${client.randomState()}`, nonce: client.randomNonce(), verifier: client.randomPKCECodeVerifier() };
   const url = client.buildAuthorizationUrl(configuration, {
     redirect_uri: redirectUri,
     scope: 'openid profile email',
@@ -186,7 +187,8 @@ export async function beginSignIn(provider: Provider, redirectUri: string, askEa
     nonce: checks.nonce,
     code_challenge: await client.calculatePKCECodeChallenge(checks.verifier),
     code_challenge_method: 'S256',
-    ...(askEachTime ? { prompt: 'login' } : {}),
+    // With max_age a provider must also say when it asked, which makes the sign-in a recent check.
+    ...(askEachTime ? { prompt: 'login', max_age: '0' } : {}),
   });
   return { url: url.href, checks };
 }

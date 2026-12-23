@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import { users } from '../db/schema/index.js';
 import { FAILED_ATTEMPT_REASON, lockedOutError, recordFailedAttempt } from './account-lock.js';
 import { db } from './db.js';
-import { verifyPassword } from './password.js';
+import { NO_PASSWORD, verifyPassword } from './password.js';
 import { ServiceError } from './service-error.js';
 
 export interface CheckedPassword {
@@ -23,6 +23,11 @@ export async function checkOwnPassword(userId: string, password: string, refused
     .from(users)
     .where(eq(users.id, userId));
   if (!user) throw new ServiceError('NOT_FOUND', `User not found: ${userId}`);
+
+  if (user.passwordHash === NO_PASSWORD) {
+    refused('no_password');
+    throw new ServiceError('CONFLICT', 'Your account has no password: you sign in with single sign-on');
+  }
 
   if (user.lockedUntil && user.lockedUntil > new Date()) {
     refused('account_locked');

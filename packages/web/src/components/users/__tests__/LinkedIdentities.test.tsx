@@ -18,12 +18,12 @@ let issuer: string | null = null;
 beforeEach(() => { api.post.mockReset().mockResolvedValue(done); api.delete.mockReset().mockResolvedValue(done); });
 afterEach(cleanup);
 
-function open(on: boolean, held: readonly LinkedIdentity[]): void {
+function open(on: boolean, held: readonly LinkedIdentity[], hasPassword = true): void {
   links = held;
   issuer = on ? ISSUER : null;
   api.get.mockReset().mockImplementation(() => Promise.resolve({ success: true, data: { issuer, links } }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<ThemeProvider theme={lightTheme}><QueryClientProvider client={client}><LinkedIdentities userId="u7" username="kpatel" /></QueryClientProvider></ThemeProvider>);
+  render(<ThemeProvider theme={lightTheme}><QueryClientProvider client={client}><LinkedIdentities userId="u7" username="kpatel" hasPassword={hasPassword} /></QueryClientProvider></ThemeProvider>);
 }
 
 it('is not there while single sign-on is off and nobody is linked', async () => {
@@ -38,6 +38,12 @@ it('still shows a link, to be removed, while single sign-on is off', async () =>
   expect(await screen.findByText('subject-17')).toBeTruthy();
   expect(screen.getByText(/by admin$/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Link' })).toBeNull();
+});
+
+it.each([[true, false], [false, true]])('says that nothing is left to sign in with only for someone without a password (has one: %s)', async (hasPassword, said) => {
+  open(true, [LINK], hasPassword);
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+  expect(screen.getByRole('dialog').textContent.includes('cannot sign in at all')).toBe(said);
 });
 
 it('links the ID that was typed, and shows it', async () => {

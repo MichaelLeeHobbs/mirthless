@@ -68,3 +68,37 @@ export type SingleSignOnRefusal = (typeof SINGLE_SIGN_ON_REFUSAL)[keyof typeof S
 
 /** The page of the web that turns the cookie of a finished single sign-on into a sign-in. */
 export const SIGNED_IN_PATH = '/signed-in';
+
+/** The ways in which a signed-in person can show again who they are (D-634). */
+export interface IdentityProofs {
+  readonly password: boolean;
+  /** Null when it is off, or their account has no link at the provider. */
+  readonly singleSignOn: { readonly label: string } | null;
+}
+
+export interface StartedIdentityCheck {
+  /** Where its window goes. */
+  readonly url: string;
+  /** Comes back with the outcome: another window of the browser may be at a check too. */
+  readonly id: string;
+}
+
+/** What came of the check of a signed-in person at the provider. */
+export const IDENTITY_CHECK_OUTCOME = {
+  CONFIRMED: 'confirmed',
+  FAILED: 'failed',
+  /** Somebody else signed in at the provider. */
+  OTHER_PERSON: 'other_person',
+  /** The provider does not say that it asked the person just now. */
+  NOT_ASKED: 'not_asked',
+  /** The session was renewed or ended meanwhile. */
+  SESSION_ENDED: 'session_ended',
+  /** The account may not sign in this way any more. */
+  REFUSED: 'refused',
+  UNAVAILABLE: 'unavailable',
+} as const;
+
+export type IdentityCheckOutcome = (typeof IDENTITY_CHECK_OUTCOME)[keyof typeof IDENTITY_CHECK_OUTCOME];
+
+/** The page of the web, in a window of its own, that tells the others what came of a check. */
+export const IDENTITY_CHECKED_PATH = '/identity-checked';

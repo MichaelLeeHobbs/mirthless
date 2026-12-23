@@ -7,10 +7,10 @@ import { AUDIT_ACTION, PERMISSIONS, USER_KIND, type AuditAction, type LinkIdenti
 import { singleSignOnSettings, userIdentities, users } from '../db/schema/index.js';
 import { db, type DbReader, type DbTransaction } from '../lib/db.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
+import { revokeSessions } from '../lib/revoke-sessions.js';
 import { ServiceError } from '../lib/service-error.js';
 import { AuditService } from './audit.service.js';
 import { GrantService, lockAccessFor, type GrantActor } from './grant.service.js';
-import { revokeSessions } from './user.service.js';
 
 type Actor = GrantActor & { readonly userId: string };
 
@@ -39,12 +39,21 @@ function asTaken(err: unknown): unknown {
   return err;
 }
 
+/** For a caller that has checked that the actor may let someone in to the account, and holds its row. */
+export async function addLink(tx: DbTransaction, userId: string, { issuer, subject }: LinkIdentityInput, actor: GrantActor): Promise<void> {
+  const [provider] = await tx.select({ issuer: singleSignOnSettings.issuer }).from(singleSignOnSettings);
+  if (!provider) throw new ServiceError('CONFLICT', 'Set up single sign-on first: a link is made at its provider');
+  if (provider.issuer !== issuer) throw new ServiceError('CONFLICT', `Single sign-on is set to ${provider.issuer} now, and not to ${issuer}. Check the ID with that provider`);
+  await tx.insert(userIdentities).values({ userId, issuer, subject, linkedBy: actor.userId }).catch((err: unknown) => { throw asTaken(err); });
+  await record(tx, AUDIT_ACTION.IDENTITY_LINKED, actor, { targetUserId: userId, issuer, subject });
+}
+
 /** For a caller that holds the user's row and ends their sessions. */
 export async function removeLinks(tx: DbTransaction, userId: string): Promise<number> {
   return (await tx.delete(userIdentities).where(eq(userIdentities.userId, userId)).returning({ id: userIdentities.id })).length;
 }
 
-function record(tx: DbTransaction, action: AuditAction, actor: Actor, attributes: Readonly<Record<string, string>>): Promise<unknown> {
+function record(tx: DbTransaction, action: AuditAction, actor: GrantActor, attributes: Readonly<Record<string, string>>): Promise<unknown> {
   return AuditService.recordInTx(tx, { action, outcome: 'SUCCESS', userId: actor.userId, ipAddress: actor.ipAddress ?? null, attributes: { ...attributes } });
 }
 
@@ -60,17 +69,13 @@ export class IdentityService {
   }
 
   /** Whoever makes one could sign in as the account, so the rule is that of a password reset. */
-  static async link(userId: string, { issuer, subject }: LinkIdentityInput, actor: Actor): Promise<Result<void>> {
+  static async link(userId: string, input: LinkIdentityInput, actor: Actor): Promise<Result<void>> {
     return tryCatch(() => db.transaction(async (tx) => {
       await lockAccessFor(tx, actor.userId, PERMISSIONS.USERS_WRITE);
       refuseSelf(userId, actor);
       await GrantService.assertCanManageToTheEnd(tx, actor.userId, userId);
       await lockPerson(tx, userId);
-      const [provider] = await tx.select({ issuer: singleSignOnSettings.issuer }).from(singleSignOnSettings);
-      if (!provider) throw new ServiceError('CONFLICT', 'Set up single sign-on first: a link is made at its provider');
-      if (provider.issuer !== issuer) throw new ServiceError('CONFLICT', `Single sign-on is set to ${provider.issuer} now, and not to ${issuer}. Check the ID with that provider`);
-      await tx.insert(userIdentities).values({ userId, issuer, subject, linkedBy: actor.userId }).catch((err: unknown) => { throw asTaken(err); });
-      await record(tx, AUDIT_ACTION.IDENTITY_LINKED, actor, { targetUserId: userId, issuer, subject });
+      await addLink(tx, userId, input, actor);
     }));
   }
 

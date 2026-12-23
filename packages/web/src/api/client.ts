@@ -329,6 +329,8 @@ export interface UserSummary {
   /** The role names the user holds; absent from servers before roles were rows. */
   readonly roles?: readonly string[];
   readonly enabled: boolean;
+  /** False: they sign in by single sign-on only. */
+  readonly hasPassword: boolean;
   readonly lastLoginAt: string | null;
   readonly createdAt: string;
 }

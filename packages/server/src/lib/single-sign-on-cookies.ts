@@ -7,10 +7,14 @@ import { readSignedValue, signValue } from './signed-value.js';
 
 const LIFETIME_MS = 10 * 60 * 1000;
 
-const checksSchema = z.object({ state: z.string(), nonce: z.string(), verifier: z.string(), issuer: z.string() });
+/** The session whose person is checked, and when that began. */
+const checkedSessionSchema = z.object({ userId: z.string(), sessionId: z.string(), startedAt: z.number() });
+/** `session`: null for a sign-in. */
+const checksSchema = z.object({ state: z.string(), nonce: z.string(), verifier: z.string(), issuer: z.string(), session: checkedSessionSchema.nullable() });
 const identitySchema = z.object({ issuer: z.string(), subject: z.string() });
 
-type Checks = z.infer<typeof checksSchema>;
+export type Checks = z.infer<typeof checksSchema>;
+export type CheckedSession = z.infer<typeof checkedSessionSchema>;
 type Identity = z.infer<typeof identitySchema>;
 
 const isProduction = (): boolean => config.NODE_ENV === 'production';
