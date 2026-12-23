@@ -213,7 +213,7 @@ describe('a script that nobody can read', () => {
 describe('what an HTTP connector of Mirth puts in a map (#342)', () => {
   it.each([
     ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", "$r('<destination>').statusCode"],
-    ["channelMap.where = connectorMap.get('responseHeaders').get('Location').get(0);", "$r('<destination>').statusCode"],
+    ["$c('where', connectorMap.get('responseHeaders').get('Location').get(0));", "$r('<destination>').statusCode"],
     ["var where = $co('responseHeaders').get('Location');", "$r('<destination>').statusCode"],
     ["var known = connectorMap.containsKey('responseStatusLine');", 'the names in this map are others here'],
     ["var ids = $s('parameters').getParameterList('id');", 'sourceMap.queryString'],
