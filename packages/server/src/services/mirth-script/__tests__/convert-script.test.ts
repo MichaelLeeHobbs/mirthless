@@ -218,6 +218,10 @@ describe('what an HTTP connector of Mirth puts in a map (#342)', () => {
     ["var where = $co('responseHeaders').get('Location');", "$r('<destination>').statusCode"],
     ["var where = $('responseHeaders').get('Location');", "$r('<destination>').statusCode"],
     ["channelMap.where = connectorMap.get('responseHeaders').get('Location').get(0);", "$r('<destination>').statusCode"],
+    ['channelMap.line = connectorMap.responseStatusLine;', "$r('<destination>').statusCode"],
+    ["channelMap.where = connectorMap.responseHeaders.get('Location');", "$r('<destination>').statusCode"],
+    ["var S = 'responseStatusLine'; channelMap.line = connectorMap.get(S);", "$r('<destination>').statusCode"],
+    ["var line = connectorMap.getOrDefault('responseStatusLine', '');", "$r('<destination>').statusCode"],
     ["var known = connectorMap.containsKey('responseStatusLine');", "$r('<destination>').statusCode"],
     ["if (connectorMap['responseStatusLine'].indexOf('409') > -1) { return; }", "$r('<destination>').statusCode"],
     ['var line = connectorMap.responseStatusLine;', "$r('<destination>').statusCode"],
@@ -236,6 +240,10 @@ describe('what an HTTP connector of Mirth puts in a map (#342)', () => {
 
   it.each(["var to = $('responseHeaders').getHeader('Location');", "var all = connectorMap.get('responseHeaders').getHeaderList('Via');"])('is not marked as the headers of a request when it is of the answer: %s', (script) => {
     expect(converted('transformer', script)).not.toContain('sourceMap.queryString');
+  });
+
+  it.each(["channelMap.host = $c('headers');", "channelMap.target = $c('url');", "channelMap['target'] = 'query';"])('is no part of what an assignment is told of a value that is not one: %s', (script) => {
+    expect(converted('transformer', script)).toMatch(/^notConverted\(.*use \$c\(key\)["']\)/);
   });
 
   it.each([
