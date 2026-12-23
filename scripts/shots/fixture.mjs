@@ -62,7 +62,11 @@ const channelDetail = {
   transformers: [{ connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', steps: [
     { enabled: true, name: 'Normalize MRN', type: 'JAVASCRIPT', script: "const hl7 = parseHL7(rawData);\nconst mrn = hl7.get('PID.3.1') ?? '';\nchannelMap['mrn'] = mrn.padStart(10, '0');\n", language: 'TYPESCRIPT' },
     { enabled: true, name: 'Ordering facility', type: 'MAPPER', script: null, sourceField: 'ORC.21.1', targetField: 'facility', targetMap: 'CHANNEL', defaultValue: 'MAIN', replacements: [{ pattern: '\\s+', replacement: ' ' }] },
-  ] }],
+  ] }, {
+    connectorId: 'd1', inboundDataType: 'HL7V2', outboundDataType: 'HL7V2',
+    outboundTemplate: 'MSH|^~\\&|GALVANI|HUB|EHR|MAIN|||ADT^A08||P|2.5\rEVN|A08\rPID|1||||',
+    steps: [{ enabled: true, name: 'Patient', type: 'JAVASCRIPT', script: "tmp.set('MSH.10', msg.get('MSH.10') ?? '');\ntmp.set('PID.3', msg.get('PID.3') ?? '');\n", language: 'TYPESCRIPT' }],
+  }],
 };
 
 const revisions = [3, 2, 1].map((revision) => ({

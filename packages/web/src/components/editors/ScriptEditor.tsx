@@ -9,7 +9,7 @@ import FormatAlignLeftIcon from '@mui/icons-material/FormatAlignLeft';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import Editor from '@monaco-editor/react';
 import { applyScriptSurface, monaco } from './monaco.js';
-import { useScriptDataType, useScriptTestSample } from './script-context.js';
+import { useScriptMessage, useScriptTestSample } from './script-context.js';
 import { useCodeTemplates } from '../../hooks/use-code-templates.js';
 import { usePermissions } from '../../hooks/use-permissions.js';
 import { EditorFrame } from './EditorFrame.js';
@@ -55,8 +55,8 @@ export interface ScriptEditorProps {
   readonly showLanguageToggle?: boolean;
   readonly onLanguageChange?: (language: ScriptLanguageCode) => void;
   readonly readOnly?: boolean;
-  /** Set `message: false` for scripts that run without a message (deploy, undeploy); otherwise msg is typed from the channel's data type. */
-  readonly surface?: Omit<ScriptSurface, 'dataType'>;
+  /** Set `message: false` for scripts that run without a message (deploy, undeploy); otherwise msg is typed from the channel's data types. */
+  readonly surface?: Omit<ScriptSurface, 'dataType' | 'outboundDataType'>;
   /** Turns on the Run button inside a channel: filter (accepted or filtered), transformer (the changed message) or script. */
   readonly testKind?: ScriptTestKind;
   /** Names the enabled earlier transformer steps declare: the engine runs a transformer's steps as one body. */
@@ -80,19 +80,22 @@ export function ScriptEditor({
   earlierNames,
 }: ScriptEditorProps): ReactNode {
   const theme = useEditorTheme();
-  const channelDataType = useScriptDataType();
+  const { msg, template } = useScriptMessage(surfaceProp?.templateContext);
+  const dataType = surfaceProp?.message === false ? undefined : msg?.dataType;
+  const outboundDataType = template?.dataType;
   const { has } = usePermissions();
   const mayReadTemplates = has('code_templates:read');
   const {
     data: templates, error: templatesError, isLoading: templatesLoading, refetch: refetchTemplates,
   } = useCodeTemplates(undefined, mayReadTemplates);
   const surface = useMemo((): ScriptSurface => ({
-    dataType: surfaceProp?.message === false ? undefined : channelDataType,
+    dataType,
+    outboundDataType,
     message: surfaceProp?.message,
     destinationSet: surfaceProp?.destinationSet,
     connectorMessage: surfaceProp?.connectorMessage,
     templateContext: surfaceProp?.templateContext,
-  }), [channelDataType, surfaceProp?.message, surfaceProp?.destinationSet, surfaceProp?.connectorMessage, surfaceProp?.templateContext]);
+  }), [dataType, outboundDataType, surfaceProp?.message, surfaceProp?.destinationSet, surfaceProp?.connectorMessage, surfaceProp?.templateContext]);
   const [internalLang, setInternalLang] = useState<ScriptLanguageCode>('TYPESCRIPT');
   const language = languageProp ?? internalLang;
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -128,7 +131,8 @@ export function ScriptEditor({
       destinationSet: surface.destinationSet === true,
       ...(surface.destinationSet === true ? { destinations: testSample.destinations } : {}),
       channelId: testSample.channelId,
-      dataTypeProperties: testSample.dataTypeProperties,
+      dataTypeProperties: msg?.properties,
+      ...(template === undefined ? {} : { outboundTemplate: template as NonNullable<ScriptTestRunRequest['outboundTemplate']> }),
     });
   };
   // Ctrl+Enter in the editor runs the latest script, so the action reads it through a ref.

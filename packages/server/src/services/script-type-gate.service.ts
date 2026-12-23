@@ -1,9 +1,9 @@
 // What is checked, when, and against which surface: D-285.
 
 import { checkScriptTypesBatch, onlySyntaxWhileBroken, type ScriptTypeError } from '@galvanigraph/engine';
-import { CODE_TEMPLATE_CONTEXT, toScriptLanguage, type ScriptSurface, type TemplateSource } from '@galvanigraph/core-models';
+import { builtDataType, CODE_TEMPLATE_CONTEXT, toScriptLanguage, type ScriptSurface, type TemplateSource } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
-import { builtDataType, routedDataType } from '../lib/outbound-template.js';
+import { routedDataType } from '../lib/outbound-template.js';
 import type { ChannelDetail } from './channel.service.js';
 import type { GlobalScriptsData } from './global-script.service.js';
 

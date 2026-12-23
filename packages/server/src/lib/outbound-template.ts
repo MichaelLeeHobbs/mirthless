@@ -1,14 +1,8 @@
 import { parseFailureReason, parseForSandbox, type TypedText } from '@galvanigraph/engine';
+import { builtDataType } from '@galvanigraph/core-models';
 import type { ChannelDetail } from '../services/channel.service.js';
 import { dataTypeOptionsFrom } from './data-type-options.js';
 import { ServiceError } from './service-error.js';
-
-type Transformer = Pick<ChannelDetail['transformers'][number], 'outboundTemplate' | 'outboundDataType'>;
-
-/** The data type a transformer sends, or null when it has no outbound template and sends the message in the type it came in. A blank template is none, as in Mirth. */
-export function builtDataType(transformer: Transformer | undefined): string | null {
-  return (transformer?.outboundTemplate ?? '').trim() === '' ? null : transformer!.outboundDataType;
-}
 
 /** By data type, for scripts: what the source hands on, which destinations and the postprocessor read. */
 export function routedDataType(channel: Pick<ChannelDetail, 'inboundDataType' | 'transformers'>): string {

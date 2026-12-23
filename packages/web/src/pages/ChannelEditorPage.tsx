@@ -40,7 +40,7 @@ import type { FilterFormValues, TransformerFormValues, FilterRuleFormValues, Tra
 import { createDefaultFilter, createDefaultTransformer, transformerHasContent } from '../components/channels/source/types.js';
 import { NEW_CHANNEL_SCRIPT_LANGUAGES, loadedScriptLanguage } from '../lib/script-language.js';
 import { RevisionHistoryDialog } from '../components/channels/RevisionHistoryDialog.js';
-import { ScriptDataTypeContext, ScriptTestSampleContext } from '../components/editors/script-context.js';
+import { ChannelMessagesContext, outboundTemplateOf, ScriptTestSampleContext } from '../components/editors/script-context.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { chosenResponseDestination, followedResponseDestination, NO_RESPONSE_DESTINATION, responseDestinationProblem, storedResponseDestination, type ResponseDestination } from '../lib/response-destination.js';
 import { ChannelHealth } from '../components/channels/ChannelHealth.js';
@@ -207,11 +207,15 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const runRefusal = writeRefusal(mayWrite, isEditMode, groupsError !== null, 'run a script of this channel');
   const testSample = useMemo(
     () => ({
-      channelId: id, sample: sampleMessage, setSample: setSampleMessage, dataTypeProperties: sourceTransformer.inboundProperties,
+      channelId: id, sample: sampleMessage, setSample: setSampleMessage,
       destinations: destinations.map(({ name, metaDataId, enabled }) => ({ name, metaDataId, enabled })), mayRun, refusal: runRefusal,
     }),
-    [id, sampleMessage, sourceTransformer.inboundProperties, destinations, mayRun, runRefusal],
+    [id, sampleMessage, destinations, mayRun, runRefusal],
   );
+  const channelMessages = useMemo(() => {
+    const received = { dataType: inboundDataType, properties: sourceTransformer.inboundProperties };
+    return { received, routed: outboundTemplateOf(sourceTransformer) ?? received };
+  }, [inboundDataType, sourceTransformer]);
   const sourceConnectorProperties = watch('sourceConnectorProperties');
 
   const fillForm = useCallback((channel: ChannelDetail): void => {
@@ -707,7 +711,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         {isEditMode && canSeeAccess ? <Tab label="Access" /> : null}
       </Tabs>
 
-      <ScriptDataTypeContext.Provider value={inboundDataType}>
+      <ChannelMessagesContext.Provider value={channelMessages}>
       <ScriptTestSampleContext.Provider value={testSample}>
       {/* What was typed during a save would be lost with it: the form then takes what was sent as its saved state. */}
       <Paper sx={{ p: { xs: 1.5, sm: 3 } }} inert={isSaving}>
@@ -754,7 +758,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         ) : null}
       </Paper>
       </ScriptTestSampleContext.Provider>
-      </ScriptDataTypeContext.Provider>
+      </ChannelMessagesContext.Provider>
 
       <Dialog open={question.asked}>
         <DialogTitle>Unsaved Changes</DialogTitle>

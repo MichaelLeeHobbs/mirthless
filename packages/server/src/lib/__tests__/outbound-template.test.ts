@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ChannelDetail } from '../../services/channel.service.js';
-import { builtDataType, outboundTemplatesOf, routedDataType } from '../outbound-template.js';
+import { builtDataType } from '@galvanigraph/core-models';
+import { outboundTemplatesOf, routedDataType } from '../outbound-template.js';
 
 const DEST = '00000000-0000-4000-8000-0000000000d1';
 
