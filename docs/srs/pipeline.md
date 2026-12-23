@@ -76,7 +76,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 - PIPE-QUE-01: source: docs/design/01-core-models.md queue modes; docs/design/02-engine.md "Destination Queue Manager"; docs/user/capabilities.md Mirth migration "Destination queue settings" (Yes).
 - PIPE-QUE-02: source: D-230; the 10-second default is from the channel schema. Supersedes docs/design/02-engine.md "Queue Consumer", where 0 was one attempt.
 - PIPE-QUE-03: source: D-210 (order and head-of-line blocking), D-230 ("Skip Past a Failed Message").
-- PIPE-QUE-04: source: D-210 (an update must not overtake the admission it updates). Conflict: docs/design/01-core-models.md gives the ordering guarantee to always-queue only, and the code sends later messages directly while earlier ones wait; D-210's reason kept.
+- PIPE-QUE-04: source: the developer's decision of 2026-12-22 on #568 (hold the order), D-469; D-210 (an update must not overtake the admission it updates).
 - PIPE-QUE-05: source: D-246 (a retry sends the same text), D-247, D-343, #390; docs/user/connector-reference.md "Every destination". Direct sends without a queue keep no variables by the developer's choice (D-343), hence the error.
 - PIPE-QUE-06: source: D-230 (one alert on the first failure of a streak), D-248 (the latest reason is kept).
 - PIPE-QUE-07: source: docs/user/capabilities.md "Multiple threads per destination queue" (No); ROADMAP N7; D-189; docs/design/02-engine.md "Resolved Decisions" 3.

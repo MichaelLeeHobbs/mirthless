@@ -3,6 +3,7 @@ import { CONTENT_TYPE, type ScriptLogRun } from '@galvanigraph/core-models';
 import type { SandboxExecutor, CompiledScript, ExecutionOptions, ExecutionResult } from '../sandbox/sandbox-executor.js';
 import type { SandboxContext } from '../sandbox/sandbox-context.js';
 import { createSandboxContext } from '../sandbox/sandbox-context.js';
+import { scriptReturnText } from '../sandbox/sandbox-value.js';
 import { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from '../sandbox/script-run-log.js';
 import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
@@ -40,9 +41,11 @@ export interface DestinationConfig {
   /**
    * NEVER — send directly, mark ERROR on failure.
    * ALWAYS — always enqueue (the queue consumer delivers + retries).
-   * ON_FAILURE — try a direct send; only enqueue for retry if that send fails.
+   * ON_FAILURE — try a direct send, unless an earlier message waits on the queue; enqueue for retry if it fails.
    */
   readonly queueMode: 'NEVER' | 'ON_FAILURE' | 'ALWAYS';
+  /** The queue goes on past a message that fails, so ON_FAILURE keeps no order either: nothing waits behind it. */
+  readonly rotateQueue?: boolean | undefined;
   /** Run after the preceding destination finishes instead of in parallel with it (default false). */
   readonly waitForPrevious?: boolean | undefined;
   /** Sent instead of the transformed message, with `${...}` references filled. */
@@ -99,6 +102,11 @@ export interface MessageStore {
   storeContent(channelId: string, messageId: number, metaDataId: number, contentType: number, content: string, dataType: string): Promise<Result<void>>;
   markProcessed(channelId: string, messageId: number): Promise<Result<void>>;
   enqueue(channelId: string, messageId: number, metaDataId: number): Promise<Result<void>>;
+  /**
+   * Queues the message if an earlier one waits for the destination or is being sent from its queue, and
+   * says whether it did. In one step, or the queue could empty between the look and the write (D-469).
+   */
+  enqueueBehind(channelId: string, messageId: number, metaDataId: number): Promise<Result<boolean>>;
   loadContent(channelId: string, messageId: number, metaDataId: number, contentType: number): Promise<Result<string | null>>;
   /** `rotate`: least-attempted messages first, so a message that keeps failing goes to the back. */
   dequeue(channelId: string, metaDataId: number, batchSize: number, rotate?: boolean): Promise<Result<readonly unknown[]>>;
@@ -296,13 +304,6 @@ interface PipelineMapState {
 function scriptReplacement(returnValue: unknown, msg: unknown): unknown {
   if (returnValue != null && typeof returnValue !== 'boolean') return returnValue;
   return msg;
-}
-
-function responseText(returnValue: unknown): string | undefined {
-  if (returnValue === undefined || returnValue === null) return undefined;
-  if (typeof returnValue === 'string') return returnValue;
-  if (typeof returnValue === 'object') return JSON.stringify(returnValue);
-  return String(returnValue);
 }
 
 /** A column with no value, or a NUMBER that is not a number, is left out. */
@@ -511,7 +512,7 @@ export class MessageProcessor {
         if (!postResult.ok) {
           postErrors.push(`Script error in postprocessor: ${postResult.error.message}`);
         } else {
-          postprocessorResponse = responseText(postResult.value.returnValue);
+          postprocessorResponse = scriptReturnText(postResult.value.returnValue);
         }
         mark('postprocessor');
       }
@@ -760,6 +761,8 @@ export class MessageProcessor {
       if (dest.queueMode === 'ALWAYS') {
         return this.enqueueDestination(messageId, dest);
       }
+      const waiting = await this.enqueueInOrder(messageId, dest);
+      if (waiting !== null) return waiting;
 
       const sendResult = await this.sendFn(
         dest.metaDataId, messageId, destContent, signal, correlationId,
@@ -875,6 +878,17 @@ export class MessageProcessor {
         this.store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, response, 'TEXT'),
       ])] : []),
     ]);
+  }
+
+  /** Null when the message may be sent now. */
+  private async enqueueInOrder(messageId: number, dest: DestinationConfig): Promise<DestinationResult | null> {
+    if (dest.queueMode !== 'ON_FAILURE' || dest.rotateQueue === true) return null;
+    const { channelId } = this.config;
+    const queued = await this.store.enqueueBehind(channelId, messageId, dest.metaDataId);
+    if (queued.ok) return queued.value ? { metaDataId: dest.metaDataId, status: 'QUEUED' as const } : null;
+    // Not known whether one waits: the queue keeps the order either way.
+    this.config.onStoreFailure?.({ channelId, messageId, metaDataId: dest.metaDataId, what: 'the QUEUED status of a destination', error: queued.error });
+    return this.enqueueDestination(messageId, dest);
   }
 
   private async enqueueDestination(

@@ -26,6 +26,7 @@ function makeStore(): MessageStore {
     storeContent: vi.fn().mockResolvedValue(ok(undefined)),
     markProcessed: vi.fn().mockResolvedValue(ok(undefined)),
     enqueue: vi.fn().mockResolvedValue(ok(undefined)),
+    enqueueBehind: vi.fn().mockResolvedValue(ok(false)),
     loadContent: vi.fn().mockResolvedValue(ok(null)),
     incrementStats: vi.fn().mockResolvedValue(ok(undefined)),
     dequeue: vi.fn().mockResolvedValue(ok([])),
@@ -654,6 +655,46 @@ describe('MessageProcessor', () => {
     expect(result.value.destinationResults[0]!.status).toBe('QUEUED');
     expect(store.enqueue).toHaveBeenCalledOnce();
     expect(store.incrementStats).not.toHaveBeenCalledWith('00000000-0000-0000-0000-000000000001', 1, 'server-01', 'errored');
+  });
+
+  describe('PIPE-QUE-04: ON_FAILURE while an earlier message waits on the queue (#568)', () => {
+    const run = async (store: MessageStore, sendFn: SendToDestination, dest: Partial<PipelineConfig['destinations'][number]>, onStoreFailure?: PipelineConfig['onStoreFailure']): Promise<string | undefined> => {
+      const config = makeConfig({ destinations: [{ metaDataId: 1, name: 'Dest 1', enabled: true, scripts: {}, queueMode: 'ON_FAILURE', ...dest }], onStoreFailure });
+      const result = await new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS).processMessage(makeInput(), noDeadline());
+      return result.ok ? result.value.destinationResults[0]?.status : undefined;
+    };
+
+    it('waits behind it, and is not sent ahead of it', async () => {
+      const store = makeStore();
+      (store.enqueueBehind as ReturnType<typeof vi.fn>).mockResolvedValue(ok(true));
+      const sendFn = makeSendFn();
+
+      expect(await run(store, sendFn, {})).toBe('QUEUED');
+      expect(sendFn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['skips past a failed message', { rotateQueue: true }],
+      ['never queues', { queueMode: 'NEVER' as const }],
+    ])('is sent at once by a destination that %s', async (_which, dest) => {
+      const store = makeStore();
+      (store.enqueueBehind as ReturnType<typeof vi.fn>).mockResolvedValue(ok(true));
+
+      expect(await run(store, makeSendFn(), dest)).toBe('SENT');
+    });
+
+    it('goes on the queue, and is reported, when it cannot be told whether one waits', async () => {
+      const store = makeStore();
+      const error = new Error('db down');
+      (store.enqueueBehind as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, value: null, error });
+      const sendFn = makeSendFn();
+      const onStoreFailure = vi.fn();
+
+      expect(await run(store, sendFn, {}, onStoreFailure)).toBe('QUEUED');
+      expect(sendFn).not.toHaveBeenCalled();
+      expect(store.enqueue).toHaveBeenCalledOnce();
+      expect(onStoreFailure).toHaveBeenCalledWith(expect.objectContaining({ metaDataId: 1, error }));
+    });
   });
 
   it('ON_FAILURE: a failure the partner calls final ends ERROR and is not queued (#414)', async () => {

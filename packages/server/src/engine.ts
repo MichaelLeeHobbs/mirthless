@@ -570,6 +570,8 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
     isFullyDelivered: (channelId, messageId) => MessageService.isFullyDelivered(channelId, messageId),
     enqueue: (channelId, messageId, metaDataId) =>
       MessageService.enqueue(channelId, messageId, metaDataId),
+    enqueueBehind: (channelId, messageId, metaDataId) =>
+      MessageService.enqueueBehind(channelId, messageId, metaDataId),
     loadContent,
     incrementStats: (channelId, metaDataId, serverId, field) =>
       MessageService.incrementStats(channelId, metaDataId, serverId, field),
@@ -1655,6 +1657,7 @@ export class EngineManager {
         enabled: d.enabled,
         scripts: cleanScripts as DestinationScripts,
         queueMode: (d.queueMode ?? 'NEVER') as 'NEVER' | 'ON_FAILURE' | 'ALWAYS',
+        rotateQueue: d.rotateQueue === true,
         waitForPrevious: d.waitForPrevious,
         ...(template === undefined ? {} : { template }),
       });

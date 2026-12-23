@@ -137,15 +137,14 @@ export function destinationRunWarnings(dest: Record<string, unknown>): string[] 
   const settings = queueSettings(dest) ?? {};
   const threads = getNumber(settings, 'threadCount', 1);
   const variable = orderedBy(settings);
-  const triesFirst = getBoolean(settings, 'sendFirst', false);
-  const inOrder = !triesFirst && !getBoolean(settings, 'rotate', false);
+  const rotates = getBoolean(settings, 'rotate', false);
   const refills = getBoolean(settings, 'regenerateTemplate', false) && !getBoolean(settings, 'includeFilterTransformer', false);
   return [
     ...destinationChanges(dest),
     ...(refills ? ['fills its settings again at each try in Mirth; here a try sends what the first one was filled with'] : []),
     ...(threads > 1
-      ? [`sends from its queue over ${String(threads)} threads in Mirth${variable === '' ? '' : `, those with the same "${variable}" in order`}; here it sends one message at a time${inOrder ? ', all in order' : ''}, so a busy queue can fall behind`] : []),
-    ...(triesFirst
-      ? ['holds a new message back in Mirth while others wait in its queue; here the new one is sent at once, ahead of them. Set its queue to Always to keep the order'] : []),
+      ? [`sends from its queue over ${String(threads)} threads in Mirth${variable === '' ? '' : `, those with the same "${variable}" in order`}; here it sends one message at a time${rotates ? '' : ', all in order'}, so a busy queue can fall behind`] : []),
+    ...(rotates && getBoolean(settings, 'sendFirst', false)
+      ? ['holds a new message back in Mirth while others wait in its queue; here, as it skips past a failed message, the new one is sent at once, ahead of them. Set its queue to Always to hold it back'] : []),
   ];
 }
