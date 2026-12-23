@@ -300,10 +300,11 @@ if (before) {
 }
 ```
 
-- A server that stops after the target stored the message and before `store` is done still leads to a second message there.
+- The target still gets a second message when it has stored the first and `store` is not done: the server stops or the channel is halted in between, the script's time limit ends while it waits for the target, or `store` fails. Give the script a time limit longer than the target takes.
+- A collection refuses a record of more than 1 MiB, each time. Where the answer can be that large, keep only what the script needs of it, such as `{ success: result.success, messageId: result.messageId }`.
 - An answer with `success: false` is kept too, since the target has the message. Reprocess it in the target.
 - A Resend of the destination finds the record and routes nothing until the record expires or is deleted. Reprocess makes a new message with a number of its own, which is routed.
-- Give the collection a default life a little longer than a message can wait on the queue. The answer may hold patient data.
+- Give the collection a default life longer than a message can wait on the queue: once the record has expired, the message is routed again. With a retry count of 0 it can wait without end, so set one, or take a life longer than any outage you allow for. The answer may hold patient data.
 - A JavaScript destination without a queue does not need it: when its script reads `connectorMessage`, a message that a server stop interrupts there ends in ERROR and is not run again.
 - Other scripts have no `connectorMessage`. Use something the sender gives every message once, such as MSH-10 with the name of the sender, in its place. A sender that uses it twice gets its second message routed nowhere.
 

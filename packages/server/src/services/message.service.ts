@@ -509,7 +509,7 @@ export class MessageService {
           ...getTableColumns(messages),
           interruptedRuns: sql<number>`COALESCE((
             SELECT c.interrupted_runs FROM connector_messages c
-            WHERE c.channel_id = messages.channel_id AND c.message_id = messages.id AND c.meta_data_id = 0), 0)`,
+            WHERE c.channel_id = ${channelId} AND c.message_id = messages.id AND c.meta_data_id = 0), 0)`,
         })
         .from(messages)
         .where(

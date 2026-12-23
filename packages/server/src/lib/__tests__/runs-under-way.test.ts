@@ -51,15 +51,27 @@ describe('RunsUnderWay', () => {
     await runs.count(run(3));
     await runs.count(run(4, 1));
 
-    await runs.serverStops();
+    await runs.serverStops(true);
     await runs.end(run(3), false);
 
     expect([...counts].sort()).toEqual([[1, -1], [3, 0], [4, 0]]);
   });
 
-  it('counts none that begins after that', async () => {
+  it('leaves every run counted that was under way at a crash, however it ends', async () => {
     const { counts, runs } = setup();
-    await runs.serverStops();
+    runs.first(run(1));
+    await runs.count(run(2));
+
+    await runs.serverStops(false);
+    await runs.end(run(1), false);
+    await runs.end(run(2), false);
+
+    expect([...counts]).toEqual([[2, 1]]);
+  });
+
+  it.each([['that', true], ['a crash', false]])('counts none that begins after %s', async (_what, asked) => {
+    const { counts, runs } = setup();
+    await runs.serverStops(asked);
 
     expect(await runs.count(run(1))).toEqual(ok(1));
     runs.first(run(2));
@@ -73,7 +85,7 @@ describe('RunsUnderWay', () => {
     const { runs } = setup({ countRun: () => new Promise((resolve) => { counted = () => { resolve(ok(1)); }; }), giveBackRuns: given });
 
     const counting = runs.count(run(1));
-    await runs.serverStops();
+    await runs.serverStops(true);
     counted();
     await counting;
 
@@ -86,7 +98,7 @@ describe('RunsUnderWay', () => {
 
     expect((await runs.count(run(1))).ok).toBe(false);
     await runs.end(run(1), false);
-    await runs.serverStops();
+    await runs.serverStops(true);
 
     expect(giveBackRuns).not.toHaveBeenCalled();
   });

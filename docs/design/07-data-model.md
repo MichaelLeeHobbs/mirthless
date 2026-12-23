@@ -468,7 +468,7 @@ export const connectorMessages = pgTable('connector_messages', {
   orderId: integer('order_id').notNull().default(0),
   receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
   numberKept: boolean('number_kept').notNull().default(true), // false: from before D-348
-  interruptedRuns: integer('interrupted_runs').notNull().default(0), // runs that a server stop ended (D-495)
+  interruptedRuns: integer('interrupted_runs').notNull().default(0), // runs begun and not given back: of an open message, those a server stop ended (D-495)
 }, (table) => [
   primaryKey({ columns: [table.channelId, table.messageId, table.metaDataId] }),
   index('connector_messages_status').on(table.channelId, table.metaDataId, table.status),

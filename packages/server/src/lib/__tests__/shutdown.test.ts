@@ -22,7 +22,7 @@ function createMockLogger(): ShutdownDeps['logger'] {
 function createMockDeps(overrides?: Partial<ShutdownDeps>): ShutdownDeps {
   return {
     logger: createMockLogger(),
-    giveBackRuns: vi.fn().mockResolvedValue(undefined),
+    serverStops: vi.fn().mockResolvedValue(undefined),
     stopAccepting: vi.fn().mockResolvedValue(undefined),
     stopEngine: vi.fn().mockResolvedValue(undefined),
     haltQueues: vi.fn().mockResolvedValue(undefined),
@@ -90,10 +90,10 @@ describe('createShutdownHandler', () => {
 
   it('gives back the runs that it may interrupt at once, and closes the database only after that', async () => {
     let given = (): void => undefined;
-    const deps = createMockDeps({ giveBackRuns: vi.fn(() => new Promise<void>((resolve) => { given = resolve; })) });
+    const deps = createMockDeps({ serverStops: vi.fn(() => new Promise<void>((resolve) => { given = resolve; })) });
 
     createShutdownHandler(deps)('SIGTERM');
-    expect(deps.giveBackRuns).toHaveBeenCalledOnce();
+    expect(deps.serverStops).toHaveBeenCalledExactlyOnceWith(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(deps.stopDataSourcePools).toHaveBeenCalledOnce();
     expect(deps.closePool).not.toHaveBeenCalled();
@@ -103,18 +103,18 @@ describe('createShutdownHandler', () => {
     expect(deps.closePool).toHaveBeenCalledOnce();
   });
 
-  it('gives none back after a fatal error: a message may have caused it', async () => {
+  it('says so when it is for a fatal error, which a message may have caused', async () => {
     const deps = createMockDeps();
 
     createShutdownHandler(deps)('uncaughtException', 1);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(deps.giveBackRuns).not.toHaveBeenCalled();
+    expect(deps.serverStops).toHaveBeenCalledExactlyOnceWith(false);
     expect(deps.closePool).toHaveBeenCalledOnce();
   });
 
   it('stops all the same when they cannot be given back', async () => {
-    const deps = createMockDeps({ giveBackRuns: vi.fn().mockRejectedValue(new Error('db down')) });
+    const deps = createMockDeps({ serverStops: vi.fn().mockRejectedValue(new Error('db down')) });
 
     createShutdownHandler(deps)('SIGTERM');
     await vi.advanceTimersByTimeAsync(0);
@@ -313,7 +313,7 @@ const stuckShutdown = (meanwhile: string): string => `
   const logger = { info: () => {}, error: (_fields, message) => { say(message); } };
   const stopSocketIO = () => { say('stuck'); return new Promise(() => {}); };
   ${meanwhile}
-  createShutdownHandler({ logger, stopSocketIO, giveBackRuns: async () => {} })('SIGTERM');
+  createShutdownHandler({ logger, stopSocketIO, serverStops: async () => {} })('SIGTERM');
 `;
 
 interface ChildRun { readonly exitCode: unknown; readonly stdout: string; readonly stderr: string }

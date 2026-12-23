@@ -33,7 +33,7 @@ export interface QueueConsumerConfig {
   /** For the log: the queue, or what is stored with a message on it, could not be read. */
   readonly onReadFailure?: ((failure: StoreReadFailure) => void) | undefined;
   readonly transformResponse?: TransformResponse | undefined;
-  /** For a destination that runs a script, which may be what stops the server. */
+  /** For a destination whose sends run scripts, which may be what stops the server. */
   readonly runs?: RunCounter | undefined;
   /**
    * Called once a delivery leaves the whole message delivered (every connector

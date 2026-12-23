@@ -52,6 +52,12 @@ interface MessageOutcome {
   readonly skipped: number;
 }
 
+interface RoutedMessage {
+  readonly channelId: string;
+  readonly messageId: number;
+  readonly connectors: readonly ConnectorMessageRecord[];
+}
+
 interface RunOutcome extends MessageOutcome {
   readonly finished: boolean;
 }
@@ -137,7 +143,7 @@ export class RecoveryManager {
     const connectors = connResult.value;
     if (stop.aborted) return { recovered: 0, errors: 0, skipped: 0 };
     const unrouted = stoppedBeforeRouting(connectors);
-    if (!unrouted && !connectors.some((c) => c.status === 'RECEIVED')) return this.finishRouted(channelId, messageId, connectors, stop);
+    if (!unrouted && !connectors.some((c) => c.status === 'RECEIVED')) return this.finishRouted({ channelId, messageId, connectors }, stop);
 
     const runs = this.store.runsOf(channelId);
     const begun = await runs.count(messageId);
@@ -146,7 +152,7 @@ export class RecoveryManager {
     const refusal = begun.value >= MAX_INTERRUPTIONS ? INTERRUPTED_TOO_OFTEN : undefined;
     const outcome = unrouted
       ? await this.runUnrouted(channelId, messageId, refusal)
-      : await this.finishRouted(channelId, messageId, connectors, stop, refusal);
+      : await this.finishRouted({ channelId, messageId, connectors }, stop, refusal);
     await runs.end(messageId, outcome.finished);
     return outcome;
   }
@@ -157,9 +163,7 @@ export class RecoveryManager {
   }
 
   private async finishRouted(
-    channelId: string,
-    messageId: number,
-    connectors: readonly ConnectorMessageRecord[],
+    { channelId, messageId, connectors }: RoutedMessage,
     stop: AbortSignal,
     refusal?: string,
   ): Promise<RunOutcome> {

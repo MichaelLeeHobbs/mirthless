@@ -1049,6 +1049,9 @@ export class EngineManager {
       await onStoredHops(store, { channelId: channel.id, messageId, metaDataId }, () => processor.transformLaterResponse(messageId, metaDataId, response, signal));
     };
 
+    // A Channel Writer's send runs the scripts of its target.
+    const mayStopServer = ({ metaDataId, connectorType }: (typeof channel.destinations)[number]): boolean =>
+      connectorType === 'JAVASCRIPT' || connectorType === 'CHANNEL' || transformsResponse.has(metaDataId);
     const queueConsumers: QueueConsumer[] = [];
     for (const dest of channel.destinations) {
       if (whyQueueHeld(dest) !== null) continue;
@@ -1065,7 +1068,7 @@ export class EngineManager {
         onStoreFailure: logStoreFailure,
         onReadFailure: logReadFailure,
         transformResponse,
-        runs: runsScript.has(dest.metaDataId) ? this.runCounter(channel.id, dest.metaDataId) : undefined,
+        runs: mayStopServer(dest) ? this.runCounter(channel.id, dest.metaDataId) : undefined,
         // A source that keeps its input until every destination delivered (DICOM).
         onMessageDelivered: source.onMessageDelivered
           ? (messageId, rawContent) => source.onMessageDelivered?.(rawContent, messageId) ?? Promise.resolve()
@@ -1488,7 +1491,7 @@ export class EngineManager {
         messagesProcessedTotal.inc();
         return store.incrementStats(channelId, 0, this.serverId, status === 'SENT' ? 'sent' : 'errored');
       },
-      runsOf: (channelId) => this.runCounter(channelId, 0),
+      runsOf: (channelId) => this.recoveryRuns(channelId),
     };
 
     let toldOfUnstored = false;
@@ -1498,13 +1501,8 @@ export class EngineManager {
         return { ok: false, value: null, error } as Result<void>;
       };
       if (refusal !== undefined) {
-        const given = await this.giveUp(recovery, messageId, refusal);
-        if (!given.ok) return leave(given.error);
-        await recovery.raiseAlert({
-          channelId, errorType: 'SOURCE_CONNECTOR', timestamp: Date.now(),
-          errorMessage: `Crash recovery marked message ${String(messageId)} ERROR: ${refusal}`,
-        });
-        return { ok: false, value: null, error: new Error(refusal) } as Result<void>;
+        const given = await this.refuseRerun(recovery, messageId, refusal);
+        return given.ok ? { ok: false, value: null, error: new Error(refusal) } as Result<void> : leave(given.error);
       }
       const raw = await store.loadContent(channelId, messageId, 0, CONTENT_TYPE.RAW);
       if (!raw.ok) return leave(raw.error);
@@ -1566,9 +1564,31 @@ export class EngineManager {
     };
   }
 
-  /** Someone stops the server, as opposed to a crash. */
-  serverStops(): Promise<void> {
-    return this.runs.serverStops();
+  private recoveryRuns(channelId: string): RunCounter {
+    const runs = this.runCounter(channelId, 0);
+    return {
+      end: runs.end,
+      count: async (messageId) => {
+        const counted = await runs.count(messageId);
+        if (!counted.ok) logger.error({ channelId, messageId, ...errorInfo(counted.error) }, 'Crash recovery could not count a run of a message and left it as it was; the next deployment recovers it');
+        return counted;
+      },
+    };
+  }
+
+  private async refuseRerun(recovery: ChannelRecovery, messageId: number, refusal: string): Promise<Result<void>> {
+    const given = await this.giveUp(recovery, messageId, refusal);
+    if (!given.ok) return given;
+    await recovery.raiseAlert({
+      channelId: recovery.channel.id, errorType: 'SOURCE_CONNECTOR', timestamp: Date.now(),
+      errorMessage: `Crash recovery marked message ${String(messageId)} ERROR: ${refusal}`,
+    });
+    return OK_VOID;
+  }
+
+  /** `asked`: someone stops it, as opposed to a crash. */
+  serverStops(asked: boolean): Promise<void> {
+    return this.runs.serverStops(asked);
   }
 
   private async giveUp({ channel, store }: ChannelRecovery, messageId: number, reason: string): Promise<Result<void>> {

@@ -26,7 +26,10 @@ export const connectorMessages = pgTable('connector_messages', {
   chainId: integer('chain_id').notNull().default(0),
   orderId: integer('order_id').notNull().default(0),
   receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
-  /** Runs that a server stop interrupted (D-495): crash recovery's of the message on the source's row, the queue's of a script on its destination's. */
+  /**
+   * Runs that began and were not given back (D-495), so for an open message those that a server stop interrupted:
+   * crash recovery's of the message on the source's row, the queue's of a send on its destination's.
+   */
   interruptedRuns: integer('interrupted_runs').notNull().default(0),
   /** False for what was stored while a save still gave a destination's number to another; see `channels.oldNumbers`. */
   numberKept: boolean('number_kept').notNull().default(true),

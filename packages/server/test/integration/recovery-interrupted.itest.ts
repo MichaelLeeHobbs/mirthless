@@ -3,7 +3,9 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { START_TIMEOUT_MS, startAndDie, WAITS_FOR_THE_LOCK } from './support/killed-server.js';
@@ -15,6 +17,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
   let engineMod: typeof import('../../src/engine.js');
   let shutdown: typeof import('../../src/lib/shutdown.js');
   const created: string[] = [];
+  const outDir = mkdtempSync(join(tmpdir(), 'itest-401-'));
   const silent = { error: (): void => {} };
 
   beforeAll(async () => {
@@ -31,6 +34,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
   });
 
   afterAll(async () => {
+    rmSync(outDir, { recursive: true, force: true });
     if (engineMod) await engineMod.getEngine().dispose();
     await mods?.pool.end();
   });
@@ -124,11 +128,15 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     expect(await reasonOf(id, stopsIt, 0, CONTENT_TYPE.PROCESSING_ERROR)).toContain('stopped 3 times');
   });
 
-  it('PIPE-REC-04: a script that its queue runs ends in ERROR too, and runs again when a person resends it', { timeout: 5 * START_TIMEOUT_MS }, async () => {
+  it.each([
+    ['a JavaScript destination', { connectorType: 'JAVASCRIPT', properties: { script: `${WAITS_FOR_THE_LOCK} return 'ok';` } }],
+    ['a response transformer', {
+      connectorType: 'FILE', responseTransformer: `${WAITS_FOR_THE_LOCK} return msg;`,
+      properties: { directory: outDir, outputPattern: 'out.txt' },
+    }],
+  ])('PIPE-REC-04: what its queue runs for %s ends in ERROR too, and runs again when a person resends it', { timeout: 5 * START_TIMEOUT_MS }, async (_what, destination) => {
     const { MessageService } = mods;
-    const { id } = await stoppedChannel({}, {
-      transformers: [], destinations: [{ name: 'Partner', connectorType: 'JAVASCRIPT', queueMode: 'ALWAYS', properties: { script: `${WAITS_FOR_THE_LOCK} return 'ok';` } }],
-    });
+    const { id } = await stoppedChannel({}, { transformers: [], destinations: [{ name: 'Partner', queueMode: 'ALWAYS', ...destination }] });
     const { messageId } = unwrap(await MessageService.initializeMessage(id, 'itest', 'Source', [{ metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'order', dataType: 'RAW' }]));
     unwrap(await MessageService.createConnectorMessage(id, messageId, 1, 'Partner', 'QUEUED'));
     unwrap(await MessageService.storeContent(id, messageId, 1, CONTENT_TYPE.SENT, 'order', 'RAW'));

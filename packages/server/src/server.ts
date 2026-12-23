@@ -65,9 +65,9 @@ void warnIfDefaultAdminPassword();
 
 const shutdown = createShutdownHandler({
   logger,
-  giveBackRuns: async () => {
+  serverStops: async (asked) => {
     const { getEngine } = await import('./engine.js');
-    await getEngine().serverStops();
+    await getEngine().serverStops(asked);
   },
   stopAccepting: () => new Promise<void>((resolve, reject) => {
     server.close((err) => {

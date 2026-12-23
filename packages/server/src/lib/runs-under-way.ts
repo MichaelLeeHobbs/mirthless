@@ -17,7 +17,7 @@ const keyOf = ({ channelId, messageId, metaDataId }: MessageRun): string => `${c
 /**
  * The runs that would count as interrupted if the process died now (D-495). They are counted before
  * they begin, since a process that dies writes nothing, and given back when they end by themselves
- * or when someone stops the server.
+ * or when someone stops the server. An uncaught exception stops it too, but keeps what was under way.
  */
 export class RunsUnderWay {
   private readonly runs = new Map<string, MessageRun>();
@@ -47,12 +47,15 @@ export class RunsUnderWay {
     if (this.runs.delete(keyOf(run)) && !finished) await this.giveBack([run]);
   }
 
-  /** Someone stops the server: what that interrupts from here on is not the message's doing. */
-  async serverStops(): Promise<void> {
+  /**
+   * What begins from here on is not what stops it. What is under way is not either when someone `asked`;
+   * otherwise it stays counted, however it ends before the process does.
+   */
+  async serverStops(asked: boolean): Promise<void> {
     this.stopping = true;
     const runs = [...this.runs.values()];
     this.runs.clear();
-    await this.giveBack(runs);
+    if (asked) await this.giveBack(runs);
   }
 
   private async giveBack(runs: readonly MessageRun[]): Promise<void> {

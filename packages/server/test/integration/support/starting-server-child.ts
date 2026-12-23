@@ -4,7 +4,7 @@
 
 process.stdin.on('end', () => { process.exit(1); });
 process.stdin.on('data', () => {
-  void import('../../../src/engine.js').then(({ getEngine }) => getEngine().serverStops()).then(() => { process.stdout.write('stopping\n'); });
+  void import('../../../src/engine.js').then(({ getEngine }) => getEngine().serverStops(true)).then(() => { process.stdout.write('stopping\n'); });
 });
 
 const { DeploymentService } = await import('../../../src/services/deployment.service.js');

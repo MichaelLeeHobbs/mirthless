@@ -55,6 +55,8 @@ const ms = vi.hoisted(() => ({
   createConnectorMessage: vi.fn(),
   enqueue: vi.fn(),
   removeContent: vi.fn(),
+  dequeue: vi.fn(),
+  release: vi.fn(),
 }));
 vi.mock('../message.service.js', () => ({ MessageService: ms }));
 
@@ -144,6 +146,7 @@ beforeEach(() => {
   ms.getUnprocessedMessages.mockResolvedValue(ok([]));
   ms.getConnectorMessages.mockResolvedValue(ok([]));
   ms.countRun.mockResolvedValue(ok(1));
+  ms.dequeue.mockResolvedValue(ok([]));
   ms.loadContent.mockResolvedValue(ok(null));
   ms.initializeMessage.mockResolvedValue(ok({ messageId: 99, correlationId: '00000000-0000-0000-0000-000000000099' }));
 });
@@ -204,6 +207,57 @@ describe('EngineManager recovery', () => {
     expect(ms.failUnrouted).toHaveBeenCalledTimes(metaDataId === 0 ? 1 : 0);
     expect(storedFor(metaDataId)).toEqual([[PROCESSING_ERROR, expect.stringContaining('stopped 3 times')]]);
     expect(alerts).toHaveBeenCalledExactlyOnceWith(errorType, expect.stringContaining('stopped 3 times'));
+    await engine.dispose();
+  });
+
+  it('leaves a message whose run could not be counted as it was, and says so', async () => {
+    const logger = (await import('../../lib/logger.js')).default;
+    const statuses = unfinished([0, 'RECEIVED']);
+    ms.countRun.mockResolvedValue(FAILED);
+
+    const engine = await deployAndRecover();
+
+    expect([...statuses]).toEqual([[0, 'RECEIVED']]);
+    expect(ms.markProcessed).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'cannot decrypt' }), expect.stringContaining('left it as it was'),
+    );
+    await engine.dispose();
+  });
+
+  it.each([
+    ['a JavaScript destination', { connectorType: 'JAVASCRIPT', properties: { script: 'return 1;' } }, 1],
+    ['a send to another channel, whose scripts run in it', { connectorType: 'CHANNEL', properties: { targetChannelId: '00000000-0000-0000-0000-000000000002' } }, 1],
+    ['a response transformer', { responseTransformer: 'return msg;' }, 1],
+    ['a send that runs no script', {}, 0],
+  ])('a queue counts the runs of %s', async (_what, destination, counted) => {
+    ms.dequeue.mockResolvedValueOnce(ok([{ messageId: 7, metaDataId: 1, sendAttempts: 0 }]));
+    ms.loadContent.mockImplementation(stored({ [RAW]: 'x', [SOURCE_MAP]: '{}', [SENT]: 'x' }));
+    const engine = await deployAndRecover({ ...DEST, queueMode: 'ALWAYS', ...destination });
+    const [queue] = engine.getRuntime(CHANNEL_ID)!.queueConsumers;
+
+    await queue!.poll();
+
+    expect(ms.release).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 7, 1, 'SENT');
+    expect(ms.countRun.mock.calls).toEqual(counted === 1 ? [[{ channelId: CHANNEL_ID, messageId: 7, metaDataId: 1 }]] : []);
+    await engine.dispose();
+  });
+
+  it.each([
+    ['gives back the first run of a message that someone\'s stop may interrupt', true, [[[{ channelId: CHANNEL_ID, messageId: 99, metaDataId: 0 }]]]],
+    ['gives nothing back for a crash', false, []],
+  ])('%s', async (_what, asked, givenBack) => {
+    let sent = (): void => undefined;
+    mockSend.mockReturnValue(new Promise((resolve) => { sent = () => { resolve(ok({ status: 'SENT', content: 'ACK' })); }; }));
+    const engine = await deployAndRecover();
+    const processing = engine.getRuntime(CHANNEL_ID)!.processMessage('x');
+    await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledOnce(); });
+
+    await engine.serverStops(asked);
+    sent();
+    await processing;
+
+    expect(ms.giveBackRuns.mock.calls).toEqual(givenBack);
     await engine.dispose();
   });
 
