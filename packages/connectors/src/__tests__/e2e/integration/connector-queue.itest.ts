@@ -656,19 +656,23 @@ describeAmqp('AMQP connectors (real RabbitMQ)', () => {
     const api = `http://${cfg.host}:${String(cfg.managementPort)}/api`;
     const auth = { Authorization: `Basic ${Buffer.from(`${cfg.username}:${cfg.password}`).toString('base64')}` };
     // By the queue, which only this test consumes: other connections on a shared broker have the same name.
-    const consumer = async (): Promise<string> => {
+    // By the time too: the name is only addresses and ports, and the next connection can get the same port (#877).
+    const consumer = async (): Promise<{ readonly name: string; readonly connectedAt: number }> => {
       const queue = await (await fetch(`${api}/queues/%2F/${names.dropped}`, { headers: auth })).json() as { consumer_details?: { channel_details: { connection_name?: string } }[] };
       const connections = (queue.consumer_details ?? []).map((c) => c.channel_details.connection_name);
       expect(connections).toEqual([expect.stringMatching(/./)]);
-      return connections[0]!;
+      const name = connections[0]!;
+      const { connected_at: connectedAt } = await (await fetch(`${api}/connections/${encodeURIComponent(name)}`, { headers: auth })).json() as { connected_at?: number };
+      expect(connectedAt).toEqual(expect.any(Number));
+      return { name, connectedAt: connectedAt! };
     };
     // The management API is some seconds behind, and may list a consumer before it knows its connection.
     const dropped = await vi.waitFor(consumer, WAIT);
-    expect((await fetch(`${api}/connections/${encodeURIComponent(dropped)}`, { method: 'DELETE', headers: auth })).ok).toBe(true);
+    expect((await fetch(`${api}/connections/${encodeURIComponent(dropped.name)}`, { method: 'DELETE', headers: auth })).ok).toBe(true);
+    await vi.waitFor(async () => { expect((await consumer()).connectedAt).toBeGreaterThan(dropped.connectedAt); }, WAIT);
 
     await publish('after');
     await vi.waitFor(() => { expect(sink.received.map((m) => m.content)).toEqual(['before', 'after']); }, WAIT);
-    await vi.waitFor(async () => { expect(await consumer()).not.toBe(dropped); }, WAIT);
   }, 5 * WAIT.timeout);
 
   it('fails a send that the broker has not confirmed with its reason for closing the connection (#512)', async () => {
