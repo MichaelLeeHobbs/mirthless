@@ -336,7 +336,7 @@ describe('EngineManager.deploy passes the File roots to the connectors it builds
       }],
     })));
 
-    expect(vi.mocked(createSourceConnector)).toHaveBeenLastCalledWith(expect.any(String), expect.anything(), env);
+    expect(vi.mocked(createSourceConnector)).toHaveBeenLastCalledWith(expect.any(String), expect.anything(), { ...env, noResponse: false });
     expect(vi.mocked(createDestinationConnector)).toHaveBeenLastCalledWith(expect.any(String), expect.anything(), env);
   });
 });

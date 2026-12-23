@@ -763,7 +763,7 @@ A FHIR destination posted whatever the message held to `<baseUrl>/<resourceType>
 
 ## A server stop no longer delivers a send to another channel twice (#401)
 
-A CHANNEL destination waits for its target's pipeline, so a stop in between left a message open in each channel: the next start ran the target's and sent again, and the target delivered both. A send now finds the message the target recorded for it and reads what the target's response mode answers for that message (D-403, D-480). This works for sends made after the upgrade: a message left open by a stop before it is sent again once, as before. Give each channel that sends to another a dependency on it, so the target starts first. A target channel whose storage mode keeps raw content (Development, Production or Raw) now keeps the source map of a message it receives from a Channel Writer as well: one small row (channel and message ids, no message content) for each message.
+A CHANNEL destination waits for its target's pipeline, so a stop in between left a message open in each channel: the next start ran the target's and sent again, and the target delivered both. A send now finds the message the target recorded for it and reads what the target's response mode answers for that message (D-403, D-480). One that the target has not finished after 5 minutes is not sent again: the destination looks again from its queue, or ends in ERROR without one (D-506). This works for sends made after the upgrade: a message left open by a stop before it is sent again once, as before. Give each channel that sends to another a dependency on it, so the target starts first. A target channel whose storage mode keeps raw content (Development, Production or Raw) now keeps the source map of a message it receives from a Channel Writer as well: one small row (channel and message ids, no message content) for each message.
 
 ## A DATABASE source warns when its lock may hold nothing (#445)
 
@@ -1071,6 +1071,10 @@ With queue mode On Failure a new message now waits behind those on the queue, so
 ## The target channel's response mode decides what a sending channel is told (D-480, #582)
 
 `routeMessage` no longer throws for an error in the target: it gives `success: false`, so a script that should fail on it needs `if (!r.success) throw new Error(r.error)`. An error that the target's response mode does not report now shows and alerts only in the target, also for a CHANNEL destination, so give such a target an alert of its own.
+
+## Response mode None sends no response (D-493, #416)
+
+An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode. An HTTP source sent what the first destination was answered as its body, and now sends the status code alone.
 
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 

@@ -134,6 +134,8 @@ export const CONTENT_TYPE = {
    * written by the target and removed when the send returns (D-403). Not content: no PHI, never encrypted.
    */
   HAND_OFF: 15,
+  /** A destination's maps as they were when the message was routed, for its response transformer (D-494). */
+  DESTINATION_MAPS: 16,
 } as const;
 export type ContentType = (typeof CONTENT_TYPE)[keyof typeof CONTENT_TYPE];
 

@@ -1238,7 +1238,7 @@ function convertDestination(dest: Record<string, unknown>, idx: number, context:
   warnings.push(...[...queueWarnings(type, queue), ...destinationRunWarnings(dest)].map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
   const response = responseTransformer(dest);
   warnings.push(...responseTransformerWarnings(response, {
-    channelName, destination: name, queued, dataType: context.inboundDataType,
+    channelName, destination: name, dataType: context.inboundDataType,
   }));
   return {
     metaDataId: destinationMetaDataId(dest, idx),

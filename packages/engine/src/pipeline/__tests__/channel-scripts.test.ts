@@ -419,6 +419,11 @@ describe('response to the sender', () => {
     expect(response).toBe('reply from 2');
   });
 
+  it('is none when the channel sends no response, whatever its destinations and its postprocessor returned', async () => {
+    const response = await respond({ responseSource: { kind: 'NONE' }, scripts: { postprocessor: { code: 'return "from the script";' } } });
+    expect(response).toBeUndefined();
+  });
+
   it('is the first destination\'s response by default', async () => {
     const response = await respond({});
     expect(response).toBe('reply from 1');

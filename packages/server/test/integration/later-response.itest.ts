@@ -1,0 +1,113 @@
+// A response transformer runs on the answer of a queued delivery, a resend and a delivery after a
+// server stop, with the maps the message was routed with (#416, D-494).
+
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { CONTENT_TYPE, createChannelSchema, type ContentType } from '@galvanigraph/core-models';
+import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { databaseDestination } from './_database-destination.js';
+
+describeIntegration('The response transformer of a later delivery (real Postgres, real database destination)', () => {
+  const TABLE = 'itest_later_response';
+  let mods: ServerModules;
+  let actor: TestActor;
+  let deployment: typeof import('../../src/services/deployment.service.js').DeploymentService;
+  let reprocess: typeof import('../../src/services/message-reprocess.service.js').MessageReprocessService;
+  let engineMod: typeof import('../../src/engine.js');
+  let channelId: string | null = null;
+
+  beforeAll(async () => {
+    mods = await loadServerModules();
+    actor = await adminActor(mods.pool);
+    ({ DeploymentService: deployment } = await import('../../src/services/deployment.service.js'));
+    ({ MessageReprocessService: reprocess } = await import('../../src/services/message-reprocess.service.js'));
+    engineMod = await import('../../src/engine.js');
+  });
+
+  beforeEach(async () => {
+    await mods.pool.query(`DROP TABLE IF EXISTS ${TABLE}`);
+    await mods.pool.query(`CREATE TABLE ${TABLE} (message_id bigint)`);
+  });
+
+  afterEach(async () => {
+    if (channelId !== null) {
+      await deployment.stop(channelId, actor);
+      await deployment.undeploy(channelId, actor);
+      await deleteTestChannel(mods, channelId);
+      channelId = null;
+    }
+    await mods.pool.query(`DROP TABLE IF EXISTS ${TABLE}`);
+  });
+
+  afterAll(async () => {
+    if (engineMod) await engineMod.getEngine().dispose();
+    await mods?.pool.end();
+  });
+
+  /** The table's answer is its row count. */
+  async function deliver(queueMode: string): Promise<number> {
+    const channel = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
+      name: `itest-416-${randomUUID()}`, enabled: true, inboundDataType: 'RAW', outboundDataType: 'RAW', properties: { messageStorageMode: 'PRODUCTION' },
+      sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'return [];', pollingIntervalMs: 600_000 },
+      transformers: [{ metaDataId: 1, inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: "$co('mrn', 'MRN of ' + msg);" }] }],
+      destinations: [{
+        ...databaseDestination('Partner', queueMode, `INSERT INTO ${TABLE} VALUES (\${messageId}::bigint)`),
+        responseTransformer: "return msg + ' row for ' + $co('mrn');", responseTransformerLanguage: 'JAVASCRIPT',
+      }],
+    }), actor));
+    channelId = channel.id;
+    expect(channel.messageStorageMode).toBe('PRODUCTION');
+    await start();
+    return unwrap(await engineMod.getEngine().getRuntime(channelId)!.processMessage('a patient')).messageId;
+  }
+
+  async function start(): Promise<void> {
+    unwrap(await deployment.deploy(channelId!, actor));
+    if (engineMod.getEngine().getRuntime(channelId!)!.runtime.getState() !== 'STARTED') unwrap(await deployment.start(channelId!, actor));
+  }
+
+  const content = async (messageId: number, contentType: ContentType): Promise<string | null> =>
+    unwrap(await mods.MessageService.loadContent(channelId!, messageId, 1, contentType));
+
+  const rows = async (): Promise<number> => (await mods.pool.query(`SELECT 1 FROM ${TABLE}`)).rows.length;
+
+  async function delivered(messageId: number, times: number): Promise<void> {
+    await vi.waitFor(async () => {
+      const sent = unwrap(await mods.MessageService.getConnectorMessages(channelId!, messageId)).find((c) => c.metaDataId === 1);
+      expect(sent?.status).toBe('SENT');
+      expect(await rows()).toBe(times);
+    }, WAIT);
+    expect(await content(messageId, CONTENT_TYPE.PROCESSING_ERROR)).toBeNull();
+    expect(await content(messageId, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('1 row for MRN of a patient');
+  }
+
+  const forget = async (messageId: number): Promise<void> => {
+    unwrap(await mods.MessageService.removeContent(channelId!, messageId, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED));
+  };
+
+  it('from the queue, and for a resend', async () => {
+    const messageId = await deliver('ALWAYS');
+    await delivered(messageId, 1);
+
+    await forget(messageId);
+    unwrap(await reprocess.resendDestination(channelId!, messageId, 1));
+    await delivered(messageId, 2);
+  });
+
+  it('after a server stop, for a destination that never queues', async () => {
+    const messageId = await deliver('NEVER');
+    await delivered(messageId, 1);
+
+    unwrap(await deployment.stop(channelId!, actor));
+    unwrap(await deployment.undeploy(channelId!, actor));
+    await forget(messageId);
+    const as = (status: string, metaDataId: number): Promise<unknown> =>
+      mods.pool.query('UPDATE connector_messages SET status = $4 WHERE channel_id = $1 AND message_id = $2 AND meta_data_id = $3', [channelId, messageId, metaDataId, status]);
+    await as('TRANSFORMED', 0);
+    await as('RECEIVED', 1);
+    await mods.pool.query('UPDATE messages SET processed = false, processed_at = NULL WHERE channel_id = $1 AND id = $2', [channelId, messageId]);
+
+    await start();
+    await delivered(messageId, 2);
+  });
+});
