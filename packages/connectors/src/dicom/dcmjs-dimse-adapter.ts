@@ -11,17 +11,20 @@
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Socket } from 'node:net';
 import type { Writable } from 'node:stream';
 import { settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
 import pkg from 'dcmjs-dimse';
 import { resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
+import { openWithinRoots } from '../file/file-write.js';
 import { retryWhileInUse } from '../file-in-use.js';
 import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData } from './dicom-receiver.js';
 import { DatasetStream } from './dataset-stream.js';
 import { fileHeader, imageUids, MAX_UID_LENGTH, readableDataset, startsWithFileMeta } from './dicom-file.js';
 import { makeDirectory, syncDirectory } from './durable-file.js';
+import { imagePathName } from './image-path.js';
 import './library-setup.js';
 
 const { Server, Scp, Dataset, Implementation, constants, responses } = pkg;
@@ -144,23 +147,25 @@ class ReceivedDataset extends Dataset {
   }
 }
 
-/** Write an instance as a DICOM file with its dataset as it came. It is on disk once this resolves. */
-async function writeInstance(dataset: ReceivedDataset, filePath: string): Promise<void> {
-  const header = fileHeader({
+/** Write an instance as a DICOM file with its dataset as it came, and close the file. It is on disk once this resolves. */
+async function writeInstance(dataset: ReceivedDataset, file: FileHandle): Promise<void> {
+  try {
+    await file.writeFile(headerOf(dataset));
+    await file.writeFile(dataset.bytes);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+
+function headerOf(dataset: ReceivedDataset): Buffer {
+  return fileHeader({
     sopClass: dataset.sopClass,
     sopInstance: dataset.sopInstance,
     transferSyntax: dataset.getTransferSyntaxUid(),
     implementationClass: Implementation.getImplementationClassUid(),
     implementationVersion: Implementation.getImplementationVersion(),
   });
-  const handle = await fs.open(filePath, 'w');
-  try {
-    await handle.writeFile(header);
-    await handle.writeFile(dataset.bytes);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
 }
 
 /** How long a stop waits for the images already taken to be answered. */
@@ -174,10 +179,8 @@ export const DIMSE_SOURCE = 'dcmjs-dimse';
  * path alone, and can be sent and finished again long after (#748). A UID holds no underscore, so
  * what is before it is the UID.
  */
-async function claimFileName(dir: string, uid: string): Promise<string> {
-  const filePath = path.join(dir, `${uid}_${randomBytes(8).toString('hex')}.dcm`);
-  await (await fs.open(filePath, 'wx')).close();
-  return filePath;
+function newFileName(uid: string): string {
+  return `${uid}_${randomBytes(8).toString('hex')}.dcm`;
 }
 
 class DimseReceiver implements DcmtkReceiver {
@@ -207,8 +210,10 @@ class DimseReceiver implements DcmtkReceiver {
       const sopInstanceUid = checkedUid('SOP Instance UID', dataset.sopInstance);
       const dir = await resolveWithinRoots(this.options.storageDir, this.options.roots);
       await makeDirectory(dir);
-      filePath = await claimFileName(dir, sopInstanceUid);
-      await this.write(dataset, filePath);
+      const claimed = path.join(dir, newFileName(sopInstanceUid));
+      const file = await openWithinRoots(claimed, 'new', this.options.roots, imagePathName(claimed));
+      filePath = claimed;
+      await this.write(dataset, file, filePath);
       await this.fileListener?.({
         ...association,
         filePath,
@@ -223,9 +228,9 @@ class DimseReceiver implements DcmtkReceiver {
     }
   }
 
-  private async write(dataset: ReceivedDataset, filePath: string): Promise<void> {
+  private async write(dataset: ReceivedDataset, file: FileHandle, filePath: string): Promise<void> {
     try {
-      await writeInstance(dataset, filePath);
+      await writeInstance(dataset, file);
       await syncDirectory(path.dirname(filePath));
     } catch (err) {
       await retryWhileInUse(() => fs.rm(filePath, { force: true }));

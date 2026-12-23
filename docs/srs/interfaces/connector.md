@@ -300,12 +300,12 @@ function createDestinationConnector(type: string, properties: Record<string, unk
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
 | CPI-REG-01 | A factory shall throw for a type it does not have in that direction or for properties the schema refuses, before the connector opens anything, and the engine shall fail that channel's deploy with the type or the property named and leave every other channel as it was. | P1 | Test | Proposed |
-| CPI-REG-02 | A connector shall open, write, move or delete a path on the server only after checking it, with symbolic links resolved, against `env.fileRoots` at deploy and again at each use, and a connector built without `fileRoots` shall be able to use no path. | P1 | Test | Proposed |
+| CPI-REG-02 | A connector shall open, write, move or delete a path on the server only after checking it, with symbolic links resolved, against `env.fileRoots` at deploy and again at each use, and a connector built without `fileRoots` shall be able to use no path. A link shall count as the place it leads to, whether anything is there or not, and a file opened to write shall be checked again before anything is written to it. | P1 | Test | Proposed |
 | CPI-REG-03 | The engine shall load a connector that is not built in only at startup and only from a list the operator sets outside the product's own settings, never because a channel, an import or an API call names it, and never over the ID of a built-in or earlier loaded connector. | P3 | Test | Proposed |
 | CPI-REG-04 | `env` shall give a connector storage, private to its channel and connector, that survives restart and redeploy. | P2 | Test | Proposed |
 
 - CPI-REG-01: source: `packages/connectors/src/registry.ts`, `packages/connectors/src/__tests__/registry-types.test.ts`, `deploy` in `packages/server/src/engine.ts`; D-328 (each channel's startup redeploy runs by itself).
-- CPI-REG-02: source: D-315, D-326, `resolveWithinRoots` in `file/file-roots.ts`. The remaining check-then-use gap is stated in D-315.
+- CPI-REG-02: source: D-315, D-326, `resolveWithinRoots` in `file/file-roots.ts`. Writes: D-564, `openWithinRoots` in `file/file-write.ts`. The remaining check-then-use gap is stated in D-315 for reads and in D-564 for writes.
 - CPI-REG-03: source: ROADMAP v2.1 "Runtime plugin discovery" and "[DECIDE] Extension/plugin platform"; docs/design/13-non-connector-gap-analysis.md "On the extension system". Not decided. The operator-only list follows D-315, which keeps such settings in the environment so an administrator in the product cannot widen them.
 - CPI-REG-04: source: srs-debate 2026-11-24, finding C36 (Customer 13; Scope would cut it as pre-empting the plugin decision).
 

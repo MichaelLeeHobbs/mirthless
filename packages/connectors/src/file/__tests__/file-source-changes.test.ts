@@ -7,13 +7,13 @@ import * as path from 'node:path';
 import type { DispatchResult, RawMessage } from '../../base.js';
 import { FileReceiver, FILE_POST_ACTION, FILE_SORT_BY, type FileReceiverConfig } from '../file-receiver.js';
 import { moveWithoutReplacing } from '../file-move.js';
-import { tempFileName } from '../../temp-file.js';
+import { isTempFileName, tempFileName } from '../../temp-file.js';
 import { exists } from '../../__fixtures__/exists.js';
 import { makeMockLogger, type MockLogger } from '../../__fixtures__/mock-logger.js';
 
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>();
-  return { ...real, link: vi.fn(real.link), unlink: vi.fn(real.unlink), rename: vi.fn(real.rename), lstat: vi.fn(real.lstat), writeFile: vi.fn(real.writeFile) };
+  return { ...real, link: vi.fn(real.link), unlink: vi.fn(real.unlink), rename: vi.fn(real.rename), lstat: vi.fn(real.lstat), open: vi.fn(real.open) };
 });
 
 const realFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -40,7 +40,7 @@ afterEach(async () => {
   vi.mocked(fs.unlink).mockReset().mockImplementation(realFs.unlink);
   vi.mocked(fs.rename).mockReset().mockImplementation(realFs.rename);
   vi.mocked(fs.lstat).mockReset().mockImplementation(realFs.lstat);
-  vi.mocked(fs.writeFile).mockReset().mockImplementation(realFs.writeFile);
+  vi.mocked(fs.open).mockReset().mockImplementation(realFs.open);
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -122,15 +122,16 @@ describe('the ledger of files that were sent already', () => {
     await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
     await soon(async () => { expect((await fs.readdir(inbound)).sort()).toEqual([LEDGER, 'a.hl7']); });
     expect(vi.mocked(fs.rename)).toHaveBeenCalledTimes(3);
-    expect(vi.mocked(fs.writeFile).mock.calls.map(([file]) => path.basename(String(file)))).not.toContain(LEDGER);
+    expect(vi.mocked(fs.open).mock.calls.map(([file]) => isTempFileName(path.basename(String(file))))).toEqual([true]);
   });
 
   it('is written in place where the folder takes no new file', async () => {
     await drop('a.hl7', 'A');
     await fs.writeFile(path.join(inbound, LEDGER), '[]');
-    vi.mocked(fs.writeFile).mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES', syscall: 'open' }));
+    vi.mocked(fs.open).mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES', syscall: 'open' }));
     const { log } = await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
     await soon(async () => { expect(JSON.parse(await fs.readFile(path.join(inbound, LEDGER), 'utf8'))).toHaveLength(1); });
+    expect(vi.mocked(fs.open).mock.calls.map(([file]) => path.basename(String(file)))).toEqual([expect.not.stringContaining(LEDGER), LEDGER]);
     expect(log.errors.some((e) => e.msg.includes('persist'))).toBe(false);
   });
 
