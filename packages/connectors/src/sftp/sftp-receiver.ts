@@ -63,7 +63,9 @@ export function joinRemote(dir: string, name: string): string {
 /** One start of the source and its connection. A cycle that outlives a halt keeps its own, not a later start's. */
 interface Session {
   client: SftpClient | null;
-  /** Of a connect in the poll cycle that has not ended. */
+  /** Of the connect at its start, which no earlier cycle holds up: a partner that is away is told of at once. */
+  opening: boolean;
+  /** Of a connect that has not ended. */
   connecting: SftpClient | null;
   /** False once stop or halt is asked for, so a poll cycle in progress takes no more files. */
   live: boolean;
@@ -146,13 +148,13 @@ export class SftpReceiver implements SourceConnectorRuntime {
       if (!this.dispatcher) {
         throw new Error('Dispatcher not set — call setDispatcher before start');
       }
-      const session: Session = { client: null, connecting: null, live: true, file: Promise.resolve(), taken: false, ledgerRead: false };
+      const session: Session = { client: null, opening: true, connecting: null, live: true, file: Promise.resolve(), taken: false, ledgerRead: false };
       this.session = session;
       this.halted = new AbortController();
       this.backoff.worked();
-      void this.pollCycle(session, async () => { await this.connect(session); });
+      void this.attempt(session, async () => { await this.connect(session); }).finally(() => { session.opening = false; });
       this.pollTimer = setInterval(() => {
-        if (this.polling === null && this.backoff.due()) void this.pollCycle(session, () => this.takeFiles(session));
+        if (this.polling === null && !session.opening && this.backoff.due()) void this.pollCycle(session, () => this.takeFiles(session));
       }, this.config.pollingIntervalMs);
     });
   }
@@ -197,6 +199,14 @@ export class SftpReceiver implements SourceConnectorRuntime {
     if (this.polling !== null || !this.dispatcher) return;
     this.polling = session;
     try {
+      await this.attempt(session, work);
+    } finally {
+      this.polling = null;
+    }
+  }
+
+  private async attempt(session: Session, work: () => Promise<void>): Promise<void> {
+    try {
       await work();
     } catch (err) {
       // A dropped SFTP connection or vanished directory otherwise leaves the
@@ -212,7 +222,6 @@ export class SftpReceiver implements SourceConnectorRuntime {
       }
       await this.disconnect(session);
     } finally {
-      this.polling = null;
       if (!session.live) await this.disconnect(session);
     }
   }

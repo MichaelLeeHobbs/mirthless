@@ -300,7 +300,7 @@ it('a FILE source whose directory stays away tries again after a wait that grows
 // The engine does not know of a pause: the run goes on, and only the source can tell.
 const HELD = Object.values(PARTNERS).flat().filter(([name]) => !['FILE', 'KAFKA', 'AMQP', 'DICOM'].includes(name));
 
-describe.each(HELD)('a %s source with a poll under way', (_name, make) => {
+describe.each(HELD)('a %s source with a poll under way', (name, make) => {
   /** Started, with a poll that waits. */
   async function polling(): Promise<Awaited<ReturnType<typeof started>> & HeldPolls> {
     const partner = await started(make);
@@ -321,6 +321,21 @@ describe.each(HELD)('a %s source with a poll under way', (_name, make) => {
     await new Promise((resolve) => { setTimeout(resolve, 50); });
 
     expect(seen.slice(before).filter((failure) => failure !== null)).toEqual([]);
+  });
+
+  // A script has no partner to connect to.
+  it.skipIf(name === 'JAVASCRIPT')('says at once that its partner is away when it is started again meanwhile', async () => {
+    const { source, seen, down, reason, waiting, fail } = await polling();
+    await source.onHalt();
+    const before = seen.length;
+    await down();
+
+    expect(await source.onStart()).toMatchObject({ ok: true });
+
+    await vi.waitFor(() => { expect(seen.slice(before).at(0)?.message).toContain(reason); }, WAIT);
+    expect(waiting()).toBe(1);
+    fail();
+    await source.onStop();
   });
 
   it('says nothing of it after a halt and a start', async () => {

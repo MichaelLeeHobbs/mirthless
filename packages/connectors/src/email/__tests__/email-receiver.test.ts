@@ -813,6 +813,7 @@ describe('EmailReceiver', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       await receiver.onHalt();
       await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(0);
 
       let stopped = false;
       const stopping = receiver.onStop().then(() => { stopped = true; });
@@ -820,7 +821,7 @@ describe('EmailReceiver', () => {
       expect(stopped).toBe(false);
       await receiver.onHalt();
       await stopping;
-      expect(second.connect).not.toHaveBeenCalled();
+      expect(second.destroy).toHaveBeenCalledOnce();
       pending.release();
       await vi.advanceTimersByTimeAsync(0);
       expect(first.markRead).toHaveBeenCalledExactlyOnceWith(8);

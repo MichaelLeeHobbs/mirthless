@@ -60,6 +60,8 @@ function withoutText(error: Error): Error {
 /** One start of the source. A cycle that outlives a halt keeps its own pool, not a later start's. */
 interface Session {
   readonly pool: DatabasePool;
+  /** Of the connect at its start, which no earlier cycle holds up: a partner that is away is told of at once. */
+  opening: boolean;
   connected: boolean;
   readonly dispatcher: MessageDispatcher;
   /** False once stop or halt is asked for: the cycle in flight takes no more rows. */
@@ -151,13 +153,13 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       if (!this.dispatcher) {
         throw new Error('Dispatcher not set — call setDispatcher before start');
       }
-      const session: Session = { pool: this.openPool(), connected: false, dispatcher: this.dispatcher, live: true };
+      const session: Session = { pool: this.openPool(), opening: true, connected: false, dispatcher: this.dispatcher, live: true };
       this.session = session;
       this.backoff.worked();
       // Not a poll: with updateMode NEVER each start would send the rows again.
-      this.poll(session, () => this.connect(session));
+      void this.attempt(session, () => this.connect(session)).finally(() => { session.opening = false; });
       this.pollTimer = setInterval(() => {
-        if (this.cycle === null && this.backoff.due()) this.poll(session, () => this.takeAll(session));
+        if (this.cycle === null && !session.opening && this.backoff.due()) this.poll(session);
       }, this.config.pollingIntervalMs);
     });
   }
@@ -169,7 +171,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       const { cycle } = this;
       // Not only this session's: after a halt the session is gone, and its row may be in flight.
       if (cycle?.session.connected === true) await cycle.ended;
-      if (session !== null && session !== cycle?.session) await this.drainPool(session);
+      if (session !== null && !session.opening && session !== cycle?.session) await this.drainPool(session);
     });
   }
 
@@ -177,7 +179,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   async onHalt(): Promise<Result<void>> {
     return tryCatch(async () => {
       const session = this.endSession();
-      if (session !== null && session !== this.cycle?.session) await this.drainPool(session);
+      if (session !== null && !session.opening && session !== this.cycle?.session) await this.drainPool(session);
     });
   }
 
@@ -195,12 +197,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     });
   }
 
-  private poll(session: Session, work: () => Promise<void>): void {
-    if (this.cycle !== null) return;
-    const ended = this.pollCycle(session, work).finally(async () => {
-      this.cycle = null;
-      if (!session.live) await this.drainPool(session);
-    });
+  private poll(session: Session): void {
+    const ended = this.attempt(session, () => this.takeAll(session)).finally(() => { this.cycle = null; });
     this.cycle = { session, ended };
   }
 
@@ -222,7 +220,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     else await this.pollWithClaim(session);
   }
 
-  private async pollCycle(session: Session, work: () => Promise<void>): Promise<void> {
+  private async attempt(session: Session, work: () => Promise<void>): Promise<void> {
     try {
       await work();
     } catch (err) {
@@ -231,6 +229,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
         'Database poll cycle failed',
       );
       this.reportHealth(session, stderr(err));
+    } finally {
+      if (!session.live) await this.drainPool(session);
     }
   }
 
