@@ -65,7 +65,7 @@ describe('send', () => {
   it('errors instead of publishing when the routing key names a variable the message lacks', async () => {
     const { dispatcher, pubs } = await started({ routingKey: 'adt.${site}' });
     const result = await dispatcher.send(message({}), signal());
-    expect(result.ok && result.value.status).toBe('ERROR');
+    expect(result.ok && result.value).toMatchObject({ status: 'ERROR', errorMessage: expect.stringContaining('${site}') as string, final: true });
     expect(pubs.made).toHaveLength(0);
   });
 

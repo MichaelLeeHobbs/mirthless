@@ -733,12 +733,25 @@ describe('${...} references', () => {
   });
 
   it('in a URL or header take map variables only', () => {
-    expect(convert(http('http://api/${accession}', '${site}')).warnings).toEqual([]);
-    const [warning] = warningsWith(convert(http('http://api/${message.messageId}', '${message.rawData}')), cannotFill);
-    expect(warning).toContain('${message.messageId}');
-    expect(warning).toContain('${message.rawData}');
-    expect(warning).toContain('url');
-    expect(warning).toContain('headers');
+    expect(convert(http('${base}/api', '${site}')).warnings).toEqual([]);
+    const result = convert(http('http://${message.messageId}/api', '${message.rawData}'));
+    expect(warningsWith(result, cannotFill, 'sends as written', '${message.rawData} (headers)')).toHaveLength(1);
+    expect(warningsWith(result, '${message.messageId} (url)', 'otherwise every send is an error')).toHaveLength(1);
+    expect(warningsWith(result, 'percent-encodes')).toHaveLength(1);
+    expect(result.warnings).toHaveLength(3);
+  });
+
+  it('in an address that nothing fills are named as an error of every send', () => {
+    const mail = convert({ destinations: [{ transport: 'SMTP Sender', className: 'smtp.SmtpDispatcherProperties',
+      props: '<smtpHost>mail</smtpHost><smtpPort>25</smtpPort><to>${message.x}</to><from>b@example.com</from><cc>$!{quiet}</cc><subject>s</subject><body>x</body>' }] });
+    expect(warningsWith(mail, '${message.x} (to)', 'otherwise every send is an error')).toHaveLength(1);
+    expect(warningsWith(mail, '$!{quiet} (cc)', 'sends as written')).toHaveLength(1);
+  });
+
+  it.each([
+    ['http://api/${accession}', 1], ['http://api?id=${accession}', 1], ['${base}/orders/${accession}', 1], ['http://${endpoint}', 1], ['http://${host}${path}', 1], ['${base}${path}', 1], ['${base}/orders', 0], ['${url}', 0], ['http://api/orders', 0],
+  ])('after the start of a URL are named, as their values keep to one part of it here: %s', (url, count) => {
+    expect(warningsWith(convert(http(url, 'x')), 'HTTP Sender "Out"', 'percent-encodes one from a message')).toHaveLength(count);
   });
 
   it('in a setting read once, at deploy, are named as needing a configuration map entry', () => {
