@@ -206,14 +206,15 @@ export class ProcessSandboxExecutor implements SandboxExecutor {
 
   private startFailed(end: ProcessEnd, output: string): void {
     this.logger.error({ ...end, output }, 'A process for scripts could not be started');
+    if (this.startPause) clearTimeout(this.startPause);
     this.startPause = setTimeout(() => { this.startPause = null; this.giveOut(); }, START_PAUSE_MS);
     if (this.processes.size === 0) this.failWaiting(new Error(`No process could be started for the script: ${end.detail}`));
   }
 
   private newProcess(): ScriptProcess {
     const process: ScriptProcess = new ScriptProcess(this.limits, {
-      onReady: () => { this.giveOut(); this.letGoIfIdle(process); },
-      onChange: () => { this.giveOut(); this.letGoIfIdle(process); },
+      onReady: () => { this.useAgain(process); },
+      onChange: () => { this.useAgain(process); },
       onStray: (error) => { this.logger.error({ errMsg: error }, 'Unhandled promise rejection. This is a bug, in the server or in a channel script: a promise failed with nothing handling it'); },
       onEnd: (end) => { this.onEnd(process, end); },
     });
@@ -233,17 +234,21 @@ export class ProcessSandboxExecutor implements SandboxExecutor {
     this.giveOut();
   }
 
-  private letGoIfIdle(process: ScriptProcess): void {
-    if (!process.isEmpty || process.state !== 'ready') return;
-    const letGo = (): void => { process.stop({ reason: 'stopped', detail: 'it was idle' }); };
-    if (process.grownMb > this.limits.memoryLimitMb / 2) {
-      letGo();
+  private useAgain(process: ScriptProcess): void {
+    if (process.isEmpty && process.grownMb > this.limits.memoryLimitMb / 2) {
+      // Before the scripts that wait get their places: under a backlog it would never be empty again.
+      process.stop({ reason: 'stopped', detail: 'it kept too much memory' });
       return;
     }
-    if (this.idle.has(process)) return;
+    this.giveOut();
+    this.letGoIfIdle(process);
+  }
+
+  private letGoIfIdle(process: ScriptProcess): void {
+    if (!process.isEmpty || process.state !== 'ready' || this.idle.has(process)) return;
     this.idle.set(process, setTimeout(() => {
       this.idle.delete(process);
-      if (process.isEmpty && this.processes.size > 1) letGo();
+      if (process.isEmpty && this.processes.size > 1) process.stop({ reason: 'stopped', detail: 'it was idle' });
     }, IDLE_MS).unref());
   }
 

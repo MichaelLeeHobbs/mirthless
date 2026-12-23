@@ -7,12 +7,13 @@ import { Worker } from 'node:worker_threads';
 import { DestinationSet, type DestinationSetData } from '../pipeline/destination-set.js';
 import { isRefusedCall } from './bridge-functions.js';
 import { jsonBytes, textBytes } from './crossing-size.js';
+import { firstChars } from './first-chars.js';
 import { runInSandbox } from './sandbox-executor.js';
 import { thrownText, UNREADABLE_ERROR } from './sandbox-value.js';
 import { callBytes, isServerCall, type CallAnswer, type ScriptCalls } from './script-calls.js';
 import type { ScriptOutput } from './script-input.js';
 import {
-  errorText, GUARD_WORDS, MAX_CALLS_UNDER_WAY, residentMb,
+  GUARD_WORDS, MAX_CALLS_UNDER_WAY, MAX_ERROR_CHARS, residentMb,
   type FromScriptProcess, type GuardStart, type RunOutcome, type RunRequest, type ToScriptProcess,
 } from './script-process-protocol.js';
 import { scriptWatchBuffer } from './script-watch.js';
@@ -25,12 +26,15 @@ const NICENESS = 5;
 /** Linux ends the process with the most of this and memory first, and it should not be the server. */
 const OOM_SCORE = '500';
 const STDERR = 2;
+/** Each is a line in the server log. */
+const STRAYS = { max: 20, windowMs: 10_000, maxChars: 10_000 } as const;
 
 const [memoryLimitMb = 0, crossingMb = 0] = process.argv.slice(2).map(Number);
 const MAX_CROSSING_BYTES = crossingMb * 2 ** 20;
 const runs = new Int32Array(new SharedArrayBuffer(8));
 const live = new Map<number, Run>();
 let readyMb = 0;
+let strays = { since: 0, count: 0 };
 
 function say(message: FromScriptProcess): void {
   // The callback takes the error of a channel that has closed, after which 'disconnect' ends the process.
@@ -94,7 +98,7 @@ class Run {
       if (bytes > MAX_CROSSING_BYTES) throw new Error(`The server would need ${inMb(bytes)} for the message, the maps and what the script returns; a script may leave ${inMb(MAX_CROSSING_BYTES)}`);
       return { ok: true, output };
     } catch (error) {
-      return { ok: false, error: errorText(error instanceof Error ? error.message : String(error)), refused: isRefusedCall(error) };
+      return { ok: false, error: firstChars(error instanceof Error ? error.message : String(error), MAX_ERROR_CHARS), refused: isRefusedCall(error) };
     }
   }
 
@@ -149,6 +153,15 @@ function startGuard(): void {
   guard.on('exit', () => { die(new Error('The guard of a script process ended')); });
 }
 
+function onStray(reason: unknown): void {
+  const now = performance.now();
+  if (now - strays.since > STRAYS.windowMs) strays = { since: now, count: 0 };
+  strays.count += 1;
+  if (strays.count > STRAYS.max) return;
+  const text = firstChars(thrownText(reason, UNREADABLE_ERROR), STRAYS.maxChars);
+  say({ type: 'stray', error: strays.count === STRAYS.max ? `${text} (more from this process within ${String(STRAYS.windowMs / 1_000)} seconds are left out)` : text });
+}
+
 function yieldToTheServer(): void {
   try {
     setPriority(NICENESS);
@@ -163,7 +176,7 @@ process.on('SIGINT', () => undefined);
 process.on('SIGTERM', () => undefined);
 process.on('disconnect', () => { process.exit(0); });
 process.on('uncaughtException', die);
-process.on('unhandledRejection', (reason) => { say({ type: 'stray', error: errorText(thrownText(reason, UNREADABLE_ERROR)) }); });
+process.on('unhandledRejection', onStray);
 process.on('message', onMessage);
 yieldToTheServer();
 startGuard();

@@ -784,9 +784,10 @@ class AsyncRun {
     if (ok) this.resolveDone(); else this.rejectDone(error);
   }
 
-  /** The code that could run has run. */
+  /** The code that could run has run. A call that was refused without the server is answered by the next turn, and the script then runs on. */
   paused(): void {
-    if (!this.finished) this.onWait?.();
+    if (this.finished || !this.onWait) return;
+    setImmediate(() => { if (!this.finished && !this.settleScheduled) this.onWait?.(); });
   }
 
   private settle(ticket: number, json: string): void {

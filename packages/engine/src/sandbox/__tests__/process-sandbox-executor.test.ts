@@ -124,6 +124,19 @@ describe('a halt', () => {
     expect(executor.placed()).toEqual([]);
   });
 
+  it('ends one that computes after a call was refused without the server', async () => {
+    const reached = gate();
+    const { executor } = pool({ dbQuery: async () => [] }, { crossingMb: 1 });
+    const halt = new AbortController();
+    const code = `try { await dbQuery('d', 'q', Array.from({ length: 50000 }, () => 0)); } catch (e) { logger.info(e.message); } ${LOOP}`;
+    const looping = run(executor, code, { signal: halt.signal, log: { line: () => { reached.open(); }, leftOut: () => undefined } });
+    await reached.passed;
+    expect(executor.placed().map((r) => r.waiting)).toEqual([false]);
+    halt.abort();
+    expect((await looping).error).toBe('Script execution timed out');
+    expect(executor.placed()).toEqual([]);
+  });
+
   it('leaves the other scripts of the process alone', async () => {
     const answers = gate();
     const both = gate();
@@ -242,7 +255,7 @@ describe('what a script is given and leaves', () => {
   it('has no error of more than a million characters', async () => {
     const { executor, logged } = pool({ getResource: async () => 'r' });
     const { error } = await run(executor, "Promise.reject(new Error('x'.repeat(2e6))); await getResource('x'); throw new Error('y'.repeat(2e6));");
-    expect(error).toHaveLength(1_000_000 + '… (2000000 characters)'.length);
+    expect(error).toHaveLength(1_000_000 + '... (1000000 more characters)'.length);
     await until(() => logged.length === 1);
     expect(String(logged[0]?.fields['errMsg']).length).toBeLessThan(1_000_100);
   });
@@ -298,5 +311,15 @@ describe('a process', () => {
     expect((await run(executor, "Promise.reject(new Error('stray')); return await getResource('x');")).value?.returnValue).toBe('r');
     await until(() => logged.length === 1);
     expect(logged[0]?.fields).toEqual({ errMsg: 'stray' });
+  });
+
+  it('reports only the first of many, and says so', async () => {
+    const { executor, logged } = pool({ getResource: async () => 'r' });
+    await run(executor, "for (let i = 1; i <= 1000; i += 1) Promise.reject(new Error('stray ' + i)); await getResource('x'); await getResource('x');");
+    await until(() => logged.length >= 20);
+    await run(executor, "return await getResource('x');");
+    expect(logged).toHaveLength(20);
+    expect(logged[0]?.fields).toEqual({ errMsg: 'stray 1' });
+    expect(logged[19]?.fields).toEqual({ errMsg: 'stray 20 (more from this process within 10 seconds are left out)' });
   });
 });

@@ -144,6 +144,8 @@ export class ScriptProcess implements PooledProcess {
   run(run: PlacedRun, input: ScriptInput, options: RunOptions): Promise<ScriptOutput> {
     return new Promise((resolve, reject) => {
       if (this.state === 'ended') throw new Error('The process of the script ended before the script began');
+      // A signal that is aborted already tells nobody.
+      if (options.signal?.aborted) throw new Error('Execution aborted before start');
       const settle = (outcome: RunOutcome | Error): void => {
         options.signal?.removeEventListener('abort', onAbort);
         if (outcome instanceof Error) reject(outcome);
@@ -219,7 +221,12 @@ export class ScriptProcess implements PooledProcess {
         run.waiting = message.answered === run.answers;
         if (run.waiting && !this.stopWhenOnlyAborted()) this.events.onChange();
         return;
-      case 'call': options.onIo?.(); this.answer(run, options.calls, message); return;
+      case 'call':
+        // It may have been on its way when the run was given up.
+        if (run.aborted) return;
+        options.onIo?.();
+        this.answer(run, options.calls, message);
+        return;
       default:
         this.grownMb = message.grownMb;
         try {
@@ -243,8 +250,9 @@ export class ScriptProcess implements PooledProcess {
   }
 
   private whyEnded(code: number | null, signal: NodeJS.Signals | null): ProcessEnd {
-    const reason = guardReason(this.stderr) ?? (this.stderr.includes('heap out of memory') ? 'memory' : this.state === 'starting' ? 'start' : 'unexpected');
-    return { reason, detail: signal === null ? `exit code ${String(code)}` : signal };
+    const detail = signal === null ? `exit code ${String(code)}` : signal;
+    if (this.state === 'starting') return { reason: 'start', detail };
+    return { reason: guardReason(this.stderr) ?? (this.stderr.includes('heap out of memory') ? 'memory' : 'unexpected'), detail };
   }
 
   private end(end: ProcessEnd): void {
