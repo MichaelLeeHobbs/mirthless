@@ -35,6 +35,9 @@ export const AUDIT_ACTION = {
   SCRIPT_TEST_RUN: 'SCRIPT_TEST_RUN',
   /** A message through a whole channel, with nothing sent. Fail-closed. */
   CHANNEL_TEST_RUN: 'CHANNEL_TEST_RUN',
+  /** A test case was saved with a channel, by someone who confirmed that it holds no patient data. Written in the change's transaction. */
+  CHANNEL_TEST_CASE_SAVED: 'CHANNEL_TEST_CASE_SAVED',
+  CHANNEL_TEST_CASE_DELETED: 'CHANNEL_TEST_CASE_DELETED',
   // Best-effort reads: a lost record does not refuse the request, and is counted.
   CONFIG_MAP_READ: 'CONFIG_MAP_READ',
   GLOBAL_MAP_READ: 'GLOBAL_MAP_READ',

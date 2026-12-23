@@ -55,7 +55,7 @@ export function foldersOf(root: string, files: readonly ExportedFile[]): readonl
   return [...folders].map(([path, inFolder]) => ({ path: `${root}/${path}`, files: inFolder }));
 }
 
-/** The scripts of a folder, and which of its files nothing has asked for. */
+/** The scripts and test cases of a folder, and which of its files nothing has asked for. */
 export class ScriptReader {
   readonly #unread: Set<string>;
 
@@ -67,14 +67,27 @@ export class ScriptReader {
   text(value: unknown, language: unknown): unknown {
     if (!isPlainObject(value) || typeof value['file'] !== 'string') return value;
     const path = value['file'];
-    const name = `${this.folder.path}/${path}`;
-    const text = this.folder.files.get(path);
-    if (text === undefined) throw refuse(`${name} is named in the JSON, and is not in the archive`);
+    const { name, text } = this.#read(path);
     const extension = extensionOf(language);
     if (!path.endsWith(extension)) throw refuse(`the JSON says that ${name} is ${String(language)}, whose files end with ${extension}`);
     if (CONFLICT_MARK.test(text)) throw refuse(`${name} has the marks of a merge conflict`);
-    this.#unread.delete(path);
     return text.replace(/\r?\n$/, '');
+  }
+
+  /** A part of the JSON that has a file of its own, or stands in its place. */
+  part<T>(value: Json, schema: z.ZodType<T>): T {
+    const path = value['file'];
+    if (typeof path !== 'string') return parsedAs(schema, `a part of the JSON of ${this.folder.path}`, value);
+    const { name, text } = this.#read(path);
+    return parsedAs(schema, name, parseObject(name, text));
+  }
+
+  #read(path: string): { readonly name: string; readonly text: string } {
+    const name = `${this.folder.path}/${path}`;
+    const text = this.folder.files.get(path);
+    if (text === undefined) throw refuse(`${name} is named in the JSON, and is not in the archive`);
+    this.#unread.delete(path);
+    return { name, text };
   }
 
   assertAllRead(): void {
@@ -83,9 +96,12 @@ export class ScriptReader {
   }
 }
 
-/** For `JSON.parse`: a list of lines as the text that it was (D-622). */
+/** For `JSON.parse`: a list of lines as the text that it was, and an object that only looks like one as itself (D-622). */
 function joinLines(_key: string, value: unknown): unknown {
-  if (!isPlainObject(value) || Object.keys(value).length !== 1) return value;
+  if (!isPlainObject(value)) return value;
+  const [only, ...others] = Object.keys(value);
+  if (only === undefined || others.length > 0) return value;
+  if (/^=+lines$/.test(only)) return { [only.slice(1)]: value[only] };
   const lines = value['lines'];
   return Array.isArray(lines) && lines.every((line) => typeof line === 'string') ? lines.join('') : value;
 }
@@ -101,13 +117,18 @@ function parse(name: string, text: string): unknown {
   }
 }
 
+function parseObject(name: string, text: string): Json {
+  const json = parse(name, text);
+  if (!isPlainObject(json)) throw refuse(`${name} is not an object`);
+  return json;
+}
+
 /** The JSON of a folder. `withScripts` puts the scripts in their places, and has to ask for each. */
 export function readFolder(folder: Folder, jsonName: string, withScripts: (json: Json, scripts: ScriptReader) => Json): Json {
   const text = folder.files.get(jsonName);
   if (text === undefined) throw refuse(`${folder.path} has no ${jsonName}`);
   const name = `${folder.path}/${jsonName}`;
-  const json = parse(name, text);
-  if (!isPlainObject(json)) throw refuse(`${name} is not an object`);
+  const json = parseObject(name, text);
   const { formatVersion, ...settings } = json;
   if (formatVersion !== FORMAT_VERSION) throw refuse(`${name} has the formatVersion ${JSON.stringify(formatVersion)}, and this server reads ${String(FORMAT_VERSION)}`);
   const scripts = new ScriptReader(folder, jsonName);

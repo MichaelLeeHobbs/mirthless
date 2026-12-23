@@ -46,6 +46,7 @@ vi.mock('../../db/schema/index.js', () => ({
   channels: { id: 'id' },
   channelScripts: { channelId: 'channelId' },
   channelConnectors: { channelId: 'channelId' },
+  channelTestCases: {},
   channelMetadataColumns: { channelId: 'channelId' },
   channelFilters: { channelId: 'channelId', id: 'id' },
   filterRules: { filterId: 'filterId' },

@@ -34,6 +34,7 @@ import { numberError, planImport, type ImportedRow, type ImportPlan, type Import
 import { overwriteProperties, type ConnectorDirection, type ConnectorSettings } from '../lib/stored-credentials.js';
 import { withCopies } from '../lib/import-copies.js';
 import { endPurge } from '../lib/image-removals.js';
+import { ChannelTestCaseService } from './channel-test-case.service.js';
 import type { ChannelScope } from '../lib/channel-scope.js';
 import { ChannelDryRun } from './import-preview.js';
 import { MessageService } from './message.service.js';
@@ -91,6 +92,7 @@ export class ChannelImportService {
       const errors: string[] = [];
       const notices: string[] = [];
       const broughtBack: string[] = [];
+      const casesLeftOut: string[] = [];
       const dryRun = placement !== 'restore' && placement.dryRun !== undefined ? new ChannelDryRun(placement.dryRun) : undefined;
       // A group the importer cannot use fails the request, not each channel in it.
       if (placement !== 'restore') {
@@ -103,7 +105,7 @@ export class ChannelImportService {
 
       const channelEntries = collisionMode === 'CREATE_NEW' ? withCopies(entries, await ChannelImportService.copyIds(entries)) : entries;
       for (const entry of channelEntries) {
-        const { id, result } = await importSingleChannel(entry, collisionMode, { context, placement, notices, broughtBack, dryRun });
+        const { id, result } = await importSingleChannel(entry, collisionMode, { context, placement, notices, broughtBack, casesLeftOut, dryRun });
         if (result === 'created') created++;
         else if (result === 'updated') updated++;
         else if (result === 'skipped') skipped++;
@@ -111,13 +113,13 @@ export class ChannelImportService {
         if (placement !== 'restore') placement.onOutcome?.(isDone(result) ? result : 'failed', id);
       }
 
-      const done = { created, updated, skipped, errors, notices };
+      const done = { created, updated, skipped, errors, notices: [...notices, ...casesLeftOut] };
       if (dryRun) return { ...done, preview: await dryRun.preview(entries.map((e) => e.id)) };
       emitEvent({
         level: 'INFO', name: 'CHANNEL_UPDATED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId: null,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { action: 'import', created, updated, skipped, broughtBack: broughtBack.length, errorCount: errors.length },
+        attributes: { action: 'import', created, updated, skipped, broughtBack: broughtBack.length, testCasesLeftOut: casesLeftOut.length, errorCount: errors.length },
       });
 
       return done;
@@ -188,6 +190,8 @@ interface ImportRun {
   readonly notices: string[];
   /** Ids of the channels that were deleted here. */
   readonly broughtBack: string[];
+  /** Why a test case of a channel was not imported. */
+  readonly casesLeftOut: string[];
   readonly dryRun: ChannelDryRun | undefined;
 }
 
@@ -320,7 +324,7 @@ async function createChannel(
 ): Promise<'created'> {
   const now = new Date();
 
-  const connectors = await writeChannel(entry.id, run, async (tx) => {
+  const { filled, casesLeftOut } = await writeChannel(entry.id, run, async (tx) => {
     const plan = importPlan(entry, { stored: [], next: 1, waiting: new Set(), takenIds: await idsOfOtherChannels(tx, entry) });
     const filled = fillConnectors(entry, plan.rows);
     await tx.insert(channels).values({
@@ -333,16 +337,17 @@ async function createChannel(
       updatedAt: now,
     });
 
-    await insertRelations(tx, entry, plan.rows, filled.destinations);
+    const leftOut = await insertRelations(tx, entry, plan.rows, filled.destinations);
     if (run.placement !== 'restore') {
       await GrantService.placeNewChannel(tx, entry.id, run.placement.groupId, { userId: run.context?.userId ?? null, ipAddress: run.context?.ipAddress ?? null });
     }
 
     await createPartitions(tx, entry.id, run);
-    return filled;
+    return { filled, casesLeftOut: leftOut };
   });
 
-  tellMissingCredentials(entry, run, connectors);
+  run.casesLeftOut.push(...casesLeftOut);
+  tellMissingCredentials(entry, run, filled);
   return 'created';
 }
 
@@ -502,6 +507,7 @@ interface Replaced {
   readonly enabled: boolean;
   readonly connectors: FilledConnectors;
   readonly broughtBack: BroughtBack | null;
+  readonly casesLeftOut: readonly string[];
 }
 
 /** `deletedAt`: when the channel was deleted, for one that this brings back, or null. */
@@ -538,13 +544,14 @@ async function replaceChannel(entry: ChannelExportEntry, run: ImportRun, deleted
     await tx.delete(channelFilters).where(eq(channelFilters.channelId, entry.id));
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
-    await insertRelations(tx, entry, plan.rows, connectors.destinations);
+    const casesLeftOut = await insertRelations(tx, entry, plan.rows, connectors.destinations);
     if (before !== null) await recordAccepted(tx, { before, after: entry, revision: before.revision + 1 }, run.context);
     const broughtBack = deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept, run) };
-    return { enabled: overwritten.enabled, connectors, broughtBack };
+    return { enabled: overwritten.enabled, connectors, broughtBack, casesLeftOut };
   });
 
   if (typeof result === 'string') return result;
+  run.casesLeftOut.push(...result.casesLeftOut);
   if (result.broughtBack !== null) tellBroughtBack(entry, run, result.broughtBack);
   else if (run.placement !== 'restore' && result.enabled !== entry.enabled) {
     const [here, inFile] = entry.enabled ? ['disabled', 'enabled'] : ['enabled', 'disabled'];
@@ -574,8 +581,8 @@ export function resolveConnectorId(ref: ConnectorRef, destIdByMetaDataId: Readon
   throw new Error(`${what} names its destination only by a connector id from another server; export the channel again`);
 }
 
-/** `rows` and `settings`: the file's destinations, in its order. */
-async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: readonly ImportedRow[], settings: readonly FilledSettings[]): Promise<void> {
+/** `rows` and `settings`: the file's destinations, in its order. Returns what the importer has to know. */
+async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: readonly ImportedRow[], settings: readonly FilledSettings[]): Promise<readonly string[]> {
   const channelId = entry.id;
   if (entry.scripts.length > 0) {
     await tx.insert(channelScripts).values(
@@ -688,4 +695,6 @@ async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: re
       );
     }
   }
+
+  return ChannelTestCaseService.importInTx(tx, entry, new Map(entry.destinations.map((d, i) => [d.metaDataId, rows[i]!.metaDataId])));
 }

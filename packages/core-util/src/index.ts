@@ -23,3 +23,4 @@ export * from './lone-surrogate.js';
 export * from './xml-references.js';
 export * from './webhook-body.js';
 export * from './dates/index.js';
+export * from './channel-test-differences.js';
