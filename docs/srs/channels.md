@@ -66,7 +66,7 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 | CHAN-REV-04 | The system shall show for each deployed channel the revision it runs, who deployed it and when, and whether the saved channel differs from it. | P2 | Test | Proposed |
 
 - CHAN-REV-01: source: docs/user/capabilities.md "Keep channel revision history" (Yes); D-328 says the history has gaps (kept only on update, written without waiting for it, none for an import or for enabling). Keeping every change is this draft's reading of what a history is for.
-- CHAN-REV-02: source: issue #337; ROADMAP V2 and "Channel diff viewer"; docs/user/capabilities.md "Git, CI/CD and revision diff for channels" (No). Masking is as in the revision view today.
+- CHAN-REV-02: source: issue #337; ROADMAP V2 and "Channel diff viewer"; docs/user/capabilities.md "Git, CI/CD and revision diff for channels" (Partial). Masking is as in the revision view today.
 - CHAN-REV-03: source: issue #337 ("Restoring makes a new revision"); ROADMAP V2.
 - CHAN-REV-04: source: D-328 (the deployment record holds revision, who and when); issue #225 (saved and deployed can differ). Showing the difference is this draft's; no issue asks for it.
 
@@ -87,11 +87,11 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 
 - CHAN-IMP-01: source: docs/user/capabilities.md "Export and import channels as JSON" (Yes); D-241 (filters and transformers on their own destination); #334 (an export dropped the script timeout); #323 (export-all dropped unreadable channels); D-621 (the file also says which destination number comes next, so that a retired one stays retired).
 - CHAN-IMP-02: source: D-335; docs/ops/api-automation.md "Credentials". D-145 ("re-import requires re-entering credentials") is refined by it. Masking in the file, and dropping a credential when where it goes changes, are Security's.
-- CHAN-IMP-03: source: docs/ops/api-automation.md "Credentials" ("The import's answer does not name the connectors that lost a credential", and some connectors then deploy and send without one); D-335 names it as not covered.
+- CHAN-IMP-03: source: D-335, which named it as not covered (some connectors deploy and send without their credential); D-623, by which the import's `notices` name each connector and setting. One that had no credential here and whose file has neither one nor a mask is not named: the file says that it needs none.
 - CHAN-IMP-04: source: D-059; D-328 (an import keeps the stored enabled flag); D-420 (a deleted channel comes back, #489). A backup restore sets the flag, which Operations owns.
 - CHAN-IMP-05: source: code and docs/ops/api-automation.md "Import it on another server" (one outside the caller's scope is listed and left as it was); #109 (one bad channel is reported, the others import).
 - CHAN-IMP-06: source: ROADMAP N14; issue #346; docs/user/capabilities.md "Export a set of channels with their templates, dependencies, groups and tags" (Partial); issue #345 ("Cases export with the channel").
-- CHAN-IMP-07: source: issue #337; ROADMAP V2 and B6; D-280 (no CLI); D-621 (each filter rule and transformer step keeps a key, by which its file can be named). Its first version leaves out a server that pushes to or pulls from a Git remote.
+- CHAN-IMP-07: source: issue #337; ROADMAP V2 and B6; D-280 (no CLI); D-621 (each filter rule and transformer step keeps a key, by which its file can be named); D-622 (the files). Its first version leaves out a server that pushes to or pulls from a Git remote.
 - CHAN-IMP-08: source: issue #337 (dry run) and issue #346 (preview and conflicts); ROADMAP B6.
 - CHAN-IMP-09: source: issue #346 ("Required values"); D-246 (configuration map references in connector settings).
 - CHAN-IMP-10: source: issue #346 ("Hard-coded value warnings": the usual failure is a test host left in a production channel).

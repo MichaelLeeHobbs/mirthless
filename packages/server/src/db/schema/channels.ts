@@ -15,6 +15,13 @@ export interface OldNumbers {
   readonly upTo?: number;
 }
 
+/** The settings of a connector whose credentials an import could not fill in, as its file has them, with the masks (D-623). */
+export interface PendingCredentials {
+  /** The settings are another connector's once somebody has changed the type. */
+  readonly connectorType: string;
+  readonly settings: Readonly<Record<string, unknown>>;
+}
+
 export const channels = pgTable('channels', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: varchar('name', { length: 255 }).notNull(),
@@ -41,6 +48,7 @@ export const channels = pgTable('channels', {
   // Exactly one source connector, so it is inline rather than its own table.
   sourceConnectorType: varchar('source_connector_type', { length: 50 }).notNull(),
   sourceConnectorProperties: jsonb('source_connector_properties').notNull().$type<Record<string, unknown>>(),
+  sourcePendingCredentials: jsonb('source_pending_credentials').$type<PendingCredentials>(),
 
   responseMode: varchar('response_mode', { length: 30 }).notNull().default('AUTO_AFTER_DESTINATIONS'),
   responseConnectorName: varchar('response_connector_name', { length: 255 }),
