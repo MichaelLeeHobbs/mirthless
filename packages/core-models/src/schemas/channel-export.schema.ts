@@ -118,7 +118,7 @@ export const channelExportEntrySchema = z.object({
   /** The channel API's bound without its default. Absent in files exported before #334. */
   scriptTimeoutSeconds: channelPropertiesSchema.shape.scriptTimeoutSeconds.unwrap().optional(),
   /** The number the next destination gets, so that a server made from the file gives out none that was retired (D-348). */
-  nextMetaDataId: z.number().int().positive().optional(),
+  nextMetaDataId: z.number().optional(),
   scripts: z.array(channelExportScriptSchema),
   destinations: z.array(channelExportDestinationSchema),
   metadataColumns: z.array(channelExportMetadataColumnSchema),

@@ -1,6 +1,7 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { ALL_CHANNELS, toScriptLanguage, type ChannelExport, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
+import { nextNumber } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { foundOrThrow, ServiceError } from '../lib/service-error.js';
@@ -113,7 +114,7 @@ const MAX_CHANNELS = 10000;
 async function entryOf(id: string): Promise<ChannelExportEntry | null> {
   const detail = foundOrThrow(await ChannelService.getById(id));
   const next = foundOrThrow(await ChannelService.nextMetaDataId(id));
-  return detail === null || next === null ? null : channelToExportEntry(detail, next);
+  return detail === null || next === null ? null : channelToExportEntry(detail, nextNumber(next, detail.destinations));
 }
 
 /** Null: deleted after the list was read, so not missing from the export. */

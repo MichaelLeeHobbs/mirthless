@@ -180,8 +180,12 @@ describe('the number that the next destination gets', () => {
     expect(nextOf(inFile, here)).toBe(next);
   });
 
-  it('is refused when it would leave none to give out', () => {
-    expect(numberError({ ...entry([]), nextMetaDataId: 2_147_483_647 })).toContain('its nextMetaDataId, 2147483647, is more than');
+  it.each([2_000_000_002, 0, -1, 1.5])('is refused for this channel when the file says %d', (nextMetaDataId) => {
+    expect(numberError({ ...entry([]), nextMetaDataId })).toBe(`Channel "Labs": its nextMetaDataId is ${String(nextMetaDataId)}, which is not a whole number from 1 to 2000000001; not imported`);
+  });
+
+  it('may be the one after the highest that a destination can have', () => {
+    expect(numberError({ ...entry([]), nextMetaDataId: 2_000_000_001 })).toBeNull();
   });
 });
 

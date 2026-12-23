@@ -100,6 +100,15 @@ describe('ChannelExportService.exportChannel', () => {
     expect(result.value.channels[0]?.scriptTimeoutSeconds).toBe(240);
   });
 
+  it.each([[4, 4], [1, 2]])('says which number the next destination gets, also when the stored one, %i, is behind', async (stored, next) => {
+    mockGetById.mockResolvedValue({ ok: true, value: makeChannelDetail() as never, error: null });
+    vi.mocked(ChannelService.nextMetaDataId).mockResolvedValueOnce({ ok: true, value: stored, error: null });
+
+    const result = await ChannelExportService.exportChannel('ch-001');
+
+    expect(result.ok && result.value.channels[0]?.nextMetaDataId).toBe(next);
+  });
+
   it('redacts secret connector properties and audits the export (finding 5c)', async () => {
     const detail = makeChannelDetail({
       sourceConnectorProperties: { host: 'lab', port: 6661, password: 'src-secret' },
