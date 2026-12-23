@@ -301,7 +301,7 @@ describe('SCR-API-10: a value that JSON would write as null in a map', () => {
   });
 });
 
-describe('messages of one channel that run at the same time', () => {
+describe('SHR-MAP-06: messages of one channel that run at the same time', () => {
   it('each count in the global channel map and the global map', async () => {
     const globalChannelMap = new GlobalChannelMap();
     const globalMapProxy = new GlobalMapProxy({ save: async () => undefined, remove: async () => undefined, onFlushError: () => undefined });

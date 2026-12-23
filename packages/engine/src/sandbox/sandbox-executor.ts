@@ -35,7 +35,7 @@ export interface ExecutionOptions {
   readonly log?: ScriptLogSink | undefined;
   /** Which variable `ExecutionResult.msg` is read from: `msg` when left out, `tmp` for a script that fills an outbound template. */
   readonly builds?: 'msg' | 'tmp' | undefined;
-  /** The script has made a call it can wait for. Must not throw. */
+  /** The script has made a call it can wait for. Every executor must say so, or that call may wait for ever (D-573). Must not throw. */
   readonly onIo?: (() => void) | undefined;
 }
 

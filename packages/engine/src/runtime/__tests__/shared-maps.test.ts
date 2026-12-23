@@ -46,7 +46,7 @@ function heldSandbox(): { readonly sandbox: SandboxExecutor; readonly started: s
   };
 }
 
-describe('scripts that run beside each other and share a map', () => {
+describe('SHR-MAP-06: scripts that run beside each other and share a map', () => {
   it('counts every run in the global channel map', async () => {
     const globalChannelMap = new GlobalChannelMap();
     const seen = await Promise.all(Array.from({ length: 20 }, () => returned(run(COUNT_IN_CHANNEL, { globalChannelMap }))));
@@ -58,6 +58,20 @@ describe('scripts that run beside each other and share a map', () => {
     const shared = globalMap();
     await Promise.all(Array.from({ length: 20 }, () => returned(run(COUNT_IN_ALL, { globalChannelMap: new GlobalChannelMap(), globalMap: shared }))));
     expect(shared.toRecord()).toEqual({ n: 20 });
+  });
+
+  it.each(['$gc', 'globalChannelMap', '$g', 'globalMap'])('takes turns by the name %s', async (name) => {
+    const maps = { globalChannelMap: new GlobalChannelMap(), globalMap: globalMap() };
+    const count = name.startsWith('$') ? `${name}('n', (${name}('n') || 0) + 1);` : `${name}.n = (${name}.n || 0) + 1;`;
+    await Promise.all(Array.from({ length: 5 }, () => returned(run(count, maps))));
+    expect({ ...maps.globalChannelMap.toRecord(), ...maps.globalMap.toRecord() }).toEqual({ n: 5 });
+  });
+
+  it('does not wait for the global map with a script that names only the global channel map', async () => {
+    const shared = globalMap();
+    const endTurn = await shared.turns.take({});
+    expect(await returned(run(COUNT_IN_CHANNEL, { globalChannelMap: new GlobalChannelMap(), globalMap: shared }))).toBe(1);
+    endTurn();
   });
 
   it('goes on after a script that failed', async () => {
@@ -80,7 +94,7 @@ describe('scripts that run beside each other and share a map', () => {
     await counting;
   });
 
-  it('lets the next one begin when a script starts to wait for a call', async () => {
+  it('lets the next one begin when a script makes a call', async () => {
     const globalChannelMap = new GlobalChannelMap();
     const held = heldSandbox();
     const waiting = `${COUNT_IN_CHANNEL} // waits`;
@@ -106,7 +120,7 @@ describe('scripts that run beside each other and share a map', () => {
     expect(globalChannelMap.toRecord()).toEqual({ n: 1, late: 1 });
   });
 
-  it('a script that computes on and on holds the other channels up for a second at most', async () => {
+  it('one script that computes on and on holds the other channels up for a second at most', async () => {
     vi.useFakeTimers();
     try {
       const shared = globalMap();
@@ -138,5 +152,23 @@ describe('scripts that run beside each other and share a map', () => {
     held.end(COUNT_IN_CHANNEL);
     expect(await returned(first)).toBe(1);
     expect(await returned(run(COUNT_IN_CHANNEL, { globalChannelMap }))).toBe(2);
+  });
+
+  it('keeps the order of the others when one that waits is halted, and does not run that one', async () => {
+    const globalChannelMap = new GlobalChannelMap();
+    const held = heldSandbox();
+    const halt = new AbortController();
+    const [first, second, third] = ['first', 'second', 'third'].map((name) => `${COUNT_IN_CHANNEL} // ${name}`) as [string, string, string];
+    const a = run(first, { globalChannelMap }, held.sandbox);
+    const b = run(second, { globalChannelMap, halted: halt.signal }, held.sandbox);
+    const c = run(third, { globalChannelMap }, held.sandbox);
+    halt.abort();
+    expect((await b).error?.message).toBe('The channel was halted before the script ran');
+    expect(held.started).toEqual([first]);
+    held.end(first);
+    await a;
+    await vi.waitFor(() => { expect(held.started).toEqual([first, third]); }, UNIT_WAIT);
+    held.end(third);
+    expect(await returned(c)).toBe(2);
   });
 });
