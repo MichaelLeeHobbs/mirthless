@@ -148,6 +148,64 @@ test.describe('Alerts', () => {
     await expect(page.getByText('Choose the channels this alert watches, or set it to every channel.')).toBeVisible();
   });
 
+  test('an alert on the queue of one destination, and one on silence in active hours, are saved as they were set', async ({ page }) => {
+    await removeChannelsNamed(api, KEPT_CHANNEL);
+    const channel = await createMllpChannel(api, {
+      name: KEPT_CHANNEL, port: 26_613,
+      destinations: ['Lab', 'Archive'].map((name) => ({ name, enabled: true, connectorType: 'JAVASCRIPT', properties: { script: 'return "sent";' }, queueMode: 'ALWAYS' })),
+    });
+    const trigger = async (): Promise<unknown> => {
+      const [alert] = await ownAlerts();
+      return (await getData<{ trigger: unknown }>(api, `/alerts/${alert!.id}`)).trigger;
+    };
+    const { destinations } = await getData<{ destinations: readonly { name: string; metaDataId: number }[] }>(api, `/channels/${channel}`);
+    const destination = destinations.find((d) => d.name === 'Archive');
+    const chooseTrigger = async (kind: string): Promise<void> => {
+      await page.getByRole('combobox', { name: 'Trigger when' }).click();
+      await page.getByRole('option', { name: kind }).click();
+    };
+
+    for (const alert of await ownAlerts()) await deleteOk(api, `/alerts/${alert.id}`);
+    await page.goto('/alerts/new');
+    await page.getByLabel('Name', { exact: true }).fill(TEST_ALERT.name);
+    await page.getByRole('combobox', { name: 'Channels', exact: true }).click();
+    await page.getByRole('option', { name: 'Chosen channels' }).click();
+    await page.getByRole('combobox', { name: 'Watched channels' }).fill(KEPT_CHANNEL);
+    await page.getByRole('option', { name: KEPT_CHANNEL, exact: true }).click();
+    await chooseTrigger('Messages pile up in a queue');
+    await page.getByRole('combobox', { name: 'Queue' }).click();
+    await page.getByRole('option', { name: destination!.name, exact: true }).click();
+    await page.getByLabel('More than this many messages').fill('40');
+    await page.getByLabel('For this many minutes').fill('');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(page.getByText('Correct the marked fields of the trigger.')).toBeVisible();
+    await page.getByLabel('For this many minutes').fill('3');
+    await page.getByRole('checkbox', { name: 'A message is queued for too long' }).check();
+    await page.getByLabel('Longer than this many minutes').fill('15');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(page).toHaveURL(/\/alerts\/[0-9a-f-]{36}$/);
+    expect(await trigger()).toEqual({ type: 'QUEUE_DEPTH', depth: { moreThan: 40, forMinutes: 3 }, oldestMinutes: 15, destination: destination!.metaDataId });
+
+    await page.reload();
+    await expect(page.getByRole('combobox', { name: 'Queue' })).toHaveText(destination!.name);
+    await expect(page.getByLabel('More than this many messages')).toHaveValue('40');
+
+    await chooseTrigger('A started channel receives no messages');
+    await page.getByRole('checkbox', { name: 'Only during active hours' }).check();
+    await page.getByRole('checkbox', { name: 'Fri' }).uncheck();
+    await page.getByLabel('From').fill('22:00');
+    await page.getByLabel('To', { exact: true }).fill('06:30');
+    await expect(page.getByText('On the next day.')).toBeVisible();
+    await page.getByRole('combobox', { name: 'Time zone' }).fill('Europe/Ber');
+    await page.getByRole('option', { name: 'Europe/Berlin' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Alert saved successfully.')).toBeVisible();
+    expect(await trigger()).toEqual({
+      type: 'NO_MESSAGES', windowMinutes: 60,
+      activeHours: { days: ['MON', 'TUE', 'WED', 'THU'], start: '22:00', end: '06:30', timeZone: 'Europe/Berlin' },
+    });
+  });
+
   test('empty state when no alerts', async ({ page }) => {
     // The database is shared with other specs, so serve an empty list rather than rely on one.
     await page.route(/\/api\/v1\/alerts\?/, async (route) => {

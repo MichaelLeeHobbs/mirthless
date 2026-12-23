@@ -66,13 +66,8 @@ const backupAlertSchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   enabled: z.boolean(),
-  trigger: z.object({
-    type: z.string(),
-    errorTypes: z.array(z.string()),
-    regex: z.string().nullable(),
-    // NO_MESSAGES triggers; absent in backups made before that trigger existed.
-    windowMinutes: z.number().int().nullable().optional(),
-  }),
+  // Checked as each alert is restored, so that one that cannot be read does not refuse the file.
+  trigger: z.looseObject({ type: z.string() }),
   channelIds: z.array(idSchema),
   actions: z.array(backupAlertActionSchema),
   subjectTemplate: z.string().nullable(),

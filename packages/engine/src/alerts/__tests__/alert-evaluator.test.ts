@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import type { ErrorEventType } from '@galvanigraph/core-models';
 import { evaluateAlerts, type ChannelErrorEvent, type LoadedAlert } from '../alert-evaluator.js';
 
 function makeEvent(overrides?: Partial<ChannelErrorEvent>): ChannelErrorEvent {
@@ -139,10 +140,10 @@ describe('evaluateAlerts', () => {
     expect(matched).toHaveLength(0);
   });
 
-  it('ignores alerts with non-CHANNEL_ERROR trigger type', () => {
+  it('leaves the alerts on something else than an error to their own checks', () => {
     const event = makeEvent();
     const alerts = [makeAlert({
-      trigger: { type: 'UNKNOWN', errorTypes: ['ANY'], regex: null },
+      trigger: { type: 'NO_MESSAGES', windowMinutes: 1, activeHours: null },
     })];
 
     const matched = evaluateAlerts(event, alerts);
@@ -159,7 +160,7 @@ describe('evaluateAlerts', () => {
     expect(matched).toHaveLength(1);
   });
 
-  it.each<[ChannelErrorEvent['errorTypes'], string, boolean]>([
+  it.each<[ChannelErrorEvent['errorTypes'], ErrorEventType, boolean]>([
     [['PREPROCESSOR_SCRIPT'], 'SOURCE_CONNECTOR', true],
     [['SOURCE_FILTER'], 'SOURCE_CONNECTOR', true],
     [['SOURCE_TRANSFORMER'], 'SOURCE_CONNECTOR', true],

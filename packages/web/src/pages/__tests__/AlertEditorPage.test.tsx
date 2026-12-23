@@ -38,6 +38,7 @@ vi.mock('../../hooks/use-channels.js', () => ({
   useChannels: () => (channelsError
     ? { data: undefined, isLoading: false, error: channelsError }
     : { data: [{ id: 'c1', name: 'ADT In' }, { id: 'c2', name: 'Orders Out' }], isLoading: false, error: null }),
+  useChannel: (id: string | null) => ({ data: id === null ? undefined : { id, destinations: [{ metaDataId: 1, name: 'Lab' }, { metaDataId: 2, name: 'Archive' }] }, error: null }),
 }));
 
 import { AlertEditorPage } from '../AlertEditorPage.js';
@@ -123,11 +124,10 @@ describe('AlertEditorPage (create mode)', () => {
 describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
   const ID = 'a0000000-0000-4000-8000-000000000001';
 
-  function open(channelIds: readonly string[], actions: readonly unknown[] = []): void {
+  function open(channelIds: readonly string[], actions: readonly unknown[] = [], trigger: unknown = { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null }): void {
     params = { id: ID };
     stored = {
-      id: ID, name: 'Lab feed', description: '', enabled: true, revision: 3, channelIds, actions,
-      trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null },
+      id: ID, name: 'Lab feed', description: '', enabled: true, revision: 3, channelIds, actions, trigger,
       subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
     };
     updateMutateAsync.mockResolvedValue(stored);
@@ -201,6 +201,28 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
     saving = false;
     open(['c1']);
     expect(takesChanges()).toBe(true);
+  });
+
+  const QUEUE = { type: 'QUEUE_DEPTH', depth: { moreThan: 50, forMinutes: 5 }, oldestMinutes: null, destination: 2 };
+
+  it('saves the trigger it was opened with, when only the name changes', async () => {
+    open(['c1'], [], QUEUE);
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab queue' } });
+    expect(await saved()).toMatchObject({ trigger: QUEUE });
+  });
+
+  it('watches every queue once the alert is for another channel, whose destinations are others', async () => {
+    open(['c1'], [], QUEUE);
+    pick('Watched channels', 'Orders Out');
+    expect(await saved()).toMatchObject({ channelIds: ['c1', 'c2'], trigger: { ...QUEUE, destination: null } });
+  });
+
+  it('saves nothing while a field of the trigger is wrong, and says so', async () => {
+    open(['c1'], [], QUEUE);
+    fireEvent.change(screen.getByLabelText('For this many minutes'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Correct the marked fields of the trigger.')).toBeTruthy();
+    expect(updateMutateAsync).not.toHaveBeenCalled();
   });
 
   it('shows an alert that watches every channel as that', () => {
