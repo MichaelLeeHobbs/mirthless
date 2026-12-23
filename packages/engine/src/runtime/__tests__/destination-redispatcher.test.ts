@@ -88,7 +88,7 @@ describe('DestinationRedispatcher', () => {
 
       await redispatch();
 
-      expect(transformResponse).toHaveBeenCalledExactlyOnceWith(7, DESTINATION, 'ACK', halt.signal);
+      expect(transformResponse).toHaveBeenCalledExactlyOnceWith(7, DESTINATION, { status: 'SENT', content: 'ACK' }, halt.signal);
       expect(statuses()).toEqual([[7, DESTINATION, 'SENT']]);
     });
 
@@ -212,6 +212,41 @@ describe('DestinationRedispatcher', () => {
 
       expect(send).not.toHaveBeenCalled();
       expect(kept()).toEqual([[CONTENT_TYPE.PROCESSING_ERROR, expect.stringContaining('not a JSON object')]]);
+    });
+  });
+
+  describe('the maps of the message, for a destination that runs a script', () => {
+    const MAPS = { channelMap: { mrn: 'A' }, connectorMap: { mrn: 'B' }, responseMap: {} };
+    const toScript = (): ReturnType<DestinationRedispatcher['redispatch']> => redispatch('ON_FAILURE', { destinations: [partner({ queueMode: 'ON_FAILURE', runsScript: true })] });
+
+    beforeEach(() => { contents.set(CONTENT_TYPE.CHANNEL_MAP, '{"mrn":"B"}'); });
+
+    it('are sent as they were stored', async () => {
+      contents.set(CONTENT_TYPE.DESTINATION_MAPS, JSON.stringify(MAPS));
+
+      expect(await toScript()).toMatchObject({ ok: true, value: 'SENT' });
+
+      expect(send).toHaveBeenCalledExactlyOnceWith(DESTINATION, 7, 'payload', expect.any(AbortSignal), undefined, { mrn: 'B' }, MAPS);
+    });
+
+    it('cannot be read just now: it is left as it was, for a later recovery', async () => {
+      store.loadContent.mockImplementation(async (_c: string, _m: number, _d: number, contentType: number) => (contentType === CONTENT_TYPE.DESTINATION_MAPS ? fail('db down') : ok(contents.get(contentType) ?? null)));
+
+      expect(await toScript()).toMatchObject({ ok: false, error: { message: 'db down' } });
+
+      expect(send).not.toHaveBeenCalled();
+      expect(statuses()).toEqual([]);
+      expect(store.enqueue).not.toHaveBeenCalled();
+      expect(kept()).toEqual([]);
+    });
+
+    it('are no set of maps: nothing is sent', async () => {
+      contents.set(CONTENT_TYPE.DESTINATION_MAPS, '[]');
+
+      expect(await toScript()).toMatchObject({ ok: true, value: 'ERROR' });
+
+      expect(send).not.toHaveBeenCalled();
+      expect(kept()).toEqual([[CONTENT_TYPE.PROCESSING_ERROR, expect.stringContaining("not the message's maps")]]);
     });
   });
 

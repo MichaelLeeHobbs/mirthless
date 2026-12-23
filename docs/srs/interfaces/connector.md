@@ -165,10 +165,12 @@ interface ConnectorMessage {
   readonly channelId: string; readonly messageId: number; readonly metaDataId: number;
   readonly content: string; readonly dataType: string; readonly correlationId?: string;
   readonly variables?: Readonly<Record<string, unknown>>;
+  readonly maps?: DestinationMaps;                         // the same values, each in its own map; for a connector that runs a script
   readonly deliveryId: string;                            // planned; opaque, see CPI-DST-18 and CPI-DST-19
 }
 interface ConnectorResponse {
   readonly status: 'SENT' | 'ERROR'; readonly content: string; readonly errorMessage?: string;
+  readonly mapChanges?: MessageMapChanges;                 // what its script changed in the maps
   readonly retryable?: boolean;                           // planned (CPI-DST-14)
   readonly metadata?: Readonly<Record<string, unknown>>;  // planned (CPI-DST-17)
 }

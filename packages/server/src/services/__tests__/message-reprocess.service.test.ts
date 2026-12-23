@@ -52,7 +52,7 @@ const mockIsForItsNumber = vi.fn();
 vi.mock('../message.service.js', () => ({
   MessageService: { isForItsNumber: (...args: unknown[]): unknown => mockIsForItsNumber(...args) },
 }));
-function deployedWithDests(state: string, destinations: { metaDataId: number; queueMode: string; enabled?: boolean }[]) {
+function deployedWithDests(state: string, destinations: { metaDataId: number; queueMode: string; enabled?: boolean; connectorType?: string }[]) {
   const named = destinations.map((d) => ({ name: 'Lab', enabled: true, ...d }));
   return { runtime: { getState: () => state, runSignal: new AbortController().signal }, config: { destinations: named }, variablesUsed: mockVariablesUsed };
 }
@@ -369,6 +369,19 @@ describe('MessageReprocessService.resendDestination', () => {
 
     expect(result).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringContaining('(mrn, dob)') } });
     expect(set).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is refused to a JavaScript destination that has only the merged variables, as before an upgrade', [10], false],
+    ['is sent to a JavaScript destination whose maps were stored', [10, 16], true],
+  ])('%s', async (_what, stored, sent) => {
+    mockGetRuntime.mockReturnValue(deployedWithDests('STARTED', [{ metaDataId: 1, queueMode: 'ALWAYS', connectorType: 'JAVASCRIPT' }]));
+    mockVariablesUsed.mockReturnValue(['$c']);
+    mockSelectSequence([{ status: 'ERROR' }], [{ content: 'MSH|sent' }], stored.map((contentType) => ({ contentType })));
+    const { set } = mockUpdateCapture();
+
+    expect((await MessageReprocessService.resendDestination('ch-001', 5, 1)).ok).toBe(sent);
+    expect(set).toHaveBeenCalledTimes(sent ? 1 : 0);
   });
 
   it('refuses to resend to a destination that is switched off, whose queue is held', async () => {

@@ -32,12 +32,15 @@ export function diffMap(
   return { set, removed };
 }
 
+export function makeChanges(map: Record<string, unknown>, { set, removed }: MapChanges): void {
+  for (const [key, value] of set) map[key] = value;
+  for (const key of removed) delete map[key];
+}
+
 export function applyMapChanges(
   map: Record<string, unknown>,
   before: Readonly<Record<string, unknown>>,
   after: Readonly<Record<string, unknown>>,
 ): void {
-  const { set, removed } = diffMap(before, after);
-  for (const [key, value] of set) map[key] = value;
-  for (const key of removed) delete map[key];
+  makeChanges(map, diffMap(before, after));
 }

@@ -465,6 +465,56 @@ describe('QueueConsumer', () => {
       expect(sendFn).toHaveBeenCalledWith(1, 14, 'test content', expect.any(AbortSignal), undefined, { mrn: 'MRN1' });
     });
 
+    describe('to a destination that runs a script', () => {
+      const MAPS = { channelMap: { mrn: 'A' }, connectorMap: { mrn: 'B' }, responseMap: {} };
+
+      async function pollWith(maps: Result<string | null>, runsScript: boolean): Promise<{ readonly store: MessageStore; readonly sendFn: Mock }> {
+        const store = makeStore();
+        (store.loadContent as Mock).mockImplementation(async (_c: string, _m: number, _d: number, contentType: number) =>
+          (contentType === 16 ? maps : ok(contentType === 5 ? 'test content' : '{"mrn":"B"}')));
+        (store.dequeue as Mock).mockResolvedValueOnce(ok([{ channelId: '00000000-0000-0000-0000-000000000001', messageId: 14, metaDataId: 1, sendAttempts: 0 }]));
+        const sendFn = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: '' }));
+        consumer = new QueueConsumer(makeConfig({ runsScript }), store, sendFn);
+        await consumer.poll();
+        return { store, sendFn };
+      }
+
+      it('sends each map as it was when the message was routed', async () => {
+        const { sendFn } = await pollWith(ok(JSON.stringify(MAPS)), true);
+
+        expect(sendFn).toHaveBeenCalledExactlyOnceWith(1, 14, 'test content', expect.any(AbortSignal), undefined, { mrn: 'B' }, MAPS);
+      });
+
+      it('sends without them when none were kept, which is for the script to refuse', async () => {
+        const { sendFn } = await pollWith(ok(null), true);
+
+        expect(sendFn).toHaveBeenCalledExactlyOnceWith(1, 14, 'test content', expect.any(AbortSignal), undefined, { mrn: 'B' });
+      });
+
+      it('puts the message back, not counted as an attempt, when they cannot be read just now', async () => {
+        const { store, sendFn } = await pollWith(fail('connection lost'), true);
+
+        expect(sendFn).not.toHaveBeenCalled();
+        expect((store.release as Mock).mock.calls).toEqual([['00000000-0000-0000-0000-000000000001', 14, 1, 'QUEUED']]);
+        expect(store.enqueue).not.toHaveBeenCalled();
+        expect(store.storeContent).not.toHaveBeenCalled();
+      });
+
+      it('gives the message up when what is stored is no set of maps', async () => {
+        const { store, sendFn } = await pollWith(ok('{"channelMap":{}}'), true);
+
+        expect(sendFn).not.toHaveBeenCalled();
+        expect((store.release as Mock).mock.calls.map((c: unknown[]) => c[3])).toEqual(['ERROR']);
+      });
+
+      it('does not read them for any other destination', async () => {
+        const { store, sendFn } = await pollWith(fail('connection lost'), false);
+
+        expect(sendFn).toHaveBeenCalledOnce();
+        expect((store.loadContent as Mock).mock.calls.map((c: unknown[]) => c[3])).not.toContain(16);
+      });
+    });
+
     it('keeps a message queued when its stored variables cannot be read', async () => {
       const store = makeStore();
       (store.loadContent as ReturnType<typeof vi.fn>).mockImplementation(async (_c: string, _m: number, _d: number, contentType: number) =>

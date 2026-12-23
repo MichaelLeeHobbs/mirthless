@@ -2,10 +2,10 @@ import { describe, it, expect, vi } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
-import { MessageProcessor, type DestinationConfig, type MessageStore, type PipelineConfig } from '../message-processor.js';
+import { MessageProcessor, type DestinationConfig, type MessageMapChanges, type MessageStore, type PipelineConfig } from '../message-processor.js';
 import { GlobalChannelMap } from '../../runtime/global-channel-map.js';
 import { GlobalMapProxy } from '../../runtime/global-map-proxy.js';
-import { parseStoredVariables } from '../stored-variables.js';
+import { parseStoredVariables, type DestinationMaps } from '../stored-variables.js';
 import { noDeadline } from './support/no-deadline.js';
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value, error: null }) as Result<T>;
@@ -33,21 +33,25 @@ function destination(metaDataId: number, overrides: Partial<DestinationConfig> =
 interface Ran {
   /** What each destination was sent with. */
   readonly sent: ReadonlyMap<number, Readonly<Record<string, unknown>>>;
+  /** The maps it was given apart, when it was. */
+  readonly maps: ReadonlyMap<number, DestinationMaps | undefined>;
   readonly store: ReturnType<typeof makeStore>;
   readonly status: string;
 }
 
-async function run(config: Partial<PipelineConfig>, executor = new VmSandboxExecutor(), sourceMap: Record<string, unknown> = {}, onSend: (metaDataId: number) => void = () => undefined): Promise<Ran> {
+async function run(config: Partial<PipelineConfig>, executor = new VmSandboxExecutor(), sourceMap: Record<string, unknown> = {}, onSend: (metaDataId: number) => MessageMapChanges | undefined = () => undefined): Promise<Ran> {
   const store = makeStore();
   const sent = new Map<number, Readonly<Record<string, unknown>>>();
-  const processor = new MessageProcessor(executor, store, async (metaDataId, _messageId, _content, _signal, _correlationId, variables) => {
+  const maps = new Map<number, DestinationMaps | undefined>();
+  const processor = new MessageProcessor(executor, store, async (metaDataId, _messageId, _content, _signal, _correlationId, variables, itsMaps) => {
     sent.set(metaDataId, variables ?? {});
-    onSend(metaDataId);
-    return ok({ status: 'SENT' as const, content: 'ACK' });
+    maps.set(metaDataId, structuredClone(itsMaps));
+    const mapChanges = onSend(metaDataId);
+    return ok({ status: 'SENT' as const, content: 'ACK', ...(mapChanges ? { mapChanges } : {}) });
   }, { channelId: 'ch-1', serverId: 'srv-1', dataType: 'RAW', scripts: {}, destinations: [destination(1)], ...config }, DEFAULT_EXECUTION_OPTIONS);
   const result = await processor.processMessage({ rawContent: 'x', sourceMap }, noDeadline());
   if (!result.ok) throw result.error;
-  return { sent, store, status: result.value.status };
+  return { sent, maps, store, status: result.value.status };
 }
 
 function stored({ store }: Ran, metaDataId: number, contentType: number): string | undefined {
@@ -179,7 +183,7 @@ describe('PIPE-RTE-08: destinations that do not wait for each other', () => {
     const ran = await run({
       scripts: { sourceTransformer: { code: "$c('x', 'A');" } },
       destinations: [destination(1, { scripts: { transformer: { code: first } } }), destination(2, { scripts: { transformer: { code: second } } })],
-    }, executor, {}, () => { answer(); });
+    }, executor, {}, () => { answer(); return undefined; });
 
     expect(Object.fromEntries(ran.sent)).toEqual({ 1: sentFirst, 2: sentSecond });
   });
@@ -199,6 +203,48 @@ describe('PIPE-RTE-08: destinations that do not wait for each other', () => {
     });
 
     expect(globalChannelMap.toRecord()).toEqual({ channel: { both: 2, kept: 'A', answered: 'ACK' }, answers: ['Dest 1', 'Dest 2'] });
+  });
+});
+
+describe('PIPE-RTE-09: what the script of a JavaScript destination changes in the maps', () => {
+  const OWN = { channelMap: { mrn: 'A' }, connectorMap: { mrn: 'B' }, responseMap: { note: 'N' } };
+  const FILL: PipelineConfig['scripts'] = { sourceTransformer: { code: "$c('mrn', 'A'); $r('note', 'N');" } };
+
+  it.each([
+    ['NEVER', true, OWN, undefined],
+    ['ON_FAILURE', true, OWN, OWN],
+    ['ALWAYS', true, undefined, OWN],
+    ['ON_FAILURE', false, undefined, undefined],
+  ] as const)('is told apart by map, so the script gets each of its own, and a queued send too: %s, runs a script: %s', async (queueMode, runsScript, given, kept) => {
+    const ran = await run({ scripts: FILL, destinations: [destination(1, { queueMode, runsScript, scripts: { transformer: { code: "$co('mrn', 'B');" } } })] });
+
+    expect(ran.maps.get(1)).toEqual(given);
+    expect(JSON.parse(stored(ran, 1, CONTENT_TYPE.DESTINATION_MAPS) ?? 'null')).toEqual(kept ?? null);
+  });
+
+  it('goes to the destination that waits for it and the postprocessor, and not to one beside it that is sent later', async () => {
+    const globalChannelMap = new GlobalChannelMap();
+    let answer: () => void = () => undefined;
+    const waited = new Promise<void>((resolve) => { answer = resolve; });
+    const executor = new VmSandboxExecutor({ httpFetch: async () => { await waited; return { status: 200, statusText: 'OK', headers: {}, body: '' }; } });
+    const ran = await run({
+      scripts: {
+        sourceTransformer: { code: "$c('draft', 'D'); $c('kept', 'K');" },
+        postprocessor: { code: "$gc('channel', channelMap); $gc('note', $r('note'));" },
+      },
+      destinations: [destination(1), destination(2, { waitForPrevious: true, scripts: { transformer: { code: "$co('note', $r('note')); $co('step', $co('step') ?? 'its own');" } } }),
+        destination(3, { scripts: { transformer: { code: "await httpFetch('https://slow.example.org');" } } })],
+      globalChannelMap,
+    }, executor, {}, (metaDataId) => {
+      if (metaDataId === 2) answer();
+      return metaDataId !== 1 ? undefined : {
+        channelMap: { set: [['orderId', 7]], removed: ['draft'] }, connectorMap: { set: [['step', 'of the first']], removed: [] }, responseMap: { set: [['note', 'N']], removed: [] },
+      };
+    });
+
+    expect(ran.sent.get(2)).toEqual({ kept: 'K', orderId: 7, note: 'N', step: 'its own', 'Dest 1': { status: 'SENT', content: 'ACK' } });
+    expect(ran.sent.get(3)).toEqual({ draft: 'D', kept: 'K' });
+    expect(globalChannelMap.toRecord()).toEqual({ channel: { kept: 'K', orderId: 7 }, note: 'N' });
   });
 });
 

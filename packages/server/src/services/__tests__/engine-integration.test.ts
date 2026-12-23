@@ -30,7 +30,7 @@ const MockGlobalChannelMap = vi.fn().mockImplementation(function () { return moc
 
 const mockSandboxExecute = vi.fn().mockResolvedValue({
   ok: true,
-  value: { returnValue: 'test-result', mapUpdates: { channelMap: {}, connectorMap: {}, globalChannelMap: {} }},
+  value: { returnValue: 'test-result', mapUpdates: { channelMap: {}, connectorMap: {}, responseMap: {}, globalChannelMap: {} }},
   error: null,
 });
 const mockSandboxDispose = vi.fn();
@@ -47,7 +47,7 @@ const mockCompileScript = vi.fn().mockResolvedValue({
 
 const mockGlobalsNamed = vi.fn().mockResolvedValue({ ok: true, value: ['$c'], error: null });
 
-vi.mock('@galvanigraph/engine', () => ({
+vi.mock('@galvanigraph/engine', async (importOriginal) => ({
   ChannelRuntime: MockChannelRuntime,
   VmSandboxExecutor: MockVmSandboxExecutor,
   MessageProcessor: vi.fn().mockImplementation(function () {
@@ -68,6 +68,7 @@ vi.mock('@galvanigraph/engine', () => ({
     return { start: vi.fn(), stop: vi.fn().mockResolvedValue(undefined), halt: vi.fn().mockResolvedValue(undefined) };
   }),
   ScriptRunLog: vi.fn().mockImplementation(function () { return { run: () => null }; }),
+  diffMap: (await importOriginal<typeof import('@galvanigraph/engine')>()).diffMap,
   reportUnsaved: async (writes: readonly Promise<unknown>[]) => { await Promise.all(writes); },
   compileScript: mockCompileScript,
   globalsNamed: mockGlobalsNamed,
@@ -149,6 +150,7 @@ vi.mock('@galvanigraph/connectors', () => ({
   }),
   JavaScriptReceiver: MockJavaScriptReceiver,
   JavaScriptDispatcher: MockJavaScriptDispatcher,
+  UnsendableError: class extends Error { readonly isUnsendable = true; },
 }));
 
 vi.mock('../message.service.js', () => ({
@@ -420,7 +422,7 @@ describe('EngineManager', () => {
       const destScriptRunnerFn = mockSetDestScriptRunner.mock.calls[0]![0] as (s: string, c: string, m: unknown) => Promise<unknown>;
       expect(typeof destScriptRunnerFn).toBe('function');
       // What recovery goes by (#390): what the script, with its code templates, can read the variables by.
-      expect(mockGlobalsNamed).toHaveBeenCalledExactlyOnceWith({ code: 'compiled-code' }, ['channelMap', '$c', '$', 'connectorMessage', 'globalThis']);
+      expect(mockGlobalsNamed).toHaveBeenCalledExactlyOnceWith({ code: 'compiled-code' }, ['channelMap', '$c', 'connectorMap', '$co', 'responseMap', '$r', '$', 'globalThis', 'connectorMessage']);
       expect(mockSetDestScriptRunner.mock.calls[0]![1]).toEqual(['$c']);
     });
 
@@ -444,7 +446,7 @@ describe('EngineManager', () => {
       vi.mocked(MessageService.storeContent).mockImplementationOnce(() => new Promise((resolve) => { stored = () => { resolve({ ok: true, value: undefined, error: null }); }; }));
       let ended = false;
 
-      const sending = send('', 'hello', { channelId: 'ch', messageId: 7, metaDataId: 1, dataType: 'RAW' }).then(() => { ended = true; });
+      const sending = send('', 'hello', { channelId: 'ch', messageId: 7, metaDataId: 1, dataType: 'RAW', maps: { channelMap: {}, connectorMap: {}, responseMap: {} } }).then(() => { ended = true; });
       await vi.waitFor(() => { expect(MessageService.storeContent).toHaveBeenCalledWith(expect.anything(), 7, 1, 14, JSON.stringify({ runs: [run], runsLeftOut: 0 }), 'JSON', false); });
       expect(ended).toBe(false);
       stored();
@@ -521,8 +523,10 @@ describe('EngineManager', () => {
       await engine.deploy(bundleOf(channel as never));
       const runner = mockSetDestScriptRunner.mock.calls[0]![0] as (s: string, c: string, m: unknown) => Promise<unknown>;
 
-      await runner('return msg;', 'MSH|^~\\&|A', { dataType: 'HL7V2', variables: { accession: 'ACC1' } });
-      await runner('return msg;', 'unparseable', { dataType: 'HL7V2' });
+      const none = { channelMap: {}, connectorMap: {}, responseMap: {} };
+
+      await runner('return msg;', 'MSH|^~\\&|A', { dataType: 'HL7V2', maps: { ...none, channelMap: { accession: 'ACC1' } } });
+      await runner('return msg;', 'unparseable', { dataType: 'HL7V2', maps: none });
 
       const contexts = mockSandboxExecute.mock.calls.map((c) => c[1] as { msg: unknown; rawData: string; channelMap: unknown });
       expect(contexts.at(-2)).toMatchObject({ msg: { parsed: 'MSH|^~\\&|A', dataType: 'HL7V2' }, rawData: 'MSH|^~\\&|A', channelMap: { accession: 'ACC1' } });
@@ -590,16 +594,34 @@ describe('EngineManager', () => {
         script: string, content: string, msg: unknown,
       ) => Promise<{ ok: boolean; value: unknown }>;
 
+      mockSandboxExecute.mockResolvedValueOnce({ ok: true, error: null, value: { returnValue: 'test-result', mapUpdates: {
+        channelMap: { mrn: 'B', orderNo: '5' }, connectorMap: { mrn: 'B', orderNo: '5', step: 2 }, responseMap: { Lab: 'new' }, globalChannelMap: {},
+      } } });
+      const maps = { channelMap: { mrn: 'A', draft: true }, connectorMap: { mrn: 'B', orderNo: '5', step: 1 }, responseMap: { Lab: 'old', Other: 'gone' } };
       const connectorMessage = { channelId: CHANNEL_ID, messageId: 1, metaDataId: 1, content: 'test-content', dataType: 'HL7V2' };
-      const result = await destRunner('return msg;', 'test-content', connectorMessage);
+      const result = await destRunner('return msg;', 'test-content', { ...connectorMessage, maps });
 
       expect(mockCompileScript.mock.calls.length).toBe(compileCallCountAtDeploy);
       expect(mockSandboxExecute).toHaveBeenCalledOnce();
       const sandboxCtx = mockSandboxExecute.mock.calls[0]![1] as Record<string, unknown>;
       expect(sandboxCtx).toHaveProperty('msg', { parsed: 'test-content', dataType: 'HL7V2' });
       expect(sandboxCtx).toHaveProperty('rawData', 'test-content');
+      expect(sandboxCtx).toMatchObject(maps);
+      expect(sandboxCtx['extras']).toMatchObject({ connectorMessage });
+      expect(sandboxCtx['extras']).not.toHaveProperty('connectorMessage.maps');
       expect(result.ok).toBe(true);
-      expect(result.value).toBe('test-result');
+      expect(result.value).toEqual({
+        returned: 'test-result',
+        mapChanges: {
+          channelMap: { set: [['mrn', 'B'], ['orderNo', '5']], removed: ['draft'] },
+          connectorMap: { set: [['step', 2]], removed: [] },
+          responseMap: { set: [['Lab', 'new']], removed: ['Other'] },
+        },
+      });
+      await expect(destRunner('return msg;', 'test-content', connectorMessage)).resolves.toMatchObject({
+        ok: false, error: { isUnsendable: true, message: "the script uses the message's maps ($c), and they were not kept when the message was routed" },
+      });
+      expect(mockSandboxExecute).toHaveBeenCalledOnce();
     });
   });
 

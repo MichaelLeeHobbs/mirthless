@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { stderr, tryCatch } from '@galvanigraph/core-util';
+import type { MessageMapChanges } from '@galvanigraph/engine';
 import { UnsendableError, type ConnectorMessage } from '../../base.js';
 import { JavaScriptDispatcher, type JavaScriptDispatcherConfig, type DestScriptRunner } from '../javascript-dispatcher.js';
 
@@ -21,8 +22,11 @@ function makeMessage(overrides?: Partial<ConnectorMessage>): ConnectorMessage {
   };
 }
 
-function makeRunner(value: unknown): DestScriptRunner {
-  return async () => ({ ok: true as const, value, error: null });
+const UNCHANGED = { set: [], removed: [] };
+const NO_CHANGES = { channelMap: UNCHANGED, connectorMap: UNCHANGED, responseMap: UNCHANGED };
+
+function makeRunner(returned: unknown, mapChanges: MessageMapChanges = NO_CHANGES): DestScriptRunner {
+  return async () => ({ ok: true as const, value: { returned, mapChanges }, error: null });
 }
 
 function makeFailingRunner(message: string): DestScriptRunner {
@@ -96,6 +100,15 @@ describe('JavaScriptDispatcher.send', () => {
       expect(result.value.status).toBe('SENT');
       expect(result.value.content).toBe('processed');
     }
+  });
+
+  it('hands on what the script changed in the maps of the message', async () => {
+    const dispatcher = new JavaScriptDispatcher(makeConfig());
+    const changes = { ...NO_CHANGES, channelMap: { set: [['orderId', 7]] as const, removed: ['draft'] } };
+    dispatcher.setScriptRunner(makeRunner('ordered', changes));
+    await dispatcher.onStart();
+
+    expect((await dispatcher.send(makeMessage(), makeSignal())).value).toEqual({ status: 'SENT', content: 'ordered', mapChanges: changes });
   });
 
   it('returns SENT with empty content when script returns null', async () => {
@@ -191,7 +204,7 @@ describe('JavaScriptDispatcher.send', () => {
   it('passes message content and connector message to runner', async () => {
     const runnerSpy = vi.fn(async () => ({
       ok: true as const,
-      value: 'done',
+      value: { returned: 'done', mapChanges: NO_CHANGES },
       error: null,
     }));
 

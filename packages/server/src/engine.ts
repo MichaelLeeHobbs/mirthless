@@ -51,6 +51,8 @@ import {
   type DataTypeOptions,
   type DestinationResponse,
   type HandOff,
+  diffMap,
+  type DestinationMaps,
 } from '@galvanigraph/engine';
 import { errorInfo, isPlainObject, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
@@ -171,11 +173,11 @@ export interface SourceDispatchOutcome {
   readonly destinationFailed?: true;
 }
 
-/** What a JavaScript destination's script can read its message's variables by. */
-const VARIABLE_GLOBALS: readonly string[] = ['channelMap', '$c', '$', 'connectorMessage', 'globalThis'];
-
 /** What a script can read the maps of its message by. */
 const MAP_GLOBALS: readonly string[] = ['channelMap', '$c', 'connectorMap', '$co', 'responseMap', '$r', '$', 'globalThis'];
+
+/** What a JavaScript destination's script can read them by. */
+const VARIABLE_GLOBALS: readonly string[] = [...MAP_GLOBALS, 'connectorMessage'];
 
 const RESPOND_BEFORE_DESTINATIONS: ReadonlySet<string> = new Set(['AUTO_BEFORE', 'AUTO_AFTER_TRANSFORMER']);
 
@@ -260,8 +262,10 @@ interface ChannelScriptInput {
   readonly content: string;
   /** The message as `msg`; the raw text when absent. */
   readonly msg?: unknown;
-  readonly channelMap?: Readonly<Record<string, unknown>>;
+  readonly maps?: DestinationMaps;
 }
+
+const NO_MAPS: DestinationMaps = { channelMap: {}, connectorMap: {}, responseMap: {} };
 
 /** The raw text when it does not parse, as the pipeline falls back. */
 export function parsedOrRaw(content: string, dataType: string, options?: DataTypeOptions): unknown {
@@ -518,7 +522,7 @@ const READ_ONLY_CONTENT_TYPES: ReadonlySet<number> = new Set([
  * "Production" semantics). RAW must be present or crash recovery and reprocess
  * break; SENT and a queued destination's variables (CHANNEL_MAP) must be present
  * or the queue cannot deliver what was routed; DESTINATION_MAPS must be present
- * or the response transformer of such a delivery fails.
+ * or the response transformer of such a delivery fails, and the script of a JavaScript destination.
  */
 const PRODUCTION_CONTENT_TYPES: ReadonlySet<number> = new Set([
   CONTENT_TYPE.RAW, CONTENT_TYPE.TRANSFORMED, CONTENT_TYPE.ENCODED,
@@ -1044,21 +1048,21 @@ export class EngineManager {
       d.connectorType === 'CHANNEL' ? [[d.metaDataId, String(d.properties['targetChannelId'] ?? '')] as const] : []));
     const runsScript = new Set(channel.destinations.flatMap((d) => (d.connectorType === 'JAVASCRIPT' ? [d.metaDataId] : [])));
     // The pipeline's sends are the first of their destination, so there is no earlier one to ask about.
-    const sendVia = (firstSend: boolean): SendToDestination => async (metaDataId, messageId, content, signal, correlationId, variables) => {
+    const sendVia = (firstSend: boolean): SendToDestination => async (metaDataId, messageId, content, signal, correlationId, variables, maps) => {
       const connector = destinations.get(metaDataId);
       if (!connector) {
         return tryCatch(() => { throw new Error(`Destination ${String(metaDataId)} not found`); });
       }
       // As the pipeline sends them: an empty set, which the queue and recovery read from the store, is none.
       const sent = variables && Object.keys(variables).length > 0 ? variables : undefined;
+      const key = { channelId: channel.id, messageId, metaDataId };
       const ending = (): AbortSignal => sendSignal(connectorTypes.get(metaDataId) ?? '', signal);
       // From when it begins: a Channel Writer may first have waited for the target.
       const send = async (): Promise<Result<DestinationResponse>> => {
-        const called = await tryCatch(() => connector.send({ ...messageFor(metaDataId, messageId, content), correlationId, variables: sent }, ending()));
+        const called = await tryCatch(async () => connector.send({ ...messageFor(metaDataId, messageId, content), correlationId, variables: sent, maps }, ending()));
         // One that throws fails this send, not the whole message with its other destinations.
         return called.ok ? called.value : called;
       };
-      const key = { channelId: channel.id, messageId, metaDataId };
       const target = channelTargets.get(metaDataId);
       if (target === undefined) return firstSend || !runsScript.has(metaDataId) ? send() : onStoredHops(store, key, send);
       const once = (to: string | null): Promise<Result<DestinationResponse>> =>
@@ -1072,9 +1076,9 @@ export class EngineManager {
       this.sandbox, store, sendVia(true), pipelineConfig, DEFAULT_EXECUTION_OPTIONS,
     );
     const transformsResponse = new Set(destConfigs.flatMap((d) => (d.scripts.responseTransformer ? [d.metaDataId] : [])));
-    const transformResponse: TransformResponse = async (messageId, metaDataId, response, signal) => {
+    const transformResponse: TransformResponse = async (messageId, metaDataId, delivered, signal) => {
       if (!transformsResponse.has(metaDataId)) return;
-      await onStoredHops(store, { channelId: channel.id, messageId, metaDataId }, () => processor.transformLaterResponse(messageId, metaDataId, response, signal));
+      await onStoredHops(store, { channelId: channel.id, messageId, metaDataId }, () => processor.transformLaterResponse(messageId, metaDataId, delivered, signal));
     };
 
     // A Channel Writer's send runs the scripts of its target.
@@ -1096,6 +1100,7 @@ export class EngineManager {
         onStoreFailure: logStoreFailure,
         onReadFailure: logReadFailure,
         transformResponse,
+        runsScript: runsScript.has(dest.metaDataId),
         runs: mayStopServer(dest) ? this.runCounter(channel.id, dest.metaDataId) : undefined,
         // A source that keeps its input until every destination delivered (DICOM).
         onMessageDelivered: source.onMessageDelivered
@@ -1788,6 +1793,7 @@ export class EngineManager {
         rotateQueue: d.rotateQueue === true,
         waitForPrevious: d.waitForPrevious,
         ...(template === undefined ? {} : { template }),
+        runsScript: d.connectorType === 'JAVASCRIPT',
       });
     }
 
@@ -1832,15 +1838,20 @@ export class EngineManager {
       if (!reads.ok) throw reads.error;
       jsDispatcher.setScriptRunner(async (_script, content, connectorMessage) => {
         // The script sees the message as every other stage does: parsed for its
-        // data type, with what earlier stages put in the channel map.
+        // data type, with what earlier stages put in the maps.
+        const { maps: kept, ...shown } = connectorMessage;
         const { messageId, metaDataId } = connectorMessage;
+        if (kept === undefined && reads.value.length > 0) {
+          return tryCatch(() => { throw new UnsendableError(`the script uses the message's maps (${reads.value.join(', ')}), and they were not kept when the message was routed`); });
+        }
+        const own = kept ?? NO_MAPS;
         const script = 'JavaScript destination';
         const log = new ScriptRunLog(script, serverScriptLog({ channelId: channel.id, messageId, metaDataId, script }));
         const execResult = await this.runChannelScript(cachedScript, channel, maps, {
           content,
           msg: parsedOrRaw(content, connectorMessage.dataType, dataTypeOptions),
-          channelMap: connectorMessage.variables ?? {},
-        }, { connectorMessage }, log);
+          maps: own,
+        }, { connectorMessage: shown }, log);
         const run = log.run();
         if (run !== null && store.storeScriptLog) {
           await reportUnsaved([store.storeScriptLog(channel.id, messageId, metaDataId, run)], { channelId: channel.id, messageId, metaDataId, what: 'what a script logged' }, logStoreFailure);
@@ -1848,7 +1859,13 @@ export class EngineManager {
         // Refused again at each retry, it would hold the queue for good (D-468).
         if (!execResult.ok && isRefusedCall(execResult.error)) return tryCatch(() => { throw new UnsendableError(execResult.error.message); });
         if (!execResult.ok) return execResult;
-        return { ok: true as const, value: execResult.value.returnValue, error: null };
+        const { returnValue, mapUpdates } = execResult.value;
+        const mapChanges = {
+          channelMap: diffMap(own.channelMap, mapUpdates.channelMap),
+          connectorMap: diffMap(own.connectorMap, mapUpdates.connectorMap),
+          responseMap: diffMap(own.responseMap, mapUpdates.responseMap),
+        };
+        return { ok: true as const, value: { returned: returnValue, mapChanges }, error: null };
       }, reads.value);
     }
   }
@@ -1882,7 +1899,7 @@ export class EngineManager {
     const msg = input.msg ?? input.content;
     const context = {
       msg, tmp: msg, rawData: input.content,
-      sourceMap: {}, channelMap: { ...(input.channelMap ?? {}) }, connectorMap: {}, responseMap: {},
+      sourceMap: {}, ...(input.maps ?? NO_MAPS),
       globalChannelMap: gcmBefore, globalMap: globalBefore, configMap: maps.configMap,
       extras: { channelId: channel.id, channelName: channel.name, ...extras },
     };
