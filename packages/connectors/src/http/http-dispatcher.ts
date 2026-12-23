@@ -1,6 +1,7 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { fillAddress, fillUrl } from '../address.js';
-import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, fillVariables, UnsendableError, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { decodeBase64 } from '../encoding.js';
 import { exchange, type Answer, type OutboundRequest } from '../http-exchange.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { redirectMessage } from '../redirect.js';
@@ -13,6 +14,12 @@ export interface HttpDispatcherConfig {
   readonly contentType: string;
   readonly responseTimeout: number;
   readonly maxResponseBytes: number;
+  /** The content is base64, and its bytes are the body. */
+  readonly binary?: boolean | undefined;
+  /** A pattern for the content types whose answer is stored as base64. */
+  readonly responseBinaryContentTypes?: string | undefined;
+  /** 4xx and 5xx that count as sent. */
+  readonly acceptedStatusCodes?: readonly number[] | undefined;
   /** Values, the URL and header values may hold `${name}` message variables. */
   readonly parameters?: Readonly<Record<string, string>> | undefined;
   readonly basicAuth?: { readonly username: string; readonly password: string } | undefined;
@@ -22,10 +29,19 @@ export interface HttpDispatcherConfig {
   readonly tls?: TlsClientOptions | undefined;
 }
 
-function outcomeOf({ status, location, content }: Answer): ConnectorResponse {
-  if (status >= 200 && status < 300) return { status: 'SENT', content };
+function outcomeOf({ status, location, content }: Answer, accepted: readonly number[]): ConnectorResponse {
+  if ((status >= 200 && status < 300) || accepted.includes(status)) return { status: 'SENT', content };
   const isRedirect = status >= 300 && status < 400;
   return { status: 'ERROR', content, errorMessage: isRedirect ? redirectMessage(status, location) : `HTTP ${String(status)}` };
+}
+
+/** The same content is no more base64 on another try. */
+function bytesOf(content: string): Buffer {
+  try {
+    return decodeBase64(content);
+  } catch (cause) {
+    throw new UnsendableError(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
 }
 
 export class HttpDispatcher implements DestinationConnectorRuntime {
@@ -76,11 +92,12 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
     const auth = this.config.basicAuth;
     if (auth) headers['Authorization'] = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`;
     const method = this.config.method.toUpperCase();
+    const hasBody = method !== 'GET' && method !== 'HEAD';
     return {
       url,
       method,
       headers,
-      body: method === 'GET' || method === 'HEAD' ? undefined : message.content,
+      body: hasBody ? (this.config.binary ? bytesOf(message.content) : message.content) : undefined,
       tls: isHttps ? (this.config.tls ?? {}) : this.config.tls,
     };
   }
@@ -99,7 +116,8 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
         logger: this.logger,
         signal: AbortSignal.any([signal, AbortSignal.timeout(this.config.responseTimeout)]),
         maxResponseBytes: this.config.maxResponseBytes,
-      }, outcomeOf);
+        binaryTypes: this.config.responseBinaryContentTypes,
+      }, (answer) => outcomeOf(answer, this.config.acceptedStatusCodes ?? []));
     });
   }
 

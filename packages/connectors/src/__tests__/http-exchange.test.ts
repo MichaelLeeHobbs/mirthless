@@ -27,6 +27,11 @@ interface Sent {
   readonly problems: readonly unknown[];
 }
 
+/** Without what tells the script of the answer's status and headers, which the destinations' own tests check. */
+function stored({ statusCode: _statusCode, headers: _headers, ...response }: ConnectorResponse): ConnectorResponse {
+  return response;
+}
+
 async function send(request: Partial<OutboundRequest> = {}, context: Partial<SendContext> = {}): Promise<Sent> {
   const { logger, warnings } = makeMockLogger();
   const response = await exchange(
@@ -34,7 +39,7 @@ async function send(request: Partial<OutboundRequest> = {}, context: Partial<Sen
     { message, logger, signal: AbortSignal.timeout(10_000), maxResponseBytes: LIMIT, ...context },
     ({ status, location, content }) => ({ status: 'SENT', content: `${String(status)} ${String(location)} ${content}` }),
   );
-  return { response, problems: warnings.map(({ obj }) => obj['problem']) };
+  return { response: stored(response), problems: warnings.map(({ obj }) => obj['problem']) };
 }
 
 async function answered(answer: PartnerAnswer | ((res: http.ServerResponse) => void), secure = false): Promise<Sent> {
@@ -163,6 +168,7 @@ describe('what a partner receives', () => {
       method: 'POST',
       url: '/in',
       body: 'Mül',
+      bytes: Buffer.from('Mül'),
       headers: {
         'host': new URL(partner.url).host,
         'connection': 'keep-alive',
@@ -331,7 +337,7 @@ describe('through an HTTPS proxy', () => {
       }, 4_500);
     });
 
-    expect(await sendBy(by, 10_000)).toEqual({ status: 'SENT', content: 'by tunnel' });
+    expect(stored(await sendBy(by, 10_000))).toEqual({ status: 'SENT', content: 'by tunnel' });
   });
 
   it.each([

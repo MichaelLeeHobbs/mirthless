@@ -151,8 +151,8 @@ An HTTP channel now fails to deploy when it has:
 
 - any other key its table doesn't list, e.g. a misspelling such as `responseStatus`. Before, such a key was ignored.
 - a source `path` that doesn't start with `/`. Before, it deployed and answered 404 to every request.
-- a `method` other than GET, POST, PUT, PATCH or DELETE.
-- a `responseStatusCode` or `errorStatusCode` outside 100 to 599, a `maxBodyBytes` below 1, or a destination `responseTimeout` below 1. Before, a value that wasn't a number was replaced by the default without a word, and a `responseTimeout` of 0 failed every send at once (the editor wrongly said 0 meant no timeout).
+- a `method` other than GET, POST, PUT, PATCH or DELETE; a source takes HEAD and OPTIONS too, and several.
+- a `responseStatusCode` (unless it holds a `${name}`) or `errorStatusCode` outside 100 to 599, a `maxBodyBytes` below 1, or a destination `responseTimeout` below 1. Before, a value that wasn't a number was replaced by the default without a word, and a `responseTimeout` of 0 failed every send at once (the editor wrongly said 0 meant no timeout).
 - an `auth` whose `type` is not `BASIC` or `TOKEN`, header, `parameters` or `basicAuth` values that are not text, or a `scheme` other than `HTTP` or `HTTPS`.
 - an `auth` guard missing a credential: `BASIC` without a non-empty `username` and `password`, or `TOKEN` without a non-empty `token`. Before, a `BASIC` guard with no username or password accepted a request with empty ones, so the channel was open to anyone who could reach the port (#207). Set the credentials, or remove `auth` if the channel was meant to be open.
 - a `tls` that is not an object, `false` or `null`, or a key inside it the table doesn't list. That includes a destination `tls` with inline PEM pasted into `ca`, `cert` or `key`; pick the certificates from the store instead (`tls.caCertId`, `tls.clientCertId`).
@@ -889,8 +889,8 @@ The Mirth importer now carries or names more of a connector's settings, and impo
 
 Look first for:
 
-- an HTTP Sender with its headers or parameters from a map variable, a multipart form, base64 or gzip content, or a charset other than UTF-8;
-- an HTTP Listener that gave its channel XML of the request, decoded its answer from base64, or has a script set its answer status: here it answers 200 to every message it takes;
+- an HTTP Sender with its headers or parameters from a map variable, a multipart form, gzip content, or a charset other than UTF-8;
+- an HTTP Listener that gave its channel XML of the request, or whose answer status Mirth's template engine works out from more than a variable: here it answers 200 to every message it takes;
 - a TCP Listener that connects to the partner, or answers on a connection of its own, and a TCP Sender that waits for the partner to connect: here they do the opposite, and exchange nothing;
 - a TCP Sender with a queue that takes any answer as delivered (**Validate Response** off, or a response data type other than HL7 v2.x): it is imported enabled with a warning, and here its queue sends a message again until it gets AA or CA, so check what the partner answers. The same goes for one that does not compare the control ID (**Validate Message Control Id** off, as in every channel older than Mirth 3.2);
 - a Database Reader that hands over all rows of a poll as one message (**Aggregate Results**), an HL7 batch that a script splits, and a data type that strips XML namespaces or ends HL7 segments with something else than `\r`, with a transformer or without;

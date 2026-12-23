@@ -190,6 +190,11 @@ export const channelImportSchema = z.object({
 
 export type ChannelImportInput = z.infer<typeof channelImportSchema>;
 
+/** For files (D-622), whose archive is the body of the request. */
+export const channelFilesImportQuerySchema = channelImportSchema.pick({ collisionMode: true, groupId: true });
+
+export type ChannelFilesImportQuery = z.infer<typeof channelFilesImportQuerySchema>;
+
 export interface ImportResult {
   readonly created: number;
   readonly updated: number;

@@ -4,7 +4,7 @@
 // JWT_ACCESS_EXPIRES_IN longer than the run (e.g. 12h) or the stored-message count starts failing.
 
 import * as net from 'node:net';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 
 const SOURCE_PORT = 16901;
@@ -200,6 +200,22 @@ function rssMb(pid) {
   return line ? Math.round(Number(line.split(/\s+/)[1]) / 1024) : null;
 }
 
+/** Of the processes that the server runs scripts in, together. */
+function scriptsRssMb(pid) {
+  if (!pid) return null;
+  const children = readdirSync(`/proc/${pid}/task`).flatMap((task) => readFileSync(`/proc/${pid}/task/${task}/children`, 'utf8').trim().split(' ').filter(Boolean));
+  return children.map(endedOrRssMb).reduce((sum, mb) => sum + mb, 0);
+}
+
+/** One can end between the two reads. */
+function endedOrRssMb(pid) {
+  try {
+    return rssMb(pid) ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function storedTotal(args, token, channelId) {
   const page = await api(args, token, 'GET', `/channels/${channelId}/messages?pageSize=1`);
   return page.total;
@@ -221,6 +237,7 @@ async function sample(args, ctx, startedAt) {
     rateLastMin: lat.length / 60,
     latencyMs: { p50: percentile(lat, 0.5), p95: percentile(lat, 0.95), p99: percentile(lat, 0.99), max: percentile(lat, 1) },
     serverRssMb: rssMb(args.serverPid),
+    scriptsRssMb: scriptsRssMb(args.serverPid),
     lastError: stats.lastError,
   };
   process.stdout.write(`${JSON.stringify(line)}\n`);

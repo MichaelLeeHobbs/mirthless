@@ -46,6 +46,7 @@ export {
   type HttpReceiverConfig,
   type HttpAuthConfig,
 } from './http/http-receiver.js';
+export { replyVariables } from './http/reply.js';
 export { HttpDispatcher, type HttpDispatcherConfig } from './http/http-dispatcher.js';
 export {
   FileReceiver,
