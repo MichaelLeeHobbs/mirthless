@@ -362,9 +362,9 @@ describe('response to the sender', () => {
   ];
   const sendByDest: SendToDestination = vi.fn(async (metaDataId) => ok({ status: 'SENT' as const, content: `reply from ${String(metaDataId)}` }));
 
-  async function respond(overrides: Partial<PipelineConfig>): Promise<string | undefined> {
+  async function respond(overrides: Partial<PipelineConfig>, content?: string): Promise<string | undefined> {
     const processor = new MessageProcessor(sandbox, makeStore(), sendByDest, makeConfig({ destinations: twoDestinations, ...overrides }), DEFAULT_EXECUTION_OPTIONS);
-    const result = await processor.processMessage(makeInput(), noDeadline());
+    const result = await processor.processMessage(makeInput(content), noDeadline());
     if (!result.ok) throw result.error;
     return result.value.response;
   }
@@ -393,6 +393,16 @@ describe('response to the sender', () => {
     expect(response).toBeDefined();
     expect(response).toMatch(/^MSH\|[\s\S]*\rMSA\|AA/);
     expect(response).not.toContain('__hl7Proxy');
+  });
+
+  it('is X12 text when the postprocessor returns the parsed X12 message', async () => {
+    const x12 = 'ISA*00*          *00*          *ZZ*SUBMITTER      *ZZ*RECEIVER       *261110*1200*^*00501*000000020*0*P*:~NM1*IL*1*DOE~';
+    const response = await respond({
+      dataType: 'X12',
+      responseSource: { kind: 'POSTPROCESSOR' },
+      scripts: { postprocessor: { code: 'return msg;' } },
+    }, x12);
+    expect(response).toBe(x12);
   });
 
   it('is absent when the postprocessor returns nothing, so the source falls back to its own ACK', async () => {
