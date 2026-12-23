@@ -8,6 +8,7 @@ import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logge
 import { selectsFileName } from '../file/file-receiver.js';
 import { withTimeout } from '../timeout.js';
 import { connectFresh } from '../client-lifecycle.js';
+import { PollBackoff } from '../retry-wait.js';
 import {
   QUARANTINE_LEDGER_NAME,
   QUARANTINE_LEDGER_NAMES,
@@ -70,6 +71,7 @@ interface Session {
   file: Promise<void>;
   /** The file in hand was read: from here on it is processed and settled, whatever stops the source. */
   taken: boolean;
+  ledgerRead: boolean;
 }
 
 /** A file that was read keeps the connection, and the cycle closes it. */
@@ -87,6 +89,7 @@ export class SftpReceiver implements SourceConnectorRuntime {
   private dispatcher: MessageDispatcher | null = null;
   private health: SourceHealthHandler = () => undefined;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly backoff: PollBackoff;
   private session: Session | null = null;
   /** Of the latest start: a halt aborts it, which ends what a stop waits for. */
   private halted = new AbortController();
@@ -99,6 +102,7 @@ export class SftpReceiver implements SourceConnectorRuntime {
     this.config = config;
     this.createClient = createClient ?? createSsh2SftpClient;
     this.logger = logger ?? createConnectorLogger('SFTP');
+    this.backoff = new PollBackoff(config.pollingIntervalMs);
     this.quarantine = new QuarantineLedger(
       this.remoteLedgerStorage(), joinRemote(config.remoteDirectory, QUARANTINE_LEDGER_NAME), this.logger,
     );
@@ -142,15 +146,13 @@ export class SftpReceiver implements SourceConnectorRuntime {
       if (!this.dispatcher) {
         throw new Error('Dispatcher not set — call setDispatcher before start');
       }
-      const session: Session = { client: null, connecting: null, live: true, file: Promise.resolve(), taken: false };
-      await this.connect(session);
+      const session: Session = { client: null, connecting: null, live: true, file: Promise.resolve(), taken: false, ledgerRead: false };
       this.session = session;
       this.halted = new AbortController();
-      // Merge the current and legacy (pre-rename) ledgers, so entries
-      // quarantined before the rename are still skipped.
-      await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map((name) => joinRemote(this.config.remoteDirectory, name)));
+      this.backoff.worked();
+      void this.pollCycle(session, async () => { await this.connect(session); });
       this.pollTimer = setInterval(() => {
-        void this.pollCycle();
+        if (this.polling === null && this.backoff.due()) void this.pollCycle(session, () => this.takeFiles(session));
       }, this.config.pollingIntervalMs);
     });
   }
@@ -191,12 +193,11 @@ export class SftpReceiver implements SourceConnectorRuntime {
     });
   }
 
-  private async pollCycle(): Promise<void> {
-    const { session } = this;
-    if (this.polling !== null || session === null || !this.dispatcher) return;
+  private async pollCycle(session: Session, work: () => Promise<void>): Promise<void> {
+    if (this.polling !== null || !this.dispatcher) return;
     this.polling = session;
     try {
-      await this.takeFiles(session);
+      await work();
     } catch (err) {
       // A dropped SFTP connection or vanished directory otherwise leaves the
       // channel STARTED yet silently idle. Surface it and drop the client so
@@ -206,6 +207,7 @@ export class SftpReceiver implements SourceConnectorRuntime {
           { ...errorInfo(err), remoteDirectory: this.config.remoteDirectory },
           'SFTP poll cycle failed; will reconnect',
         );
+        this.backoff.failed();
         this.health(stderr(err));
       }
       await this.disconnect(session);
@@ -217,7 +219,10 @@ export class SftpReceiver implements SourceConnectorRuntime {
 
   private async takeFiles(session: Session): Promise<void> {
     const { client, entries } = await this.list(session);
-    if (session.live) this.health(null);
+    if (session.live) {
+      this.backoff.worked();
+      this.health(null);
+    }
     let failed = false;
     for (const entry of entries) {
       if (!session.live) break;
@@ -251,7 +256,7 @@ export class SftpReceiver implements SourceConnectorRuntime {
   private async list(session: Session): Promise<{ readonly client: SftpClient; readonly entries: readonly SftpFileInfo[] }> {
     const kept = session.client;
     if (kept !== null) {
-      const listed = await tryCatch(() => this.listMatchingFiles(kept));
+      const listed = await tryCatch(() => this.listOn(session, kept));
       if (listed.ok) return { client: kept, entries: listed.value };
       if (!session.live) throw listed.error;
       this.logger.warn({ ...errorInfo(listed.error), remoteDirectory: this.config.remoteDirectory }, 'SFTP listing failed on the connection kept from the last poll; trying a new one');
@@ -260,7 +265,18 @@ export class SftpReceiver implements SourceConnectorRuntime {
     }
     const client = await this.connect(session);
     if (!session.live) throw new Error('The source was stopped while it connected');
-    return { client, entries: await this.listMatchingFiles(client) };
+    return { client, entries: await this.listOn(session, client) };
+  }
+
+  /** The ledger is read until a listing after it succeeds: a lost connection would hide it, and its files would be sent again. */
+  private async listOn(session: Session, client: SftpClient): Promise<readonly SftpFileInfo[]> {
+    if (!session.ledgerRead) {
+      // The pre-rename ledgers too, so files quarantined before the rename are still skipped.
+      await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map((name) => joinRemote(this.config.remoteDirectory, name)));
+    }
+    const entries = await this.listMatchingFiles(client);
+    session.ledgerRead = true;
+    return entries;
   }
 
   private async listMatchingFiles(client: SftpClient): Promise<readonly SftpFileInfo[]> {
@@ -343,7 +359,7 @@ export class SftpReceiver implements SourceConnectorRuntime {
   private remoteLedgerStorage(): LedgerStorage {
     return {
       read: async (ledgerPath: string): Promise<string | null> => {
-        const client = this.session?.client;
+        const client = this.polling?.client;
         if (!client) return null;
         let kind: SftpPathKind;
         try {

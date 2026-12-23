@@ -1080,6 +1080,10 @@ An MLLP source of such a channel answered like "After destinations" and now writ
 
 Crash recovery ran it again at every start. Reprocess it yourself once you know why the server stopped. Migration `0032_interrupted_runs` adds a column to `connector_messages`.
 
+## A source starts while its partner is down (D-498, #417)
+
+An SFTP, Email, Database, Kafka or AMQP source whose partner could not be reached failed the start, and stayed stopped. The channel now starts, raises a `SOURCE_CONNECTOR` alert at once and goes on trying, so STARTED no longer says that the partner answered: have an alert for it.
+
 ## An alert can be for one stage of a channel (D-497, #417)
 
 The page offered Source filter, Preprocessor script and the other stages, and no failure was ever raised under them. Alerts for those stages now fire. An alert for Source connector or Destination connector is for the scripts of that connector too, as before. In an email, `${errorType}` is the stage, such as `SOURCE_FILTER`, and with several destinations that failed it can be more than one.

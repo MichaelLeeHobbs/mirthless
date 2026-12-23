@@ -311,6 +311,30 @@ describe('durable quarantine', () => {
     expect(dispatchCount).toBe(0);
   });
 
+  it.each([
+    ['cannot be reached', { connect: true }],
+    ['drops the connection before the first listing', { get: true, list: true }],
+  ])('honours the ledger when the server %s at the start', async (_what, away) => {
+    const state = new RemoteState();
+    const mtime = Date.now() - 10_000;
+    state.addFile('a.hl7', 'X', mtime);
+    state.addFile('b.hl7', 'Y', mtime);
+    state.ledger = JSON.stringify([`a.hl7:${String(mtime)}`]);
+    const failures: MockFailures = { ...away };
+    const seen: string[] = [];
+    receiver = new SftpReceiver(makeConfig(), factoryFor(state, failures));
+    receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw.content); return { messageId: seen.length }; }));
+    await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(seen).toEqual([]);
+
+    Object.assign(failures, { connect: false, get: false, list: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(seen).toContain('Y');
+    expect(seen).not.toContain('X');
+  });
+
   it('logs a ledger that exists but cannot be downloaded, and still starts', async () => {
     const state = new RemoteState();
     state.ledger = '["a.hl7:1"]';
@@ -319,6 +343,7 @@ describe('durable quarantine', () => {
     receiver = new SftpReceiver(makeConfig(), factoryFor(state, { get: true }), logger);
     receiver.setDispatcher(makeDispatcher());
     const started = await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(10_000);
 
     expect(started.ok).toBe(true);
     expect(errors).toHaveLength(1);

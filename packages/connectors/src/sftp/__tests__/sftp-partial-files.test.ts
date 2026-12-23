@@ -221,13 +221,13 @@ describe('an SFTP source stopped while a message is processed', () => {
     expect(server.text('/in/a.hl7')).toBeUndefined();
   });
 
-  it('a start after a halt takes the next file on a connection of its own, once the one in flight is settled', async () => {
+  it('a start after a halt connects and takes the next file once the one in flight is settled', async () => {
     const { started, stopped, release } = await stopDuring('onHalt', { messageId: 1 });
     await stopped;
     expect((await started.receiver.onStart()).ok).toBe(true);
-    await soon(() => { expect(server.connections()).toBe(2); });
     await pollsPass(2);
     expect(started.seen).toEqual(['A']);
+    expect(server.connections()).toBe(1);
 
     release();
     await soon(() => { expect(started.seen).toEqual(['A', 'B']); });
@@ -487,7 +487,12 @@ describe('host key checking', () => {
 
       const r = new SftpReceiver(sourceConfig({ hostKey: other.options.hostKey }));
       r.setDispatcher(async () => ({ ok: true as const, value: { messageId: 1 }, error: null }));
-      expect((await r.onStart()).ok).toBe(false);
+      const failures: Array<Error | null> = [];
+      r.setHealthHandler((failure) => { failures.push(failure); });
+      expect((await r.onStart()).ok).toBe(true);
+      await soon(() => { expect(failures.length).toBeGreaterThan(1); });
+      await r.onStop();
+      expect(failures).not.toContain(null);
     } finally {
       await other.close();
     }

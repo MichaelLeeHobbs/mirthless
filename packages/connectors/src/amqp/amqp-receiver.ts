@@ -6,6 +6,7 @@ import type { SourceConnectorRuntime, SourceFatalHandler, SourceHealthHandler, M
 import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { HALT_CLOSE_MS, STOP_CLOSE_MS } from '../client-lifecycle.js';
+import { retryWaitMs } from '../retry-wait.js';
 import { charsetFlag, decodePayload, warnOfCharset } from '../encoding.js';
 import { DEFAULT_MAX_STORE_ATTEMPTS, type QueueCharset } from '@galvanigraph/core-models';
 import { consumeAmqp, headersToRecord, type AmqpConnectionConfig, type AmqpConsume, type AmqpConsumer, type AmqpDelivery } from './amqp-client.js';
@@ -100,14 +101,7 @@ export class AmqpReceiver implements SourceConnectorRuntime {
       if (!this.dispatcher) throw new Error('Dispatcher not set — call setDispatcher before start');
       this.failures.clear();
       const run: Run = { consumer: null, live: true, halted: new AbortController(), queue: Promise.resolve(), inHand: 0, wakers: new Set() };
-      // Before the connect, so that a stop, halt or undeploy in the middle of it ends this one: a
-      // message can come before the consumer does.
       this.run = run;
-      run.consumer = await this.consume(this.config, (d) => { this.enqueue(run, d); });
-      if (!run.live) {
-        await this.closeConsumer(run, HALT_CLOSE_MS);
-        throw new Error('The source was stopped before it had started');
-      }
       void this.watch(run);
     });
   }
@@ -147,14 +141,16 @@ export class AmqpReceiver implements SourceConnectorRuntime {
   }
 
   private async watch(run: Run): Promise<void> {
+    let failures = 0;
     while (run.live) {
       try {
         if (!run.consumer) {
           run.consumer = await this.consume(this.config, (d) => { this.enqueue(run, d); });
           if (!run.live) break;
-          this.logger.info({ queue: this.config.queue }, 'AMQP consumer reconnected');
+          this.logger.info({ queue: this.config.queue }, 'AMQP consumer connected');
         }
         this.health(null);
+        failures = 0;
         const reason = await run.consumer.closed;
         if (run.live) {
           this.logger.error({ ...errorInfo(reason), queue: this.config.queue }, 'AMQP connection lost; unacknowledged messages return to the queue; reconnecting');
@@ -163,16 +159,17 @@ export class AmqpReceiver implements SourceConnectorRuntime {
         }
       } catch (err) {
         if (run.live) {
-          this.logger.error({ ...errorInfo(err), queue: this.config.queue }, 'AMQP reconnect failed; retrying');
+          this.logger.error({ ...errorInfo(err), queue: this.config.queue }, 'AMQP connect failed; retrying');
           this.health(stderr(err));
         }
       }
       // `closed` also settles when only the channel ends (a cancelled consumer,
       // a consumer_timeout); the connection is still open and must be closed.
       await this.closeConsumer(run, STOP_CLOSE_MS);
-      if (run.live) await this.pause(run);
+      failures += 1;
+      if (run.live) await this.pause(run, retryWaitMs(failures, this.retryDelayMs));
     }
-    // A stop or halt during the reconnect above must not leave it open.
+    // A stop or halt during the connect above must not leave it open.
     await this.closeConsumer(run, STOP_CLOSE_MS);
   }
 
@@ -241,7 +238,7 @@ export class AmqpReceiver implements SourceConnectorRuntime {
       return;
     }
     this.logger.error({ ...errorInfo(cause), ...where, attempts }, 'Pipeline did not store the AMQP message; returning it to the queue');
-    await this.pause(run);
+    await this.pause(run, this.retryDelayMs);
     this.settle(where, () => { delivery.nack(true); });
   }
 
@@ -277,10 +274,10 @@ export class AmqpReceiver implements SourceConnectorRuntime {
     }
   }
 
-  private async pause(run: Run): Promise<void> {
+  private async pause(run: Run, waitMs: number): Promise<void> {
     await new Promise<void>((resolve) => {
       const wake = (): void => { clearTimeout(timer); run.wakers.delete(wake); resolve(); };
-      const timer = setTimeout(wake, this.retryDelayMs);
+      const timer = setTimeout(wake, waitMs);
       run.wakers.add(wake);
     });
   }

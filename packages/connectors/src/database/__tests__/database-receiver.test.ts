@@ -228,23 +228,6 @@ describe('DatabaseReceiver', () => {
 
       expect(createFn.mock.calls[0]![0]).toMatchObject({ tls: true, statementTimeoutMs: 30_000 });
     });
-
-    it('fails if pool creation fails', async () => {
-      const { pool, createFn } = makeMockPool();
-      createFn.mockResolvedValue({
-        ok: false,
-        value: null,
-        error: { name: 'Error', code: 'CONNECT_FAILED', message: 'Connection refused' },
-      });
-
-      receiver = new DatabaseReceiver(makeConfig(), pool);
-      receiver.setDispatcher(makeDispatcher());
-
-      const result = await receiver.onStart();
-
-      expect(result.ok).toBe(false);
-      receiver = null; // Don't try to stop since start failed
-    });
   });
 
   describe('poll cycle', () => {
@@ -928,6 +911,8 @@ describe('DatabaseReceiver when a row cannot be marked', () => {
     expect(dispatched).toEqual([{ id: 1 }, { id: 2 }]);
 
     table.broken = false;
+    // The wait after a second failure is two intervals.
+    await poll();
     await poll();
     expect(dispatched).toHaveLength(2);
     expect(table.rows).toEqual([]);

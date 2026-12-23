@@ -5,6 +5,7 @@ import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { withTimeout } from '../timeout.js';
 import { connectFresh, closeQuietly } from '../client-lifecycle.js';
+import { PollBackoff } from '../retry-wait.js';
 import { countAttachments } from './attachments.js';
 import {
   createImapClient,
@@ -81,6 +82,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
   private dispatcher: MessageDispatcher | null = null;
   private health: SourceHealthHandler = () => undefined;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly backoff: PollBackoff;
   private session: Session | null = null;
   /** Of the latest start: a halt aborts it, which ends what a stop waits for. */
   private halted = new AbortController();
@@ -110,6 +112,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
     this.config = config;
     this.createClient = createClient ?? createImapClient;
     this.logger = logger ?? createConnectorLogger('EMAIL');
+    this.backoff = new PollBackoff(config.pollingIntervalMs);
   }
 
   setDispatcher(dispatcher: MessageDispatcher): void {
@@ -149,12 +152,13 @@ export class EmailReceiver implements SourceConnectorRuntime {
       }
 
       const session: Session = { client: null, connecting: null, live: true, inHand: false, closed: Promise.resolve() };
-      await this.connect(session);
       this.session = session;
       this.halted = new AbortController();
+      this.backoff.worked();
+      void this.pollCycle(session, async () => { await this.connect(session); });
 
       this.pollTimer = setInterval(() => {
-        void this.pollCycle(session);
+        if (!this.polling && this.backoff.due()) void this.pollCycle(session, () => this.takeEmails(session));
       }, this.config.pollingIntervalMs);
     });
   }
@@ -198,15 +202,16 @@ export class EmailReceiver implements SourceConnectorRuntime {
     });
   }
 
-  private async pollCycle(session: Session): Promise<void> {
+  private async pollCycle(session: Session, work: () => Promise<void>): Promise<void> {
     if (this.polling || !this.dispatcher) return;
     this.polling = true;
     try {
-      await this.takeEmails(session);
+      await work();
     } catch (err) {
       // Otherwise a dropped connection leaves the channel STARTED but silently idle.
       if (session.live) {
         this.logger.error(errorInfo(err), 'Email poll cycle failed; will reconnect');
+        this.backoff.failed();
         this.health(stderr(err));
       }
       await this.disconnect(session);
@@ -219,6 +224,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
   private async takeEmails(session: Session): Promise<void> {
     const { client, unread } = await this.list(session);
     if (!session.live) return;
+    this.backoff.worked();
     this.forgetGone(unread);
     if (this.failed.size === 0) this.health(null);
     const left: LeftEmails = { unreadable: [], notDeleted: [], held: [], failure: null };

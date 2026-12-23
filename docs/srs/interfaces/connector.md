@@ -68,7 +68,7 @@ interface ConnectorLifecycle {
 - CPI-LIF-07: source: D-342 (a halt ends every send that can be ended, whoever asked for it). The 10 seconds is `EARLIER_ENDS_MS` in `channel-runtime.ts`, the time the next start waits before it refuses; no source states a limit for `onHalt`. Today a DATABASE destination waits for its query.
 - CPI-LIF-08: source: D-342 ("a connector's `onStop` that resumes after a start takes down what the start made"); `Run` in the Kafka and AMQP receivers; `close` in `tcp-mllp-dispatcher.ts`.
 - CPI-LIF-09: source: `attachIdleHandlers` in `tcp-mllp-dispatcher.ts`, the `error` listeners in `email/imap-client.ts` and `dicom/dicom-receiver.ts`; each comment says an unhandled `error` event would take the server down.
-- CPI-LIF-10: source: srs-debate 2026-11-24, finding C5 (Customer 1 over Contractor 4; the source error added by Contractor). Replaces CPI-LIF-03: when this row is accepted, that row becomes Superseded by CPI-LIF-10.
+- CPI-LIF-10: source: srs-debate 2026-11-24, finding C5 (Customer 1 over Contractor 4; the source error added by Contractor). Replaces CPI-LIF-03: when this row is accepted, that row becomes Superseded by CPI-LIF-10. The developer decided it on 2026-12-22 (#417, D-498). Today the source reports through `setHealthHandler`, not `reportError` (CPI-SRC-14).
 - CPI-LIF-11: source: srs-debate 2026-11-24, finding C8 (Contractor 7, Tester). Replaces CPI-LIF-06: when this row is accepted, that row becomes Superseded by CPI-LIF-11.
 - CPI-LIF-12: source: srs-debate 2026-11-24, finding C17 (Scope 6, with Domain 2). Replaces CPI-LIF-05: when this row is accepted, that row becomes Superseded by CPI-LIF-12.
 
