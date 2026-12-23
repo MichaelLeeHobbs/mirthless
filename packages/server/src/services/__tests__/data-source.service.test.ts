@@ -41,7 +41,7 @@ const { DataSourceService } = await import('../data-source.service.js');
 
 const input = {
   name: 'reporting-db', description: '', driver: 'postgres' as const, host: 'db', port: 5432,
-  database: 'reports', user: 'ro', password: 'secret', readOnly: true, tls: false,
+  database: 'reports', user: 'ro', password: 'secret', readOnly: true, tls: false, serverPublicKey: '',
   maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000,
 };
 
@@ -97,7 +97,7 @@ describe('DataSourceService.create — credential encryption guard', () => {
 describe('DataSourceService.update — SEC-CRD-04: the stored password stays with its connection', () => {
   const stored = {
     id: 'id-1', name: 'reporting-db', description: '', driver: 'postgres', host: 'db', port: 5432, database: 'reports', dbUser: 'ro',
-    passwordEncrypted: 'enc:secret', readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000,
+    passwordEncrypted: 'enc:secret', readOnly: true, tls: true, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 10_000,
     createdAt: new Date(), updatedAt: new Date(),
   };
   const set = vi.fn();
@@ -116,6 +116,7 @@ describe('DataSourceService.update — SEC-CRD-04: the stored password stays wit
     ['database', { database: 'other' }],
     ['user', { user: 'other' }],
     ['tls', { tls: false }],
+    ['serverPublicKey', { serverPublicKey: 'other' }],
   ])('refuses another %s without a password, and changes nothing', async (field, change) => {
     const result = await DataSourceService.update('id-1', change);
 
@@ -125,10 +126,10 @@ describe('DataSourceService.update — SEC-CRD-04: the stored password stays wit
   });
 
   it('takes another connection with a password', async () => {
-    const result = await DataSourceService.update('id-1', { driver: 'sqlserver', host: 'other', password: 'typed' });
+    const result = await DataSourceService.update('id-1', { driver: 'mysql', host: 'other', serverPublicKey: 'pem', password: 'typed' });
 
     expect(result.ok).toBe(true);
-    expect(set).toHaveBeenCalledWith(expect.objectContaining({ driver: 'sqlserver', host: 'other', passwordEncrypted: 'enc:typed' }));
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ driver: 'mysql', host: 'other', serverPublicKey: 'pem', passwordEncrypted: 'enc:typed' }));
   });
 
   it('takes an empty password as the password given, for a server that asks for none', async () => {
@@ -147,24 +148,24 @@ describe('DataSourceService.update — SEC-CRD-04: the stored password stays wit
 });
 
 describe('DataSourceService and the database type', () => {
-  it.each([['postgres', 'postgresql'], ['sqlserver', 'sqlserver']] as const)('tests a connection of type %s with the pool of that database, and closes it', async (driver, vendor) => {
+  it.each([['postgres', 'postgresql'], ['mysql', 'mysql'], ['sqlserver', 'sqlserver']] as const)('tests a connection of type %s with the pool of that database, and closes it', async (driver, vendor) => {
     const pool = { create: vi.fn().mockResolvedValue({ ok: false, error: new Error('login failed') }), destroy: vi.fn() };
     createPool.mockReturnValue(pool);
 
-    const result = await DataSourceService.testConnection({ ...input, driver });
+    const result = await DataSourceService.testConnection({ ...input, driver, serverPublicKey: 'pem' });
 
     expect(result).toMatchObject({ ok: false, error: { message: 'login failed' } });
     expect(createPool).toHaveBeenCalledWith(vendor);
-    expect(pool.create.mock.calls[0]?.[0]).toMatchObject({ host: 'db', port: 5432, database: 'reports', user: 'ro', password: 'secret' });
+    expect(pool.create.mock.calls[0]?.[0]).toMatchObject({ host: 'db', port: 5432, database: 'reports', user: 'ro', password: 'secret', serverPublicKey: 'pem' });
     expect(pool.destroy).toHaveBeenCalledTimes(1);
   });
 
   it('runs a query with the driver and the decrypted password that are stored', async () => {
-    selectWhere.mockResolvedValue([{ ...input, id: 'id-1', driver: 'sqlserver', dbUser: 'ro', passwordEncrypted: 'enc:secret' }]);
+    selectWhere.mockResolvedValue([{ ...input, id: 'id-1', driver: 'mysql', serverPublicKey: 'pem', dbUser: 'ro', passwordEncrypted: 'enc:secret' }]);
     runQuery.mockResolvedValue([{ a: 1 }]);
 
     expect(await DataSourceService.runQuery('reporting-db', 'SELECT 1 AS a', ['x'])).toMatchObject({ ok: true, value: [{ a: 1 }] });
-    expect(runQuery).toHaveBeenCalledWith(expect.objectContaining({ id: 'id-1', driver: 'sqlserver', user: 'ro', password: 'secret' }), 'SELECT 1 AS a', ['x']);
+    expect(runQuery).toHaveBeenCalledWith(expect.objectContaining({ id: 'id-1', driver: 'mysql', user: 'ro', password: 'secret', serverPublicKey: 'pem' }), 'SELECT 1 AS a', ['x']);
   });
 });
 

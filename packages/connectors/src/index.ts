@@ -15,6 +15,7 @@ export { DISPATCH_STATUS, INPUT_STATE, isRefused, RefusedError, UnsendableError 
 
 export { readAnswer } from './answer.js';
 export { exchange, type Answer as HttpAnswer } from './http-exchange.js';
+export { nestedErrorMessages } from './nested-errors.js';
 export { unreadAnswer } from './encoding.js';
 
 export { createConnectorLogger, errorInfo, type ConnectorLogger } from './logger.js';

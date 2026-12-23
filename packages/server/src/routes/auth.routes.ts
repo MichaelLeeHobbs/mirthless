@@ -1,8 +1,9 @@
 import { Router, type IRouter } from 'express';
 import { AuthController } from '../controllers/auth.controller.js';
+import { SingleSignOnController } from '../controllers/single-sign-on.controller.js';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
-import { authRateLimiter, refreshRateLimiter } from '../middleware/rate-limit.middleware.js';
+import { authRateLimiter, refreshRateLimiter, singleSignOnRateLimiter } from '../middleware/rate-limit.middleware.js';
 import { authJsonBody } from '../middleware/body-limit.middleware.js';
 import { z } from 'zod/v4';
 
@@ -12,6 +13,8 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
+const reauthenticateSchema = z.object({ password: z.string().min(1, 'Password is required') });
+
 const router: IRouter = Router();
 
 // Login reads its body only after the limiter.
@@ -20,6 +23,18 @@ router.post('/login', authRateLimiter, authJsonBody, validate({ body: loginSchem
 // Refresh reads a cookie, so it has no body to validate.
 router.post('/refresh', refreshRateLimiter, AuthController.refresh);
 
+// No limiter: a wrong password counts towards the account's lock, as in POST /users/me/password.
+router.post('/reauthenticate', authenticate, authJsonBody, validate({ body: reauthenticateSchema }), AuthController.reauthenticate);
+
 router.post('/logout', authenticate, AuthController.logout);
+
+router.get('/methods', SingleSignOnController.methods);
+
+// A POST, so that no link or image of another site starts one. A form there can, but cannot finish it.
+router.post('/oidc/start', singleSignOnRateLimiter, SingleSignOnController.start);
+
+router.get('/oidc/callback', singleSignOnRateLimiter, SingleSignOnController.callback);
+
+router.get('/oidc/identity', SingleSignOnController.identity);
 
 export default router;

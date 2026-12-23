@@ -1,6 +1,7 @@
 import { ALL_CHANNELS, type AlertTriggerInput, type ApiResponse, type GrantEntry } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { useAuthStore, type AuthUser } from '../stores/auth.store.js';
+import { confirmIdentity } from '../stores/identity-check.store.js';
 import { useNotificationStore } from '../stores/notification.store.js';
 import { noticeAuditUnavailable } from '../lib/audit-unavailable.js';
 import { signInSignal } from '../lib/sign-in-signal.js';
@@ -81,6 +82,13 @@ export async function refreshOrSignOut(): Promise<string | null> {
   if (refreshed !== 'refused') return refreshed.accessToken;
   useAuthStore.getState().clearAuth();
   return null;
+}
+
+/** After a single sign-on, which leaves the browser only the cookie of its new session. */
+export async function completeSignIn(): Promise<'signed-in' | 'refused' | 'unavailable'> {
+  const refreshed = await sharedRefresh();
+  if (typeof refreshed === 'string') return refreshed;
+  return refreshed.user ? 'signed-in' : 'unavailable';
 }
 
 /** The routes that answer 404 outside the caller's access. */
@@ -191,9 +199,26 @@ function applyRefresh(refreshed: RefreshResult): void {
   }
 }
 
+const NEEDS_IDENTITY = 'REAUTH_REQUIRED';
+
+/** A change that needs the person to prove who they are asks them, and is then sent once more (D-631). */
 export async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<ApiResponse<T>> {
-  const { method = 'GET', body, headers = {}, signal } = options;
   const signIn = signInSignal();
+  const answer = await send<T>(path, options, signIn);
+  if (answer.success || answer.error.code !== NEEDS_IDENTITY) return answer;
+  if (await confirmIdentity(signIn)) return send<T>(path, options, signIn);
+  return { success: false, error: { code: NEEDS_IDENTITY, message: 'This was not done: it needs you to confirm that it is you.' } };
+}
+
+/** A 401 that a new token helps. The one that asks for the person's identity is not about the token. */
+async function tokenRefused(response: Response): Promise<boolean> {
+  if (response.status !== 401) return false;
+  const body: unknown = await response.clone().json().catch(() => null);
+  return !(isPlainObject(body) && isPlainObject(body['error']) && body['error']['code'] === NEEDS_IDENTITY);
+}
+
+async function send<T>(path: string, options: FetchOptions, signIn: AbortSignal): Promise<ApiResponse<T>> {
+  const { method = 'GET', body, headers = {}, signal } = options;
 
   const makeRequest = async (token: string | null): Promise<Response> => {
     const requestHeaders: Record<string, string> = {
@@ -220,7 +245,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   const token = useAuthStore.getState().accessToken;
   let response = await makeRequest(token);
 
-  if (response.status === 401 && token && !signIn.aborted) {
+  if (token && await tokenRefused(response) && !signIn.aborted) {
     // A refresh that finished while this request was in flight rotated the session
     // and stored a new token: try that first rather than rotating again.
     const current = useAuthStore.getState().accessToken;
@@ -229,7 +254,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
     }
   }
 
-  if (response.status === 401 && token) {
+  if (token && await tokenRefused(response)) {
     const refreshedToken = signIn.aborted ? null : await refreshOrSignOut();
 
     if (refreshedToken && !signIn.aborted) {

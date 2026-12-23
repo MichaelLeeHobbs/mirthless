@@ -6,7 +6,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| MIG-IMP-01 | The system shall import a channel export, a file holding several channels, and a server configuration backup written by Mirth Connect 3.0 to 4.5. | P1 | Test | Proposed |
+| MIG-IMP-01 | The system shall import a channel export, a file holding several channels, an export of a channel group, and a server configuration backup written by Mirth Connect 3.0 to 4.5. | P1 | Test | Proposed |
 | MIG-IMP-02 | The system shall preview an import, returning every channel and library as it would be imported and every warning, without writing, deploying or starting anything. | P1 | Test | Proposed |
 | MIG-IMP-03 | The system shall refuse, with a reason and with nothing written, a file that is not a Mirth export, that holds no channel, or that declares a document type. | P1 | Test | Proposed |
 | MIG-IMP-04 | Importing a file again shall, as the caller chooses, leave existing channels as they are, replace them, or make copies under names of their own; with the first two choices it shall create no second channel, code template library or code template. | P1 | Test | Proposed |
@@ -14,13 +14,13 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 | MIG-IMP-06 | When one channel of a file cannot be imported, the system shall name it and the reason, import none of that channel, and import the other channels; it shall then leave every code template unchanged. | P1 | Test | Proposed |
 | MIG-IMP-07 | The system shall let a user upload a Mirth file, read its preview, choose what happens to channels that already exist, and import it, all in the admin console. | P2 | Demonstration | Proposed |
 
-- MIG-IMP-01: source: docs/user/capabilities.md "Mirth migration" (channel export or server backup); D-237 (4.5 exports); docs/user/capabilities.md "Storage mode, encryption and pruning" (before Mirth 3.5); the importer's tests ("Mirth 3.0 to 3.2"). No document states the version range; 3.0 to 4.5 is what the code and its tests read.
+- MIG-IMP-01: source: docs/user/capabilities.md "Mirth migration" (channel export or server backup); D-237 (4.5 exports); docs/user/capabilities.md "Storage mode, encryption and pruning" (before Mirth 3.5); the importer's tests ("Mirth 3.0 to 3.2"). No document states the version range; 3.0 to 4.5 is what the code and its tests read. #848 for the export of a channel group, whose channels are imported and the group is not.
 - MIG-IMP-02: source: docs/user/capabilities.md "Mirth migration" introduction ("with a dry-run preview that returns warnings"); D-301.
 - MIG-IMP-03: source: the importer's tests (DOCTYPE, no channel structure); they are the only source, so this is code behaviour proposed as a rule.
 - MIG-IMP-04: source: docs/design/01-core-models.md "Channel Export/Import Format" (skip, overwrite, or create as new); D-242 (libraries matched by name, replaced only on overwrite).
 - MIG-IMP-05: source: docs/user/capabilities.md "A disabled channel"; D-328 (an import keeps deploy control out of its hands); scenario S24 in e2e/scenarios/manifest.json.
 - MIG-IMP-06: source: the import's tests ("leaves code templates untouched when a channel in the backup fails to import"); docs/user/access-control.md `code_templates:write`. Code behaviour proposed as a rule.
-- MIG-IMP-07: source: docs/design/01-core-models.md "Mirth XML import" and "the import dialog offers"; README "Migration engineer". docs/user/capabilities.md documents only the API.
+- MIG-IMP-07: source: docs/design/01-core-models.md "Mirth XML import" and "the import dialog offers"; README "Migration engineer". #848, where the preview marks the channels that are here already; docs/user/capabilities.md "Mirth migration" introduction; `e2e/mirth-import.spec.ts`.
 
 ## Safety rules (SAFE)
 
@@ -102,14 +102,20 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| MIG-SCR-01 | The system shall import every script exactly as Mirth held it, a JavaScript Reader's or Writer's included, except Mirth's default scripts that do nothing, which it leaves out; it shall rewrite one only as MIG-SCR-03 allows. | P1 | Test | Proposed |
-| MIG-SCR-02 | The preview shall name, per channel and per code template, each Mirth-only construct that any script the import brings in uses (channel, filter, transformer, response, connector, global and code template scripts), with what to use instead. | P1 | Test | Proposed |
-| MIG-SCR-03 | The import may turn a Mirth script into a draft script in the system's own API; a channel with a draft shall stay disabled until a person has accepted each one, and the script as Mirth held it shall stay readable beside its draft until then. | P2 | Test | Proposed |
+| MIG-SCR-01 | The system shall import every script exactly as Mirth held it, a JavaScript Reader's or Writer's included, except Mirth's default scripts that do nothing, which it leaves out; it shall rewrite one only as MIG-SCR-03 allows, and keep the text that Mirth held beside it. | P1 | Test | Proposed |
+| MIG-SCR-02 | The preview shall name each script it makes a draft of, with the number of pieces left to write, and per code template and global script each Mirth-only construct it uses, with what to use instead. | P1 | Test | Proposed |
+| MIG-SCR-03 | The import may turn a Mirth script into a draft script in the system's own API; a channel shall be neither enabled nor deployed while a script that would run is a draft that no person has accepted, and the script as Mirth held it shall stay readable beside its draft until then. | P2 | Test | Proposed |
+| MIG-SCR-05 | A draft shall do what the Mirth script does. A piece whose meaning is not certain shall be marked in its place with Mirth's text and what to use instead, and shall stop the script if it runs; a known difference for some messages shall be listed in the draft. | P1 | Test | Proposed |
+| MIG-SCR-06 | When a save turns a draft into a script in use, the system shall record who did so, when, and for which script of which channel. | P1 | Test | Proposed |
+| MIG-SCR-07 | When a channel is imported again over itself, the system shall keep a script that a person accepted or changed, as long as the Mirth script it was made from is the same. | P2 | Test | Proposed |
 | MIG-SCR-04 | When a script or code template that an import brings in uses local dates or times, the preview shall name the time zone they are read and written in here, and how to set that of the Mirth server. | P1 | Test | Proposed |
 
 - MIG-SCR-01: source: D-244, with the half that rejected rewriting at import reversed by D-519; D-245; docs/user/capabilities.md "Deploy, undeploy and postprocessor scripts" and "JavaScript Reader and Writer"; scenarios S08, S11.
-- MIG-SCR-02: source: D-245; docs/user/capabilities.md "Mirth migration" introduction and "JavaScript Reader and Writer" ("Only for Mirth-only constructs in the script"). Conflict: that row says connector scripts are checked; the code checks channel, filter and transformer scripts only.
-- MIG-SCR-03: source: D-519, the developer's direction of 2026-12-22 ("The import may turn Mirth scripts into draft GalvaniGraph scripts, with the channel off until a person accepts them"). Not built. That the original stays readable is this draft's.
+- MIG-SCR-02: source: D-245; docs/user/capabilities.md "Mirth migration" introduction and "JavaScript Reader and Writer"; D-532. Conflict: global scripts are named, but not what they use.
+- MIG-SCR-03: source: D-519, the developer's direction of 2026-12-22 ("The import may turn Mirth scripts into draft GalvaniGraph scripts, with the channel off until a person accepts them"). D-532; docs/user/mirth-scripts.md; scenario S36.
+- MIG-SCR-05: source: D-533; #819; docs/user/mirth-scripts.md "What is marked" and "Where a converted script can differ"; scenario S36.
+- MIG-SCR-06: source: D-532; #819.
+- MIG-SCR-07: source: D-532; #819.
 - MIG-SCR-04: source: D-531; #343.
 
 ## Server backups (BAK)

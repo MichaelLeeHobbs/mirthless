@@ -1,6 +1,8 @@
 import { type ReactNode, useState } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import type { Theme } from '@mui/material/styles';
 import { DiffEditor } from '@monaco-editor/react';
 import { EditorFrame } from './EditorFrame.js';
 import { BASE_EDITOR_OPTIONS } from './editor-options.js';
@@ -13,7 +15,7 @@ export interface CodeDiffEditorProps {
   readonly originalLabel: string;
   readonly modifiedLabel: string;
   readonly label: string;
-  readonly language?: TextLanguage;
+  readonly language?: TextLanguage | 'javascript';
   readonly height?: string | number;
 }
 
@@ -21,6 +23,8 @@ export function CodeDiffEditor({
   original, modified, originalLabel, modifiedLabel, label, language = 'json', height = '60vh',
 }: CodeDiffEditorProps): ReactNode {
   const theme = useEditorTheme();
+  // Monaco's own choice by width starts inline, and the original pane then never wraps its lines again.
+  const sideBySide = useMediaQuery((t: Theme) => t.breakpoints.up('md'), { noSsr: true });
   const [expanded, setExpanded] = useState(false);
   const [changes, setChanges] = useState<number | null>(null);
 
@@ -54,7 +58,12 @@ export function CodeDiffEditor({
           const count = (): void => { setChanges(ed.getLineChanges()?.length ?? null); };
           ed.onDidUpdateDiff(count);
         }}
-        options={{ ...BASE_EDITOR_OPTIONS, readOnly: true, renderSideBySide: true, ariaLabel: label }}
+        options={{
+          ...BASE_EDITOR_OPTIONS, readOnly: true, ariaLabel: label, ignoreTrimWhitespace: false,
+          renderSideBySide: sideBySide, useInlineViewWhenSpaceIsLimited: false, diffWordWrap: 'on',
+          // Before it has a width, Monaco turns this off for the left side, and never on again.
+          wordWrapOverride2: 'on',
+        }}
       />
     </EditorFrame>
   );

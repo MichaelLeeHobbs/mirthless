@@ -127,6 +127,14 @@ describe('configSchema', () => {
     }
   });
 
+  it('takes the memory limit of scripts in megabytes, by default from the machine, and refuses one in which none could run', () => {
+    expect(configSchema.parse(base).SCRIPT_MEMORY_LIMIT_MB).toBeUndefined();
+    expect(configSchema.parse({ ...base, SCRIPT_MEMORY_LIMIT_MB: '512' }).SCRIPT_MEMORY_LIMIT_MB).toBe(512);
+    for (const bad of ['0', '127', '512.5', '1g']) {
+      expect(refused({ ...base, SCRIPT_MEMORY_LIMIT_MB: bad })).toEqual(['SCRIPT_MEMORY_LIMIT_MB']);
+    }
+  });
+
   it('turns File connectors off when FILE_CONNECTOR_ROOTS is unset', () => {
     expect(configSchema.parse(base).FILE_CONNECTOR_ROOTS).toEqual([]);
   });

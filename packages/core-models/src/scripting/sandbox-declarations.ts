@@ -52,6 +52,8 @@ interface Hl7Segment {
   readonly name: string;
   /** Get the first value at a path, as encoded. */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Get everything at a path as encoded: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
   /** Get the decoded text at a path (escape sequences resolved). */
@@ -73,6 +75,7 @@ interface Hl7Segment {
 /** One repetition of a field. Its paths are those of the field: repetition.get("PID.3.5"). */
 interface Hl7Repetition {
   get(path: string): string | undefined;
+  find(path: string): string | undefined;
   getRaw(path: string): string | undefined;
   getText(path: string): string | undefined;
   set(path: string, value: string | number): void;
@@ -268,6 +271,12 @@ declare var Hash: HashHelpers;
 /** Make a new random UUID. */
 declare function newUUID(): string;
 
+/**
+ * Stands where the Mirth import could not convert a piece of a script, and stops the script. The
+ * channel cannot be deployed while there is one: put what it should do in its place.
+ */
+declare function notConverted(mirth: string, why: string): any;
+
 /** A record stored in / returned from a collection. */
 interface CollectionRecord {
   /** Unique record id. */
@@ -386,7 +395,7 @@ declare function routeMessage(channelName: string, rawData: string): Promise<{
  * Run a parameterized query against a named Data Source (defined under Data
  * Sources in the admin UI). Data sources are read-only unless configured
  * otherwise. Never string-interpolate values into sql — use params ($1, $2, … for
- * PostgreSQL; @p1, @p2, … for SQL Server).
+ * PostgreSQL; ? for each on MySQL and MariaDB; @p1, @p2, … for SQL Server).
  * @param dataSourceName The data source name.
  * @param sql Parameterized SQL.
  * @param params Positional query parameters. undefined is NULL; NaN, Infinity and an invalid Date throw.

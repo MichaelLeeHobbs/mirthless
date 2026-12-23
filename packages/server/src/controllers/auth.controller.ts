@@ -3,10 +3,11 @@ import { errorInfo } from '@galvanigraph/core-util';
 import { AuthService, type SessionMetadata } from '../services/auth.service.js';
 import logger from '../lib/logger.js';
 import { setRefreshTokenCookie, clearRefreshTokenCookie, getRefreshTokenFromCookie } from '../lib/cookies.js';
+import { errorResponse, mapErrorToStatus } from '../lib/controller-helpers.js';
 import { isServiceError } from '../lib/service-error.js';
 import { deny, DENY_REASON } from '../middleware/permission.middleware.js';
 
-function sessionMetadata(req: Request): SessionMetadata {
+export function sessionMetadata(req: Request): SessionMetadata {
   const userAgent = req.headers['user-agent'];
   const ipAddress = req.ip;
   const metadata: SessionMetadata = {};
@@ -81,6 +82,30 @@ export class AuthController {
     setRefreshTokenCookie(res, result.value.refreshToken);
     // The user rides along so the web replaces its permission list (#219).
     res.json({ success: true, data: { user: result.value.user, accessToken: result.value.accessToken } });
+  }
+
+  static async reauthenticate(req: Request, res: Response): Promise<void> {
+    if (req.sessionId === undefined || !req.user) {
+      deny(req, res, DENY_REASON.NO_PERMISSION);
+      return;
+    }
+
+    const { password } = req.body as { password: string };
+    const result = await AuthService.reauthenticate(req.user.id, req.sessionId, password, req.ip ?? null);
+
+    if (!result.ok && isServiceError(result.error, 'UNAUTHORIZED')) {
+      deny(req, res, DENY_REASON.SESSION_REVOKED);
+      return;
+    }
+
+    if (!result.ok) {
+      // 400, not 401: the web would take that for an ended session, and send and count the password twice.
+      const status = isServiceError(result.error, 'INVALID_CREDENTIALS') ? 400 : mapErrorToStatus(result.error);
+      res.status(status).json({ success: false, error: errorResponse(result.error) });
+      return;
+    }
+
+    res.status(204).send();
   }
 
   static async logout(req: Request, res: Response): Promise<void> {

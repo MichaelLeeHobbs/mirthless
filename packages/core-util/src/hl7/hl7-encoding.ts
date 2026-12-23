@@ -51,15 +51,32 @@ export function encodingCharsString(enc: Hl7Encoding): string {
   return `${enc.componentSep}${enc.repetitionSep}${enc.escapeChar}${sub}`;
 }
 
+/** Whether a segment of one message can be read, or stand, in the other as it is written. */
+export function isSameEncoding(a: Hl7Encoding, b: Hl7Encoding): boolean {
+  return a.fieldSep === b.fieldSep && encodingCharsString(a) === encodingCharsString(b);
+}
+
 /**
  * A CR (with or without LF) always ends a segment. A bare LF ends one only
  * before a line that starts like a segment or is blank: files and HTTP bodies
  * arrive with LF endings, and some senders put raw LFs inside free text.
  */
-export function splitSegments(text: string, enc: Pick<Hl7Encoding, 'fieldSep'>): string[] {
+export function* eachSegment(text: string, enc: Pick<Hl7Encoding, 'fieldSep'>): Generator<string, void, void> {
   const sep = escapeRegex(enc.fieldSep);
-  const boundary = new RegExp(`\\r\\n?|\\n(?=[A-Z][A-Z0-9]{2}(?:${sep}|[\\r\\n]|$)|[\\r\\n])`);
-  return trimEndOf(text, '\r\n').split(boundary).filter((line) => line.trim() !== '');
+  const boundary = new RegExp(`\\r\\n?|\\n(?=[A-Z][A-Z0-9]{2}(?:${sep}|[\\r\\n]|$)|[\\r\\n])`, 'g');
+  const lines = trimEndOf(text, '\r\n');
+  let start = 0;
+  for (const end of lines.matchAll(boundary)) {
+    const line = lines.slice(start, end.index);
+    start = end.index + end[0].length;
+    if (line.trim() !== '') yield line;
+  }
+  const last = lines.slice(start);
+  if (last.trim() !== '') yield last;
+}
+
+export function splitSegments(text: string, enc: Pick<Hl7Encoding, 'fieldSep'>): string[] {
+  return [...eachSegment(text, enc)];
 }
 
 export function escapeValue(value: string, enc: Hl7Encoding): string {

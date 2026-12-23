@@ -57,6 +57,10 @@ export async function walkApiRoutes(index: Router): Promise<readonly WalkedRoute
 export const PUBLIC_ROUTES: ReadonlyArray<ApiRoute & { readonly reason: string }> = [
   { method: 'GET', path: '/api/v1/health', reason: 'Liveness for load balancers and Playwright; answers only "ok".' },
   { method: 'POST', path: '/api/v1/auth/login', reason: 'The caller has no session yet. Behind the login rate limiter.' },
+  { method: 'GET', path: '/api/v1/auth/methods', reason: 'The sign-in page asks which buttons to show. Answers only the text of the single sign-on button.' },
+  { method: 'POST', path: '/api/v1/auth/oidc/start', reason: 'The caller has no session yet. Answers the address of the provider. Behind its own rate limiter.' },
+  { method: 'GET', path: '/api/v1/auth/oidc/callback', reason: 'The provider sends the browser back here. Proves itself with the signed cookie of the start and the answer of the provider. Behind its own rate limiter.' },
+  { method: 'GET', path: '/api/v1/auth/oidc/identity', reason: 'Reads back to a browser what its own signed cookie says of it.' },
   { method: 'POST', path: '/api/v1/auth/refresh', reason: 'Proves itself with the httpOnly refresh cookie. Behind its own rate limiter.' },
 ];
 
@@ -66,6 +70,7 @@ export const PUBLIC_ROUTES: ReadonlyArray<ApiRoute & { readonly reason: string }
  */
 export const SESSION_ONLY_ROUTES: ReadonlyArray<ApiRoute & { readonly reason: string }> = [
   { method: 'POST', path: '/api/v1/auth/logout', reason: 'Ends the caller\'s own session. Authenticates itself, above the API guard.' },
+  { method: 'POST', path: '/api/v1/auth/reauthenticate', reason: 'Checks the caller\'s own password for their own session. Authenticates itself, above the API guard.' },
   { method: 'POST', path: '/api/v1/users/me/password', reason: 'Changes the caller\'s own password; also the one route open while a change is required.' },
   { method: 'GET', path: '/api/v1/users/me/preferences', reason: 'The caller\'s own preferences.' },
   { method: 'PUT', path: '/api/v1/users/me/preferences', reason: 'The caller\'s own preferences.' },

@@ -7,7 +7,7 @@ import { CONTENT_TYPE, type MessageExportQuery } from '@galvanigraph/core-models
 import { db, type DbTransaction } from '../lib/db.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { escapeCsvField } from '../lib/csv.js';
-import { messageConditions } from '../lib/message-filter.js';
+import { findFirstLimit, matchedMessages, messageConditions } from '../lib/message-filter.js';
 import { attachmentText } from './attachment.service.js';
 
 export interface ExportedAttachment {
@@ -110,8 +110,7 @@ export class MessageExportService {
 
       const dataRes = await tx.execute<{ id: number; correlation_id: string; received_at: string; processed: boolean }>(sql`
         SELECT id, correlation_id, received_at, processed
-        FROM messages
-        WHERE ${where}
+        FROM ${matchedMessages(where, total, findFirstLimit(query))}
         ORDER BY received_at DESC, id DESC
         LIMIT ${query.limit}
       `);

@@ -50,7 +50,7 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 - CHAN-DEP-04: source: docs/research/voice-of-user/ranking.md UI7 ("Validate on save in the editor and at server start"); issue #133. Saving a half-written channel stays allowed (D-229).
 - CHAN-DEP-05: source: D-215; D-119; docs/ops/api-automation.md "Deploy it". The developer decided on 2026-12-22 that a redeploy that fails after the running version stopped does not bring that version back (#503, D-487).
 - CHAN-DEP-06: source: docs/ops/api-automation.md "Deploy it".
-- CHAN-DEP-07: source: D-328 (#225). Not part of what is recorded, and read when the channel deploys: configuration map values, certificates, alerts, resources, data sources and collections. A channel held after a script hung (D-340) is the Scripting and Operations areas'. A channel an operator stopped follows its initial state at a restart, as a deploy does (D-119).
+- CHAN-DEP-07: source: D-328 (#225). Not part of what is recorded, and read when the channel deploys: configuration map values, certificates, alerts, resources, data sources and collections. A channel an operator stopped follows its initial state at a restart, as a deploy does (D-119).
 - CHAN-DEP-08: source: D-308.
 - CHAN-DEP-09: source: docs/user/capabilities.md "Deploy channels in dependency order" (Yes); ROADMAP N6; D-096 (no cycles), D-194 (none deployed when dependencies cannot be read). "Start together" covers a restart today; deploying several by hand is this draft's extension.
 - CHAN-DEP-10: source: issue #395 ("A queue that is turned off, or whose destination was removed, strands what is on it"). The refusal is this draft's proposal; the issue names the harm, not the answer. What a message shows when its destination is gone is the Pipeline area's.
@@ -87,12 +87,12 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 
 - CHAN-IMP-01: source: docs/user/capabilities.md "Export and import channels as JSON" (Yes); D-241 (filters and transformers on their own destination); #334 (an export dropped the script timeout); #323 (export-all dropped unreadable channels); D-621 (the file also says which destination number comes next, so that a retired one stays retired).
 - CHAN-IMP-02: source: D-335; docs/ops/api-automation.md "Credentials". D-145 ("re-import requires re-entering credentials") is refined by it. Masking in the file, and dropping a credential when where it goes changes, are Security's.
-- CHAN-IMP-03: source: docs/ops/api-automation.md "Credentials" ("The import's answer does not name the connectors that lost a credential", and some connectors then deploy and send without one); D-335 names it as not covered.
-- CHAN-IMP-04: source: D-059; D-328 (an import keeps the stored enabled flag); D-420 (a deleted channel comes back, #489). A backup restore sets the flag, which Operations owns.
+- CHAN-IMP-03: source: D-335, which named it as not covered (some connectors deploy and send without their credential); D-623, by which the import's `notices` name each connector and setting. One that had no credential here and whose file has neither one nor a mask is not named: the file says that it needs none.
+- CHAN-IMP-04: source: D-059; D-328 (an import keeps the stored enabled flag), and D-624, by which it says so when the file differs; D-420 (a deleted channel comes back, #489). A backup restore sets the flag, which Operations owns.
 - CHAN-IMP-05: source: code and docs/ops/api-automation.md "Import it on another server" (one outside the caller's scope is listed and left as it was); #109 (one bad channel is reported, the others import).
 - CHAN-IMP-06: source: ROADMAP N14; issue #346; docs/user/capabilities.md "Export a set of channels with their templates, dependencies, groups and tags" (Partial); issue #345 ("Cases export with the channel").
-- CHAN-IMP-07: source: issue #337; ROADMAP V2 and B6; D-280 (no CLI); D-621 (each filter rule and transformer step keeps a key, by which its file can be named); D-622 (the files). Its first version leaves out a server that pushes to or pulls from a Git remote.
-- CHAN-IMP-08: source: issue #337 (dry run) and issue #346 (preview and conflicts); ROADMAP B6.
+- CHAN-IMP-07: source: issue #337; ROADMAP V2 and B6; D-280 (no CLI); D-621 (each filter rule and transformer step keeps a key, by which its file can be named); D-622 (the files), D-624 (what an import of them refuses). Its first version leaves out a server that pushes to or pulls from a Git remote.
+- CHAN-IMP-08: source: issue #337 (dry run) and issue #346 (preview and conflicts); ROADMAP B6; D-625 (the dry run does the import and takes it back). Conflicts are for #346.
 - CHAN-IMP-09: source: issue #346 ("Required values"); D-246 (configuration map references in connector settings).
 - CHAN-IMP-10: source: issue #346 ("Hard-coded value warnings": the usual failure is a test host left in a production channel).
 

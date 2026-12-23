@@ -5,14 +5,17 @@ import type {
   UpdateCodeTemplateLibraryInput,
   CreateCodeTemplateInput,
   UpdateCodeTemplateInput,
+  CodeTemplateFilesImportQuery,
   CodeTemplateListQuery,
 } from '@galvanigraph/core-models';
 import { ALL_CHANNELS } from '@galvanigraph/core-models';
 import { CodeTemplateExportService } from '../services/code-template-export.service.js';
+import { CodeTemplateImportService } from '../services/code-template-import.service.js';
 import { CodeTemplateService } from '../services/code-template.service.js';
 import { mapErrorToStatus, errorResponse, sendTar } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 import { channelScopeOf, type ChannelScope } from '../lib/channel-scope.js';
+import { archiveOf } from '../middleware/body-limit.middleware.js';
 
 /**
  * The editor saves the links back, so someone who may change them on a channel outside
@@ -33,6 +36,19 @@ export class CodeTemplateController {
       return;
     }
     sendTar(res, 'libraries', result.value);
+  }
+
+  static async importFiles(req: Request, res: Response): Promise<void> {
+    const query = req.query as unknown as CodeTemplateFilesImportQuery;
+    const result = await CodeTemplateImportService.importFiles(archiveOf(req), query, { userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
+    if (!result.ok) {
+      logger.error(errorInfo(result.error), 'Failed to import code templates from files');
+      res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
+      return;
+    }
+    const { preview, ...counts } = result.value;
+    logger.info({ result: counts }, preview === undefined ? 'Code templates imported from files' : 'Dry run of an import of code templates');
+    res.json({ success: true, data: result.value });
   }
 
   static async listLibraries(req: Request, res: Response): Promise<void> {

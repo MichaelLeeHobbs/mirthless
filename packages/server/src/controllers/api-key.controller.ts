@@ -5,14 +5,9 @@ import type { Request, Response } from 'express';
 import { tryCatch } from 'stderr-lib';
 import type { CreateApiKeyInput, ReplaceApiKeyInput, RevokeApiKeyInput } from '@galvanigraph/core-models';
 import { ApiKeyService } from '../services/api-key.service.js';
-import type { GrantActor } from '../services/grant.service.js';
-import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
+import { actorOf, mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 import { errorInfo } from '@galvanigraph/core-util';
-
-function actorOf(req: Request): GrantActor {
-  return { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
-}
 
 async function answer(res: Response, work: Promise<unknown>, what: string, status = 200): Promise<void> {
   const result = await tryCatch(work);

@@ -1,15 +1,15 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { ALL_CHANNELS, toScriptLanguage, type ChannelExport, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
-import { db } from '../lib/db.js';
+import { db, type DbReader } from '../lib/db.js';
 import { nextNumber } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { foundOrThrow, ServiceError } from '../lib/service-error.js';
-import { redactConnectorProperties } from '../lib/secret-redaction.js';
+import { maskedProperties } from '../lib/pending-credentials.js';
 import { channelFiles } from '../lib/channel-files/channel-files.js';
 import { gitArchive } from '../lib/channel-files/git-archive.js';
-import { ChannelService, type ChannelDetail } from './channel.service.js';
+import { ChannelService, type ChannelDetail, type ChannelImportState } from './channel.service.js';
 import type { ChannelScope } from '../lib/channel-scope.js';
 
 /** A null connectorId is the source. */
@@ -18,7 +18,7 @@ function destinationMetaDataId(detail: ChannelDetail, connectorId: string | null
   return detail.destinations.find((d) => d.id === connectorId)?.metaDataId ?? null;
 }
 
-function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number): ChannelExportEntry {
+function channelToExportEntry(detail: ChannelDetail, { nextMetaDataId, pending }: ChannelImportState): ChannelExportEntry {
   return {
     id: detail.id,
     name: detail.name,
@@ -30,7 +30,7 @@ function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number): Ch
     sourceConnectorType: detail.sourceConnectorType,
     // Masked so an export or a backup file cannot leak a credential. An import
     // keeps the stored ones where it can (D-335).
-    sourceConnectorProperties: redactConnectorProperties(detail.sourceConnectorProperties),
+    sourceConnectorProperties: maskedProperties({ connectorType: detail.sourceConnectorType, properties: detail.sourceConnectorProperties }, pending.source),
     responseMode: detail.responseMode,
     responseConnectorName: detail.responseConnectorName,
     initialState: detail.initialState,
@@ -42,7 +42,7 @@ function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number): Ch
     pruningMaxAgeDays: detail.pruningMaxAgeDays,
     pruningArchiveEnabled: detail.pruningArchiveEnabled,
     scriptTimeoutSeconds: detail.scriptTimeoutSeconds,
-    nextMetaDataId,
+    nextMetaDataId: nextNumber(nextMetaDataId, detail.destinations),
     scripts: detail.scripts.map((s) => ({
       scriptType: s.scriptType,
       script: s.script,
@@ -54,7 +54,7 @@ function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number): Ch
       name: d.name,
       enabled: d.enabled,
       connectorType: d.connectorType,
-      properties: redactConnectorProperties(d.properties),
+      properties: maskedProperties(d, pending.destinations.get(d.id) ?? null),
       queueMode: d.queueMode,
       retryCount: d.retryCount,
       retryIntervalMs: d.retryIntervalMs,
@@ -113,13 +113,15 @@ function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number): Ch
 
 const MAX_CHANNELS = 10000;
 
-/** Null: there is no such channel. In one snapshot, or a save meanwhile could give a mixture of two revisions. */
+/** Null: there is no such channel. The reader must see one revision only: a snapshot, or a transaction that has locked the channel. */
+export async function exportEntryOf(id: string, reader: DbReader): Promise<ChannelExportEntry | null> {
+  const detail = foundOrThrow(await ChannelService.getById(id, reader));
+  const state = foundOrThrow(await ChannelService.getImportState(id, reader));
+  return detail === null || state === null ? null : channelToExportEntry(detail, state);
+}
+
 function entryOf(id: string): Promise<ChannelExportEntry | null> {
-  return db.transaction(async (tx) => {
-    const detail = foundOrThrow(await ChannelService.getById(id, tx));
-    const next = foundOrThrow(await ChannelService.nextMetaDataId(id, tx));
-    return detail === null || next === null ? null : channelToExportEntry(detail, nextNumber(next, detail.destinations));
-  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  return db.transaction((tx) => exportEntryOf(id, tx), { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
 /** Null: deleted after the list was read, so not missing from the export. */

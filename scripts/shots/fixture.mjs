@@ -221,6 +221,68 @@ const billingDetail = {
   }],
 };
 
+// Two steps as the import makes them of Mirth's (#819): one to check, one with a piece to write.
+const DRAFT_TO_CHECK = [
+  '// MIRTH DRAFT: made from the Mirth script below, and not in use until someone has checked and accepted it.',
+  '// What differs from Mirth:',
+  '// - PID.3.1, PID.7.1, OBX.8.1, OBX.5.1: where the field or its segment is there more than once, or has subcomponents, Mirth has the XML of all of it, and this the first text that is not blank',
+  '// - $c(\'results\'): Mirth writes a number from a map with its decimals, as 1.0, and GalvaniGraph as 1',
+  '// - OBX.5.1: Mirth fails the message when it is there more than once, and this writes the first',
+  'var obx;',
+  'var pid /* msg[\'PID\'], written out where it is used */;',
+  '$c(\'mrn\', (msg.find(\'PID.3.1\') ?? \'\').trim());',
+  '$c(\'born\', Dates.convert((msg.find(\'PID.7.1\') ?? \'\').trim(), \'yyyyMMdd\', \'MM/dd/yyyy\', { ignoreRest: true }));',
+  '$c(\'results\', msg.segments(\'OBX\').length);',
+  'msg.segments(\'ZBD\').forEach((segment) => segment.remove());',
+  '',
+  'for (obx of msg.segments(\'OBX\')) {',
+  '\tif ((obx.find(\'OBX.8.1\') ?? \'\').trim() == \'H\') {',
+  '\t\tobx.set(\'OBX.5.1\', \'*\' + (obx.find(\'OBX.5.1\') ?? \'\').trim());',
+  '\t}',
+  '}',
+  '// The script in Mirth:',
+  '//| var pid = msg[\'PID\'];',
+  '//| channelMap.put(\'mrn\', pid[\'PID.3\'][\'PID.3.1\'].toString());',
+  '//| channelMap.put(\'born\', DateUtil.convertDate(\'yyyyMMdd\', \'MM/dd/yyyy\', pid[\'PID.7\'][\'PID.7.1\'].toString()));',
+  '//| channelMap.put(\'results\', msg[\'OBX\'].length());',
+  '//| delete msg[\'ZBD\'];',
+  '//|',
+  '//| for each (obx in msg[\'OBX\']) {',
+  '//| \tif (obx[\'OBX.8\'][\'OBX.8.1\'].toString() == \'H\') {',
+  '//| \t\tobx[\'OBX.5\'][\'OBX.5.1\'] = \'*\' + obx[\'OBX.5\'][\'OBX.5.1\'].toString();',
+  '//| \t}',
+  '//| }',
+].join('\n');
+
+const DRAFT_TO_WRITE = [
+  '// MIRTH DRAFT: made from the Mirth script below, and not in use until someone has checked and accepted it.',
+  '// What differs from Mirth:',
+  '// - OBX.6.1: where the field or its segment is there more than once, or has subcomponents, Mirth has the XML of all of it, and this the first text that is not blank',
+  '// - OBX.6.1: Mirth fails the message when it is there more than once, and this writes the first',
+  'var seg;',
+  'var units = notConverted(\'new Packages.com.example.UnitTable()\', \'a Java class: use JavaScript, or Dates, Base64, Hex, Hash and newUUID\');',
+  'for (seg of msg.segments(\'OBX\')) {',
+  '\tseg.set(\'OBX.6.1\', units.lookup((seg.find(\'OBX.6.1\') ?? \'\').trim()));',
+  '}',
+  '// The script in Mirth:',
+  '//| var units = new Packages.com.example.UnitTable();',
+  '//| for each (seg in msg[\'OBX\']) {',
+  '//| \tseg[\'OBX.6\'][\'OBX.6.1\'] = units.lookup(seg[\'OBX.6\'][\'OBX.6.1\'].toString());',
+  '//| }',
+].join('\n');
+
+const mirthDetail = {
+  ...channelDetail,
+  id: 'c12', name: 'Lab Results from Mirth', enabled: false,
+  transformers: [{
+    id: 'x8', connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundTemplate: null, outboundTemplate: null,
+    inboundProperties: {}, outboundProperties: {},
+    steps: [['s81', 'Demographics', DRAFT_TO_CHECK], ['s82', 'Units', DRAFT_TO_WRITE]].map(([id, name, script], sequenceNumber) => ({
+      id, sequenceNumber, enabled: true, name, type: 'JAVASCRIPT', script, language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
+    })),
+  }],
+};
+
 const messages = Array.from({ length: 14 }, (_, i) => ({
   messageId: 48211 - i, correlationId: `corr-${String(48211 - i)}`, receivedAt: ago(i * 3 + 1), processed: true,
   processedAt: ago(i * 3), metaData: i % 6 === 4 ? {} : { MRN: String(4821193 + i * 137), ACCESSION: `ACC-2026-${String(5510 - i)}`, STAT: i % 4 === 0 },
@@ -246,6 +308,11 @@ const HL7_RAW = [
   `OBX|3|ED|PDF^Report||^AP^PDF^Base64^${'JVBERi0xLjcK'.repeat(4000)}||||||F`,
   'ZLB|ANALYZER 4^Bench B|OK',
 ].join('\r');
+
+/** What a transformer could make of it: a comment is gone, the results are numbered again, and a segment is new. */
+const HL7_TRANSFORMED = HL7_RAW.split('\r').filter((s) => !s.startsWith('OBX|2')).join('\r')
+  .replace('OBX|3|', 'OBX|2|').replace('|NORTH|EHR|', '|NORTH|EHR_PROD|').replace('^MR~900441^^^HOSP^PI', '^MR').replace('TESTPATIENT^ALEX^Q', 'TESTPATIENT^ALEX')
+  .replace('g/dL|13.0-17.0|', 'g/L|130-170|').replace('||9.1|', '||91|').replace('ANALYZER 4^Bench B', 'ANALYZER 4 ^Bench B') + '\rZDS|1.2.840.113619.2.55.3.604688119^NORTH';
 
 const SCRIPT_LOG = JSON.stringify({
   runsLeftOut: 0,
@@ -275,6 +342,14 @@ const users = [
   id, username, email: `${username}@example.test`, firstName, lastName, role, enabled,
   lastLoginAt: lastLogin === null ? null : ago(lastLogin), createdAt: ago(200000),
 }));
+
+// Single sign-on (D-633).
+const ISSUER = 'https://login.microsoftonline.com/3f2a7c10-0000-4000-8000-00000000d633/v2.0';
+const singleSignOn = {
+  enabled: true, label: 'Sign in with your hospital account', issuer: ISSUER, clientId: '7d1c5e2a-0000-4000-8000-00000000c1d1',
+  allowedDomains: ['hospital.example'], askEachTime: true, hasClientSecret: true, redirectUri: 'https://galvanigraph.hospital.example/api/v1/auth/oidc/callback',
+};
+const identities = [{ id: 'l1', issuer: ISSUER, subject: '0b9e4d71-0000-4000-8000-0000000000a1', linkedBy: 'admin', createdAt: ago(9000) }];
 
 // A user's access (D-310).
 const assignments = [
@@ -464,6 +539,7 @@ export function route(pathname, search) {
 
   if (p === '/channels/c8') return queueChannelDetail;
   if (p === '/channels/c6') return billingDetail;
+  if (p === '/channels/c12') return mirthDetail;
   if (p === '/channels/c9') return scriptedDetail;
   if (p === '/channels/c10') return databaseSourceDetail;
   if (p === '/channels/c11') return mailDetail;
@@ -472,7 +548,7 @@ export function route(pathname, search) {
   if (p === '/channels/c7') return sftpDetail;
   if (p === '/channels/c1/messages' || p === '/channels/c5/messages') return { items: messages, total: 48211, limit: 25, offset: 0 };
   const opened = messages.find((m) => p === `/channels/c1/messages/${String(m.messageId)}` || p === `/channels/c5/messages/${String(m.messageId)}`);
-  if (opened) return { ...opened, serverId: 'server-01', connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? (opened.messageId === 48211 ? { raw: HL7_RAW, scriptLog: SCRIPT_LOG } : { scriptLog: SCRIPT_LOG }) : STORED_ANSWER })) };
+  if (opened) return { ...opened, serverId: 'server-01', connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? (opened.messageId === 48211 ? { raw: HL7_RAW, transformed: HL7_TRANSFORMED, scriptLog: SCRIPT_LOG } : { scriptLog: SCRIPT_LOG }) : STORED_ANSWER })) };
   if (p === '/messages') {
     const items = search.includes('status=ERROR') ? traffic.filter((t) => t.status === 'ERROR') : traffic;
     return { items, total: items.length, limit: 25, offset: 0 };
@@ -482,6 +558,10 @@ export function route(pathname, search) {
   if (p === '/channel-groups') return groups;
   if (p === '/channel-groups/memberships') return [{ channelGroupId: 'g1', channelId: 'c1' }, { channelGroupId: 'g1', channelId: 'c2' }, { channelGroupId: 'g1', channelId: 'c3' }, { channelGroupId: 'g2', channelId: 'c5' }];
   if (p === '/users') return users;
+  if (p === '/auth/methods') return { singleSignOn: { label: singleSignOn.label } };
+  if (p === '/auth/oidc/identity') return { issuer: ISSUER, subject: identities[0].subject };
+  if (p === '/single-sign-on') return singleSignOn;
+  if (/^\/users\/[^/]+\/identities$/.test(p)) return { issuer: ISSUER, links: identities };
   if (/^\/users\/[^/]+\/assignments$/.test(p)) return assignments;
   if (/^\/channels\/[^/]+\/access$/.test(p)) return channelAccess;
   if (p === '/roles') return roles;
@@ -512,8 +592,9 @@ export function route(pathname, search) {
   if (p === '/collections/k1') return collection;
   if (p === '/collections/k1/records') return { items: collectionRecords, total: 214 };
   if (p === '/datasources') return [
-    { id: 'ds1', name: 'ehr-replica', description: 'Read-only EHR reporting replica', driver: 'postgres', host: 'ehr-replica.example.test', port: 5432, database: 'ehr', user: 'galvanigraph_ro', readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 10000, maxRows: 1000, createdAt: ago(90000), updatedAt: ago(9000) },
-    { id: 'ds2', name: 'lis-orders', description: 'Orders of the laboratory system', driver: 'sqlserver', host: 'lis-db.example.test\\LAB', port: 1433, database: 'lis', user: 'galvanigraph', readOnly: false, tls: true, maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
+    { id: 'ds3', name: 'billing', description: 'Billing codes', driver: 'mysql', host: 'billing-db.example.test', port: 3306, database: 'billing', user: 'galvanigraph_ro', readOnly: true, tls: false, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
+    { id: 'ds1', name: 'ehr-replica', description: 'Read-only EHR reporting replica', driver: 'postgres', host: 'ehr-replica.example.test', port: 5432, database: 'ehr', user: 'galvanigraph_ro', readOnly: true, tls: true, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 10000, maxRows: 1000, createdAt: ago(90000), updatedAt: ago(9000) },
+    { id: 'ds2', name: 'lis-orders', description: 'Orders of the laboratory system', driver: 'sqlserver', host: 'lis-db.example.test\\LAB', port: 1433, database: 'lis', user: 'galvanigraph', readOnly: false, tls: true, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
   ];
   if (p === '/global-map') return [
     { key: 'lastAdtSequence', value: '48211', updatedAt: ago(1) },

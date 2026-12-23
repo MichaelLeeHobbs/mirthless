@@ -10,6 +10,8 @@
 interface Hl7MessageProxy {
   /** Get field value by HL7 path (e.g., "MSH.9.1", "PID.3"). */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the segments and repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Set field value by HL7 path. */
   set(path: string, value: string): void;
   /** Delete a field by HL7 path. */
@@ -45,6 +47,8 @@ interface Hl7Segment {
   readonly name: string;
   /** Get the first value at a path, as encoded. */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Get everything at a path as encoded: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
   /** Get the decoded text at a path (escape sequences resolved). */
@@ -66,6 +70,7 @@ interface Hl7Segment {
 /** One repetition of a field. Its paths are those of the field: repetition.get("PID.3.5"). */
 interface Hl7Repetition {
   get(path: string): string | undefined;
+  find(path: string): string | undefined;
   getRaw(path: string): string | undefined;
   getText(path: string): string | undefined;
   set(path: string, value: string | number): void;
@@ -246,7 +251,7 @@ declare function routeMessage(channelName: string, rawData: string): Promise<{
   charsetError?: string;
 }>;
 
-/** Run a parameterized query against a named Data Source. Use params ($1, $2, … or, for SQL Server, @p1, @p2, …). */
+/** Run a parameterized query against a named Data Source. Use params ($1, $2, …; for MySQL ? each; for SQL Server @p1, @p2, …). */
 declare function dbQuery(
   dataSourceName: string,
   sql: string,
@@ -331,3 +336,9 @@ declare var Hash: HashHelpers;
 
 /** Make a new random UUID. */
 declare function newUUID(): string;
+
+/**
+ * Stands where the Mirth import could not convert a piece of a script, and stops the script. The
+ * channel cannot be deployed while there is one: put what it should do in its place.
+ */
+declare function notConverted(mirth: string, why: string): any;

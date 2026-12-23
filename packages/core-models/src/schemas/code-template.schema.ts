@@ -82,6 +82,15 @@ export const codeTemplateListQuerySchema = z.object({
 
 export type CodeTemplateListQuery = z.infer<typeof codeTemplateListQuerySchema>;
 
+/** No CREATE_NEW: a library's name is unique, so a copy would need another. Strict, or a misspelt `dryRun` would import. */
+export const codeTemplateFilesImportQuerySchema = z.strictObject({
+  collisionMode: z.enum(['SKIP', 'OVERWRITE']),
+  /** Tells what the import would do, and writes nothing. */
+  dryRun: z.stringbool().default(false),
+});
+
+export type CodeTemplateFilesImportQuery = z.infer<typeof codeTemplateFilesImportQuerySchema>;
+
 export const codeTemplateUuidParamSchema = z.object({
   id: idSchema,
 });

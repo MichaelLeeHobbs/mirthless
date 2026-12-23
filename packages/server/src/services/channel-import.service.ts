@@ -1,4 +1,4 @@
-import { errorInfo } from '@galvanigraph/core-util';
+import { errorInfo, isPlainObject } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { randomUUID } from 'node:crypto';
 import { eq, inArray, isNull, and, ne, sql } from 'drizzle-orm';
@@ -13,24 +13,29 @@ import {
   repeatedColumnIndex,
   toScriptLanguage,
   type ChannelExportEntry,
+  type ChannelImportOutcome,
   type CollisionMode,
   type ImportResult,
 } from '@galvanigraph/core-models';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
-import { db } from '../lib/db.js';
+import { db, type DbReader } from '../lib/db.js';
 import logger from '../lib/logger.js';
 import { holdsMessageRows, messageCounts, type MessageCountRow } from '../lib/message-counts.js';
 import { PartitionManagerService } from './partition-manager.service.js';
+import { ChannelService, recordAccepted, type ChannelDetail } from './channel.service.js';
 import { GrantService } from './grant.service.js';
 import { assertCertificatesInScope } from './connector-tls-resolver.js';
 import { queryUserStanding } from '../lib/principal.js';
 import { logEntryFailure } from '../lib/entry-failure.js';
 import { QueryError } from '../lib/query-error.js';
-import { stripRedactedProperties } from '../lib/secret-redaction.js';
+import { readChannels } from '../lib/channel-files/read-channels.js';
+import { changedCredentials, lostCredentials, pendingCredentials, type Connector } from '../lib/pending-credentials.js';
 import { numberError, planImport, type ImportedRow, type ImportPlan, type ImportTarget, type StoredDestination } from '../lib/import-destinations.js';
-import { overwriteProperties } from '../lib/stored-credentials.js';
+import { overwriteProperties, type ConnectorDirection, type ConnectorSettings } from '../lib/stored-credentials.js';
 import { withCopies } from '../lib/import-copies.js';
 import { endPurge } from '../lib/image-removals.js';
+import type { ChannelScope } from '../lib/channel-scope.js';
+import { ChannelDryRun } from './import-preview.js';
 import { MessageService } from './message.service.js';
 import {
   channels,
@@ -43,6 +48,7 @@ import {
   transformerSteps,
   channelGroupMembers,
   channelDeployments,
+  type PendingCredentials,
 } from '../db/schema/index.js';
 
 /**
@@ -54,10 +60,24 @@ import {
  *
  * `holds`: why a channel may not run until someone decides, by its id in the file (D-301).
  * An overwrite leaves the stored enabled flag alone (D-328), so one over an enabled channel is refused.
+ *
+ * `onOutcome` is called for each entry, in their order, with the id its channel has here.
+ * `dryRun`: writes nothing, and tells what the import would do (D-625). The channels that the importer may read.
  */
-export type ImportPlacement = { readonly groupId?: string; readonly holds?: Readonly<Record<string, readonly string[]>> } | 'restore';
+export type ImportPlacement = {
+  readonly groupId?: string;
+  readonly holds?: Readonly<Record<string, readonly string[]>>;
+  readonly onOutcome?: (outcome: ChannelImportOutcome, id: string) => void;
+  readonly dryRun?: ChannelScope;
+} | 'restore';
 
 export class ChannelImportService {
+  /** `tar`: channels as an export wrote them for Git (D-622). One that cannot be read refuses all of them. */
+  static async importFiles(tar: Buffer, collisionMode: CollisionMode, context: AuditContext, placement: ImportPlacement): Promise<Result<ImportResult>> {
+    const read = await tryCatch(readChannels(tar));
+    return read.ok ? ChannelImportService.importChannels(read.value, collisionMode, context, placement) : read;
+  }
+
   static async importChannels(
     entries: readonly ChannelExportEntry[],
     collisionMode: CollisionMode,
@@ -70,6 +90,8 @@ export class ChannelImportService {
       let skipped = 0;
       const errors: string[] = [];
       const notices: string[] = [];
+      const broughtBack: string[] = [];
+      const dryRun = placement !== 'restore' && placement.dryRun !== undefined ? new ChannelDryRun(placement.dryRun) : undefined;
       // A group the importer cannot use fails the request, not each channel in it.
       if (placement !== 'restore') {
         await GrantService.newChannelGroup(db, placement.groupId, { userId: context?.userId ?? null });
@@ -81,34 +103,62 @@ export class ChannelImportService {
 
       const channelEntries = collisionMode === 'CREATE_NEW' ? withCopies(entries, await ChannelImportService.copyIds(entries)) : entries;
       for (const entry of channelEntries) {
-        const result = await importSingleChannel(entry, collisionMode, { context, placement, notices });
+        const { id, result } = await importSingleChannel(entry, collisionMode, { context, placement, notices, broughtBack, dryRun });
         if (result === 'created') created++;
         else if (result === 'updated') updated++;
         else if (result === 'skipped') skipped++;
         else errors.push(result);
+        if (placement !== 'restore') placement.onOutcome?.(isDone(result) ? result : 'failed', id);
       }
 
+      const done = { created, updated, skipped, errors, notices };
+      if (dryRun) return { ...done, preview: await dryRun.preview(entries.map((e) => e.id)) };
       emitEvent({
         level: 'INFO', name: 'CHANNEL_UPDATED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId: null,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { action: 'import', created, updated, skipped, broughtBack: notices.length, errorCount: errors.length },
+        attributes: { action: 'import', created, updated, skipped, broughtBack: broughtBack.length, errorCount: errors.length },
       });
 
-      return { created, updated, skipped, errors, notices };
+      return done;
     });
   }
 
   /** New ids for the entries whose id a channel here has, a deleted one too, by the id in the file, in lower case. */
   static async copyIds(entries: readonly ChannelExportEntry[]): Promise<ReadonlyMap<string, string>> {
+    return new Map((await channelsOf(entries)).map((c) => [c.id, randomUUID()]));
+  }
+
+  /** The ids of the entries whose channel is here and not deleted. */
+  static async idsHere(entries: readonly ChannelExportEntry[]): Promise<ReadonlySet<string>> {
+    return new Set((await channelsOf(entries)).filter((c) => c.deletedAt === null).map((c) => c.id));
+  }
+
+  /** The channels here, as they are, that an overwrite with these entries replaces, but for those the importer may not change. */
+  static async overwritten(entries: readonly ChannelExportEntry[], context?: AuditContext): Promise<ReadonlyMap<string, ChannelDetail>> {
     const ids = entries.flatMap((e) => idSchema.safeParse(e.id).data ?? []);
     if (ids.length === 0) return new Map();
-    const existing = await db.select({ id: channels.id }).from(channels).where(inArray(channels.id, ids));
-    return new Map(existing.map((c) => [c.id, randomUUID()]));
+    const existing = await db.select({ id: channels.id }).from(channels).where(and(inArray(channels.id, ids), isNull(channels.deletedAt)));
+    const found = new Map<string, ChannelDetail>();
+    for (const { id } of existing) {
+      if (!(await mayOverwrite(db, id, { context, placement: {} }))) continue;
+      found.set(id, await detailOf(id, db));
+    }
+    return found;
   }
 }
 
+async function channelsOf(entries: readonly ChannelExportEntry[]): Promise<ReadonlyArray<{ readonly id: string; readonly deletedAt: Date | null }>> {
+  const ids = entries.flatMap((e) => idSchema.safeParse(e.id).data ?? []);
+  return ids.length === 0 ? [] : db.select({ id: channels.id, deletedAt: channels.deletedAt }).from(channels).where(inArray(channels.id, ids));
+}
+
+/** Another text is why it failed. */
 type ImportOutcome = 'created' | 'updated' | 'skipped' | string;
+
+function isDone(outcome: ImportOutcome): outcome is Exclude<ChannelImportOutcome, 'failed'> {
+  return outcome === 'created' || outcome === 'updated' || outcome === 'skipped';
+}
 
 /**
  * Checked per channel (#109), so one bad channel in a backup is reported while
@@ -136,17 +186,26 @@ interface ImportRun {
   readonly placement: ImportPlacement;
   /** What the importer has to know of a channel that was imported. */
   readonly notices: string[];
+  /** Ids of the channels that were deleted here. */
+  readonly broughtBack: string[];
+  readonly dryRun: ChannelDryRun | undefined;
 }
 
 type ImportTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+function writeChannel<T>(channelId: string, run: ImportRun, work: (tx: ImportTx) => Promise<T>): Promise<T> {
+  return run.dryRun ? run.dryRun.run(channelId, run.notices, work) : db.transaction(work);
+}
 
 async function importSingleChannel(
   entry: ChannelExportEntry,
   mode: CollisionMode,
   run: ImportRun,
-): Promise<ImportOutcome> {
+): Promise<{ readonly id: string; readonly result: ImportOutcome }> {
+  const { id } = entry;
   const unusable = connectorDirectionError(entry) ?? numberError(entry) ?? columnNameError(entry);
-  if (unusable) return unusable;
+  if (unusable) return { id, result: unusable };
+  if (run.dryRun?.repeats(entry.id)) return { id, result: `Channel "${entry.name}": the file has its ID twice, and a dry run cannot tell what the import would do with the second one` };
   try {
     const [existing] = await db
       .select({ deletedAt: channels.deletedAt })
@@ -155,19 +214,20 @@ async function importSingleChannel(
 
     if (existing && mode !== 'CREATE_NEW') {
       // Skip leaves alone what is here, and a deleted channel is not (D-420).
-      if (existing.deletedAt === null && mode === 'SKIP') return 'skipped';
-      return await replaceChannel(entry, run, existing.deletedAt);
+      if (existing.deletedAt === null && mode === 'SKIP') return { id, result: 'skipped' };
+      return { id, result: await replaceChannel(entry, run, existing.deletedAt) };
     }
     if (existing) {
       // An id the file has twice, or that came to be here since copyIds looked.
-      return await createChannel({ ...entry, id: randomUUID(), destinations: entry.destinations.map(({ id: _id, ...d }) => d) }, run);
+      const newId = randomUUID();
+      return { id: newId, result: await createChannel({ ...entry, id: newId, destinations: entry.destinations.map(({ id: _id, ...d }) => d) }, run) };
     }
 
-    return await createChannel(entry, run);
+    return { id, result: await createChannel(entry, run) };
   } catch (err) {
     const what = `Error importing "${entry.name}"`;
     logEntryFailure(what, err);
-    return `${what}: ${importErrorText(err)}`;
+    return { id, result: `${what}: ${importErrorText(err)}` };
   }
 }
 
@@ -177,20 +237,69 @@ function importErrorText(err: unknown): string {
   return reported instanceof Error ? reported.message : String(reported);
 }
 
+interface FilledSettings {
+  readonly properties: Record<string, unknown>;
+  readonly pending: PendingCredentials | null;
+  /** The settings that had a credential here which the file neither has nor masks. */
+  readonly lost: readonly string[];
+  readonly changed: readonly string[];
+}
+
+interface FilledConnectors {
+  readonly source: FilledSettings;
+  /** In the order of the file. */
+  readonly destinations: readonly FilledSettings[];
+}
+
+type StoredConnector = ConnectorSettings & { readonly pending: PendingCredentials | null };
+
+function fillSettings(direction: ConnectorDirection, file: Connector, stored: StoredConnector | undefined): FilledSettings {
+  const properties = overwriteProperties(direction, file, stored);
+  const pending = pendingCredentials(file, properties);
+  if (stored?.connectorType !== file.connectorType || !isPlainObject(stored.properties)) return { properties, pending, lost: [], changed: [] };
+  const before = { connectorType: stored.connectorType, properties: stored.properties };
+  return {
+    properties, pending,
+    lost: lostCredentials(before.properties, properties).filter((key) => !Object.hasOwn(pending?.settings ?? {}, key)),
+    changed: changedCredentials(before, stored.pending, { connectorType: file.connectorType, properties }),
+  };
+}
+
+/** The settings to store, with the credentials that stay (D-335). `source`: the one that the file's replaces. */
+function fillConnectors(entry: ChannelExportEntry, rows: readonly ImportedRow[], source?: StoredConnector): FilledConnectors {
+  return {
+    source: fillSettings('source', { connectorType: entry.sourceConnectorType, properties: entry.sourceConnectorProperties }, source),
+    destinations: entry.destinations.map((d, i) => fillSettings('destination', d, rows[i]?.stored)),
+  };
+}
+
+function tellMissingCredentials(entry: ChannelExportEntry, run: ImportRun, { source, destinations }: FilledConnectors): void {
+  const connectors = [{ what: 'the source', ...source }, ...destinations.map((d, i) => ({ what: `destination "${entry.destinations[i]!.name}"`, ...d }))];
+  const named = (settingsOf: (filled: FilledSettings) => readonly string[]): string => connectors
+    .flatMap((c) => (settingsOf(c).length === 0 ? [] : [`${c.what} (${settingsOf(c).join(', ')})`])).join('; ');
+  const missing = named((c) => Object.keys(c.pending?.settings ?? {}));
+  const lost = named((c) => c.lost);
+  const changed = run.dryRun ? named((c) => c.changed) : '';
+  if (missing !== '') run.notices.push(`Channel "${entry.name}" has no value for credentials that the file does not show: ${missing}. Enter them before you deploy it: some connectors send without one`);
+  if (lost !== '') run.notices.push(`Channel "${entry.name}" no longer has credentials that it had here, because the file has none in their place: ${lost}`);
+  if (changed !== '') run.notices.push(`Channel "${entry.name}" would get credentials that it does not have now, which its files do not show: ${changed}`);
+}
+
 type ImportedColumns = Omit<typeof channels.$inferInsert, 'id' | 'enabled' | 'revision' | 'createdAt' | 'updatedAt'>;
 
 /**
  * Drizzle leaves out an undefined column, so a file with no script timeout gives
  * a new channel the default and an overwritten one keeps its own.
  */
-function importedColumns(entry: ChannelExportEntry): ImportedColumns {
+function importedColumns(entry: ChannelExportEntry, source: FilledSettings): ImportedColumns {
   return {
     name: entry.name,
     description: entry.description,
     inboundDataType: entry.inboundDataType,
     outboundDataType: entry.outboundDataType,
     sourceConnectorType: entry.sourceConnectorType,
-    sourceConnectorProperties: stripRedactedProperties(entry.sourceConnectorProperties),
+    sourceConnectorProperties: source.properties,
+    sourcePendingCredentials: source.pending,
     responseMode: entry.responseMode,
     responseConnectorName: entry.responseConnectorName,
     initialState: entry.initialState,
@@ -211,10 +320,11 @@ async function createChannel(
 ): Promise<'created'> {
   const now = new Date();
 
-  await db.transaction(async (tx) => {
+  const connectors = await writeChannel(entry.id, run, async (tx) => {
     const plan = importPlan(entry, { stored: [], next: 1, waiting: new Set(), takenIds: await idsOfOtherChannels(tx, entry) });
+    const filled = fillConnectors(entry, plan.rows);
     await tx.insert(channels).values({
-      ...importedColumns(entry),
+      ...importedColumns(entry, filled.source),
       id: entry.id,
       enabled: entry.enabled,
       nextMetaDataId: plan.next,
@@ -223,35 +333,38 @@ async function createChannel(
       updatedAt: now,
     });
 
-    await insertRelations(tx, entry, plan.rows);
+    await insertRelations(tx, entry, plan.rows, filled.destinations);
     if (run.placement !== 'restore') {
       await GrantService.placeNewChannel(tx, entry.id, run.placement.groupId, { userId: run.context?.userId ?? null, ipAddress: run.context?.ipAddress ?? null });
     }
 
-    await createPartitions(tx, entry.id);
+    await createPartitions(tx, entry.id, run);
+    return filled;
   });
 
+  tellMissingCredentials(entry, run, connectors);
   return 'created';
 }
 
 /**
  * In the channel's transaction: a channel without partitions would put its
  * messages in the default ones, so a failure rolls it back (#260).
- * Last, because it locks the six message tables until commit.
+ * Last, because it locks the six message tables until commit, which a dry run must not do to a running server.
  */
-async function createPartitions(tx: ImportTx, channelId: string): Promise<void> {
+async function createPartitions(tx: ImportTx, channelId: string, run: ImportRun): Promise<void> {
+  if (run.dryRun) return;
   const partitions = await PartitionManagerService.createPartitions(channelId, tx);
   if (!partitions.ok) {
     throw new Error(`its message partitions could not be created, so it was not imported: ${partitions.error.message}`, { cause: partitions.error });
   }
 }
 
-async function groupsOf(tx: ImportTx, channelId: string): Promise<readonly ChannelGroupId[]> {
+async function groupsOf(tx: DbReader, channelId: string): Promise<readonly ChannelGroupId[]> {
   const rows = await tx.select({ id: channelGroupMembers.channelGroupId }).from(channelGroupMembers).where(eq(channelGroupMembers.channelId, channelId));
   return rows.map((r) => r.id as ChannelGroupId);
 }
 
-async function mayOverwrite(tx: ImportTx, channelId: string, run: ImportRun): Promise<boolean> {
+async function mayOverwrite(tx: DbReader, channelId: string, run: Pick<ImportRun, 'placement' | 'context'>): Promise<boolean> {
   if (run.placement === 'restore') return true;
   const userId = run.context?.userId;
   const standing = userId ? await queryUserStanding(tx, userId) : null;
@@ -294,7 +407,8 @@ function importPlan(entry: ChannelExportEntry, target: ImportTarget): ImportPlan
 
 interface Overwritten {
   readonly name: string;
-  readonly source: { readonly connectorType: string; readonly properties: Record<string, unknown> };
+  readonly enabled: boolean;
+  readonly source: StoredConnector;
   readonly destinations: readonly StoredDestination[];
   readonly next: number;
 }
@@ -302,27 +416,17 @@ interface Overwritten {
 /** Needs the lock replaceRefusal takes, or a save under way would be undone. */
 async function readOverwritten(tx: ImportTx, channelId: string): Promise<Overwritten> {
   const [channel] = await tx
-    .select({ name: channels.name, connectorType: channels.sourceConnectorType, properties: channels.sourceConnectorProperties, next: channels.nextMetaDataId })
+    .select({ name: channels.name, enabled: channels.enabled, connectorType: channels.sourceConnectorType, properties: channels.sourceConnectorProperties, pending: channels.sourcePendingCredentials, next: channels.nextMetaDataId })
     .from(channels).where(eq(channels.id, channelId));
   if (!channel) throw new Error('the channel to overwrite could not be read');
   const destinations = await tx
     .select({
       id: channelConnectors.id, metaDataId: channelConnectors.metaDataId, name: channelConnectors.name,
-      connectorType: channelConnectors.connectorType, properties: channelConnectors.properties,
+      connectorType: channelConnectors.connectorType, properties: channelConnectors.properties, pending: channelConnectors.pendingCredentials,
     })
     .from(channelConnectors).where(eq(channelConnectors.channelId, channelId));
-  const { name, next, ...source } = channel;
-  return { name, source, destinations, next };
-}
-
-/** The entry with the stored credentials it may keep (D-335). */
-function withStoredCredentials(entry: ChannelExportEntry, { source }: Overwritten, rows: readonly ImportedRow[]): ChannelExportEntry {
-  const importedSource = { connectorType: entry.sourceConnectorType, properties: entry.sourceConnectorProperties };
-  return {
-    ...entry,
-    sourceConnectorProperties: overwriteProperties('source', importedSource, source),
-    destinations: entry.destinations.map((d, i) => ({ ...d, properties: overwriteProperties('destination', d, rows[i]?.stored) })),
-  };
+  const { name, enabled, next, ...source } = channel;
+  return { name, enabled, source, destinations, next };
 }
 
 async function numbersWaitedFor(tx: ImportTx, channelId: string): Promise<ReadonlySet<number>> {
@@ -362,21 +466,23 @@ async function keptMessages(tx: ImportTx, channelId: string): Promise<KeptMessag
  * A channel in no group stays in none: a group's people would get its kept messages, which only
  * someone who holds what they do may give them, and placing a new channel does not check that.
  */
-async function finishBringingBack(tx: ImportTx, channelId: string, kept: KeptMessages): Promise<Pick<BroughtBack, 'undelivered' | 'inGroup' | 'purgedImages'>> {
+async function finishBringingBack(tx: ImportTx, channelId: string, kept: KeptMessages, run: ImportRun): Promise<Pick<BroughtBack, 'undelivered' | 'inGroup' | 'purgedImages'>> {
   await tx.update(channelDeployments).set({ undeployedAt: new Date() })
     .where(and(eq(channelDeployments.channelId, channelId), isNull(channelDeployments.undeployedAt)));
   const purgedImages = await endPurge(tx, channelId);
   // Postgres refuses a partition for rows that are in the default one, where a channel without partitions has them.
-  if (!kept.any) await createPartitions(tx, channelId);
+  if (!kept.any) await createPartitions(tx, channelId, run);
   return { undelivered: kept.undelivered, inGroup: (await groupsOf(tx, channelId)).length > 0, purgedImages };
 }
 
 function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt, oldName, undelivered, inGroup, purgedImages }: BroughtBack): void {
   const named = oldName === entry.name ? '' : `, then named "${oldName}",`;
   const groups = inGroup ? 'in the channel groups it was in' : 'in no channel group, as before';
+  run.broughtBack.push(entry.id);
   run.notices.push(`Channel "${entry.name}"${named} was deleted here on ${deletedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC and is back under its ID, with the messages that were kept, ${groups}`
     + (undelivered === 0 ? '' : `. Messages not delivered yet: ${String(undelivered)}. Once it is deployed and started, it goes on with those its destinations can still take, however old they are`)
     + (purgedImages ? '. The DICOM images of its messages that were purged were not all removed yet, and now stay in its storage folder until someone removes them' : ''));
+  if (run.dryRun) return;
   emitEvent({
     level: 'INFO', name: EVENT_NAME.CHANNEL_UNDELETED, outcome: 'SUCCESS',
     userId: run.context?.userId ?? null, channelId: entry.id,
@@ -385,26 +491,40 @@ function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt,
   });
 }
 
+async function detailOf(channelId: string, tx: DbReader): Promise<ChannelDetail> {
+  const detail = await ChannelService.getById(channelId, tx);
+  if (!detail.ok) throw detail.error;
+  return detail.value;
+}
+
+interface Replaced {
+  /** Whether the channel was enabled here. */
+  readonly enabled: boolean;
+  readonly connectors: FilledConnectors;
+  readonly broughtBack: BroughtBack | null;
+}
+
 /** `deletedAt`: when the channel was deleted, for one that this brings back, or null. */
-async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedAt: Date | null): Promise<ImportOutcome> {
+async function replaceChannel(entry: ChannelExportEntry, run: ImportRun, deletedAt: Date | null): Promise<ImportOutcome> {
   const now = new Date();
 
-  const result = await db.transaction(async (tx): Promise<string | BroughtBack | null> => {
-    const refusal = await replaceRefusal(tx, file.id, run, deletedAt !== null);
-    if (refusal !== null) return `Channel "${file.name}": not imported; ${refusal}`;
-    const overwritten = await readOverwritten(tx, file.id);
+  const result = await writeChannel(entry.id, run, async (tx): Promise<string | Replaced> => {
+    const refusal = await replaceRefusal(tx, entry.id, run, deletedAt !== null);
+    if (refusal !== null) return `Channel "${entry.name}": not imported; ${refusal}`;
+    const overwritten = await readOverwritten(tx, entry.id);
+    const before = deletedAt === null ? await detailOf(entry.id, tx) : null;
     // Before numbersWaitedFor: it names `messages` first (D-434).
-    const kept = deletedAt === null ? null : await keptMessages(tx, file.id);
-    const plan = importPlan(file, {
+    const kept = deletedAt === null ? null : await keptMessages(tx, entry.id);
+    const plan = importPlan(entry, {
       stored: overwritten.destinations, next: overwritten.next,
-      waiting: await numbersWaitedFor(tx, file.id), takenIds: await idsOfOtherChannels(tx, file),
+      waiting: await numbersWaitedFor(tx, entry.id), takenIds: await idsOfOtherChannels(tx, entry),
     });
-    const entry = withStoredCredentials(file, overwritten, plan.rows);
+    const connectors = fillConnectors(entry, plan.rows, overwritten.source);
     // An import keeps the stored enabled flag, which is deploy control (#225). A restore sets it, and a
     // channel that was deleted gets the file's, as a new one does. The revision goes up so an editor
     // opened before gets a conflict.
     await tx.update(channels).set({
-      ...importedColumns(entry),
+      ...importedColumns(entry, connectors.source),
       ...(run.placement === 'restore' || deletedAt !== null ? { enabled: entry.enabled } : {}),
       deletedAt: null,
       nextMetaDataId: plan.next,
@@ -418,14 +538,20 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
     await tx.delete(channelFilters).where(eq(channelFilters.channelId, entry.id));
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
-    await insertRelations(tx, entry, plan.rows);
-    return deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept) };
+    await insertRelations(tx, entry, plan.rows, connectors.destinations);
+    if (before !== null) await recordAccepted(tx, { before, after: entry, revision: before.revision + 1 }, run.context);
+    const broughtBack = deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept, run) };
+    return { enabled: overwritten.enabled, connectors, broughtBack };
   });
 
   if (typeof result === 'string') return result;
-  if (result === null) return 'updated';
-  tellBroughtBack(file, run, result);
-  return 'created';
+  if (result.broughtBack !== null) tellBroughtBack(entry, run, result.broughtBack);
+  else if (run.placement !== 'restore' && result.enabled !== entry.enabled) {
+    const [here, inFile] = entry.enabled ? ['disabled', 'enabled'] : ['enabled', 'disabled'];
+    run.notices.push(`Channel "${entry.name}" stays ${here}, as it is here, and the file has it ${inFile}: an import does not change that`);
+  }
+  tellMissingCredentials(entry, run, result.connectors);
+  return result.broughtBack === null ? 'updated' : 'created';
 }
 
 interface ConnectorRef {
@@ -448,8 +574,8 @@ export function resolveConnectorId(ref: ConnectorRef, destIdByMetaDataId: Readon
   throw new Error(`${what} names its destination only by a connector id from another server; export the channel again`);
 }
 
-/** `rows`: the file's destinations, in its order. */
-async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: readonly ImportedRow[]): Promise<void> {
+/** `rows` and `settings`: the file's destinations, in its order. */
+async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: readonly ImportedRow[], settings: readonly FilledSettings[]): Promise<void> {
   const channelId = entry.id;
   if (entry.scripts.length > 0) {
     await tx.insert(channelScripts).values(
@@ -472,7 +598,8 @@ async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: re
         name: d.name,
         enabled: d.enabled,
         connectorType: d.connectorType,
-        properties: stripRedactedProperties(d.properties),
+        properties: settings[i]!.properties,
+        pendingCredentials: settings[i]!.pending,
         queueMode: d.queueMode,
         retryCount: d.retryCount,
         retryIntervalMs: d.retryIntervalMs,

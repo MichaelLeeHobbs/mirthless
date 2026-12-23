@@ -152,7 +152,7 @@ async function assertNameFree(tx: AuditTransaction, name: string, exceptId?: str
  * Counts expired assignments, since renewing one restores it, but not those of an API key that
  * has ended or is revoked, which nothing renews (D-333).
  */
-async function permissionsGrantedThrough(tx: AuditTransaction, groupIds: readonly string[]): Promise<readonly Permission[]> {
+async function permissionsGrantedThrough(tx: Pick<typeof db, 'select' | 'selectDistinct'>, groupIds: readonly string[]): Promise<readonly Permission[]> {
   const rows = await tx.selectDistinct({ roleId: assignments.roleId, admin: roles.admin })
     .from(assignmentGroups)
     .innerJoin(assignments, eq(assignments.id, assignmentGroups.assignmentId))
@@ -465,6 +465,12 @@ export class GrantService {
     }
   }
 
+  /** Takes the access lock. What it returns says whether a user holds the admin role now. */
+  static async adminCheck(tx: AuditTransaction): Promise<(userId: string) => Promise<boolean>> {
+    const adminRoleId = await lockAccess(tx);
+    return (userId) => holdsAdmin(tx, adminRoleId, userId);
+  }
+
   static heldRoleNames(tx: AuditTransaction, userId: string): Promise<readonly string[]> {
     return heldRoleNames(tx, userId);
   }
@@ -680,6 +686,13 @@ export class GrantService {
     return new Set(rows.map((r) => r.groupId));
   }
 
+  /** Whether a channel put in these groups joins one that gives someone permissions on it (D-310). */
+  static async givesAccessByGroups(channelId: string, wanted: readonly string[]): Promise<boolean> {
+    const before = await db.select({ groupId: channelGroupMembers.channelGroupId }).from(channelGroupMembers).where(eq(channelGroupMembers.channelId, channelId));
+    const added = wanted.filter((id) => !before.some(({ groupId }) => groupId === id));
+    return added.length > 0 && (await permissionsGrantedThrough(db, added)).length > 0;
+  }
+
   /** Includes expired assignments. */
   static listAssignments(reader: Reader, userId: string): Promise<readonly AssignmentView[]> {
     return assignmentsOf(reader, userId);
@@ -800,8 +813,8 @@ export class GrantService {
 
   /**
    * The target rule until the target's access ends, `users:write` included: whoever sets a
-   * password, or enables a user whose password they know, can sign in as them for that long
-   * (D-333). The caller holds the access lock.
+   * password, enables a user whose password they know, or links an identity, can sign in as
+   * them for that long (D-333, D-633). The caller holds the access lock.
    */
   static async assertCanManageToTheEnd(tx: AuditTransaction, actorId: string, targetId: string): Promise<void> {
     const ends = new Set((await assignmentsOf(tx, targetId)).filter((a) => a.live).map((a) => a.expiresAt));
@@ -814,7 +827,7 @@ export class GrantService {
     }
     if (missing.size > 0) {
       const names = [...missing].sort();
-      throw new ServiceError('FORBIDDEN', `You can only reset the password of, or enable, a user whose access ends no later than your own. Missing until it does: ${names.join(', ')}`, { missing: names });
+      throw new ServiceError('FORBIDDEN', `You can only reset the password of, enable, or link a single sign-on to a user whose access ends no later than your own. Missing until it does: ${names.join(', ')}`, { missing: names });
     }
   }
 

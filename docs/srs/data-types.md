@@ -43,7 +43,7 @@ How message content in each format is read, shown to scripts, changed, written, 
 - DATA-HL7-01: source: D-292 (three-character MSH-2); D-617 (the missing escape character); docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes). The 3 to 5 distinct characters limit is in the parser code.
 - DATA-HL7-02: source: the parser and its tests (#187 is cited there); D-254 batch splitting uses the same rule. #192 says any later reader must keep it.
 - DATA-HL7-03: source: docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes); docs/user/scripting-api.md "HL7 helpers"; D-032; D-224.
-- DATA-HL7-04: source: #344 properties 2 and 3; D-224; #415 (D-483: trailing empty parts are kept). #344 also sets the corpus that proves it: each common message type, versions 2.1 to 2.8, non-default delimiters, every escape, malformed input real senders produce.
+- DATA-HL7-04: source: #344 properties 2 and 3; D-224; #415 (D-483: trailing empty parts are kept); D-657 (which later line is a header, and the corpus and random messages that prove it): each common message type, versions 2.1 to 2.8, non-default delimiters, every escape, malformed input real senders produce.
 - DATA-HL7-05: source: D-218; #194, decided 2026-11-25 (D-392), which narrowed the hex escapes from "the character set MSH-18 names" to the rows it cites; #191 (`\.br\`, open); docs/user/scripting-api.md "HL7 helpers".
 - DATA-HL7-06: source: #190; docs/progress/ROADMAP.md V10.
 - DATA-HL7-07: source: #189; docs/progress/ROADMAP.md V10. An alert when a feed starts producing warnings (#189) belongs to the Monitoring area.
@@ -71,12 +71,12 @@ How message content in each format is read, shown to scripts, changed, written, 
 | DATA-BAT-01 | With batch processing on, the system shall turn an HL7 v2 batch into one message per MSH, in file order, dropping only the FHS, BHS, BTS and FTS segments, and shall refuse the whole batch when any other segment comes before the first MSH. | P1 | Test | Proposed |
 | DATA-BAT-02 | The system shall process every message of a batch even when one fails, and shall then report an error, never a success, to the batch's source. | P1 | Test | Proposed |
 | DATA-BAT-03 | With batch processing on, the system shall turn delimited text into one message per row and an X12 interchange into one message per transaction set, each keeping its envelope's identifiers readable; on a data type it cannot split, the channel shall refuse to deploy. | P2 | Test | Proposed |
-| DATA-BAT-04 | The memory the system uses to read an HL7 v2 batch file should depend on the largest message in it and not on the size of the file, while messages keep file order and a failure partway leaves a record of which messages were processed. | P3 | Analysis | Proposed |
+| DATA-BAT-04 | Splitting an HL7 v2 batch whose messages are processed one at a time shall take memory that depends on its largest message and not on the size of the batch, beside the text of the batch itself. | P3 | Test | Proposed |
 
 - DATA-BAT-01: source: docs/user/capabilities.md "Split an HL7 v2 batch into messages" (Yes); D-254. The refusal is in the splitter's tests.
 - DATA-BAT-02: source: D-254. Conflict: docs/design/02-engine.md "Batch response aggregation" answers with the last or first failed message's response, or an HL7 batch acknowledgement; D-254 (later) kept.
 - DATA-BAT-03: source: docs/progress/ROADMAP.md S19 ("Process Batch per row", not yet) and S20 ("X12 batch splitting", not yet); docs/design/17-remaining-migration-gaps.md (option 1, one row one message); D-254 (batch on another data type refuses to deploy). The X12 unit, one transaction set, is assumed.
-- DATA-BAT-04: source: #192 (parked until peak memory is measured and a target set).
+- DATA-BAT-04: source: #192, measured and built in D-659, which also says why the file is still read whole. What a failure partway leaves is PIPE-BAT-03 (#921).
 
 ## XML and JSON (DOC)
 
@@ -86,7 +86,7 @@ How message content in each format is read, shown to scripts, changed, written, 
 | DATA-DOC-02 | The system shall read no external entity or document that an XML message names, shall expand no entity that its DOCTYPE declares, and shall refuse (DATA-GEN-03) an XML message that has a DOCTYPE and uses an entity other than `amp`, `lt`, `gt`, `quot` and `apos`. | P1 | Test | Proposed |
 | DATA-DOC-03 | The system shall give a script each numeric character reference (decimal or hexadecimal) and each of the entities `amp`, `lt`, `gt`, `quot` and `apos` in the text and attributes of an XML message as the character it names, shall leave what is in a CDATA section as it is and keep white space between elements from the script, and shall refuse (DATA-GEN-03) a message with a reference to a character that XML does not allow. | P1 | Test | Proposed |
 
-- DATA-DOC-01: source: D-225; D-570; D-599; D-601; D-656 (where a processing instruction ends); docs/user/scripting-api.md "How a changed message is written back"; docs/user/capabilities.md "XML messages" and "JSON messages". A DOCTYPE that cannot be kept makes the changed message an ERROR. The attributes of an element are written in double quotes, an empty element with both its tags, and line ends as line feeds when the message mixes them.
+- DATA-DOC-01: source: D-225; D-570; D-599; D-601; D-656 (where a processing instruction ends); D-657 (random documents prove it in each run); docs/user/scripting-api.md "How a changed message is written back"; docs/user/capabilities.md "XML messages" and "JSON messages". A DOCTYPE that cannot be kept makes the changed message an ERROR. The attributes of an element are written in double quotes, an empty element with both its tags, and line ends as line feeds when the message mixes them.
 - DATA-DOC-02: source: D-602 (where a DOCTYPE ends); D-571, which replaces the limits on expansion that this row had; the importer's rule, MIG-IMP-03, is stricter and refuses every DOCTYPE.
 - DATA-DOC-03: source: #812; D-570.
 
