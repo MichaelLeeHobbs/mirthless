@@ -296,6 +296,17 @@ describe('FileDispatcher', () => {
       expect(mockUnlink).toHaveBeenCalledWith(mockWriteFile.mock.calls[0]![0]);
     });
 
+    it('puts the file in place once the program that has it open lets go (#709)', async () => {
+      const inUse = Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+      mockRename.mockRejectedValueOnce(inUse).mockRejectedValueOnce(inUse);
+      dispatcher = new FileDispatcher(makeConfig());
+      await dispatcher.onStart();
+      const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+      expect(result).toMatchObject({ ok: true, value: { status: 'SENT' } });
+      expect(mockWriteFile).toHaveBeenCalledTimes(1);
+      expect(mockUnlink).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['EPERM', 1],
       ['ENOENT', 0],

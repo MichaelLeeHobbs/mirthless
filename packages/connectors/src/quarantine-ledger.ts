@@ -1,5 +1,6 @@
 import type { MessageDispatcher, RawMessage } from './base.js';
 import { dispatchFailure } from './base.js';
+import { retryWhileInUse } from './file-in-use.js';
 import { errorInfo, type ConnectorLogger } from './logger.js';
 
 export const QUARANTINE_LEDGER_NAME = '.galvanigraph-quarantine.json';
@@ -134,7 +135,7 @@ export function isTooNew(version: FileVersion, minAgeMs: number | null): boolean
 }
 
 /** `Object.is`, because an SFTP server may send no time, which reads as NaN. */
-function sameVersion(a: FileVersion, b: FileVersion): boolean {
+export function sameVersion(a: FileVersion, b: FileVersion): boolean {
   return Object.is(a.modifyTime, b.modifyTime) && a.size === b.size;
 }
 
@@ -190,13 +191,15 @@ async function readWhole(job: QuarantinedFile): Promise<ReadFile | null> {
 async function settle(job: QuarantinedFile, postProcess: () => Promise<void>, version: FileVersion): Promise<void> {
   const { ledger, logger, name, file } = job;
   try {
-    const now = await job.version();
-    if (now === null) throw new Error('The file is gone');
-    if (!sameVersion(now, version)) {
-      logger.warn({ file }, 'File changed while its message was processed; left in place, so a later poll reads it as it is now');
-      return;
-    }
-    await postProcess();
+    await retryWhileInUse(async () => {
+      const now = await job.version();
+      if (now === null) throw new Error('The file is gone');
+      if (!sameVersion(now, version)) {
+        logger.warn({ file }, 'File changed while its message was processed; left in place, so a later poll reads it as it is now');
+        return;
+      }
+      await postProcess();
+    });
   } catch (err) {
     await ledger.add(quarantineKey(name, version));
     logger.error({ ...errorInfo(err), file }, 'Post-action failed after successful dispatch; quarantining file');

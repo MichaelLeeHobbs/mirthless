@@ -17,6 +17,7 @@ import type { Writable } from 'node:stream';
 import { settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
 import pkg from 'dcmjs-dimse';
 import { resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
+import { retryWhileInUse } from '../file-in-use.js';
 import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData } from './dicom-receiver.js';
 import { DatasetStream } from './dataset-stream.js';
 import { fileHeader, imageUids, MAX_UID_LENGTH, readableDataset, startsWithFileMeta } from './dicom-file.js';
@@ -239,7 +240,7 @@ class DimseReceiver implements DcmtkReceiver {
       await writeInstance(dataset, filePath);
       await syncDirectory(path.dirname(filePath));
     } catch (err) {
-      await fs.rm(filePath, { force: true });
+      await retryWhileInUse(() => fs.rm(filePath, { force: true }));
       throw err;
     }
   }

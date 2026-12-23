@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { fillPlaceholders, placeholderNames, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
 import { decodeBase64, encodeText, normalizeEncoding, isKnownEncoding, unknownEncodingMessage } from '../encoding.js';
+import { retryWhileInUse } from '../file-in-use.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { tempFileName } from '../temp-file.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from './file-roots.js';
@@ -155,7 +156,7 @@ export class FileDispatcher implements DestinationConnectorRuntime {
     const tmpPath = path.join(path.dirname(outputPath), tempFileName());
     try {
       await fs.writeFile(tmpPath, bytes);
-      await fs.rename(tmpPath, outputPath);
+      await retryWhileInUse(() => fs.rename(tmpPath, outputPath));
     } catch (err) {
       await this.removeTempFile(tmpPath);
       throw err;
@@ -164,7 +165,7 @@ export class FileDispatcher implements DestinationConnectorRuntime {
 
   private async removeTempFile(tmpPath: string): Promise<void> {
     try {
-      await fs.unlink(tmpPath);
+      await retryWhileInUse(() => fs.unlink(tmpPath));
     } catch (err) {
       if (!isMissing(err)) this.logger.warn({ ...errorInfo(err), file: tmpPath }, 'Temporary file could not be removed');
     }

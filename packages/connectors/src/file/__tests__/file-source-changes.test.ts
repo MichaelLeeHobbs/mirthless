@@ -8,6 +8,7 @@ import type { DispatchResult, RawMessage } from '../../base.js';
 import { FileReceiver, FILE_POST_ACTION, FILE_SORT_BY, type FileReceiverConfig } from '../file-receiver.js';
 import { moveWithoutReplacing } from '../file-move.js';
 import { tempFileName } from '../../temp-file.js';
+import { exists } from '../../__fixtures__/exists.js';
 import { makeMockLogger, type MockLogger } from '../../__fixtures__/mock-logger.js';
 
 vi.mock('node:fs/promises', async (original) => {
@@ -95,10 +96,6 @@ async function start(
 }
 
 const pollsPass = (count: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, count * POLL_MS + 50); });
-
-async function exists(file: string): Promise<boolean> {
-  return fs.access(file).then(() => true, () => false);
-}
 
 /** A wait long enough for a loaded machine; it ends as soon as the condition holds. */
 const soon = (check: () => void | Promise<void>): Promise<void> => vi.waitFor(check, { timeout: 10_000 });
@@ -249,6 +246,36 @@ describe('a File source that moves what it read (#412)', () => {
     const { log } = await start({ postAction: FILE_POST_ACTION.MOVE });
     await soon(() => { expect(log.errors.some((e) => e.msg.includes('quarantining'))).toBe(true); });
     expect(await fs.readFile(path.join(archive, 'a.hl7'), 'utf8')).toBe('A');
+  });
+
+  it.each([FILE_POST_ACTION.DELETE, FILE_POST_ACTION.MOVE])('waits for a file that another program has open (%s, #709)', async (postAction) => {
+    let tries = 0;
+    vi.mocked(fs.unlink).mockImplementation(async (file) => {
+      if (++tries <= 4) throw Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY' });
+      await realFs.unlink(file);
+    });
+    await drop('a.hl7', 'A');
+    const { seen, log } = await start({ postAction });
+
+    await soon(async () => { expect(await exists(path.join(inbound, 'a.hl7'))).toBe(false); });
+    await pollsPass(1);
+    expect(seen).toEqual(['A']);
+    expect(log.errors).toEqual([]);
+    if (postAction === FILE_POST_ACTION.MOVE) expect(await fs.readFile(path.join(archive, 'a.hl7'), 'utf8')).toBe('A');
+  });
+
+  it('reads, and does not delete unread, what the program that had the file open wrote (#709)', async () => {
+    const a = path.join(inbound, 'a.hl7');
+    vi.mocked(fs.unlink).mockImplementationOnce(async () => {
+      await fs.writeFile(a, 'A, written again');
+      await age(a, 40_000);
+      throw Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY' });
+    });
+    await drop('a.hl7', 'A');
+    const { seen } = await start({});
+
+    await soon(async () => { expect(await exists(a)).toBe(false); });
+    expect(seen).toEqual(['A', 'A, written again']);
   });
 
   it('finishes a move that was cut off after the file had its new name', async () => {

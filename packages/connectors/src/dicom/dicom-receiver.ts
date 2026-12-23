@@ -14,6 +14,9 @@ import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, Ra
 import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
+import { versionOf } from '../file/file-version.js';
+import { retryWhileInUse } from '../file-in-use.js';
+import { sameVersion } from '../quarantine-ledger.js';
 import { createDimseReceiver, DIMSE_SOURCE } from './dcmjs-dimse-adapter.js';
 import { fileHash, resolveImage, withoutPath } from './image-path.js';
 import { PendingAssociations, pendingDirectory, type PendingAssociation } from './pending-associations.js';
@@ -127,6 +130,8 @@ export class DicomReceiver implements SourceConnectorRuntime {
   private health: SourceHealthHandler = () => undefined;
   private receiver: DcmtkReceiver | null = null;
   private readonly pending: PendingAssociations;
+  /** Post-actions under way. */
+  private readonly acting = new Set<Promise<unknown>>();
   private stopping = false;
   private sweeping = false;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -236,6 +241,8 @@ export class DicomReceiver implements SourceConnectorRuntime {
       if (this.receiver) {
         await this.receiver.stop();
       }
+      // The process may end after the stop, and nothing would say that a file was left.
+      await Promise.all(this.acting);
     });
   }
 
@@ -294,7 +301,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
       if (this.stopping) throw new Error('The DICOM Listener is stopping');
       return await step();
     } catch (err) {
-      await fs.rm(filePath, { force: true });
+      await retryWhileInUse(() => fs.rm(filePath, { force: true }));
       throw err;
     }
   }
@@ -452,7 +459,10 @@ export class DicomReceiver implements SourceConnectorRuntime {
 
   /** Apply the post-action to each file; the failures, each already logged. */
   private async applyPostActions(files: readonly string[], context: Readonly<Record<string, unknown>>): Promise<string[]> {
-    const results = await Promise.all(files.filter((f) => f !== '').map((f) => this.applyPostAction(f, context)));
+    const acting = Promise.all(files.filter((f) => f !== '').map((f) => this.applyPostAction(f, context)));
+    this.acting.add(acting);
+    const results = await acting;
+    this.acting.delete(acting);
     return results.filter((failure) => failure !== null);
   }
 
@@ -465,14 +475,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
     const { postAction, moveToDirectory } = this.config;
     if (postAction === DICOM_POST_ACTION.NONE) return null;
     try {
-      const file = await this.storedFile(filePath);
-      if (postAction === DICOM_POST_ACTION.DELETE) {
-        await fs.unlink(file);
-        return null;
-      }
-      const target = await resolveWithinRoots(moveToDirectory, this.config.roots);
-      await fs.mkdir(target, { recursive: true });
-      await fs.rename(file, path.join(target, path.basename(file)));
+      await this.deleteOrMove(await this.storedFile(filePath));
       return null;
     } catch (err) {
       if (isMissing(err)) return null;
@@ -483,6 +486,24 @@ export class DicomReceiver implements SourceConnectorRuntime {
       );
       return `${file} (${this.withoutImage(err).message})`;
     }
+  }
+
+  private async deleteOrMove(file: string): Promise<void> {
+    const image = await versionOf(file);
+    if (image === null) return;
+    let act = (): Promise<void> => fs.unlink(file);
+    if (this.config.postAction === DICOM_POST_ACTION.MOVE) {
+      const target = await resolveWithinRoots(this.config.moveToDirectory, this.config.roots);
+      await fs.mkdir(target, { recursive: true });
+      act = (): Promise<void> => fs.rename(file, path.join(target, path.basename(file)));
+    }
+    await retryWhileInUse(async () => {
+      const now = await versionOf(file);
+      if (now === null) return;
+      // Once ours is gone, a new copy of the image gets its name, and has a message of its own.
+      if (!sameVersion(now, image)) throw new Error('another file has its name now');
+      await act();
+    });
   }
 
   /**
