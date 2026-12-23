@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import type { Result } from 'stderr-lib';
 import type { ChannelFilesImportQuery, ChannelImportInput, ImportResult } from '@galvanigraph/core-models';
 import { ChannelExportService } from '../services/channel-export.service.js';
-import { ChannelImportService } from '../services/channel-import.service.js';
+import { ChannelImportService, type ImportPlacement } from '../services/channel-import.service.js';
 import { mapErrorToStatus, errorResponse, sendTar } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 import { channelScopeOf } from '../lib/channel-scope.js';
@@ -16,8 +16,11 @@ function refuseExport(res: Response, error: Error, all: boolean): void {
   res.status(mapErrorToStatus(error)).json({ success: false, error: body });
 }
 
-function placementOf({ groupId }: Pick<ChannelImportInput, 'groupId'>): { readonly groupId?: string } {
-  return groupId === undefined ? {} : { groupId };
+async function placementOf(req: Request, { groupId, dryRun }: Pick<ChannelImportInput, 'groupId' | 'dryRun'>): Promise<ImportPlacement> {
+  return {
+    ...(groupId === undefined ? {} : { groupId }),
+    ...(dryRun ? { dryRun: await channelScopeOf(req, 'channels:read') } : {}),
+  };
 }
 
 function sendImport(res: Response, result: Result<ImportResult>): void {
@@ -28,7 +31,8 @@ function sendImport(res: Response, result: Result<ImportResult>): void {
     res.status(status).json({ success: false, error: status === 500 ? { code: 'INTERNAL', message: 'Import failed' } : errorResponse(result.error) });
     return;
   }
-  logger.info({ result: result.value }, 'Channels imported');
+  const { preview, ...counts } = result.value;
+  logger.info({ result: counts }, preview === undefined ? 'Channels imported' : 'Dry run of a channel import');
   res.json({ success: true, data: result.value });
 }
 
@@ -85,12 +89,12 @@ export class ChannelExportController {
   static async importChannels(req: Request, res: Response): Promise<void> {
     const input = req.body as ChannelImportInput;
     const context = { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
-    sendImport(res, await ChannelImportService.importChannels(input.channels, input.collisionMode, context, placementOf(input)));
+    sendImport(res, await ChannelImportService.importChannels(input.channels, input.collisionMode, context, await placementOf(req, input)));
   }
 
   static async importChannelFiles(req: Request, res: Response): Promise<void> {
     const query = req.query as unknown as ChannelFilesImportQuery;
     const context = { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
-    sendImport(res, await ChannelImportService.importFiles(archiveOf(req), query.collisionMode, context, placementOf(query)));
+    sendImport(res, await ChannelImportService.importFiles(archiveOf(req), query.collisionMode, context, await placementOf(req, query)));
   }
 }

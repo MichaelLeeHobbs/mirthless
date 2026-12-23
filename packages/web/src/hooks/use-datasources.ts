@@ -15,6 +15,7 @@ export interface DataSourceSummary {
   readonly user: string;
   readonly readOnly: boolean;
   readonly tls: boolean;
+  readonly serverPublicKey: string;
   readonly maxConnections: number;
   readonly statementTimeoutMs: number;
   readonly maxRows: number;
