@@ -22,12 +22,19 @@ export interface PooledDataSource {
 }
 
 interface CachedPool {
-  readonly pool: DatabasePool;
+  /** Kept from its start, so that everyone who needs the pool meanwhile waits for this one. */
+  readonly opened: Promise<DatabasePool>;
   readonly signature: string;
 }
 
 const IDLE_TIMEOUT_MS = 30_000;
 const CONNECT_TIMEOUT_MS = 10_000;
+
+/** Also a pool that is still opening. One that did not open has nothing to close. */
+async function close({ opened }: CachedPool): Promise<void> {
+  const pool = await opened.catch(() => null);
+  await pool?.destroy();
+}
 
 export class DataSourcePoolManager {
   private readonly pools = new Map<string, CachedPool>();
@@ -40,11 +47,20 @@ export class DataSourcePoolManager {
   private async getPool(s: PooledDataSource): Promise<DatabasePool> {
     const signature = this.signatureOf(s);
     const cached = this.pools.get(s.id);
-    if (cached && cached.signature === signature) return cached.pool;
-    if (cached) {
-      this.pools.delete(s.id);
-      await cached.pool.destroy();
+    if (cached?.signature === signature) return cached.opened;
+    const opened = cached ? close(cached).then(() => this.open(s)) : this.open(s);
+    const entry: CachedPool = { opened, signature };
+    this.pools.set(s.id, entry);
+    try {
+      return await opened;
+    } catch (err) {
+      // The next query tries again.
+      if (this.pools.get(s.id) === entry) this.pools.delete(s.id);
+      throw err;
     }
+  }
+
+  private async open(s: PooledDataSource): Promise<DatabasePool> {
     const pool = createPool(DRIVER_VENDOR[s.driver]);
     const config: PoolConfig = {
       host: s.host,
@@ -61,7 +77,6 @@ export class DataSourcePoolManager {
     };
     const created = await pool.create(config);
     if (!created.ok) throw new Error(created.error.message);
-    this.pools.set(s.id, { pool, signature });
     return pool;
   }
 
@@ -91,14 +106,14 @@ export class DataSourcePoolManager {
     const cached = this.pools.get(id);
     if (!cached) return;
     this.pools.delete(id);
-    await cached.pool.destroy();
+    await close(cached);
   }
 
   /** Call on server shutdown. */
   async shutdown(): Promise<void> {
     const all = [...this.pools.values()];
     this.pools.clear();
-    await Promise.all(all.map((c) => c.pool.destroy()));
+    await Promise.all(all.map(close));
   }
 }
 

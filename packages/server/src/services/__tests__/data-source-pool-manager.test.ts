@@ -4,20 +4,27 @@ interface MockState {
   rows: Record<string, unknown>[];
   created: string[];
   configs: unknown[];
+  /** What a pool waits for before it is open. */
+  opening: () => Promise<void>;
   destroyed: number;
   txStatements: string[];
   directStatements: string[];
   readOnlyStatements: string[];
 }
 
-const state: MockState = { rows: [], created: [], configs: [], destroyed: 0, txStatements: [], directStatements: [], readOnlyStatements: [] };
+const state: MockState = { rows: [], created: [], configs: [], opening: async () => undefined, destroyed: 0, txStatements: [], directStatements: [], readOnlyStatements: [] };
 
 class MockPool {
   constructor(private readonly vendor: string) {}
-  async create(config: unknown): Promise<{ ok: true; value: void }> {
+  async create(config: unknown): Promise<{ ok: true; value: void } | { ok: false; error: Error }> {
     state.created.push(this.vendor);
     state.configs.push(config);
-    return { ok: true, value: undefined };
+    try {
+      await state.opening();
+      return { ok: true, value: undefined };
+    } catch (err) {
+      return { ok: false, error: err as Error };
+    }
   }
   async transaction<T>(fn: (tx: { query: (sql: string, params: readonly unknown[]) => Promise<{ rows: Record<string, unknown>[]; rowCount: number }> }) => Promise<T>): Promise<{ ok: true; value: T }> {
     const tx = {
@@ -58,6 +65,7 @@ beforeEach(() => {
   state.rows = [];
   state.created = [];
   state.configs = [];
+  state.opening = async (): Promise<void> => undefined;
   state.destroyed = 0;
   state.txStatements = [];
   state.directStatements = [];
@@ -123,6 +131,62 @@ describe('DataSourcePoolManager', () => {
 
     expect(state.created).toEqual(['mysql']);
     expect(state.configs).toEqual([expect.objectContaining({ serverPublicKey: 'pem', statementTimeoutMs: 700 })]);
+  });
+
+  describe('while the pool is still opening', () => {
+    let open: () => void = () => undefined;
+    beforeEach(() => {
+      const gate = new Promise<void>((resolve) => { open = resolve; });
+      state.opening = (): Promise<void> => gate;
+    });
+
+    it('gives two scripts that need it at once the same pool', async () => {
+      const mgr = new DataSourcePoolManager();
+      const both = [mgr.runQuery(makeSource(), 'SELECT 1', []), mgr.runQuery(makeSource(), 'SELECT 2', [])];
+      open();
+      await Promise.all(both);
+      await mgr.shutdown();
+
+      expect(state.created).toEqual(['postgresql']);
+      expect(state.readOnlyStatements).toEqual(['SELECT 1', 'SELECT 2']);
+      expect(state.destroyed).toBe(1);
+    });
+
+    it.each([
+      ['invalidate', (mgr: InstanceType<typeof DataSourcePoolManager>): Promise<void> => mgr.invalidate('ds-1')],
+      ['shutdown', (mgr: InstanceType<typeof DataSourcePoolManager>): Promise<void> => mgr.shutdown()],
+    ])('%s closes it once it is open', async (_name, end) => {
+      const mgr = new DataSourcePoolManager();
+      const asked = mgr.runQuery(makeSource(), 'SELECT 1', []);
+      const ended = end(mgr);
+      open();
+      await Promise.all([asked, ended]);
+
+      expect(state.destroyed).toBe(1);
+    });
+
+    it('closes it for a source that was changed, and opens one for the change', async () => {
+      const mgr = new DataSourcePoolManager();
+      const all = [makeSource(), makeSource({ host: 'other' }), makeSource({ host: 'other' })].map((source) => mgr.runQuery(source, 'SELECT 1', []));
+      open();
+      await Promise.all(all);
+
+      expect(state.configs).toEqual([expect.objectContaining({ host: 'db.internal' }), expect.objectContaining({ host: 'other' })]);
+      expect(state.destroyed).toBe(1);
+    });
+  });
+
+  it('fails everyone who waits for a pool that does not open, and tries again for the next', async () => {
+    const mgr = new DataSourcePoolManager();
+    state.opening = async (): Promise<void> => { throw new Error('refused'); };
+    const both = await Promise.allSettled([mgr.runQuery(makeSource(), 'SELECT 1', []), mgr.runQuery(makeSource(), 'SELECT 1', [])]);
+    expect(both).toEqual([1, 2].map(() => ({ status: 'rejected', reason: expect.objectContaining({ message: 'refused' }) as unknown })));
+    expect(state.created).toHaveLength(1);
+
+    state.opening = async (): Promise<void> => undefined;
+    await mgr.runQuery(makeSource(), 'SELECT 2', []);
+    expect(state.readOnlyStatements).toEqual(['SELECT 2']);
+    expect(state.created).toHaveLength(2);
   });
 
   it('invalidate() destroys the cached pool', async () => {
