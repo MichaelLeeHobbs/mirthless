@@ -619,7 +619,7 @@ describe('EngineManager', () => {
         },
       });
       await expect(destRunner('return msg;', 'test-content', connectorMessage)).resolves.toMatchObject({
-        ok: false, error: { isUnsendable: true, message: "the script uses the message's maps ($c), and they were not kept: the message was routed before the script used them" },
+        ok: false, error: { isUnsendable: true, message: "the script uses the message's maps ($c), and they were not kept when the message was routed" },
       });
       expect(mockSandboxExecute).toHaveBeenCalledOnce();
     });

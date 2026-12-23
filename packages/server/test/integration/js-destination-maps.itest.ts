@@ -85,4 +85,17 @@ describeIntegration('The maps after a JavaScript destination (real Postgres, rea
 
     await vi.waitFor(async () => { expect(await content(messageId, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe(TRANSFORMED); }, WAIT);
   });
+
+  it('is what it was the first time when the message is sent again, since that starts with the maps as they were routed', async () => {
+    const { MessageReprocessService } = await import('../../src/services/message-reprocess.service.js');
+    const { messageId } = await send('ALWAYS');
+    const status = async (): Promise<unknown> =>
+      (await mods.pool.query('SELECT status FROM connector_messages WHERE channel_id = $1 AND message_id = $2 AND meta_data_id = 1', [channelId, messageId])).rows[0]?.status;
+    await vi.waitFor(async () => { expect(await status()).toBe('SENT'); }, WAIT);
+    await mods.pool.query('DELETE FROM message_content WHERE channel_id = $1 AND message_id = $2 AND meta_data_id = 1 AND content_type = $3', [channelId, messageId, CONTENT_TYPE.RESPONSE_TRANSFORMED]);
+
+    unwrap(await MessageReprocessService.resendDestination(channelId!, messageId, 1));
+
+    await vi.waitFor(async () => { expect(await content(messageId, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe(TRANSFORMED); }, WAIT);
+  });
 });

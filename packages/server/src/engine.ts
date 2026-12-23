@@ -52,7 +52,6 @@ import {
   type DestinationResponse,
   type HandOff,
   diffMap,
-  parseStoredMaps,
   type DestinationMaps,
 } from '@galvanigraph/engine';
 import { errorInfo, isPlainObject, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
@@ -685,15 +684,6 @@ async function storedSourceMap(store: MessageStore, channelId: string, messageId
   }
 }
 
-/** The maps kept for a destination's own script. Throws when they cannot be read, so that the send fails and is tried again. */
-async function storedMaps(
-  store: MessageStore, key: { readonly channelId: string; readonly messageId: number; readonly metaDataId: number },
-): Promise<DestinationMaps | undefined | 'INVALID'> {
-  const stored = await store.loadContent(key.channelId, key.messageId, key.metaDataId, CONTENT_TYPE.DESTINATION_MAPS);
-  if (!stored.ok) throw new Error(`the message's maps could not be read: ${stored.error.message}`, { cause: stored.error });
-  return parseStoredMaps(stored.value);
-}
-
 /** `run` with the hops of a stored message, which is worked on after the hand-off that made it is over. */
 async function onStoredHops<T>(
   store: MessageStore, key: { readonly channelId: string; readonly messageId: number; readonly metaDataId: number }, run: () => Promise<T>,
@@ -1058,7 +1048,7 @@ export class EngineManager {
       d.connectorType === 'CHANNEL' ? [[d.metaDataId, String(d.properties['targetChannelId'] ?? '')] as const] : []));
     const runsScript = new Set(channel.destinations.flatMap((d) => (d.connectorType === 'JAVASCRIPT' ? [d.metaDataId] : [])));
     // The pipeline's sends are the first of their destination, so there is no earlier one to ask about.
-    const sendVia = (firstSend: boolean): SendToDestination => async (metaDataId, messageId, content, signal, correlationId, variables, routedMaps) => {
+    const sendVia = (firstSend: boolean): SendToDestination => async (metaDataId, messageId, content, signal, correlationId, variables, maps) => {
       const connector = destinations.get(metaDataId);
       if (!connector) {
         return tryCatch(() => { throw new Error(`Destination ${String(metaDataId)} not found`); });
@@ -1069,11 +1059,7 @@ export class EngineManager {
       const ending = (): AbortSignal => sendSignal(connectorTypes.get(metaDataId) ?? '', signal);
       // From when it begins: a Channel Writer may first have waited for the target.
       const send = async (): Promise<Result<DestinationResponse>> => {
-        const called = await tryCatch(async (): Promise<Result<DestinationResponse>> => {
-          const maps = firstSend || !runsScript.has(metaDataId) ? routedMaps : await storedMaps(store, key);
-          if (maps === 'INVALID') return { ok: true, value: { status: 'ERROR', content: '', errorMessage: "the maps stored for it are not the message's maps", final: true }, error: null };
-          return connector.send({ ...messageFor(metaDataId, messageId, content), correlationId, variables: sent, maps }, ending());
-        });
+        const called = await tryCatch(async () => connector.send({ ...messageFor(metaDataId, messageId, content), correlationId, variables: sent, maps }, ending()));
         // One that throws fails this send, not the whole message with its other destinations.
         return called.ok ? called.value : called;
       };
@@ -1114,6 +1100,7 @@ export class EngineManager {
         onStoreFailure: logStoreFailure,
         onReadFailure: logReadFailure,
         transformResponse,
+        runsScript: runsScript.has(dest.metaDataId),
         runs: mayStopServer(dest) ? this.runCounter(channel.id, dest.metaDataId) : undefined,
         // A source that keeps its input until every destination delivered (DICOM).
         onMessageDelivered: source.onMessageDelivered
@@ -1855,7 +1842,7 @@ export class EngineManager {
         const { maps: kept, ...shown } = connectorMessage;
         const { messageId, metaDataId } = connectorMessage;
         if (kept === undefined && reads.value.length > 0) {
-          return tryCatch(() => { throw new UnsendableError(`the script uses the message's maps (${reads.value.join(', ')}), and they were not kept: the message was routed before the script used them`); });
+          return tryCatch(() => { throw new UnsendableError(`the script uses the message's maps (${reads.value.join(', ')}), and they were not kept when the message was routed`); });
         }
         const own = kept ?? NO_MAPS;
         const script = 'JavaScript destination';

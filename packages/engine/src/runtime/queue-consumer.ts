@@ -1,9 +1,9 @@
 import type { Result } from '@galvanigraph/core-util';
-import { CONTENT_TYPE } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, type ContentType } from '@galvanigraph/core-models';
 import type { MessageStore, DestinationResponse, SendToDestination, AlertEventHandler, StoreFailure, StoreReadFailure, TransformResponse } from '../pipeline/message-processor.js';
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
 import { sendFailureReason } from '../pipeline/send-failure.js';
-import { parseStoredVariables } from '../pipeline/stored-variables.js';
+import { parseStoredMaps, parseStoredVariables, STORED_MAPS_INVALID } from '../pipeline/stored-variables.js';
 import { INTERRUPTED_TOO_OFTEN, MAX_INTERRUPTIONS, type RunCounter } from './run-limit.js';
 
 export interface QueueConsumerConfig {
@@ -33,6 +33,8 @@ export interface QueueConsumerConfig {
   /** For the log: the queue, or what is stored with a message on it, could not be read. */
   readonly onReadFailure?: ((failure: StoreReadFailure) => void) | undefined;
   readonly transformResponse?: TransformResponse | undefined;
+  /** As in its `DestinationConfig`. */
+  readonly runsScript?: boolean | undefined;
   /** For a destination whose sends run scripts, which may be what stops the server. */
   readonly runs?: RunCounter | undefined;
   /**
@@ -219,41 +221,29 @@ export class QueueConsumer {
   private async processQueuedMessage(msg: QueuedMessage): Promise<Outcome> {
     const halted = this.haltController.signal;
 
-    const contentResult = await this.store.loadContent(
-      msg.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.SENT,
-    );
+    const id = String(msg.messageId);
 
-    if (!contentResult.ok) {
-      // The store could not be read just now. That says nothing about the
-      // message: put it back untouched and try again after the retry interval.
-      await this.putBack([msg]);
-      await this.reportUnread(msg,
-        `Queued destination ${String(msg.metaDataId)} could not load message ${String(msg.messageId)} ` +
-        `to deliver it: ${contentResult.error.message}. It stays queued and is retried.`,
-        contentResult.error,
-      );
-      return 'RETRY_LATER';
-    }
-    if (contentResult.value === null) {
+    const content = await this.load(msg, CONTENT_TYPE.SENT, `message ${id} to deliver it`);
+    if (!content.ok) return 'RETRY_LATER';
+    if (content.value === null) {
       await this.giveUp(msg, 'Queued message has no stored SENT content to deliver');
       return 'DONE';
     }
 
     // The variables the destination saw when the message was routed (a
     // database writer binds its parameters from them). Absent when there were none.
-    const variablesResult = await this.store.loadContent(msg.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.CHANNEL_MAP);
-    if (!variablesResult.ok) {
-      await this.putBack([msg]);
-      await this.reportUnread(msg,
-        `Queued destination ${String(msg.metaDataId)} could not load the variables of message ${String(msg.messageId)}: ` +
-        `${variablesResult.error.message}. It stays queued and is retried.`,
-        variablesResult.error,
-      );
-      return 'RETRY_LATER';
-    }
-    const variables = parseStoredVariables(variablesResult.value);
+    const storedVariables = await this.load(msg, CONTENT_TYPE.CHANNEL_MAP, `the variables of message ${id}`);
+    if (!storedVariables.ok) return 'RETRY_LATER';
+    const variables = parseStoredVariables(storedVariables.value);
     if (variables === 'INVALID') {
       await this.giveUp(msg, 'Queued message has stored variables that are not a JSON object');
+      return 'DONE';
+    }
+    const storedMaps = this.config.runsScript ? await this.load(msg, CONTENT_TYPE.DESTINATION_MAPS, `the maps of message ${id}`) : null;
+    if (storedMaps && !storedMaps.ok) return 'RETRY_LATER';
+    const maps = parseStoredMaps(storedMaps?.value ?? null);
+    if (maps === 'INVALID') {
+      await this.giveUp(msg, `Queued message cannot be sent: ${STORED_MAPS_INVALID}`);
       return 'DONE';
     }
 
@@ -261,7 +251,7 @@ export class QueueConsumer {
     if (notRun !== null) return notRun;
 
     const sendResult: Result<DestinationResponse> = await this.sendFn(
-      msg.metaDataId, msg.messageId, contentResult.value, halted, undefined, variables,
+      msg.metaDataId, msg.messageId, content.value, halted, undefined, variables, ...(maps ? [maps] : []),
     );
 
     if (sendResult.ok && sendResult.value.status === 'SENT') {
@@ -442,6 +432,17 @@ export class QueueConsumer {
 
   private storeReason(msg: QueuedMessage, reason: string): Promise<Result<void>> {
     return this.saved(msg, 'why a destination failed', this.store.storeContent(this.config.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.ERROR, reason, 'TEXT'));
+  }
+
+  /** A failed read says nothing about the message, which is then back on the queue as it was. */
+  private async load(msg: QueuedMessage, contentType: ContentType, what: string): Promise<Result<string | null>> {
+    const loaded = await this.store.loadContent(msg.channelId, msg.messageId, msg.metaDataId, contentType);
+    if (!loaded.ok) {
+      await this.putBack([msg]);
+      await this.reportUnread(msg,
+        `Queued destination ${String(msg.metaDataId)} could not load ${what}: ${loaded.error.message}. It stays queued and is retried.`, loaded.error);
+    }
+    return loaded;
   }
 
   private async reportUnread(msg: QueuedMessage, errorMessage: string, error: Error): Promise<void> {

@@ -12,7 +12,7 @@ import type {
 } from '../pipeline/message-processor.js';
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
 import { sendFailureReason } from '../pipeline/send-failure.js';
-import { parseStoredVariables } from '../pipeline/stored-variables.js';
+import { parseStoredMaps, parseStoredVariables, STORED_MAPS_INVALID, type DestinationMaps } from '../pipeline/stored-variables.js';
 import type { ConnectorMessageRecord } from './recovery-manager.js';
 
 const NOTHING_TO_SEND = 'nothing is stored to send. The server stopped before this destination ran, '
@@ -71,7 +71,10 @@ export class DestinationRedispatcher {
       const missing = variables ? [] : this.config.variablesUsed(metaDataId, messageId, content);
       if (missing.length > 0) return this.refuse(messageId, metaDataId, variablesNotKept(missing));
 
-      return this.deliver(messageId, destination, content, variables);
+      const maps = destination.runsScript ? parseStoredMaps(await this.load(messageId, metaDataId, CONTENT_TYPE.DESTINATION_MAPS)) : undefined;
+      if (maps === 'INVALID') return this.refuse(messageId, metaDataId, STORED_MAPS_INVALID);
+
+      return this.deliver(messageId, destination, content, { variables, maps });
     });
   }
 
@@ -89,13 +92,13 @@ export class DestinationRedispatcher {
     messageId: number,
     { metaDataId, queueMode }: DestinationConfig,
     content: string,
-    variables: Readonly<Record<string, unknown>> | undefined,
+    { variables, maps }: { readonly variables: Readonly<Record<string, unknown>> | undefined; readonly maps: DestinationMaps | undefined },
   ): Promise<RedispatchOutcome> {
     const { runSignal, haltSignal } = this.config;
     if (runSignal.aborted) throw new Error('Interrupted: the channel stopped');
     if (queueMode === 'ALWAYS') return this.enqueue(messageId, metaDataId);
 
-    const sent = await this.config.send(metaDataId, messageId, content, haltSignal, undefined, variables);
+    const sent = await this.config.send(metaDataId, messageId, content, haltSignal, undefined, variables, ...(maps ? [maps] : []));
     if (sent.ok && sent.value.status === 'SENT') return this.recordSent(messageId, metaDataId, sent.value);
     // An answer, even a refusal, came by itself.
     if (!sent.ok && haltSignal.aborted) throw new Error('Interrupted: the channel was halted');

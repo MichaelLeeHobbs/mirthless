@@ -421,7 +421,7 @@ describe('EngineManager recovery', () => {
         await engine.dispose();
       });
 
-      it('is not sent, and waits on its queue, when its maps cannot be read', async () => {
+      it('is left as it was, for a later recovery, when its maps cannot be read', async () => {
         const statuses = ready();
         const load = stored({ [SENT]: 'payload', [VARIABLES]: '{"mrn":"B"}' });
         ms.loadContent.mockImplementation(async (c: string, m: number, d: number, contentType: number) => (contentType === MAPS ? FAILED : load(c, m, d, contentType)));
@@ -429,8 +429,8 @@ describe('EngineManager recovery', () => {
         const engine = await deployAndRecover(SCRIPT);
 
         expect(mockSend).not.toHaveBeenCalled();
-        expect(statuses.get(1)).toBe('QUEUED');
-        expect(storedFor(1)).toContainEqual([ERROR, expect.stringContaining("the message's maps could not be read: cannot decrypt")]);
+        expect(statuses.get(1)).toBe('RECEIVED');
+        expect(storedFor(1)).toEqual([]);
         await engine.dispose();
       });
 
@@ -441,7 +441,7 @@ describe('EngineManager recovery', () => {
 
         expect(mockSend).not.toHaveBeenCalled();
         expect(statuses.get(1)).toBe('ERROR');
-        expect(storedFor(1)).toContainEqual([ERROR, expect.stringContaining("the maps stored for it are not the message's maps")]);
+        expect(storedFor(1)).toEqual([[PROCESSING_ERROR, expect.stringContaining("not the message's maps")]]);
         await engine.dispose();
       });
     });

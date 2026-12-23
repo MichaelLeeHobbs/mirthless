@@ -7,6 +7,8 @@ export function parseStoredVariables(stored: string | null): Readonly<Record<str
   return isPlainObject(value) ? value : 'INVALID';
 }
 
+export const STORED_MAPS_INVALID = "the maps stored for it are not the message's maps";
+
 export interface DestinationMaps {
   readonly channelMap: Readonly<Record<string, unknown>>;
   readonly connectorMap: Readonly<Record<string, unknown>>;
