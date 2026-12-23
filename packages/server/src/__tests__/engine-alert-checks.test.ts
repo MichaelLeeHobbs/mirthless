@@ -3,7 +3,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EngineManager, type DeployedChannel } from '../engine.js';
 import type { LoadedAlert } from '@galvanigraph/engine';
+import { UNIT_WAIT } from '../../../test-limits.js';
 import { logger } from '../lib/logger.js';
+import { AlertService } from '../services/alert.service.js';
 import { AlertDeliveryService } from '../services/alert-delivery.service.js';
 import { CertificateNoticeService } from '../services/certificate-notice.service.js';
 import { EmailService } from '../services/email.service.js';
@@ -46,7 +48,7 @@ describe('the check of the certificates (SEC-CRT-02)', () => {
     id: 'alert-1', name: 'Certificates', enabled: true, trigger: { type: 'CERTIFICATE_EXPIRY' }, channelIds: [], subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
     actions: [{ id: 'act-1', actionType: 'EMAIL', recipients: ['oncall@example.test'], properties: null }],
   };
-  const notice = { certificateId: 'cert-1', summary: 'It expires', text: 'It expires, so replace it', usedBy: { ids: 'a', names: 'Lab' }, timestamp: NOW };
+  const notice = { certificateId: 'cert-1', occasion: 'cert-1:7', summary: 'It expires', text: 'It expires, so replace it', usedBy: { ids: 'a', names: 'Lab' }, timestamp: NOW };
 
   beforeEach(() => {
     logged.mockReturnValue(undefined);
@@ -62,10 +64,44 @@ describe('the check of the certificates (SEC-CRT-02)', () => {
     await engine.checkCertificates(NOW);
     await engine.dispose();
 
-    expect(takeDue).toHaveBeenCalledWith(NOW);
+    expect(takeDue).toHaveBeenCalledWith(NOW, expect.any(Function));
     expect(sendMail.mock.calls.map(([to, subject, body]) => [to, subject, body])).toEqual([
       [['oncall@example.test'], 'Alert: Certificates', 'Alert: Certificates\nIt expires, so replace it\nTime: 1970-01-01T00:00:05.000Z'],
     ]);
+  });
+
+  it('sends it into a channel, as an alert about none', async () => {
+    takeDue.mockResolvedValue({ ok: true, value: [{ alert: { ...alert, actions: [{ id: 'act-2', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'sink' } }] }, notice }], error: null });
+    const engine = new EngineManager();
+    deploy(engine, 'sink');
+    const processMessage = vi.fn().mockResolvedValue({ ok: true, value: { messageId: 1, status: 'PROCESSED' }, error: null });
+    Object.assign(engine.getRuntime('sink')!, { processMessage });
+
+    await engine.checkCertificates(NOW);
+
+    await vi.waitFor(() => { expect(processMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(notice.text), {}); }, UNIT_WAIT);
+  });
+
+  it('tells which channels run', async () => {
+    takeDue.mockResolvedValue({ ok: true, value: [], error: null });
+    const engine = new EngineManager();
+    deploy(engine, 'lab');
+    await engine.checkCertificates(NOW);
+    const runs = takeDue.mock.calls[0]![1];
+    expect([runs('lab'), runs('other')]).toEqual([true, false]);
+  });
+
+  it('checks when an alert was changed, once the channels are deployed', async () => {
+    const onChange = vi.spyOn(AlertService, 'onChange');
+    takeDue.mockResolvedValue({ ok: true, value: [], error: null });
+    const engine = new EngineManager();
+    const changed = onChange.mock.lastCall![0];
+    changed();
+    expect(takeDue).not.toHaveBeenCalled();
+    engine.watchCertificates();
+    changed();
+    expect(takeDue).toHaveBeenCalledTimes(2);
+    await engine.dispose();
   });
 
   it('says that it could not check', async () => {

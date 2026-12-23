@@ -1,17 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
-import type { CertificateNotice } from '@galvanigraph/engine';
+import type { AlertActionInput } from '@galvanigraph/core-models';
+import type { AlertAction, CertificateNotice } from '@galvanigraph/engine';
 import type { AlertView } from '../../src/services/alert.service.js';
 import { deleteTestChannel, describeIntegration, insertTestChannel, loadServerModules, unwrap, type ServerModules } from './_setup.js';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+const MINUTE = 60_000;
 
 interface Destination {
   readonly connectorType: string;
   readonly properties: Record<string, unknown>;
   readonly enabled?: boolean;
 }
+
+const EMAIL_FIRST = 'Add the new one on the Certificates page, choose it as Trust CA in the email settings and enter the password there again';
 
 const httpsTo = (clientCertId: string): Destination => ({ connectorType: 'HTTP', properties: { scheme: 'HTTPS', tls: { clientCertId } } });
 
@@ -23,6 +27,7 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
   const alerts: string[] = [];
   const channels: string[] = [];
   const certificates: string[] = [];
+  let journal: typeof import('../../src/services/alert-delivery.service.js').AlertDeliveryService;
   let smtp: ReadonlyArray<{ readonly key: string; readonly value: string | null }>;
 
   beforeAll(async () => {
@@ -30,6 +35,7 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
     ({ AlertService } = await import('../../src/services/alert.service.js'));
     ({ DeploymentRecordService: Records } = await import('../../src/services/deployment-record.service.js'));
     ({ CertificateNoticeService: Notices } = await import('../../src/services/certificate-notice.service.js'));
+    ({ AlertDeliveryService: journal } = await import('../../src/services/alert-delivery.service.js'));
     smtp = (await mods.pool.query<{ key: string; value: string | null }>("SELECT key, value FROM system_settings WHERE key IN ('smtp.host', 'smtp.ca_cert_id')")).rows;
   });
 
@@ -68,19 +74,27 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
     return id;
   }
 
-  async function alertFor(channelIds: readonly string[], recipients: readonly string[] = ['oncall@example.test']): Promise<AlertView> {
+  const mailTo = (...recipients: readonly string[]): AlertActionInput => ({ type: 'EMAIL', recipients: [...recipients] });
+
+  async function alertFor(channelIds: readonly string[], actions: readonly AlertActionInput[] = [mailTo('oncall@example.test')]): Promise<AlertView> {
     const alert = unwrap(await AlertService.create({
       name: `itest-204-${randomUUID()}`, description: '', enabled: true, trigger: { type: 'CERTIFICATE_EXPIRY' }, channelIds: [...channelIds],
-      actions: recipients.length === 0 ? [] : [{ type: 'EMAIL', recipients: [...recipients] }], subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
+      actions: [...actions], subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
     }));
     alerts.push(alert.id);
     return alert;
   }
 
-  /** What one check tells the alert. */
-  async function told({ id }: AlertView): Promise<readonly CertificateNotice[]> {
-    return unwrap(await Notices.takeDue(Date.now())).filter(({ alert }) => alert.id === id).map(({ notice }) => notice);
+  async function check({ id }: AlertView, inMs = 0, running: readonly string[] = []): Promise<ReadonlyArray<{ readonly notice: CertificateNotice; readonly actions: readonly AlertAction[] }>> {
+    return unwrap(await Notices.takeDue(Date.now() + inMs, (channelId) => running.includes(channelId)))
+      .filter(({ alert }) => alert.id === id).map(({ alert, notice }) => ({ notice, actions: alert.actions }));
   }
+
+  /** What one check tells the alert. */
+  const told = async (alert: AlertView): Promise<readonly CertificateNotice[]> => (await check(alert)).map(({ notice }) => notice);
+
+  const deliveryOf = (alert: AlertView, action: AlertAction, certificateId: string) =>
+    ({ id: randomUUID(), alert: { id: alert.id, name: alert.name }, action, channelId: null, certificateId, cleared: false }) as const;
 
   const toldOf = async (alert: AlertView): Promise<readonly string[]> => (await told(alert)).map(({ certificateId }) => certificateId);
 
@@ -116,9 +130,10 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
     const [notice, another] = await told(alert);
 
     expect(another).toBeUndefined();
-    expect(notice?.text).toBe(`${notice?.summary ?? ''}. It is used by the channels ADT, Billing, Orders and Results. Replace it on the Certificates page, then deploy those channels again.`);
+    expect(notice?.text).toBe(`${notice?.summary ?? ''}. It is used by the channels ADT, Billing, Orders and Results. Replace it on the Certificates page and deploy those channels again: until then the old one is used.`);
     expect(notice?.usedBy.names).toBe('ADT, Billing and 2 more channels');
-    expect(notice?.usedBy.ids.split(', ').sort()).toEqual([...users].sort());
+    const [results, adt, orders, billing] = users;
+    expect(notice?.usedBy.ids).toBe([adt, billing, orders, results].join(', '));
   });
 
   it('tells only of what a deployed channel of the alert connects with', async () => {
@@ -136,6 +151,50 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
     const everywhere = await toldOf(await alertFor([]));
     expect(everywhere).toEqual(expect.arrayContaining([used, listener, elsewhere]));
     for (const id of [off, disabled, undeployed, unused]) expect(everywhere).not.toContain(id);
+  });
+
+  it('sends again what is not known to have arrived, and only through the action that it did not arrive by', async () => {
+    const id = await certificate('partner', DAY);
+    const alert = await alertFor([await deployed('Lab', [httpsTo(id)])], [mailTo('a@example.test'), mailTo('b@example.test')]);
+    const [first] = await check(alert);
+    expect(first?.actions.map(({ recipients }) => recipients)).toEqual([['a@example.test'], ['b@example.test']]);
+    const [arrived, lost] = first!.actions as [AlertAction, AlertAction];
+    await journal.opened(deliveryOf(alert, arrived, id));
+    await journal.delivered(deliveryOf(alert, arrived, id));
+    const failing = deliveryOf(alert, lost, id);
+    await journal.opened(failing);
+    await journal.failed({ ...failing, attempts: 4, error: new Error('mail server away') });
+
+    expect(unwrap(await AlertService.getById(alert.id)).failures).toEqual([expect.objectContaining({ actionId: lost.id, error: 'mail server away' })]);
+    expect(await check(alert, 29 * MINUTE)).toEqual([]);
+    const [again] = await check(alert, 31 * MINUTE);
+    expect(again?.actions.map(({ id: actionId }) => actionId)).toEqual([lost.id]);
+    await journal.delivered(deliveryOf(alert, lost, id));
+    expect(unwrap(await AlertService.getById(alert.id)).failures).toEqual([]);
+    expect(await check(alert, 5 * HOUR)).toEqual([]);
+  });
+
+  it('tells nothing of a channel that was deleted, and of a disabled one only while it runs', async () => {
+    const [disabled, deleted] = [await certificate('disabled', DAY), await certificate('deleted', DAY)];
+    const [off, gone] = [await deployed('Off', [httpsTo(disabled)]), await deployed('Gone', [httpsTo(deleted)])];
+    await mods.pool.query('UPDATE channels SET enabled = false WHERE id = $1', [off]);
+    await mods.pool.query('UPDATE channels SET deleted_at = now() WHERE id = $1', [gone]);
+    const alert = await alertFor([off, gone]);
+
+    expect(await check(alert)).toEqual([]);
+    expect((await check(alert, 0, [off])).map(({ notice }) => notice.certificateId)).toEqual([disabled]);
+  });
+
+  it('knows a certificate that a setting names in capitals or through the configuration map', async () => {
+    const [capitals, mapped] = [await certificate('capitals', DAY), await certificate('mapped', DAY)];
+    const name = `cert${randomUUID().replaceAll('-', '')}`;
+    await mods.pool.query("INSERT INTO configuration (category, name, value) VALUES ('itest', $1, $2)", [name, mapped]);
+    try {
+      const alert = await alertFor([await deployed('Lab', [httpsTo(capitals.toUpperCase()), httpsTo(`\${itest.${name}}`)])]);
+      expect([...await toldOf(alert)].sort()).toEqual([capitals, mapped].sort());
+    } finally {
+      await mods.pool.query('DELETE FROM configuration WHERE name = $1', [name]);
+    }
   });
 
   it('tells again of a certificate that was replaced, once that one expires', async () => {
@@ -181,7 +240,17 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
 
     expect(await toldOf(await alertFor([lab]))).toEqual([]);
     const notice = (await told(all)).find(({ certificateId }) => certificateId === id);
-    expect(notice?.text).toBe(`${notice?.summary ?? ''}. It is used by the alert email of this server. Add the new one on the Certificates page and choose it as Trust CA in the email settings.`);
+    expect(notice?.text).toBe(`${notice?.summary ?? ''}. It is used by the alert email of this server. ${EMAIL_FIRST}.`);
     expect(notice?.usedBy).toEqual({ ids: '', names: 'the alert email of this server' });
+  });
+
+  it('puts the alert email first where channels use its CA too, as the CA cannot be replaced before', async () => {
+    const id = await certificate('house-ca', DAY);
+    const lab = await deployed('Lab', [httpsTo(id)]);
+    await mods.pool.query("UPDATE system_settings SET value = CASE key WHEN 'smtp.host' THEN 'mail.example.test' ELSE $1 END WHERE key IN ('smtp.host', 'smtp.ca_cert_id')", [id]);
+
+    const [notice] = await told(await alertFor([lab]));
+
+    expect(notice?.text).toBe(`${notice?.summary ?? ''}. It is used by the channel Lab and the alert email of this server. ${EMAIL_FIRST}. Then replace this one too on the Certificates page and deploy that channel again: until then the old one is used.`);
   });
 });

@@ -31,6 +31,8 @@ export function dispatchActions(alert: LoadedAlert, event: ChannelErrorEvent, de
 /** A certificate that expires soon, or has. */
 export interface CertificateNotice {
   readonly certificateId: string;
+  /** Another for each time that the certificate is told of: a paging tool calls nobody for an incident that is open. */
+  readonly occasion: string;
   /** Fits where a paging tool or a chat shows one line. */
   readonly summary: string;
   readonly text: string;
@@ -40,7 +42,7 @@ export interface CertificateNotice {
 
 /** One for all the channels that use the certificate. */
 export function dispatchCertificateNotice(alert: LoadedAlert, notice: CertificateNotice, deps: Omit<ActionDispatcherDeps, 'channelName'>): void {
-  const { certificateId, summary, text, usedBy, timestamp } = notice;
+  const { certificateId, occasion, summary, text, usedBy, timestamp } = notice;
   const time = alertTime(timestamp);
   const values: AlertValues = {
     alertName: alert.name, channelName: usedBy.names, channelId: usedBy.ids, errorType: 'CERTIFICATE_EXPIRY', summary, errorMessage: text, timestamp: time,
@@ -52,7 +54,7 @@ export function dispatchCertificateNotice(alert: LoadedAlert, notice: Certificat
       deps.logger.warn({ alertId: alert.id, alertName: alert.name, certificateId }, `Alert "${alert.name}": ${text}`);
       continue;
     }
-    deps.deliver({ id: randomUUID(), alert: { id: alert.id, name: alert.name }, action, channelId: null, certificateId, subject, body, values, cleared: false });
+    deps.deliver({ id: randomUUID(), alert: { id: alert.id, name: alert.name }, action, channelId: null, certificateId, occasion, subject, body, values, cleared: false });
   }
 }
 

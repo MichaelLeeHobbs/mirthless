@@ -28,6 +28,8 @@ export type AlertValues = Readonly<Record<AlertTemplateVariable, string | undefi
 export interface AlertDelivery extends DeliveryRecord {
   readonly subject: string;
   readonly body: string;
+  /** What a paging tool is to put together, when it is not all that the alert says of its channel. */
+  readonly occasion?: string;
   /** For an action with a template of its own. */
   readonly values: AlertValues;
 }

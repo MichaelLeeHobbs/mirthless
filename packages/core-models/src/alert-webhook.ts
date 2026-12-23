@@ -4,7 +4,7 @@ import { ALERT_TEMPLATE_VARIABLES } from './constants.js';
 export const WEBHOOK_BODY_VARIABLES = [
   ...ALERT_TEMPLATE_VARIABLES,
   { name: 'link', description: 'Address in this server of the channel\'s messages, or of the certificates' },
-  { name: 'dedupKey', description: 'The same for every alert of this kind about the same channel or certificate, so that a paging tool can put them together' },
+  { name: 'dedupKey', description: 'The same for every alert of this kind about the same channel, or about the same date of a certificate, so that a paging tool can put them together' },
   { name: 'event', description: 'trigger, or resolve once it is over' },
   { name: 'key', description: 'The key entered below, for a service that wants it in the body' },
 ] as const;

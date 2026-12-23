@@ -131,13 +131,13 @@ function signedHeaders(id: string, body: string, secret: string | null): Record<
   return { ...identified, 'webhook-signature': `v1,${createHmac('sha256', key).update(`${id}.${timestamp}.${body}`).digest('base64')}` };
 }
 
-function bodyOf({ alert, channelId, certificateId, values, cleared }: AlertDelivery, { body, includeErrorText }: WebhookProperties, key: string | null): string {
+function bodyOf({ alert, channelId, occasion, values, cleared }: AlertDelivery, { body, includeErrorText }: WebhookProperties, key: string | null): string {
   const filled = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value ?? ''])) as Record<keyof typeof values, string>;
   return fillWebhookBody(body, {
     ...filled,
     errorMessage: includeErrorText ? filled.errorMessage : '',
     link: new URL(channelId === null ? '/certificates' : `/channels/${channelId}/messages`, config.FRONTEND_URL).href,
-    dedupKey: `${alert.id}:${channelId ?? certificateId ?? ''}`,
+    dedupKey: `${alert.id}:${channelId ?? occasion ?? ''}`,
     event: cleared ? 'resolve' : 'trigger',
     key: key ?? '',
   });

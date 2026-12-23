@@ -8,7 +8,7 @@ import { errorInfo, plural } from '@galvanigraph/core-util';
 import { db, type DbTransaction } from '../lib/db.js';
 import { emitAuditEvent } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
-import { alertActions, alertDeliveries, alerts } from '../db/schema/index.js';
+import { alertActions, alertCertificateNotices, alertDeliveries, alerts } from '../db/schema/index.js';
 import { EventService } from './event.service.js';
 
 function causeOf({ error, cleared }: FailedDelivery): string {
@@ -67,6 +67,11 @@ export class AlertDeliveryService {
 
   static async delivered(delivery: DeliveryRecord): Promise<void> {
     auditSent(delivery, 'SUCCESS');
+    const { action, certificateId } = delivery;
+    if (certificateId !== undefined) {
+      await db.update(alertCertificateNotices).set({ deliveredAt: new Date() })
+        .where(and(eq(alertCertificateNotices.actionId, action.id), eq(alertCertificateNotices.certificateId, certificateId)));
+    }
     await db.delete(alertDeliveries).where(settledBy(delivery));
   }
 

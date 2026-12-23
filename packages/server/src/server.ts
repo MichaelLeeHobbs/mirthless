@@ -60,16 +60,18 @@ const startupDeps = {
   startPrunerScheduler: () => PrunerSchedulerService.start(),
   applySettings: () => SettingsService.applied(),
   recordCutShortAlerts: () => AlertDeliveryService.recordCutShort(),
-  redeployChannels: () => DeploymentService.autoDeployChannels(),
+  redeployChannels: async () => {
+    const deployed = await DeploymentService.autoDeployChannels();
+    const { getEngine } = await import('./engine.js');
+    getEngine().watchCertificates();
+    return deployed;
+  },
   ensureAuditPartitions,
   deleteExpiredRecords: deleteExpired,
 };
 // Before any channel can run a script.
 startScriptWatchdog({ logger, db: buildPoolConfig() });
-void runStartupSteps(startupDeps).then(async () => {
-  const { getEngine } = await import('./engine.js');
-  getEngine().watchCertificates();
-});
+void runStartupSteps(startupDeps);
 // At start, then daily: audit partitions are kept three months ahead (D-312), expired records deleted (D-499).
 setInterval(() => {
   void rerunStep(startupDeps, STARTUP_STEP.AUDIT_PARTITIONS, ensureAuditPartitions);

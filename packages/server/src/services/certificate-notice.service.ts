@@ -1,6 +1,6 @@
 // Which certificates are to be told of now: 30 days before one expires, 7 days before, and once it has (#204, D-661).
 
-import { sql } from 'drizzle-orm';
+import { and, gt, isNull, lt, lte, ne, or } from 'drizzle-orm';
 import { tryCatch, type Result } from 'stderr-lib';
 import { CERTIFICATE_NOTICE_DAYS, idSchema } from '@galvanigraph/core-models';
 import { errorInfo, plural } from '@galvanigraph/core-util';
@@ -10,6 +10,7 @@ import { resolveConfigReferences } from '../lib/config-references.js';
 import { db } from '../lib/db.js';
 import logger from '../lib/logger.js';
 import { loadedAlert } from '../lib/loaded-alert.js';
+import { valueOrThrow } from '../lib/service-error.js';
 import { AlertService, type EnabledAlert } from './alert.service.js';
 import { CertificateService, type CertificateSummary } from './certificate.service.js';
 import { ConfigMapService } from './config-map.service.js';
@@ -18,6 +19,8 @@ import { DeploymentRecordService, type DeployedConnectors } from './deployment-r
 import { SettingsService } from './settings.service.js';
 
 const DAY_MS = 86_400_000;
+/** Longer than a delivery takes with all its tries, and shorter than until the next check. */
+const RESEND_AFTER_MS = 1_800_000;
 /** What a line of a chat or a pager holds. The text names all of them. */
 const NAMES_IN_SUMMARY = 3;
 
@@ -28,13 +31,9 @@ interface Use {
 }
 
 export interface DueNotice {
+  /** With only the actions that are to send it. */
   readonly alert: LoadedAlert;
   readonly notice: CertificateNotice;
-}
-
-function valueOrThrow<T>(result: Result<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
 }
 
 function dueStage(notAfter: Date, now: number): number | null {
@@ -53,7 +52,7 @@ async function alertEmailCa(): Promise<string | null> {
 }
 
 /** By certificate id: what runs with it. */
-async function readUses(): Promise<ReadonlyMap<string, Use>> {
+async function readUses(runs: (channelId: string) => boolean): Promise<ReadonlyMap<string, Use>> {
   const references = valueOrThrow(await ConfigMapService.references());
   const uses = new Map<string, { channels: Map<string, string>; byAlertEmail: boolean }>();
   const useOf = (id: string): { channels: Map<string, string>; byAlertEmail: boolean } => {
@@ -64,6 +63,7 @@ async function readUses(): Promise<ReadonlyMap<string, Use>> {
     return use;
   };
   for (const deployed of valueOrThrow(await DeploymentRecordService.listDeployedConnectors())) {
+    if (!deployed.enabled && !runs(deployed.channelId)) continue;
     for (const id of certificatesOf(deployed, references)) useOf(id).channels.set(deployed.channelId, deployed.name);
   }
   const ca = await alertEmailCa();
@@ -71,13 +71,12 @@ async function readUses(): Promise<ReadonlyMap<string, Use>> {
   return uses;
 }
 
-/** Of a use, what the alert is for. Null: nothing. The alert email belongs to every channel. */
+/** Of a use, what the alert is for. Null: nothing. The alert email belongs to every channel, but what to do depends on it. */
 function coveredBy(alert: LoadedAlert, use: Use | undefined): Use | null {
   if (use === undefined) return null;
   const { channels, byAlertEmail } = use;
   const covered = new Map([...channels].filter(([id]) => coversChannel(alert, id)));
-  const email = byAlertEmail && alert.channelIds.length === 0;
-  return covered.size > 0 || email ? { channels: covered, byAlertEmail: email } : null;
+  return covered.size > 0 || (byAlertEmail && alert.channelIds.length === 0) ? { channels: covered, byAlertEmail } : null;
 }
 
 function joined(names: readonly string[]): string {
@@ -90,52 +89,80 @@ function whenText(notAfter: Date, now: number): string {
   return left <= 0 ? `expired on ${on} UTC` : `expires in ${plural(Math.ceil(left / DAY_MS), 'day')}, on ${on} UTC`;
 }
 
-/** With a password saved, the CA of the alert email cannot be replaced in place (D-598). */
+/**
+ * With a password saved, the CA of the alert email cannot be replaced in place (D-598), and another CA clears the
+ * password. So the email goes first.
+ */
 function whatToDo(channels: number, byAlertEmail: boolean): string {
-  const email = 'Add the new one on the Certificates page and choose it as Trust CA in the email settings';
+  const email = 'Add the new one on the Certificates page, choose it as Trust CA in the email settings and enter the password there again';
   if (channels === 0) return email;
-  const replace = `Replace it on the Certificates page, then deploy ${channels === 1 ? 'that channel' : 'those channels'} again`;
-  return byAlertEmail ? `${replace}. For the alert email: ${email.charAt(0).toLowerCase()}${email.slice(1)}` : replace;
+  const deploy = `on the Certificates page and deploy ${channels === 1 ? 'that channel' : 'those channels'} again: until then the old one is used`;
+  return byAlertEmail ? `${email}. Then replace this one too ${deploy}` : `Replace it ${deploy}`;
 }
 
-function noticeOf({ id, name, notAfter }: CertificateSummary, { channels, byAlertEmail }: Use, now: number): CertificateNotice {
-  const names = [...channels.values()].sort((a, b) => a.localeCompare(b));
+function noticeOf({ certificate, days, now }: Stage, { channels, byAlertEmail }: Use): CertificateNotice {
+  const { id, name, notAfter, fingerprint } = certificate;
+  const users = [...channels].sort(([, a], [, b]) => a.localeCompare(b));
+  const names = users.map(([, channel]) => channel);
   const email = byAlertEmail ? ['the alert email of this server'] : [];
   const some = names.length > NAMES_IN_SUMMARY ? [...names.slice(0, NAMES_IN_SUMMARY - 1), `${String(names.length - NAMES_IN_SUMMARY + 1)} more channels`] : names;
   const when = whenText(notAfter, now);
-  const users = [...(names.length === 0 ? [] : [`${names.length === 1 ? 'the channel' : 'the channels'} ${joined(names)}`]), ...email];
+  const usedBy = [...(names.length === 0 ? [] : [`${names.length === 1 ? 'the channel' : 'the channels'} ${joined(names)}`]), ...email];
   return {
     certificateId: id,
+    occasion: `${id}:${fingerprint.replaceAll(':', '')}:${String(days)}`,
     summary: `The certificate "${name}" ${when}`,
-    text: `The certificate "${name}" ${when}. It is used by ${joined(users)}. ${whatToDo(names.length, byAlertEmail)}.`,
-    usedBy: { ids: [...channels.keys()].join(', '), names: joined([...some, ...email]) },
+    text: `The certificate "${name}" ${when}. It is used by ${joined(usedBy)}. ${whatToDo(names.length, byAlertEmail)}.`,
+    usedBy: { ids: users.map(([channelId]) => channelId).join(', '), names: joined([...some, ...email]) },
     timestamp: now,
   };
 }
 
-/** Whether this is new for the alert. It then counts as told, so that two checks at once tell it once. */
-async function takeStage(alert: EnabledAlert, certificate: CertificateSummary, days: number): Promise<boolean> {
-  const { alertRevision, fingerprint, days: told } = alertCertificateNotices;
-  const row = { alertRevision: alert.revision, fingerprint: certificate.fingerprint, days, sentAt: new Date() };
+type Action = EnabledAlert['actions'][number];
+
+/** What is due of a certificate. */
+interface Stage {
+  readonly certificate: CertificateSummary;
+  readonly days: number;
+  readonly now: number;
+}
+
+/** Whether the action is to send this. It is then not given out again, unless it does not arrive: of two checks at once, one gets it. */
+async function takeStage(action: Action, revision: number, { certificate, days, now }: Stage): Promise<boolean> {
+  const { alertRevision, fingerprint, days: told, takenAt, deliveredAt } = alertCertificateNotices;
+  const at = new Date(now);
+  // A line in the log has nothing to wait for.
+  const row = { alertRevision: revision, fingerprint: certificate.fingerprint, days, takenAt: at, deliveredAt: action.actionType === 'LOG' ? at : null };
+  const lost = and(isNull(deliveredAt), lte(takenAt, new Date(now - RESEND_AFTER_MS)));
   const taken = await db.insert(alertCertificateNotices)
-    .values({ alertId: alert.id, certificateId: certificate.id, ...row })
+    .values({ actionId: action.id, certificateId: certificate.id, ...row })
     .onConflictDoUpdate({
-      target: [alertCertificateNotices.alertId, alertCertificateNotices.certificateId],
+      target: [alertCertificateNotices.actionId, alertCertificateNotices.certificateId],
       set: row,
-      setWhere: sql`${alertRevision} <> ${alert.revision} OR ${fingerprint} <> ${certificate.fingerprint} OR ${told} > ${days}`,
+      // A check that read the alert before its last change takes nothing.
+      setWhere: and(lte(alertRevision, revision), or(lt(alertRevision, revision), ne(fingerprint, certificate.fingerprint), gt(told, days), lost))!,
     })
-    .returning({ alertId: alertCertificateNotices.alertId });
+    .returning({ actionId: alertCertificateNotices.actionId });
   return taken.length > 0;
 }
 
+async function actionsToTell({ id, revision, actions }: EnabledAlert, stage: Stage): Promise<ReadonlySet<string>> {
+  const taken = new Set<string>();
+  for (const action of actions) {
+    const result = await tryCatch(takeStage(action, revision, stage));
+    if (!result.ok) logger.error({ alertId: id, certificateId: stage.certificate.id, ...errorInfo(result.error) }, 'Whether an alert has told of a certificate could not be read or written: it is tried again at the next check');
+    else if (result.value) taken.add(action.id);
+  }
+  return taken;
+}
+
 export class CertificateNoticeService {
-  /** Each is given out once: the caller must send it. */
-  static async takeDue(now: number): Promise<Result<readonly DueNotice[]>> {
+  /** Each is given out once, and again when it is not known half an hour later that it arrived. `runs`: whether a channel is deployed in this process. */
+  static async takeDue(now: number, runs: (channelId: string) => boolean): Promise<Result<readonly DueNotice[]>> {
     return tryCatch(async () => {
-      // One without an action would count as told, and then say nothing once it has one.
-      const alerts = valueOrThrow(await AlertService.listEnabled()).filter(({ trigger, actions }) => trigger.type === 'CERTIFICATE_EXPIRY' && actions.length > 0);
+      const alerts = valueOrThrow(await AlertService.listEnabled()).filter(({ trigger }) => trigger.type === 'CERTIFICATE_EXPIRY');
       if (alerts.length === 0) return [];
-      const uses = await readUses();
+      const uses = await readUses(runs);
       const expiring = valueOrThrow(await CertificateService.getExpiring(CERTIFICATE_NOTICE_DAYS[0]));
       const due: DueNotice[] = [];
       for (const enabled of alerts) {
@@ -144,9 +171,9 @@ export class CertificateNoticeService {
           const use = coveredBy(alert, uses.get(certificate.id));
           const days = dueStage(certificate.notAfter, now);
           if (use === null || days === null) continue;
-          const taken = await tryCatch(takeStage(enabled, certificate, days));
-          if (!taken.ok) logger.error({ alertId: alert.id, certificateId: certificate.id, ...errorInfo(taken.error) }, 'Whether an alert has told of a certificate could not be read or written: it is tried again at the next check');
-          else if (taken.value) due.push({ alert, notice: noticeOf(certificate, use, now) });
+          const stage: Stage = { certificate, days, now };
+          const taken = await actionsToTell(enabled, stage);
+          if (taken.size > 0) due.push({ alert: { ...alert, actions: alert.actions.filter(({ id }) => taken.has(id)) }, notice: noticeOf(stage, use) });
         }
       }
       return due;

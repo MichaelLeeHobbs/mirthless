@@ -102,13 +102,16 @@ Each is sent once until things are back to normal, or again at each re-alert int
 
 ## Alert before a certificate expires
 
-Add an alert with the trigger **A certificate expires soon** (D-661), for every channel or for some. It is sent 30 days before a certificate expires, again 7 days before, and once it has expired: once each, also after a restart, and one alert for all the channels that use the certificate. The text names them and says what to do. Replacing the certificate ends it, and the new one begins again.
+Add an alert with the trigger **A certificate expires soon** (D-661), for every channel or for some. It is sent 30 days before a certificate expires, again 7 days before, and once it has expired: once each, also after a restart, and one alert for all the channels that use the certificate. The text names them and says what to do. A certificate that was replaced begins again.
 
-- **What it covers:** a certificate of the Certificates page that an enabled connector of a deployed channel uses, a stopped channel too. An alert on every channel also covers the CA that the alert email trusts.
+**Deploy the channels after you replace a certificate.** A channel goes on with the old one until it is deployed again or the server restarts, and this alert no longer tells of the old one, because the store does not have it any more.
+
+- **What it covers:** a certificate of the Certificates page that an enabled connector of a deployed channel uses, a stopped channel too. An alert on every channel also covers the CA that the alert email trusts. Settings that name a certificate through the configuration map count with the value it has now.
 - **What it does not:** the PEM text in a TCP/MLLP connector, a certificate that the operating system or `NODE_EXTRA_CA_CERTS` trusts, the certificate of a reverse proxy in front of this server, and the one that a partner's server shows. Where the store holds a chain, only its first certificate counts.
-- **A new alert** says at once what is already due: for a certificate with 5 days left it sends one alert, not two.
-- **Checked** at start and every hour. An ERROR line, `The certificates could not be checked for the alerts on them`, means that these alerts are blind until a later check succeeds.
-- In a webhook, `${link}` opens the Certificates page, and `${dedupKey}` is the same for one alert and certificate. Nothing is sent when it is over, so close an incident in PagerDuty yourself.
+- **A new alert, and one that was changed,** says at once what is already due: for a certificate with 5 days left it sends one alert, not two.
+- **One that did not arrive** is sent again at a check at least half an hour later, until it does. Each action counts by itself: an email that arrived is not repeated for a webhook that did not. Until then the alert is marked **Not delivered**, and each failure is an event.
+- **Checked** when the channels are deployed at a start, and every hour. An ERROR line, `The certificates could not be checked for the alerts on them`, means that these alerts are blind until a later check succeeds.
+- In a webhook, `${link}` opens the Certificates page, and `${dedupKey}` is another for each of the three times, because PagerDuty calls nobody for an incident that is still open. Nothing is sent when it is over, so close the incidents yourself.
 
 ## Send an alert to a paging or chat service
 
@@ -122,10 +125,10 @@ Add an action of the type **Webhook** to an alert (D-528). It needs `CONTENT_ENC
 | A program of your own | Any but a loopback or other reserved address | **Headers** for a token, or **Signing secret** |
 
 - **Patient data.** `${summary}` says where a message failed, or what an alert on a queue, a failure rate or a silence found. It holds no text of a message. `${errorMessage}` can, so it works only with **Include the error text** on. Leave that off for a service you have no agreement with for patient data. The names of the alert and the channel are sent too.
-- **`${link}`** opens the channel's messages at `FRONTEND_URL`, for someone who can reach and sign in to this server.
+- **`${link}`** opens the channel's messages, or for an alert on certificates the Certificates page, at `FRONTEND_URL`, for someone who can reach and sign in to this server.
 - **Addresses.** Private networks are allowed. Loopback, link-local and cloud metadata addresses are refused. An address in the URL is checked when you save, and a name each time an alert is sent, so check a new webhook with a first alert. For a service on the same machine, use its LAN address: its name often leads to a loopback one. A redirect is not followed. A certificate that the Node runtime does not trust is refused; add the CA with `NODE_EXTRA_CA_CERTS`. Behind a proxy (`NODE_USE_ENV_PROXY`) the check sees only the proxy's address: write a proxy on this machine as `127.0.0.1`, because the name `localhost` is refused.
 - **Secrets.** The URL, header values, key and signing secret are stored encrypted and never shown again, also not in a backup. A saved one stays when you leave its field empty, but only while the scheme, host and port stay the same. After a change of `CONTENT_ENCRYPTION_KEY` enter them again: until then each alert ends in the mark **Not delivered**, which says so.
-- **Second copies.** One that the service took and did not answer in time is sent again. PagerDuty puts alerts with the same `${dedupKey}` together, which is the same for one alert and channel.
+- **Second copies.** One that the service took and did not answer in time is sent again. PagerDuty puts alerts with the same `${dedupKey}` together, which is the same for one alert and channel, or for one alert and one of the three times that it tells of a certificate.
 
 An alert on a queue, a failure rate or a silence can also send when it is over: turn on **Also send when it is over** (D-529). The request has the same body, with `${event}` as `resolve` in place of `trigger` and the same `${dedupKey}`. The body for PagerDuty uses both, so the incident closes by itself. A body without `${event}` reads the same both times. Nothing is sent, and the incident stays open until someone closes it, when:
 

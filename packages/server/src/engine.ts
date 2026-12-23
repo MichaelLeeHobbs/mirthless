@@ -675,6 +675,7 @@ export class EngineManager {
     AlertService.onChange(() => {
       this.alertChanges += 1;
       void this.refreshAlerts();
+      if (this.certificateTimer !== undefined) void this.checkCertificates();
     });
     this.sandbox = new ProcessSandboxExecutor({
       collections: createCollectionBridge(),
@@ -1307,7 +1308,7 @@ export class EngineManager {
 
   /** Never rejects. */
   async checkCertificates(now: number = Date.now()): Promise<void> {
-    const due = await CertificateNoticeService.takeDue(now);
+    const due = await CertificateNoticeService.takeDue(now, (channelId) => this.getRuntime(channelId) !== undefined);
     if (!due.ok) {
       logger.error(errorInfo(due.error), 'The certificates could not be checked for the alerts on them: it is tried again in an hour');
       return;

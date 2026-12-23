@@ -64,11 +64,11 @@ export const alertDeliveries = pgTable('alert_deliveries', {
   index('alert_deliveries_action_id_idx').on(table.actionId),
 ]);
 
-/** What an alert last said of a certificate, so that no check and no restart says it again (D-661). */
+/** What each action of an alert last said of a certificate, so that no check and no restart says it again (D-661). */
 export const alertCertificateNotices = pgTable('alert_certificate_notices', {
-  alertId: uuid('alert_id')
+  actionId: uuid('action_id')
     .notNull()
-    .references(() => alerts.id, { onDelete: 'cascade' }),
+    .references(() => alertActions.id, { onDelete: 'cascade' }),
   certificateId: uuid('certificate_id')
     .notNull()
     .references(() => certificates.id, { onDelete: 'cascade' }),
@@ -78,9 +78,12 @@ export const alertCertificateNotices = pgTable('alert_certificate_notices', {
   fingerprint: varchar('fingerprint', { length: 95 }).notNull(),
   /** One of CERTIFICATE_NOTICE_DAYS. */
   days: integer('days').notNull(),
-  sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  /** When a check gave it out to be sent. */
+  takenAt: timestamp('taken_at', { withTimezone: true }).notNull(),
+  /** Null: it is not known to have arrived, so a later check gives it out again. */
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }),
 }, (table) => [
-  primaryKey({ columns: [table.alertId, table.certificateId] }),
+  primaryKey({ columns: [table.actionId, table.certificateId] }),
 ]);
 
 export type Alert = typeof alerts.$inferSelect;

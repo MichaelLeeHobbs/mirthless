@@ -174,7 +174,7 @@ describe('dispatchActions', () => {
 
 describe('dispatchCertificateNotice', () => {
   const notice = {
-    certificateId: 'cert-1', summary: 'The certificate "lab" expires in 7 days', text: 'The certificate "lab" expires in 7 days. It is used by the channels ADT and Lab.',
+    certificateId: 'cert-1', occasion: 'cert-1:7', summary: 'The certificate "lab" expires in 7 days', text: 'The certificate "lab" expires in 7 days. It is used by the channels ADT and Lab.',
     usedBy: { ids: 'ch-1, ch-2', names: 'ADT and Lab' }, timestamp: 1709337600000,
   };
 
@@ -190,7 +190,7 @@ describe('dispatchCertificateNotice', () => {
     const sent = deliver.mock.calls.map(([delivery]) => delivery);
     expect(sent.map(({ action }) => action.id)).toEqual(['a1', 'a2']);
     expect(sent[0]).toMatchObject({
-      channelId: null, certificateId: 'cert-1', cleared: false, subject: 'Alert: Test Alert', body: `Alert: Test Alert\n${notice.text}\nTime: 2024-03-02T00:00:00.000Z`,
+      channelId: null, certificateId: 'cert-1', occasion: 'cert-1:7', cleared: false, subject: 'Alert: Test Alert', body: `Alert: Test Alert\n${notice.text}\nTime: 2024-03-02T00:00:00.000Z`,
     });
   });
 
