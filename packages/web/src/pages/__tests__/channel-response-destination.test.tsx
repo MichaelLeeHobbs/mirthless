@@ -147,7 +147,7 @@ describe('CHAN-EDIT-08: choosing the destination a channel answers from', () => 
   });
 });
 
-describe('CHAN-EDIT-08: a rename of that destination', () => {
+describe('CHAN-EDIT-09: a rename of that destination', () => {
   it('keeps the choice, also while the typed name is that of another one', async () => {
     await open(FROM_LAB);
     tab('Destinations');
@@ -156,6 +156,19 @@ describe('CHAN-EDIT-08: a rename of that destination', () => {
     expect(shown()).toBe('Main lab');
     expect(await saved()).toMatchObject({ responseConnectorName: 'Main lab' });
     expect(shown()).toBe('Main lab');
+  });
+
+  it('keeps the choice after a save during which another one had its name', async () => {
+    await open({ ...FROM_LAB, destinations: [destination('d2', 'Clinic'), destination('d1', 'Lab')] });
+    tab('Destinations');
+    rename('Lab');
+    expect(await saved()).toMatchObject({ responseConnectorName: 'Lab' });
+
+    rename('Clinic');
+
+    tab('Source');
+    expect(shown()).toBe('Lab');
+    expect(await saved()).toMatchObject({ responseConnectorName: 'Lab', destinations: [{ id: 'd2', name: 'Clinic' }, { id: 'd1', name: 'Lab' }] });
   });
 
   it('is followed while another mode is set, so the choice is there when the mode comes back', async () => {
@@ -183,7 +196,7 @@ describe('CHAN-EDIT-08: a rename of that destination', () => {
   });
 });
 
-describe('CHAN-EDIT-09: a problem with that destination', () => {
+describe('CHAN-EDIT-10: a problem with that destination', () => {
   it('is shown at once when it is removed, on the tab where that is done and at the choice', async () => {
     await open(FROM_LAB);
     tab('Destinations');
@@ -209,6 +222,12 @@ describe('CHAN-EDIT-09: a problem with that destination', () => {
     expect(shown()).toBe('Lab (not in this channel)');
     // Nothing else is saved in its place: the deploy refuses the name.
     expect(await saved()).toMatchObject({ responseConnectorName: 'Lab' });
+
+    tab('Destinations');
+    rename('Lab');
+    tab('Source');
+    expect(shown()).toBe('Lab');
+    expect(screen.queryByText(/does not deploy/)).toBeNull();
   });
 
   it.each([
@@ -224,13 +243,11 @@ describe('CHAN-EDIT-09: a problem with that destination', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('is shown when two have its name: the server answers from the first', async () => {
-    await open(FROM_LAB);
-    tab('Destinations');
-    press('move destination down');
-    fireEvent.click(screen.getByText('Clinic'));
-    rename('Lab');
+  it('is shown when two have its name, and the stored one is the first, which the server uses', async () => {
+    await open({ ...FROM_LAB, destinations: [destination('d1', 'Lab', { enabled: false }), destination('d2', 'Lab')] });
     expect(problem()).toContain('More than one destination is named "Lab"');
+    tab('Source');
+    expect(shown()).toBe('Lab (disabled)');
   });
 
   it('is not shown with another response mode', async () => {

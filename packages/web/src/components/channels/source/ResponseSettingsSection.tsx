@@ -63,7 +63,7 @@ function ResponseDestinationField({ control, destinations }: ResponseDestination
           if (picked) field.onChange({ id: picked.id, name: picked.name });
         }}
         error={problem?.severity === 'error'}
-        helperText={problem === null ? 'The sender gets the answer this destination got.' : problem.severity === 'error' && blocked}
+        helperText={problem === null ? "The channel's response is the answer this destination got." : problem.severity === 'error' && blocked}
         sx={{ mt: 2, maxWidth: 560 }}
       >
         {missing && <MenuItem value={MISSING} disabled>{choice.name} (not in this channel)</MenuItem>}

@@ -25,8 +25,10 @@ export const NO_RESPONSE_DESTINATION: ResponseDestination = { id: '', name: '' }
 const named = <D extends Destination>(name: string, destinations: readonly D[]): D | undefined =>
   (name === '' ? undefined : destinations.find((d) => d.name === name));
 
-export function storedResponseDestination(name: string | null, destinations: readonly Destination[]): ResponseDestination {
-  return { id: named(name ?? '', destinations)?.id ?? '', name: name ?? '' };
+/** `heldId`: the destination the editor had chosen, which of two with the name is still the choice. */
+export function storedResponseDestination(name: string | null, destinations: readonly Destination[], heldId = ''): ResponseDestination {
+  const held = destinations.find((d) => d.id === heldId && d.name === name);
+  return { id: (held ?? named(name ?? '', destinations))?.id ?? '', name: name ?? '' };
 }
 
 /** The choice with the name its destination has now. One whose destination is gone keeps the name it had. */
@@ -47,7 +49,7 @@ export function responseDestinationProblem(choice: ResponseDestination, destinat
     return { severity: 'error', text: `${missing} Without one the channel does not deploy.` };
   }
   if (destinations.filter((d) => d.name === chosen.name).length > 1) {
-    return { severity: 'warning', text: `More than one destination is named "${chosen.name}", and the sender gets the answer of the first. Give each its own name.` };
+    return { severity: 'warning', text: `More than one destination is named "${chosen.name}", and the channel uses only the first. Give each its own name.` };
   }
   const unanswered = (why: string): ResponseDestinationProblem =>
     ({ severity: 'warning', text: `"${chosen.name}" ${why}. The sender gets only what the source answers by itself.` });

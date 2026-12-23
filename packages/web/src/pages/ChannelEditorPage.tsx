@@ -225,7 +225,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
       sourceConnectorProperties: channel.sourceConnectorProperties,
       initialState: channel.initialState,
       responseMode: channel.responseMode,
-      responseDestination: storedResponseDestination(channel.responseConnectorName, channel.destinations),
+      responseDestination: storedResponseDestination(channel.responseConnectorName, channel.destinations, getValues('responseDestination').id),
     });
 
     setDestinations(channel.destinations.map((d) => {
@@ -317,7 +317,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     }
 
     setExtraDirty(false);
-  }, [reset]);
+  }, [reset, getValues]);
 
   // Unsaved edits stay, with the revision they were made on: their save then gets the server's conflict instead of undoing
   // someone else's change unseen (D-441). After a save this brings the ids the server gave new destinations.
@@ -564,9 +564,10 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
             revision,
           },
         });
-        // What was sent, not the answer, which masks the credentials.
-        reset({ ...data, responseDestination: storedResponseDestination(responseConnectorName, updated.destinations) });
         // They come in the order sent. A new one sent again under its temporary id would be another destination.
+        const chosenId = updated.destinations[destinations.findIndex((d) => d.id === choice.id)]?.id;
+        // What was sent, not the answer, which masks the credentials.
+        reset({ ...data, responseDestination: storedResponseDestination(responseConnectorName, updated.destinations, chosenId) });
         setDestinations((sent) => sent.map((d, i) => {
           const stored = updated.destinations[i];
           return stored ? { ...d, id: stored.id, metaDataId: stored.metaDataId } : d;

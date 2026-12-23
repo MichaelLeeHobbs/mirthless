@@ -23,15 +23,30 @@ async function save(page: Page): Promise<string | null> {
   return (await getData<{ responseConnectorName: string | null }>(api, `/channels/${id}`)).responseConnectorName;
 }
 
+async function openSource(page: Page, changes: Record<string, unknown>): Promise<void> {
+  ({ id } = await postData<{ id: string }>(api, '/channels', {
+    name: CHANNEL, enabled: true, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2',
+    sourceConnectorType: 'TCP_MLLP', sourceConnectorProperties: { host: '127.0.0.1', port: MLLP_PORT, responseMode: 'PASSTHROUGH' },
+    destinations: [answering('Archive', 'from the archive'), answering('Lab', 'from the lab')],
+    ...changes,
+  }));
+  await login(page);
+  await page.goto(`/channels/${id}`);
+  await page.getByRole('tab', { name: 'Source' }).click();
+}
+
+async function choose(page: Page, name: string): Promise<void> {
+  await page.getByRole('combobox', { name: 'Response Destination' }).click();
+  await page.getByRole('option', { name }).click();
+}
+
 test.describe('The destination a channel answers from', () => {
   test.beforeAll(async () => {
     api = await adminApi();
+  });
+
+  test.beforeEach(async () => {
     await removeChannelsNamed(api, CHANNEL);
-    ({ id } = await postData<{ id: string }>(api, '/channels', {
-      name: CHANNEL, enabled: true, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2',
-      sourceConnectorType: 'TCP_MLLP', sourceConnectorProperties: { host: '127.0.0.1', port: MLLP_PORT, responseMode: 'PASSTHROUGH' },
-      destinations: [answering('Archive', 'from the archive'), answering('Lab', 'from the lab')],
-    }));
   });
 
   test.afterAll(async () => {
@@ -39,16 +54,12 @@ test.describe('The destination a channel answers from', () => {
     await api?.dispose();
   });
 
-  test('is chosen on the Source tab, follows a rename, and is said to be missing once it is removed', async ({ page }) => {
-    await login(page);
-    await page.goto(`/channels/${id}`);
-    await page.getByRole('tab', { name: 'Source' }).click();
+  test('CHAN-EDIT-08, CHAN-EDIT-09: is chosen on the Source tab, follows a rename, and gives the sender its answer', async ({ page }) => {
+    await openSource(page, {});
     // The MLLP source has a Response Mode of its own, above the channel's.
     await page.getByRole('combobox', { name: 'Response Mode' }).last().click();
     await page.getByRole('option', { name: /^Destination/ }).click();
-    const choice = page.getByRole('combobox', { name: 'Response Destination' });
-    await choice.click();
-    await page.getByRole('option', { name: 'Lab' }).click();
+    await choose(page, 'Lab');
     expect(await save(page)).toBe('Lab');
 
     await page.getByRole('tab', { name: 'Destinations' }).click();
@@ -58,18 +69,18 @@ test.describe('The destination a channel answers from', () => {
 
     await deployAndStart(api, id);
     expect(await sendMllpMessage(MLLP_PORT, MESSAGE)).toBe('from the lab');
+  });
 
-    await page.reload();
-    await page.getByRole('tab', { name: 'Source' }).click();
-    await expect(choice).toHaveText('Main lab');
+  test('CHAN-EDIT-10: is shown as an API client set it, and as missing once it is removed', async ({ page }) => {
+    await openSource(page, { responseMode: 'DESTINATION', responseConnectorName: 'Lab' });
+    await expect(page.getByRole('combobox', { name: 'Response Destination' })).toHaveText('Lab');
 
     await page.getByRole('tab', { name: 'Destinations' }).click();
-    await page.getByRole('button', { name: /^Main lab/ }).click();
+    await page.getByRole('button', { name: /^Lab/ }).click();
     await page.getByRole('button', { name: 'remove destination' }).click();
-    await expect(page.getByText('no destination "Main lab"')).toBeVisible();
+    await expect(page.getByText('no destination "Lab"')).toBeVisible();
     await page.getByRole('button', { name: 'Choose' }).click();
-    await choice.click();
-    await page.getByRole('option', { name: 'Archive' }).click();
+    await choose(page, 'Archive');
     await expect(page.getByText(/does not deploy/)).toBeHidden();
     expect(await save(page)).toBe('Archive');
   });

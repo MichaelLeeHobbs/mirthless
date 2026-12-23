@@ -13,8 +13,9 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 | CHAN-EDIT-05 | A cloned channel shall start disabled and shall have every setting, script, filter, transformer and code template library of the channel it was cloned from, its storage and encryption settings included. | P2 | Test | Proposed |
 | CHAN-EDIT-06 | The system shall refuse to delete a channel while it is deployed. | P1 | Test | Proposed |
 | CHAN-EDIT-07 | The system shall refuse to give two channels that are not deleted the same name, whether by create, rename, clone, import or restore. | P2 | Test | Proposed |
-| CHAN-EDIT-08 | The channel editor shall let a user choose, from the channel's own destinations, the one whose answer the sender gets, and shall keep that choice when the destination is renamed. | P1 | Test | Proposed |
-| CHAN-EDIT-09 | When the destination a channel is set to answer from is missing, disabled, always queued or not the only one of its name, the channel editor shall say so before the channel is deployed. | P2 | Test | Proposed |
+| CHAN-EDIT-08 | The channel editor shall let a user choose, from the channel's own destinations, the one whose answer the sender gets. | P1 | Test | Proposed |
+| CHAN-EDIT-09 | When a user renames the destination a channel is set to answer from, the channel editor shall keep the channel set to that destination. | P1 | Test | Proposed |
+| CHAN-EDIT-10 | When the destination a channel is set to answer from is missing, disabled, always queued or not the only one of its name, the channel editor shall say so before the channel is deployed. | P2 | Test | Proposed |
 
 - CHAN-EDIT-01: source: docs/user/capabilities.md "Create, edit, clone and delete channels" (Yes). That a save is all or nothing is from the code and its tests.
 - CHAN-EDIT-02: source: docs/design/01-core-models.md resolved decision 4; D-328 (enabling and an overwriting import raise the revision); docs/design/18-voice-of-the-user.md UI6. The general rule for a save made against an older version is in the REST API area.
@@ -24,7 +25,8 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 - CHAN-EDIT-06: source: D-190; issue #397 (an ID in capitals gets past the check; IDs in any letter case are the REST API area's).
 - CHAN-EDIT-07: source: code and its tests only for create and rename. Conflict: D-308 says channel names are not unique, and an import or restore does not check them. #202 shows what two channels of one name look like to a user.
 - CHAN-EDIT-08: source: #711, D-512; docs/design/06-web-admin.md "Source Tab" (destination selector). What the sender gets is PIPE-RSP-03.
-- CHAN-EDIT-09: source: #711, D-512. The deploy refuses only a missing one (PIPE-RSP-03).
+- CHAN-EDIT-09: source: #711 ("the choice kept when a destination is renamed"), D-512.
+- CHAN-EDIT-10: source: #711, D-512. The deploy refuses only a missing one (PIPE-RSP-03).
 
 ## Deployment (DEP)
 
