@@ -85,7 +85,11 @@ const answerSchema = z.strictObject({
   error: z.string().min(1).optional(),
   /** Of an ERROR: no queue sends it again. */
   final: z.boolean().default(false),
-}).refine((a) => a.status === 'ERROR' || (a.error === undefined && !a.final), { message: 'Only an ERROR has an error or is final' });
+  /** Of an HTTP or FHIR destination, for the scripts that read them (D-582). Header names are in lower case. */
+  statusCode: z.number().int().min(100).max(599).optional(),
+  headers: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
+}).refine((a) => a.status === 'ERROR' || (a.error === undefined && !a.final), { message: 'Only an ERROR has an error or is final' })
+  .refine((a) => a.status === 'SENT' || (a.statusCode === undefined && a.headers === undefined), { message: 'Scripts read a status code and headers of a SENT only' });
 
 export function oncePerDestination(entries: ReadonlyArray<{ readonly metaDataId: number }>): boolean {
   return new Set(entries.map((entry) => entry.metaDataId)).size === entries.length;

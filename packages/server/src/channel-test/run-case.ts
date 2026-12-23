@@ -35,12 +35,20 @@ export interface TestedChannel {
   }>;
 }
 
+/** A stored message that goes through the channel again. */
+export interface ReplayOf {
+  readonly messageId: number;
+  readonly correlationId: string;
+}
+
 /** Plain data: it goes to another process. */
 export interface CaseJob {
   readonly channel: TestedChannel;
   readonly program: ChannelProgram;
   readonly case: ChannelTestCase;
   readonly httpAllowedHosts: readonly string[];
+  /** The case is then made from it, with the server's own global map. */
+  readonly replayOf?: ReplayOf;
 }
 
 const SERVER_ID = 'test';
@@ -82,18 +90,20 @@ class CaseRun {
   private readonly unanswered = new Set<number>();
   private readonly logs: TestLogLine[] = [];
   private readonly correlationId: string;
+  private readonly messageId: number;
   private readonly signal = new AbortController().signal;
 
   constructor(private readonly job: CaseJob) {
     const { channel, case: given } = job;
     const { sourceMap, maps, calls, time } = given;
-    this.correlationId = typeof sourceMap['correlationId'] === 'string' ? sourceMap['correlationId'] : uuidFrom('correlation id');
+    this.messageId = job.replayOf?.messageId ?? TEST_MESSAGE_ID;
+    this.correlationId = job.replayOf?.correlationId ?? (typeof sourceMap['correlationId'] === 'string' ? sourceMap['correlationId'] : uuidFrom('correlation id'));
     this.calls = new CaseCalls(calls);
     this.sandbox = new CaseSandbox({
       calls: this.calls, now: Date.parse(time), httpAllowedHosts: job.httpAllowedHosts, scriptTimeoutMs: channel.scriptTimeoutSeconds * 1_000,
     });
     this.program = this.sandbox.place(job.program);
-    this.store = new CaseStore({ ...channel, correlationId: this.correlationId });
+    this.store = new CaseStore({ ...channel, messageId: this.messageId, correlationId: this.correlationId });
     this.maps = { gcm: new GlobalChannelMap(), globalMap: this.globalMap, configMap: Object.freeze({ ...maps.configuration }) };
   }
 
@@ -124,8 +134,8 @@ class CaseRun {
       const ran = await runChannelScript(this.sandbox, script, this.scriptChannel, this.maps, { content: '' }, {}, this.scriptLog({ channelId: channel.id, script: name }));
       if (!ran.ok) return `The ${name.toLowerCase()} script failed: ${ran.error.message}`;
     }
-    // What the case gives wins over what the scripts put there.
-    this.setGlobalMap();
+    // What a case gives wins over what the scripts put there. Of the server's own map, that would hide what a change of them changes.
+    if (this.job.replayOf === undefined) this.setGlobalMap();
     this.maps.gcm.applyChanges({}, maps.globalChannel);
     const { sentAs } = sentTypes(this.program);
     for (const [metaDataId, script] of this.program.destinationScripts) {
@@ -180,8 +190,8 @@ class CaseRun {
       this.unanswered.add(metaDataId);
       return { status: 'SENT', content: '' };
     }
-    const { status, content, error, final } = given;
-    if (status === 'SENT') return { status, content };
+    const { status, content, error, final, statusCode, headers } = given;
+    if (status === 'SENT') return { status, content, ...(statusCode === undefined ? {} : { statusCode }), ...(headers === undefined ? {} : { headers }) };
     return { status, content, ...(error === undefined ? {} : { errorMessage: error }), ...(final ? { final } : {}) };
   }
 
@@ -199,7 +209,7 @@ class CaseRun {
     const outcome = isHandedOn(sourceMap) ? toHandOffOutcome : toSourceOutcome;
     // Its sender was answered before any of this.
     const reply: SourceDispatchOutcome = onReceipt
-      ? { messageId: TEST_MESSAGE_ID, status: 'PROCESSED', queued: true }
+      ? { messageId: this.messageId, status: 'PROCESSED', queued: true }
       : outcome(result.value, channel.responseMode);
     return { reply, processed: result.value, error: null };
   }
@@ -209,10 +219,10 @@ class CaseRun {
     const half = loneSurrogate(input);
     if (half !== null) return { ok: false, value: null, error: new Error(`it holds ${halfCharacter(half)}`) } as Result<never>;
     for (const { metaDataId, contentType, content } of receivedContent(input, sourceMap, program.pipeline.dataType)) {
-      const stored = await this.store.storeContent(channel.id, TEST_MESSAGE_ID, metaDataId, contentType, content);
+      const stored = await this.store.storeContent(channel.id, this.messageId, metaDataId, contentType, content);
       if (!stored.ok) return stored;
     }
-    return ok({ messageId: TEST_MESSAGE_ID, correlationId: this.correlationId });
+    return ok({ messageId: this.messageId, correlationId: this.correlationId });
   }
 
   /** Once, and not again for one that was tried and failed: when that is sent depends on the partner. */

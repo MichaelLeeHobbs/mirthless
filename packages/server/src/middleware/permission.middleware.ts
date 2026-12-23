@@ -133,6 +133,13 @@ export function permissionsOfGuard(handler: unknown): readonly Permission[] | un
   return typeof handler === 'function' ? guardPermissions.get(handler) : undefined;
 }
 
+const needAll = new WeakSet();
+
+/** Whether the guard needs each of its permissions, and not any one of them. */
+export function guardNeedsAll(handler: unknown): boolean {
+  return typeof handler === 'function' && needAll.has(handler);
+}
+
 type Guard = (req: Request, res: Response, next: NextFunction) => void;
 
 /** On a route that names a channel, the permission must be held on that channel, not merely somewhere. */
@@ -170,11 +177,13 @@ export function requirePermission(...permissions: readonly Permission[]): Guard 
 
 /** Needs every one of `permissions`; on a route that names a channel, held on that channel. */
 export function requireAllPermissions(...permissions: readonly Permission[]): Guard {
-  return guard(
+  const check = guard(
     permissions,
     (held) => permissions.every((p) => holdsPermission(held, p)),
     (grants, groupIds) => permissions.every((p) => can(grants, p, { groupIds })),
   );
+  needAll.add(check);
+  return check;
 }
 
 /**

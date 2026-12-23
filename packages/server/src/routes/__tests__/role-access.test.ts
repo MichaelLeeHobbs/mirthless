@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import type { Permission } from '@galvanigraph/core-models';
-import { permissionsOfGuard, requirePermission } from '../../middleware/permission.middleware.js';
+import { guardNeedsAll, permissionsOfGuard, requirePermission } from '../../middleware/permission.middleware.js';
 import { walkApiRoutes, isPublic, SESSION_ONLY_ROUTES, type ApiRoute, type WalkedRoute } from './api-routes.js';
 import { ROUTE_TREE_LOAD_MS } from '../../../test/time-budgets.js';
 import { MessageController } from '../../controllers/message.controller.js';
@@ -32,6 +32,8 @@ import { CrossChannelSearchController } from '../../controllers/cross-channel-se
 interface Endpoint extends ApiRoute {
   /** The permission docs/user/access-control.md says guards it. */
   readonly permission: Permission;
+  /** Needed too. */
+  readonly also?: Permission;
   readonly handler: unknown;
 }
 
@@ -49,6 +51,8 @@ const ENDPOINTS: readonly Endpoint[] = [
   { method: 'POST', path: `${C}/messages/bulk-reprocess`, permission: 'messages:reprocess', handler: MessageReprocessController.bulkReprocess },
   { method: 'POST', path: `${C}/messages/:msgId/connectors/:metaDataId/resend`, permission: 'messages:reprocess', handler: MessageReprocessController.resend },
   { method: 'POST', path: `${C}/send-message`, permission: 'channels:deploy', handler: DeploymentController.sendMessage },
+  { method: 'POST', path: `${C}/replay`, permission: 'channels:write', also: 'messages:read', handler: ChannelTestController.replay },
+  { method: 'POST', path: `${C}/replay/:msgId`, permission: 'channels:write', also: 'messages:read', handler: ChannelTestController.replayOne },
   { method: 'POST', path: `${C}/test-cases/try`, permission: 'channels:write', handler: ChannelTestController.try },
   { method: 'POST', path: `${C}/test-cases`, permission: 'channels:write', handler: ChannelTestController.create },
   { method: 'PUT', path: `${C}/test-cases/:caseId`, permission: 'channels:write', handler: ChannelTestController.replace },
@@ -153,7 +157,8 @@ describe('PHI and destructive endpoints', () => {
   it.each(ENDPOINTS.map((e) => [label(e), e] as const))('%s is guarded as the access doc says', (_name, e) => {
     const route = routes.find(same(e));
     expect(route).toBeDefined();
-    expect(permissionsOfGuard(route?.handlers[0])).toEqual([e.permission]);
+    expect(permissionsOfGuard(route?.handlers[0])).toEqual([e.permission, ...(e.also === undefined ? [] : [e.also])]);
+    expect(guardNeedsAll(route?.handlers[0])).toBe(e.also !== undefined);
     expect(route?.handlers.at(-1)).toBe(e.handler);
   });
 });

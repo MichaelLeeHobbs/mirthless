@@ -1,6 +1,6 @@
 // What came out of a test, beside what its case expects (D-604). The server judges a run with it, and the editor each edit of a case.
 
-import type { ChannelTestResult, ExpectedTestResult, MissingFromCase, TestDifference, TestVerdict } from '@galvanigraph/core-models';
+import type { ChannelTestResult, ExpectedTestResult, MissingFromCase, TestDifference, TestedDestination, TestVerdict } from '@galvanigraph/core-models';
 import { isPlainObject } from './validation.js';
 
 const byName = ([a]: readonly [string, unknown], [b]: readonly [string, unknown]): number => (a < b ? -1 : 1);
@@ -38,6 +38,38 @@ export function testDifferences(expected: ExpectedTestResult, result: ChannelTes
       return [...differing(metaDataId, checks, { ...tested }), ...(unread ? [{ metaDataId, what: 'variables', expected: asJson(variables), actual: null }] : differing(metaDataId, variables, { ...tested.variables }, 'variables.'))];
     }),
     ...differing(null, metadata, result.metadata, 'metadata.'),
+  ];
+}
+
+/** With null for what only `other` has. */
+function withAllOf(given: Given, other: Given): Given {
+  return Object.fromEntries([...new Set([...Object.keys(given), ...Object.keys(other)])].map((name) => [name, Object.hasOwn(given, name) ? given[name] ?? null : null]));
+}
+
+/** What a destination that a version does not have comes to, which is the same as one that is switched off. */
+const NOT_THERE: Omit<TestedDestination, 'metaDataId' | 'name'> = { status: 'NOT_ROUTED', content: null, variables: {}, response: null, error: null };
+
+function destinationDifferences(metaDataId: number, before: ChannelTestResult, after: ChannelTestResult): readonly TestDifference[] {
+  const of = ({ destinations }: ChannelTestResult): typeof NOT_THERE => destinations.find((d) => d.metaDataId === metaDataId) ?? NOT_THERE;
+  const [{ variables: had, ...was }, { variables: has, ...is }] = [of(before), of(after)];
+  const pick = ({ status, content, response, error }: typeof was): Given => ({ status, content, response, error });
+  const variables = had === null || has === null
+    ? differing(metaDataId, { variables: had }, { variables: has })
+    : differing(metaDataId, withAllOf(had, has), has, 'variables.');
+  return [...differing(metaDataId, pick(was), pick(is)), ...variables];
+}
+
+const NO_REPLY = { status: null, response: null, queued: null };
+
+/** All that one version of a channel gives otherwise than another for the same message, but for what its scripts log. `expected` is what `before` has. */
+export function resultDifferences(before: ChannelTestResult, after: ChannelTestResult): readonly TestDifference[] {
+  const numbers = [...new Set([...before.destinations, ...after.destinations].map((d) => d.metaDataId))].sort((a, b) => a - b);
+  const whole = ({ outcome, error, calls }: ChannelTestResult): Given => ({ outcome, error, calls });
+  return [
+    ...differing(null, whole(before), whole(after)),
+    ...differing(null, before.reply ?? NO_REPLY, { ...after.reply }, 'reply.'),
+    ...numbers.flatMap((n) => destinationDifferences(n, before, after)),
+    ...differing(null, withAllOf(before.metadata, after.metadata), after.metadata, 'metadata.'),
   ];
 }
 

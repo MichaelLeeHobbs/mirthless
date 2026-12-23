@@ -10,13 +10,14 @@ import {
   idSchema,
   createTestCaseSchema,
   replaceTestCaseSchema,
+  replaySchema,
   runTestCasesQuerySchema,
   runTestCasesSchema,
   tryTestCaseSchema,
 } from '@galvanigraph/core-models';
 import { ChannelController } from '../controllers/channel.controller.js';
 import { ChannelGroupController } from '../controllers/channel-group.controller.js';
-import { requirePermission, scopeToChannel } from '../middleware/permission.middleware.js';
+import { requireAllPermissions, requirePermission, scopeToChannel } from '../middleware/permission.middleware.js';
 import { testRunRateLimiter } from '../middleware/rate-limit.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { ChannelTestController } from '../controllers/channel-test.controller.js';
@@ -24,6 +25,8 @@ import { ChannelTestController } from '../controllers/channel-test.controller.js
 const uuidParamsSchema = z.object({
   id: idSchema,
 });
+
+const messageParamsSchema = uuidParamsSchema.extend({ msgId: z.coerce.number().int().positive() });
 
 const testCaseParamsSchema = uuidParamsSchema.extend({ caseId: idSchema });
 
@@ -82,6 +85,23 @@ router.post(
   testRunRateLimiter,
   validate({ params: uuidParamsSchema, query: runTestCasesQuerySchema, body: runTestCasesSchema }),
   ChannelTestController.runSaved
+);
+
+// Runs the channel's code, as a test does, and gives what comes out of stored messages (D-607).
+router.post(
+  '/:id/replay',
+  requireAllPermissions('channels:write', 'messages:read'),
+  testRunRateLimiter,
+  validate({ params: uuidParamsSchema, body: replaySchema }),
+  ChannelTestController.replay
+);
+
+router.post(
+  '/:id/replay/:msgId',
+  requireAllPermissions('channels:write', 'messages:read'),
+  testRunRateLimiter,
+  validate({ params: messageParamsSchema }),
+  ChannelTestController.replayOne
 );
 
 router.get(

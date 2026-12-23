@@ -6,7 +6,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Server } from 'node:http';
-import { CONTENT_TYPE, channelTestCaseSchema, createChannelSchema, type ChannelTestCaseInput, type ChannelTestResult, type TriedTestCase } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, channelTestCaseSchema, createChannelSchema, updateChannelSchema, type ChannelReplay, type ChannelTestCaseInput, type ChannelTestResult, type ReplayedMessage, type ReplayedMessageDetail, type TriedTestCase } from '@galvanigraph/core-models';
 import {
   adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, userWithRole, WAIT,
   type ServerModules, type TestActor,
@@ -21,6 +21,7 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
   let actor: TestActor;
   let deployment: typeof import('../../src/services/deployment.service.js').DeploymentService;
   let tests: typeof import('../../src/services/channel-test.service.js').ChannelTestService;
+  let replays: typeof import('../../src/services/channel-replay.service.js').ChannelReplayService;
   let engineMod: typeof import('../../src/engine.js');
   let partner: { readonly server: Server; readonly base: string };
   let api: { readonly server: Server; readonly base: string } | undefined;
@@ -37,6 +38,7 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
     actor = await adminActor(mods.pool);
     ({ DeploymentService: deployment } = await import('../../src/services/deployment.service.js'));
     ({ ChannelTestService: tests } = await import('../../src/services/channel-test.service.js'));
+    ({ ChannelReplayService: replays } = await import('../../src/services/channel-replay.service.js'));
     engineMod = await import('../../src/engine.js');
     const { ResourceService } = await import('../../src/services/resource.service.js');
     unwrap(await ResourceService.create({ name: RESOURCE, description: '', mimeType: 'text/plain', content: 'F=Female' }, actor));
@@ -94,6 +96,20 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
   const javaScript = (script: string): Record<string, unknown> => ({ name: 'Script', connectorType: 'JAVASCRIPT', properties: { script } });
   const step = (script: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({ inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script }], ...over });
   const rule = (script: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({ rules: [{ type: 'JAVASCRIPT', script }], ...over });
+
+  const ALL_MAPS = { configuration: true, globalMap: true };
+
+  /** The replay of one message, once the deployed channel has finished with it. */
+  async function replayed(channelId: string, messageId: number): Promise<ReplayedMessage> {
+    let message: ReplayedMessage | undefined;
+    await vi.waitFor(async () => {
+      const replay = unwrap(await replays.replay(channelId, { messageIds: [messageId] }, ALL_MAPS, new AbortController().signal));
+      expect(replay.settingsChanged).toEqual([]);
+      message = replay.messages[0];
+      expect(message?.reasons).not.toContain('NOT_FINISHED');
+    }, WAIT);
+    return message!;
+  }
 
   interface Outcome {
     readonly reply: Readonly<Record<string, unknown>>;
@@ -223,6 +239,54 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
     expect(saved.reply).toEqual({ status, response: response ?? null, queued: queued === true });
     const { destinations, metadata } = outcomeOf(saved);
     await expect.poll(() => storedOutcome(id, messageId, saved.destinations.map((d) => d.metaDataId))).toEqual({ destinations, metadata });
+
+    const sentSoFar = requests;
+    // What a call gave is not stored with a message.
+    const reasons = (sample.calls ?? []).length > 0 ? ['CALL'] : [];
+    expect(await replayed(id, messageId)).toMatchObject({
+      verdict: reasons.length > 0 ? 'NOT_COMPARABLE' : 'SAME', reasons, differences: [], ...(reasons.length > 0 ? {} : { asStored: true }),
+    });
+    expect(requests).toBe(sentSoFar);
+  });
+
+  it('CHAN-TEST-07: shows what a change of a transformer changes for the messages that came in, and leaves nothing behind', async () => {
+    const { default: app } = await import('../../src/app.js');
+    api ??= await listen(app);
+    const { token } = await userWithRole(mods.pool, 'developer', null);
+    const { token: reader } = await userWithRole(mods.pool, 'viewer', null);
+    const id = await channel({ ...twoPartners(), transformers: [step('msg = msg.toUpperCase();', { metaDataId: 2 })] });
+    unwrap(await deployment.deploy(id, actor));
+    answers = [sent(1), refused(2)];
+    const ids: number[] = [];
+    for (const text of ['one', 'TWO']) {
+      const { messageId } = unwrap(await engineMod.getEngine().sendMessage(id, text));
+      await replayed(id, messageId);
+      ids.push(messageId);
+    }
+    const { revision, transformers } = unwrap(await mods.ChannelService.getById(id));
+    const changed = transformers.map((t) => ({ ...t, metaDataId: null, steps: t.steps.map((s) => ({ ...s, script: 'msg = String(msg);' })) }));
+    unwrap(await mods.ChannelService.update(id, updateChannelSchema.parse({ revision, transformers: changed }), actor));
+    const before = { rows: await rows(), requests };
+
+    const res = await apiCall<ChannelReplay>(api.base, token, 'POST', `/channels/${id}/replay`, { last: 10 });
+
+    expect(res.status).toBe(200);
+    expect(res.json.data).toMatchObject({
+      deployedRevision: revision, settingsChanged: [],
+      messages: [
+        { messageId: ids[1], verdict: 'SAME', asStored: true },
+        { messageId: ids[0], verdict: 'DIFFERS', asStored: true, differences: [{ metaDataId: 2, what: 'content' }] },
+      ],
+    });
+    expect(JSON.stringify(res.json)).not.toContain('ONE');
+    const one = await apiCall<ReplayedMessageDetail>(api.base, token, 'POST', `/channels/${id}/replay/${String(ids[0])}`);
+    expect(one.json.data?.differences).toEqual([{ metaDataId: 2, what: 'content', expected: 'ONE', actual: 'one' }]);
+    expect((await apiCall(api.base, reader, 'POST', `/channels/${id}/replay`, { last: 10 })).status).toBe(403);
+    // The two reads, and the refusal.
+    expect(await added(before.rows)).toEqual({ audit_log: 3 });
+    expect(requests).toBe(before.requests);
+    const { rows: audits } = await mods.pool.query<{ attributes: unknown }>("SELECT attributes FROM audit_log WHERE action = 'MESSAGES_REPLAYED' AND channel_id = $1 ORDER BY id", [id]);
+    expect(audits.map((a) => a.attributes)).toMatchObject([{ messageIds: [ids[1], ids[0]], same: 1, differs: 1 }, { messageIds: [ids[0]], differs: 1 }]);
   });
 
   /** The rows of each table there is, those of its partitions counted in it. */
@@ -240,7 +304,7 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
 
   it('CHAN-TEST-03: leaves no message, queue entry, record, file or request, where the deployed channel leaves each', async () => {
     const { default: app } = await import('../../src/app.js');
-    api = await listen(app);
+    api ??= await listen(app);
     const { token } = await userWithRole(mods.pool, 'developer', null);
     const target = await channel({ destinations: [http(1)] });
     const targetName = unwrap(await mods.ChannelService.getById(target)).name;

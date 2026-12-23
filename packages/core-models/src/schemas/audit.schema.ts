@@ -32,6 +32,8 @@ export const AUDIT_ACTION = {
   SCRIPT_TEST_RUN: 'SCRIPT_TEST_RUN',
   /** A message through a whole channel, with nothing sent. Fail-closed. */
   CHANNEL_TEST_RUN: 'CHANNEL_TEST_RUN',
+  /** Stored messages went through the deployed and the saved version of a channel, with nothing sent. A read of them. Fail-closed. */
+  MESSAGES_REPLAYED: 'MESSAGES_REPLAYED',
   /** A test case was saved with a channel, by someone who confirmed that it holds no patient data. Written in the change's transaction. */
   CHANNEL_TEST_CASE_SAVED: 'CHANNEL_TEST_CASE_SAVED',
   CHANNEL_TEST_CASE_DELETED: 'CHANNEL_TEST_CASE_DELETED',
