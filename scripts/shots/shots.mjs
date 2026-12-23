@@ -17,7 +17,7 @@ const DEPLOYS_IMAGING = { permissions: ['channels:read', 'channels:deploy'], gra
 
 const REPROCESSES_IMAGING = { permissions: ['channels:read', 'messages:read', 'messages:reprocess'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'messages:read', scope: 'all' }, { permission: 'messages:reprocess', scope: ['g2'] }] };
 
-const mirthChannel = (id, name, more = {}) => ({ id, name, disabledInMirth: false, holds: [], warnings: [], drafts: [], outcome: null, ...more });
+const mirthChannel = (id, name, more = {}) => ({ id, name, isHere: false, disabledInMirth: false, holds: [], warnings: [], drafts: [], outcome: null, ...more });
 const mirthAnswer = (reports, more = {}) => ({
   convertResult: { reports, general: ['The channel group "Lab" is not made here: its channels join the group that new channels go to'] },
   importResult: { created: 0, updated: 0, skipped: 0, errors: [], notices: [] }, codeTemplates: { created: 0, updated: 0, skipped: 0 }, ...more,
@@ -65,7 +65,7 @@ const PAGES = {
   },
   'import-mirth': {
     url: '/', click: ['Import', MIRTH_FILE, 'Details of ORU Results to Archive and EHR'],
-    posts: mirthAnswer([mirthChannel('c1', 'ADT Inbound'), mirthChannel('c2', 'ORU Results to Archive and EHR', MIRTH_HELD), mirthChannel('c3', 'Old Orders', { disabledInMirth: true })]),
+    posts: mirthAnswer([mirthChannel('c1', 'ADT Inbound', { isHere: true }), mirthChannel('c2', 'ORU Results to Archive and EHR', MIRTH_HELD), mirthChannel('c3', 'Old Orders', { disabledInMirth: true })]),
   },
   'import-mirth-result': {
     url: '/', click: ['Import', MIRTH_FILE, { last: 'Import' }],

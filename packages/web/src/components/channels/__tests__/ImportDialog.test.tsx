@@ -7,19 +7,19 @@ import type { ImportResult, MirthChannelReport, MirthImportAnswer } from '@galva
 
 import { darkTheme } from '../../../styles/theme.js';
 
-const { post } = vi.hoisted(() => ({ post: vi.fn() }));
+const { post, groups } = vi.hoisted(() => ({ post: vi.fn(), groups: { of: null as ReadonlyArray<{ id: string; name: string }> | null } }));
 vi.mock('../../../api/client.js', () => ({ api: { post } }));
-vi.mock('../../../hooks/use-new-channel-groups.js', () => ({ useNewChannelGroups: () => null }));
+vi.mock('../../../hooks/use-new-channel-groups.js', () => ({ useNewChannelGroups: () => groups.of }));
 
 const { ImportDialog } = await import('../ImportDialog.js');
 
-afterEach(() => { cleanup(); post.mockReset(); });
+afterEach(() => { cleanup(); post.mockReset(); groups.of = null; });
 
-function show(onClose = vi.fn()): void {
+function show(onClose = vi.fn(), onSuccess = vi.fn()): void {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ThemeProvider theme={darkTheme}>
-        <MemoryRouter><ImportDialog open onClose={onClose} onSuccess={vi.fn()} /></MemoryRouter>
+        <MemoryRouter><ImportDialog open onClose={onClose} onSuccess={onSuccess} /></MemoryRouter>
       </ThemeProvider>
     </QueryClientProvider>,
   );
@@ -62,6 +62,17 @@ it('takes no other file and stays open while an import runs, so its result is sh
   expect(onClose).toHaveBeenCalledOnce();
 });
 
+it('says to look first when the answer was lost, because the channels may be in', async () => {
+  const onSuccess = vi.fn();
+  show(vi.fn(), onSuccess);
+  pick('channels.json', '{"channels":[{}]}');
+  await screen.findByText('channels.json (1 channel)');
+  post.mockResolvedValue({ success: false, error: { code: 'PARSE_ERROR', message: 'Failed to parse server response' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/^Failed to parse server response\. The channels may have been imported all the same/);
+  expect(onSuccess).toHaveBeenCalledOnce();
+});
+
 describe('ImportDialog result', () => {
   it('says that a deleted channel is back, and how many sends wait on its queues', async () => {
     const notice = 'Channel "ADT" was deleted here and is back under its ID. Messages not delivered yet: 2';
@@ -75,9 +86,9 @@ describe('ImportDialog result', () => {
   });
 });
 
-it('takes only a file that is JSON or XML', async () => {
+it.each(['hello', 'null', '[]'])('takes only a file that is a JSON object or XML, not %s', async (text) => {
   show();
-  pick('notes.txt', 'hello');
+  pick('notes.txt', text);
   expect((await screen.findByRole('alert')).textContent).toBe('notes.txt is neither a channel export (JSON) nor a Mirth Connect export (XML)');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Import' }).disabled).toBe(true);
 });
@@ -87,7 +98,7 @@ describe('a Mirth export', () => {
   const PREVIEW = 'Preview: nothing is imported yet';
 
   const channel = (name: string, more: Partial<MirthChannelReport> = {}): MirthChannelReport =>
-    ({ id: `id-${name}`, name, disabledInMirth: false, holds: [], warnings: [], drafts: [], outcome: null, ...more });
+    ({ id: `id-${name}`, name, isHere: false, disabledInMirth: false, holds: [], warnings: [], drafts: [], outcome: null, ...more });
 
   function answers(reports: readonly MirthChannelReport[], more: Partial<MirthImportAnswer> = {}): { success: true; data: MirthImportAnswer } {
     return {
@@ -154,13 +165,42 @@ describe('a Mirth export', () => {
     screen.getByText('The backup has alerts');
   });
 
-  it('is read again when it would meet the channels here in another way', async () => {
-    await preview([channel('ADT')]);
-    post.mockResolvedValueOnce(answers([channel('ADT', { warnings: ['a copy'] })]));
+  async function choose(mode: RegExp): Promise<void> {
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Collision Mode' }));
-    fireEvent.click(screen.getByRole('option', { name: /^Create New/ }));
-    await screen.findByText('A copy');
-    expect(post.mock.lastCall?.[1]).toMatchObject({ collisionMode: 'RENAME', dryRun: true });
+    fireEvent.click(screen.getByRole('option', { name: mode }));
+    await screen.findByText(PREVIEW);
+  }
+
+  it('says what would happen to a channel that is here already, by the choice', async () => {
+    const reports = [channel('ADT', { isHere: true, holds: ['a hold'] }), channel('New')];
+    await preview(reports);
+    expect(chips('ADT')).toEqual(['Already here, stays as it is']);
+    expect(chips('New')).toEqual([]);
+    expect(screen.getByText(/channels in the file/).textContent).toBe('2 channels in the file');
+    expect(screen.queryByRole('button', { name: 'Details of ADT' })).toBeNull();
+
+    post.mockResolvedValueOnce(answers(reports));
+    await choose(/^Overwrite/);
+    expect(chips('ADT')).toEqual(['Replaces the one here', 'Disabled until you decide']);
+    expect(screen.getByText(/channels in the file/).textContent).toBe('2 channels in the file, 1 disabled until you decide');
+
+    post.mockResolvedValueOnce(answers(reports));
+    await choose(/^Create New/);
+    expect(chips('ADT')).toEqual(['Already here, comes in as a copy', 'Disabled until you decide']);
+    expect(post.mock.calls.map(([, body]) => body as unknown)).toEqual(['SKIP', 'OVERWRITE', 'RENAME'].map((collisionMode) => ({ xml: XML, collisionMode, dryRun: true })));
+  });
+
+  it('waits for the group its channels join, when there is a choice', async () => {
+    groups.of = [{ id: 'g1', name: 'Lab' }, { id: 'g2', name: 'Imaging' }];
+    await preview([channel('ADT')]);
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Import' });
+    expect(button.disabled).toBe(true);
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /^Group/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'Imaging' }));
+    post.mockResolvedValueOnce(answers([channel('ADT', { outcome: 'created' })]));
+    fireEvent.click(button);
+    await screen.findByText(/^Import complete/);
+    expect(post.mock.lastCall?.[1]).toEqual({ xml: XML, collisionMode: 'SKIP', dryRun: false, groupId: 'g2' });
   });
 
   it('that cannot be read is not imported, and can be tried again', async () => {
@@ -195,6 +235,9 @@ describe('a Mirth export', () => {
     expect(screen.getByText(/channels in the file/).textContent).toBe('4 channels in the file, 1 disabled until you decide');
     expect(screen.getAllByRole('button', { name: /^Details of/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['Details of New']);
     screen.getByText(/The import deploys nothing/);
+    // Only its button closes what is nowhere else to read.
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    screen.getByText(/^Import partly done/);
     // The result is on screen, so no preview is asked for again.
     await waitFor(() => { expect(post).toHaveBeenCalledTimes(2); });
   });
@@ -203,7 +246,7 @@ describe('a Mirth export', () => {
     await preview([channel('ADT')]);
     post.mockResolvedValueOnce({ success: false, error: { code: 'FORBIDDEN', message: 'You cannot change this group' } });
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
-    await screen.findByText('You cannot change this group');
+    expect((await screen.findByRole('alert')).textContent).toBe('You cannot change this group');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Import' }).disabled).toBe(false);
   });
 });

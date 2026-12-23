@@ -11,11 +11,13 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import UploadIcon from '@mui/icons-material/Upload';
 import type { ImportResult, MirthImportAnswer } from '@galvanigraph/core-models';
+import { isPlainObject } from '@galvanigraph/core-util';
 import { MessageList } from '../common/MessageList.js';
 import { ErrorState } from '../common/states/ErrorState.js';
 import { LoadingBlock } from '../common/states/LoadingState.js';
 import { api } from '../../api/client.js';
 import { errorMessage } from '../../lib/error-message.js';
+import { changeError, mayBeDone } from '../../lib/lost-answer.js';
 import { plural } from '../../lib/format.js';
 import { importMirthFile, useMirthPreview, type CollisionMode, type MirthFile } from '../../hooks/use-mirth-import.js';
 import { useNewChannelGroups } from '../../hooks/use-new-channel-groups.js';
@@ -25,6 +27,7 @@ import { NewChannelGroupField } from './NewChannelGroupField.js';
 interface ImportDialogProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  /** After an import, and after one whose answer was lost. */
   readonly onSuccess: () => void;
 }
 
@@ -33,6 +36,8 @@ const COLLISION_MODES: ReadonlyArray<{ readonly value: CollisionMode; readonly l
   { value: 'OVERWRITE', label: 'Overwrite — Replace existing channel with imported data' },
   { value: 'CREATE_NEW', label: 'Create New — Import as a new channel with a new ID' },
 ];
+
+const LOOK_FIRST = 'The channels may have been imported all the same, or may still be. Look at the Dashboard before you import the file again.';
 
 interface ExportFile {
   readonly name: string;
@@ -46,10 +51,12 @@ interface Imported {
   readonly mirth: MirthImportAnswer | null;
 }
 
-/** Throws for a text that is no JSON. */
+/** Throws for a text that is neither. */
 function readPicked(name: string, text: string, pick: number): PickedFile {
   if (text.trimStart().startsWith('<')) return { kind: 'mirth', name, xml: text, pick };
-  return { kind: 'export', name, channels: JSON.parse(text) as Record<string, unknown> };
+  const parsed: unknown = JSON.parse(text);
+  if (!isPlainObject(parsed)) throw new Error('not an export');
+  return { kind: 'export', name, channels: parsed };
 }
 
 function fileLine(file: PickedFile): string {
@@ -64,7 +71,7 @@ async function importFile(file: PickedFile, collisionMode: CollisionMode, group:
     return { result: mirth.importResult, mirth };
   }
   const response = await api.post<ImportResult>('/channels/import', { ...file.channels, collisionMode, ...group });
-  if (!response.success) throw new Error(response.error.message);
+  if (!response.success) throw changeError(response.error);
   return { result: response.data, mirth: null };
 }
 
@@ -114,7 +121,9 @@ export function ImportDialog({ open, onClose, onSuccess }: ImportDialogProps): R
       setImported(await importFile(file, collisionMode, groupId === '' ? {} : { groupId }));
       onSuccess();
     } catch (err) {
-      setError(errorMessage(err, 'Import failed'));
+      const isUnknown = !(err instanceof Error) || mayBeDone(err);
+      setError(`${errorMessage(err, 'Import failed')}${isUnknown ? `. ${LOOK_FIRST}` : ''}`);
+      if (isUnknown) onSuccess();
     } finally {
       setImporting(false);
     }
@@ -131,7 +140,7 @@ export function ImportDialog({ open, onClose, onSuccess }: ImportDialogProps): R
   };
 
   return (
-    <Dialog open={open} onClose={() => { if (!importing) handleClose(); }} maxWidth={mirthFile ? 'md' : 'sm'} fullWidth>
+    <Dialog open={open} onClose={() => { if (!importing && !imported?.mirth) handleClose(); }} maxWidth={mirthFile ? 'md' : 'sm'} fullWidth>
       <DialogTitle>Import Channels</DialogTitle>
       <DialogContent inert={importing}>
         <Box sx={{ mb: 2 }}>
@@ -168,7 +177,7 @@ export function ImportDialog({ open, onClose, onSuccess }: ImportDialogProps): R
 
         {error ? <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert> : null}
         {imported ? <ImportOutcome imported={imported} /> : null}
-        {mirthFile && !imported ? <Preview preview={preview} /> : null}
+        {mirthFile && !imported ? <Preview preview={preview} collisionMode={collisionMode} /> : null}
       </DialogContent>
       <DialogActions>
         <Button onClick={handleClose} disabled={importing}>
@@ -188,13 +197,13 @@ export function ImportDialog({ open, onClose, onSuccess }: ImportDialogProps): R
   );
 }
 
-function Preview({ preview }: { readonly preview: ReturnType<typeof useMirthPreview> }): ReactNode {
+function Preview({ preview, collisionMode }: { readonly preview: ReturnType<typeof useMirthPreview>; readonly collisionMode: CollisionMode }): ReactNode {
   if (preview.isError) return <ErrorState title="The file cannot be imported" error={preview.error} onRetry={() => { void preview.refetch(); }} />;
   if (!preview.isSuccess) return <LoadingBlock label="Reading the Mirth export" py={4} />;
   return (
     <>
       <Typography variant="subtitle1" component="h2">Preview: nothing is imported yet</Typography>
-      <MirthReport report={preview.data} />
+      <MirthReport report={preview.data} collisionMode={collisionMode} />
     </>
   );
 }
@@ -215,7 +224,7 @@ function ImportOutcome({ imported: { result, mirth } }: { readonly imported: Imp
       {mirth ? (
         <>
           <Typography variant="body2" sx={{ color: 'text.secondary', mb: 1 }}>The import deploys nothing. Open each channel, check it, then deploy it.</Typography>
-          <MirthReport report={mirth.convertResult} />
+          <MirthReport report={mirth.convertResult} collisionMode={null} />
         </>
       ) : null}
     </>
