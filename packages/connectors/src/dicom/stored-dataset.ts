@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import pkg from 'dcmjs-dimse';
 import { UnsendableError } from '../base.js';
+import { isMissing } from '../file/file-roots.js';
 import { explicitToImplicit, imageUids, MAX_UID_LENGTH, readableDataset, readDicomFile } from './dicom-file.js';
 import { fileHash, withoutPath } from './image-path.js';
 
@@ -25,7 +26,8 @@ export class StoredDataset extends Dataset {
 
   static async ofFile(filePath: string): Promise<StoredDataset> {
     const bytes = await fs.readFile(filePath).catch((err: unknown) => {
-      throw new Error(`DICOM file ${fileHash(filePath)} cannot be read: ${withoutPath(err, []).message}`);
+      const gone = isMissing(err) ? '. It was removed, or its folder is out of reach. Put it back, or delete the message when it waits on a queue: it can hold up the messages behind it' : '';
+      throw new Error(`DICOM file ${fileHash(filePath)} cannot be read: ${withoutPath(err, []).message}${gone}`);
     });
     const { dataset, transferSyntax } = readDicomFile(bytes);
     const { sopClass, sopInstance } = imageUids(readableDataset(dataset, transferSyntax), transferSyntax);
