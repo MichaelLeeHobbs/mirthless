@@ -187,16 +187,15 @@ describe('Bridge IO Functions', () => {
       expect(routeResult['response']).toBe('ACK');
     });
 
-    it('returns failure when channel not found', async () => {
-      mockRouteMessage.mockResolvedValue({ success: false });
+    it('gives the script a target that answers with an error as a result, not an exception (#582)', async () => {
+      mockRouteMessage.mockResolvedValue({ success: false, messageId: 7, error: 'recorded with an ERROR status' });
 
-      const script = makeScript('return await routeMessage("Nonexistent", "data");');
+      const script = makeScript('return await routeMessage("Lab Results", "data");');
       const result = await executor.execute(script, makeContext(), makeOptions());
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const routeResult = result.value.returnValue as Record<string, unknown>;
-      expect(routeResult['success']).toBe(false);
+      expect(result.value.returnValue).toEqual({ success: false, messageId: 7, error: 'recorded with an ERROR status' });
     });
 
     describe('refused for good (D-468)', () => {

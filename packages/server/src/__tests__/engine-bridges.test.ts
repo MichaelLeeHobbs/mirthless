@@ -36,24 +36,24 @@ describe('EngineManager.routeMessage', () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.messageId).toBe(42);
+    expect(result.value).toEqual({ success: true, messageId: 42, filtered: false });
     expect(processMessage).toHaveBeenCalledExactlyOnceWith('MSH|raw', { connectorType: 'SCRIPT', channelHops: 1 });
   });
 
-  it('fails when the target channel recorded the message with an ERROR status', async () => {
+  it('gives a target that recorded the message with an ERROR status as a result, with its response (#582)', async () => {
     const engine = new EngineManager();
     const { deployed, processMessage } = fakeDeployed('Target');
-    processMessage.mockResolvedValue({ ok: true, value: { messageId: 7, status: 'ERROR' } });
+    processMessage.mockResolvedValue({ ok: true, value: { messageId: 7, status: 'ERROR', response: 'MSA|AE' } });
     internals(engine).runtimes.set('id-Target', deployed);
 
     const result = await engine.routeMessage('Target', 'MSH|raw');
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.message).toContain('recorded message 7 with an ERROR status');
+    expect(result.ok && result.value).toEqual({
+      success: false, messageId: 7, filtered: false, error: 'Channel "Target" recorded message 7 with an ERROR status', response: 'MSA|AE',
+    });
   });
 
-  it('fails when something failed in the target channel after it answered (#512)', async () => {
+  it('is a success when something failed in the target channel after it answered (#582)', async () => {
     const engine = new EngineManager();
     const { deployed, processMessage } = fakeDeployed('Target');
     processMessage.mockResolvedValue({ ok: true, value: { messageId: 9, status: 'PROCESSED', response: 'ACK', destinationFailed: true } });
@@ -61,9 +61,7 @@ describe('EngineManager.routeMessage', () => {
 
     const result = await engine.routeMessage('Target', 'MSH|raw');
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.message).toBe('routeMessage: channel "Target" recorded message 9 with an error that its response mode does not report');
+    expect(result.ok && result.value).toEqual({ success: true, messageId: 9, filtered: false, response: 'ACK' });
   });
 
   it('reports a message the target channel filtered', async () => {
@@ -74,7 +72,7 @@ describe('EngineManager.routeMessage', () => {
 
     const result = await engine.routeMessage('Target', 'MSH|raw');
 
-    expect(result.ok && result.value.status).toBe('FILTERED');
+    expect(result.ok && result.value).toEqual({ success: true, messageId: 8, filtered: true });
   });
 
   it('keeps the statement that failed with the error, for the log, when the message could not be stored (#688)', async () => {

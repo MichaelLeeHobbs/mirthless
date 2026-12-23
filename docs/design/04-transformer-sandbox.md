@@ -220,7 +220,7 @@ function dbQuery(
 function routeMessage(
   channelName: string,
   rawData: string,
-): { messageId: string; status: string };
+): { success: boolean; messageId: number; filtered: boolean; error?: string; response?: string }; // D-480
 
 // HL7 helpers
 function createACK(originalMessage: unknown, ackCode: string): string;

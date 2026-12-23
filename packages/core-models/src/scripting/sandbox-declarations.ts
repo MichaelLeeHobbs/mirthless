@@ -225,17 +225,22 @@ declare function httpFetch(
 ): Promise<HttpFetchResult>;
 
 /**
- * Route a raw message into another deployed, started channel by name. Throws
- * when that channel is not started, or records the message with an error, even
- * one its response mode does not report. Throws too when the message has gone
- * from channel to channel 25 times, which ends a routing loop.
+ * Route a raw message into another deployed, started channel by name. Look at
+ * \`success\`: it is false when that channel answers with an error, and nothing
+ * is thrown then. A channel that answers before its destinations reports no
+ * error of theirs. Throws when the channel is not started or did not store the
+ * message, and when the message has gone from channel to channel 25 times,
+ * which ends a routing loop.
  */
 declare function routeMessage(channelName: string, rawData: string): Promise<{
+  /** False when the target channel has the message and answers with an error. Calling again makes a second message there. */
   success: boolean;
   /** The id the target channel gave the message. */
   messageId?: number;
   /** True when the target channel's source filter rejected the message. */
   filtered?: boolean;
+  /** Why \`success\` is false. */
+  error?: string;
   response?: string;
 }>;
 

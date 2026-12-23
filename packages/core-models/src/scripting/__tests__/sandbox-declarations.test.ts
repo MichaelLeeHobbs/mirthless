@@ -73,6 +73,7 @@ describe('scriptDeclarations', () => {
     expect(check('logger.info(`${channelName} (${channelId}) deployed`);', { message: false })).toEqual([]);
     expect(check('logger.info(42); logger.warn({ a: 1 });', { dataType: 'HL7V2' })).toEqual([]);
     expect(check("const r = await routeMessage('Archive', rawData);\nif (r.filtered) logger.info(r.messageId);", { dataType: 'HL7V2' })).toEqual([]);
+    expect(check("const r = await routeMessage('Archive', rawData);\nif (!r.success) throw new Error(r.error);", { dataType: 'HL7V2' })).toEqual([]);
   });
 
   // #200
