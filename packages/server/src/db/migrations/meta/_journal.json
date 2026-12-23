@@ -239,6 +239,13 @@
       "when": 1798007969338,
       "tag": "0033_on_receipt_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798033065896,
+      "tag": "0034_image_removals",
+      "breakpoints": true
     }
   ]
 }

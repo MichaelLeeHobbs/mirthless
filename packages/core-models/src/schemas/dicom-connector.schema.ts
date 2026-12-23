@@ -14,7 +14,7 @@ import {
 } from './connector-property-fields.js';
 
 export const DICOM_DISPATCH_MODES = ['PER_FILE', 'PER_ASSOCIATION'] as const;
-export const DICOM_POST_ACTIONS = ['DELETE', 'MOVE', 'NONE'] as const;
+export const DICOM_POST_ACTIONS = ['DELETE', 'MOVE', 'WITH_MESSAGE', 'NONE'] as const;
 
 /** DICOM caps an application entity title at 16 characters. */
 const aeTitle = z.string().max(16);

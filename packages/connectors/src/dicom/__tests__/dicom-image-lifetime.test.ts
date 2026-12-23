@@ -324,6 +324,23 @@ describe('a pass over the directory', () => {
     expect(await exists(file)).toBe(true);
   });
 
+  it('leaves the images alone that go with their message, and looks once at each start for those without one', async () => {
+    const done = await image({ modified: HOUR_AGO() });
+    const orphan = await image({ modified: HOUR_AGO() });
+    const { lookup, asked } = states(new Map([[done.id, INPUT_STATE.DONE]]));
+
+    const { receiver, keepsImages, take } = await listen({ postAction: 'WITH_MESSAGE', lookup, sweepMs: SOON_MS });
+    await take(done.file);
+    await passes();
+    await receiver.onStop();
+
+    expect(keepsImages).toBe(false);
+    expect(asked.map((ids) => [...ids].sort())).toEqual([[done.id, orphan.id].sort()]);
+    expect(await exists(done.file)).toBe(true);
+    expect(await exists(orphan.file)).toBe(true);
+    expect(logged).toContainEqual(expect.objectContaining({ images: 1, msg: expect.stringContaining('have no message in the channel any more') }));
+  });
+
   it('leaves an image for good that came while the channel had no post-action', async () => {
     const { file } = await image({ keep: true });
     const { lookup, asked } = states(new Map());

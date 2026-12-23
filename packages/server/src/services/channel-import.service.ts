@@ -30,6 +30,7 @@ import { stripRedactedProperties } from '../lib/secret-redaction.js';
 import { numberError, planImport, type ImportedRow, type ImportPlan, type ImportTarget, type StoredDestination } from '../lib/import-destinations.js';
 import { overwriteProperties } from '../lib/stored-credentials.js';
 import { withCopies } from '../lib/import-copies.js';
+import { endPurge } from '../lib/image-removals.js';
 import { MessageService } from './message.service.js';
 import {
   channels,
@@ -362,6 +363,7 @@ async function keptMessages(tx: ImportTx, channelId: string): Promise<KeptMessag
 async function finishBringingBack(tx: ImportTx, channelId: string, kept: KeptMessages): Promise<Pick<BroughtBack, 'undelivered' | 'inGroup'>> {
   await tx.update(channelDeployments).set({ undeployedAt: new Date() })
     .where(and(eq(channelDeployments.channelId, channelId), isNull(channelDeployments.undeployedAt)));
+  await endPurge(tx, channelId);
   // Postgres refuses a partition for rows that are in the default one, where a channel without partitions has them.
   if (!kept.any) await createPartitions(tx, channelId);
   return { undelivered: kept.undelivered, inGroup: (await groupsOf(tx, channelId)).length > 0 };

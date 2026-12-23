@@ -98,6 +98,20 @@ export class PendingAssociations {
     return lists.sort((a, b) => a.mtimeMs - b.mtimeMs).map(({ id }) => id);
   }
 
+  /** Remove the lists last written before then, and say how many. */
+  async forget(before: Date): Promise<number> {
+    const dir = await this.directory();
+    let forgotten = 0;
+    for (const id of await this.ids()) {
+      const list = path.join(dir, `${id}${EXTENSION}`);
+      const old = await fs.stat(list).then(({ mtime }) => mtime < before, () => false);
+      if (!old) continue;
+      await retryWhileInUse(() => fs.rm(list, { force: true }));
+      forgotten += 1;
+    }
+    return forgotten;
+  }
+
   /** Take a list in hand and read it. Null when it is in hand already, or gone. */
   async open(associationId: string): Promise<PendingAssociation | null> {
     const list = await this.pathOf(associationId);
