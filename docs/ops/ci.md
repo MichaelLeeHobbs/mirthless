@@ -41,6 +41,8 @@ Measured on GitHub's runners on 2026-11-16, after #177 (job selection) and #181 
 
 e2e is the longest job whenever it runs. Since #182 every spec checks its result instead of sleeping, so the Playwright step takes about 2m24s rather than 1m59s ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43798945084/job/133074235512)). Of 480 s of summed test time, about 200 s is each test logging in through the UI.
 
+The specs run with `prefers-reduced-motion`, under which the theme opens menus and dialogs at once, so no step meets one that still moves (D-562). A check of an animation itself has to ask for `reducedMotion: 'no-preference'`.
+
 ## When a browser test fails
 
 The `e2e` job uploads `test-results/` as the artifact `e2e-test-results`, kept for 14 days. For each failed test it has `error-context.md`, with the error and what was on the page at the end, and `trace.zip`, every step with the page as it was, the console and the requests. A failed test is not run again (`retries: 0`), so besides the job's log this is all there is to read (#773):
@@ -53,8 +55,6 @@ pnpm exec playwright show-trace tmp/e2e/<test folder>/trace.zip
 The repository is public, and so is the artifact. A trace holds what the specs type and what the server answers, passwords and tokens included. All of it is made by the job itself on a database that goes with it, so a spec must never use a real secret.
 
 The trace has no screenshots, only the page's own content at each step. Playwright records every test and throws the trace away when it passes, and with screenshots its step took 267 s rather than 179 s on average, over three jobs each ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/51305968794)). Without them there was no measurable cost.
-
-The specs run with `prefers-reduced-motion`, under which the theme switches motion off, so no step meets a menu or dialog that still moves (D-562). A check of an animation itself has to ask for `no-preference` in its own context.
 
 ## The required check
 
