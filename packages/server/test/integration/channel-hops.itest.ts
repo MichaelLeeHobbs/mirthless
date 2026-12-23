@@ -49,10 +49,7 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     await mods?.pool.end();
   });
 
-  /**
-   * Under PRODUCTION, which keeps the source map of no other message. The second splits batches, so it
-   * records no hand-off, and sends each message back to the channel it came from.
-   */
+  /** The second splits batches, so it records no hand-off, and sends each message back to the channel it came from. */
   async function create(next: string, processBatch: boolean, queueMode = 'ALWAYS'): Promise<string> {
     const { id } = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
       name: `itest-512-loop-${randomUUID()}`, enabled: true, responseMode: 'AUTO_AFTER_DESTINATIONS', inboundDataType: 'HL7V2', outboundDataType: 'HL7V2',

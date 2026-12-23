@@ -44,13 +44,11 @@ export function zoneName(zone: string | undefined): string {
   return formatterFor(zone).resolvedOptions().timeZone;
 }
 
-/**
- * What `TZ` or else the system says, for scripts and all of Node. Null when `TZ` names no zone Node
- * knows, not even in other letter case: Node then runs in UTC and says nothing.
- */
+/** What `TZ` or else the system says, for scripts and all of Node. Null when that is no zone Node knows: it then runs in UTC. */
 export function serverTimeZone(): string | null {
-  const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
-  return timeZone === 'Etc/Unknown' ? null : timeZone;
+  // Not there on Linux and `Etc/Unknown` on Windows for a name Node does not know.
+  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone as string | undefined;
+  return timeZone === undefined || timeZone === 'Etc/Unknown' ? null : timeZone;
 }
 
 export function wallTime(instant: number, zone: string | undefined): WallTime {
@@ -71,6 +69,24 @@ export function utcOf({ year, month, day, hour, minute, second, ms }: WallTime):
   date.setUTCFullYear(year, month - 1, day);
   date.setUTCHours(hour, minute, second, ms);
   return date.getTime();
+}
+
+/**
+ * Whether Node runs in the zone that `TZ` names. It takes only some of the names a zone can be given
+ * by here: `america/chicago` and `-06:00` leave it in UTC, and it says nothing.
+ */
+export function runsInZone(name: string): boolean {
+  const actual = serverTimeZone();
+  if (actual === null) return false;
+  try {
+    const now = Date.now();
+    return [now, now + 182 * DAY_MS].every((at) => {
+      const there = offsetMinutes(at, name);
+      return offsetMinutes(at, actual) === there && new Date(at).getTimezoneOffset() + there === 0;
+    });
+  } catch {
+    return false;
+  }
 }
 
 function offsetMs(instant: number, zone: string | undefined): number {

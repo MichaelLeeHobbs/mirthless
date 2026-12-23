@@ -135,7 +135,7 @@ describe('an export with Mirth\'s default settings', () => {
 describe('MIG-SCR-04: the time zone of local times', () => {
   const zoneOf = (script: string): string[] => warningsWith(convert({ source: { transformer: { elements: jsStep(script) } } }), 'time zone');
 
-  it.each(["DateUtil.getCurrentDate('yyyyMMdd')", 'new Date().getHours()', "new java.text.SimpleDateFormat('HH')", 'java.util.Calendar.getInstance()'])('is named once for a file whose script has %s', (script) => {
+  it.each(["DateUtil.getCurrentDate('yyyyMMdd')", 'new Date().getHours()', "new java.text.SimpleDateFormat('HH')", 'java.util.Calendar.getInstance()', 'new GregorianCalendar()', 'new java.sql.Timestamp(0)', 'org.joda.time.DateTime.now()'])('is named once for a file whose script has %s', (script) => {
     const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const warnings = zoneOf(script);
     expect(warnings).toHaveLength(1);

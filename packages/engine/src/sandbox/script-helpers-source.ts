@@ -28,7 +28,11 @@ export const SCRIPT_HELPERS_SRC = `
   function mustBeGiven(call, v) {
     if (v === undefined || v === null) { throw new TypeError(call + ': the data is ' + S(v)); }
   }
-  function encoded(call, v) { mustBeGiven(call, v); return text(v); }
+  function encoded(call, v) {
+    mustBeGiven(call, v);
+    if (isList(v)) { throw new TypeError(call + ' takes text, and this is a list'); }
+    return text(v);
+  }
   // [what the characters are, the characters]
   function dataOf(call, v) {
     mustBeGiven(call, v);
