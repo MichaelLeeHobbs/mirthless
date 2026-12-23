@@ -79,7 +79,7 @@ export function pathLiteral(path: string): string {
  * Where Mirth's names match several fields it reads all of them, as XML; the path reads the first that has a value.
  * `shortest` is how many names it has at least.
  */
-export function hl7Path(parts: readonly Part[], shortest: 2 | 3): string | null {
+export function hl7Path(parts: readonly Part[], shortest: 1 | 2 | 3): string | null {
   const levels = levelsOf(parts) ?? [];
   const [segment] = levels;
   const last = levels.at(-1);
@@ -100,7 +100,7 @@ function hl7Requirements(name: string, path: string): readonly Requirement[] {
   });
 }
 
-export function hl7Count(message: string, path: string): string {
+function hl7Count(message: string, path: string): string {
   return `${message}.${path.includes('.') ? 'getRepetitionCount' : 'getSegmentCount'}(${pathLiteral(path)})`;
 }
 
@@ -134,21 +134,16 @@ function xmlKey(name: Part): XmlKey {
   return { from: isLoopIndex(name) ? name.variable : String(name) };
 }
 
-/** How a list of elements is called, so that an Iterator over it can be told. */
-export function xmlPart(names: readonly Part[]): string {
+function xmlPart(names: readonly Part[]): string {
   return names.map((name) => (isLoopIndex(name) ? `[${name.variable}]` : String(name))).join('.');
 }
 
-export function xmlRequirements(message: string, names: readonly Part[]): readonly Requirement[] {
+function xmlRequirements(message: string, names: readonly Part[]): readonly Requirement[] {
   return names.flatMap((name, at) => {
     if (typeof name === 'string') return [];
     const upTo = names.slice(0, at + 1);
     return [{ part: xmlPart(upTo), missing: `${xmlElements(message, upTo.map(xmlKey))}.length === 0` }];
   });
-}
-
-export function xmlCount(message: string, names: readonly Part[]): string {
-  return `${xmlElements(message, names.map(xmlKey))}.length`;
 }
 
 /** `['row'][1]['name']` of a Delimited message. */
@@ -195,6 +190,43 @@ interface Reader {
   readonly read: (name: string, parts: readonly Part[]) => FieldRead | null;
   /** What is said of a field it does not read. */
   readonly otherwise: string;
+}
+
+/** What an Iterator goes through. */
+export interface ListRead {
+  /** JavaScript of how many it has. */
+  readonly count: string;
+  /** One of it as {@link Requirement.part} has it, or null when nothing needs to know. */
+  readonly part: string | null;
+  readonly requires: readonly Requirement[];
+}
+
+function hl7List(name: string, parts: readonly Part[], variable: string): ListRead | null {
+  const path = parts.length > 0 && typeof parts.at(-1) === 'string' && (levelsOf(parts)?.length ?? 0) <= 2 ? hl7Path(parts, 1) : null;
+  return path === null ? null : { count: hl7Count(name, path), part: `${path}[\${${variable} + 1}]`, requires: hl7Requirements(name, path) };
+}
+
+function xmlList(name: string, parts: readonly Part[], variable: string): ListRead | null {
+  const names = xmlNames(parts);
+  if (names === null || names.includes('') || typeof names.at(-1) !== 'string') return null;
+  return { count: `${xmlElements(name, names.map(xmlKey))}.length`, part: xmlPart([...names, { variable }]), requires: xmlRequirements(name, names) };
+}
+
+/** Mirth counts 0 for what is not there or has no length. */
+function objectList(name: string, parts: readonly Part[]): ListRead {
+  return { count: `(${memberChain(name, parts)}?.length || 0)`, part: null, requires: [] };
+}
+
+/** The list as GalvaniGraph counts it, or why it cannot. `source` is the expression as Mirth has it. */
+export function listRead(name: string, view: MessageView, parts: readonly Part[], variable: string, source: string): ListRead | string {
+  switch (view.kind) {
+    case 'unreadable': return view.why;
+    case 'hl7': return hl7List(name, parts, variable) ?? `is ${source}, which is not the segments of a name or the repetitions of a field`;
+    case 'xml': return xmlList(name, parts, variable) ?? `is ${source}, which has no path here`;
+    case 'object': return objectList(name, parts);
+    case 'rows': return parts.length === 1 && parts[0] === 'row' ? { count: `${name}.length`, part: null, requires: [] } : `is ${source}, which is not the rows of the message`;
+    default: return `is ${source}, and the message has no lists here`;
+  }
 }
 
 const READS: Readonly<Record<Exclude<MessageView['kind'], 'text' | 'unreadable'>, Reader>> = {

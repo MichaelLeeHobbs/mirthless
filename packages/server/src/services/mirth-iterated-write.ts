@@ -1,7 +1,7 @@
 // Where a Message Builder step inside an Iterator of Mirth puts its value (`MessageBuilderStep.getIterationScript`).
 // There Mirth makes the segment, element or object with the Iterator's number when it is the next one.
 
-import { failWhen, xmlAssignment, type WriteTarget } from '@galvanigraph/engine';
+import { failWhen, pathProblem, xmlAssignment, type WriteTarget } from '@galvanigraph/engine';
 import { hl7Path, isLoopIndex, levelsOf, memberChain, pathLiteral, rowPlace, xmlNames, type LoopIndex, type MessageView, type Part } from './mirth-fields.js';
 
 type Place = Pick<WriteTarget, 'message' | 'what' | 'path'>;
@@ -15,17 +15,19 @@ function hl7SegmentGuard(name: string, index: number | LoopIndex | null, place: 
 
 /** `field` is the path up to its number. */
 function hl7RepetitionGuards(field: string, index: number | LoopIndex | null, isLast: boolean, place: Place): readonly string[] {
-  const has = (repetition: string): string => `${place.message}.getRaw(${pathLiteral(`${field}[${repetition}]`)}) === undefined`;
-  // The repetition before it, as a path counts them, has the number that the variable has.
-  if (isLoopIndex(index)) return [failWhen(`${index.variable} > 0 && ${has(`\${${index.variable}}`)}`, place, 'the field has too few repetitions before it')];
-  if (index === null) return isLast ? [] : [failWhen(`!(${has('2')})`, place, 'the field repeats, and it does not say which repetition')];
-  return index === 0 ? [] : [failWhen(has(String(index + 1)), place, `the field has no repetition [${String(index)}]`)];
+  const count = `${place.message}.getRepetitionCount(${pathLiteral(field)})`;
+  if (isLoopIndex(index)) return [failWhen(`${index.variable} > ${count}`, place, 'the field has too few repetitions before it')];
+  if (index === null) return isLast ? [] : [failWhen(`${count} > 1`, place, 'the field repeats, and it does not say which repetition')];
+  // The end of a path may name the next repetition, which adds it.
+  const needed = isLast ? index : index + 1;
+  return needed === 0 ? [] : [failWhen(`${count} < ${String(needed)}`, place, `the field has no repetition ${String(needed)}`)];
 }
 
 function hl7Write(parts: readonly Part[], place: Place): string | null {
   const path = hl7Path(parts, 2);
   const [segment, field, ...deeper] = levelsOf(parts) ?? [];
   if (path === null || segment === undefined || field === undefined) return null;
+  if (pathProblem({ path: path.replace(/\$\{[^}]*\}/g, '1'), of: 'target' }, 'HL7V2') !== null) return null;
   const upToField = hl7Path(parts.filter((part, at) => typeof part === 'string' ? part === segment.name || part === field.name : at === 1), 2);
   if (upToField === null) return null;
   return [
@@ -46,24 +48,26 @@ function keyText(part: Part): string {
 }
 
 /** An object or a list is made for each name above the field. */
-function objectWrite(parts: readonly Part[], { message }: Place): string | null {
+function objectWrite(parts: readonly Part[], place: Place): string | null {
   const last = parts.at(-1);
-  if (last === undefined) return null;
-  const above = parts.slice(0, -1).map((part, at) => `[${keyText(part)}, ${typeof parts[at + 1] === 'string' ? '{}' : '[]'}]`);
-  if (above.length === 0) return `${message}[${keyText(last)}] = value;`;
+  if (last === undefined || parts.includes('__proto__')) return null;
+  const below = parts.map((part, at) => `[${keyText(part)}, ${at === parts.length - 1 ? 'value' : typeof parts[at + 1] === 'string' ? '{}' : '[]'}]`);
   return [
-    `let at = ${message};`,
-    `for (const [key, empty] of [${above.join(', ')}]) {`,
-    '  if (at[key] === undefined) at[key] = empty;',
+    `let at = ${place.message};`,
+    `for (const [depth, [key, next]] of [${below.join(', ')}].entries()) {`,
+    `  ${failWhen("typeof at !== 'object' || at === null", place, 'what is above it is no object')}`,
+    // JSON has no names on a list, so the value would be gone from what is sent.
+    `  ${failWhen("Array.isArray(at) && typeof key === 'string'", place, 'what holds it is a list, and it has no number there')}`,
+    `  if (depth === ${String(parts.length - 1)} || !Object.hasOwn(at, key) || at[key] === undefined) at[key] = next;`,
     '  at = at[key];',
     '}',
-    `at[${keyText(last)}] = value;`,
   ].join('\n  ');
 }
 
 function rowWrite(parts: readonly Part[], place: Place): string | null {
   const row = rowPlace(parts);
   if (row === null || !isLoopIndex(row.index)) return null;
+  if (row.column === '__proto__') return null;
   const { message } = place;
   const { variable } = row.index;
   return [
