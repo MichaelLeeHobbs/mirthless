@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { VmSandboxExecutor } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
 import { createHl7Proxy } from '../../pipeline/data-type-handler.js';
+import { DEFAULT_MAX_BODY_BYTES } from '@galvanigraph/core-models';
 import { Hl7Message } from '@galvanigraph/core-util';
 import { MAX_HELPER_CHARS, helperOp } from '../script-helpers.js';
 
@@ -83,6 +84,9 @@ describe('SCR-API-05: Dates in a script', () => {
     ['Dates.add(new Date(0), { day: 1 })', 'Dates.add: there is no option day; it has years, months, weeks, days, hours, minutes, seconds'],
     ['Dates.add(new Date(0), { days: 1.5 })', 'Dates.add: the option days is not a whole number'],
     ['Dates.add(new Date(0), { days: NaN })', 'Dates.add: amounts.days is NaN, which is no value for it'],
+    ["Dates.age('19800203', new Date(0))", 'Dates.age: the options are an object with at, zone'],
+    ["Dates.age('19800203', 0)", 'Dates.age: the options are an object with at, zone'],
+    ["Dates.parse('yyyyMMdd', '19800203')", 'Dates.parse: The text does not have the fixed text of the pattern at character 1'],
     ["Dates.age('19800203', { on: new Date() })", 'Dates.age: there is no option on; it has at, zone'],
     ["Dates.age('19800203', { zone: undefined })", 'Dates.age: the option zone is not text'],
     ["Dates.formatHL7(new Date(0), { precision: 'seconds' })", 'Dates.formatHL7: the precision is one of year, month, day, hour, minute, second, tenth, hundredth, millisecond'],
@@ -124,6 +128,14 @@ describe('SCR-API-06: Base64 and Hex in a script', () => {
     ["Hex.decode('e9')", "Hex.decode: the bytes are not UTF-8 text; give { charset: 'windows-1252' }, or use decodeBytes for data that is not text"],
     ["Hex.decode('e9', { charset: 'latin1' })", 'Hex.decode: the charset is utf-8 or windows-1252'],
     ['Base64.encode(undefined)', 'Base64.encode: the data is undefined'],
+    ['Base64.encode(NaN)', 'Base64.encode takes text or a Uint8Array; use JSON.stringify for an object'],
+    ['Base64.encode(function () { return 1; })', 'Base64.encode takes text or a Uint8Array; use JSON.stringify for an object'],
+    ['Hash.sha256(new Uint16Array([1, 2]))', 'Hash.sha256 takes text or a Uint8Array; use JSON.stringify for an object'],
+    ['Hash.sha256(new Uint8ClampedArray([1, 2]))', 'Hash.sha256 takes text or a Uint8Array; use JSON.stringify for an object'],
+    ["Base64.decode(msg.getRaw('ZZZ.5'))", 'Base64.decode: the data is undefined'],
+    ['Base64.decodeBytes(null)', 'Base64.decodeBytes: the data is null'],
+    ['Hex.decode(undefined)', 'Hex.decode: the data is undefined'],
+    ['Hex.decodeBytes(undefined)', 'Hex.decodeBytes: the data is undefined'],
     ['Base64.encode({ a: 1 })', 'Base64.encode takes text or a Uint8Array; use JSON.stringify for an object'],
     ['Hex.encode([1, 2])', 'Hex.encode takes text or a Uint8Array; use JSON.stringify for an object'],
     ["Hex.encode('\\ud83d')", 'Hex.encode: the text holds half of a character (U+D83D), which a script leaves when it cuts text in the middle of an emoji'],
@@ -135,10 +147,15 @@ describe('SCR-API-06: Base64 and Hex in a script', () => {
     expect(await run("return [encodeURIComponent('é & b'), decodeURIComponent('%C3%A9%20%26%20b')];")).toEqual(['%C3%A9%20%26%20b', 'é & b']);
   });
 
+  it('takes the largest message a source takes by default as base64 in lines', () => {
+    const base64 = Math.ceil(DEFAULT_MAX_BODY_BYTES / 3) * 4;
+    expect(MAX_HELPER_CHARS).toBeGreaterThanOrEqual(base64 + 2 * Math.ceil(base64 / 76));
+  });
+
   it('refuses more data than its limit', () => {
     const tooMuch = 'a'.repeat(MAX_HELPER_CHARS + 1);
     for (const args of [['help.base64', 'text', tooMuch], ['help.unbase64', tooMuch, '{}'], ['help.hexBytes', tooMuch], ['help.sha256', 'bytes', tooMuch]] as const) {
-      expect(() => helperOp(args[0], args.slice(1))).toThrow('a helper takes up to 67108864');
+      expect(() => helperOp(args[0], args.slice(1))).toThrow('a helper takes up to 75497472');
     }
   });
 });

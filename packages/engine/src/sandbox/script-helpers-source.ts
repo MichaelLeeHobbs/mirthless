@@ -9,6 +9,7 @@ export const SCRIPT_HELPERS_SRC = `
   var fromCharCode = String.fromCharCode;
   var plainToString = Object.prototype.toString;
   var hasOwn = Object.prototype.hasOwnProperty;
+  var isView = ArrayBuffer.isView;
 
   // An option that is undefined is mostly a lookup that found nothing, such as the zone of a site.
   function options(call, name, v) {
@@ -23,15 +24,22 @@ export const SCRIPT_HELPERS_SRC = `
     if (!finite(at)) { throw new TypeError(call + ': the Date is not valid'); }
     return at;
   }
+  // Often a field the message lacks: a document must not become an empty one without a word.
+  function mustBeGiven(call, v) {
+    if (v === undefined || v === null) { throw new TypeError(call + ': the data is ' + S(v)); }
+  }
+  function encoded(call, v) { mustBeGiven(call, v); return text(v); }
   // [what the characters are, the characters]
   function dataOf(call, v) {
-    if (v === undefined || v === null) { throw new TypeError(call + ': the data is ' + S(v)); }
+    mustBeGiven(call, v);
     if (v instanceof RealBytes) {
       var parts = '';
       for (var i = 0; i < v.length; i += 8192) { parts += apply(fromCharCode, null, v.subarray(i, i + 8192)); }
       return ['bytes', parts];
     }
-    if (typeof v === 'object' && (isList(v) || v.toString === plainToString)) { throw new TypeError(call + ' takes text or a Uint8Array; use JSON.stringify for an object'); }
+    if (typeof v === 'function' || (typeof v === 'number' && !finite(v)) || (typeof v === 'object' && (isList(v) || isView(v) || v.toString === plainToString))) {
+      throw new TypeError(call + ' takes text or a Uint8Array; use JSON.stringify for an object');
+    }
     return ['text', S(v)];
   }
   function bytesOf(chars) {
@@ -61,6 +69,7 @@ export const SCRIPT_HELPERS_SRC = `
     },
     age: function (birth, opts) {
       var given = opts == null ? {} : opts;
+      if (apply(plainToString, given, []) !== '[object Object]') { throw new TypeError('Dates.age: the options are an object with at, zone'); }
       for (var name in given) { if (name !== 'at' && name !== 'zone') { throw new TypeError('Dates.age: there is no option ' + name + '; it has at, zone'); } }
       if ('zone' in given && typeof given.zone !== 'string') { throw new TypeError('Dates.age: the option zone is not text'); }
       return parse(dispatch('help.age', text(birth), 'at' in given ? timeOfDate('Dates.age', given.at) : undefined, given.zone));
@@ -68,13 +77,13 @@ export const SCRIPT_HELPERS_SRC = `
   });
   globalThis.Base64 = Object.freeze({
     encode: function (data) { var d = dataOf('Base64.encode', data); return dispatch('help.base64', d[0], d[1]); },
-    decode: function (value, opts) { return dispatch('help.unbase64', text(value), options('Base64.decode', 'options', opts)); },
-    decodeBytes: function (value) { return bytesOf(dispatch('help.base64Bytes', text(value))); }
+    decode: function (value, opts) { return dispatch('help.unbase64', encoded('Base64.decode', value), options('Base64.decode', 'options', opts)); },
+    decodeBytes: function (value) { return bytesOf(dispatch('help.base64Bytes', encoded('Base64.decodeBytes', value))); }
   });
   globalThis.Hex = Object.freeze({
     encode: function (data) { var d = dataOf('Hex.encode', data); return dispatch('help.hex', d[0], d[1]); },
-    decode: function (value, opts) { return dispatch('help.unhex', text(value), options('Hex.decode', 'options', opts)); },
-    decodeBytes: function (value) { return bytesOf(dispatch('help.hexBytes', text(value))); }
+    decode: function (value, opts) { return dispatch('help.unhex', encoded('Hex.decode', value), options('Hex.decode', 'options', opts)); },
+    decodeBytes: function (value) { return bytesOf(dispatch('help.hexBytes', encoded('Hex.decodeBytes', value))); }
   });
   globalThis.Hash = Object.freeze({
     sha256: function (data, encoding) { var d = dataOf('Hash.sha256', data); return dispatch('help.sha256', d[0], d[1], encoding == null ? undefined : S(encoding)); },

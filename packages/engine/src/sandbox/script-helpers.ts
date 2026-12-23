@@ -8,8 +8,8 @@ import {
 } from '@galvanigraph/core-util';
 import { decodeBase64 } from '../base64.js';
 
-/** Room for the base64 of the largest message a source takes by default (50 MB). */
-export const MAX_HELPER_CHARS = 64 * 1024 * 1024;
+/** Room for the base64, in lines, of the largest message a source takes by default (`DEFAULT_MAX_BODY_BYTES`). */
+export const MAX_HELPER_CHARS = 72 * 1024 * 1024;
 
 type Args = readonly unknown[];
 type OptionKind = 'text' | 'true or false' | 'a whole number' | 'text or a list of texts';

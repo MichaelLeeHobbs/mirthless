@@ -87,7 +87,7 @@ function isNumber(part: Part | undefined): boolean {
   return part !== undefined && 'field' in part && Object.hasOwn(NUMBERS, part.field);
 }
 
-/** Reads a text from its start. What it throws holds none of the text: it may be a birth date. */
+/** Reads a text from its start. What it throws holds none of the text, which may be a birth date, nor of the pattern's own text: a script may have swapped the two. */
 class Reader {
   at = 0;
   readonly reading: Reading = { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, ms: 0, hour12: undefined, pm: false, offset: undefined };
@@ -95,7 +95,7 @@ class Reader {
   constructor(private readonly text: string) {}
 
   literal(expected: string): void {
-    if (!this.text.startsWith(expected, this.at)) throw this.missing(JSON.stringify(expected));
+    if (!this.text.startsWith(expected, this.at)) throw new Error(`The text does not have the fixed text of the pattern at character ${String(this.at + 1)}`);
     this.at += expected.length;
   }
 
@@ -179,7 +179,7 @@ export function parseDate(text: string, pattern: string, options: ReadOptions = 
     else reader.other(part.field);
   });
   if (reader.at < text.length && options.ignoreRest !== true) {
-    throw new Error(`The text goes on after ${pattern}, from character ${String(reader.at + 1)}; { ignoreRest: true } leaves that out`);
+    throw new Error(`The text goes on after what the pattern reads, from character ${String(reader.at + 1)}; { ignoreRest: true } leaves that out`);
   }
   const { hour12, pm, offset, ...read } = reader.reading;
   const wall = hour12 === undefined ? read : { ...read, hour: (hour12 % 12) + (pm ? 12 : 0) };

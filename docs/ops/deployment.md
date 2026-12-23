@@ -32,6 +32,12 @@ version you run is the commit you have checked out. Tag or pin that commit.
      your backups: losing it makes that data unreadable.
    - `FRONTEND_URL`: the URL users open, for CORS.
    - `TRUST_PROXY`: the number of proxies in front of the app (1 for the bundled nginx).
+   - `TZ`: the time zone of the server, for example `America/Chicago`. A script that names no
+     zone reads and writes local times in it, and so does `new Date()`; the acknowledgements the
+     server writes carry its offset. Without it the container runs in UTC, so a channel that
+     moved from Mirth Connect would write its local times some hours off, without an error. Use
+     the zone of the Mirth server. **System Info → Overview** shows the zone in use. The server does not
+     start with a name it does not know, spelled exactly: Node would run in UTC instead.
    - `SCRIPT_HTTP_ALLOWED_HOSTS` (optional): internal hosts channel scripts may call with
      `httpFetch`, comma separated, for example `lis.hospital.local,10.20.0.15`. Without it
      scripts can reach public addresses only.

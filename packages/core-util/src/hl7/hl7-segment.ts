@@ -61,7 +61,9 @@ export class Hl7Segment {
     const p = this.parse(path, false);
     if (p.field === undefined || p.fieldRepetition !== undefined) throw new Error(`The path ${path} does not name a whole field`);
     const raw = this.getRaw(path);
-    return raw === undefined || raw === '' ? 0 : raw.split(this.owner.encoding.repetitionSep).length;
+    if (raw === undefined || raw === '') return 0;
+    // The value of MSH-2 is the separators themselves.
+    return this.name === 'MSH' && p.field <= 2 ? 1 : raw.split(this.owner.encoding.repetitionSep).length;
   }
 
   remove(): void {

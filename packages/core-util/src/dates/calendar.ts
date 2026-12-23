@@ -6,6 +6,14 @@ export type DateAmounts = Partial<Readonly<Record<typeof DATE_UNITS[number], num
 
 const DAY_MS = 86_400_000;
 
+const MAX_INSTANT = 8.64e15;
+
+/** Two days inside the limit, for the zone's offset there is looked up a day to each side. */
+function checkReach(instant: number): number {
+  if (!(Math.abs(instant) <= MAX_INSTANT - 2 * DAY_MS)) throw new Error('The result is not a date JavaScript has');
+  return instant;
+}
+
 function addMonths(wall: WallTime, months: number): WallTime {
   const total = wall.year * 12 + wall.month - 1 + months;
   const year = Math.floor(total / 12);
@@ -14,7 +22,13 @@ function addMonths(wall: WallTime, months: number): WallTime {
 }
 
 function addDays(wall: WallTime, days: number): WallTime {
-  return days === 0 ? wall : wallTime(utcOf(wall) + days * DAY_MS, 'UTC');
+  return days === 0 ? wall : wallTime(checkReach(utcOf(wall) + days * DAY_MS), 'UTC');
+}
+
+function addCalendar(instant: number, months: number, days: number, zone: string | undefined): number {
+  const wall = addDays(addMonths(wallTime(instant, zone), months), days);
+  checkReach(utcOf(wall));
+  return instantOf(wall, zone);
 }
 
 /**
@@ -25,10 +39,8 @@ export function addToDate(instant: number, amounts: DateAmounts, zone?: string):
   const months = (amounts.years ?? 0) * 12 + (amounts.months ?? 0);
   const days = (amounts.weeks ?? 0) * 7 + (amounts.days ?? 0);
   const seconds = (amounts.hours ?? 0) * 3600 + (amounts.minutes ?? 0) * 60 + (amounts.seconds ?? 0);
-  const moved = months === 0 && days === 0 ? instant : instantOf(addDays(addMonths(wallTime(instant, zone), months), days), zone);
-  const result = moved + seconds * 1000;
-  if (!Number.isFinite(new Date(result).getTime())) throw new Error('The result is not a date JavaScript has');
-  return result;
+  const moved = months === 0 && days === 0 ? instant : addCalendar(instant, months, days, zone);
+  return checkReach(moved + seconds * 1000);
 }
 
 export interface Age {

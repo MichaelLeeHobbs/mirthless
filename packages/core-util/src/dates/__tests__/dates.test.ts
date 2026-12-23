@@ -43,7 +43,8 @@ describe('parseDate', () => {
     ['20260230', 'yyyyMMdd', 'a day that its month does not have'],
     ['20250229', 'yyyyMMdd', 'a day that its month does not have'],
     ['202601052460', 'yyyyMMddHHmm', 'a number for HH, at character 9'],
-    ['2026-01-05', 'yyyy/MM/dd', 'does not have "/" at character 5'],
+    ['2026-01-05', 'yyyy/MM/dd', 'does not have the fixed text of the pattern at character 5'],
+    ['yyyyMMdd', '19800203', /^The text does not have the fixed text of the pattern at character 1$/],
     ['5 Foo 2026', 'd MMM yyyy', 'does not have MMM at character 3'],
     ['02:30 XM', 'hh:mm a', 'does not have a at character 7'],
     ['20260105+9900', 'yyyyMMddZ', 'a UTC offset that no time zone has'],
@@ -53,7 +54,7 @@ describe('parseDate', () => {
   });
 
   it('refuses text after what the pattern reads, unless told to leave it out', () => {
-    expect(() => parseDate('20260105143000', 'yyyyMMdd', { zone: 'UTC' })).toThrow('The text goes on after yyyyMMdd, from character 9');
+    expect(() => parseDate('20260105143000', 'yyyyMMdd', { zone: 'UTC' })).toThrow('The text goes on after what the pattern reads, from character 9');
     expect(iso(parseDate('20260105143000', 'yyyyMMdd', { zone: 'UTC', ignoreRest: true }))).toBe('2026-01-05T00:00:00.000Z');
   });
 
@@ -263,9 +264,8 @@ describe('addToDate', () => {
     expect(add(from, amounts, 'UTC')).toBe(expected);
   });
 
-  it('refuses a result outside the dates there are', () => {
-    expect(() => addToDate(0, { hours: 1e13 })).toThrow('The result is not a date JavaScript has');
-    expect(() => addToDate(0, { years: 1e9 })).toThrow();
+  it.each([{ hours: 1e13 }, { years: 1e9 }, { days: 1e12 }, { years: 273_791 }])('refuses %j, a result outside the dates there are', (amounts) => {
+    expect(() => addToDate(0, amounts)).toThrow('The result is not a date JavaScript has');
   });
 });
 

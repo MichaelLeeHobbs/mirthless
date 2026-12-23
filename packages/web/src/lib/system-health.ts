@@ -115,7 +115,7 @@ export function diagnosticsText(info: SystemInfo, now: Date): string {
   return [
     `GalvaniGraph system information (${now.toISOString()})`,
     '',
-    `Server     v${server.version} · ${server.env} · Node.js ${server.nodeVersion}`,
+    `Server     v${server.version} · ${server.env} · Node.js ${server.nodeVersion} · time zone ${server.timeZone}`,
     `Process    pid ${server.pid} on ${server.hostname} · up ${formatUptime(server.uptime)} (since ${server.startedAt})`,
     `Database   ${database.connected ? `connected · PostgreSQL ${database.version ?? 'unknown'} · ${database.latencyMs ?? '?'} ms · ${database.sizeBytes === null ? 'size unknown' : formatBytes(database.sizeBytes)}` : 'UNREACHABLE'}`,
     `Engine     ${engine.deployed} deployed · ${engine.started} started · ${engine.paused} paused · ${engine.stopped} stopped`,

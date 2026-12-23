@@ -44,7 +44,7 @@ host-`globalThis`):
    `createACK`, the HL7 proxy methods, `destinationSet`) as well as the IO bridges.
 4. The HL7 message proxy is exposed via opaque numeric handles; its methods dispatch
    to the host proxy and only return primitives. A segment (`segment-ops.ts`) has a handle of its own, and a list of segments or repetitions crosses as JSON text of handles or paths.
-   The script helpers (`script-helpers-source.ts` in the sandbox, `script-helpers.ts` on the host) work the same way: a `Date` crosses as a number, bytes as text with one character for each byte, and the `Uint8Array` or `Date` a script gets is made in the sandbox. Each takes at most `MAX_HELPER_CHARS`, because the host's work on one call is not stopped by the script's time limit.
+   The script helpers (`script-helpers-source.ts` in the sandbox, `script-helpers.ts` on the host) work the same way: a `Date` crosses as a number, bytes as text with one character for each byte, and the `Uint8Array` or `Date` a script gets is made in the sandbox. An encoding or a hash takes at most `MAX_HELPER_CHARS`: the script's time limit stops the host's JavaScript too, but not one native step, such as a hash of all the data, which runs to its end.
 5. **Arguments are primitives too.** A script-supplied object handed to host code is
    as dangerous as a host object handed to the script: host code that calls a method
    on it (`toString`, `toJSON`, `then`, a getter, pg's `toPostgres`) runs script code

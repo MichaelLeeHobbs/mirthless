@@ -43,9 +43,15 @@ export function readRaw(segment: SegmentData, p: Hl7Path, enc: Hl7Encoding): str
   return compObj[String(p.subComponent)];
 }
 
+/** Field 0 is where `SegmentData` keeps the name. */
+function refuseName(p: Hl7Path): void {
+  if (p.field === 0) throw new Error(`${p.segment}.0 is no field: fields count from 1, and a segment keeps its name`);
+}
+
 /** Replaces everything at the depth the path names; missing levels above it are created. */
 export function writeAt(segment: SegmentData, p: Hl7Path, value: string, enc: Hl7Encoding): void {
   if (p.field === undefined) return;
+  refuseName(p);
 
   const fieldKey = String(p.field);
   if (p.fieldRepetition === undefined) {
@@ -74,6 +80,7 @@ export function writeAt(segment: SegmentData, p: Hl7Path, value: string, enc: Hl
 
 /** Deletes everything at the depth the path names, which is a field or below it. */
 export function deleteAt(segment: SegmentData, p: Hl7Path): void {
+  refuseName(p);
   if (p.fieldRepetition === undefined) {
     delete segment[String(p.field)];
     return;

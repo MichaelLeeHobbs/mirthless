@@ -38,6 +38,16 @@ describe('SystemInfoService.getInfo', () => {
     expect(Math.abs(Date.now() - value.server.uptime * 1000 - startedMs)).toBeLessThan(2000);
   });
 
+  it("reports the zone of a script's local times", async () => {
+    const before = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    try {
+      process.env['TZ'] = 'America/Chicago';
+      expect((await getInfo()).value.server.timeZone).toBe('America/Chicago');
+    } finally {
+      process.env['TZ'] = before;
+    }
+  });
+
   it('reports host CPU count, load average and memory', async () => {
     const { value } = await getInfo();
     expect(value.os.platform.length).toBeGreaterThan(0);

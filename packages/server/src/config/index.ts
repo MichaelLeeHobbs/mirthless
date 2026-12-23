@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { config as loadEnv } from 'dotenv';
 import type { SignOptions } from 'jsonwebtoken';
 import { MAX_TIMER_DELAY_MS } from '@galvanigraph/core-models';
+import { serverTimeZone } from '@galvanigraph/core-util';
 import { z } from 'zod/v4';
 
 // quiet: dotenv 17+ otherwise prints an unstructured line into the JSON log stream.
@@ -93,6 +94,9 @@ export const configSchema = z.object({
     .transform((v): ReadonlyArray<string> => v.split(',').map((p) => p.trim()).filter((p) => p.length > 0))
     .refine((roots) => roots.every((p) => path.isAbsolute(p)), 'every FILE_CONNECTOR_ROOTS entry must be an absolute path'),
 
+  // Read by Node itself: the zone of every date a script reads or writes without naming one (D-531).
+  TZ: z.string().optional(),
+
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   LOG_HTTP_HEADERS: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 
@@ -136,6 +140,13 @@ export const validatedConfigSchema = configSchema.superRefine((data, ctx) => {
       code: 'custom',
       path: ['JWT_REFRESH_EXPIRES_IN'],
       message: `JWT_REFRESH_EXPIRES_IN (${String(data.JWT_REFRESH_EXPIRES_IN)}) must be at least JWT_ACCESS_EXPIRES_IN (${String(data.JWT_ACCESS_EXPIRES_IN)}).`,
+    });
+  }
+  if (serverTimeZone() === null) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['TZ'],
+      message: `TZ (${String(data.TZ)}) is not a time zone. Give a name such as America/Chicago, spelled as there; scripts would otherwise write every local time in UTC.`,
     });
   }
   if (data.NODE_ENV === 'production' && isWeakJwtSecret(data.JWT_SECRET)) {

@@ -93,6 +93,15 @@ describe('a segment', () => {
     expect(() => { oru().listSegments('OBX')[0]!.set('OBX.99999', 'x'); }).toThrow('the highest field number');
   });
 
+  it('keeps its name, also when a path gives it field 0', () => {
+    const message = oru();
+    const pid = message.listSegments('PID')[0]!;
+    for (const change of [() => pid.set('PID.0', 'ZZZ'), () => pid.setText('PID.0.1', 'ZZZ'), () => pid.delete('PID.0'), () => message.set('PID.0', 'ZZZ'), () => message.delete('PID.0')]) {
+      expect(change).toThrow('PID.0 is no field');
+    }
+    expect(message.toString()).toBe(ORU);
+  });
+
   it('sets the encoding characters as the message does', () => {
     const message = oru();
     message.listSegments('MSH')[0]!.set('MSH.2', '^~\\&#');
@@ -105,6 +114,11 @@ describe('repetitionCount', () => {
 
   it.each([['PID.3', 3], ['PID.1', 1], ['PID.4', 0], ['PID.9', 0]])('counts the repetitions of %s', (path, count) => {
     expect(pid.repetitionCount(path)).toBe(count);
+  });
+
+  it('counts the separators of MSH as one value, though they hold the one between repetitions', () => {
+    const msh = oru().listSegments('MSH')[0]!;
+    expect([msh.repetitionCount('MSH.1'), msh.repetitionCount('MSH.2')]).toEqual([1, 1]);
   });
 
   it('counts an emptied field as none', () => {

@@ -44,6 +44,15 @@ export function zoneName(zone: string | undefined): string {
   return formatterFor(zone).resolvedOptions().timeZone;
 }
 
+/**
+ * What `TZ` or else the system says, for scripts and all of Node. Null when `TZ` names no zone Node
+ * knows, not even in other letter case: Node then runs in UTC and says nothing.
+ */
+export function serverTimeZone(): string | null {
+  const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+  return timeZone === 'Etc/Unknown' ? null : timeZone;
+}
+
 export function wallTime(instant: number, zone: string | undefined): WallTime {
   const parts: Record<string, string> = {};
   for (const { type, value } of formatterFor(zone).formatToParts(instant)) parts[type] = value;

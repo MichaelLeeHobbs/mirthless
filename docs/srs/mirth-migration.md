@@ -96,9 +96,11 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 |---|---|---|---|---|
 | MIG-SCR-01 | The system shall import every script exactly as Mirth held it, a JavaScript Reader's or Writer's included, except Mirth's default scripts that do nothing, which it leaves out; it shall never rewrite a script. | P1 | Test | Proposed |
 | MIG-SCR-02 | The preview shall name, per channel and per code template, each Mirth-only construct that any script the import brings in uses (channel, filter, transformer, response, connector, global and code template scripts), with what to use instead. | P1 | Test | Proposed |
+| MIG-SCR-04 | When a script or code template that an import brings in uses local dates or times, the preview shall name the time zone they are read and written in here, and how to set that of the Mirth server. | P1 | Test | Proposed |
 
 - MIG-SCR-01: source: D-244 (rewriting Mirth scripts at import rejected); D-245; docs/user/capabilities.md "Deploy, undeploy and postprocessor scripts" and "JavaScript Reader and Writer"; scenarios S08, S11.
 - MIG-SCR-02: source: D-245; docs/user/capabilities.md "Mirth migration" introduction and "JavaScript Reader and Writer" ("Only for Mirth-only constructs in the script"). Conflict: that row says connector scripts are checked; the code checks channel, filter and transformer scripts only.
+- MIG-SCR-04: source: D-531; #343.
 
 ## Server backups (BAK)
 

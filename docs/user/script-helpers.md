@@ -16,7 +16,9 @@ There is no helper for files. A script has no file system: read with a File or S
 
 ## Dates
 
-A date is an ordinary JavaScript `Date`: a moment, without a zone. The zone matters when a text is read or written, so each call takes one as `{ zone }`: a name such as `America/New_York`, or an offset such as `-05:00`. Without one it is the zone of the server, as in Mirth. A server in a container mostly runs in UTC, so name the zone when the text means a local time.
+A date is an ordinary JavaScript `Date`: a moment, without a zone. The zone matters when a text is read or written, so each call takes one as `{ zone }`: a name such as `America/New_York`, or an offset such as `-05:00`. Without one it is the zone of the server, as in Mirth and as with `new Date()`.
+
+An administrator sets the zone of the server in one place, the environment variable `TZ` ([deployment](../ops/deployment.md#first-install)), and **System Info → Overview** shows it. A container without `TZ` runs in UTC. For channels that come from Mirth, set it to the zone of the Mirth server: an export does not say which that was, so the import names the zone here and asks you to compare. Name the zone in the script when a text means the time of one place, such as that of a lab in another city.
 
 | Call | Gives |
 |---|---|
@@ -76,7 +78,7 @@ A timestamp without a time of day keeps its date in every zone: a birth date is 
 | `Base64.decode(text, { charset }?)` | The text that was encoded. The charset is `utf-8`, or `windows-1252`, which also reads Latin-1. Bytes that are not UTF-8 are an error. |
 | `Base64.decodeBytes(text)` | The bytes, as a `Uint8Array`: for a PDF, an image or anything else that is not text. |
 
-`Base64` reads the URL-safe alphabet, text without its `=` and text in lines too. Anything else that is not base64 is an error, where Mirth leaves it out. A call takes up to 67,108,864 characters, enough for a document of 50 MB as base64.
+`Base64` reads the URL-safe alphabet, text without its `=` and text in lines too. Anything else that is not base64 is an error, where Mirth leaves it out. A call takes up to 75,497,472 characters, enough for a document of 50 MB as base64. Data that is `undefined`, such as a field the message does not have, is an error; empty text gives empty text.
 
 ```js
 const pdf = Base64.decodeBytes(msg.get('OBX[2].5.5'));
