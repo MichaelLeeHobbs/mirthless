@@ -1,7 +1,7 @@
 // Connects per send so a stale connection is never reused across queue retries.
 
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
+import { attemptSend, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { withTimeoutSignal } from '../timeout.js';
 import { SftpFileWrite } from './sftp-file-write.js';
@@ -65,7 +65,7 @@ export class SftpDispatcher implements DestinationConnectorRuntime {
   }
 
   async send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>> {
-    return tryCatch(async () => {
+    return attemptSend(async () => {
       if (!this.started) throw new Error('Dispatcher not started');
       if (signal.aborted) throw new Error('Send aborted');
 

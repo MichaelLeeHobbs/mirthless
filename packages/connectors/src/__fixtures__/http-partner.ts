@@ -40,7 +40,10 @@ export async function startPartner(answer: PartnerAnswer | ((res: http.ServerRes
     });
   };
   const server = secure ? https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, take) : http.createServer(take);
-  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(); });
+  });
   return {
     url: `${secure ? 'https' : 'http'}://127.0.0.1:${String((server.address() as AddressInfo).port)}`,
     requests,

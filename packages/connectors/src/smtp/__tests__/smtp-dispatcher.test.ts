@@ -298,6 +298,32 @@ describe('SmtpDispatcher.send', () => {
     expect(!result.ok && result.error.message).toContain('Greeting never received');
   });
 
+  async function failingWith(props: Record<string, unknown>): Promise<Awaited<ReturnType<SmtpDispatcher['send']>>> {
+    const transport = makeMockTransport({ sendMail: vi.fn(async () => { throw Object.assign(new Error('Message failed: 554 5.7.1 Refused'), props); }) });
+    const dispatcher = new SmtpDispatcher(makeConfig(), makeFactory(transport));
+    await dispatcher.onStart();
+    return dispatcher.send(makeMessage(), makeSignal());
+  }
+
+  it.each([
+    ['the content', { code: 'EMESSAGE', responseCode: 554, command: 'DATA' }],
+    ['the sender', { code: 'EENVELOPE', responseCode: 553, command: 'MAIL FROM' }],
+  ])('CPI-DST-22: gives a refusal of %s as the answer of the mail server (#768)', async (_what, props) => {
+    const result = await failingWith(props);
+    expect(result.ok && result.value).toEqual({ status: 'ERROR', content: '', errorMessage: 'Message failed: 554 5.7.1 Refused', answered: true });
+  });
+
+  it.each([
+    ['a failed login', { code: 'EAUTH', responseCode: 535, command: 'AUTH PLAIN' }],
+    ['a login that the server wants first', { code: 'EENVELOPE', responseCode: 530, command: 'MAIL FROM' }],
+    ['a server that is closing', { code: 'ECONNECTION', responseCode: 421, command: 'CONN' }],
+    ['a server whose disk is full', { code: 'EMESSAGE', responseCode: 452, command: 'DATA' }],
+    ['a refused greeting', { code: 'EPROTOCOL', responseCode: 554, command: 'CONN' }],
+    ['a connection lost during the content', { code: 'ECONNECTION', command: 'DATA' }],
+  ])('CPI-DST-22: does not take %s for an answer to the message (#768)', async (_what, props) => {
+    expect((await failingWith(props)).ok).toBe(false);
+  });
+
   it('calls sendMail with correct options for text/plain', async () => {
     const transport = makeMockTransport();
     const dispatcher = new SmtpDispatcher(makeConfig(), makeFactory(transport));

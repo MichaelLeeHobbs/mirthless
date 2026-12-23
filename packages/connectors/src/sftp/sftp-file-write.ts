@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import { RefusedError } from '../base.js';
 import { tempFileName } from '../temp-file.js';
 import { withTimeout } from '../timeout.js';
 import type { SftpClient } from './sftp-client.js';
@@ -15,12 +16,15 @@ export interface SftpFileTarget {
 const WIND_UP_MS = 2_000;
 
 const NO_SUCH_FILE = 2;
+/** NO_CONNECTION and CONNECTION_LOST, which a client makes itself. */
+const CONNECTION_GONE: readonly number[] = [6, 7];
 /** What servers answer a rename onto a name that is taken: OpenSSH FAILURE, others FILE_ALREADY_EXISTS. */
 const NAME_TAKEN: readonly unknown[] = [4, 11];
 
 /** The SFTP status of an error the server answered; undefined for any other, such as a lost connection. */
 function statusOf(err: unknown): number | undefined {
-  return err instanceof Error && 'code' in err && typeof err.code === 'number' ? err.code : undefined;
+  // An abort is a DOMException, whose `code` is a number too.
+  return err instanceof Error && !(err instanceof DOMException) && 'code' in err && typeof err.code === 'number' ? err.code : undefined;
 }
 
 interface SetAside {
@@ -31,6 +35,8 @@ interface SetAside {
 /** One message written as one remote file, and what the server may hold of it when that fails. */
 export class SftpFileWrite {
   private givenUp = false;
+  /** Past the login and the folder: what the server answers from here on is about this file. */
+  private writing = false;
   /** Opened, or perhaps opened, under its final name: it may hold part of the message. */
   private partial: string | null = null;
   private temp: string | null = null;
@@ -55,6 +61,7 @@ export class SftpFileWrite {
     this.stopIfGivenUp();
     await client.mkdir(target.directory);
     this.stopIfGivenUp();
+    this.writing = true;
     if (target.appendMode) {
       await this.writeInPlace((onOpen) => client.append(data, target.path, onOpen));
     } else if (target.tempFileEnabled) {
@@ -71,7 +78,13 @@ export class SftpFileWrite {
     if (this.placed) return null;
     const left = [...this.filesLeft(), ...await this.removeTemp()];
     const message = cause instanceof Error ? cause.message : String(cause);
-    return new Error([message, ...left].join('; '), { cause });
+    const text = [message, ...left].join('; ');
+    return this.isRefusal(cause) ? new RefusedError(text, { cause }) : new Error(text, { cause });
+  }
+
+  private isRefusal(cause: unknown): boolean {
+    const status = statusOf(cause);
+    return this.writing && status !== undefined && !CONNECTION_GONE.includes(status);
   }
 
   private stopIfGivenUp(): void {

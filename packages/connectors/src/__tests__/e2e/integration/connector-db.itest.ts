@@ -25,18 +25,35 @@ describeDb('Database destination connector (real Postgres)', () => {
     clearChannelRegistry();
   });
 
-  it('inserts the transformed message into a real table via the Database dispatcher', async () => {
+  const destination = (query: string, useTransaction = false): DatabaseDispatcher => {
     const cfg = requireDb();
-    const dispatcher = new DatabaseDispatcher({
-      host: cfg.host,
-      port: cfg.port,
-      database: cfg.database,
-      username: cfg.user,
-      password: cfg.password,
-      query: `INSERT INTO ${TABLE} (message_id, payload) VALUES ($\{messageId}, $\{content})`,
-      useTransaction: false,
-      returnGeneratedKeys: false,
+    return new DatabaseDispatcher({
+      host: cfg.host, port: cfg.port, database: cfg.database, username: cfg.user, password: cfg.password,
+      query, useTransaction, returnGeneratedKeys: false,
     });
+  };
+
+  it.each([
+    ['a duplicate key', `INSERT INTO ${TABLE} (id, payload) VALUES (0, $\{content})`, 'duplicate key'],
+    ['a missing table', `INSERT INTO ${TABLE}_missing (payload) VALUES ($\{content})`, 'does not exist'],
+  ])('CPI-DST-22: gives %s as the answer of the database (#768)', async (_what, query, reason) => {
+    await pool.query(`DELETE FROM ${TABLE}`, []);
+    await pool.query(`INSERT INTO ${TABLE} (id, payload) VALUES (0, 'first')`, []);
+    for (const useTransaction of [false, true]) {
+      const dispatcher = destination(query, useTransaction);
+      expect((await dispatcher.onStart()).ok).toBe(true);
+      try {
+        const result = await dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content: 'x', dataType: 'RAW' }, AbortSignal.timeout(30_000));
+        expect(result.value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining(reason) as string });
+      } finally {
+        await dispatcher.onStop();
+      }
+    }
+    await pool.query(`DELETE FROM ${TABLE}`, []);
+  });
+
+  it('inserts the transformed message into a real table via the Database dispatcher', async () => {
+    const dispatcher = destination(`INSERT INTO ${TABLE} (message_id, payload) VALUES ($\{messageId}, $\{content})`);
 
     const channel = await deployChannel({
       channelId: '00000000-0000-0000-0000-conndb000001',
