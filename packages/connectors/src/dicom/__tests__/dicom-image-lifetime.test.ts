@@ -284,10 +284,10 @@ describe('a pass over the directory', () => {
     let down = true;
     const health: (string | undefined)[] = [];
     await listen({ sweepMs: SOON_MS, health: (failure) => { health.push(failure?.message); }, lookup: async (ids) => (down ? { ok: false, value: null, error: stderr('the store is down') } : everyInput()(ids)) });
+    await waitFor(() => { expect(health).toContain('Whether DICOM images are done with could not be read, so they pile up (the store is down)'); });
     await passes();
     expect(await exists(file)).toBe(true);
     expect(logged).toContainEqual(expect.objectContaining({ errMsg: 'the store is down', msg: expect.stringContaining('they are kept, and it is tried again') }));
-    expect(health).toContain('Whether DICOM images are done with could not be read, so they pile up (the store is down)');
 
     down = false;
 
@@ -461,6 +461,7 @@ describe('an image whose message was deleted or pruned', () => {
     const second = await image({ modified: HOUR_AGO() });
     const { lookup, asked } = states(new Map());
     await listen({ lookup, sweepMs: SOON_MS });
+    await waitFor(() => { expect(lines()).toHaveLength(1); });
     await passes();
 
     expect(lines()).toEqual([expect.objectContaining({ channelId: LISTENER_CHANNEL, directory: dir, images: 2, total: 2 })]);
