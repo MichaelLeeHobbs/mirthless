@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { normalizeEncoding, isKnownEncoding, decodeAnswer, decodeBase64, encodeText } from '../encoding.js';
+import { normalizeEncoding, isKnownEncoding, decodeAnswer, decodeBase64, decodePayload, encodeText, strictDecoder } from '../encoding.js';
 
 /** TextDecoder's options; the DOM lib that names them is not loaded here. */
 type DecoderOptions = ConstructorParameters<typeof TextDecoder>[1];
@@ -74,6 +74,65 @@ describe('decodePayload in windows-1252, whatever the TextDecoder of this Node d
     expect(decodePayload(Buffer.from([0x93, 0x41, 0xfc, 0x94, 0x20, 0x80]), 'windows-1252')).toEqual({ text: '\u201cAü\u201d \u20ac' });
     expect(decodePayload(Buffer.from([0x93]), 'latin1').text).toBe('\u0093');
     expect(decodePayload(Buffer.from('MSH|1'), 'utf-8')).toEqual({ text: 'MSH|1' });
+  });
+});
+
+describe('decodePayload (#415)', () => {
+  it.each([
+    ['ascii', [0x4d, 0xe9, 0x7f], 'M\ufffd\u007f', 'US-ASCII'],
+    ['utf8', [0x4d, 0xe9], 'M\ufffd', 'UTF-8'],
+    ['utf16le', [0x4d, 0x00, 0x00, 0xd8, 0x41, 0x00], 'M\ufffdA', 'UTF-16LE'],
+    ['utf16le', [0x4d, 0x00, 0x41], 'M\ufffd', 'UTF-16LE'],
+  ] as const)('marks what is not %s: %j', (charset, bytes, text, name) => {
+    expect(decodePayload(Buffer.from(bytes), charset)).toEqual({ text, charsetError: `Payload is not valid ${name}; invalid bytes were replaced with U+FFFD. Set the source charset to match the sender.` });
+  });
+
+  it.each([
+    ['ascii', [0x4d, 0x00], 'M\u0000'],
+    ['utf16le', [0xff, 0xfe, 0x4d, 0x00, 0x3d, 0xd8, 0x00, 0xde], '\ufeffM\ud83d\ude00'],
+    ['utf8', [0xef, 0xbb, 0xbf, 0x4d], '\ufeffM'],
+    ['utf8', [...Buffer.from('\ufffd')], '\ufffd'],
+    ['latin1', [0x4d, 0xe9, 0x93], 'M\u00e9\u0093'],
+    ['base64', [0xff], '/w=='],
+  ] as const)('reads %s: %j', (charset, bytes, text) => {
+    expect(decodePayload(Buffer.from(bytes), charset)).toEqual({ text });
+  });
+});
+
+describe('a charset that not every Node reads alike (#427)', () => {
+  it.each([
+    ['koi8-u', [0xae, 0xc1], '\u045e\u0430'],
+    ['cp866', [0x7f, 0x80], '\u007f\u0410'],
+    ['tis-620', [0xa1], '\u0e01'],
+    ['windows-1253', [0xe1], '\u03b1'],
+    ['windows-1255', [0xca], '\u05ba'],
+    // Private use, as ICU before 78 read the pair as GBK.
+    ['gbk', [0xa8, 0xbf, 0xd6, 0xd0], '\u01f9\u4e2d'],
+  ])('is read as the WHATWG Encoding Standard does: %s', (charset, bytes, text) => {
+    expect(strictDecoder(charset, true)?.decode(Uint8Array.from(bytes))).toBe(text);
+    expect(decodeAnswer(Uint8Array.from(bytes), `text/plain; charset=${charset}`)).toEqual({ text, problem: null });
+  });
+
+  it.each([['tis-620', 0xdb, 'windows-874'], ['windows-1253', 0xaa, 'windows-1253'], ['windows-1255', 0xff, 'windows-1255']])('is refused for a byte it does not define: %s', (charset, byte, name) => {
+    expect(() => strictDecoder(charset, true)?.decode(Uint8Array.of(byte))).toThrow(`not valid ${name}`);
+    expect(decodeAnswer(Uint8Array.of(0x41, byte), `text/plain; charset=${charset}`)).toEqual({ text: 'A\ufffd', problem: `it is not valid ${name}` });
+  });
+
+  it('does not make TextDecoder read those', () => {
+    const real = globalThis.TextDecoder;
+    const used: string[] = [];
+    vi.stubGlobal('TextDecoder', class extends real {
+      override decode(...args: Parameters<InstanceType<typeof real>['decode']>): string {
+        used.push(this.encoding);
+        return super.decode(...args);
+      }
+    });
+    try {
+      for (const charset of ['koi8-u', 'ibm866', 'windows-874', 'windows-1252', 'windows-1253', 'windows-1255', 'gbk']) strictDecoder(charset, true)?.decode(Uint8Array.of(0x41));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(used).toEqual(['gb18030']);
   });
 });
 

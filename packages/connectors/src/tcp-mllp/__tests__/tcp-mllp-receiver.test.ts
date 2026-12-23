@@ -65,10 +65,11 @@ function makeDispatcher(
 async function connectAndSend(
   port: number,
   message: string,
+  encoding: BufferEncoding = 'utf-8',
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const client = net.createConnection({ host: '127.0.0.1', port }, () => {
-      client.write(wrapMllp(message));
+      client.write(wrapMllp(message, encoding));
     });
 
     const parser = new MllpParser();
@@ -450,6 +451,26 @@ describe('TcpMllpReceiver acknowledgements', () => {
 
     expect(closed).toBe(true);
     expect(errors.some((e) => e.msg.includes('frame rejected'))).toBe(true);
+  });
+});
+
+describe('TcpMllpReceiver message in another charset than it is set to (#415)', () => {
+  it('is stored with the bytes it could not read marked, is logged without its content, and is answered as any other', async () => {
+    const log = makeMockLogger();
+    const seen: RawMessage[] = [];
+    receiver = new TcpMllpReceiver(makeConfig(), log.logger);
+    receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw); return { messageId: 7 }; }));
+    await receiver.onDeploy();
+    await receiver.onStart();
+
+    const [bad, good] = await Promise.all([VALID_HL7 + '\rPID|1||M\u00fcller\r', VALID_HL7].map((text) => connectAndSend(TEST_PORT, text, 'latin1')));
+
+    expect([bad, good]).toEqual([expect.stringContaining('MSA|AA|MSGID123'), expect.stringContaining('MSA|AA|MSGID123')]);
+    const flagged = seen.filter(({ sourceMap }) => 'charsetError' in sourceMap);
+    expect(flagged).toMatchObject([{ content: expect.stringContaining('PID|1||M\ufffdller') as string, sourceMap: { charsetError: expect.stringContaining('not valid UTF-8') as string } }]);
+    expect(seen).toHaveLength(2);
+    expect(log.warnings).toEqual([{ obj: { remoteAddress: '127.0.0.1', port: TEST_PORT }, msg: expect.stringContaining('charsetError') as string }]);
+    expect(JSON.stringify(log.warnings)).not.toContain('ller');
   });
 });
 
