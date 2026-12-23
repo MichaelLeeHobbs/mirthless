@@ -7,6 +7,8 @@ import type { MessageStore, PipelineConfig, ProcessedMessage } from '../message-
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
 import { compileScript } from '../../sandbox/script-compiler.js';
 import type { CompiledScript } from '../../sandbox/sandbox-executor.js';
+import { GlobalChannelMap } from '../../runtime/global-channel-map.js';
+import { GlobalMapProxy } from '../../runtime/global-map-proxy.js';
 import { noDeadline } from './support/no-deadline.js';
 
 function ok<T>(value: T): Result<T> {
@@ -21,7 +23,7 @@ async function compiled(source: string): Promise<CompiledScript> {
 
 type Scripts = Partial<Record<'sourceFilter' | 'sourceTransformer' | 'postprocessor', string>>;
 
-async function run(scripts: Scripts, variablesWanted?: readonly string[]): Promise<ProcessedMessage> {
+async function run(scripts: Scripts, variablesWanted?: readonly string[], shared: Partial<PipelineConfig> = {}): Promise<ProcessedMessage> {
   const done = vi.fn().mockResolvedValue(ok(undefined));
   const store: MessageStore = {
     createMessage: vi.fn(),
@@ -37,6 +39,7 @@ async function run(scripts: Scripts, variablesWanted?: readonly string[]): Promi
     channelId: '00000000-0000-0000-0000-000000000012', serverId: 'server-01', dataType: 'RAW',
     scripts: Object.fromEntries(await Promise.all(Object.entries(scripts).map(async ([name, source]) => [name, await compiled(source)] as const))),
     destinations: [{ metaDataId: 1, name: 'Partner', enabled: true, scripts: {}, queueMode: 'NEVER' }],
+    ...shared,
   };
   const send = vi.fn(async () => ok({ status: 'SENT' as const, content: 'done' }));
   const result = await new MessageProcessor(new VmSandboxExecutor(), store, send, config, DEFAULT_EXECUTION_OPTIONS)
@@ -53,9 +56,21 @@ describe('the variables a source asks for', () => {
     expect(variables).toEqual({ note: 'finished', empty: null });
   });
 
-  it('come from the connector map, the channel map and the response map, the first that has the name', async () => {
-    const { variables } = await run({ sourceTransformer: "$co('a', 'connector'); $c('a', 'channel'); $c('b', 'channel'); $r('b', 'response'); $r('c', 'response'); return msg;" }, ['a', 'b', 'c']);
-    expect(variables).toEqual({ a: 'connector', b: 'channel', c: 'response' });
+  it('come from the maps in Mirth\'s order: response, channel, global channel, global and configuration, with the connector map after the channel map', async () => {
+    const maps = {
+      globalChannelMap: new GlobalChannelMap(),
+      globalMapProxy: new GlobalMapProxy({ save: vi.fn().mockResolvedValue(undefined), remove: vi.fn().mockResolvedValue(undefined), onFlushError: vi.fn() }, 60_000),
+      configMap: { e: 'no', f: 'configuration' },
+    };
+    const sourceTransformer = `
+      $r('a', 'response'); $c('a', 'no');
+      $c('b', 'channel'); $co('b', 'no');
+      $co('c', 'connector'); $gc('c', 'no');
+      $gc('d', 'global channel'); $g('d', 'no');
+      $g('e', 'global');
+      return msg;`;
+    const { variables } = await run({ sourceTransformer }, ['a', 'b', 'c', 'd', 'e', 'f'], maps);
+    expect(variables).toEqual({ a: 'response', b: 'channel', c: 'connector', d: 'global channel', e: 'global', f: 'configuration' });
   });
 
   it('are given for a message that is filtered', async () => {

@@ -685,7 +685,7 @@ describe('DatabaseReceiver when the pipeline recorded an error', () => {
 
     await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(errors).toMatchObject([{ obj: { errMsg: 'The row has no column "id", which updateQuery names, and its message has no variable of that name' }, msg: expect.stringContaining('mark-as-processed UPDATE failed') as string }]);
+    expect(errors).toMatchObject([{ obj: { errMsg: 'The row has no column "id", which updateQuery names, and no script map had a variable of that name once its message had run' }, msg: expect.stringContaining('mark-as-processed UPDATE failed') as string }]);
     expect(queryFn.mock.calls.filter(([sql]) => String(sql).startsWith('UPDATE'))).toEqual([['UPDATE t SET done = true WHERE id = $1', [2]]]);
   });
 
@@ -776,7 +776,7 @@ describe('DatabaseReceiver whose updateQuery names what the row does not have as
   it('marks nothing for a variable that the message does not have', async () => {
     const { updates, errors } = await poll([{ id: 1 }], UPDATE, { variables: {} });
     expect(updates).toEqual([]);
-    expect(errors).toEqual(['The row has no column "note", which updateQuery names, and its message has no variable of that name']);
+    expect(errors).toEqual(['The row has no column "note", which updateQuery names, and no script map had a variable of that name once its message had run']);
   });
 
   it('says that a message still to be processed has no variables yet', async () => {
@@ -785,8 +785,10 @@ describe('DatabaseReceiver whose updateQuery names what the row does not have as
     expect(errors).toEqual(['The row has no column "note", which updateQuery names, and its message has no variables yet: the channel answers on receipt']);
   });
 
-  it('refuses a variable cut through a character, which the database would get changed', async () => {
-    const { updates, errors } = await poll([{ id: 1 }], UPDATE, { variables: { note: `a${String.fromCharCode(0xd83d)}` } });
+  const cut = `a${String.fromCharCode(0xd83d)}`;
+
+  it.each([[cut], [['whole', [cut]]]])('refuses a variable cut through a character, which the database would get changed', async (note) => {
+    const { updates, errors } = await poll([{ id: 1 }], UPDATE, { variables: { note } });
     expect(updates).toEqual([]);
     expect(errors[0]).toContain('The variable "note", which updateQuery names, holds');
   });
@@ -811,6 +813,30 @@ describe('DatabaseReceiver whose updateQuery names what the row does not have as
 
     expect(dispatches).toBe(1);
     expect(marked).toEqual([['sent', 1]]);
+  });
+
+  it('marks each of two rows that read the same with the variables of a message of its own', async () => {
+    const { pool, queryFn } = makeMockPool();
+    const marked: unknown[] = [];
+    let refused: unknown = 'first';
+    queryFn.mockImplementation(async (sql: string, params: readonly unknown[]) => {
+      if (!sql.startsWith('UPDATE')) {
+        const rows = Array.from({ length: 2 - marked.length }, () => ({ id: 1 }));
+        return { ok: true, value: { rows, rowCount: rows.length }, error: null };
+      }
+      if (params[0] === refused) return { ok: false, value: null, error: new Error('constraint') };
+      marked.push(params);
+      return { ok: true, value: { rows: [], rowCount: 1 }, error: null };
+    });
+    const notes = ['first', 'second'];
+    receiver = new DatabaseReceiver(makeConfig({ updateMode: UPDATE_MODE.ON_SUCCESS, updateQuery: UPDATE }), pool, makeMockLogger().logger);
+    receiver.setDispatcher(makeDispatcher(() => ({ messageId: 1, variables: { note: notes.shift() } })));
+    await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(5_000);
+    refused = null;
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(marked).toEqual([['second', 1], ['first', 1]]);
   });
 
   it('asks for no variable when it marks no rows', async () => {

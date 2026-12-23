@@ -62,6 +62,11 @@ describe('toSourceOutcome', () => {
     expect(toSourceOutcome({ messageId: 7, status: 'SENT' }, 'AUTO_BEFORE')).toEqual({ messageId: 7, status: 'PROCESSED' });
     expect(toSourceOutcome({ messageId: 7, status: 'FILTERED' }, 'AUTO_BEFORE')).toEqual({ messageId: 7, status: 'FILTERED' });
   });
+
+  it('gives the source the variables it asked for (#725)', () => {
+    expect(toSourceOutcome({ messageId: 7, status: 'FILTERED', variables: { note: null } }, 'AUTO_AFTER_DESTINATIONS'))
+      .toEqual({ messageId: 7, status: 'FILTERED', variables: { note: null } });
+  });
 });
 
 describe('toHandOffOutcome', () => {

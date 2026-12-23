@@ -1163,7 +1163,7 @@ const DB_UPDATE_MODE: Readonly<Record<string, string>> = { '1': 'NEVER', '2': 'A
  * The vendor is the URL's scheme (MariaDB speaks MySQL's protocol). One with no driver here
  * (sqlserver, oracle) is kept, so the deploy refuses it by name and the preview warns (see
  * {@link databaseWarnings}). Queries keep their `${name}` parameters, which bind from the
- * row (reader) or the message's variables (writer).
+ * row and then the script maps (reader), or from the message (writer).
  */
 function databaseProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {};

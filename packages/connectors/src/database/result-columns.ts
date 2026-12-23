@@ -4,17 +4,26 @@ import { codeOnly } from './lock-clause.js';
 const SELECT_LIST = /^\s*select\b(?:\s+(?:distinct|all)\b)?/i;
 /** What the select list is cut at. `IS DISTINCT FROM` is a comparison. */
 const CUTS = /[(),]|(?<!\bdistinct\s+)\bfrom\b/gi;
-const PLAIN_NAME = /(?<![\p{L}\p{N}_$])[\p{L}_][\p{L}\p{N}_$]*$/u;
-/** PostgreSQL names the column of a cast after what is cast, not after the type. */
-const CAST = /::\s*[\p{L}\p{N}_$]+(?:\s+(?!as\b)[\p{L}\p{N}_$]+)*$/iu;
+/** The only shapes whose last word is the column's name: `[t.]name`, `[t.]column alias`, `f(...) alias` and `... AS alias`. */
+const LAST_WORD_NAMES = [
+  /^(?:[\p{L}_][\p{L}\p{N}_$]*\s*\.\s*)*(?:[\p{L}_][\p{L}\p{N}_$]*\s+)?([\p{L}_][\p{L}\p{N}_$]*)$/u,
+  /\)\s*([\p{L}_][\p{L}\p{N}_$]*)$/u,
+  /[\s)]as\s+([\p{L}_][\p{L}\p{N}_$]*)$/iu,
+];
+/** Words that make such a shape an expression, or that are a value. */
+const NOT_A_NAME = /^(?:not|binary)\s|(?:^|[\s)])(?:end|isnull|notnull|null|true|false)$/i;
+const QUOTED = /^(?:"[^"]+"|`[^`]+`)$/;
 
 /** `code` is `sql` with its quoted text and comments masked, at the same places. */
 function columnName(sql: string, code: string): string | null {
+  const item = code.trim();
+  if (NOT_A_NAME.test(item)) return null;
+  const masked = LAST_WORD_NAMES.map((shape) => shape.exec(item)?.[1]).find((word) => word !== undefined);
+  if (masked === undefined) return null;
   const end = code.trimEnd().length;
-  const quote = sql[end - 1];
-  if (quote === '"' || quote === '`') return sql.slice(sql.lastIndexOf(quote, end - 2) + 1, end - 1).toLowerCase();
-  if (quote === "'" || CAST.test(code.slice(0, end))) return null;
-  return PLAIN_NAME.exec(code.slice(0, end))?.[0].toLowerCase() ?? null;
+  const name = sql.slice(end - masked.length, end);
+  if (QUOTED.test(name)) return name.slice(1, -1).toLowerCase();
+  return name === masked ? name.toLowerCase() : null;
 }
 
 /**

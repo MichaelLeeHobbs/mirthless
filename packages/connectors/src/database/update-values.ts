@@ -16,12 +16,12 @@ export function namesNotInRow(row: Row, names: readonly string[]): readonly stri
 }
 
 function variable(name: string, variables: RowVariables): unknown {
-  const what = `The row has no column "${name}", which updateQuery names, and its message has no variable`;
-  if (variables === undefined) throw new Error(`${what}s yet: the channel answers on receipt`);
-  if (!Object.hasOwn(variables, name)) throw new Error(`${what} of that name`);
+  const what = `The row has no column "${name}", which updateQuery names, and`;
+  if (variables === undefined) throw new Error(`${what} its message has no variables yet: the channel answers on receipt`);
+  if (!Object.hasOwn(variables, name)) throw new Error(`${what} no script map had a variable of that name once its message had run`);
   const value = variables[name];
-  const half = typeof value === 'string' ? loneSurrogate(value) : null;
-  if (half !== null) throw new Error(`The variable "${name}", which updateQuery names, holds ${halfCharacter(half)}`);
+  const half = [value].flat(Infinity).map((part) => (typeof part === 'string' ? loneSurrogate(part) : null)).find((part) => part !== null);
+  if (half !== undefined) throw new Error(`The variable "${name}", which updateQuery names, holds ${halfCharacter(half)}`);
   return value;
 }
 

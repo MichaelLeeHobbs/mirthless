@@ -28,13 +28,14 @@ function updateWarnings(propsNode: Record<string, unknown>, prefix: string): str
   const never = others.filter((name) => !isVariableName(name));
   const variables = columns === null ? [] : others.filter(isVariableName);
   const onReceipt = getString(sourceGroup(propsNode) ?? {}, 'responseVariable') === RESPONDS_ON_RECEIPT;
+  const tooEarly = 'The channel answers on receipt, before a script can set a variable';
   return [
     ...(never.length === 0 ? []
-      : [`${prefix} names ${named(never)} in its update statement, which GalvaniGraph cannot fill unless the query returns a column of that name: ${UNMARKED}. Set a map variable in a script and name that`]),
+      : [`${prefix} names ${named(never)} in its update statement, which GalvaniGraph cannot fill unless the query returns a column of that name: ${UNMARKED}. ${onReceipt ? `${tooEarly}: choose another response, then set` : 'Set'} a map variable in a script and name that`]),
     ...(variables.length === 0 ? []
       : [`${prefix} names ${named(variables)} in its update statement, which its query does not return as a column. ${onReceipt
-        ? `The channel answers on receipt, before a script can set a variable, so ${UNMARKED}: choose another response`
-        : `GalvaniGraph takes it from the connector, channel or response map of the row's message once that has run; when none has it, the row is not marked, where Mirth writes the name itself. Set it in a script for every message, a filtered one too`}`]),
+        ? `${tooEarly}, so ${UNMARKED}: choose another response`
+        : `GalvaniGraph takes it from the maps that scripts set once the row's message has run, or from the configuration map; when none has it, the row is not marked, where Mirth writes the name itself. Set it in a script for every message, a filtered one too`}`]),
   ];
 }
 

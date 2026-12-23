@@ -247,7 +247,7 @@ export interface ProcessedMessage {
    * (`QueueConsumerConfig.onMessageDelivered`). Absent otherwise.
    */
   readonly queued?: true;
-  /** What the message's maps hold in the end of the names its source asked for. Absent when it asked for none. */
+  /** What the script maps hold in the end of the names its source asked for. Absent when it asked for none. */
   readonly variables?: Readonly<Record<string, unknown>>;
 }
 
@@ -433,7 +433,11 @@ export class MessageProcessor {
     const processed = await this.runMessage(input, signal, mapState);
     const { variablesWanted: wanted } = input;
     if (!processed.ok || wanted === undefined) return processed;
-    const held = mergeVariables([mapState.connectorMap, mapState.channelMap, mapState.responseMap]);
+    // Mirth's order for a reader's update statement, and not the one of a destination (D-516).
+    const held = mergeVariables([
+      mapState.responseMap, mapState.channelMap, mapState.connectorMap,
+      this.config.globalChannelMap?.toRecord() ?? {}, this.config.globalMapProxy?.toRecord() ?? {}, this.config.configMap ?? {},
+    ]);
     const variables = Object.fromEntries(wanted.filter((name) => Object.hasOwn(held, name)).map((name) => [name, held[name]]));
     return { ...processed, value: { ...processed.value, variables } };
   }

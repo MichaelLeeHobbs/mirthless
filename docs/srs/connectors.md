@@ -197,7 +197,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DB-05 | A value from a message shall reach a database only as a bound parameter and never as part of the statement's text. | P1 | Test | Proposed |
 | CONN-DB-06 | When the system gives up on a database statement, the statement shall be ended at the database too, so that it cannot take effect after its message is sent again. | P1 | Test | Proposed |
 | CONN-DB-07 | A Database connector shall send its password over a connection without TLS only encrypted with a key that someone has set on it, never with one the server offers, and a login that needs a key it does not have shall fail with an error that names the settings. | P1 | Test | Proposed |
-| CONN-DB-08 | The statement with which a Database source marks a row shall take each value it names from the row's column of that name, whatever its case, and otherwise from the maps of the row's message after its last script; where neither has the name, or it fits several columns only by case, the source shall leave the row unmarked, record an error that names it, and not dispatch the row again while the channel stays deployed. | P1 | Test | Proposed |
+| CONN-DB-08 | The statement with which a Database source marks a row shall take each value it names from the row's column of that name, whatever its case, and otherwise from the script maps after the last script of the row's message, in the order response, channel, connector, global channel, global and configuration map; where nothing has the name, or it fits several columns only by case, the source shall leave the row unmarked, record an error that names it, and not dispatch the row again as long as each poll returns it and the channel stays deployed. | P1 | Test | Proposed |
 
 - CONN-DB-01: source: docs/user/capabilities.md "Read and write PostgreSQL", "Read and write MySQL/MariaDB" (Partial: no CI test against a real server); D-182 (JSON only), D-259. SQL Server and Oracle are CONN-NEW-05 and CONN-NEW-06.
 - CONN-DB-02: source: D-259 ("MySQL values stay exact"), D-208 (values are never converted because of what they look like), D-182 (the same row shape for every vendor). PostgreSQL columns go through the driver's default conversion (`packages/connectors/src/database/connection-pool.ts`), which reads a date in the server's time zone.
@@ -206,7 +206,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DB-05: source: docs/user/connector-reference.md "DATABASE: what it does"; AGENTS.md "No raw SQL".
 - CONN-DB-06: source: D-259 (the server's limit is 5 seconds below the client's on MySQL). On PostgreSQL both limits are 30 seconds.
 - CONN-DB-07: source: D-418, #538. The MySQL driver fetched the key by itself until 2026-12-21.
-- CONN-DB-08: source: D-516, #725; Mirth's `JdbcUtils.getParameters` (the row first, then the merged message). Mirth binds the name's own text when nothing has it; D-485 refuses that here. In a channel that answers on receipt the message has not run, so only columns can be named.
+- CONN-DB-08: source: D-516, #725; Mirth's `JdbcUtils.getParameters` (the row first, then the maps, of which a later one replaces an earlier one's value). Mirth binds the name's own text when nothing has it; D-485 refuses that here. In a channel that answers on receipt the message has not run, so only columns can be named.
 
 ## JavaScript (JS)
 

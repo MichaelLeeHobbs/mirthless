@@ -259,13 +259,19 @@ describe('a Database Reader', () => {
 
     it('by a name that is no column names it, and says what the row needs to be marked', () => {
       expect(marking('SELECT id, name FROM t WHERE note IS NULL', NOTE)).toEqual([
-        expect.stringMatching(/Database Reader names \$\{note\} in its update statement, which its query does not return.*connector, channel or response map.*a filtered one too/),
+        expect.stringMatching(/Database Reader names \$\{note\} in its update statement, which its query does not return.*maps that scripts set.*configuration map.*a filtered one too/),
       ]);
     });
 
     it('says that no variable can be bound when the channel answers before it processes', () => {
       expect(marking('SELECT id FROM t', NOTE, 'Auto-generate (Before processing)')).toEqual([
         expect.stringMatching(/\$\{note\}.*answers on receipt.*no row is marked as read/),
+      ]);
+    });
+
+    it('says to choose another response too, before a script variable can take the place of a name only Mirth fills', () => {
+      expect(marking('SELECT * FROM t', 'UPDATE t SET seen = ${SYSTIME} WHERE id = ${id}', 'Auto-generate (Before processing)')).toEqual([
+        expect.stringMatching(/names \$\{SYSTIME\}.*answers on receipt.*choose another response, then set a map variable/),
       ]);
     });
 
