@@ -47,6 +47,10 @@
 | 17 | Content tabs | View detail panel | Raw/Encoded/Transformed tabs available | |
 | 18 | Deselect message | Click selected row again or click elsewhere | Detail panel closes | |
 
+## HL7 Viewer
+
+Automated: `e2e/hl7-viewer.spec.ts` (find by path and name, copy, stored text) and `packages/web/src/components/messages/__tests__/Hl7Content.test.tsx` (malformed, batch, 5 MB). Nothing to click through.
+
 ## Empty/Error States
 
 | # | Scenario | Steps | Expected | Pass? |

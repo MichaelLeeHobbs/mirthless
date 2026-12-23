@@ -235,6 +235,17 @@ Some senders write a hex escape as a Unicode code point instead: `\X2019\` for `
 
 Every number in a path counts from 1, as in the HL7 spec: `PID.3[2]` is the 2nd repetition and `OBX[2]` the 2nd OBX segment. Mirth's E4X indexes count from 0, so when porting a script, Mirth's `[n]` becomes `[n+1]`: `msg['PID']['PID.3'][1]` is `msg.getRaw('PID.3[2]')`, and `msg['OBX'][1]['OBX.5']` is `msg.get('OBX[2].5')`.
 
+### Find the path of a value
+
+The message browser shows a stored HL7 message field by field, each with the path that `get`, `getRaw` and `getText` take. Open a message, choose the stage (**Raw**, **Transformed**, **Sent**) and:
+
+- Type in **Find a field**: a path (`PID.5`, `OBX[2].5.1`, also `PID-5`), a part of a field's name (`birth`), or a part of a value.
+- Select a path to copy it. The button at the end of a row copies the value as `getText` returns it; on a row whose components follow in rows of their own, it copies what `getRaw` returns.
+- Turn on **Empty fields** to see the fields between the filled ones too.
+- Choose **Text** for the message as it is stored, with the end of each line and any control character made visible. The copy button there copies it unchanged.
+
+The 33 most used segments show the names of their fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
+
 ### `createACK(originalRaw, ackCode, textMessage?)`
 Builds an HL7 ACK for the original message. `ackCode` is the acknowledgment code
 (e.g. `AA`, `AE`, `AR`); `textMessage` is optional and goes in MSA-3. The ACK swaps the

@@ -12,8 +12,8 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAddressId } from '../hooks/use-address-id.js';
-import { useChannel } from '../hooks/use-channels.js';
-import { SOCKET_EVENT } from '@galvanigraph/core-models';
+import { useChannel, type ChannelDetail } from '../hooks/use-channels.js';
+import { hl7OptionsSchema, SOCKET_EVENT } from '@galvanigraph/core-models';
 import { useMessageSearch, MESSAGE_KEYS, type MessageSearchParams } from '../hooks/use-messages.js';
 import { useExistingPage } from '../hooks/use-existing-page.js';
 import { useThrottledSocketEvent, useSocketRoom } from '../hooks/use-socket.js';
@@ -32,6 +32,12 @@ import { missingOnChannel, UNKNOWN_MESSAGE_ACTIONS, useChannelPermissions } from
 import { sentDateTimeLocal } from '../lib/datetime-local.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { useDeleteWarning } from '../hooks/use-delete-warning.js';
+
+function hexCodePoints(channel: ChannelDetail | undefined): boolean {
+  const source = channel?.transformers.find((t) => t.connectorId === null);
+  const settings = hl7OptionsSchema.safeParse(source?.inboundProperties['hl7'] ?? {});
+  return settings.success && settings.data.hexCodePoints;
+}
 
 export function MessageBrowserPage(): ReactNode {
   const channelId = useAddressId() ?? '';
@@ -309,7 +315,7 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
       )}
 
       {selectedMessageId !== null && (
-        <MessageDetailPanel channelId={channelId} messageId={selectedMessageId} channelDeleted={channelDeleted} />
+        <MessageDetailPanel channelId={channelId} messageId={selectedMessageId} channelDeleted={channelDeleted} codePoints={hexCodePoints(channel)} />
       )}
 
       <BulkMessageActionsToolbar

@@ -9,6 +9,12 @@ export { Hl7Message } from './hl7-message.js';
 
 export { splitHl7Batch } from './hl7-batch.js';
 
+export type { Hl7Outline, Hl7OutlineMessage, Hl7OutlineSegment, Hl7Row } from './hl7-outline.js';
+export { outlineHl7, outlineRows } from './hl7-outline.js';
+
+export type { Hl7Piece, Hl7Formatting } from './hl7-formatting.js';
+export { readablePieces } from './hl7-formatting.js';
+
 export type { AckOptions } from './hl7-ack.js';
 export { createAck, newControlId } from './hl7-ack.js';
 
