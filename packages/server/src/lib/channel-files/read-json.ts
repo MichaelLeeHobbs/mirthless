@@ -10,7 +10,8 @@ export type Json = Readonly<Record<string, unknown>>;
 /** What a person or a system leaves in a folder, and no export writes. */
 const IGNORED = /(?:^|\/)(?:\.[^/]*|thumbs\.db|desktop\.ini|[^/]*\.md)$/i;
 
-const CONFLICT_MARK = /^(?:<{7} |={7}\r?$|>{7} )/m;
+/** Not the line between the two sides: seven `=` also underline a heading in a comment. */
+const CONFLICT_MARK = /^(?:<{7}|>{7}) /m;
 
 interface Folder {
   readonly path: string;
@@ -25,7 +26,7 @@ export function each(list: unknown, change: (item: Json, index: number) => Json)
 /** `path`: of the JSON that `input` came from. */
 export function parsedAs<T>(schema: z.ZodType<T>, path: string, input: Json): T {
   const parsed = schema.safeParse(input);
-  if (!parsed.success) throw refuse(`${path} cannot be used: ${z.prettifyError(parsed.error)}`, parsed.error);
+  if (!parsed.success) throw refuse(`${path} cannot be used: ${z.prettifyError(parsed.error)}`, { cause: parsed.error });
   const unknown = firstUnknown(input, parsed.data);
   if (unknown !== null) throw refuse(`${path} has the field ${unknown}, which this server does not know`);
   return parsed.data;
@@ -89,11 +90,14 @@ function joinLines(_key: string, value: unknown): unknown {
   return Array.isArray(lines) && lines.every((line) => typeof line === 'string') ? lines.join('') : value;
 }
 
+/** Some editors put one at the start of a file that they save. */
+const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
+
 function parse(name: string, text: string): unknown {
   try {
-    return JSON.parse(text, joinLines);
+    return JSON.parse(text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text, joinLines);
   } catch (err) {
-    throw refuse(`${name} is not JSON${CONFLICT_MARK.test(text) ? ': it has the marks of a merge conflict' : ''}`, err);
+    throw refuse(`${name} is not JSON${CONFLICT_MARK.test(text) ? ': it has the marks of a merge conflict' : ''}`, { cause: err });
   }
 }
 

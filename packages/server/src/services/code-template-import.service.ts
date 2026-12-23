@@ -3,10 +3,10 @@ import { tryCatch, type Result } from 'stderr-lib';
 import { PERMISSIONS, type CodeTemplateFilesImportQuery, type ImportResult } from '@galvanigraph/core-models';
 import { codeTemplateLibraries, codeTemplates, type CodeTemplate, type CodeTemplateLibrary } from '../db/schema/index.js';
 import { readLibraries, type LibraryFile } from '../lib/channel-files/read-libraries.js';
+import { refuse } from '../lib/channel-files/refuse.js';
 import { db, type DbTransaction } from '../lib/db.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
-import { ServiceError } from '../lib/service-error.js';
 import { assertLinksHeld, CodeTemplateService, writerGrants } from './code-template.service.js';
 import { lockAccess } from './grant.service.js';
 import { assertScriptCompiles } from './script-validation.service.js';
@@ -19,17 +19,16 @@ interface Import {
   readonly here: CodeTemplateLibrary | undefined;
 }
 
-function refuse(reason: string, code: 'CONFLICT' | 'FORBIDDEN' = 'CONFLICT'): ServiceError {
-  return new ServiceError(code, `Nothing was imported: ${reason}`);
-}
-
-/** By id, and then by name, which is unique: two servers can each have made a library of that name. */
+/**
+ * By id, and then by name, which is unique: two servers can each have made a library of that name. One that
+ * the import writes too gives its name up, so only a `SKIP` finds that by its name.
+ */
 function match(files: readonly LibraryFile[], stored: readonly CodeTemplateLibrary[], mode: Mode): readonly Import[] {
   const inFiles = new Set(files.map((f) => f.id));
   return files.map((file) => {
     const byId = stored.find((s) => s.id === file.id);
-    const byName = stored.find((s) => s.name === file.name && !inFiles.has(s.id));
-    if (byId && byName && mode === 'OVERWRITE') throw refuse(`library "${byId.name}" is named "${file.name}" in the file, and another library here has that name`);
+    const byName = stored.find((s) => s.name === file.name && (mode === 'SKIP' || !inFiles.has(s.id)));
+    if (byId && byName && mode === 'OVERWRITE') throw refuse(`library "${byId.name}" is named "${file.name}" in the file, and another library here has that name`, { code: 'CONFLICT' });
     return { file, here: byId ?? byName };
   });
 }
@@ -49,13 +48,28 @@ async function templatesOf(tx: Tx, libraries: readonly CodeTemplateLibrary[]): P
   return tx.select().from(codeTemplates).where(inArray(codeTemplates.libraryId, libraries.map((l) => l.id))).orderBy(asc(codeTemplates.id));
 }
 
-/** As for the library editor, and as for a deleted template when the file lacks one. */
-async function assertMayWrite(tx: Tx, imports: readonly Import[], removed: readonly CodeTemplate[], context: AuditContext): Promise<void> {
+/** A template that its library has here and not in the file. Channels that use that library lose it, also when it has moved to another. */
+function templatesLeaving(imports: readonly Import[], templates: readonly CodeTemplate[]): readonly CodeTemplate[] {
+  const staying = new Map(imports.map(({ file, here }) => [here?.id, new Set(file.templates.map((t) => t.id))]));
+  return templates.filter((t) => staying.get(t.libraryId)?.has(t.id) !== true);
+}
+
+function leavingNotice(imports: readonly Import[], template: CodeTemplate): string {
+  const from = imports.find(({ here }) => here?.id === template.libraryId)?.file;
+  const to = imports.find(({ file }) => file.templates.some((t) => t.id === template.id))?.file;
+  const what = `Template "${template.name}" `;
+  if (to) return `${what}has moved from the library "${from?.name ?? ''}" to "${to.name}": channels that use only the first no longer have it`;
+  if (from?.templates.some((t) => t.name === template.name)) return `${what}of the library "${from.name}" was replaced by the one of that name in the file, which has another id`;
+  return `${what}was removed from the library "${from?.name ?? ''}": the file does not have it`;
+}
+
+/** As in the editor, where a template leaves its library only when it is deleted. */
+async function assertMayWrite(tx: Tx, imports: readonly Import[], leaving: readonly CodeTemplate[], context: AuditContext): Promise<void> {
   const allowed = await CodeTemplateService.assertCanWriteLinks(imports.map(({ file, here }) => ({ after: file.channelIds, ...(here ? { before: here.channelIds ?? null } : {}) })), context, tx);
   if (!allowed.ok) throw allowed.error;
   const grants = await writerGrants(tx, context);
   for (const { here } of imports) {
-    if (here && removed.some((t) => t.libraryId === here.id)) await assertLinksHeld(tx, grants, PERMISSIONS.CODE_TEMPLATES_DELETE, here.channelIds ?? null);
+    if (here && leaving.some((t) => t.libraryId === here.id)) await assertLinksHeld(tx, grants, PERMISSIONS.CODE_TEMPLATES_DELETE, here.channelIds ?? null);
   }
 }
 
@@ -64,7 +78,7 @@ async function assertNotElsewhere(tx: Tx, imports: readonly Import[]): Promise<v
   if (ids.length === 0) return;
   const [other] = await tx.select({ name: codeTemplates.name, library: codeTemplateLibraries.name }).from(codeTemplates)
     .innerJoin(codeTemplateLibraries, eq(codeTemplates.libraryId, codeTemplateLibraries.id)).where(inArray(codeTemplates.id, ids)).limit(1);
-  if (other) throw refuse(`template "${other.name}" is in the library "${other.library}" here, which this import does not write`);
+  if (other) throw refuse(`template "${other.name}" is in the library "${other.library}" here, which this import does not write`, { code: 'CONFLICT' });
 }
 
 /**
@@ -86,18 +100,26 @@ async function writeLibraries(tx: Tx, imports: readonly Import[], templates: rea
   }
 }
 
-async function importInto(tx: Tx, files: readonly LibraryFile[], mode: Mode, context: AuditContext): Promise<ImportResult> {
+interface Imported {
+  readonly result: ImportResult;
+  /** For the audit log. */
+  readonly written: { readonly libraries: readonly string[]; readonly leavingTemplates: readonly string[] };
+}
+
+async function importInto(tx: Tx, files: readonly LibraryFile[], mode: Mode, context: AuditContext): Promise<Imported> {
   const all = match(files, await lockLibraries(tx, files), mode);
   const imports = mode === 'SKIP' ? all.filter(({ here }) => here === undefined) : all;
   const templates = await templatesOf(tx, imports.flatMap(({ here }) => here ?? []));
-  const kept = new Set(imports.flatMap(({ file }) => file.templates.map((t) => t.id)));
-  const removed = templates.filter((t) => !kept.has(t.id));
-  await assertMayWrite(tx, imports, removed, context);
+  const leaving = templatesLeaving(imports, templates);
+  await assertMayWrite(tx, imports, leaving, context);
   await writeLibraries(tx, imports, templates);
   const created = imports.filter(({ here }) => here === undefined).length;
   return {
-    created, updated: imports.length - created, skipped: all.length - imports.length, errors: [],
-    notices: removed.map((t) => `Template "${t.name}" was removed from the library "${imports.find(({ here }) => here?.id === t.libraryId)?.file.name ?? ''}": the file does not have it`),
+    result: {
+      created, updated: imports.length - created, skipped: all.length - imports.length, errors: [],
+      notices: leaving.map((t) => leavingNotice(imports, t)),
+    },
+    written: { libraries: imports.map(({ file }) => file.name), leavingTemplates: leaving.map((t) => t.id) },
   };
 }
 
@@ -113,13 +135,13 @@ export class CodeTemplateImportService {
       for (const { name, templates } of files) {
         for (const t of templates) if (t.type === 'FUNCTION') await assertScriptCompiles(t.code, `Code template "${t.name}" of the library "${name}"`);
       }
-      const result = await db.transaction((tx) => importInto(tx, files, mode, context)).catch((err: unknown) => {
-        throw uniqueConstraint(err) === null ? err : refuse('somebody else made a library or a template of the same name or id meanwhile; import again');
+      const { result, written } = await db.transaction((tx) => importInto(tx, files, mode, context)).catch((err: unknown) => {
+        throw uniqueConstraint(err) === null ? err : refuse('somebody else made a library or a template of the same name or id meanwhile; import again', { code: 'CONFLICT' });
       });
       emitEvent({
         level: 'INFO', name: 'CODE_TEMPLATE_UPDATED', outcome: 'SUCCESS',
         userId: context.userId ?? null, channelId: null, serverId: null, ipAddress: context.ipAddress ?? null,
-        attributes: { action: 'import', created: result.created, updated: result.updated, skipped: result.skipped, libraries: files.map((f) => f.name) },
+        attributes: { action: 'import', created: result.created, updated: result.updated, skipped: result.skipped, ...written },
       });
       return result;
     });

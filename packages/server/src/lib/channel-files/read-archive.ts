@@ -29,23 +29,23 @@ function plainPath(path: string): string {
   return path.split('/').filter((part) => part !== '' && part !== '.').join('/');
 }
 
-/** What tar-stream says of a broken archive is the sender's mistake, and not the server's. */
-async function* readable(entries: AsyncIterable<TarEntry>): AsyncIterable<TarEntry> {
+/** What tar-stream says of a broken archive, in an entry too, is the sender's mistake and not the server's. */
+async function* entriesIn(tar: Buffer): AsyncIterable<{ readonly header: Header; readonly data: Buffer }> {
   try {
-    yield* entries;
+    const entries: AsyncIterable<TarEntry> = Readable.from([tar]).pipe(extract());
+    for await (const entry of entries) yield { header: entry.header, data: await buffer(entry) };
   } catch (err) {
-    throw refuse('the archive is not a tar that can be read', err);
+    throw refuse('the archive is not a tar that can be read', { cause: err });
   }
 }
 
 async function entriesOf(tar: Buffer): Promise<readonly Entry[]> {
   if (tar.length < END_BYTES || tar.subarray(-END_BYTES).some((byte) => byte !== 0)) throw refuse('the archive is not a tar, or its end is missing. Unpack a .tar.gz or a ZIP first');
   const entries: Entry[] = [];
-  for await (const entry of readable(Readable.from([tar]).pipe(extract()))) {
-    const { name, type } = entry.header;
+  for await (const { header: { name, type }, data } of entriesIn(tar)) {
     const problem = pathProblem(name);
     if (problem) throw refuse(`an entry of the archive, ${JSON.stringify(name)}, ${problem}`);
-    entries.push({ path: plainPath(name), type, data: await buffer(entry) });
+    entries.push({ path: plainPath(name), type, data });
   }
   return entries;
 }
@@ -64,7 +64,7 @@ function textOf({ path, data }: Entry): string {
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
   } catch (err) {
-    throw refuse(`${path} is not UTF-8`, err);
+    throw refuse(`${path} is not UTF-8`, { cause: err });
   }
 }
 
