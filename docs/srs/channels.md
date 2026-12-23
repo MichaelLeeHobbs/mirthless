@@ -85,13 +85,13 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 | CHAN-IMP-09 | A bundle shall name each configuration map key, certificate, data source and collection its channels expect, and the target shall refuse to deploy a channel while one is missing and name it. | P2 | Test | Proposed |
 | CHAN-IMP-10 | When a bundle is made, the system shall list each host name, address, file path and credential written directly in a channel's settings. | P3 | Test | Proposed |
 
-- CHAN-IMP-01: source: docs/user/capabilities.md "Export and import channels as JSON" (Yes); D-241 (filters and transformers on their own destination); #334 (an export dropped the script timeout); #323 (export-all dropped unreadable channels).
+- CHAN-IMP-01: source: docs/user/capabilities.md "Export and import channels as JSON" (Yes); D-241 (filters and transformers on their own destination); #334 (an export dropped the script timeout); #323 (export-all dropped unreadable channels); D-621 (the file also says which destination number comes next, so that a retired one stays retired).
 - CHAN-IMP-02: source: D-335; docs/ops/api-automation.md "Credentials". D-145 ("re-import requires re-entering credentials") is refined by it. Masking in the file, and dropping a credential when where it goes changes, are Security's.
 - CHAN-IMP-03: source: docs/ops/api-automation.md "Credentials" ("The import's answer does not name the connectors that lost a credential", and some connectors then deploy and send without one); D-335 names it as not covered.
 - CHAN-IMP-04: source: D-059; D-328 (an import keeps the stored enabled flag); D-420 (a deleted channel comes back, #489). A backup restore sets the flag, which Operations owns.
 - CHAN-IMP-05: source: code and docs/ops/api-automation.md "Import it on another server" (one outside the caller's scope is listed and left as it was); #109 (one bad channel is reported, the others import).
 - CHAN-IMP-06: source: ROADMAP N14; issue #346; docs/user/capabilities.md "Export a set of channels with their templates, dependencies, groups and tags" (Partial); issue #345 ("Cases export with the channel").
-- CHAN-IMP-07: source: issue #337; ROADMAP V2 and B6; D-280 (no CLI). Its first version leaves out a server that pushes to or pulls from a Git remote.
+- CHAN-IMP-07: source: issue #337; ROADMAP V2 and B6; D-280 (no CLI); D-621 (each filter rule and transformer step keeps a key, by which its file can be named). Its first version leaves out a server that pushes to or pulls from a Git remote.
 - CHAN-IMP-08: source: issue #337 (dry run) and issue #346 (preview and conflicts); ROADMAP B6.
 - CHAN-IMP-09: source: issue #346 ("Required values"); D-246 (configuration map references in connector settings).
 - CHAN-IMP-10: source: issue #346 ("Hard-coded value warnings": the usual failure is a test host left in a production channel).
@@ -114,13 +114,13 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 |---|---|---|---|---|
 | CHAN-TEST-01 | The system shall run a message an authorized user enters through a started channel as if its source had received it, and shall answer with the new message's ID and its outcome, or with the reason it was not accepted. | P2 | Test | Proposed |
 | CHAN-TEST-02 | The system shall generate up to 100 fictitious sample HL7 v2 messages at a time, of at least the types ADT^A01, ORM^O01, ORU^R01 and SIU^S12, that its own HL7 v2 parser reads without an error. | P2 | Test | Proposed |
-| CHAN-TEST-03 | The system shall run a channel's saved test cases through the whole channel, from filter to response, with the filtering, routing, output and response the deployed channel would give, shall compare the result with what each case expects, and shall send nothing to any system and store no message, queue entry or file in doing so. | P2 | Test | Proposed |
+| CHAN-TEST-03 | The system shall run a channel's saved test cases through the whole channel, from filter to response, with the filtering, routing, output and response the deployed channel would give, shall compare the result with what each case expects, shall take every value from outside the channel from the case, and shall send nothing to any system and store no message, queue entry or file in doing so. | P2 | Test | Proposed |
 | CHAN-TEST-04 | The system shall run a channel's test cases on an API request and answer with a JUnit report and a failing result when any case fails. | P2 | Test | Proposed |
 | CHAN-TEST-05 | When a user makes a test case or a sample from a stored message, the system shall remove its patient identifiers (for HL7 v2, the PID, NK1, GT1 and IN1 fields the documentation lists) and show the result for approval before saving it. | P1 | Test | Proposed |
 
 - CHAN-TEST-01: source: docs/user/capabilities.md "Send a test message to a channel" (Yes). Recording the send before it happens is Audit's. 
 - CHAN-TEST-02: source: docs/user/capabilities.md "Generate sample HL7 v2 messages" (Yes, with these four types and 100 per request). ROADMAP "Message generator" also wants FHIR, JSON and user templates; left out until someone asks.
-- CHAN-TEST-03: source: issue #345 (including "The same case gives the same result in the editor, over the API and when deployed", and replay of stored messages through the deployed and the edited version); ROADMAP V3 and B5. Limits on time and memory are D-286's and belong to Scripting.
+- CHAN-TEST-03: source: D-603; issue #345 (including "The same case gives the same result in the editor, over the API and when deployed", and replay of stored messages through the deployed and the edited version); ROADMAP V3 and B5. Values from the case and not live: D-603, or a case would pass for one person and fail for the next. Limits on time and memory are in D-603.
 - CHAN-TEST-04: source: issue #345 ("from CI over the API, with a JUnit result and a failing status"); ROADMAP V3.
 - CHAN-TEST-05: source: issue #345 ("de-identification first. A saved case must not become a place PHI collects"). P1 because it is a PHI rule, though the feature it guards is P2.
 

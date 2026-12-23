@@ -1,1 +1,0 @@
-ALTER TABLE "channel_deployments" DROP COLUMN "held_reason";

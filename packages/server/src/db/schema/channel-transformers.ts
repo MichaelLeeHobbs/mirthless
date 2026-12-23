@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { pgTable, uuid, varchar, text, boolean, integer, jsonb, index } from 'drizzle-orm/pg-core';
 import type { TextReplacement } from '@galvanigraph/core-models';
 import { channels } from './channels.js';
@@ -24,6 +25,8 @@ export const transformerSteps = pgTable('transformer_steps', {
   transformerId: uuid('transformer_id')
     .notNull()
     .references(() => channelTransformers.id, { onDelete: 'cascade' }),
+  /** Which one it is, wherever its channel goes: a save and an import keep it (D-621). */
+  key: varchar('key', { length: 8 }).notNull().default(sql`substr(gen_random_uuid()::text, 1, 8)`),
   sequenceNumber: integer('sequence_number').notNull(),
   enabled: boolean('enabled').notNull().default(true),
   name: varchar('name', { length: 255 }),

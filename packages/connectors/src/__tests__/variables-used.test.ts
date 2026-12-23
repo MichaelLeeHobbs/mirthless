@@ -63,7 +63,7 @@ describe('variablesUsed names every variable that a send looks up', () => {
       host: 'r', port: 5672, vhost: '/', username: 'u', password: 'p', exchange: '${e}', routingKey: 'adt.${site}', headers: { trace: '${trace}' }, contentType: 'text/plain',
     }, async () => new FakeAmqpPublisher()), ['site', 'trace']],
     ['SMTP', (): DestinationConnectorRuntime => new SmtpDispatcher({
-      host: 'h', port: 25, secure: false, requireTLS: false, from: '${from}', to: '${to}', cc: '${cc}', bcc: '${bcc}',
+      host: 'h', port: 25, secure: false, requireTLS: false, from: '${from}@b', to: '${to}', cc: '${cc}', bcc: '${bcc}',
       subject: '${subject} ${messageId} ${from}', bodyTemplate: '${msg} ${body} ${channelId} ${metaDataId}', contentType: 'text/plain', attachContent: true,
       attachments: [{ filename: '${file}', content: '${attached} ${msg}', mimeType: '${m}' }],
     }, () => ({ sendMail: async () => ({ messageId: 'x', accepted: ['a'], rejected: [] }), close: () => undefined })), ['from', 'to', 'cc', 'bcc', 'subject', 'body', 'file', 'attached']],

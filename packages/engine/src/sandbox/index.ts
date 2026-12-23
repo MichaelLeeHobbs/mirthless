@@ -4,6 +4,7 @@ export { ProcessSandboxExecutor, type ScriptProcessLogger } from './process-sand
 export { isScriptEnded } from './script-process-handle.js';
 export { isHostValue, isMessageObject, scriptReturnText, thrownText, UNREADABLE_ERROR } from './sandbox-value.js';
 export { workerEntry } from './worker-entry.js';
+export { uuidFrom, type FixedRun } from './run-clock.js';
 export type { SandboxContext, SandboxLogger } from './sandbox-context.js';
 export { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from './script-run-log.js';
 export { createSandboxContext } from './sandbox-context.js';

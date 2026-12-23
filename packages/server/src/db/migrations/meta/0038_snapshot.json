@@ -1,5 +1,5 @@
 {
-  "id": "ab721e55-2430-4d88-90be-1012531a7936",
+  "id": "61f0e3cd-e08f-4992-b927-0b8ab1c21f43",
   "prevId": "53d49230-6097-478e-8b24-b72486d10bb3",
   "version": "7",
   "dialect": "postgresql",
@@ -1319,6 +1319,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "key": {
+          "name": "key",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "substr(gen_random_uuid()::text, 1, 8)"
+        },
         "sequence_number": {
           "name": "sequence_number",
           "type": "integer",
@@ -1538,6 +1545,13 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "substr(gen_random_uuid()::text, 1, 8)"
         },
         "sequence_number": {
           "name": "sequence_number",
@@ -4322,6 +4336,12 @@
         "undeployed_at": {
           "name": "undeployed_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "held_reason": {
+          "name": "held_reason",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }

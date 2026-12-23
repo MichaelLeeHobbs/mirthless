@@ -51,14 +51,18 @@ node scripts/bench-throughput.mjs --messages 5000 --concurrency 16 --no-sandbox 
 
 ### With scripts in processes of their own (2026-12-23)
 
-Scripts run in child processes of the server since #348. Measured on a GitHub runner with 4 cores, Node 24, in-memory store, one filter script per message, 5,000 messages, the median of five runs each. Before is the commit that came before it, on the same kind of runner.
+Scripts run in child processes of the server since #348. Measured on one GitHub runner with 4 cores, Node 24, in-memory store, one filter script per message, 5,000 messages: five runs of each, in turns with the commit before it. The table has the medians.
 
 | Messages at a time | | Throughput | p50 | p95 | p99 |
 |---|---|-----------:|----:|----:|----:|
-| 1 | before | 678 msgs/sec | 1.37 ms | 1.60 ms | 2.03 ms |
-| 1 | with processes | 776 msgs/sec | 1.14 ms | 1.60 ms | 6.13 ms |
-| 16 | before | 692 msgs/sec | 21.5 ms | 32.7 ms | 59.6 ms |
-| 16 | with processes | 1,296 msgs/sec | 10.2 ms | 21.3 ms | 28.9 ms |
+| 1 | before | 851 msgs/sec | 1.08 ms | 1.29 ms | 1.58 ms |
+| 1 | with processes | 695 msgs/sec | 1.30 ms | 1.62 ms | 6.09 ms |
+| 16 | before | 865 msgs/sec | 17.0 ms | 29.7 ms | 51.7 ms |
+| 16 | with processes | 1,265 msgs/sec | 10.8 ms | 21.6 ms | 27.0 ms |
+
+A script costs about 0.2 ms more for its way to a process and back. Scripts of several messages run at the same time, which gives more than that back.
+
+On the same runner, two soaks of 3 minutes each way at 100 msg/s with Postgres: the acknowledgement p50 was 23 to 24 ms before and 18 to 20 ms with processes.
 
 ### What the baseline tells us
 
