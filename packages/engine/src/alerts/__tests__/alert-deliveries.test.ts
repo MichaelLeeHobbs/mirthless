@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AlertAction } from '../alert-evaluator.js';
-import { AlertDeliveries, UndeliverableError, type AlertDeliveriesDeps, type AlertDelivery, type FailedDelivery } from '../alert-deliveries.js';
+import { AlertDeliveries, UndeliverableError, type AlertDeliveriesDeps, type AlertDelivery, type DeliveryRecord, type FailedDelivery } from '../alert-deliveries.js';
 
 const EMAIL: AlertAction = { id: 'act-1', actionType: 'EMAIL', recipients: ['oncall@example.org'], properties: null };
 const CHANNEL: AlertAction = { id: 'act-2', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'ch-target' } };
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 
+const VALUES = { alertName: 'Lab feed', channelName: 'ADT', channelId: 'ch-1', errorType: 'SOURCE_CONNECTOR', summary: 'Error in the source connector', errorMessage: 'It failed', timestamp: undefined };
+
 function deliveryOf(action: AlertAction = EMAIL): AlertDelivery {
-  return { id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab feed' }, action, channelId: 'ch-1', subject: 'Alert: Lab feed', body: 'It failed' };
+  return { id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab feed' }, action, channelId: 'ch-1', subject: 'Alert: Lab feed', body: 'It failed', values: VALUES };
 }
 
 type Send = AlertDeliveriesDeps['send'];
@@ -18,7 +20,7 @@ function setUp(send: Send, overrides: Partial<AlertDeliveriesDeps> = {}) {
   const sentAfter: number[] = [];
   const sent: AlertDelivery[] = [];
   const failed: FailedDelivery[] = [];
-  const delivered: AlertDelivery[] = [];
+  const delivered: DeliveryRecord[] = [];
   const noted: string[] = [];
   const warn = vi.fn();
   const reported: string[] = [];

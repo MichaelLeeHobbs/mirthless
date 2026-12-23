@@ -385,6 +385,50 @@ describe('alertUuidParamSchema', () => {
   });
 });
 
+describe('a webhook action', () => {
+  const WEBHOOK = { type: 'WEBHOOK', url: 'https://hooks.example.org/T0', method: 'POST', headers: [], includeErrorText: false, body: '{}' };
+  const secret = (bytes: number): string => `whsec_${Buffer.alloc(bytes, 7).toString('base64')}`;
+  const problem = (changes: Record<string, unknown>): string | undefined => alertActionInputSchema.safeParse({ ...WEBHOOK, ...changes }).error?.issues[0]?.message;
+
+  it.each([
+    ['without what an update keeps', { url: undefined, headers: [{ name: 'Authorization' }] }],
+    ['with a key and a signing secret', { key: 'R0UT1NG', signingSecret: secret(32) }],
+    ['with neither, to remove them', { key: null, signingSecret: null }],
+    ['with a header value outside ASCII', { headers: [{ name: 'X-Site', value: 'Zürich' }] }],
+  ])('is accepted %s', (_what, changes) => {
+    expect(alertActionInputSchema.parse({ ...WEBHOOK, ...changes })).toEqual({ ...WEBHOOK, ...changes });
+  });
+
+  it.each([
+    ['a method that sends no body', { method: 'GET' }],
+    ['an empty body', { body: '' }],
+    ['an empty header value', { headers: [{ name: 'X-Api-Key', value: '' }] }],
+    ['more than 20 headers', { headers: Array.from({ length: 21 }, (_, i) => ({ name: `X-${String(i)}`, value: 'v' })) }],
+  ])('is refused with %s', (_what, changes) => {
+    expect(problem(changes)).toBeDefined();
+  });
+
+  it.each(['X Api', 'X:Api', 'X-Äpi', ''])('is refused with the header name %j', (name) => {
+    expect(problem({ headers: [{ name, value: 'v' }] })).toBe('Not the name of a header');
+  });
+
+  it.each(['a\r\nX-Other: b', 'a\nb', String.fromCharCode(0x2019)])('is refused with the header value %j', (value) => {
+    expect(problem({ headers: [{ name: 'X-Api', value }] })).toMatch(/^A header cannot hold/);
+  });
+
+  it('is refused with one header twice, whatever its case', () => {
+    expect(problem({ headers: [{ name: 'X-Api', value: 'a' }, { name: 'x-api', value: 'b' }] })).toBe('Each header can be set once');
+  });
+
+  it.each([24, 25, 26, 64])('takes a signing secret of %i bytes', (bytes) => {
+    expect(problem({ signingSecret: secret(bytes) })).toBeUndefined();
+  });
+
+  it.each([['of 23 bytes', secret(23)], ['of 65 bytes', secret(65)], ['without its prefix', secret(32).slice(6)], ['that is not base64', `whsec_${'!'.repeat(40)}`]])('refuses a signing secret %s', (_what, signingSecret) => {
+    expect(problem({ signingSecret })).toMatch(/^A signing secret is whsec_/);
+  });
+});
+
 describe('patchAlertEnabledSchema', () => {
   it('accepts boolean enabled', () => {
     expect(patchAlertEnabledSchema.safeParse({ enabled: true }).success).toBe(true);

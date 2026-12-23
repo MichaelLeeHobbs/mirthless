@@ -57,7 +57,7 @@ export type { ChannelErrorEvent, LoadedAlert, AlertAction } from './alerts/alert
 export { dispatchActions, substituteAlertTemplate } from './alerts/action-dispatcher.js';
 export type { AlertLogger, ActionDispatcherDeps } from './alerts/action-dispatcher.js';
 export { AlertDeliveries, UndeliverableError } from './alerts/alert-deliveries.js';
-export type { AlertDelivery, DeliveryJournal, FailedDelivery } from './alerts/alert-deliveries.js';
+export type { AlertDelivery, DeliveryJournal, DeliveryRecord, FailedDelivery } from './alerts/alert-deliveries.js';
 export { AlertManager } from './alerts/alert-manager.js';
 export type { QueueReading } from './alerts/alert-conditions.js';
 export { AttachmentHandler, ATTACHMENT_MODE } from './pipeline/attachment-handler.js';

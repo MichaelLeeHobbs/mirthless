@@ -27,10 +27,10 @@ version you run is the commit you have checked out. Tag or pin that commit.
      connection URLs. See [Database roles](upgrade.md#database-roles).
    - `JWT_SECRET`: at least 32 random characters (`openssl rand -base64 48`).
    - `CONTENT_ENCRYPTION_KEY`: 64 hex characters (`openssl rand -hex 32`). Set it
-     before you create anything. Data source passwords are stored encrypted with it,
+     before you create anything. Data source passwords and alert webhooks are stored encrypted with it,
      and channels with **Encrypt stored data** refuse to deploy without it. Keep it with
      your backups: losing it makes that data unreadable.
-   - `FRONTEND_URL`: the URL users open, for CORS.
+   - `FRONTEND_URL`: the URL users open, for CORS and the links in alert webhooks.
    - `TRUST_PROXY`: the number of proxies in front of the app (1 for the bundled nginx).
    - `SCRIPT_HTTP_ALLOWED_HOSTS` (optional): internal hosts channel scripts may call with
      `httpFetch`, comma separated, for example `lis.hospital.local,10.20.0.15`. Without it

@@ -1160,7 +1160,8 @@ The answer to a TCP_MLLP, HTTP or FHIR destination that could not be read as it 
 An alert email that failed, or an alert that could not go into its target channel, was sent once and left a line in the server log. It is now tried three more times over about 6 minutes, and one that still fails has a mark on the Alerts page ([what to do](resource-and-observability.md#when-an-alert-does-not-arrive)). Without a mail server set, each email alert now ends in that mark: set one on the Settings page, or remove the action.
 
 - **Log monitoring:** `Failed to send alert email` and `Failed to dispatch alert to channel` are gone. Look for `An alert was not delivered` (ERROR, after the last try) and `An alert was not delivered yet: it is tried again` (WARN).
-- **Events:** `ALERT_DELIVERY_FAILED` is new. `ALERT_SENT` is written once for an email, when it was sent or given up.
+- **Events:** `ALERT_DELIVERY_FAILED` is new. `ALERT_SENT` is written once for an email or a webhook, when it was sent or given up.
+- **Older servers:** an alert with a webhook (D-528) cannot be used by a server version before it. Remove the action before you go back.
 - **API:** the actions of `PUT /alerts/:id` take the `id` that `GET` gives them. Send it, or the action counts as a new one, which loses its mark and ends a try that waits.
 
 ## Standard upgrade (Docker)

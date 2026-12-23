@@ -63,11 +63,12 @@ vi.mock('../config-map.service.js', () => ({
   ConfigMapService: { list: mockConfigMapList },
 }));
 
-const alerts = vi.hoisted(() => ({ listEnabled: vi.fn(), onChange: vi.fn(), sendMail: vi.fn() }));
+const alerts = vi.hoisted(() => ({ listEnabled: vi.fn(), onChange: vi.fn(), sendMail: vi.fn(), sendWebhook: vi.fn() }));
 vi.mock('../alert.service.js', () => ({ AlertService: { listEnabled: alerts.listEnabled, onChange: alerts.onChange } }));
 const journal = vi.hoisted(() => ({ report: vi.fn(), opened: vi.fn(), tried: vi.fn(), delivered: vi.fn(), failed: vi.fn(), dropped: vi.fn(), currentAction: vi.fn() }));
 vi.mock('../alert-delivery.service.js', () => ({ AlertDeliveryService: journal }));
 vi.mock('../email.service.js', () => ({ EmailService: { sendMail: alerts.sendMail } }));
+vi.mock('../../lib/alert-webhook.js', () => ({ sendWebhook: alerts.sendWebhook }));
 
 vi.mock('../../lib/logger.js', () => ({
   default: {
@@ -184,6 +185,23 @@ describe('EngineManager alerts', () => {
 
     expect(result.ok && result.value.status).toBe('ERROR');
     await vi.waitFor(() => { expect(alerts.sendMail).toHaveBeenCalledTimes(1); }, WAIT);
+    await engine.dispose();
+  });
+
+  it('MON-DLV-03: gives a webhook its encrypted settings and what each placeholder stands for', async () => {
+    const webhook = { actionType: 'WEBHOOK', recipients: [], properties: { host: 'hooks.example.org' }, sealed: 'enc:v1:abc' };
+    alertWith(webhook);
+    const engine = new EngineManager('test-server');
+    await engine.deploy(bundleOf(makeChannel(FAILING)));
+
+    await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
+
+    await vi.waitFor(() => { expect(journal.delivered).toHaveBeenCalledOnce(); }, WAIT);
+    expect(alerts.sendWebhook).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      action: { id: 'act1', ...webhook }, channelId: CHANNEL_ID,
+      values: expect.objectContaining({ alertName: 'Errors', channelName: 'Labs', summary: 'Error in the preprocessor script' }) as unknown,
+    }), expect.any(AbortSignal));
+    expect(alerts.sendMail).not.toHaveBeenCalled();
     await engine.dispose();
   });
 

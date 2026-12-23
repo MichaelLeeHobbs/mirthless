@@ -207,7 +207,8 @@ export const ALERT_TEMPLATE_VARIABLES = [
   { name: 'channelName', description: 'Name of the channel that raised the error' },
   { name: 'channelId', description: 'ID of the channel that raised the error' },
   { name: 'errorType', description: 'What failed, e.g. SOURCE_FILTER, DESTINATION_CONNECTOR, NO_MESSAGES or QUEUE_DEPTH' },
-  { name: 'errorMessage', description: 'The error message, or what a queue, an error rate or a silence came to' },
+  { name: 'summary', description: 'What happened, without any text of a message' },
+  { name: 'errorMessage', description: 'The error message, which can quote the message, or what a queue, an error rate or a silence came to' },
   { name: 'timestamp', description: 'When the error happened (ISO 8601, UTC)' },
 ] as const;
 export type AlertTemplateVariable = (typeof ALERT_TEMPLATE_VARIABLES)[number]['name'];

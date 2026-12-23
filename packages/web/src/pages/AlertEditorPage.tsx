@@ -20,13 +20,13 @@ import DialogContentText from '@mui/material/DialogContentText';
 import DialogActions from '@mui/material/DialogActions';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SaveIcon from '@mui/icons-material/Save';
-import type { AlertActionInput } from '@galvanigraph/core-models';
 import { useAddressId } from '../hooks/use-address-id.js';
 import { useAlert, useCreateAlert, useUpdateAlert } from '../hooks/use-alerts.js';
 import { TriggerSection } from '../components/alerts/TriggerSection.js';
 import { buildTrigger, DEFAULT_TRIGGER, triggerFormValues, type TriggerFormValues } from '../components/alerts/trigger-form.js';
 import { ChannelsSection } from '../components/alerts/ChannelsSection.js';
-import { ActionsSection, actionFormValues, type ActionFormValues } from '../components/alerts/ActionsSection.js';
+import { ActionsSection } from '../components/alerts/ActionsSection.js';
+import { actionFormValues, buildActions, type ActionFormValues } from '../components/alerts/action-form.js';
 import { TemplatesSection, type TemplateFormValues } from '../components/alerts/TemplatesSection.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { ErrorState } from '../components/common/states/ErrorState.js';
@@ -145,11 +145,6 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
     setExtraDirty(true);
   }, []);
 
-  const buildActionsPayload = (): AlertActionInput[] => actions.map(({ id: actionId, type, recipients, channelId }) => {
-    const common = { ...(actionId === undefined ? {} : { id: actionId }), recipients: [...recipients] };
-    return type === 'EMAIL' ? { ...common, type } : { ...common, type, channelId };
-  });
-
   const onSubmit = async (data: AlertFormData): Promise<void> => {
     setSaveError(null);
     setSaveSuccess(false);
@@ -165,6 +160,12 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
       return;
     }
 
+    const { actions: actionsPayload, problem: actionProblem } = buildActions(actions);
+    if (actionsPayload === null) {
+      setSaveError(actionProblem);
+      return;
+    }
+
     try {
       if (isEditMode) {
         const updated = await updateAlert.mutateAsync({
@@ -175,7 +176,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
             enabled: data.enabled,
             trigger: triggerPayload,
             channelIds: [...(channelIds ?? [])],
-            actions: buildActionsPayload(),
+            actions: actionsPayload,
             subjectTemplate: templates.subjectTemplate || null,
             bodyTemplate: templates.bodyTemplate || null,
             reAlertIntervalMs: templates.reAlertIntervalMs,
@@ -194,7 +195,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
           enabled: data.enabled,
           trigger: triggerPayload,
           channelIds: [...(channelIds ?? [])],
-          actions: buildActionsPayload(),
+          actions: actionsPayload,
           subjectTemplate: templates.subjectTemplate || null,
           bodyTemplate: templates.bodyTemplate || null,
           reAlertIntervalMs: templates.reAlertIntervalMs,

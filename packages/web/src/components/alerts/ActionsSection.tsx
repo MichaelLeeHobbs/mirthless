@@ -11,32 +11,17 @@ import Autocomplete from '@mui/material/Autocomplete';
 import Chip from '@mui/material/Chip';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
-import type { AlertActionDetail, AlertFailure } from '../../api/client.js';
+import type { AlertActionType } from '@galvanigraph/core-models';
+import type { AlertFailure } from '../../api/client.js';
 import { useChannels } from '../../hooks/use-channels.js';
 import { formatTimestamp, plural } from '../../lib/format.js';
-
-export interface ActionFormValues {
-  /** Of one that is stored. */
-  readonly id?: string;
-  readonly type: 'EMAIL' | 'CHANNEL';
-  readonly recipients: readonly string[];
-  readonly channelId: string;
-}
+import { NEW_ACTION, type ActionFormValues } from './action-form.js';
+import { WebhookFields } from './WebhookFields.js';
 
 interface ActionsSectionProps {
   readonly actions: readonly ActionFormValues[];
   readonly failures: readonly AlertFailure[];
   readonly onChange: (actions: readonly ActionFormValues[]) => void;
-}
-
-const DEFAULT_ACTION: ActionFormValues = {
-  type: 'EMAIL',
-  recipients: [],
-  channelId: '',
-};
-
-export function actionFormValues({ id, actionType, recipients, properties }: AlertActionDetail): ActionFormValues {
-  return { id, type: actionType === 'CHANNEL' ? 'CHANNEL' : 'EMAIL', recipients: [...recipients], channelId: String(properties?.['channelId'] ?? '') };
 }
 
 function NotDelivered({ failure }: { readonly failure: AlertFailure | undefined }): ReactNode {
@@ -77,7 +62,7 @@ export function ActionsSection({ actions, failures, onChange }: ActionsSectionPr
   };
 
   const handleAdd = (): void => {
-    onChange([...actions, DEFAULT_ACTION]);
+    onChange([...actions, NEW_ACTION]);
   };
 
   const handleRemove = (index: number): void => {
@@ -113,7 +98,7 @@ export function ActionsSection({ actions, failures, onChange }: ActionsSectionPr
         <Paper key={index} variant="outlined" sx={{ p: 2, mb: 2 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
             <Chip label={`Action ${String(index + 1)}`} size="small" />
-            <IconButton size="small" onClick={() => { handleRemove(index); }}>
+            <IconButton size="small" aria-label={`Remove action ${String(index + 1)}`} onClick={() => { handleRemove(index); }}>
               <DeleteIcon fontSize="small" />
             </IconButton>
           </Box>
@@ -124,17 +109,20 @@ export function ActionsSection({ actions, failures, onChange }: ActionsSectionPr
             select
             label="Type"
             value={action.type}
-            onChange={(e) => { handleUpdate(index, { type: e.target.value as 'EMAIL' | 'CHANNEL' }); }}
+            onChange={(e) => { handleUpdate(index, { type: e.target.value as AlertActionType }); }}
             fullWidth
             size="small"
             sx={{ mb: 2 }}
           >
             <MenuItem value="EMAIL">Email</MenuItem>
             <MenuItem value="CHANNEL">Channel</MenuItem>
+            <MenuItem value="WEBHOOK">Webhook</MenuItem>
           </TextField>
 
           {action.type === 'EMAIL' ? (
             <RecipientsField recipients={action.recipients} onChange={(recipients) => { handleUpdate(index, { recipients }); }} />
+          ) : action.type === 'WEBHOOK' ? (
+            <WebhookFields values={action.webhook} onChange={(webhook) => { handleUpdate(index, { webhook }); }} />
           ) : (
             <Autocomplete
               options={channels}

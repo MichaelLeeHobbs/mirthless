@@ -1,12 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import TextField from '@mui/material/TextField';
 import Grid from '@mui/material/Grid';
-import Chip from '@mui/material/Chip';
-import Tooltip from '@mui/material/Tooltip';
 import { ALERT_TEMPLATE_VARIABLES } from '@galvanigraph/core-models';
 import { placeholderNames } from '@galvanigraph/core-util';
+import { useInsertAtCaret, VariableChips } from './VariableChips.js';
 
 export interface TemplateFormValues {
   readonly subjectTemplate: string;
@@ -37,30 +36,8 @@ function helperFor(template: string, hint: string): { readonly text: string; rea
 
 export function TemplatesSection({ values, onChange }: TemplatesSectionProps): ReactNode {
   const [activeField, setActiveField] = useState<TemplateField>('bodyTemplate');
-  const inputs = useRef<Partial<Record<TemplateField, HTMLInputElement | HTMLTextAreaElement | null>>>({});
-  const focused = useRef<Partial<Record<TemplateField, boolean>>>({});
-  const pendingCaret = useRef<number | null>(null);
-
-  // Put the caret after an inserted variable once the new value has rendered.
-  useLayoutEffect(() => {
-    const caret = pendingCaret.current;
-    const input = inputs.current[activeField];
-    if (caret === null || !input) return;
-    pendingCaret.current = null;
-    input.focus();
-    input.setSelectionRange(caret, caret);
-  });
-
-  const insertVariable = (name: string): void => {
-    const token = '${' + name + '}';
-    const current = values[activeField];
-    // Until the field has been focused there is no caret to honour, so append.
-    const input = focused.current[activeField] ? inputs.current[activeField] : undefined;
-    const start = input?.selectionStart ?? current.length;
-    const end = input?.selectionEnd ?? current.length;
-    pendingCaret.current = start + token.length;
-    onChange({ ...values, [activeField]: current.slice(0, start) + token + current.slice(end) });
-  };
+  const subjectField = useInsertAtCaret(values.subjectTemplate, (subjectTemplate) => { onChange({ ...values, subjectTemplate }); });
+  const bodyField = useInsertAtCaret(values.bodyTemplate, (bodyTemplate) => { onChange({ ...values, bodyTemplate }); });
 
   const subject = helperFor(values.subjectTemplate, 'Leave empty to use "Alert: <alert name>".');
   const body = helperFor(values.bodyTemplate, 'Leave empty for a summary of the alert, channel, error and time.');
@@ -68,13 +45,14 @@ export function TemplatesSection({ values, onChange }: TemplatesSectionProps): R
   return (
     <Box>
       <Typography variant="h6" gutterBottom>Notification Templates</Typography>
+      <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>For email and channel actions. A webhook has a body of its own.</Typography>
 
       <TextField
         label="Subject Template"
         value={values.subjectTemplate}
         onChange={(e) => { onChange({ ...values, subjectTemplate: e.target.value }); }}
-        onFocus={() => { focused.current.subjectTemplate = true; setActiveField('subjectTemplate'); }}
-        inputRef={(el: HTMLInputElement | null) => { inputs.current.subjectTemplate = el; }}
+        inputRef={subjectField.field.inputRef}
+        onFocus={() => { subjectField.field.onFocus(); setActiveField('subjectTemplate'); }}
         fullWidth
         size="small"
         sx={{ mb: 2 }}
@@ -86,8 +64,8 @@ export function TemplatesSection({ values, onChange }: TemplatesSectionProps): R
         label="Body Template"
         value={values.bodyTemplate}
         onChange={(e) => { onChange({ ...values, bodyTemplate: e.target.value }); }}
-        onFocus={() => { focused.current.bodyTemplate = true; setActiveField('bodyTemplate'); }}
-        inputRef={(el: HTMLTextAreaElement | null) => { inputs.current.bodyTemplate = el; }}
+        inputRef={bodyField.field.inputRef}
+        onFocus={() => { bodyField.field.onFocus(); setActiveField('bodyTemplate'); }}
         fullWidth
         size="small"
         multiline
@@ -97,23 +75,12 @@ export function TemplatesSection({ values, onChange }: TemplatesSectionProps): R
         slotProps={{ formHelperText: { sx: body.warn ? { color: 'warning.main' } : {} } }}
       />
 
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, mb: 3 }}>
-        <Typography variant="caption" color="text.secondary" sx={{ mr: 0.5 }}>
-          Insert into {activeField === 'subjectTemplate' ? 'subject' : 'body'}:
-        </Typography>
-        {ALERT_TEMPLATE_VARIABLES.map((v) => (
-          <Tooltip key={v.name} title={v.description} describeChild>
-            <Chip
-              label={'${' + v.name + '}'}
-              size="small"
-              variant="outlined"
-              // Keep focus (and the caret) in the field being edited.
-              onMouseDown={(e) => { e.preventDefault(); }}
-              onClick={() => { insertVariable(v.name); }}
-              sx={{ fontFamily: (t) => t.palette.fontFamilyMono }}
-            />
-          </Tooltip>
-        ))}
+      <Box sx={{ mb: 3 }}>
+        <VariableChips
+          label={`Insert into ${activeField === 'subjectTemplate' ? 'subject' : 'body'}:`}
+          variables={ALERT_TEMPLATE_VARIABLES}
+          onInsert={(activeField === 'subjectTemplate' ? subjectField : bodyField).insert}
+        />
       </Box>
 
       <Typography variant="subtitle2" gutterBottom>Limits</Typography>

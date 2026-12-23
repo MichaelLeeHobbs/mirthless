@@ -151,6 +151,7 @@ const PAGES = {
   'alert-error-rate': { url: '/alerts/a4', scrollTo: 'Trigger' },
   'alert-channels': { url: '/alerts/a1', scrollTo: 'Trigger' },
   'alert-actions': { url: '/alerts/a1', scrollTo: 'Actions' },
+  'alert-webhook': { url: '/alerts/a5', scrollTo: 'Actions' },
   'alert-templates': { url: '/alerts/a1', keys: 'End' },
   'code-templates': '/code-templates',
   'code-templates-failed': { url: '/code-templates', fail: '/code-templates/libraries' },

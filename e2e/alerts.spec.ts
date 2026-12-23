@@ -243,6 +243,50 @@ test.describe('Alerts', () => {
     await expect(row.getByText('Not delivered')).toHaveCount(0);
   });
 
+  test('a webhook is saved, and its secrets are never shown again (#336)', async ({ page }) => {
+    for (const alert of await ownAlerts()) await deleteOk(api, `/alerts/${alert.id}`);
+    const answers: Promise<string>[] = [];
+    page.on('response', (response) => { if (response.url().includes('/api/v1/alerts')) answers.push(response.text().catch(() => '')); });
+
+    await page.goto('/alerts/new');
+    await page.getByLabel('Name', { exact: true }).fill(TEST_ALERT.name);
+    // Off, or the failures of another spec's channel would be sent.
+    await page.getByRole('switch', { name: 'Enabled' }).uncheck();
+    await page.getByRole('button', { name: 'Add Action' }).click();
+    await page.getByRole('combobox', { name: 'Type' }).click();
+    await page.getByRole('option', { name: 'Webhook' }).click();
+    await page.getByRole('combobox', { name: 'Service' }).click();
+    await page.getByRole('option', { name: 'PagerDuty' }).click();
+    await expect(page.getByText('The body uses ${key}: enter the key')).toBeVisible();
+    await page.getByLabel('Key', { exact: true }).fill('E2E-R0UT1NG');
+    await page.getByLabel('URL', { exact: true }).fill('http://127.0.0.1:3000/E2E-PATH');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(page.getByText('A webhook cannot be sent to 127.0.0.1: it is a loopback or reserved address')).toBeVisible();
+
+    await page.getByLabel('URL', { exact: true }).fill('https://hooks.example.test/E2E-PATH');
+    await page.getByRole('button', { name: 'Add header' }).click();
+    await page.getByLabel('Header', { exact: true }).fill('X-Site');
+    await page.getByLabel('Value of X-Site', { exact: true }).fill('E2E-V4LUE');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(page).toHaveURL(/\/alerts\/[0-9a-f-]{36}$/);
+
+    await page.reload();
+    await expect(page.getByText('Goes to hooks.example.test.')).toBeVisible();
+    await expect(page.getByLabel('Header', { exact: true })).toHaveValue('X-Site');
+    for (const label of ['URL', 'Value of X-Site', 'Key']) {
+      await expect(page.getByLabel(label, { exact: true })).toHaveValue('');
+      await expect(page.getByLabel(label, { exact: true })).toHaveAttribute('placeholder', 'Saved. Type to replace.');
+    }
+
+    await page.getByRole('combobox', { name: 'Method' }).click();
+    await page.getByRole('option', { name: 'PUT' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Alert saved successfully.')).toBeVisible();
+    const shown = (await Promise.all(answers)).join('\n');
+    expect(shown).toContain('hooks.example.test');
+    expect(shown).not.toMatch(/E2E-PATH|E2E-V4LUE|E2E-R0UT1NG/);
+  });
+
   test('empty state when no alerts', async ({ page }) => {
     // The database is shared with other specs, so serve an empty list rather than rely on one.
     await page.route(/\/api\/v1\/alerts\?/, async (route) => {

@@ -88,13 +88,32 @@ An alert on errors tells of the first failure of a destination, not of the 5,000
 
 Each is sent once until things are back to normal, or again at each re-alert interval if you set one. A stopped channel has no alert on its queues or its silence.
 
+## Send an alert to a paging or chat service
+
+Add an action of the type **Webhook** to an alert (D-528). It needs `CONTENT_ENCRYPTION_KEY`, because the URL often is a password in itself. **Service** fills in the body; you can change it.
+
+| Service | URL | Also |
+|---|---|---|
+| Slack | That of an incoming webhook of a Slack app | |
+| Microsoft Teams | That of a flow in the Workflows app that begins with "When a Teams webhook request is received" and posts the card | The connectors of older guides are switched off |
+| PagerDuty | `https://events.pagerduty.com/v2/enqueue` | **Key**: the integration key of a service with the Events API v2 |
+| A program of your own | Any but a loopback or other reserved address | **Headers** for a token, or **Signing secret** |
+
+- **Patient data.** `${summary}` says where a message failed, or what an alert on a queue, a failure rate or a silence found. It holds no text of a message. `${errorMessage}` can, so it works only with **Include the error text** on. Leave that off for a service you have no agreement with for patient data. The names of the alert and the channel are sent too.
+- **`${link}`** opens the channel's messages at `FRONTEND_URL`, for someone who can reach and sign in to this server.
+- **Addresses.** Private networks are allowed. Loopback, link-local and cloud metadata addresses are refused. An address in the URL is checked when you save, and a name each time an alert is sent, so check a new webhook with a first alert. For a service on the same machine, use its LAN address: its name often leads to a loopback one. A redirect is not followed. A certificate that the Node runtime does not trust is refused; add the CA with `NODE_EXTRA_CA_CERTS`. Behind a proxy (`NODE_USE_ENV_PROXY`) the check sees only the proxy's address: write a proxy on this machine as `127.0.0.1`, because the name `localhost` is refused.
+- **Secrets.** The URL, header values, key and signing secret are stored encrypted and never shown again, also not in a backup. A saved one stays when you leave its field empty, but only while the scheme, host and port stay the same. After a change of `CONTENT_ENCRYPTION_KEY` enter them again: until then each alert ends in the mark **Not delivered**, which says so.
+- **Second copies.** One that the service took and did not answer in time is sent again. PagerDuty puts alerts with the same `${dedupKey}` together, which is the same for one alert and channel.
+
+To check who sent a request, enter a signing secret: `whsec_` and then the output of `openssl rand -base64 32`. Each request then has `webhook-id`, `webhook-timestamp` and `webhook-signature` by the [Standard Webhooks](https://www.standardwebhooks.com/) scheme, for which there are libraries in most languages. Check the raw body, refuse an old timestamp, and leave out an id you have seen.
+
 ## When an alert does not arrive
 
-Each action of an alert is sent by itself, so a mail server that is away does not hold up the others. A try that has not ended after 30 seconds counts as failed. A failed one is tried again after 10 seconds, 1 minute and 5 minutes, by the action and the mail server settings as they are then; switching the alert off or removing the action ends it. It is not tried again when the mail server refused the message for good or only some of its recipients, when the alert would go into the channel it is about, or when a target channel did not finish in 30 seconds and may already have it (D-527).
+Each action of an alert is sent by itself, so a mail server that is away does not hold up the others. A try that has not ended after 30 seconds counts as failed. A failed one is tried again after 10 seconds, 1 minute and 5 minutes, by the action and the mail server settings as they are then; switching the alert off or removing the action ends it. It is not tried again when the mail server refused the message for good or only some of its recipients, when a webhook's receiver answers with a redirect or a 4xx status other than 408, 425 and 429, when the alert would go into the channel it is about, or when a target channel did not finish in 30 seconds and may already have it (D-527).
 
 An email to a slow mail server goes on until the next try, which ends it. When the mail server takes it before then, the alert was delivered and is not sent again. One that takes longer can get the alert more than once.
 
-After the last try the alert has the mark **Not delivered** on the Alerts page, with the time and the cause, and the action has it in the editor. The mark goes when that action delivers again or is changed. The server also writes an `ALERT_DELIVERY_FAILED` event, with the recipients or the target channel, and an ERROR line, `An alert was not delivered`. Each earlier try that failed is a WARN line, `An alert was not delivered yet: it is tried again`. Both lines are written at once, also when the database is away and the event and the mark come later or not at all. Watch for the ERROR line with whatever reads your logs: a mail server that is down cannot tell you so by email. None of these holds the text of the alert, which can hold patient data.
+After the last try the alert has the mark **Not delivered** on the Alerts page, with the time and the cause, and the action has it in the editor. The mark goes when that action delivers again or is changed. The server also writes an `ALERT_DELIVERY_FAILED` event, with the recipients, the target channel or the host of the webhook, and an ERROR line, `An alert was not delivered`. Each earlier try that failed is a WARN line, `An alert was not delivered yet: it is tried again`. Both lines are written at once, also when the database is away and the event and the mark come later or not at all. Watch for the ERROR line with whatever reads your logs: a mail server that is down cannot tell you so by email. None of these holds the text of the alert, which can hold patient data.
 
 A server that stops gives a try under way 5 seconds, tries nothing again, and records what did not arrive in the same way. After a crash the next start does that. The alert is not sent again, because its text is not kept.
 

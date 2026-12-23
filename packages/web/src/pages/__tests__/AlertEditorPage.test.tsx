@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { WEBHOOK_PRESETS } from '@galvanigraph/core-models';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@mui/material/styles';
@@ -264,6 +265,86 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
 
     expect(field.value).toBe('oncall@example.test, lead@example.test');
     expect(await saved()).toMatchObject({ actions: [{ recipients: ['oncall@example.test', 'lead@example.test'] }] });
+  });
+
+  describe('a webhook (#336)', () => {
+    const PROPERTIES = { method: 'POST', host: 'hooks.example.org', headerNames: ['Authorization'], hasKey: true, hasSigningSecret: true, includeErrorText: false, body: '{"text":"${summary}"}' };
+    const WEBHOOK = { id: 'w1', actionType: 'WEBHOOK', recipients: [], properties: PROPERTIES };
+    const UNCHANGED = { id: 'w1', type: 'WEBHOOK', method: 'POST', headers: [{ name: 'Authorization' }], key: undefined, signingSecret: undefined, includeErrorText: false, body: PROPERTIES.body };
+    const field = (label: string): HTMLInputElement => screen.getByLabelText<HTMLInputElement>(label);
+    const type = (label: string, value: string): void => { fireEvent.change(field(label), { target: { value } }); };
+    const press = (name: string): void => { fireEvent.click(screen.getByRole('button', { name })); };
+    const sentAction = async (): Promise<unknown> => (await saved() as { actions: unknown[] }).actions[0];
+    async function refused(): Promise<string | null> {
+      press('Save');
+      const [alert] = await screen.findAllByRole('alert');
+      expect(updateMutateAsync).not.toHaveBeenCalled();
+      return alert!.textContent;
+    }
+
+    it('SEC-CRD-02: shows where a stored one goes and that its secrets are saved, and sends none of them back', async () => {
+      open(['c1'], [WEBHOOK]);
+      expect(['URL', 'Value of Authorization', 'Key', 'Signing secret'].map((label) => `${field(label).value}|${field(label).placeholder}`)).toEqual(Array(4).fill('|Saved. Type to replace.'));
+      expect(screen.getByText(/^Goes to hooks\.example\.org\. /)).toBeTruthy();
+      type('Body (JSON)', '{"t":"${alertName}"}');
+      expect(await sentAction()).toEqual({ ...UNCHANGED, body: '{"t":"${alertName}"}' });
+    });
+
+    it('sends what is typed in place of a stored secret, and null for one that is removed', async () => {
+      open(['c1'], [WEBHOOK]);
+      type('URL', ' https://hooks.example.org/new ');
+      type('Value of Authorization', 'Bearer new');
+      press('Remove Signing secret');
+      expect(field('Signing secret').placeholder).toBe('Not set');
+      type('Key', 'R0UT1NG');
+      expect(await sentAction()).toEqual({ ...UNCHANGED, url: 'https://hooks.example.org/new', headers: [{ name: 'Authorization', value: 'Bearer new' }], key: 'R0UT1NG', signingSecret: null });
+    });
+
+    it('asks for the value of a stored header again once it has another name', async () => {
+      open(['c1'], [WEBHOOK]);
+      type('Header', 'X-Token');
+      expect(await refused()).toBe('Action 1: Enter the value of the header X-Token.');
+      type('Value of X-Token', 'abc');
+      expect(await sentAction()).toMatchObject({ headers: [{ name: 'X-Token', value: 'abc' }] });
+    });
+
+    it('fills in the body for a service, says what else that needs, and saves it once it is there', async () => {
+      open(['c1'], [{ id: 'w1', actionType: 'EMAIL', recipients: [], properties: null }]);
+      pick('Type', 'Webhook');
+      expect(await refused()).toBe('Action 1: Enter the URL of the webhook.');
+      pick('Service', 'PagerDuty');
+      expect(screen.getByText(/^The URL is https:\/\/events\.pagerduty\.com/)).toBeTruthy();
+      expect(screen.getByText('The body uses ${key}: enter the key')).toBeTruthy();
+
+      type('URL', 'https://events.pagerduty.com/v2/enqueue');
+      type('Key', 'R0UT1NG');
+      press('Add header');
+      expect(await sentAction()).toEqual({
+        id: 'w1', type: 'WEBHOOK', url: 'https://events.pagerduty.com/v2/enqueue', method: 'POST', headers: [], key: 'R0UT1NG', signingSecret: null,
+        includeErrorText: false, body: WEBHOOK_PRESETS.find(({ name }) => name === 'PagerDuty')!.body,
+      });
+    });
+
+    it('MON-DLV-09: warns of patient data once the error text is turned on, and refuses ${errorMessage} before', async () => {
+      open(['c1'], [WEBHOOK]);
+      type('Body (JSON)', '{"t":""}');
+      const body = field('Body (JSON)');
+      fireEvent.focus(body);
+      body.setSelectionRange(6, 6);
+      fireEvent.click(within(body.closest('.MuiStack-root') as HTMLElement).getByText('${errorMessage}'));
+      expect(body.value).toBe('{"t":"${errorMessage}"}');
+      expect(await refused()).toMatch(/^Action 1: The body uses \${errorMessage}: turn on/);
+
+      fireEvent.click(screen.getByRole('switch', { name: 'Include the error text' }));
+      expect(screen.getByText(/hold patient data/)).toBeTruthy();
+      expect(await sentAction()).toMatchObject({ includeErrorText: true, body: '{"t":"${errorMessage}"}' });
+    });
+
+    it('says which action has a field that the server would refuse', async () => {
+      open(['c1'], [{ id: 'x1', actionType: 'EMAIL', recipients: ['oncall@example.test'], properties: null }, WEBHOOK]);
+      type('Signing secret', 'hunter2');
+      expect(await refused()).toBe('Action 2: A signing secret is whsec_ and then 24 to 64 random bytes in base64.');
+    });
   });
 
   it('says under an action that the channels could not be loaded', () => {

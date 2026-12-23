@@ -66,7 +66,7 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 |---|---|---|---|---|
 | MON-DLV-01 | The system shall send an alert, with a subject and body from the alert's own templates or a default text, to every email address the alert lists. | P1 | Test | Proposed |
 | MON-DLV-02 | The system shall send an alert's text as a message into another started channel the alert names, and shall refuse to send it into the channel the alert is about. | P1 | Test | Proposed |
-| MON-DLV-03 | The system shall send an alert as a web request to an address with a method, headers and JSON body the alert's owner sets, with ready-made bodies for Slack, Microsoft Teams and PagerDuty. | P2 | Test | Proposed |
+| MON-DLV-03 | The system shall send an alert as a web request with an address, method, headers and JSON body the alert's owner sets, signed when the owner gives a signing secret, with ready-made bodies for Slack, Microsoft Teams and PagerDuty. | P2 | Test | Proposed |
 | MON-DLV-04 | The system shall send an alert as a push notification to the phones that the users or roles it names have registered from their own accounts, and stop sending to a phone the push service reports as gone. | P3 | Test | Proposed |
 | MON-DLV-05 | The system shall send an unacknowledged alert to the next person or group of its on-call schedule after a set number of minutes, until someone acknowledges it or the schedule ends. | P3 | Test | Proposed |
 | MON-DLV-06 | The system shall count an attempt to deliver an alert, by any kind of action, as failed when it has not ended after 30 seconds and retry a failed one three times at growing intervals, except when it succeeds before the next attempt, when the receiver refused it as invalid, when the server stops, or when a channel did not answer in time and may already hold the alert. | P1 | Test | Proposed |
@@ -76,7 +76,7 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 
 - MON-DLV-01: source: docs/user/capabilities.md "Alert by email on channel errors" (Yes); D-064, D-068, D-275 (template names).
 - MON-DLV-02: source: D-217 ("refuses the channel the alert is about").
-- MON-DLV-03: source: docs/user/capabilities.md "Webhook alert action and an error triage view" (No); #336; ROADMAP V1. Which addresses it may reach is undecided in #336.
+- MON-DLV-03: source: docs/user/capabilities.md "Alert by webhook" (Yes); #336. The signature and what the request holds are D-528's. Which addresses it may reach is SEC-NET-01, and how its secrets are kept is SEC-CRD-01 to SEC-CRD-03.
 - MON-DLV-04: source: docs/user/capabilities.md "Push alerts to a phone" (No); #147.
 - MON-DLV-05: source: ROADMAP v1.2 "Alert escalation chains"; docs/design/08-paid-plugin-analysis.md "Advanced Alerting" (escalation, on-call); docs/research/voice-of-user/ranking.md MON2.
 - MON-DLV-06: source: #336 ("a timeout, three retries with backoff ... apply to email and channel actions too"); the 30 seconds is the default time limit in AGENTS.md. The intervals and the exceptions are D-527's.

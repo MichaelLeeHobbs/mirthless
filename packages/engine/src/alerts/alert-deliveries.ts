@@ -1,4 +1,5 @@
 import { errorInfo, settleWithin } from '@galvanigraph/core-util';
+import type { AlertTemplateVariable } from '@galvanigraph/core-models';
 import type { AlertAction, LoadedAlert } from './alert-evaluator.js';
 import type { AlertLogger } from './action-dispatcher.js';
 
@@ -10,17 +11,25 @@ const DATABASE_MS = 2_000;
 /** The receiver, or the action itself, will refuse every other try too. */
 export class UndeliverableError extends Error {}
 
-export interface AlertDelivery {
+/** A delivery without what the alert says, which can hold PHI. */
+export interface DeliveryRecord {
   readonly id: string;
   readonly alert: Pick<LoadedAlert, 'id' | 'name'>;
   readonly action: AlertAction;
   /** The channel the alert is about. */
   readonly channelId: string;
-  readonly subject: string;
-  readonly body: string;
 }
 
-export interface FailedDelivery extends AlertDelivery {
+export type AlertValues = Readonly<Record<AlertTemplateVariable, string | undefined>>;
+
+export interface AlertDelivery extends DeliveryRecord {
+  readonly subject: string;
+  readonly body: string;
+  /** For an action with a template of its own. */
+  readonly values: AlertValues;
+}
+
+export interface FailedDelivery extends DeliveryRecord {
   readonly attempts: number;
   readonly error: unknown;
 }
@@ -28,13 +37,13 @@ export interface FailedDelivery extends AlertDelivery {
 /** Where a delivery is written down, so that one a crash ends is still found. */
 export interface DeliveryJournal {
   /** Before the first try. */
-  readonly opened: (delivery: AlertDelivery) => Promise<void>;
+  readonly opened: (delivery: DeliveryRecord) => Promise<void>;
   /** A try failed and there is another to come. */
   readonly tried: (failed: FailedDelivery) => Promise<void>;
-  readonly delivered: (delivery: AlertDelivery) => Promise<void>;
+  readonly delivered: (delivery: DeliveryRecord) => Promise<void>;
   readonly failed: (failed: FailedDelivery) => Promise<void>;
   /** Its action is gone or its alert is off. */
-  readonly dropped: (delivery: AlertDelivery) => Promise<void>;
+  readonly dropped: (delivery: DeliveryRecord) => Promise<void>;
 }
 
 export interface AlertDeliveriesDeps {
@@ -45,7 +54,7 @@ export interface AlertDeliveriesDeps {
   readonly send: (delivery: AlertDelivery, signal: AbortSignal) => Promise<void>;
   readonly journal: DeliveryJournal;
   /** The action as it is now, asked before another try. Null: it is gone or its alert is off, so there is none. */
-  readonly currentAction: (delivery: AlertDelivery) => Promise<AlertAction | null>;
+  readonly currentAction: (delivery: DeliveryRecord) => Promise<AlertAction | null>;
 }
 
 interface FailedAttempt {

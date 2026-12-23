@@ -16,8 +16,14 @@ const { AlertDeliveryService } = await import('../alert-delivery.service.js');
 const EMAIL: AlertAction = { id: 'act-1', actionType: 'EMAIL', recipients: ['oncall@example.org'], properties: null };
 const CHANNEL: AlertAction = { id: 'act-2', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'ch-target' } };
 
+const WEBHOOK: AlertAction = { id: 'act-3', actionType: 'WEBHOOK', recipients: [], properties: { host: 'hooks.example.org', body: '{"token":"typed into the body"}' }, sealed: 'enc:v1:abc' };
+
 function deliveryOf(action: AlertAction): AlertDelivery {
-  return { id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab feed' }, action, channelId: 'ch-1', subject: 'MRN-8675309 was refused', body: 'PID|1||MRN-8675309' };
+  const text = 'PID|1||MRN-8675309';
+  return {
+    id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab feed' }, action, channelId: 'ch-1', subject: 'MRN-8675309 was refused', body: text,
+    values: { alertName: 'Lab feed', channelName: 'ADT', channelId: 'ch-1', errorType: 'SOURCE_FILTER', summary: 'Error in the source filter', errorMessage: text, timestamp: undefined },
+  };
 }
 
 beforeEach(() => { vi.clearAllMocks(); });
@@ -48,6 +54,13 @@ describe('AlertDeliveryService', () => {
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('MRN-8675309');
   });
 
+  it('logs only the host of a webhook that failed', () => {
+    AlertDeliveryService.report({ ...deliveryOf(WEBHOOK), attempts: 4, error }, true);
+
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actionType: 'WEBHOOK', webhookHost: 'hooks.example.org' }), 'An alert was not delivered');
+    expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/MRN-8675309|enc:v1|typed into the body/);
+  });
+
   describe('the audit record of an alert email', () => {
     const recorded = (outcome: string): unknown => ({ action: 'ALERT_SENT', outcome, channelId: 'ch-1', attributes: { recipients: ['oncall@example.org'] } });
 
@@ -61,6 +74,12 @@ describe('AlertDeliveryService', () => {
       await AlertDeliveryService.failed({ ...deliveryOf(EMAIL), attempts: 4, error });
 
       expect(audit).toHaveBeenCalledExactlyOnceWith(recorded('FAILURE'));
+    });
+
+    it('names the host of a webhook', async () => {
+      await AlertDeliveryService.delivered(deliveryOf(WEBHOOK));
+
+      expect(audit).toHaveBeenCalledExactlyOnceWith({ action: 'ALERT_SENT', outcome: 'SUCCESS', channelId: 'ch-1', attributes: { webhookHost: 'hooks.example.org' } });
     });
 
     it('is not written for an alert into a channel', async () => {

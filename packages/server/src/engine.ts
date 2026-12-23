@@ -96,8 +96,9 @@ import { CollectionService, type CollectionRecordResult } from './services/colle
 import { ResourceService } from './services/resource.service.js';
 import { DataSourceService } from './services/data-source.service.js';
 import { AlertDeliveryService } from './services/alert-delivery.service.js';
-import { AlertService, type AlertDetail } from './services/alert.service.js';
+import { AlertService, type EnabledAlert } from './services/alert.service.js';
 import { EmailService } from './services/email.service.js';
+import { sendWebhook } from './lib/alert-webhook.js';
 import { QueueManagerService, QUEUE_READ_MS } from './services/queue-manager.service.js';
 import { SettingsService } from './services/settings.service.js';
 import { DESTINATION_TLS_RESOLVERS, SOURCE_TLS_RESOLVERS } from './services/connector-tls-resolver.js';
@@ -2078,7 +2079,9 @@ export class EngineManager {
     };
   }
 
-  private async sendAlert({ action, channelId, subject, body }: AlertDelivery, signal: AbortSignal): Promise<void> {
+  private async sendAlert(delivery: AlertDelivery, signal: AbortSignal): Promise<void> {
+    const { action, channelId, subject, body } = delivery;
+    if (action.actionType === 'WEBHOOK') return sendWebhook(delivery, signal);
     if (action.actionType === 'CHANNEL') return this.sendAlertIntoChannel(channelId, String(action.properties?.['channelId']), body);
     const sent = await EmailService.sendMail(action.recipients, subject, body, signal);
     if (!sent.ok) throw isRefused(sent.error) ? new UndeliverableError(sent.error.message, { cause: sent.error }) : sent.error;
@@ -2144,7 +2147,7 @@ async function queueCheckMs(): Promise<number> {
 }
 
 /** An alert that names no channel is about every channel. */
-function alertsFor(channelId: string, alerts: readonly AlertDetail[]): readonly LoadedAlert[] {
+function alertsFor(channelId: string, alerts: readonly EnabledAlert[]): readonly LoadedAlert[] {
   return alerts
     .filter((alert) => alert.channelIds.length === 0 || alert.channelIds.includes(channelId))
     .map((alert) => ({
@@ -2155,7 +2158,8 @@ function alertsFor(channelId: string, alerts: readonly AlertDetail[]): readonly 
       channelIds: alert.channelIds,
       actions: alert.actions.map((a) => ({
         id: a.id,
-        actionType: a.actionType as 'EMAIL' | 'CHANNEL',
+        actionType: a.actionType as 'EMAIL' | 'CHANNEL' | 'WEBHOOK',
+        sealed: a.sealed,
         recipients: a.recipients,
         properties: a.properties,
       })),

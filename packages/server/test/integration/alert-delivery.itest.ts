@@ -41,6 +41,7 @@ describeIntegration('what became of the deliveries of an alert (#336, real Postg
     return {
       id: randomUUID(), alert: { id: alert.id, name: alert.name }, channelId: randomUUID(), subject: 'MRN-8675309', body: 'MRN-8675309',
       action: { id: action.id, actionType: 'EMAIL', recipients: action.recipients, properties: null },
+      values: { alertName: alert.name, channelName: 'ADT', channelId: '', errorType: 'SOURCE_FILTER', summary: '', errorMessage: 'MRN-8675309', timestamp: undefined },
     };
   }
 

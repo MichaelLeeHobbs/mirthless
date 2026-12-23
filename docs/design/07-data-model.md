@@ -346,9 +346,10 @@ export const alertChannels = pgTable('alert_channels', {
 export const alertActions = pgTable('alert_actions', {
   id: uuid('id').primaryKey().defaultRandom(),
   alertId: uuid('alert_id').notNull().references(() => alerts.id, { onDelete: 'cascade' }),
-  actionType: varchar('action_type', { length: 30 }).notNull(), // 'EMAIL' | 'WEBHOOK' | ...
+  actionType: varchar('action_type', { length: 30 }).notNull(), // 'EMAIL' | 'CHANNEL' | 'WEBHOOK'
   recipients: jsonb('recipients').notNull().$type<ReadonlyArray<string>>(),
   properties: jsonb('properties').$type<Record<string, unknown>>(),
+  sealed: text('sealed'), // The URL and secrets of a webhook, encrypted (D-528)
   position: integer('position').notNull().default(0),
 });
 

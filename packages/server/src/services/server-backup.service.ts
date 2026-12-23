@@ -12,6 +12,7 @@ import type {
   UpdateGlobalScriptsInput,
 } from '@galvanigraph/core-models';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { AUDIT_ACTION, DEFAULT_STORED_SCRIPT_LANGUAGE } from '@galvanigraph/core-models';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { AuditService } from './audit.service.js';
@@ -20,7 +21,7 @@ import { ChannelExportService } from './channel-export.service.js';
 import { ChannelImportService } from './channel-import.service.js';
 import { GrantService } from './grant.service.js';
 import { CodeTemplateService } from './code-template.service.js';
-import { AlertService } from './alert.service.js';
+import { AlertService, type AlertActionDetail } from './alert.service.js';
 import { GlobalScriptService, withoutRevisions, type StoredGlobalScripts } from './global-script.service.js';
 import { UserService } from './user.service.js';
 import { SettingsService } from './settings.service.js';
@@ -33,7 +34,7 @@ import { ChannelGroupService } from './channel-group.service.js';
 import { TagService } from './tag.service.js';
 import { GlobalMapService } from './global-map.service.js';
 import { ConfigMapService } from './config-map.service.js';
-import { alertTriggerSchema, alertActionInputSchema, type AlertActionInput } from '@galvanigraph/core-models';
+import { alertTriggerSchema, alertActionInputSchema, webhookPropertiesSchema, type AlertActionInput } from '@galvanigraph/core-models';
 import {
   channelDependencies,
   channelGroupMembers,
@@ -171,6 +172,7 @@ export class ServerBackupService {
           trigger: a.trigger,
           channelIds: [...a.channelIds],
           actions: a.actions.map((act) => ({
+            id: act.id,
             actionType: act.actionType,
             recipients: [...act.recipients],
             properties: act.properties,
@@ -542,10 +544,36 @@ async function restoreGlobalScripts(
   return { section: 'globalScripts', created: 0, updated, skipped: 0, errors };
 }
 
-function restoreAlertAction(a: ServerBackup['alerts'][number]['actions'][number]): AlertActionInput {
+type BackupAlertAction = ServerBackup['alerts'][number]['actions'][number];
+
+function restoreAlertAction(a: BackupAlertAction): AlertActionInput {
   return alertActionInputSchema.parse(a.actionType === 'CHANNEL'
     ? { type: 'CHANNEL', channelId: a.properties?.['channelId'], recipients: a.recipients }
     : { type: a.actionType, recipients: a.recipients });
+}
+
+interface RestoredActions {
+  readonly actions: readonly AlertActionInput[];
+  /** The hosts of the webhooks that cannot be restored. */
+  readonly leftOut: readonly string[];
+}
+
+/** A backup holds no URL or secret of a webhook, so one is restored only onto the same webhook of the alert that is there (D-528). */
+function restoreAlertActions(items: readonly BackupAlertAction[], existing: readonly AlertActionDetail[]): RestoredActions {
+  const actions: AlertActionInput[] = [];
+  const leftOut: string[] = [];
+  for (const item of items) {
+    if (item.actionType !== 'WEBHOOK') {
+      actions.push(restoreAlertAction(item));
+      continue;
+    }
+    const { host, headerNames, method, includeErrorText, body, hasKey, hasSigningSecret } = webhookPropertiesSchema.parse(item.properties);
+    const there = existing.find(({ id, actionType }) => id === item.id && actionType === 'WEBHOOK');
+    const now = there && webhookPropertiesSchema.parse(there.properties);
+    if (!isDeepStrictEqual([now?.host, now?.headerNames, now?.hasKey, now?.hasSigningSecret], [host, headerNames, hasKey, hasSigningSecret])) leftOut.push(host);
+    else actions.push({ id: item.id, type: 'WEBHOOK', method, headers: headerNames.map((name) => ({ name })), includeErrorText, body });
+  }
+  return { actions, leftOut };
 }
 
 async function restoreAlerts(
@@ -560,13 +588,14 @@ async function restoreAlerts(
       const existing = foundOrThrow(await AlertService.getById(item.id));
       // Before the trigger is checked: an alert left as it is has nothing to report.
       if (existing && mode === 'SKIP') { skipped++; continue; }
+      const { actions, leftOut } = restoreAlertActions(item.actions, existing?.actions ?? []);
       const createInput = {
         name: item.name,
         description: item.description ?? '',
         enabled: item.enabled,
         trigger: alertTriggerSchema.parse(item.trigger),
         channelIds: item.channelIds,
-        actions: item.actions.map(restoreAlertAction),
+        actions: [...actions],
         subjectTemplate: item.subjectTemplate,
         bodyTemplate: item.bodyTemplate,
         reAlertIntervalMs: item.reAlertIntervalMs,
@@ -582,6 +611,7 @@ async function restoreAlerts(
         if (!res.ok) throw res.error;
         created++;
       }
+      for (const host of leftOut) errors.push(`Alert "${item.name}" was restored without its webhook to ${host}: a backup holds no URL or secret. Add the webhook again.`);
     } catch (err) {
       errors.push(restoreFailure(`Alert "${item.name}"`, err));
     }
