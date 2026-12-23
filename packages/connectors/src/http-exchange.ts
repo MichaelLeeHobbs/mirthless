@@ -61,6 +61,17 @@ export interface OutboundRequest {
   readonly lookup?: LookupFunction;
 }
 
+export interface RawAnswer {
+  readonly res: http.IncomingMessage;
+  /** Or why they are not all there. */
+  readonly bytes: Buffer | string;
+}
+
+export type Send = (request: OutboundRequest, maxResponseBytes?: number) => Promise<RawAnswer>;
+
+/** Sends a request with what lets it in, and asks for that first where it has to. */
+export type SignIn = (request: OutboundRequest, send: Send) => Promise<RawAnswer>;
+
 export interface SendContext {
   /** For the log. */
   readonly message: Partial<Pick<ConnectorMessage, 'channelId' | 'messageId' | 'metaDataId'>>;
@@ -70,6 +81,7 @@ export interface SendContext {
   readonly maxResponseBytes: number;
   /** A pattern for the content types whose answer is stored as base64. */
   readonly binaryTypes?: string | undefined;
+  readonly signIn?: SignIn | undefined;
 }
 
 export interface Answer {
@@ -89,12 +101,6 @@ function headersOf({ url, method, headers, body }: OutboundRequest): Record<stri
   const length = Buffer.byteLength(body ?? '');
   if (length > 0 || (body !== undefined && method !== 'DELETE')) sent.set('content-length', ['Content-Length', String(length)]);
   return Object.fromEntries(sent.values());
-}
-
-interface RawAnswer {
-  readonly res: http.IncomingMessage;
-  /** Or why they are not all there. */
-  readonly bytes: Buffer | string;
 }
 
 function tooLarge(limit: number): string {
@@ -125,6 +131,8 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
     let answer: http.IncomingMessage | undefined;
     const fail = (err: Error): void => {
       if (answer !== undefined && isParseError(err)) resolve({ res: answer, bytes: `is not valid HTTP (${err.message})` });
+      // A server that will not read a large message can hang up as it refuses it, and has said by then how to sign in.
+      else if (answer?.statusCode === 401 && !signal.aborted) resolve({ res: answer, bytes: 'ended before it was whole' });
       else reject(failureOf(err, signal));
     };
     let connecting: Duplex | undefined;
@@ -198,8 +206,9 @@ export async function exchange(request: OutboundRequest, context: SendContext, o
 }
 
 async function answerTo(request: OutboundRequest, context: SendContext, outcome: Outcome): Promise<ConnectorResponse> {
-  const { maxResponseBytes, message, logger, binaryTypes } = context;
-  const { res, bytes } = await roundTrip(request, context);
+  const { maxResponseBytes, message, logger, binaryTypes, signIn } = context;
+  const send: Send = (toSend, limit = maxResponseBytes) => roundTrip(toSend, { ...context, maxResponseBytes: limit });
+  const { res, bytes } = await (signIn ? signIn(request, send) : send(request));
   const answer = { status: res.statusCode ?? 0, location: res.headers.location ?? null };
   if (typeof bytes === 'string') return notStored(answer, bytes, outcome);
 

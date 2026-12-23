@@ -843,6 +843,16 @@ describe('MIG-SAFE-03: a connector\'s sign-in and plugin settings', () => {
   const signIn = (kind: string, inner = ''): string => `<${AUTH}.${kind}HttpAuthProperties version="4.5.0">${inner}</${AUTH}.${kind}HttpAuthProperties>`;
   const basic = (entries: string, variable = false): string =>
     signIn('basic.Basic', `<authType>BASIC</authType><realm>Lab</realm><credentials class="linked-hash-map">${entries}</credentials><isUseCredentialsVariable>${String(variable)}</isUseCredentialsVariable><credentialsVariable>logins</credentialsVariable>`);
+  const named = (kind: 'Algorithm' | 'QOPMode', ...names: readonly string[]): string => {
+    const element = `${AUTH}.digest.DigestHttpAuthProperties_-${kind}`;
+    return names.map((name) => `<${element}>${name}</${element}>`).join('');
+  };
+  interface DigestXml { readonly credentials?: string; readonly variable?: boolean; readonly realm?: string; readonly algorithms?: string; readonly qopModes?: string }
+  const digest = ({
+    credentials = login('lab', 's3cret'), variable = false, realm = 'My Realm',
+    algorithms = named('Algorithm', 'MD5', 'MD5_SESS'), qopModes = named('QOPMode', 'AUTH', 'AUTH_INT'),
+  }: DigestXml = {}): string =>
+    signIn('digest.Digest', `<authType>DIGEST</authType><realm>${realm}</realm><algorithms class="linked-hash-set">${algorithms}</algorithms><qopModes class="linked-hash-set">${qopModes}</qopModes><opaque>\${UUID}</opaque><credentials class="linked-hash-map">${credentials}</credentials><isUseCredentialsVariable>${String(variable)}</isUseCredentialsVariable><credentialsVariable>logins</credentialsVariable>`);
   const LISTENER_PORT = '<listenerConnectorProperties version="4.5.0"><host>0.0.0.0</host><port>8081</port></listenerConnectorProperties>';
   const listener = (plugins: string): SourceXml => ({
     transport: 'HTTP Listener', className: 'http.HttpReceiverProperties', props: `<pluginProperties>${plugins}</pluginProperties>${LISTENER_PORT}<contextPath>/in</contextPath>`,
@@ -883,11 +893,42 @@ describe('MIG-SAFE-03: a connector\'s sign-in and plugin settings', () => {
   });
 
   it.each([
-    ['digest.Digest', 'Digest'], ['javascript.JavaScript', 'JavaScript'], ['custom.Custom', 'Custom'], ['oauth2.OAuth2', 'OAuth2'],
+    ['javascript.JavaScript', 'JavaScript'], ['custom.Custom', 'Custom'], ['oauth2.OAuth2', 'OAuth2'],
   ])('holds the channel of a listener with %s sign-in', (kind, name) => {
     const result = convert({ source: listener(signIn(kind, `<credentials class="linked-hash-map">${login('lab', 's3cret')}</credentials>`)) });
     expect(warningsWith(result, `imported without the ${name} sign-in`)).toHaveLength(1);
     expectHeld(result, `its HTTP Listener would run without the ${name} sign-in`);
+    expect(result.warnings.join(' ')).not.toContain('s3cret');
+  });
+
+  it.each([
+    ['as Mirth makes it', digest()],
+    ['that names no algorithm and no protection', digest({ algorithms: '', qopModes: '' })],
+    ['with one of each', digest({ algorithms: named('Algorithm', 'MD5'), qopModes: named('QOPMode', 'AUTH') })],
+  ])('carries the one login of a Digest listener %s, which the deploy accepts', (_label, plugin) => {
+    const result = convert({ source: listener(plugin) });
+    const { sourceConnectorProperties } = only(result);
+    expect(sourceConnectorProperties['auth']).toEqual({ type: 'DIGEST', username: 'lab', password: 's3cret', realm: 'My Realm', algorithm: 'MD5' });
+    expect(validateConnectorProperties('HTTP', 'source', sourceConnectorProperties)).toMatchObject({ ok: true });
+    expect(warningsWith(result, 'sign-in')).toEqual([]);
+    expectNotHeld(result);
+  });
+
+  it.each([
+    ['several logins', digest({ credentials: login('lab', 's3cret') + login('ward', 's3cret') })],
+    ['the logins of a map variable', digest({ variable: true })],
+    ['a password from the configuration map', digest({ credentials: login('lab', '${labPassword}') })],
+    ['a realm from the configuration map', digest({ realm: '${realm}' })],
+    ['a realm that is not ASCII', digest({ realm: 'Z\u00fcrich' })],
+    ['a quote in its realm', digest({ realm: 'the &quot;lab&quot;' })],
+    ['no realm', digest({ realm: '' })],
+    ['only an algorithm of a session', digest({ algorithms: named('Algorithm', 'MD5_SESS') })],
+    ['only a protection of the body', digest({ qopModes: named('QOPMode', 'AUTH_INT') })],
+  ])('holds the channel of a Digest listener with %s', (_label, plugin) => {
+    const result = convert({ source: listener(plugin) });
+    expect(only(result).sourceConnectorProperties).not.toHaveProperty('auth');
+    expect(warningsWith(result, 'the HTTP Listener is imported without the Digest sign-in')).toHaveLength(1);
+    expectHeld(result, 'its HTTP Listener would run without the Digest sign-in');
     expect(result.warnings.join(' ')).not.toContain('s3cret');
   });
 

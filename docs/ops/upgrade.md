@@ -807,7 +807,7 @@ A TCP_MLLP source with `tls` now closes a connection whose TLS handshake is not 
 
 ## Channels imported from Mirth: check their sign-in and TLS (D-408)
 
-The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic sign-in is carried over when it is one login, in ASCII characters and without a `${...}` or `$name` reference. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A destination that is disabled gets the warning only.
+The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic or Digest sign-in is carried over when it is one login, in ASCII characters and without a `${...}` or `$name` reference. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A destination that is disabled gets the warning only.
 
 An import before this release left all of these settings out and said nothing. **A channel imported earlier whose listener had a sign-in in Mirth takes requests without one here until you set it.** Check the channels you imported from Mirth, those that run first:
 

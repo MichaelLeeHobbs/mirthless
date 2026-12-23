@@ -19,6 +19,10 @@ import {
 import { regexSchema } from './regex.schema.js';
 import { clientTlsRefSchema, queueCharsetSchema } from './queue-connector.schema.js';
 
+/** What an HTTP source can ask for with Digest sign-in. A destination answers these and more (D-652). */
+export const DIGEST_ALGORITHMS = ['MD5', 'SHA-256'] as const;
+export const DEFAULT_DIGEST_REALM = 'GalvaniGraph';
+
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
 
@@ -135,6 +139,12 @@ export const httpSourceObjectSchema = z.strictObject({
   auth: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('BASIC'), username: z.string().min(1), password: z.string().min(1) }),
     z.strictObject({ type: z.literal('TOKEN'), token: z.string().min(1) }),
+    z.strictObject({
+      type: z.literal('DIGEST'), username: z.string().min(1), password: z.string().min(1),
+      // Clients do not agree on how a quote or a backslash in it counts for the response.
+      realm: z.string().regex(/^[\x20!#-[\]-~]+$/, { error: 'must be printable ASCII without a quote or a backslash' }).default(DEFAULT_DIGEST_REALM),
+      algorithm: z.enum(DIGEST_ALGORITHMS).default('MD5'),
+    }),
   ]).optional(),
   scheme: z.enum(HTTP_SCHEMES).optional(),
   /** Certificate-store IDs; HTTPS needs `serverCertId` (checked when the server resolves it). */
@@ -165,6 +175,7 @@ export const httpDestinationObjectSchema = z.strictObject({
   /** Its password may be blank: some partners take a key as the user name alone. */
   auth: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('BASIC'), username: z.string().min(1), password: z.string() }),
+    z.strictObject({ type: z.literal('DIGEST'), username: z.string().min(1), password: z.string() }),
   ]).optional(),
   contentType: z.string().default('text/plain'),
   /** Milliseconds; 0 would abort every send at once. */

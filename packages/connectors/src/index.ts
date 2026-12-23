@@ -44,8 +44,8 @@ export {
   HttpReceiver,
   DEFAULT_MAX_BODY_BYTES,
   type HttpReceiverConfig,
-  type HttpAuthConfig,
 } from './http/http-receiver.js';
+export { type HttpAuthConfig } from './http/source-sign-in.js';
 export { replyVariables } from './http/reply.js';
 export { HttpDispatcher, type HttpDispatcherConfig } from './http/http-dispatcher.js';
 export {

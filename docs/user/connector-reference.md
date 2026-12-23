@@ -9,7 +9,7 @@ Every property below is the key the connector reads from the channel's saved pro
 | Connector | Source | Destination | Covers | Transport security | Auth | Mirth equivalent |
 |---|---|---|---|---|---|---|
 | [TCP_MLLP](#tcp_mllp) | Yes | Yes | HL7 v2 (or other text) over TCP with MLLP or custom frame bytes | Optional TLS from raw PEM in a `tls` block, set through the API or an import (no editor control). A source `tls` block missing its cert or key fails the deploy; the check in [tls-and-phi.md](../ops/tls-and-phi.md#check-tls-is-on) confirms a listener speaks TLS | Mutual TLS only; no other sign-in | TCP Listener / TCP Sender |
-| [HTTP](#http) | Yes | Yes | HTTP and HTTPS requests in either direction | `scheme` HTTPS with certificates from the certificate store. An HTTPS source with no server certificate refuses to deploy. A destination verifies the server certificate by default | Source: Basic or bearer token, client certificates. Destination: Basic, custom headers, client certificate | HTTP Listener / HTTP Sender |
+| [HTTP](#http) | Yes | Yes | HTTP and HTTPS requests in either direction | `scheme` HTTPS with certificates from the certificate store. An HTTPS source with no server certificate refuses to deploy. A destination verifies the server certificate by default | Source: Basic, Digest or bearer token, client certificates. Destination: Basic, Digest, custom headers, client certificate | HTTP Listener / HTTP Sender |
 | [FILE](#file) | Yes | Yes | Local disk and OS mounts only. No SMB, S3, FTP or WebDAV | None in the connector; protect the mount | Only directories under `FILE_CONNECTOR_ROOTS`, never the server's own; then the server process's file permissions | File Reader / File Writer |
 | [SFTP](#sftp) | Yes | Yes | Files on a remote SFTP server | SSH, with host key checking on by default; an empty `hostKey` refuses to deploy while it is on | Password or private key | File Reader / File Writer with the sftp scheme, imported automatically by the Mirth importer |
 | [DATABASE](#database) | Yes | Yes | PostgreSQL, MySQL/MariaDB and Microsoft SQL Server. No Oracle | `tls` flag; when on, the server certificate and its host name are verified | Database username and password | Database Reader / Database Writer |
@@ -329,14 +329,23 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `bodyCharset` | No | How a body is read when its Content-Type declares no charset: `utf-8` (default), `latin1` (ISO-8859-1) or `windows-1252`. A declared charset wins over these. `base64` keeps the bytes of every body, text included, whatever its Content-Type says. The `charset` key older editors saved is still ignored. |
 | `binaryContentTypes` | No | A regular expression for the content types whose body is kept as base64: see [binary bodies](#binary-bodies). None by default. |
 | `readForms` | No | `true` makes one JSON message of the parts of a `multipart/form-data` body: see [multipart forms](#multipart-forms). Off by default. |
-| `auth.type` | No | `BASIC` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. |
-| `auth.username` | No | Expected Basic username. Required with `BASIC`: a guard without it refuses to deploy. |
-| `auth.password` | No | Expected Basic password. Required with `BASIC`: a guard without it refuses to deploy. |
+| `auth.type` | No | `BASIC`, `DIGEST` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. |
+| `auth.username` | No | Expected username. Required with `BASIC` and `DIGEST`: a guard without it refuses to deploy. |
+| `auth.password` | No | Expected password. Required with `BASIC` and `DIGEST`: a guard without it refuses to deploy. |
+| `auth.realm` | No | With `DIGEST`, what a caller is told it signs in to: printable ASCII without a quote or a backslash. Default `GalvaniGraph`. A client may keep its password by this name. |
+| `auth.algorithm` | No | With `DIGEST`, `MD5` (default) or `SHA-256`. Many clients know only MD5. |
 | `auth.token` | No | Expected bearer token, compared with `Authorization: Bearer <token>`. Required with `TOKEN`: a guard without it refuses to deploy. |
 | `scheme` | No | `HTTP` or `HTTPS`. HTTPS needs `tls.serverCertId`. |
 | `tls.serverCertId` | No | Certificate store entry with a private key. Required when `scheme` is HTTPS. |
 | `tls.caCertId` | No | CA used to verify client certificates. |
 | `tls.requireClientCert` | No | `true` requires a client certificate (mutual TLS). |
+
+#### Digest sign-in
+
+With Digest (RFC 7616) the password itself is never sent, only a hash of it with a number from the server. It does not hide or protect the message, and somebody who records a request can try passwords on it: use HTTPS and a long random password with it as with Basic.
+
+- **As a source**, it answers a request without a right signature with 401 and a new number (nonce). It takes each signed request once; a nonce serves for 5 minutes and 1,024 requests, after which the client is told to sign again. What is signed includes the path and the query as they arrive, so a proxy in between must not change them.
+- **As a destination**, it sends the first message unsigned, is refused, and sends it again signed with what the server asked for. Messages after it are signed at once. A server that acts on a message before it refuses it would get it twice; use Basic there. It answers SHA-512/256, SHA-256 and MD5, whichever is the strongest that the server offers.
 
 ### HTTP as a destination
 
@@ -346,9 +355,9 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `method` | No | `GET`, `POST` (default), `PUT`, `PATCH` or `DELETE`, in any case. |
 | `headers` | No | Name and value pairs; values may use `${name}`. Text saved by older editors is read as `Name: value` lines. |
 | `parameters` | No | Query parameters added to the URL; values may use `${name}`, and a variable the message lacks is an ERROR. |
-| `auth.type` | No | `BASIC`. With no `auth` object, only what the URL and the headers hold is sent. Credentials saved as `basicAuth` are read as `BASIC`. |
-| `auth.username` | No | User name. Required with `BASIC`. |
-| `auth.password` | No | Password; may be blank. Required with `BASIC`. |
+| `auth.type` | No | `BASIC` or `DIGEST`. With no `auth` object, only what the URL and the headers hold is sent. Credentials saved as `basicAuth` are read as `BASIC`. |
+| `auth.username` | No | User name. Required with `BASIC` and `DIGEST`. |
+| `auth.password` | No | Password; may be blank. Required with `BASIC` and `DIGEST`. |
 | `contentType` | No | Content-Type of the request body. |
 | `responseTimeout` | No | Milliseconds before the send is an ERROR, from 1 to 2147483647; `30000` by default. |
 | `maxResponseBytes` | No | Largest answer in bytes, as received and once decompressed: from 1 to 268435456 (256 MiB), `52428800` (50 MiB) by default. A larger one is not stored, and the message is an ERROR. |

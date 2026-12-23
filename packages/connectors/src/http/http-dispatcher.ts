@@ -1,11 +1,12 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { fillAddress, fillUrl } from '../address.js';
 import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
-import { exchange, type Answer, type OutboundRequest } from '../http-exchange.js';
+import { exchange, type Answer, type OutboundRequest, type SignIn } from '../http-exchange.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { redirectMessage } from '../redirect.js';
 import type { TlsClientOptions } from '../tls.js';
 import type { HttpDestinationProperties } from '@galvanigraph/core-models';
+import { digestSignIn } from './digest-sign-in.js';
 import { bytesOf, formVariables, writeForm, type FormPartConfig } from './form-parts.js';
 
 export interface HttpDispatcherConfig {
@@ -38,13 +39,20 @@ function outcomeOf({ status, location, content }: Answer, accepted: readonly num
   return { status: 'ERROR', content, errorMessage: isRedirect ? redirectMessage(status, location) : `HTTP ${String(status)}` };
 }
 
+/** Of a sign-in that the server's answers have a part in. */
+function signInOf(auth: HttpDispatcherConfig['auth']): SignIn | undefined {
+  return auth?.type === 'DIGEST' ? digestSignIn(auth) : undefined;
+}
+
 export class HttpDispatcher implements DestinationConnectorRuntime {
   private readonly config: HttpDispatcherConfig;
   private readonly logger: ConnectorLogger;
+  private readonly signIn: SignIn | undefined;
   private started = false;
 
   constructor(config: HttpDispatcherConfig, logger?: ConnectorLogger) {
     this.config = config;
+    this.signIn = signInOf(config.auth);
     this.logger = logger ?? createConnectorLogger('HTTP');
   }
 
@@ -93,7 +101,12 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
     const headers: Record<string, string> = { 'Content-Type': contentType };
     for (const [name, value] of Object.entries(this.config.headers)) headers[name] = fillVariables(value, message);
     const { auth } = this.config;
-    if (auth) headers['Authorization'] = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`;
+    if (auth) {
+      // Node makes a sign-in of a login in the URL.
+      url.username = url.password = '';
+      for (const name of Object.keys(headers)) if (name.toLowerCase() === 'authorization') delete headers[name];
+    }
+    if (auth?.type === 'BASIC') headers['Authorization'] = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`;
     return {
       url,
       method: this.config.method.toUpperCase(),
@@ -118,6 +131,7 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
         signal: AbortSignal.any([signal, AbortSignal.timeout(this.config.responseTimeout)]),
         maxResponseBytes: this.config.maxResponseBytes,
         binaryTypes: this.config.responseBinaryContentTypes,
+        signIn: this.signIn,
       }, (answer) => outcomeOf(answer, this.config.acceptedStatusCodes ?? []));
     });
   }

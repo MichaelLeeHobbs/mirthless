@@ -39,6 +39,13 @@ describe('httpSourcePropertiesSchema', () => {
     expect(httpSourcePropertiesSchema.parse({ port: 8080, auth }).auth).toEqual(auth);
   });
 
+  it('asks for Digest with MD5 in the realm GalvaniGraph unless told otherwise', () => {
+    const auth = { type: 'DIGEST', username: 'u', password: 'p' };
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, auth }).auth).toEqual({ ...auth, realm: 'GalvaniGraph', algorithm: 'MD5' });
+    const chosen = { ...auth, realm: 'Lab #1 [north]', algorithm: 'SHA-256' };
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, auth: chosen }).auth).toEqual(chosen);
+  });
+
   it.each(QUEUE_CHARSETS)('accepts bodyCharset %s', (bodyCharset) => {
     expect(httpSourcePropertiesSchema.parse({ port: 8080, bodyCharset }).bodyCharset).toBe(bodyCharset);
   });
@@ -71,7 +78,14 @@ describe('httpSourcePropertiesSchema', () => {
     ['maxBodyBytes', 0],
     ['bodyCharset', 'shift_jis'],
     ['bodyCharset', ''],
-    ['auth', { type: 'DIGEST' }],
+    ['auth', { type: 'NTLM', username: 'u', password: 'p' }],
+    ['auth', { type: 'DIGEST', username: 'u' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: '' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', realm: 'a "lab"' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', realm: 'a\\b' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', realm: 'Zürich' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', realm: '' }],
+    ['auth', { type: 'DIGEST', username: 'u', password: 'p', algorithm: 'SHA-512-256' }],
     ['auth', { type: 'TOKEN', secret: 't' }],
     // Missing credentials would let a request with empty ones in (#207).
     ['auth', { type: 'BASIC' }],
@@ -185,6 +199,9 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', basicAuth: { username: 'u', password: 'p' }, auth: { type: 'BASIC', username: 'v', password: 'q' } }],
     [{ url: 'http://lis', auth: { type: 'BASIC', username: '', password: 'p' } }],
     [{ url: 'http://lis', auth: { type: 'BASIC', username: 'u' } }],
+    [{ url: 'http://lis', auth: { type: 'DIGEST', username: '', password: 'p' } }],
+    [{ url: 'http://lis', auth: { type: 'DIGEST', username: 'u' } }],
+    [{ url: 'http://lis', auth: { type: 'DIGEST', username: 'u', password: 'p', realm: 'x' } }],
     [{ url: 'http://lis', auth: { username: 'u', password: 'p' } }],
     [{ url: 'http://lis', responseTimeout: 0 }],
     [{ url: 'http://lis', maxResponseBytes: 0 }],

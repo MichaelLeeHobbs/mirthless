@@ -81,6 +81,7 @@ const PAGES = {
   'destination-database': { url: '/channels/c6', click: 'Destinations', scrollTo: 'Connector Settings' },
   'source-file': { url: '/channels/c6', click: 'Source', scrollTo: 'Connector Settings' },
   'source-http': { url: '/channels/c4', click: 'Source', scrollTo: 'Connector Settings' },
+  'source-http-sign-in': { url: '/channels/c4', click: 'Source', scrollTo: 'Read multipart forms into a JSON message of their parts' },
   'destination-http': { url: '/channels/c4', click: 'Destinations', scrollTo: 'Connector Settings' },
   'destination-http-form': { url: '/channels/c4', click: 'Destinations', scrollTo: 'Multipart form' },
   'destination-fhir': { url: '/channels/c4', click: ['Destinations', 'To FHIR Store'], scrollTo: 'Connector Settings' },

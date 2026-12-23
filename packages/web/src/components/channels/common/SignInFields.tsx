@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
+import { DEFAULT_DIGEST_REALM, DIGEST_ALGORITHMS } from '@galvanigraph/core-models';
 import { getStr } from './connector-properties.js';
 
 interface SignInField {
@@ -9,6 +10,11 @@ interface SignInField {
   readonly secret?: true;
   /** Some partners take a key as the user name alone. One that is not there at all is still missing. */
   readonly mayBeBlank?: true;
+  /** What the deploy check takes when it is not there. */
+  readonly initial?: string;
+  /** Of a setting with a list to choose from. */
+  readonly options?: readonly string[];
+  readonly help?: string;
 }
 
 export interface SignInType {
@@ -23,10 +29,16 @@ const PASSWORD: SignInField = { key: 'password', label: 'Password', secret: true
 export const SOURCE_SIGN_IN: readonly SignInType[] = [
   { type: 'BASIC', label: 'Basic', fields: [USERNAME, PASSWORD] },
   { type: 'TOKEN', label: 'Bearer token', fields: [{ key: 'token', label: 'Token', secret: true }] },
+  { type: 'DIGEST', label: 'Digest', fields: [
+    USERNAME, PASSWORD,
+    { key: 'realm', label: 'Realm', initial: DEFAULT_DIGEST_REALM, help: 'What a caller is told it signs in to' },
+    { key: 'algorithm', label: 'Algorithm', initial: 'MD5', options: DIGEST_ALGORITHMS, help: 'Many clients know only MD5' },
+  ] },
 ];
 
 export const DESTINATION_SIGN_IN: readonly SignInType[] = [
   { type: 'BASIC', label: 'Basic', fields: [USERNAME, { ...PASSWORD, mayBeBlank: true }] },
+  { type: 'DIGEST', label: 'Digest', fields: [USERNAME, { ...PASSWORD, mayBeBlank: true }] },
 ];
 
 type Auth = Readonly<Record<string, unknown>>;
@@ -41,7 +53,7 @@ interface SignInFieldsProps {
 
 /** Only the keys of the type: the deploy check refuses any other. */
 function withType({ type, fields }: SignInType, current: Auth): Auth {
-  return { type, ...Object.fromEntries(fields.map(({ key }) => [key, getStr(current, key, '')])) };
+  return { type, ...Object.fromEntries(fields.map(({ key, initial = '' }) => [key, getStr(current, key, initial)])) };
 }
 
 const NOT_KNOWN = 'NOT_KNOWN';
@@ -70,8 +82,8 @@ export function SignInFields({ types, value, onChange, none }: SignInFieldsProps
         {isNotKnown && <MenuItem value={NOT_KNOWN} disabled>Not known</MenuItem>}
         {types.map(({ type, label }) => <MenuItem key={type} value={type}>{label}</MenuItem>)}
       </TextField>
-      {chosen?.fields.map(({ key, label, secret, mayBeBlank }) => {
-        const text = getStr(stored, key, '');
+      {chosen?.fields.map(({ key, label, secret, mayBeBlank, initial = '', options, help }) => {
+        const text = getStr(stored, key, initial);
         const missing = mayBeBlank ? typeof stored[key] !== 'string' : text === '';
         return (
           <TextField
@@ -81,11 +93,14 @@ export function SignInFields({ types, value, onChange, none }: SignInFieldsProps
             value={text}
             onChange={(e) => { onChange({ ...stored, [key]: e.target.value }); }}
             error={missing}
-            helperText={missing ? `${label} is required: the channel does not deploy without it` : undefined}
+            helperText={missing ? `${label} is required: the channel does not deploy without it` : help}
+            select={options !== undefined}
             fullWidth
             sx={{ mb: 2 }}
             slotProps={{ htmlInput: { autoComplete: secret ? 'new-password' : 'off' } }}
-          />
+          >
+            {options?.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+          </TextField>
         );
       })}
     </>

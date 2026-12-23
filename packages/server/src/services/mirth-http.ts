@@ -83,8 +83,10 @@ function onlyPart(contentType: string | undefined, isBinary: boolean): Record<st
   return { name: 'file', filename: '${channelId}-${messageId}-${metaDataId}.tmp', ...(contentType ? { contentType } : {}), ...(isBinary ? { base64: true } : {}), content: '${msg}' };
 }
 
-function signsInWith(propsNode: Record<string, unknown>, type: 'Basic' | 'Digest'): boolean {
-  return getBoolean(propsNode, 'useAuthentication', false) && getString(propsNode, 'authenticationType') === type;
+/** Mirth takes any type that is not Digest for Basic. */
+function senderSignIn(propsNode: Record<string, unknown>): 'BASIC' | 'DIGEST' | null {
+  if (!getBoolean(propsNode, 'useAuthentication', false)) return null;
+  return text(propsNode, 'authenticationType').toLowerCase() === 'digest' ? 'DIGEST' : 'BASIC';
 }
 
 function senderCharset(propsNode: Record<string, unknown>): string | null {
@@ -130,9 +132,8 @@ export function httpSenderProperties(propsNode: Record<string, unknown>): Record
     if (sendsBinary(propsNode)) result['binary'] = true;
     if (sentType) result['contentType'] = sentType;
   }
-  if (signsInWith(propsNode, 'Basic')) {
-    result['auth'] = { type: 'BASIC', username: getString(propsNode, 'username') ?? '', password: getString(propsNode, 'password') ?? '' };
-  }
+  const signIn = senderSignIn(propsNode);
+  if (signIn !== null) result['auth'] = { type: signIn, username: getString(propsNode, 'username') ?? '', password: getString(propsNode, 'password') ?? '' };
   return result;
 }
 
@@ -180,10 +181,7 @@ function formWarnings(propsNode: Record<string, unknown>, prefix: string): reado
 export function httpSenderWarnings(propsNode: Record<string, unknown>, destination: string, channelName: string): string[] {
   const prefix = `Channel "${channelName}": the HTTP Sender "${destination}"`;
   const warnings = senderChanges(propsNode).map((change) => `${prefix} ${change}`);
-  if (signsInWith(propsNode, 'Digest')) {
-    warnings.push(`${prefix} uses Digest authentication, which GalvaniGraph does not have; its credentials were dropped, so requests go without them. Build the Authorization header in a JavaScript writer`);
-  }
-  if (signsInWith(propsNode, 'Basic') && !getString(propsNode, 'username')) {
+  if (senderSignIn(propsNode) !== null && !getString(propsNode, 'username')) {
     warnings.push(`${prefix} signs in without a user name, which GalvaniGraph refuses to deploy: set one, or remove the sign-in`);
   }
   if (senderCharset(propsNode) === SERVER_DEFAULT) warnings.push(`${prefix} wrote the Mirth server's default charset (often windows-1252 on Windows before Java 18); GalvaniGraph writes UTF-8`);

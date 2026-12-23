@@ -161,7 +161,7 @@ const httpDetail = {
   sourceConnectorProperties: {
     host: '0.0.0.0', port: 8080, path: '/fhir/patient', matchSubpaths: true, method: ['GET', 'POST', 'DELETE'], responseStatusCode: '${status}', responseContentType: 'application/json',
     responseHeaders: { Location: '/fhir/patient/${id}' }, responseHeadersVariable: 'replyHeaders',
-    errorStatusCode: 500, maxBodyBytes: 52428800, bodyCharset: 'utf-8', binaryContentTypes: 'application/pdf|image/.*', readForms: true, auth: { type: 'BASIC', username: 'lab', password: 'not-a-real-one' }, scheme: 'HTTP', tls: { serverCertId: '', caCertId: '', requireClientCert: false },
+    errorStatusCode: 500, maxBodyBytes: 52428800, bodyCharset: 'utf-8', binaryContentTypes: 'application/pdf|image/.*', readForms: true, auth: { type: 'DIGEST', username: 'lab', password: 'not-a-real-one', realm: 'Lab results', algorithm: 'MD5' }, scheme: 'HTTP', tls: { serverCertId: '', caCertId: '', requireClientCert: false },
   },
   destinations: [
     { ...channelDetail.destinations[0], name: 'To Partner API', connectorType: 'HTTP',

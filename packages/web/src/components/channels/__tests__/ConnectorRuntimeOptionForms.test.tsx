@@ -180,6 +180,28 @@ describe('the sign-in of an HTTP connector', () => {
     expect(lastProps['auth']).toBeUndefined();
   });
 
+  it('starts a source\'s Digest sign-in with what most clients know', () => {
+    renderForm(Source, { scheme: 'HTTP', auth: { type: 'TOKEN', token: 't' } });
+    selectOption('Sign-in', 'Digest');
+    expect(lastProps['auth']).toEqual({ type: 'DIGEST', username: '', password: '', realm: 'GalvaniGraph', algorithm: 'MD5' });
+    cleanup();
+    renderForm(Source, lastProps);
+    selectOption('Algorithm', 'SHA-256');
+    expect(lastProps['auth']).toMatchObject({ algorithm: 'SHA-256', realm: 'GalvaniGraph' });
+  });
+
+  it('shows what a Digest sign-in that was saved without a realm or an algorithm does', () => {
+    renderForm(Source, { scheme: 'HTTP', auth: { type: 'DIGEST', username: 'lab', password: 'pw' } });
+    expect(screen.getByLabelText('Realm')).toHaveProperty('value', 'GalvaniGraph');
+    expect(screen.getByLabelText('Algorithm').textContent).toBe('MD5');
+  });
+
+  it('asks only for the login on a destination, whose partner says the rest', () => {
+    renderForm(Destination, { url: 'http://lis' });
+    selectOption('Sign-in', 'Digest');
+    expect(lastProps['auth']).toEqual({ type: 'DIGEST', username: '', password: '' });
+  });
+
   it('hides what is secret, and says which setting is missing', () => {
     renderForm(Source, { scheme: 'HTTP', auth: { type: 'BASIC', username: '', password: 'pw' } });
     expect(screen.getByLabelText('Password')).toHaveProperty('type', 'password');
