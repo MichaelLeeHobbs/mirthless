@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { ImportResult } from '@galvanigraph/core-models';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ThemeProvider } from '@mui/material/styles';
+import { MemoryRouter } from 'react-router';
+import type { ImportResult, MirthChannelReport, MirthImportAnswer } from '@galvanigraph/core-models';
+
+import { darkTheme } from '../../../styles/theme.js';
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('../../../api/client.js', () => ({ api: { post } }));
@@ -10,13 +15,25 @@ const { ImportDialog } = await import('../ImportDialog.js');
 
 afterEach(() => { cleanup(); post.mockReset(); });
 
+function show(onClose = vi.fn()): void {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider theme={darkTheme}>
+        <MemoryRouter><ImportDialog open onClose={onClose} onSuccess={vi.fn()} /></MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+}
+
+function pick(name: string, text: string): void {
+  fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File([text], name)] } });
+}
+
 async function startImport(onClose = vi.fn()): Promise<void> {
-  render(<ImportDialog open onClose={onClose} onSuccess={vi.fn()} />);
-  const file = new File(['{"channels":[{}]}'], 'channels.json', { type: 'application/json' });
-  // jsdom's File has no text().
-  Object.defineProperty(file, 'text', { value: () => Promise.resolve('{"channels":[{}]}') });
-  fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
-  fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
+  show(onClose);
+  pick('channels.json', '{"channels":[{}]}');
+  await screen.findByText('channels.json (1 channel)');
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }));
 }
 
 async function importAnswering(result: ImportResult): Promise<void> {
@@ -55,5 +72,138 @@ describe('ImportDialog result', () => {
   it('says why a channel was not imported, as a warning', async () => {
     await importAnswering({ created: 1, updated: 0, skipped: 0, errors: ['Channel "ORU": not imported; no reason'], notices: [] });
     expect(alerts()).toEqual([{ text: 'Import partly done: 1 created, 0 updated, 0 skipped, 1 errorChannel "ORU": not imported; no reason', severity: 'Warning' }]);
+  });
+});
+
+it('takes only a file that is JSON or XML', async () => {
+  show();
+  pick('notes.txt', 'hello');
+  expect((await screen.findByRole('alert')).textContent).toBe('notes.txt is neither a channel export (JSON) nor a Mirth Connect export (XML)');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Import' }).disabled).toBe(true);
+});
+
+describe('a Mirth export', () => {
+  const XML = '<channel version="4.5.0"/>';
+  const PREVIEW = 'Preview: nothing is imported yet';
+
+  const channel = (name: string, more: Partial<MirthChannelReport> = {}): MirthChannelReport =>
+    ({ id: `id-${name}`, name, disabledInMirth: false, holds: [], warnings: [], drafts: [], outcome: null, ...more });
+
+  function answers(reports: readonly MirthChannelReport[], more: Partial<MirthImportAnswer> = {}): { success: true; data: MirthImportAnswer } {
+    return {
+      success: true,
+      data: {
+        convertResult: { reports, general: [] },
+        importResult: { created: 0, updated: 0, skipped: 0, errors: [], notices: [] },
+        codeTemplates: { created: 0, updated: 0, skipped: 0 },
+        ...more,
+      },
+    };
+  }
+
+  const row = (name: string): HTMLElement => screen.getByText(name).closest('li')!;
+  const chips = (name: string): Array<string | null> => within(row(name)).queryAllByRole('status').map((chip) => chip.textContent);
+
+  async function preview(reports: readonly MirthChannelReport[], more: Partial<MirthImportAnswer> = {}): Promise<void> {
+    post.mockResolvedValueOnce(answers(reports, more));
+    show();
+    pick('mirth.xml', XML);
+    await screen.findByText(PREVIEW);
+  }
+
+  it('is read by the server before it can be imported', async () => {
+    let answer: (result: unknown) => void = () => undefined;
+    post.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    show();
+    pick('mirth.xml', `\uFEFF\n${XML}`);
+    await screen.findByText('Reading the Mirth export');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Import' }).disabled).toBe(true);
+    expect(post.mock.calls).toEqual([['/channels/import/mirth', { xml: expect.stringContaining(XML), collisionMode: 'SKIP', dryRun: true }]]);
+
+    answer(answers([channel('ADT')]));
+    await screen.findByText(PREVIEW);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Import' }).disabled).toBe(false);
+  });
+
+  it('says for each channel why it stays disabled, what to write and what differs', async () => {
+    await preview([
+      channel('Plain'),
+      channel('Held', { holds: ['the attachment handler is not carried over'], warnings: ['its source reads text as UTF-8'], drafts: [{ name: 'Send, transformer step 2', left: 2 }, { name: 'Preprocessor', left: 0 }] }),
+      channel('Off', { disabledInMirth: true }),
+    ]);
+    expect(screen.getByText(/channels in the file/).textContent).toBe('3 channels in the file, 1 disabled until you decide, 1 with scripts to check');
+    expect(chips('Plain')).toEqual([]);
+    expect(chips('Held')).toEqual(['Disabled until you decide', '2 scripts to check']);
+    expect(chips('Off')).toEqual(['Disabled in Mirth']);
+    within(row('Held')).getByText('1 difference from Mirth');
+    expect(screen.queryByRole('button', { name: 'Details of Plain' })).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+
+    expect(screen.queryByText('The attachment handler is not carried over')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Details of Held' }));
+    expect(within(row('Held')).getAllByRole('heading').map((h) => [h.textContent, ...within(h.parentElement!).getAllByRole('listitem').map((li) => li.textContent)])).toEqual([
+      ['Why it is disabled until you decide', 'The attachment handler is not carried over'],
+      ['Scripts to check and accept in the channel', 'Send, transformer step 2: 2 pieces left to write', 'Preprocessor: converted, to be checked'],
+      ['What differs from Mirth', 'Its source reads text as UTF-8'],
+    ]);
+  });
+
+  it('shows the details of a single channel at once, and what belongs to none', async () => {
+    await preview([], { convertResult: { reports: [channel('ADT', { warnings: ['an odd setting'] })], general: ['the backup has alerts'] } });
+    screen.getByText('An odd setting');
+    screen.getByText('The backup has alerts');
+  });
+
+  it('is read again when it would meet the channels here in another way', async () => {
+    await preview([channel('ADT')]);
+    post.mockResolvedValueOnce(answers([channel('ADT', { warnings: ['a copy'] })]));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Collision Mode' }));
+    fireEvent.click(screen.getByRole('option', { name: /^Create New/ }));
+    await screen.findByText('A copy');
+    expect(post.mock.lastCall?.[1]).toMatchObject({ collisionMode: 'RENAME', dryRun: true });
+  });
+
+  it('that cannot be read is not imported, and can be tried again', async () => {
+    post.mockResolvedValueOnce({ success: false, error: { code: 'INVALID_INPUT', message: 'No channels found in XML' } });
+    show();
+    pick('other.xml', '<html/>');
+    await screen.findByText('No channels found in XML');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Import' }).disabled).toBe(true);
+
+    post.mockResolvedValueOnce(answers([channel('ADT')]));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByText(PREVIEW);
+  });
+
+  it('leads to the channels it made, and says what became of the others', async () => {
+    await preview(['New', 'Old', 'Kept', 'Bad'].map((name) => channel(name)));
+    const details = { holds: ['a hold'], warnings: ['a warning'] };
+    post.mockResolvedValueOnce(answers([
+      channel('New', { outcome: 'created', ...details }), channel('Old', { outcome: 'updated' }),
+      channel('Kept', { outcome: 'skipped', ...details }), channel('Bad', { outcome: 'failed', ...details }),
+    ], {
+      importResult: { created: 1, updated: 1, skipped: 1, errors: ['Channel "Bad": not imported'], notices: [] },
+      codeTemplates: { created: 3, updated: 0, skipped: 1 },
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await screen.findByText(/^Import partly done/);
+
+    expect(post.mock.lastCall).toEqual(['/channels/import/mirth', { xml: XML, collisionMode: 'SKIP', dryRun: false }]);
+    expect(screen.getByRole('alert').textContent).toBe('Import partly done: 1 created, 1 updated, 1 skipped, 1 error. Code templates: 3 created, 0 updated, 1 skippedChannel "Bad": not imported');
+    expect(screen.getAllByRole('link').map((link) => [link.getAttribute('href'), link.getAttribute('target')])).toEqual(['New', 'Old', 'Kept'].map((name) => [`/channels/id-${name}`, '_blank']));
+    expect(['New', 'Old', 'Kept', 'Bad'].map(chips)).toEqual([['Created', 'Disabled until you decide'], ['Updated'], ['Left as it was'], ['Not imported']]);
+    expect(screen.getByText(/channels in the file/).textContent).toBe('4 channels in the file, 1 disabled until you decide');
+    expect(screen.getAllByRole('button', { name: /^Details of/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['Details of New']);
+    screen.getByText(/The import deploys nothing/);
+    // The result is on screen, so no preview is asked for again.
+    await waitFor(() => { expect(post).toHaveBeenCalledTimes(2); });
+  });
+
+  it('that failed to import is still there to try again', async () => {
+    await preview([channel('ADT')]);
+    post.mockResolvedValueOnce({ success: false, error: { code: 'FORBIDDEN', message: 'You cannot change this group' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await screen.findByText('You cannot change this group');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Import' }).disabled).toBe(false);
   });
 });
