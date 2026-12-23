@@ -551,6 +551,13 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     expect(warning).not.toContain("'message' variable");
   });
 
+  it('says so for a JavaScript step that holds what Mirth made of a Message Builder step', () => {
+    const code = "tmp['PID']['PID.5']['PID.5.1'] = validate(msg['PID']['PID.5']['PID.5.1'].toString(), '', new Array());";
+    const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace(/<script>[^<]*channelMap\.put[^<]*<\/script>/, () => `<script>${code}</script>`));
+    if (!result.ok) throw result.error;
+    expect(result.value.warnings.find((w) => w.includes('Mirth-only constructs'))).toContain("Mirth's validate(value, default, replacements)");
+  });
+
   it('does not warn about scripts written for GalvaniGraph', () => {
     const native = (x: string): string => x
       .replace("return msg[&apos;MSH&apos;][&apos;MSH.9&apos;][&apos;MSH.9.2&apos;].toString() != &apos;A08&apos;;", "return msg.get(&apos;MSH.9.2&apos;) != &apos;A08&apos;;")

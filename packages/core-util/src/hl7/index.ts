@@ -2,10 +2,13 @@ export type { Hl7Encoding, HexEscapeCharset } from './hl7-encoding.js';
 export { detectEncoding, encodingCharsString, escapeValue, unescapeValue, hexEscapeCharset } from './hl7-encoding.js';
 
 export type { Hl7Path } from './hl7-path.js';
-export { parsePath } from './hl7-path.js';
+export { numbered, parsePath } from './hl7-path.js';
 
 export type { Hl7ParseOptions } from './hl7-message.js';
 export { Hl7Message } from './hl7-message.js';
+
+export type { SegmentPlace } from './hl7-segment.js';
+export { Hl7Segment, groupSegments } from './hl7-segment.js';
 
 export { splitHl7Batch } from './hl7-batch.js';
 

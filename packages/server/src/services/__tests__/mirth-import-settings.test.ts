@@ -2,7 +2,6 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
-import { compileTransformerStepsToScript } from '@galvanigraph/engine';
 
 vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
@@ -37,10 +36,6 @@ function jsStep(script: string, sequence = 0, enabled = true, name = 'Step'): st
 
 function jsRule(script: string): string {
   return `<elements><com.mirth.connect.plugins.javascriptrule.JavaScriptRule version="4.5.0"><name>r</name><sequenceNumber>0</sequenceNumber><enabled>true</enabled><operator>NONE</operator><script>${esc(script)}</script></com.mirth.connect.plugins.javascriptrule.JavaScriptRule></elements>`;
-}
-
-function builderStep(segment: string, mapping: string, defaultValue = '', replacements = '<replacements/>', enabled = true): string {
-  return `<com.mirth.connect.plugins.messagebuilder.MessageBuilderStep version="4.5.0"><name>Set name</name><sequenceNumber>0</sequenceNumber><enabled>${String(enabled)}</enabled><messageSegment>${esc(segment)}</messageSegment><mapping>${esc(mapping)}</mapping><defaultValue>${esc(defaultValue)}</defaultValue>${replacements}</com.mirth.connect.plugins.messagebuilder.MessageBuilderStep>`;
 }
 
 const MAPPER = '<com.mirth.connect.plugins.mapper.MapperStep version="4.5.0"><name>Map id</name><sequenceNumber>1</sequenceNumber><enabled>true</enabled><variable>pid</variable><mapping>msg</mapping><defaultValue/><replacements/><scope>CHANNEL</scope></com.mirth.connect.plugins.mapper.MapperStep>';
@@ -132,6 +127,26 @@ describe('an export with Mirth\'s default settings', () => {
   });
 });
 
+describe('MIG-SCR-04: the time zone of local times', () => {
+  const zoneOf = (script: string): string[] => warningsWith(convert({ source: { transformer: { elements: jsStep(script) } } }), 'time zone');
+
+  it.each(["DateUtil.getCurrentDate('yyyyMMdd')", 'new Date().getHours()', "new java.text.SimpleDateFormat('HH')", 'java.util.Calendar.getInstance()', 'new GregorianCalendar()', 'new java.sql.Timestamp(0)', 'org.joda.time.DateTime.now()'])('is named once for a file whose script has %s', (script) => {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const warnings = zoneOf(script);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(`in this server's time zone, ${here};`);
+  });
+
+  it('is named for a code template too', () => {
+    const library = '<codeTemplateLibraries><codeTemplateLibrary version="4.5.0"><id>l</id><name>L</name><codeTemplates><codeTemplate version="4.5.0"><name>today</name><properties><type>FUNCTION</type><code>function today() { return new Date(); }</code></properties></codeTemplate></codeTemplates></codeTemplateLibrary></codeTemplateLibraries>';
+    expect(warningsWith(convert({ exportData: library }), 'time zone')).toHaveLength(1);
+  });
+
+  it('is not named for a file without one', () => {
+    expect(zoneOf("logger.info('Dated candidate');")).toEqual([]);
+  });
+});
+
 describe('response transformers', () => {
   it('carries the enabled JavaScript steps, in order, as the destination\'s response transformer, and says what differs', () => {
     const result = convert({ destinations: [{ response: { elements: jsStep('second();', 1) + jsStep('first();', 0) } }] });
@@ -164,7 +179,7 @@ describe('response transformers', () => {
 
   it('holds the channel for a step this engine cannot run, which fails loudly in its place', () => {
     const result = convert({ destinations: [{ response: { elements: jsStep('a();') + MAPPER } }] });
-    expectHeld(result, 'the response transformer of "Out" has the step "Map id" (MAPPER)');
+    expectHeld(result, 'the response transformer of "Out" has the step "Map id" (Mapper), which GalvaniGraph cannot run');
     expect(firstDest(result).responseTransformer).toMatch(/throw new Error\(.*Map id/);
   });
 
@@ -177,12 +192,12 @@ describe('response transformers', () => {
     expectHeld(convert({ destinations: [{ response: { elements: jsStep("if (!msg) { throw new Error('no answer'); }") } }] }), 'the response transformer of "Out" uses throw');
   });
 
-  it('says what else differs: when it runs, what sees its result and that its templates are gone', () => {
+  it('says what else differs: when it runs, what sees its result and that its sample is gone', () => {
     const templates = '<inboundTemplate encoding="base64">TVNI</inboundTemplate>';
     const [warning] = warningsWith(convert({ destinations: [{ response: { elements: jsStep('a();'), more: templates } }] }), 'response transformer');
     expect(warning).toContain('only for an answer that counts as delivered');
     expect(warning).toContain('postprocessor');
-    expect(warning).toContain('templates');
+    expect(warning).toContain('its inbound template, a sample for the editor, is not carried');
     expect(warningsWith(convert({ destinations: [{ response: { elements: jsStep('a();') } }] }), 'templates')).toEqual([]);
   });
 
@@ -564,50 +579,6 @@ describe('a server backup', () => {
 
   it('with a global preprocessor holds its channels, which would get messages it did not rewrite', () => {
     expectHeld(convertRaw(backup(scripts({ Preprocessor: 'return message.trim();' }))), 'the global preprocessor of the Mirth server is not imported');
-  });
-});
-
-describe('a Message Builder step', () => {
-  const steps = (result: MirthConvertResult): ChannelExportEntry['transformers'][number]['steps'] => only(result).transformers[0]?.steps ?? [];
-
-  it('becomes the JavaScript Mirth generates for it, which the preview names', () => {
-    const result = convert({ source: { transformer: { elements: builderStep("tmp['PID']['PID.5']", "msg['PID']['PID.5'].toString()", "'none'") } } });
-    expect(steps(result)[0]?.script).toBe("tmp['PID']['PID.5'] = validate(msg['PID']['PID.5'].toString(), 'none', new Array());");
-    const [warning] = warningsWith(result, 'Mirth-only constructs');
-    expect(warning).toContain('validate(');
-    const compiled = compileTransformerStepsToScript(steps(result));
-    expect(compiled.ok && compiled.value).toContain('validate(');
-  });
-
-  it('reads an empty mapping and default as empty text, and carries its replacements', () => {
-    const replacements = "<replacements><org.apache.commons.lang3.tuple.ImmutablePair><left>/a/g</left><right>'b'</right></org.apache.commons.lang3.tuple.ImmutablePair><org.apache.commons.lang3.tuple.ImmutablePair><left>'c'</left><right>'d'</right></org.apache.commons.lang3.tuple.ImmutablePair></replacements>";
-    const result = convert({ source: { transformer: { elements: builderStep('tmp.x', '', '', replacements) } } });
-    expect(steps(result)[0]?.script).toBe("tmp.x = validate('', '', new Array(new Array(/a/g, 'b'),new Array('c', 'd')));");
-  });
-
-  it('with nothing to set is refused at deploy, with a warning, unless it is disabled', () => {
-    const result = convert({ source: { transformer: { elements: builderStep('', "msg['PID']") } } });
-    expect(compileTransformerStepsToScript(steps(result))).toMatchObject({ ok: false });
-    expect(warningsWith(result, 'step "Set name" (MESSAGE_BUILDER)', 'will not deploy')).toHaveLength(1);
-    expect(convert({ source: { transformer: { elements: builderStep('', 'x', '', '<replacements/>', false) } } }).warnings).toEqual([]);
-  });
-
-  it('of the 3.x form, with a space in its type, is one too', () => {
-    const legacy = (script: string): ChannelXml => ({ source: { transformer: { more: `<steps><step><sequenceNumber>0</sequenceNumber><name>Old</name><enabled>true</enabled><type>Message Builder</type>${script}</step></steps>` } } });
-    const xml = (script: string): string => channelXml(legacy(script)).replace('<transformer version="4.5.0"><elements/>', '<transformer version="3.0.0">');
-    expect(steps(convertRaw(xml('<script>tmp.a = 1;</script>')))[0]).toMatchObject({ type: 'MESSAGE_BUILDER', script: 'tmp.a = 1;' });
-    expect(warningsWith(convertRaw(xml('')), 'step "Old" (MESSAGE_BUILDER)', 'will not deploy')).toHaveLength(1);
-  });
-
-  it('is not the only kind that is named when it cannot run', () => {
-    expect(warningsWith(convert({ source: { transformer: { elements: MAPPER } } }), 'step "Map id" (MAPPER)', 'will not deploy')).toHaveLength(1);
-    expect(warningsWith(convert({ destinations: [{ transformer: { elements: MAPPER } }] }), 'step "Map id" (MAPPER)')).toHaveLength(1);
-  });
-
-  it('is carried in a response transformer too', () => {
-    const result = convert({ destinations: [{ response: { elements: builderStep('msg.a', "'x'") } }] });
-    expect(firstDest(result).responseTransformer).toContain("msg.a = validate('x', '', new Array());");
-    expectNotHeld(result);
   });
 });
 

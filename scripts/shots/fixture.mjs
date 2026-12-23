@@ -61,7 +61,13 @@ const channelDetail = {
   ] }],
   transformers: [{ connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', steps: [
     { enabled: true, name: 'Normalize MRN', type: 'JAVASCRIPT', script: "const hl7 = parseHL7(rawData);\nconst mrn = hl7.get('PID.3.1') ?? '';\nchannelMap['mrn'] = mrn.padStart(10, '0');\n", language: 'TYPESCRIPT' },
-  ] }],
+    { enabled: true, name: 'Ordering facility', type: 'MAPPER', script: null, sourceField: 'ORC.21.1', targetField: 'facility', targetMap: 'CHANNEL', defaultValue: 'MAIN', replacements: [{ pattern: '\\s+', replacement: ' ' }] },
+  ] }, {
+    connectorId: 'd1', inboundDataType: 'HL7V2', outboundDataType: 'HL7V2',
+    outboundTemplate: 'MSH|^~\\&|GALVANI|HUB|EHR|MAIN|||ADT^A08||P|2.5\rEVN|A08\rPID|1||||',
+    steps: [{ enabled: true, name: 'Patient', type: 'JAVASCRIPT', script: "tmp.set('MSH.10', msg.get('MSH.10') ?? '');\ntmp.set('PID.3', msg.get('PID.3') ?? '');\n", language: 'TYPESCRIPT' },
+      { enabled: true, name: 'Last name', type: 'MESSAGE_BUILDER', script: null, sourceField: 'PID.5.1', targetField: 'PID.5.1', targetMap: null, defaultValue: 'UNKNOWN', replacements: null }],
+  }],
 };
 
 const revisions = [3, 2, 1].map((revision) => ({
@@ -175,7 +181,7 @@ const sftpDetail = {
 // settings and the database type.
 const billingDetail = {
   ...channelDetail,
-  id: 'c6', name: 'Nightly Billing Export (file drop with a long name)', description: 'Billing rows from the nightly CSV into the partner MySQL.',
+  id: 'c6', name: 'Nightly Billing Export (file drop with a long name)', description: 'Billing rows from the nightly CSV into the partner MySQL.\n\nImported disabled from Mirth:\n- its source polls on a schedule (time of day or cron) and would poll at an interval here\n- its source transformer has the step "Payer" (Mapper), which GalvaniGraph cannot run: its mapping uses lookupPayer, which GalvaniGraph does not have or cannot check\nEnable it once you have decided how it should run here.',
   inboundDataType: 'DELIMITED', outboundDataType: 'XML', sourceConnectorType: 'FILE',
   sourceConnectorProperties: { directory: '/data/billing', fileFilter: '*.csv', pollingIntervalMs: 60000 },
   destinations: [
@@ -339,7 +345,7 @@ const deletedChannels = [
 }));
 
 const systemInfo = {
-  server: { version: '0.1.0', nodeVersion: 'v24.11.0', env: 'production', pid: 4127, uptime: 389_200, startedAt: ago(6487), hostname: 'mirth-prod-01' },
+  server: { version: '0.1.0', nodeVersion: 'v24.11.0', env: 'production', pid: 4127, uptime: 389_200, startedAt: ago(6487), hostname: 'mirth-prod-01', timeZone: 'America/Chicago' },
   os: { platform: 'linux', release: '6.8.0-49-generic', arch: 'x64', cpus: 8, loadAverage: [0.42, 0.38, 0.31], totalMemory: 16 * 2 ** 30, freeMemory: 9.4 * 2 ** 30 },
   memory: { rss: 512 * 2 ** 20, heapUsed: 214 * 2 ** 20, heapTotal: 300 * 2 ** 20, heapLimit: 4144 * 2 ** 20, external: 12 * 2 ** 20 },
   engine: { deployed: 6, started: 4, stopped: 1, paused: 1 },

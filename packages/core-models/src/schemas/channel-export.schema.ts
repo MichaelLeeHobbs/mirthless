@@ -2,6 +2,7 @@ import { z } from 'zod/v4';
 import { exportedLanguageSchema as exportLanguage } from './script-language.schema.js';
 import { channelPropertiesSchema, sourceConnectorTypeSchema, destinationConnectorTypeSchema, repeatedColumnIndex } from './channel.schema.js';
 import { idSchema } from './id.schema.js';
+import { textReplacementSchema } from './transformer.schema.js';
 
 // Script languages and response transformers are optional so files exported
 // before they were included still import (as JavaScript, with no response transformer).
@@ -43,7 +44,9 @@ const channelExportTransformerStepSchema = z.object({
   sourceField: z.string().nullable(),
   targetField: z.string().nullable(),
   defaultValue: z.string().nullable(),
-  mapping: z.string().nullable(),
+  // Absent in files exported before Mapper steps ran.
+  targetMap: z.string().nullish(),
+  replacements: z.array(textReplacementSchema).nullish(),
 });
 
 const channelExportTransformerSchema = z.object({

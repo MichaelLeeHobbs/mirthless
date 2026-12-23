@@ -135,6 +135,18 @@ describe('runScriptTest', () => {
     expect(result.returned).toBe(replaced);
   });
 
+  it('fills the outbound template a transformer has and shows it as the output, as the pipeline sends it (#801)', async () => {
+    const outboundTemplate = { content: '{"id":"","unit":"mg"}', dataType: 'JSON' };
+    const result = await run({ kind: 'transformer', script: "tmp.id = msg.get('PID.5.1');", outboundTemplate });
+    expect([result.output, result.error]).toEqual(['{"id":"NGUYEN","unit":"mg"}', null]);
+    expect((await run({ kind: 'filter', script: "return tmp.unit === 'mg';", outboundTemplate })).outcome).toBe('accepted');
+  });
+
+  it('says that an outbound template does not parse as its own data type', async () => {
+    const result = await run({ kind: 'transformer', script: '', outboundTemplate: { content: '{', dataType: 'JSON' } });
+    expect([result.outcome, result.error]).toEqual(['error', expect.stringMatching(/^The outbound template is not valid JSON: /)]);
+  });
+
   it('passes the sample through as text when the script has no data type', async () => {
     const result = await run({ kind: 'transformer', script: "logger.info(typeof msg + ' ' + msg.length);", surface: { templateContext: 'GLOBAL_PREPROCESSOR' }, sample: 'abc' });
     expect(result.logs).toEqual([{ level: 'INFO', message: 'string 3' }]);

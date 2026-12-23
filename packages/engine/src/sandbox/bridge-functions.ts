@@ -1,11 +1,12 @@
 // Plain objects with closures, not class instances: private fields break across the vm realm.
 
-import { Hl7Message, createAck, type AckOptions } from '@galvanigraph/core-util';
+import { Hl7Message, createAck, type AckOptions, type Hl7Segment, type SegmentPlace } from '@galvanigraph/core-util';
 import { isHl7MessageProxy, createHl7Proxy } from '../pipeline/data-type-handler.js';
 import { isAllowedHost, isBlockedHostname } from './ssrf.js';
 
 export interface Hl7MessageProxy {
   get(path: string): string | undefined;
+  find(path: string): string | undefined;
   /** Everything at a path as encoded in the message: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
   /** The decoded text at a path (escape sequences resolved). */
@@ -18,7 +19,10 @@ export interface Hl7MessageProxy {
   readonly messageType: string;
   readonly messageControlId: string;
   getSegmentCount(name: string): number;
+  getRepetitionCount(path: string): number;
   getSegmentString(name: string, index?: number): string | undefined;
+  listSegments(name?: string): readonly Hl7Segment[];
+  insertSegment(what: string | Hl7Segment, place?: SegmentPlace): Hl7Segment;
 }
 
 export interface HttpFetchOptions {

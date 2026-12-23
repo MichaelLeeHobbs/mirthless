@@ -95,7 +95,7 @@ describeIntegration('A restart deploys the recorded deployment, not the saved he
       transformers: [{
         connectorId: null, metaDataId: null, inboundDataType: 'RAW', outboundDataType: 'RAW',
         inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null,
-        steps: [{ enabled: true, type: 'JAVASCRIPT', script, language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, mapping: null }],
+        steps: [{ enabled: true, type: 'JAVASCRIPT', script, language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null }],
       }],
     }, actor));
   }

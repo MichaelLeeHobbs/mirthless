@@ -21,6 +21,31 @@ const PRODUCTION = {
 const refused = (env: Readonly<Record<string, string | undefined>>): readonly unknown[] =>
   (configSchema.safeParse(env).error?.issues ?? []).map((i) => i.path[0]);
 
+describe('OPS-TIM-03: TZ', () => {
+  const refusedWith = (tz: string): readonly string[] => {
+    // Deleting TZ does not bring the zone back while a process runs.
+    const before = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    try {
+      process.env['TZ'] = tz;
+      return (validatedConfigSchema.safeParse({ ...PRODUCTION, TZ: tz }).error?.issues ?? []).map((i) => i.message);
+    } finally {
+      process.env['TZ'] = before;
+    }
+  };
+
+  it.each(['America/Chicago', 'US/Central', 'CST6CDT', 'UTC'])('takes %j', (tz) => {
+    expect(refusedWith(tz)).toEqual([]);
+  });
+
+  it.each(['America/Chicgo', 'america/chicago', '-06:00', 'Central', ''])('refuses %j, with which Node would run in UTC without a word', (tz) => {
+    expect(refusedWith(tz)).toEqual([`TZ is ${JSON.stringify(tz)}, which is not a time zone Node can run in. Give a name such as America/Chicago, spelled as there; scripts would otherwise write every local time in UTC.`]);
+  });
+
+  it('refuses GMT+5, which is behind UTC for Node on Linux and ahead on Windows', () => {
+    expect(refusedWith('GMT+5')).toHaveLength(1);
+  });
+});
+
 describe('configSchema', () => {
   it('accepts a production environment and reads each variable as the server uses it', () => {
     expect(validatedConfigSchema.parse(PRODUCTION)).toMatchObject({ ...PRODUCTION, PORT: 8080, DATABASE_SSL: true, TRUST_PROXY: true });

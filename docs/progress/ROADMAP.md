@@ -15,6 +15,27 @@ Mirthless is not a Mirth Connect clone. It's a **modern, open-source healthcare 
 - Healthcare-first but not healthcare-only — the engine is a general message router
 - Community-driven ecosystem — npm-based plugins, shared channel templates
 
+## Direction
+
+Michael's direction of 2026-12-22 (D-519):
+
+- **Who we win first:** teams on Mirth, OIE and BridgeLink; teams on Rhapsody after them.
+- **When we release:** not for a good while. Many rounds of building and fixing come first, and release work (#340, #341) waits.
+- **Mirth scripts:** the import may turn them into draft GalvaniGraph scripts, with the channel off until a person accepts them. Mirth's old syntax still never runs here.
+
+What is built, in this order:
+
+1. The transformer steps Mirth's own editor makes: Mapper, Message Builder and Iterator (#800, #801).
+2. Contain a bad script (#402, #348).
+3. Script helpers (#343), then the draft conversion of Mirth scripts.
+4. Whole-channel tests and replay (#345).
+5. Alerts (#338, #336).
+6. SQL Server.
+7. HTTP (#342).
+8. Channels in Git (#337, #346).
+9. Hospital sign-in (#140, #148, #142).
+10. The HL7 viewer (#351) and metadata columns.
+
 ---
 
 ## v1.0 — Production Ready
@@ -64,9 +85,9 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **[N6] Dependency-ordered deploy** (topological sort in `autoDeployChannels`) — 🔴 graph stored/validated but not applied; channel can start before its dependency.
 - [ ] **[N7] Destination-queue threading** (threadCount/groupBy/rotate) — 🔴 throughput/ordering at volume. Thread count and rotate controls removed from the UI until built; `waitForPrevious` chains now work (D-189).
 - [ ] **[N8] Pruner archiver + content/metadata-day split** — 🟡 `pruningArchiveEnabled` flag has no archiver (half-built); HIPAA retention.
-- [ ] **[N9] JS API breadth** — helpers GalvaniGraph's own API lacks (dates, attachments). Not a port of Mirth's userutil objects (D-244). 🟡
+- [ ] **[N9] JS API breadth** — helpers GalvaniGraph's own API lacks: attachments (dates came with D-530). Not a port of Mirth's userutil objects (D-244). 🟡
 - [ ] **[N10] Per-connector connection monitoring** (Mirth dashboardstatus) + per-channel Prometheus labels — 🔴 ops triage visibility.
-- [ ] **[N11] Iterator transformer step** (+ XSLT / External Script) — 🟡 repeating-segment mapping UX.
+- [ ] **[N11] Iterator transformer step** (+ XSLT / External Script) — 🟡 repeating-segment mapping UX. A Mirth Iterator runs after import as a script with a loop (D-523); a step of its own with an editor is what is left.
 - [x] **[N12] Code-template per-channel library scoping: editor control** — the engine, API, backup and Mirth import scope libraries to channels (2026-11-12, D-249); the library dialog of the Code Templates page sets the scope since #266.
 - [x] **[N13] Custom RBAC roles** (roles as permission sets vs 4 fixed), shipped in #265 (#280, #281 and the Roles screen) — 🟡 "dev who can't deploy to prod".
 - [x] **Channel-scoped permissions**, shipped in #266 as access by channel group (D-310, D-311). Scope is not a boundary for channel code; see [access control](../user/access-control.md).
@@ -104,7 +125,8 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[V5]** Dependency/CVE process, SBOM, outside pen test (SEC1, LIC6, SEC12): #341
 - [ ] **[V6]** Free active-active HA (HA1, = B2): notes in #308, with #312 a requirement
 - [ ] **[V7]** Upgrade safety: migration tests per release, published Node LTS policy (UPG2, UPG1): #340, #363
-- [ ] **[V8]** Standard helper library, repeating-segment iteration, one page on maps and the message model (SCR4, SCR5, SCR8): #343
+- [x] **[V8]** Standard helper library, repeating-segment iteration (SCR4, SCR5): #343, D-530
+- [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
 - [ ] **[V10]** HL7 round-trip corpus test, HL7 viewer with field names, conformance-profile validation (DT1, UI11, DT3): #344, #351, #189 to #191, #194
 - [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #342, after #335
@@ -136,10 +158,13 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] Stop copying the global and configuration maps into every script run: the cost of a script grows with the size of those maps (needs lazy map access across the sandbox boundary; review item L22)
 - [ ] An overall deadline for one message across all its stages. Each script and each send has its own limit, and a halt now cancels them, but nothing bounds their sum (review item L23)
 - [ ] Run scripts off the main thread (worker threads). A tight loop in a script blocks every channel until its timeout fires (D-212): #348
-- [ ] Mapper transformer steps. A channel with one does not deploy (D-207)
+- [x] ~~Mapper transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-520)
+- [x] ~~Message Builder transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-522)
+- [x] ~~Iterator steps and rules from Mirth~~ run after import, as scripts with a loop, since 2026-12-23 (#800, D-523)
 - [ ] Attachment extraction and batch splitting: library code exists, no channel setting reaches it
 - [ ] `${originalFilename}` for file and SFTP destinations: needs the source map passed to destinations (D-219)
-- [ ] Apply a channel's outbound data type. Destination content is serialized as the inbound type
+- [x] ~~Outbound templates of transformers~~ are filled, sent and imported from Mirth, since 2026-12-23 (#801, D-521)
+- [ ] Convert a message to the outbound data type without a template. It goes out in the type it came in, where Mirth converts it (#172)
 - [ ] Persist alert throttle state, so a restart cannot send an extra alert (D-217)
 - [ ] Raise unit coverage of the server (controllers, `engine.ts`) and the web pages toward the 95% aim (D-222)
 - [ ] Security review — HIPAA checklist written (`docs/ops/hipaa-security-checklist.md`, 2026-10-09, lists the open gaps); penetration testing not done

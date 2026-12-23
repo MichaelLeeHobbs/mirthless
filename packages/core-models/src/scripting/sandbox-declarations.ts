@@ -9,6 +9,8 @@ const SANDBOX_BASE = `
 interface Hl7MessageProxy {
   /** Get the first value at an HL7 path (e.g., "MSH.9.1", "PID.3"). */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the segments and repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Get everything at an HL7 path as encoded: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
   /** Get the decoded text at an HL7 path (escape sequences resolved). */
@@ -27,8 +29,68 @@ interface Hl7MessageProxy {
   readonly messageControlId: string;
   /** Count of repeating segments by name (e.g., "OBX"). */
   getSegmentCount(name: string): number;
+  /** Count of a field's repetitions (e.g., "PID.3"), over every segment the path does not number. An empty field has one. */
+  getRepetitionCount(path: string): number;
   /** Get raw segment string by name and optional repeat index. */
   getSegmentString(name: string, index?: number): string | undefined;
+  /** Every segment, or every one with the name, as objects that read and write the message. */
+  segments(name?: string): Hl7Segment[];
+  /** Each segment named \`start\` with those after it, up to the next one or the first named in \`until\`: groups("OBR", { until: "ORC" }). */
+  groups(start: string, options?: { until?: string | readonly string[] }): Hl7Group[];
+  /** The repetitions of a field: repetitions("PID.3") or repetitions("OBX[2].5"). */
+  repetitions(field: string): Hl7Repetition[];
+  /**
+   * Insert a segment by its name or its whole text, or a copy of a segment, before or after
+   * another, or at the end. Gives the new segment.
+   */
+  insertSegment(segment: string | Hl7Segment, place?: { before: Hl7Segment } | { after: Hl7Segment }): Hl7Segment;
+}
+
+/** One segment of an HL7 message. Its paths are those of the message without a segment number: segment.get("OBX.5.1"). */
+interface Hl7Segment {
+  /** The name of the segment, such as "OBX". */
+  readonly name: string;
+  /** Get the first value at a path, as encoded. */
+  get(path: string): string | undefined;
+  /** Get everything at a path as encoded: the whole field, repetition or component. */
+  getRaw(path: string): string | undefined;
+  /** Get the decoded text at a path (escape sequences resolved). */
+  getText(path: string): string | undefined;
+  /** Replace whatever the path names; ^, ~ and & in the value are kept. */
+  set(path: string, value: string | number): void;
+  /** Replace whatever the path names with free text; every delimiter is encoded. */
+  setText(path: string, value: string | number): void;
+  /** Delete a field, repetition, component or subcomponent. */
+  delete(path: string): void;
+  /** The repetitions of a field, such as repetitions("PID.3"). */
+  repetitions(field: string): Hl7Repetition[];
+  /** Take the segment out of the message. */
+  remove(): void;
+  /** The segment as HL7 text. */
+  toString(): string;
+}
+
+/** One repetition of a field. Its paths are those of the field: repetition.get("PID.3.5"). */
+interface Hl7Repetition {
+  get(path: string): string | undefined;
+  getRaw(path: string): string | undefined;
+  getText(path: string): string | undefined;
+  set(path: string, value: string | number): void;
+  setText(path: string, value: string | number): void;
+  /** The whole repetition as encoded. */
+  toString(): string;
+}
+
+/** A segment and those that belong to it. */
+interface Hl7Group {
+  /** The segment the group starts with. */
+  readonly first: Hl7Segment;
+  /** The segments of the group, the first one too, or those with the name. */
+  segments(name?: string): Hl7Segment[];
+  /** Split the group again, such as the results of an order each with its notes: order.groups("OBX"). */
+  groups(start: string, options?: { until?: string | readonly string[] }): Hl7Group[];
+  /** The group as HL7 text. */
+  toString(): string;
 }
 
 /** Sandbox logger with level-based methods. Any value is logged as text (String(value)). */
@@ -126,6 +188,85 @@ declare function parseHL7(raw: string): Hl7MessageProxy;
  * @returns ACK message string.
  */
 declare function createACK(originalRaw: string, ackCode: string, textMessage?: string): string;
+
+// ----- Helpers -----
+
+/** A time zone is a name such as "America/New_York" or an offset such as "-05:00"; the server's when left out. */
+interface ZoneOption {
+  zone?: string;
+}
+
+type Hl7Precision = 'year' | 'month' | 'day' | 'hour' | 'minute' | 'second' | 'tenth' | 'hundredth' | 'millisecond';
+
+/** What an HL7 timestamp says. */
+interface Hl7Time {
+  /** The moment; what the timestamp leaves out is the first of its kind (1980 is 1 January 1980, 00:00). */
+  date: Date;
+  /** How much of a date and time the timestamp has. */
+  precision: Hl7Precision;
+  /** The UTC offset it has, such as "-0500". */
+  offset?: string;
+  /** The zone it was read in. */
+  zone: string;
+}
+
+/**
+ * Dates by pattern (yyyy, yy, MMMM, MMM, MM, dd, HH, hh, mm, ss, SSS, a, EEE, Z, XXX; text between
+ * single quotes), and HL7 timestamps.
+ */
+interface DateHelpers {
+  /** The time now as text, by default yyyyMMddHHmmss. */
+  now(pattern?: string, options?: ZoneOption): string;
+  /** Read a date. Throws when the text is not what the pattern says; ignoreRest leaves out what comes after it. */
+  parse(text: string | undefined, pattern: string, options?: ZoneOption & { ignoreRest?: boolean }): Date;
+  /** Write a date. */
+  format(date: Date, pattern: string, options?: ZoneOption): string;
+  /** Read a date by one pattern and write it by another. The text is in \`zone\`, the result in \`toZone\`, or in \`zone\` without one. */
+  convert(text: string | undefined, fromPattern: string, toPattern: string, options?: ZoneOption & { toZone?: string; ignoreRest?: boolean }): string;
+  /** Read an HL7 timestamp and keep its precision and offset. */
+  parseHL7(text: string | undefined, options?: ZoneOption): Hl7Time;
+  /** Write an HL7 timestamp: one from parseHL7 with the precision and offset it had, a Date to the second with its offset. */
+  formatHL7(time: Hl7Time | Date, options?: ZoneOption & { precision?: Hl7Precision; offset?: boolean }): string;
+  /** Add to a date, or subtract with negative numbers. Days and longer keep the time of day when the clocks change. */
+  add(
+    date: Date,
+    amounts: { years?: number; months?: number; weeks?: number; days?: number; hours?: number; minutes?: number; seconds?: number },
+    options?: ZoneOption,
+  ): Date;
+  /** The age of someone born on the date of an HL7 timestamp (PID.7), today or at a date. */
+  age(birthDate: string | undefined, options?: ZoneOption & { at?: Date }): { years: number; months: number; days: number };
+}
+/** Read, write and calculate with dates, in any time zone. */
+declare var Dates: DateHelpers;
+
+/** Text, bytes, or a message or segment, which stands for its text. */
+type HelperData = string | number | Uint8Array | Hl7MessageProxy | Hl7Segment | X12MessageProxy;
+
+/** An encoding of bytes as text. Text is encoded as UTF-8. */
+interface BytesAsText {
+  /** Encode text or bytes. */
+  encode(data: HelperData): string;
+  /** Decode to text. Throws when the bytes are not text in the charset, UTF-8 by default. */
+  decode(text: string | undefined, options?: { charset?: 'utf-8' | 'windows-1252' }): string;
+  /** Decode to bytes. */
+  decodeBytes(text: string | undefined): Uint8Array;
+}
+/** Encode and decode base64, such as a PDF in OBX.5. */
+declare var Base64: BytesAsText;
+/** Encode and decode hexadecimal. */
+declare var Hex: BytesAsText;
+
+/** Hashes of text (as UTF-8) or bytes, written as hexadecimal unless "base64" is given. */
+interface HashHelpers {
+  sha256(data: HelperData, encoding?: 'hex' | 'base64'): string;
+  /** A hash that only someone with the key can make. */
+  hmacSha256(key: string | Uint8Array, data: HelperData, encoding?: 'hex' | 'base64'): string;
+}
+/** Compute SHA-256 and HMAC-SHA-256. */
+declare var Hash: HashHelpers;
+
+/** Make a new random UUID. */
+declare function newUUID(): string;
 
 /** A record stored in / returned from a collection. */
 interface CollectionRecord {
@@ -298,6 +439,8 @@ export interface ScriptSurface {
    * the type of msg and tmp. Omit for scripts with no message (deploy, undeploy).
    */
   readonly dataType?: string | undefined;
+  /** The data type of the outbound template that tmp starts from. Omit without one: tmp is then the message. */
+  readonly outboundDataType?: string | undefined;
   /**
    * False for scripts that run without a message (deploy, undeploy): msg, tmp
    * and rawData are not declared, since the engine passes them empty.
@@ -316,7 +459,7 @@ export interface ScriptSurface {
 
 /** A stable key for a surface, so callers can skip re-registering the same one. */
 export function scriptSurfaceKey(surface: ScriptSurface): string {
-  return `${surface.message === false ? 'nomsg' : surface.dataType ?? '-'}|${surface.destinationSet === true ? 'ds' : '-'}|${surface.connectorMessage === true ? 'cm' : '-'}|${surface.templateContext ?? '-'}`;
+  return `${surface.message === false ? 'nomsg' : surface.dataType ?? '-'}|${surface.outboundDataType ?? '-'}|${surface.destinationSet === true ? 'ds' : '-'}|${surface.connectorMessage === true ? 'cm' : '-'}|${surface.templateContext ?? '-'}`;
 }
 
 export interface TemplateSource {
@@ -374,13 +517,17 @@ export function scriptDeclarations(surface: ScriptSurface): string {
     // made even msg.get('MSH.9') an error, and type errors refuse the save.
     ? { type: 'any', doc: 'Parsed with the data type of the channel the script runs for (an HL7 proxy, X12 proxy, rows, text...): check which before relying on it.' }
     : MESSAGE_TYPES[surface.dataType] ?? TEXT_MESSAGE;
+  const outbound = surface.outboundDataType === undefined ? undefined : MESSAGE_TYPES[surface.outboundDataType] ?? TEXT_MESSAGE;
+  const tmp = outbound === undefined
+    ? { type: message.type, doc: `The same message as msg, as no outbound template is set. ${message.doc}` }
+    : { type: outbound.type, doc: `The message this transformer sends. It starts as the outbound template. ${outbound.doc.replaceAll('msg.', 'tmp.')}` };
   const messageVars = `
 /** Original inbound raw data. */
 declare var rawData: string;
 /** ${message.doc} */
 declare var msg: ${message.type};
-/** The outbound message being built. ${message.doc} */
-declare var tmp: ${message.type};
+/** ${tmp.doc} */
+declare var tmp: ${tmp.type};
 `;
   return SANDBOX_BASE + messageVars
     + (surface.destinationSet === true ? DESTINATION_SET : '')

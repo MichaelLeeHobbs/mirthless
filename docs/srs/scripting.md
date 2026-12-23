@@ -12,7 +12,7 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-LNG-04 | The system shall refuse to save a global script or a shared function that does not compile, or a TypeScript one with a type error, naming the line. | P1 | Test | Proposed |
 
 - SCR-LNG-01: source: docs/user/capabilities.md "Write scripts in JavaScript or TypeScript" (Yes); D-284, D-294, D-296. One exception is kept and reported: a restore that stores a TypeScript global script with type errors as JavaScript (D-294, D-303).
-- SCR-LNG-02: source: D-207, D-229. Known gaps: a Message Builder step with no script is skipped (code), and the standalone script check accepts a filter rule with an await that then fails to deploy (ROADMAP "Known Issues").
+- SCR-LNG-02: source: D-207, D-229. Known gap: the standalone script check accepts a filter rule with an await that then fails to deploy (ROADMAP "Known Issues").
 - SCR-LNG-03: source: D-285, D-297.
 - SCR-LNG-04: source: D-229 (compile), D-285 (types, global scripts; a template is checked when saved).
 
@@ -25,8 +25,8 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-KND-03 | The system shall run the preprocessors on the text as received, before it is parsed, so that a preprocessor can repair text that would not parse. | P1 | Test | Proposed |
 | SCR-KND-04 | The system shall run the global and the channel's deploy script at each deploy and undeploy script at each undeploy; a deploy script that fails shall fail the deploy, and an undeploy script that fails shall be logged as an error and shall not stop the undeploy. | P1 | Test | Proposed |
 | SCR-KND-05 | The system shall let a person build a filter rule without code by choosing a field, a condition (equals, does not equal, contains, does not contain, exists, does not exist, starts with, ends with, matches a pattern) and values, and join rules with and or or. | P1 | Test | Proposed |
-| SCR-KND-06 | The system shall run Mapper transformer steps, which copy one field, with an optional default value, into a message field or a map variable without code. | P1 | Test | Proposed |
-| SCR-KND-07 | The system shall run Message Builder transformer steps, which write a value with an optional default into a field of the message without code. | P1 | Test | Proposed |
+| SCR-KND-06 | The system shall run Mapper transformer steps, which put one field of the message, or a default value when it is empty, in a map variable without code, after an ordered list of regular expression replacements. | P1 | Test | Proposed |
+| SCR-KND-07 | The system shall run Message Builder transformer steps, which put one field of the message, or a default value when it is empty, in a field of the message that goes out without code, after an ordered list of regular expression replacements; a step that cannot tell which field to set, or whose field cannot be made, shall fail the message. | P1 | Test | Proposed |
 | SCR-KND-08 | The system shall let a filter rule or transformer step be repeated over each occurrence of a repeating segment, element or array without code. | P2 | Test | Proposed |
 | SCR-KND-09 | The system shall run transformer steps that apply an XSLT 1.0 style sheet to an XML message. | P3 | Test | Proposed |
 | SCR-KND-10 | The system shall run filter rules and transformer steps whose script is read from a file on the server when the step runs. | P3 | Test | Proposed |
@@ -36,9 +36,9 @@ What people can write inside a channel and what the system promises about it: la
 - SCR-KND-03: source: docs/design/02-engine.md "Pipeline Flow"; docs/design/04-transformer-sandbox.md "Script Execution Contexts" (the preprocessor gets the raw string). Conflict: ROADMAP "Remaining for v1.0" ticks off rejecting malformed messages at the source, and the code refuses text that does not parse before any preprocessor runs; the design intent kept.
 - SCR-KND-04: source: D-229; docs/design/04-transformer-sandbox.md "Script Execution Contexts". A failing undeploy script is logged and the teardown carries on (code).
 - SCR-KND-05: source: docs/user/capabilities.md "Rule Builder filter rules" (Yes); D-207; the condition list is from code.
-- SCR-KND-06: source: docs/user/capabilities.md "Mapper transformer steps" (No); ROADMAP "Remaining for v1.0"; D-207; #172. P1 although planned, because it is migration parity.
-- SCR-KND-07: source: docs/design/13-non-connector-gap-analysis.md section 3 (three step types); the importer maps Mirth's step and the editor offers it (code). Today the editor's step of this name holds a script, an imported one has none and is skipped with no warning, against D-207.
-- SCR-KND-08: source: docs/user/capabilities.md "Iterator, XSLT and External Script steps" (No); ROADMAP N11.
+- SCR-KND-06: source: D-520; #800; docs/user/capabilities.md "Mapper transformer steps". Writing to a field of the message is SCR-KND-07, as in Mirth.
+- SCR-KND-07: source: D-522; #800; docs/user/capabilities.md "Message Builder transformer steps".
+- SCR-KND-08: source: docs/user/capabilities.md "Iterator, XSLT and External Script steps" (No); ROADMAP N11. An Iterator from Mirth imports as a script with a loop (D-523, MIG-SET-12), which is not this.
 - SCR-KND-09: source: the same capability row; ROADMAP N11. XSLT 1.0 is the drafter's assumption.
 - SCR-KND-10: source: the same capability row; ROADMAP N11. It would run code that no deployment recorded, against D-328.
 
@@ -59,20 +59,22 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-API-11 | When a script gives a NaN, an infinite number or a date that is not valid in the options of an HTTP request, the parameters of a database query, or the fields, conditions, changes or options of a collection, the system shall fail the call with an error that names its place, and shall send, store and change nothing. | P1 | Test | Proposed |
 | SCR-API-12 | When a message or another value that a script returns holds a NaN, an infinite number or a date that is not valid, the system shall write null for it and name the place of the first one in the log of the script. | P2 | Test | Proposed |
 | SCR-API-13 | When the system cannot read the answer to a script's HTTP call as it was sent, the call shall return what could be read together with the reason, which holds none of the answer. | P1 | Test | Proposed |
+| SCR-API-14 | When a script gives a date, encoding or hash helper something it cannot read, or an option it does not have or that is undefined, the call shall fail with an error that says what is wrong and repeats none of the data. | P1 | Test | Proposed |
 
 - SCR-API-01: source: docs/user/scripting-api.md "HL7 helpers"; docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes), "X12 messages read and edited by path" (Partial); D-218, D-224, D-244, D-258. Exact parsing rules are in Data types.
 - SCR-API-02: source: docs/user/capabilities.md "Channel, connector, response, global and configuration maps" (Yes); docs/user/scripting-api.md "Maps"; D-191. How long shared maps keep values is in Shared data.
 - SCR-API-03: source: docs/user/capabilities.md "Call HTTP, databases, collections and other channels from scripts" (Yes); D-178, D-177; docs/user/scripting-api.md "Data Sources", "Collections". Which databases, limits and read-only defaults are in Shared data.
 - SCR-API-04: source: the same capability row; the developer's decision of 2026-12-22 on #582, D-480 (it supersedes D-231 and D-432 here); docs/user/scripting-api.md "Optional IO bridges".
-- SCR-API-05: source: docs/user/capabilities.md "Helper functions for dates, attachments and other common jobs" (Partial), "Standard helper library and a page on maps and the message model" (Partial); #343; ROADMAP N9, V8.
-- SCR-API-06: source: #343; ROADMAP V8.
-- SCR-API-07: source: #343; ROADMAP V8; docs/design/18 theme SCR5.
-- SCR-API-08: source: docs/user/capabilities.md "Helper functions for dates, attachments and other common jobs" (Partial); ROADMAP N9. #343 does not list attachments; the capability row and N9 do.
+- SCR-API-05: source: #343, D-530; docs/user/script-helpers.md "Dates".
+- SCR-API-06: source: #343, D-530; docs/user/script-helpers.md "Base64 and Hex", "Hashes", "UUIDs". For URL text the helpers are JavaScript's own `encodeURIComponent` and `decodeURIComponent`.
+- SCR-API-07: source: #343, D-530; docs/design/18 theme SCR5; docs/user/script-helpers.md "Segments, groups and repetitions".
+- SCR-API-08: source: docs/user/capabilities.md "Helpers for the attachments of a message" (No); ROADMAP N9. #343 does not list attachments; the capability row and N9 do.
 - SCR-API-09: source: #724, D-509. A script that fails changes no map.
 - SCR-API-10: source: #724, D-510; D-275 for the names in a filled `${name}`.
 - SCR-API-11: source: #727, D-542.
 - SCR-API-12: source: #727, D-542; null is what `JSON.stringify` writes.
 - SCR-API-13: source: #758, D-555.
+- SCR-API-14: source: #343, D-530.
 
 ## Limits and isolation (ISO)
 

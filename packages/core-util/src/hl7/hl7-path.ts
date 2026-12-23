@@ -10,6 +10,12 @@ export interface Hl7Path {
 
 const PATH_REGEX = /^([A-Z][A-Z0-9]{2})(?:\[(\d+)\])?(?:\.(\d+)(?:\[(\d+)\])?(?:\.(\d+)(?:\.(\d+))?)?)?$/;
 
+/** Whether a path numbers its segment and its field's repetition, which {@link parsePath} fills in with 1. */
+export function numbered(path: string): { readonly segment: boolean; readonly repetition: boolean } {
+  const matches = PATH_REGEX.exec(path.trim());
+  return { segment: matches?.[2] !== undefined, repetition: matches?.[4] !== undefined };
+}
+
 /**
  * `autoResolve` fills every missing index with 1, as reads want; pass false
  * where a left-out index means the whole level (getRaw, set, delete).

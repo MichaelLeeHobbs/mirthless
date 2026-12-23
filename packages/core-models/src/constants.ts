@@ -163,6 +163,16 @@ export const TRANSFORMER_STEP_TYPE = {
 export type TransformerStepType =
   (typeof TRANSFORMER_STEP_TYPE)[keyof typeof TRANSFORMER_STEP_TYPE];
 
+/** The maps a Mapper step can put its value in. */
+export const MAPPER_TARGET_MAP = {
+  CHANNEL: 'CHANNEL',
+  CONNECTOR: 'CONNECTOR',
+  GLOBAL_CHANNEL: 'GLOBAL_CHANNEL',
+  GLOBAL: 'GLOBAL',
+  RESPONSE: 'RESPONSE',
+} as const;
+export type MapperTargetMap = (typeof MAPPER_TARGET_MAP)[keyof typeof MAPPER_TARGET_MAP];
+
 export const CODE_TEMPLATE_TYPE = {
   FUNCTION: 'FUNCTION',
   CODE_BLOCK: 'CODE_BLOCK',
