@@ -118,7 +118,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 
 > 865 complaints, requests and wishes from Mirth, OIE, BridgeLink, commercial engines and open-source tools, in 160 ranked themes: [`docs/design/18-voice-of-the-user.md`](../design/18-voice-of-the-user.md), full ranking in [`docs/research/voice-of-user/ranking.md`](../research/voice-of-user/ranking.md). Judged against D-260. Recommended order, each line naming doc 18 theme IDs (several overlap B1 to B10 and N4 to N13 above):
 
-- [ ] **[V1]** Channel-health alerts (queue depth, error rate, schedule-aware silence: done, D-525, D-526), webhook alert action (#336), error triage view (MON1, MON2, MON7)
+- [ ] **[V1]** Channel-health alerts (queue depth, error rate, schedule-aware silence: done, D-525, D-526), webhook alert action (done, D-528, D-529), error triage view (MON1, MON2, MON7)
 - [ ] **[V2]** Git and CI/CD for channels, revision diff and restore, environment promotion, env-sourced config (OPS1 to OPS4): #337, #346, after #334. Env-sourced config has no issue
 - [ ] **[V3]** Channel tests in CI, live sample-message editing, step-through debugger (TEST2, TEST4, TEST1): #345
 - [ ] **[V4]** SSO, LDAP and MFA; configurable password policy (SEC3, SEC5): #140 to #143, #148, #209, #210, #362. Custom roles (SEC2) shipped in #265
@@ -128,7 +128,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **[V8]** Standard helper library, repeating-segment iteration (SCR4, SCR5): #343, D-530
 - [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
-- [ ] **[V10]** HL7 round-trip corpus test, HL7 viewer with field names, conformance-profile validation (DT1, UI11, DT3): #344, #351, #189 to #191, #194
+- [ ] **[V10]** HL7 round-trip corpus test, conformance-profile validation (DT1, DT3): #344, #189 to #191, #194. The HL7 viewer with field names (UI11, #351) is done (D-578); comparing two stages is #834
 - [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #342, after #335
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349
 - [ ] **[V13]** Docs site, recipe gallery, generated channel docs, guided first channel (DOC1, DOC3, UI13, UI3): docs cleanup is #193, the rest has no issue

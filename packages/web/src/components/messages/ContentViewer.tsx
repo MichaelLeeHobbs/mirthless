@@ -1,78 +1,61 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import CheckIcon from '@mui/icons-material/Check';
+import { plural } from '../../lib/format.js';
+import { indentJson } from '../../lib/indent-json.js';
+import { showControls, storedLines } from '../../lib/stored-text.js';
+import { useCopyText } from '../../hooks/use-copy-text.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
+import { LongText } from './LongText.js';
 
 interface ContentViewerProps {
   readonly content: string;
   readonly label?: string;
-}
-
-function detectFormat(content: string): string {
-  const trimmed = content.trimStart();
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return 'json';
-  if (trimmed.startsWith('<')) return 'xml';
-  if (trimmed.startsWith('MSH|')) return 'hl7';
-  return 'text';
+  /** Says at the end of each line how it ends. */
+  readonly showLineEnds?: boolean;
 }
 
 function formatContent(content: string): string {
-  const format = detectFormat(content);
-  if (format === 'json') {
-    try {
-      return JSON.stringify(JSON.parse(content), null, 2);
-    } catch {
-      return content;
-    }
-  }
-  if (format === 'hl7') {
-    // HL7 segments end in \r.
-    return content.replace(/\r/g, '\n');
-  }
-  return content;
+  const first = content.trimStart().charAt(0);
+  return (first === '{' || first === '[' ? indentJson(content) : null) ?? content;
 }
 
-export function ContentViewer({ content, label }: ContentViewerProps): ReactNode {
-  const [copied, setCopied] = useState(false);
+const LINES_STEP = 1_000;
+const NOT_CONTENT = { color: 'text.disabled', userSelect: 'none' } as const;
 
-  const handleCopy = async (): Promise<void> => {
-    await navigator.clipboard.writeText(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const formatted = formatContent(content);
-  const lines = formatted.split('\n');
+export function ContentViewer({ content, label, showLineEnds = false }: ContentViewerProps): ReactNode {
+  const copy = useCopyText();
+  const [shown, setShown] = useState(LINES_STEP);
+  const lines = useMemo(() => storedLines(formatContent(content)), [content]);
+  const left = lines.length - shown;
 
   return (
     <Box sx={{ position: 'relative' }}>
       {label && (
-        <Typography
-          variant="caption"
-          sx={{
-            color: 'text.secondary',
-            mb: 0.5,
-            display: 'block'
-          }}>
+        <Typography variant="caption" sx={{ color: 'text.secondary', mb: 0.5, display: 'block' }}>
           {label}
         </Typography>
       )}
       <Box sx={{ position: 'absolute', top: label ? 24 : 4, right: 4, zIndex: 1 }}>
-        <Tooltip title={copied ? 'Copied!' : 'Copy to clipboard'}>
-          <IconButton size="small" aria-label={copied ? 'Copied' : 'Copy content'} onClick={handleCopy}>
-            {copied ? <CheckIcon fontSize="small" /> : <ContentCopyIcon fontSize="small" />}
+        <Tooltip title="Copy to clipboard">
+          <IconButton size="small" aria-label="Copy content" onClick={() => { copy(content, label ?? 'Content'); }}>
+            <ContentCopyIcon fontSize="small" />
           </IconButton>
         </Tooltip>
       </Box>
       <Box
         component="pre"
+        role="group"
+        tabIndex={0}
+        aria-label={label ?? 'Stored text'}
         sx={{
           m: 0,
           p: 1.5,
+          pr: 5,
           bgcolor: 'action.hover',
           borderRadius: 1,
           overflow: 'auto',
@@ -81,20 +64,19 @@ export function ContentViewer({ content, label }: ContentViewerProps): ReactNode
           lineHeight: 1.6,
           fontFamily: FONT_FAMILY_MONO,
           whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
+          overflowWrap: 'anywhere',
         }}
       >
-        {lines.map((line, i) => (
-          <Box key={i} component="span" sx={{ display: 'block' }}>
-            <Box
-              component="span"
-              sx={{ display: 'inline-block', width: 40, color: 'text.disabled', userSelect: 'none', textAlign: 'right', mr: 1.5 }}
-            >
+        {lines.slice(0, shown).map((line, i) => (
+          <Box key={i} component="span" sx={{ display: 'block', position: 'relative', pl: 6.5 }}>
+            <Box component="span" sx={{ ...NOT_CONTENT, position: 'absolute', left: 0, width: 40, textAlign: 'right' }}>
               {String(i + 1)}
             </Box>
-            {line}
+            <LongText text={line.text} show={showControls} />
+            {showLineEnds && line.end !== '' ? <Box component="span" sx={{ ...NOT_CONTENT, ml: 0.75, fontSize: '0.6875rem' }}>{line.end}</Box> : null}
           </Box>
         ))}
+        {left > 0 ? <Button size="small" onClick={() => { setShown(shown + LINES_STEP); }}>{`Show more: ${plural(left, 'line')} left`}</Button> : null}
       </Box>
     </Box>
   );
