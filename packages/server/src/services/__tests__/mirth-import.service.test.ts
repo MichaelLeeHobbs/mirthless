@@ -645,7 +645,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     ['Auto-generate (Before processing)', 'AUTO_BEFORE'],
     ['Auto-generate (After source transformer)', 'AUTO_AFTER_TRANSFORMER'],
     ['Auto-generate (Destinations completed)', 'AUTO_AFTER_DESTINATIONS'],
-  ])('maps "Respond from" %s to %s with the listener sending its own ACK', (variable, mode) => {
+  ])('maps "Respond from" %s to %s, with a listener that relays no response', (variable, mode) => {
     const channel = convert4x((x) => x.replace('<responseVariable>Postprocessor</responseVariable>', `<responseVariable>${variable}</responseVariable>`));
     expect(channel.responseMode).toBe(mode);
     expect(channel.sourceConnectorProperties['responseMode']).toBe('AUTO_ACK');

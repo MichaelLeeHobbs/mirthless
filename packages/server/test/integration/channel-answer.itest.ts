@@ -22,7 +22,8 @@ describeIntegration('What a target channel answers to the channel that hands it 
 
   afterEach(async () => {
     for (const id of created.splice(0).reverse()) {
-      await deployment.undeploy(id, actor);
+      await deployment.stop(id, actor);
+      unwrap(await deployment.undeploy(id, actor));
       await deleteTestChannel(mods, id);
     }
   });
@@ -119,7 +120,7 @@ describeIntegration('What a target channel answers to the channel that hands it 
     expect(await messagesIn(id)).toBe(1);
   });
 
-  it('still answers its own source with an error when it sends no response (#416)', async () => {
+  it('tells whoever sends it a message from the browser of an error, also when it sends no response', async () => {
     const { id } = await target('NONE');
 
     expect(unwrap(await engineMod.getEngine().sendMessage(id, 'order')).status).toBe('ERROR');

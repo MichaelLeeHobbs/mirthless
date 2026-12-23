@@ -258,6 +258,7 @@ export interface MetadataColumnConfig {
 }
 
 export type ResponseSource =
+  | { readonly kind: 'NONE' }
   | { readonly kind: 'POSTPROCESSOR' }
   | { readonly kind: 'DESTINATION'; readonly destinationName: string };
 
@@ -974,6 +975,7 @@ export class MessageProcessor {
 
   private pickResponse(destResults: readonly DestinationResult[], postprocessorResponse: string | undefined): string | undefined {
     const source = this.config.responseSource;
+    if (source?.kind === 'NONE') return undefined;
     if (source?.kind === 'POSTPROCESSOR') return postprocessorResponse;
     if (source?.kind === 'DESTINATION') {
       const dest = this.config.destinations.find((d) => d.name === source.destinationName);

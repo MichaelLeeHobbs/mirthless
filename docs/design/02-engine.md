@@ -211,7 +211,7 @@ async processMessage(raw: RawMessage, signal: AbortSignal): Promise<Result<Proce
 //
 // | Mode                    | When response is sent            | Response content                |
 // |-------------------------|----------------------------------|---------------------------------|
-// | NONE                    | Never                            | N/A                             |
+// | NONE                    | Never (HTTP: status, no body)    | N/A                             |
 // | AUTO_BEFORE             | Immediately on receive           | Auto-generated ACK              |
 // | AUTO_AFTER_TRANSFORMER  | After source transformer         | Auto-generated ACK              |
 // | AUTO_AFTER_DESTINATIONS | After all destinations complete  | Auto-generated ACK              |
