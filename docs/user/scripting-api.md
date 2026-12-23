@@ -229,7 +229,8 @@ one in another coding is not decompressed, with the same warning.
 | `getCollection` | `getCollection(name)` → `{ store, find, update, delete }` | Read/write a durable keyed record store. See [Collections](#collections). |
 
 `NaN`, `Infinity` and a date that is not valid have no JSON form. In the options of `httpFetch`,
-the parameters of `dbQuery` and what you give to `getCollection`, they are a script error that
+the parameters of `dbQuery`, and the fields, conditions, changes and options you give to a
+collection, they are a script error that
 names the place (`dbQuery: params[1] is NaN, which would be sent as null`), and nothing is sent.
 Check the number first, and pass `null` for an empty value. A parameter of `dbQuery` that is
 `undefined` is NULL, as `null` is.
@@ -275,14 +276,15 @@ are indexed by, and a default TTL). Then `getCollection(name)` returns a handle:
   adds more field predicates (a scalar is equality, an array is `IN`, multiple fields are AND'd);
   `options.latest` returns only the single newest match; `options.limit`/`options.order` page and
   order by creation time (default newest-first). Returns an array of
-  `{ id, fields, payload, expireAt, createdAt }`. A record whose life is over does not match, and the
-  data pruner deletes it when it next runs (it is off until an administrator turns it on). With
+  `{ id, fields, payload, expireAt, createdAt }`. A record whose life is over does not match, and is
+  deleted for good within about a day, whether or not the data pruner is on. With
   `latest` that means the newest record that lives on, so give the records of one key the same life:
   an older order that never expires is found once a newer one has expired. A condition that is
   `undefined`, such as a map entry that nobody set, is a script error: without it the search would
-  find the records of others. For a condition you mean to leave out, leave out its key.
+  find the records of others. So is a `match` or a `filter` that is itself `undefined` or `null`. For
+  a condition you mean to leave out, leave out its key; `find()` and `find({})` find every record.
 - `await update(id, changes)` — change one record by its `id`. `changes` may hold `fields`
-  (replaces the whole field set), `payload` and `expireAt` (ISO, or `null` to never expire);
+  (replaces the whole field set, so a field that is `undefined` is gone from the record), `payload` and `expireAt` (ISO, or `null` to never expire);
   keys you leave out stay as they are, the expiry too: an update does not renew a record's life.
   Returns the updated record, or `null` if it no longer exists (deleted or pruned) or has expired
   and the changes do not give it an `expireAt` that is still to come, or `null`.

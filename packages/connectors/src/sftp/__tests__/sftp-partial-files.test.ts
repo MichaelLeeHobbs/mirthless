@@ -487,7 +487,12 @@ describe('host key checking', () => {
 
       const r = new SftpReceiver(sourceConfig({ hostKey: other.options.hostKey }));
       r.setDispatcher(async () => ({ ok: true as const, value: { messageId: 1 }, error: null }));
-      expect((await r.onStart()).ok).toBe(false);
+      const failures: Array<Error | null> = [];
+      r.setHealthHandler((failure) => { failures.push(failure); });
+      expect((await r.onStart()).ok).toBe(true);
+      await soon(() => { expect(failures.length).toBeGreaterThan(1); });
+      await r.onStop();
+      expect(failures).not.toContain(null);
     } finally {
       await other.close();
     }

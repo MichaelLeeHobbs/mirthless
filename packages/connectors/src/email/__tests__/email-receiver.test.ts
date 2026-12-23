@@ -659,16 +659,6 @@ describe('EmailReceiver', () => {
       expect(captured).toHaveLength(1);
     });
 
-    it('returns error when connect fails on start', async () => {
-      const client = makeMockClient();
-      vi.mocked(client.connect).mockRejectedValue(new Error('Connection refused'));
-
-      receiver = new EmailReceiver(makeConfig(), makeClientFactory(client));
-      receiver.setDispatcher(makeDispatcher());
-      const result = await receiver.onStart();
-      expect(result.ok).toBe(false);
-    });
-
     it('closes a client whose connect failed on start and does not keep it, so stop does not log it out again', async () => {
       const client = makeMockClient();
       vi.mocked(client.connect).mockRejectedValue(new Error('Connection refused'));
@@ -677,7 +667,8 @@ describe('EmailReceiver', () => {
 
       receiver = new EmailReceiver(makeConfig(), makeClientFactory(client));
       receiver.setDispatcher(makeDispatcher());
-      expect((await receiver.onStart()).ok).toBe(false);
+      await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(0);
       // The failed connect is cleaned up once (its error ignored), in case the library logs in late.
       expect(client.disconnect).toHaveBeenCalledTimes(1);
 
@@ -696,11 +687,13 @@ describe('EmailReceiver', () => {
       receiver.setDispatcher(makeDispatcher());
 
       expect((await receiver.onStart()).ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
       expect((await receiver.onStop()).ok).toBe(true);
       // A second logout of the closed session would fail.
       vi.mocked(first.disconnect).mockRejectedValue(new Error('Not connected'));
 
-      expect((await receiver.onStart()).ok).toBe(false);
+      await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(0);
       expect((await receiver.onStop()).ok).toBe(true);
       expect(first.disconnect).toHaveBeenCalledTimes(1);
     });
@@ -820,6 +813,7 @@ describe('EmailReceiver', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       await receiver.onHalt();
       await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(0);
 
       let stopped = false;
       const stopping = receiver.onStop().then(() => { stopped = true; });

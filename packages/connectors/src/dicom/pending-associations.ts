@@ -6,6 +6,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
+import { retryWhileInUse } from '../file-in-use.js';
 import { errorInfo, type ConnectorLogger } from '../logger.js';
 import { makeDirectory, syncDirectory, syncFile } from './durable-file.js';
 
@@ -124,7 +125,7 @@ export class PendingAssociations {
     const list = this.held.get(associationId);
     if (list === undefined) return true;
     try {
-      await fs.rm(list, { force: true, recursive: true, maxRetries: 5 });
+      await retryWhileInUse(() => fs.rm(list, { force: true }));
       this.release(associationId);
       return true;
     } catch (err) {

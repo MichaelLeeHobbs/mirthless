@@ -1,11 +1,12 @@
 import type { MessageDispatcher, RawMessage } from './base.js';
 import { dispatchFailure } from './base.js';
+import { retryWhileInUse } from './file-in-use.js';
 import { errorInfo, type ConnectorLogger } from './logger.js';
 
 export const QUARANTINE_LEDGER_NAME = '.galvanigraph-quarantine.json';
 
 /**
- * Earlier names' ledgers (D-309, D-205): read and merged at start, never written, so a
+ * Earlier names' ledgers (D-309, D-205): read and merged before the first files are taken, never written, so a
  * file quarantined before a rename stays quarantined.
  */
 export const LEGACY_QUARANTINE_LEDGER_NAMES: readonly string[] = [
@@ -37,7 +38,7 @@ export class QuarantineLedger {
     private readonly logger: ConnectorLogger,
   ) {}
 
-  /** Never throws: a startup read must not crash the connector, so a bad ledger is logged and ignored. */
+  /** Never throws: one bad ledger must not keep the source from its files, so it is logged and ignored. */
   async load(paths: readonly string[]): Promise<void> {
     for (const ledgerPath of paths) {
       let text: string | null;
@@ -124,6 +125,8 @@ export interface QuarantinedFile {
   readonly stopped?: () => boolean;
   /** False once a stop or halt is asked for: a message it cut off is no failure. */
   readonly live: () => boolean;
+  /** Ends the wait for a file in use: a redeploy after a halt must find it in the ledger, or it is sent twice. */
+  readonly halted?: AbortSignal;
   /** `null` leaves the file where it is, to be read again. */
   readonly postProcess: (() => Promise<void>) | null;
 }
@@ -134,7 +137,7 @@ export function isTooNew(version: FileVersion, minAgeMs: number | null): boolean
 }
 
 /** `Object.is`, because an SFTP server may send no time, which reads as NaN. */
-function sameVersion(a: FileVersion, b: FileVersion): boolean {
+export function sameVersion(a: FileVersion, b: FileVersion): boolean {
   return Object.is(a.modifyTime, b.modifyTime) && a.size === b.size;
 }
 
@@ -190,13 +193,15 @@ async function readWhole(job: QuarantinedFile): Promise<ReadFile | null> {
 async function settle(job: QuarantinedFile, postProcess: () => Promise<void>, version: FileVersion): Promise<void> {
   const { ledger, logger, name, file } = job;
   try {
-    const now = await job.version();
-    if (now === null) throw new Error('The file is gone');
-    if (!sameVersion(now, version)) {
-      logger.warn({ file }, 'File changed while its message was processed; left in place, so a later poll reads it as it is now');
-      return;
-    }
-    await postProcess();
+    await retryWhileInUse(async () => {
+      const now = await job.version();
+      if (now === null) throw new Error('The file is gone');
+      if (!sameVersion(now, version)) {
+        logger.warn({ file }, 'File changed while its message was processed; left in place, so a later poll reads it as it is now');
+        return;
+      }
+      await postProcess();
+    }, job.halted);
   } catch (err) {
     await ledger.add(quarantineKey(name, version));
     logger.error({ ...errorInfo(err), file }, 'Post-action failed after successful dispatch; quarantining file');

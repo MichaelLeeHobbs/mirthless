@@ -86,14 +86,6 @@ describe('onStart', () => {
     const result = await r.onStart();
     expect(result.ok).toBe(false);
   });
-
-  it('fails when the broker cannot be reached', async () => {
-    const topic = new FakeKafkaTopic();
-    topic.failSubscribes = 1;
-    const { started } = await start(topic, pipeline().dispatch);
-    expect(started.ok).toBe(false);
-    expect(started.error?.message).toContain('broker down');
-  });
 });
 
 describe('consuming', () => {
@@ -330,7 +322,7 @@ describe('broker disconnect', () => {
 
     expect(p.offered).toEqual(['MSH|1', 'MSH|2']);
     expect(topic.subscribeCount).toBe(4);
-    expect(log.errors.some((e) => e.msg.includes('rejoining'))).toBe(true);
+    expect(log.errors.some((e) => e.msg.includes('trying again from the last committed offset'))).toBe(true);
   });
 
   it('rejoins when the stream ends while running', async () => {
@@ -443,7 +435,7 @@ describe('stop and halt', () => {
     await receiver[action]();
     connected();
 
-    expect((await starting).ok).toBe(false);
+    await starting;
     await new Promise((r) => setTimeout(r, 20));
     expect(p.offered).toEqual([]);
     expect(topic.isSubscribed).toBe(false);

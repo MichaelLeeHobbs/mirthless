@@ -1,6 +1,6 @@
 // Every source that polls, or that keeps a connection to a partner, says when that fails and when it works again (#417).
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -81,16 +81,16 @@ function failed(message: string): Result<never> {
   return { ok: false, value: null, error: new Error(message) } as unknown as Result<never>;
 }
 
-async function file(): Promise<Partner> {
+async function file(intervalMs = 100): Promise<Partner> {
   const directory = await folder();
   const source = new FileReceiver({
-    directory, fileFilter: '*', pollingIntervalMs: 100, sortBy: FILE_SORT_BY.NAME, charset: 'utf-8', binary: false, checkFileAge: false,
+    directory, fileFilter: '*', pollingIntervalMs: intervalMs, sortBy: FILE_SORT_BY.NAME, charset: 'utf-8', binary: false, checkFileAge: false,
     fileAgeMs: 0, ignoreDot: true, postAction: FILE_POST_ACTION.DELETE, moveToDirectory: '', roots: anywhereTemporary,
   }, logger);
   return { source, reason: 'ENOENT', up: async () => { await fs.mkdir(directory); }, down: async () => { await fs.rm(directory, { recursive: true, force: true }); } };
 }
 
-function sftp(): Partner {
+function sftp(intervalMs = 100): Partner {
   const failures: MockFailures = {};
   const gate = new Gate();
   const state = new RemoteState();
@@ -99,17 +99,17 @@ function sftp(): Partner {
     return { ...mock, list: async (dir) => { await gate.passed(); return mock.list(dir); } };
   };
   const source = new SftpReceiver({
-    host: 'sftp.test', port: 22, strictHostKey: false, username: 'u', password: 'p', remoteDirectory: '/in', filePattern: '*', pollingIntervalMs: 100,
+    host: 'sftp.test', port: 22, strictHostKey: false, username: 'u', password: 'p', remoteDirectory: '/in', filePattern: '*', pollingIntervalMs: intervalMs,
     ignoreDot: true, minFileAgeMs: 0, afterProcessing: SFTP_POST_ACTION.NONE, moveToDirectory: '',
   }, client, logger);
-  return { source, reason: 'SFTP list failed', down: () => { failures.list = true; }, up: () => { failures.list = false; }, hold: () => gate.hold() };
+  return { source, reason: 'SFTP connect refused', down: () => { failures.list = true; failures.connect = true; }, up: () => { failures.list = false; failures.connect = false; }, hold: () => gate.hold() };
 }
 
-function email(): Partner {
+function email(intervalMs = 1_000): Partner {
   let down = false;
   const gate = new Gate();
   const client: ImapClient = {
-    connect: async () => undefined, markRead: async () => undefined, mark: async () => true, destroy: () => undefined, moveMessage: async () => undefined,
+    connect: async () => { if (down) throw new Error('IMAP gone'); }, markRead: async () => undefined, mark: async () => true, destroy: () => undefined, moveMessage: async () => undefined,
     deleteMessage: async () => undefined, disconnect: async () => undefined,
     listUnread: async () => { await gate.passed(); if (down) throw new Error('IMAP gone'); return { uidValidity: '1', emails: [] }; },
     readHead: async () => null,
@@ -117,22 +117,22 @@ function email(): Partner {
   };
   const source = new EmailReceiver({
     host: 'mail.test', port: 993, secure: true, username: 'u', password: 'p', protocol: EMAIL_PROTOCOL.IMAP, folder: 'INBOX',
-    pollingIntervalMs: 1_000, postAction: EMAIL_POST_ACTION.MARK_READ, moveToFolder: '', subjectFilter: '',
+    pollingIntervalMs: intervalMs, postAction: EMAIL_POST_ACTION.MARK_READ, moveToFolder: '', subjectFilter: '',
   }, () => client, logger);
   return { source, reason: 'IMAP gone', down: () => { down = true; }, up: () => { down = false; }, hold: () => gate.hold() };
 }
 
-function database(updateMode: typeof UPDATE_MODE[keyof typeof UPDATE_MODE]): Partner {
+function database(updateMode: typeof UPDATE_MODE[keyof typeof UPDATE_MODE], intervalMs = 100): Partner {
   let down = false;
   const gate = new Gate();
   const rows = async (): Promise<Result<never>> => {
     if (down || !(await gate.passed().then(() => true, () => false))) return failed('database gone');
     return { ok: true, value: { rows: [], rowCount: 0 }, error: null } as never;
   };
-  const pool = { create: async () => OK, destroy: async () => OK, query: rows, queryReadOnly: rows, transaction: rows } as unknown as DatabasePool;
+  const pool = { create: async () => (down ? failed('database gone') : OK), destroy: async () => OK, query: rows, queryReadOnly: rows, transaction: rows } as unknown as DatabasePool;
   const source = new DatabaseReceiver({
     host: 'db.test', port: 5432, database: 'd', username: 'u', password: 'p', selectQuery: 'SELECT 1', updateQuery: 'UPDATE t', updateMode,
-    pollingIntervalMs: 100, rowFormat: ROW_FORMAT.JSON,
+    pollingIntervalMs: intervalMs, rowFormat: ROW_FORMAT.JSON,
   }, pool, logger);
   return { source, reason: 'database gone', down: () => { down = true; }, up: () => { down = false; }, hold: () => gate.hold() };
 }
@@ -148,15 +148,15 @@ function javascript(): Partner {
   return { source, reason: 'vault sealed', down: () => { down = true; }, up: () => { down = false; }, hold: () => gate.hold() };
 }
 
-function kafka(): Partner {
+function kafka(retryMs = 10): Partner {
   const topic = new FakeKafkaTopic();
-  const source = new KafkaReceiver({ brokers: 'b:9092', topic: 't', groupId: 'g', startFrom: 'EARLIEST', clientId: '', saslMechanism: 'NONE', saslUsername: '', saslPassword: '' }, topic.subscribe, logger, 10);
+  const source = new KafkaReceiver({ brokers: 'b:9092', topic: 't', groupId: 'g', startFrom: 'EARLIEST', clientId: '', saslMechanism: 'NONE', saslUsername: '', saslPassword: '' }, topic.subscribe, logger, retryMs);
   return { source, reason: 'broker', down: () => { topic.failSubscribes = Infinity; topic.disconnect(); }, up: () => { topic.failSubscribes = 0; } };
 }
 
-function amqp(): Partner {
+function amqp(retryMs = 10): Partner {
   const queue = new FakeAmqpQueue();
-  const source = new AmqpReceiver({ host: 'mq.test', port: 5672, vhost: '/', username: '', password: '', queue: 'q' }, queue.consume, logger, 10);
+  const source = new AmqpReceiver({ host: 'mq.test', port: 5672, vhost: '/', username: '', password: '', queue: 'q' }, queue.consume, logger, retryMs);
   return { source, reason: 'broker', down: () => { queue.failConnects = Infinity; queue.disconnect(); }, up: () => { queue.failConnects = 0; } };
 }
 
@@ -194,10 +194,10 @@ const dispatcher = async (): Promise<Result<DispatchResult>> => ({ ok: true, val
 /** Generous, so a loaded machine cannot fail a wait that would succeed. */
 const WAIT = { timeout: 10_000, interval: 10 };
 
-async function started(make: () => Partner | Promise<Partner>): Promise<Partner & { readonly seen: Array<Error | null> }> {
+async function started(make: () => Partner | Promise<Partner>, partnerIs: 'up' | 'down' = 'up'): Promise<Partner & { readonly seen: Array<Error | null> }> {
   const partner = await make();
   const seen: Array<Error | null> = [];
-  await partner.up();
+  await partner[partnerIs]();
   partner.source.setDispatcher(dispatcher);
   partner.source.setHealthHandler?.((failure) => { seen.push(failure); });
   expect(await partner.source.onStart()).toMatchObject({ ok: true });
@@ -235,10 +235,72 @@ describe.each(Object.values(PARTNERS).flat())('a %s source', (_name, make) => {
   });
 });
 
+const HOUR_MS = 3_600_000;
+
+/** Those that open a connection, or a directory, of their partner's (CPI-LIF-10), at an interval. */
+const CALLERS: ReadonlyArray<readonly [string, (intervalMs: number) => Partner | Promise<Partner>]> = [
+  ['FILE', file], ['SFTP', sftp], ['EMAIL', email], ['DATABASE', (ms) => database(UPDATE_MODE.NEVER, ms)], ['KAFKA', kafka], ['AMQP', amqp],
+];
+
+describe.each(CALLERS)('a %s source whose partner is away when it starts', (_name, make) => {
+  it('starts, and says so at once', async () => {
+    const { source, seen, reason } = await started(() => make(HOUR_MS), 'down');
+
+    await vi.waitFor(() => { expect(seen).toHaveLength(1); }, WAIT);
+    expect(seen[0]?.message).toContain(reason);
+    await source.onStop();
+  });
+
+  it('works once the partner is there', async () => {
+    const { source, seen, up } = await started(() => make(10), 'down');
+    await vi.waitFor(() => { expect(seen.length).toBeGreaterThan(0); }, WAIT);
+
+    await up();
+
+    await vi.waitFor(() => { expect(seen.at(-1)).toBeNull(); }, WAIT);
+    await source.onStop();
+  });
+});
+
+// A fake clock does not wait for a real directory, so FILE has a test of its own.
+describe.each(CALLERS.filter(([name]) => name !== 'FILE'))('a %s source whose partner stays away', (_name, make) => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('tries again after a wait that grows to a minute, and from the start once it has worked', async () => {
+    const { source, seen, up, down } = await started(() => make(1_000), 'down');
+
+    // After 1, 3, 7, 15, 31 and 63 seconds, then each minute.
+    await vi.advanceTimersByTimeAsync(63_500);
+    expect(seen).toHaveLength(7);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(seen).toHaveLength(11);
+
+    await up();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(seen.at(-1)).toBeNull();
+    const worked = seen.length;
+    await down();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(seen.slice(worked).filter((failure) => failure !== null).length).toBeGreaterThanOrEqual(3);
+    await source.onStop();
+  });
+});
+
+it('a FILE source whose directory stays away tries again after a wait that grows', async () => {
+  const { source, seen } = await started(() => file(5), 'down');
+
+  await new Promise((resolve) => { setTimeout(resolve, 300); });
+  await source.onStop();
+
+  // After 5, 15, 35, 75 and 155 ms; every 5 ms would be 60.
+  expect(seen.length).toBeLessThan(12);
+});
+
 // The engine does not know of a pause: the run goes on, and only the source can tell.
 const HELD = Object.values(PARTNERS).flat().filter(([name]) => !['FILE', 'KAFKA', 'AMQP', 'DICOM'].includes(name));
 
-describe.each(HELD)('a %s source with a poll under way', (_name, make) => {
+describe.each(HELD)('a %s source with a poll under way', (name, make) => {
   /** Started, with a poll that waits. */
   async function polling(): Promise<Awaited<ReturnType<typeof started>> & HeldPolls> {
     const partner = await started(make);
@@ -259,6 +321,21 @@ describe.each(HELD)('a %s source with a poll under way', (_name, make) => {
     await new Promise((resolve) => { setTimeout(resolve, 50); });
 
     expect(seen.slice(before).filter((failure) => failure !== null)).toEqual([]);
+  });
+
+  // A script has no partner to connect to.
+  it.skipIf(name === 'JAVASCRIPT')('says at once that its partner is away when it is started again meanwhile', async () => {
+    const { source, seen, down, reason, waiting, fail } = await polling();
+    await source.onHalt();
+    const before = seen.length;
+    await down();
+
+    expect(await source.onStart()).toMatchObject({ ok: true });
+
+    await vi.waitFor(() => { expect(seen.slice(before).at(0)?.message).toContain(reason); }, WAIT);
+    expect(waiting()).toBe(1);
+    fail();
+    await source.onStop();
   });
 
   it('says nothing of it after a halt and a start', async () => {
