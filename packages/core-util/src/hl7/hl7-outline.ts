@@ -57,9 +57,7 @@ function outlineSegments(text: string, encoding: Hl7Encoding): Hl7OutlineSegment
     const nth = (seen.get(name) ?? 0) + 1;
     seen.set(name, nth);
     const index = totals.get(name) === 1 ? '' : `[${String(nth)}]`;
-    // A second header with a separator of its own has no fields that a path could read.
-    const isSplit = line.length === name.length || line.startsWith(encoding.fieldSep, name.length);
-    return { name, path: isSplit && NAMEABLE.test(name) ? `${name}${index}` : null, text: line };
+    return { name, path: NAMEABLE.test(name) ? `${name}${index}` : null, text: line };
   });
 }
 
@@ -132,7 +130,7 @@ function fieldRows(text: string, place: Place, encoding: Hl7Encoding): Hl7Row[] 
 /** Every field of a segment, each followed by the values it is made of. */
 export function outlineRows(segment: Hl7OutlineSegment, encoding: Hl7Encoding): Hl7Row[] {
   const fields = segment.text.split(encoding.fieldSep).slice(1);
-  const isHeader = segment.name === 'MSH';
+  const isHeader = segment.name === 'MSH' && segment.text !== segment.name;
   // MSH-1 is the separator itself, and MSH-2 names the others, so neither is split by them.
   if (isHeader) fields.unshift(encoding.fieldSep);
   const rows: Hl7Row[] = [];
