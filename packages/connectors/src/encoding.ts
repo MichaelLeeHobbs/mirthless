@@ -81,7 +81,7 @@ export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncod
   }
 }
 
-/** Why an answer is flagged, a partner's or one to a script's `httpFetch` (D-514). `problem` holds none of the answer. */
+/** Why an answer is flagged, a partner's or one to a script's `httpFetch` (D-514, D-555). `problem` holds none of the answer. */
 export function unreadAnswer(problem: string): { readonly charsetError: string } {
   return { charsetError: `The answer could not be read as it was sent: ${problem}. Bytes that could not be read are U+FFFD.` };
 }

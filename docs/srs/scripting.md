@@ -72,7 +72,7 @@ What people can write inside a channel and what the system promises about it: la
 - SCR-API-10: source: #724, D-510; D-275 for the names in a filled `${name}`.
 - SCR-API-11: source: #727, D-542.
 - SCR-API-12: source: #727, D-542; null is what `JSON.stringify` writes.
-- SCR-API-13: source: #758; it applies D-514, which is for the answers that destinations get.
+- SCR-API-13: source: #758, D-555.
 
 ## Limits and isolation (ISO)
 

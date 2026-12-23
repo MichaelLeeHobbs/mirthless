@@ -33,7 +33,7 @@ export interface HttpFetchResult {
   readonly statusText: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
-  /** Why `body` may not be what the server sent: bytes that could not be read are U+FFFD in it. */
+  /** Why `body` may not be what the server sent: bytes that could not be read are U+FFFD in it, or it is still compressed. */
   readonly charsetError?: string;
 }
 
