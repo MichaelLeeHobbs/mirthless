@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { MessageDispatcher } from '@galvanigraph/connectors';
 import { bundleOf } from '../../../test/deployment-bundle.js';
 import { messagesProcessedTotal } from '../../lib/metrics.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const mockSend = vi.hoisted(() => vi.fn());
 const mockVariablesUsed = vi.hoisted(() => vi.fn());
@@ -256,7 +257,7 @@ describe('EngineManager recovery', () => {
     mockSend.mockReturnValue(new Promise((resolve) => { sent = () => { resolve(ok({ status: 'SENT', content: 'ACK' })); }; }));
     const engine = await deployAndRecover();
     const processing = engine.getRuntime(CHANNEL_ID)!.processMessage('x');
-    await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledOnce(); });
+    await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledOnce(); }, UNIT_WAIT);
 
     await engine.serverStops(asked);
     sent();
@@ -619,7 +620,7 @@ describe('EngineManager recovery', () => {
       const first = engine.getRuntime(CHANNEL_ID)!;
       await first.runtime.start();
       const live = first.processMessage('payload');
-      await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledTimes(1); });
+      await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledTimes(1); }, UNIT_WAIT);
       await first.runtime.halt();
       await engine.undeploy(CHANNEL_ID);
       await engine.deploy(bundleOf(channel));
@@ -728,9 +729,9 @@ describe('EngineManager recovery', () => {
       await deployed.runtime.halt();
       await engine.undeploy(CHANNEL_ID);
       const deploying = engine.deploy(bundleOf(channel));
-      await vi.waitFor(() => { expect(ms.getLatestMessageId).toHaveBeenCalledTimes(3); });
+      await vi.waitFor(() => { expect(ms.getLatestMessageId).toHaveBeenCalledTimes(3); }, UNIT_WAIT);
       const late = deployed.processMessage('payload');
-      await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledTimes(2); });
+      await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledTimes(2); }, UNIT_WAIT);
       read(ok(41));
       await deploying;
       const next = engine.getRuntime(CHANNEL_ID)!;
@@ -774,7 +775,7 @@ describe('EngineManager recovery', () => {
       const first = engine.getRuntime(CHANNEL_ID)!;
       await first.runtime.start();
       const earlier = first.recoverOnce();
-      await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledTimes(1); });
+      await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledTimes(1); }, UNIT_WAIT);
       await first.runtime.halt();
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       try {
@@ -900,7 +901,7 @@ describe('EngineManager recovery', () => {
         await deployed.runtime.start();
 
         const recovering = deployed.recoverOnce();
-        await vi.waitFor(() => { expect(alerts).toHaveBeenCalledOnce(); });
+        await vi.waitFor(() => { expect(alerts).toHaveBeenCalledOnce(); }, UNIT_WAIT);
         end(OK);
         await recovering;
 
@@ -985,7 +986,7 @@ describe('EngineManager recovery', () => {
       const deployed = engine.getRuntime(CHANNEL_ID)!;
       await deployed.runtime.start();
       const done = deployed.recoverOnce();
-      await vi.waitFor(() => { expect(ms.resetToReceived).toHaveBeenCalledOnce(); });
+      await vi.waitFor(() => { expect(ms.resetToReceived).toHaveBeenCalledOnce(); }, UNIT_WAIT);
 
       const ended = deployed.runtime[action]();
       reset(ok({ messageId: 7, correlationId: '00000000-0000-0000-0000-000000000007' }));
@@ -1012,7 +1013,7 @@ describe('EngineManager recovery', () => {
       const first = engine.getRuntime(CHANNEL_ID)!;
       await first.runtime.start();
       const earlier = first.recoverOnce();
-      await vi.waitFor(() => { expect(ms.createConnectorMessage).toHaveBeenCalledOnce(); });
+      await vi.waitFor(() => { expect(ms.createConnectorMessage).toHaveBeenCalledOnce(); }, UNIT_WAIT);
       await first.runtime.halt();
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       try {
@@ -1094,7 +1095,7 @@ describe('EngineManager recovery', () => {
       const deployed = engine.getRuntime(CHANNEL_ID)!;
       await deployed.runtime.start();
       const done = deployed.recoverOnce();
-      await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledTimes(1); });
+      await vi.waitFor(() => { expect(mockSend).toHaveBeenCalledTimes(1); }, UNIT_WAIT);
       const destinationStop = vi.mocked(createDestinationConnector).mock.results.at(-1)!.value.onStop as ReturnType<typeof vi.fn>;
       return { engine, deployed, done, answer: (result) => { answer(result); }, destinationStop };
     }
@@ -1255,7 +1256,7 @@ describe('EngineManager recovery', () => {
       const deployed = engine.getRuntime(CHANNEL_ID)!;
       await deployed.runtime.start();
       const done = deployed.recoverOnce();
-      await vi.waitFor(() => { expect(ms.loadContent).toHaveBeenCalledOnce(); });
+      await vi.waitFor(() => { expect(ms.loadContent).toHaveBeenCalledOnce(); }, UNIT_WAIT);
 
       const logger = (await import('../../lib/logger.js')).default;
       const ended = deployed.runtime[action]();
@@ -1282,7 +1283,7 @@ describe('EngineManager recovery', () => {
       const deployed = engine.getRuntime(CHANNEL_ID)!;
       await deployed.runtime.start();
       const done = deployed.recoverOnce();
-      await vi.waitFor(() => { expect(ms.loadContent).toHaveBeenCalledOnce(); });
+      await vi.waitFor(() => { expect(ms.loadContent).toHaveBeenCalledOnce(); }, UNIT_WAIT);
 
       const ended = deployed.runtime[action]();
       loaded(ok('payload'));
@@ -1385,7 +1386,7 @@ describe('EngineManager recovery', () => {
     ])('that is still going on is waited for by the next start of %s', async (_which, redeployed) => {
       const { engine, release } = await heldRelease();
       const first = engine.getRuntime(CHANNEL_ID)!.resetClaimsOnce();
-      await vi.waitFor(() => { expect(ms.resetPending).toHaveBeenCalledOnce(); });
+      await vi.waitFor(() => { expect(ms.resetPending).toHaveBeenCalledOnce(); }, UNIT_WAIT);
       await engine.getRuntime(CHANNEL_ID)!.runtime.stop();
       await first;
       if (redeployed) {

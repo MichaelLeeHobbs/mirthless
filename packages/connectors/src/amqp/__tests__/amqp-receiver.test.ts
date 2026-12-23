@@ -7,6 +7,7 @@ import { headersToRecord } from '../amqp-client.js';
 import { FakeAmqpQueue } from '../../__fixtures__/fake-amqp.js';
 import { nestedTables, nestedTablesJson } from '../../__fixtures__/nested-headers.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const config: AmqpReceiverConfig = { host: 'rabbit', port: 5672, vhost: '/', username: 'u', password: 'p', queue: 'adt' };
 
@@ -56,7 +57,7 @@ async function startHeld(queue: FakeAmqpQueue, recoverable = true): Promise<{
     raw.onStored?.({ recoverable });
     return answer;
   });
-  await vi.waitFor(() => { expect(offered).toHaveLength(1); });
+  await vi.waitFor(() => { expect(offered).toHaveLength(1); }, UNIT_WAIT);
   return { offered, letGo: (result) => { letGo(result); } };
 }
 
@@ -85,7 +86,7 @@ describe('consuming', () => {
     queue.publish('MSH|2');
     const p = pipeline();
     await start(queue, p.dispatch);
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); }, UNIT_WAIT);
     expect(p.offered.map((r) => r.content)).toEqual(['MSH|1', 'MSH|2']);
   });
 
@@ -98,7 +99,7 @@ describe('consuming', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(queue.acked).toEqual([]);
     release?.();
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); }, UNIT_WAIT);
   });
 
   it('returns a message the pipeline could not store to the queue and delivers it again first', async () => {
@@ -107,7 +108,7 @@ describe('consuming', () => {
     queue.publish('MSH|2');
     const p = pipeline((_raw, attempt) => (attempt === 1 ? notStored('database unavailable') : stored(attempt)));
     const { log } = await start(queue, p.dispatch);
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); }, UNIT_WAIT);
     expect(p.offered.map((r) => r.content)).toEqual(['MSH|1', 'MSH|1', 'MSH|2']);
     expect(p.offered[1]?.sourceMap['redelivered']).toBe(true);
     expect(log.errors.some((e) => e.msg.includes('returning it to the queue'))).toBe(true);
@@ -119,7 +120,7 @@ describe('consuming', () => {
     queue.publish('good');
     const p = pipeline((raw, n) => stored(n, raw.content === 'bad' ? DISPATCH_STATUS.ERROR : DISPATCH_STATUS.FILTERED));
     await start(queue, p.dispatch);
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['good']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['good']); }, UNIT_WAIT);
     expect(queue.deadLettered).toEqual(['bad']);
   });
 });
@@ -141,11 +142,11 @@ describe('a message the pipeline never stores', () => {
     const p = pipeline();
     const { fatal } = startCapped(queue, p.dispatch, 3);
 
-    await vi.waitFor(() => { expect(fatal).toHaveLength(1); });
+    await vi.waitFor(() => { expect(fatal).toHaveLength(1); }, UNIT_WAIT);
     expect(fatal[0]?.message).toContain('after 3 attempts (cannot convert this header)');
     expect(p.offered).toEqual([]);
     expect(queue.connectCount).toBe(1);
-    await vi.waitFor(() => { expect(queue.messages.map((m) => m.body)).toEqual(['MSH|poison']); });
+    await vi.waitFor(() => { expect(queue.messages.map((m) => m.body)).toEqual(['MSH|poison']); }, UNIT_WAIT);
   });
 
   it('stops retrying after the cap, reports a fatal error, and neither acks nor dead-letters it', async () => {
@@ -155,8 +156,8 @@ describe('a message the pipeline never stores', () => {
     const p = pipeline(() => notStored('invalid byte sequence for encoding "UTF8": 0x00'));
     const { log, fatal } = startCapped(queue, p.dispatch, 3);
 
-    await vi.waitFor(() => { expect(fatal).toHaveLength(1); });
-    await vi.waitFor(() => { expect(queue.connected).toBe(false); });
+    await vi.waitFor(() => { expect(fatal).toHaveLength(1); }, UNIT_WAIT);
+    await vi.waitFor(() => { expect(queue.connected).toBe(false); }, UNIT_WAIT);
     await new Promise((r) => setTimeout(r, 30));
     expect(p.offered.map((r) => r.content)).toEqual(['MSH|poison', 'MSH|poison', 'MSH|poison']);
     expect(queue.acked).toEqual([]);
@@ -171,7 +172,7 @@ describe('a message the pipeline never stores', () => {
     queue.publish('MSH|poison');
     const p = pipeline(() => notStored('rejected'));
     const { fatal } = startCapped(queue, p.dispatch);
-    await vi.waitFor(() => { expect(fatal).toHaveLength(1); });
+    await vi.waitFor(() => { expect(fatal).toHaveLength(1); }, UNIT_WAIT);
     expect(p.offered).toHaveLength(5);
   });
 
@@ -186,7 +187,7 @@ describe('a message the pipeline never stores', () => {
       return left > 0 ? notStored('database unavailable') : stored(n);
     });
     const { fatal } = startCapped(queue, p.dispatch, 3);
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); }, UNIT_WAIT);
     expect(fatal).toEqual([]);
   });
 
@@ -204,7 +205,7 @@ describe('a message the pipeline never stores', () => {
     receiver.setFatalHandler((error) => { fatal.push(error); });
     await receiver.onStart();
 
-    await vi.waitFor(() => { expect(fatal).toHaveLength(1); });
+    await vi.waitFor(() => { expect(fatal).toHaveLength(1); }, UNIT_WAIT);
     // Three attempts on 'bad' in all. Counting failures in a row, the stored messages
     // between its first and second attempt would have reset the count and let it try a fourth time.
     expect(p.offered.map((r) => r.content)).toEqual(['bad', 'ok-1', 'ok-2', 'ok-3', 'bad', 'bad']);
@@ -237,7 +238,7 @@ describe('a message the pipeline never stores', () => {
     receiver.setDispatcher(p.dispatch);
     receiver.setFatalHandler((error) => { fatal.push(error); });
     await receiver.onStart();
-    await vi.waitFor(() => { expect(closing).toBe(true); });
+    await vi.waitFor(() => { expect(closing).toBe(true); }, UNIT_WAIT);
 
     await receiver.onHalt();
     await receiver.onStart();
@@ -253,7 +254,7 @@ describe('a message the pipeline never stores', () => {
     const held = new Promise<void>((resolve) => { release = resolve; });
     let entered = false;
     const { fatal } = startCapped(queue, async () => { entered = true; await held; return notStored('database closed during shutdown'); }, 1);
-    await vi.waitFor(() => { expect(entered).toBe(true); });
+    await vi.waitFor(() => { expect(entered).toBe(true); }, UNIT_WAIT);
 
     const stopping = receiver?.onStop();
     release?.();
@@ -277,15 +278,15 @@ describe('a message the pipeline never stores', () => {
       }
       return stored(calls);
     }, 1);
-    await vi.waitFor(() => { expect(calls).toBe(1); });
+    await vi.waitFor(() => { expect(calls).toBe(1); }, UNIT_WAIT);
     await receiver?.onHalt();
     await receiver?.onStart();
     releaseFirst?.();
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); }, UNIT_WAIT);
     await new Promise((r) => setTimeout(r, 20));
     expect(fatal).toEqual([]);
     queue.publish('MSH|2');
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); }, UNIT_WAIT);
   });
 });
 
@@ -301,9 +302,9 @@ describe('a delivery that throws', () => {
       if (calls === 1) throw new Error('dispatcher bug');
       return stored(calls);
     });
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); }, UNIT_WAIT);
     queue.publish('MSH|2');
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); }, UNIT_WAIT);
     expect(offered).toEqual(['MSH|1', 'MSH|1', 'MSH|2']);
     expect(JSON.stringify(log.errors)).not.toContain('MSH|1');
   });
@@ -321,9 +322,9 @@ describe('a delivery that throws', () => {
     receiver = new AmqpReceiver(config, throwingOnce, makeMockLogger().logger, 5);
     receiver.setDispatcher(p.dispatch);
     await receiver.onStart();
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); }, UNIT_WAIT);
     queue.publish('MSH|2');
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); }, UNIT_WAIT);
   });
 
   it('a start does not wait behind a dispatch that a halt left in hand, whose message stays with the broker', async () => {
@@ -335,11 +336,11 @@ describe('a delivery that throws', () => {
       if (offered.length === 1) return new Promise<Result<DispatchResult>>(() => undefined);
       return stored(offered.length);
     });
-    await vi.waitFor(() => { expect(offered).toHaveLength(1); });
+    await vi.waitFor(() => { expect(offered).toHaveLength(1); }, UNIT_WAIT);
     await receiver?.onHalt();
     await receiver?.onStart();
     queue.publish('MSH|2');
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|2']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|2']); }, UNIT_WAIT);
     expect(offered).toEqual(['MSH|1', 'MSH|2']);
   });
 });
@@ -358,7 +359,7 @@ describe('broker disconnect', () => {
       return stored(calls);
     };
     const { log } = await start(queue, dispatch);
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); }, UNIT_WAIT);
 
     expect(dropped).toBe(true);
     expect(offered.map((r) => [r.content, r.sourceMap['redelivered']])).toEqual([['MSH|1', false], ['MSH|1', true]]);
@@ -367,7 +368,7 @@ describe('broker disconnect', () => {
     expect(log.errors.some((e) => e.msg.includes('connection lost'))).toBe(true);
 
     queue.publish('MSH|2');
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1', 'MSH|2']); }, UNIT_WAIT);
   });
 
   // A cancelled consumer (queue deleted) or a closed channel (consumer_timeout)
@@ -376,13 +377,13 @@ describe('broker disconnect', () => {
     const queue = new FakeAmqpQueue();
     await start(queue, pipeline().dispatch);
     queue.cancel();
-    await vi.waitFor(() => { expect(queue.connectCount).toBe(2); });
+    await vi.waitFor(() => { expect(queue.connectCount).toBe(2); }, UNIT_WAIT);
     queue.cancel();
-    await vi.waitFor(() => { expect(queue.connectCount).toBe(3); });
+    await vi.waitFor(() => { expect(queue.connectCount).toBe(3); }, UNIT_WAIT);
     expect(queue.openConnections).toBe(1);
 
     queue.publish('MSH|1');
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['MSH|1']); }, UNIT_WAIT);
   });
 });
 
@@ -394,7 +395,7 @@ describe('stop and halt', () => {
     let entered = false;
     const held = new Promise<void>((resolve) => { release = resolve; });
     await start(queue, async () => { entered = true; await held; return stored(1); });
-    await vi.waitFor(() => { expect(entered).toBe(true); });
+    await vi.waitFor(() => { expect(entered).toBe(true); }, UNIT_WAIT);
     const stopping = receiver?.onStop();
     release?.();
     expect((await stopping)?.ok).toBe(true);
@@ -410,7 +411,7 @@ describe('stop and halt', () => {
     receiver = new AmqpReceiver(config, queue.consume, log.logger, 60_000);
     receiver.setDispatcher(async () => notStored('database unavailable'));
     await receiver.onStart();
-    await vi.waitFor(() => { expect(log.errors.length).toBe(1); });
+    await vi.waitFor(() => { expect(log.errors.length).toBe(1); }, UNIT_WAIT);
     await receiver.onStop();
     expect(queue.messages.map((m) => m.body)).toEqual(['MSH|1']);
     expect(queue.acked).toEqual([]);
@@ -449,7 +450,7 @@ describe('stop and halt', () => {
     expect((await receiver?.onHalt())?.ok).toBe(true);
     expect(queue.acked).toEqual([]);
     held.letGo(stored(1));
-    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); });
+    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); }, UNIT_WAIT);
 
     expect(queue.acked).toEqual(['MSH|1']);
     expect(queue.messages.map((m) => m.body)).toEqual(['MSH|2']);
@@ -464,7 +465,7 @@ describe('stop and halt', () => {
 
     await receiver?.onHalt();
     held.letGo(notStored('cancelled by the halt'));
-    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); });
+    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); }, UNIT_WAIT);
 
     expect(queue.messages.map((m) => [m.body, m.redelivered])).toEqual([['MSH|1', true]]);
     receiver = null;
@@ -480,7 +481,7 @@ describe('stop and halt', () => {
 
     await receiver?.onHalt();
     held.letGo(stored(1, DISPATCH_STATUS.ERROR));
-    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); });
+    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); }, UNIT_WAIT);
 
     expect(queue.deadLettered).toEqual(deadLettered);
     expect(queue.messages.map((m) => m.body)).toEqual(left);
@@ -515,7 +516,7 @@ describe('stop and halt', () => {
 
     await receiver?.onHalt();
     held.letGo({ ok: true, value: { messageId: 1, destinationFailed: true }, error: null });
-    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); });
+    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); }, UNIT_WAIT);
 
     expect(queue.acked).toEqual([]);
     expect(queue.messages.map((m) => m.body)).toEqual(['MSH|1']);
@@ -531,7 +532,7 @@ describe('stop and halt', () => {
     await receiver?.onHalt();
     expect((await stopping)?.ok).toBe(true);
     held.letGo(stored(1));
-    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); });
+    await vi.waitFor(() => { expect(queue.openConnections).toBe(0); }, UNIT_WAIT);
 
     expect(queue.acked).toEqual(['MSH|1']);
     receiver = null;
@@ -619,7 +620,7 @@ describe('charset', () => {
     receiver = new AmqpReceiver(config, consume, log.logger, 5);
     receiver.setDispatcher(p.dispatch);
     await receiver.onStart();
-    await vi.waitFor(() => { expect(queue.acked).toEqual(['x']); });
+    await vi.waitFor(() => { expect(queue.acked).toEqual(['x']); }, UNIT_WAIT);
     expect(p.offered[0]?.sourceMap['charsetError']).toContain('not valid UTF-8');
     const warning = log.warnings.find((w) => w.msg.includes('not valid UTF-8'));
     expect(warning).toBeDefined();

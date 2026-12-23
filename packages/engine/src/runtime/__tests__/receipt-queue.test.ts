@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Result } from '@galvanigraph/core-util';
 import { ReceiptQueue, type ReceiptQueueConfig } from '../receipt-queue.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value, error: null });
 const fail = <T>(message: string): Result<T> => ({ ok: false, value: null, error: new Error(message) }) as Result<T>;
@@ -35,12 +36,12 @@ describe('ReceiptQueue', () => {
     queue = h.queue;
     h.store.push(3, 1, 2);
     queue.start();
-    await vi.waitFor(() => { expect(h.ran).toEqual([1, 2, 3]); });
+    await vi.waitFor(() => { expect(h.ran).toEqual([1, 2, 3]); }, UNIT_WAIT);
 
     h.store.push(4);
     queue.wake();
 
-    await vi.waitFor(() => { expect(h.ran).toEqual([1, 2, 3, 4]); });
+    await vi.waitFor(() => { expect(h.ran).toEqual([1, 2, 3, 4]); }, UNIT_WAIT);
     expect(h.held).toEqual([]);
   });
 
@@ -52,7 +53,7 @@ describe('ReceiptQueue', () => {
 
     queue.start();
 
-    await vi.waitFor(() => { expect(h.ran).toHaveLength(250); });
+    await vi.waitFor(() => { expect(h.ran).toHaveLength(250); }, UNIT_WAIT);
     expect(h.ran).toEqual(all);
   });
 
@@ -69,7 +70,7 @@ describe('ReceiptQueue', () => {
 
     queue.start();
 
-    await vi.waitFor(() => { expect(h.ran).toEqual([1]); });
+    await vi.waitFor(() => { expect(h.ran).toEqual([1]); }, UNIT_WAIT);
   });
 
   it('runs one message at a time', async () => {
@@ -91,7 +92,7 @@ describe('ReceiptQueue', () => {
     queue.start();
     queue.start();
     queue.wake();
-    await vi.waitFor(() => { expect(h.ran).toEqual([1, 2, 3]); });
+    await vi.waitFor(() => { expect(h.ran).toEqual([1, 2, 3]); }, UNIT_WAIT);
     expect(most).toBe(1);
   });
 
@@ -108,7 +109,7 @@ describe('ReceiptQueue', () => {
     queue = h.queue;
     h.store.push(1, 2);
     queue.start();
-    await vi.waitFor(() => { expect(end).toBeDefined(); });
+    await vi.waitFor(() => { expect(end).toBeDefined(); }, UNIT_WAIT);
     let stopped = false;
     const stopping = queue.stop().then(() => { stopped = true; });
     await Promise.resolve();
@@ -119,7 +120,7 @@ describe('ReceiptQueue', () => {
     expect(h.ran).toEqual([1]);
 
     queue.start();
-    await vi.waitFor(() => { expect(h.ran).toEqual([1, 2]); });
+    await vi.waitFor(() => { expect(h.ran).toEqual([1, 2]); }, UNIT_WAIT);
   });
 
   it('runs nothing before it may begin, and nothing at all when it is stopped first', async () => {
@@ -143,17 +144,17 @@ describe('ReceiptQueue', () => {
     });
     queue = h.queue;
     queue.start();
-    await vi.waitFor(() => { expect(ran).toEqual([1, 2]); });
+    await vi.waitFor(() => { expect(ran).toEqual([1, 2]); }, UNIT_WAIT);
 
     store.push(3);
     queue.wake();
-    await vi.waitFor(() => { expect(ran).toEqual([1, 2, 3]); });
+    await vi.waitFor(() => { expect(ran).toEqual([1, 2, 3]); }, UNIT_WAIT);
     await queue.stop();
     queue.start();
     store.push(4);
     queue.wake();
 
-    await vi.waitFor(() => { expect(ran).toEqual([1, 2, 3, 4]); });
+    await vi.waitFor(() => { expect(ran).toEqual([1, 2, 3, 4]); }, UNIT_WAIT);
   });
 
   it('tries the same message again when it could not be read, waits longer each time, and says so once', async () => {
@@ -170,7 +171,7 @@ describe('ReceiptQueue', () => {
     queue = h.queue;
     h.store.push(1, 2);
     queue.start();
-    await vi.waitFor(() => { expect(tried).toEqual([1]); });
+    await vi.waitFor(() => { expect(tried).toEqual([1]); }, UNIT_WAIT);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(tried).toEqual([1, 1]);
     await vi.advanceTimersByTimeAsync(1_000);
@@ -194,7 +195,7 @@ describe('ReceiptQueue', () => {
     queue = h.queue;
     h.store.push(1);
     queue.start();
-    await vi.waitFor(() => { expect(h.held).toEqual(['no database']); });
+    await vi.waitFor(() => { expect(h.held).toEqual(['no database']); }, UNIT_WAIT);
     answer = 'throws';
     await vi.advanceTimersByTimeAsync(1_000);
     expect(h.held).toHaveLength(1);
@@ -204,14 +205,14 @@ describe('ReceiptQueue', () => {
 
     answer = 'fails';
     queue.wake();
-    await vi.waitFor(() => { expect(h.held).toEqual(['no database', 'no database']); });
+    await vi.waitFor(() => { expect(h.held).toEqual(['no database', 'no database']); }, UNIT_WAIT);
   });
 
   it('stops at once while it waits to try again', async () => {
     const h = harness({ unfinished: async () => fail('no database') });
     queue = h.queue;
     queue.start();
-    await vi.waitFor(() => { expect(h.held).toHaveLength(1); });
+    await vi.waitFor(() => { expect(h.held).toHaveLength(1); }, UNIT_WAIT);
 
     await queue.stop();
 

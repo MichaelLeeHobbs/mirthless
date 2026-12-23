@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { UNIT_LIMIT_MS, UNIT_WAIT_MS } from '../test-limits.js';
 
 export default defineConfig({
   test: {
@@ -6,10 +7,9 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     passWithNoTests: true,
-    // For a test that hangs. None relies on failing sooner (D-540).
-    testTimeout: 120_000,
+    testTimeout: UNIT_LIMIT_MS,
     // Vitest's own is one second, which three images took on a busy host (#736).
-    expect: { poll: { timeout: 30_000 } },
+    expect: { poll: { timeout: UNIT_WAIT_MS } },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

@@ -4,12 +4,6 @@
  */
 export const ROUTE_TREE_LOAD_MS = 180_000;
 
-/** Any unit test, for one that hangs. None relies on failing sooner, but for those about a time limit, which set their own (D-540). */
-export const UNIT_LIMIT_MS = 120_000;
-
-/** One `expect.poll` of a unit test. Below the limit above, so that a miss says what waited. */
-export const UNIT_WAIT_MS = 30_000;
-
 /**
  * Any test or hook of the integration suite. None relies on failing sooner, and on a busy host one
  * that takes a second alone went past 30 s (#405).

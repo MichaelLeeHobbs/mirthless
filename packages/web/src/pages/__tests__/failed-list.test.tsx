@@ -31,6 +31,7 @@ import { RevisionHistoryDialog } from '../../components/channels/RevisionHistory
 import { AccessRecords } from '../../components/events/AccessRecords.js';
 import { DeletedChannelsSection } from '../../components/system/DeletedChannelsSection.js';
 import { LogViewer } from '../../components/system/LogViewer.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const AT = '2026-10-27T12:00:00Z';
 const ROW = 'the-one-row';
@@ -166,7 +167,7 @@ const row = async (): Promise<readonly HTMLElement[]> => vi.waitFor(() => {
   const found = [...screen.queryAllByText(new RegExp(`${ROW}|4711`)), ...screen.queryAllByDisplayValue(ROW)];
   expect(found.length).toBeGreaterThan(0);
   return found;
-});
+}, UNIT_WAIT);
 const refetch = (): Promise<void> => act(async () => { await client.refetchQueries({ type: 'active' }); });
 const NOTHING = /\b0 entries|of 0\b/;
 
