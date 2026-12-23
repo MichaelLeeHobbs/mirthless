@@ -37,7 +37,11 @@ describe('the backup pages and scripts', () => {
     expect(pages.some((page) => page.includes('upgrade-notes')), 'the notes in the folder are read too').toBe(true);
     expect(commands).toEqual([]);
     expect(blocks).toEqual([]);
-    expect(readRepoFile('docker/backup.sh')).toMatch(/^docker exec "\$container" pg_dump /m);
+  });
+
+  it('dump the whole database: an option of pg_dump could leave out messages, content or attachments without a word', () => {
+    const dumps = readRepoFile('docker/backup.sh').split(/\r?\n/).filter((line) => line.includes('pg_dump '));
+    expect(dumps).toEqual(['docker exec "$container" pg_dump -U "${POSTGRES_USER:-galvanigraph}" -d "${POSTGRES_DB:-galvanigraph}" -F c > "$file.partial"']);
   });
 
   it('check a dump with the version of Postgres that wrote it', () => {

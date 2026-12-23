@@ -83,6 +83,7 @@ describe('MessageExportService.collect', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.rows[0]!.content).toBe('MSH|^~\\&|RAW');
+    expect(result.value.rows[0]!.attachments).toEqual([]);
   });
 
   it('returns an empty result set when no messages match', async () => {
@@ -146,8 +147,18 @@ describe('MessageExportService.toCsv', () => {
     const csv = MessageExportService.toCsv(data([
       { messageId: 1, correlationId: 'c1', receivedAt: '2026-01-01T00:00:00.000Z', processed: true, statuses: 'x', content: 'MSH|raw' },
     ]), true);
-    expect(csv.split('\r\n')[0]).toBe('messageId,correlationId,receivedAt,processed,statuses,content');
-    expect(csv).toContain('MSH|raw');
+    expect(csv.split('\r\n')).toEqual([
+      'messageId,correlationId,receivedAt,processed,statuses,content,attachments',
+      '1,c1,2026-01-01T00:00:00.000Z,true,x,MSH|raw,', '',
+    ]);
+  });
+
+  it('holds the attachments of a message in one field, as JSON', () => {
+    const attachments = [{ id: 'a-1', mimeType: 'application/pdf', size: 3, content: 'JVBE' }];
+    const csv = MessageExportService.toCsv(data([{ messageId: 1, correlationId: 'c1', receivedAt: '2026-01-01T00:00:00.000Z', processed: true, statuses: 'x', content: 'MSH|raw', attachments }]), true);
+
+    const field = csv.split('\r\n')[1]!.split('MSH|raw,')[1]!;
+    expect(JSON.parse(field.slice(1, -1).replaceAll('""', '"'))).toEqual(attachments);
   });
 
   it('returns header-only CSV when there are no rows', () => {
@@ -166,6 +177,7 @@ describe('MessageExportService.toJson', () => {
     expect(parsed[0]!['messageId']).toBe(3);
     expect(parsed[0]!['statuses']).toBe('Dest(1)=QUEUED');
     expect(parsed[0]!['content']).toBeUndefined();
+    expect(parsed[0]).not.toHaveProperty('attachments');
   });
 
   it('includes content only when requested', () => {
@@ -174,5 +186,14 @@ describe('MessageExportService.toJson', () => {
     ]), true);
     const parsed = JSON.parse(json) as Record<string, unknown>[];
     expect(parsed[0]!['content']).toBe('raw');
+    expect(parsed[0]!['attachments']).toEqual([]);
+  });
+
+  it('includes the attachments with the content', () => {
+    const attachments = [{ id: 'a-1', mimeType: null, size: 3, content: 'abc' }];
+    const json = MessageExportService.toJson(data([
+      { messageId: 3, correlationId: 'c3', receivedAt: '2026-01-01T00:00:00.000Z', processed: false, statuses: 'x', content: 'raw', attachments },
+    ]), true);
+    expect(JSON.parse(json)).toMatchObject([{ attachments }]);
   });
 });
