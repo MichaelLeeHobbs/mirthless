@@ -113,7 +113,7 @@ interface SourceConnectorRuntime extends ConnectorLifecycle {
 | CPI-SRC-16 | When `DispatchResult.status` (the outcome after the channel's response mode) is `ERROR`, a source shall not answer success to a sender waiting for that result, and shall leave a file or email in place, unless CONN-FILE-09 applies. | P1 | Test | Proposed |
 | CPI-SRC-17 | A source shall not dispatch again by itself, also after a restart, an input recorded with an error, and shall mark its database row, commit its offset or reject it without requeue. | P1 | Test | Proposed |
 | CPI-SRC-18 | On `{ ok: false }` a source shall not acknowledge, commit, delete, move or mark its input, and shall offer it again, tell the waiting sender it failed (MLLP `AE`, the HTTP `errorStatusCode`, a C-STORE failure), or, for a JAVASCRIPT source, call `reportError`. | P1 | Test | Proposed |
-| CPI-SRC-19 | A source that decodes bytes to text shall, on a byte it cannot decode, refuse the input when a sender waits, unless CONN-SRC-12 applies, and otherwise dispatch it with `sourceMap.charsetError` set to the reason. | P1 | Test | Proposed |
+| CPI-SRC-19 | A source that decodes bytes to text shall, on a byte it cannot decode, refuse the input when it is an HTTP source, unless CONN-SRC-12 applies, and otherwise dispatch it with `sourceMap.charsetError` set to the reason. | P1 | Test | Proposed |
 | CPI-SRC-20 | A source shall give the acceptance CONN-SRC-01 names only after the dispatcher resolved ok, except as CONN-DCM-12 says. | P1 | Test | Proposed |
 | CPI-SRC-21 | A source set to binary shall give `content` as base64 of the exact bytes with `sourceMap.contentEncoding` `base64`, and a destination set to binary shall write the decoded bytes and fail the send on invalid base64. | P2 | Test | Proposed |
 
@@ -127,7 +127,7 @@ interface SourceConnectorRuntime extends ConnectorLifecycle {
 - CPI-SRC-08: source: D-266 ("one message at a time"), `tcp-mllp-receiver.ts` ("HL7 senders assume strict sequential request/response"). Today an MLLP connection goes on reading and holds parsed messages in memory behind the one in hand. HTTP requests are not an ordered stream.
 - CPI-SRC-09: source: D-271, `giveUp` in the Kafka and AMQP receivers, `DEFAULT_MAX_STORE_ATTEMPTS` in `packages/core-models/src/schemas/queue-connector.schema.ts`. Polled file, email and database sources retry at every poll without a limit and do not stop.
 - CPI-SRC-10: source: D-271, `stopAfterSourceFailure` in `packages/server/src/engine.ts`.
-- CPI-SRC-11: source: D-334 (an HTTP body that is not valid in its charset gets 415), `toRawMessage` in the Kafka and AMQP receivers (`charsetError`); README Purpose ("never be ... corrupted without someone being told"). Today TCP_MLLP, FILE, SFTP and EMAIL decode without checking.
+- CPI-SRC-11: source: D-334 (an HTTP body that is not valid in its charset gets 415), `toRawMessage` in the Kafka and AMQP receivers (`charsetError`); README Purpose ("never be ... corrupted without someone being told"). TCP_MLLP, FILE and SFTP flag since D-483; EMAIL loses no byte (D-388).
 - CPI-SRC-12: source: srs-debate 2026-11-24, finding C3 (Contractor 2, Customer 2, Scope 5, Tester). Replaces CPI-SRC-09: when this row is accepted, that row becomes Superseded by CPI-SRC-12.
 - CPI-SRC-13: source: srs-debate 2026-11-24, finding C3 (Tester).
 - CPI-SRC-14: source: srs-debate 2026-11-24, finding C4 (Contractor 3; Customer and Scope agree). Today `setHealthHandler` raises the alert, for polls and connections only, and the engine holds back the repeats (D-391); it records no event.
