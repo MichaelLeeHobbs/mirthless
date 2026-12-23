@@ -1,8 +1,10 @@
 import type { Request, Response } from 'express';
 import type { Result } from 'stderr-lib';
-import type { CreateTestCaseInput, ReplaceTestCaseInput, RunTestCasesInput, RunTestCasesQuery, TryTestCaseInput } from '@galvanigraph/core-models';
+import { AUDIT_ACTION, holdsPermission, type CreateTestCaseInput, type ReplaceTestCaseInput, type ReplayedMessage, type ReplayInput, type RunTestCasesInput, type RunTestCasesQuery, type TryTestCaseInput } from '@galvanigraph/core-models';
+import { ChannelReplayService, type MapsToRead } from '../services/channel-replay.service.js';
 import { ChannelTestCaseService } from '../services/channel-test-case.service.js';
 import { ChannelTestService } from '../services/channel-test.service.js';
+import { recordReadBestEffort, recordReadOrRefuse } from '../lib/audited-read.js';
 import { auditContext, errorResponse, mapErrorToStatus, untilCallerLeaves } from '../lib/controller-helpers.js';
 import { junitReport } from '../lib/junit-report.js';
 import logger from '../lib/logger.js';
@@ -21,6 +23,33 @@ function answer<T>(req: Request, res: Response, result: Result<T>, what: string,
   res.status(status).json({ success: true, data: result.value ?? null });
 }
 
+function mapsToRead(req: Request): MapsToRead {
+  const held = req.user?.permissions;
+  return { configuration: holdsPermission(held, 'config_map:read'), globalMap: holdsPermission(held, 'global_map:read') };
+}
+
+/** The scripts of a saved channel get the maps, and what they make of them is in the answer. */
+function recordMapReads(req: Request): void {
+  const { configuration, globalMap } = mapsToRead(req);
+  const channelId = channelOf(req);
+  for (const [action, isRead] of [[AUDIT_ACTION.CONFIG_MAP_READ, configuration], [AUDIT_ACTION.GLOBAL_MAP_READ, globalMap]] as const) {
+    if (isRead) recordReadBestEffort(req, { action, channelId, attributes: { replay: true }, dedupe: { key: `${action}|replay|${channelId}`, ids: [] } });
+  }
+}
+
+/** Also a message that was not run was read, but for one that was not reached. */
+function recordReplay(req: Request, res: Response, messages: readonly ReplayedMessage[]): Promise<boolean> {
+  const read = messages.filter((m) => m.receivedAt !== null);
+  if (read.length > 0) recordMapReads(req);
+  const count = (verdict: ReplayedMessage['verdict']): number => messages.filter((m) => m.verdict === verdict).length;
+  return recordReadOrRefuse(req, res, {
+    action: AUDIT_ACTION.MESSAGES_REPLAYED, channelId: channelOf(req), rows: read.length,
+    attributes: {
+      messageIds: read.map((m) => m.messageId), same: count('SAME'), differs: count('DIFFERS'), notComparable: count('NOT_COMPARABLE'), notRun: count('NOT_RUN'),
+    },
+  });
+}
+
 export class ChannelTestController {
   static async try(req: Request, res: Response): Promise<void> {
     answer(req, res, await ChannelTestService.try(channelOf(req), req.body as TryTestCaseInput, auditContext(req), untilCallerLeaves(res)), 'Channel test');
@@ -35,6 +64,18 @@ export class ChannelTestController {
       return;
     }
     answer(req, res, result, 'Run of test cases');
+  }
+
+  static async replay(req: Request, res: Response): Promise<void> {
+    const result = await ChannelReplayService.replay(channelOf(req), req.body as ReplayInput, mapsToRead(req), untilCallerLeaves(res));
+    if (result.ok && !await recordReplay(req, res, result.value.messages)) return;
+    answer(req, res, result, 'Replay of messages');
+  }
+
+  static async replayOne(req: Request, res: Response): Promise<void> {
+    const result = await ChannelReplayService.replayOne(channelOf(req), Number(req.params['msgId']), mapsToRead(req), untilCallerLeaves(res));
+    if (result.ok && !await recordReplay(req, res, [result.value.message])) return;
+    answer(req, res, result, 'Replay of a message');
   }
 
   static async list(req: Request, res: Response): Promise<void> {

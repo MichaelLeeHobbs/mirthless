@@ -5,12 +5,13 @@ import type { MessageStorageMode } from '@galvanigraph/core-models';
 import type { Result } from 'stderr-lib';
 import { isReadOnlyContent, shouldStoreContent, shownNul } from '../lib/storage-mode.js';
 
-/** A script and a template can read it. */
+/** Of a case. A script and a template can read it. */
 export const TEST_MESSAGE_ID = 1;
 
 export interface CaseStoreConfig {
   readonly messageStorageMode: MessageStorageMode;
   readonly encryptData: boolean;
+  readonly messageId: number;
   readonly correlationId: string;
 }
 
@@ -45,7 +46,7 @@ export class CaseStore implements MessageStore {
   }
 
   createMessage(): ReturnType<MessageStore['createMessage']> {
-    return Promise.resolve(ok({ messageId: TEST_MESSAGE_ID, correlationId: this.config.correlationId }));
+    return Promise.resolve(ok({ messageId: this.config.messageId, correlationId: this.config.correlationId }));
   }
 
   createConnectorMessage(_channelId: string, _messageId: number, metaDataId: number, _name: string, status: string): Promise<Result<void>> {
@@ -92,7 +93,7 @@ export class CaseStore implements MessageStore {
   dequeue(channelId: string, metaDataId: number): Promise<Result<readonly unknown[]>> {
     if (this.statuses.get(metaDataId) !== 'QUEUED') return Promise.resolve(ok([]));
     this.statuses.set(metaDataId, 'PENDING');
-    return Promise.resolve(ok([{ channelId, messageId: TEST_MESSAGE_ID, metaDataId, sendAttempts: 0 }]));
+    return Promise.resolve(ok([{ channelId, messageId: this.config.messageId, metaDataId, sendAttempts: 0 }]));
   }
 
   release(_channelId: string, _messageId: number, metaDataId: number, newStatus: string): Promise<Result<void>> {

@@ -32,7 +32,7 @@ The protected record of who signed in, who was refused, who saw patient data, an
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| AUD-PHI-01 | Before anything is sent to the caller, the system shall record each message search in one channel or across channels, message view, message export, attachment download, message sent from the console, test run of a script or a channel that returns a result, event export and backup download. | P1 | Test | Proposed |
+| AUD-PHI-01 | Before anything is sent to the caller, the system shall record each message search in one channel or across channels, message view, message export, comparison of stored messages, attachment download, message sent from the console, test run of a script or a channel that returns a result, event export and backup download. | P1 | Test | Proposed |
 | AUD-PHI-02 | When a record AUD-PHI-01 requires cannot be written within 2 seconds, the system shall refuse the request, send none of the data, and offer no way to go on without the record. | P1 | Test | Proposed |
 | AUD-PHI-03 | The record of a search shall hold the search term as typed, the filters, the total found and the identifier of every message returned, and the record of an export the identifier of every message exported. | P1 | Test | Proposed |
 | AUD-PHI-04 | When a person repeats the same search page or message view within 15 minutes, the system may omit a new record only if every message returned was already recorded for that person and read, and shall otherwise record the newly shown identifiers at once. | P1 | Test | Proposed |
@@ -41,7 +41,7 @@ The protected record of who signed in, who was refused, who saw patient data, an
 | AUD-PHI-07 | The system shall record an API key's read of collection records before sending them, and shall refuse the read when the record cannot be written. | P1 | Test | Proposed |
 | AUD-PHI-08 | The system shall count each audit record that was lost because its write failed, and shall show administrators that count since the server started. | P2 | Test | Proposed |
 
-- AUD-PHI-01: source: D-312, D-318; docs/user/capabilities.md "Audit access to message content (PHI)" (Partial) and "Search across channels" (Yes); docs/user/access-control.md "Where PHI and secrets can leave" and "What is recorded".
+- AUD-PHI-01: source: D-312, D-318, D-607; docs/user/capabilities.md "Audit access to message content (PHI)" (Partial) and "Search across channels" (Yes); docs/user/access-control.md "Where PHI and secrets can leave" and "What is recorded".
 - AUD-PHI-02: source: D-312; docs/user/access-control.md "What is recorded" and "Exports and backups need a reason". Conflict: D-144 made these records never block a read; D-312 is later and kept.
 - AUD-PHI-03: source: D-312, D-317; docs/user/access-control.md "What is recorded". The term may itself be patient data, which is why AUD-USE-05 limits who reads it (D-312).
 - AUD-PHI-04: source: D-312, D-317; docs/user/access-control.md "What is recorded". Not drafted: docs/design/20-rbac-access-plan.md section 6 also drops a caller's remembered reads when their access changes, which no later decision mentions and the code does not do.

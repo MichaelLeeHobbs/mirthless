@@ -113,7 +113,7 @@ export type RunTestCasesInput = z.output<typeof runTestCasesSchema>;
 export interface TestDifference {
   /** Of the destination, or null for the channel as a whole. */
   readonly metaDataId: number | null;
-  /** `status`, `content`, `response` or `variables.<name>` of a destination, `variables` when none of them can be read, or `destination` when the channel has none of that number; `outcome`, `reply.status`, `reply.response` or `metadata.<name>` of the channel. */
+  /** `status`, `content`, `response` or `variables.<name>` of a destination, `variables` when none of them can be read, or `destination` when the channel has none of that number; `outcome`, `reply.status`, `reply.response` or `metadata.<name>` of the channel. A replay has also `error`, and `calls` and `reply.queued` of the channel. */
   readonly what: string;
   readonly expected: unknown;
   readonly actual: unknown;

@@ -222,6 +222,9 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   // One sample message for every script's test run on this page; memory only (PHI).
   const [sampleMessage, setSampleMessage] = useState('');
   const mayRun = mayWrite === true;
+  const mayReadMessages = id === undefined ? false : may(PERMISSION.MESSAGES_READ, id);
+  const replayRefusal = mayWrite === true && mayReadMessages === true ? '' : writeRefusal(mayWrite, true, groupsError !== null, 'test this channel')
+    || refusedOnChannel(PERMISSION.MESSAGES_READ, mayReadMessages, groupsError !== null, 'read its messages') || CHECKING_ACCESS;
   const runRefusal = writeRefusal(mayWrite, isEditMode, groupsError !== null, 'run a script of this channel');
   const testSample = useMemo(
     () => ({
@@ -791,6 +794,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
                 id: channel.id, revision: channel.revision, destinations: channel.destinations, isHl7: channel.inboundDataType === 'HL7V2',
                 writeRefusal: mayWrite === true ? '' : writeRefusal(mayWrite, true, groupsError !== null, 'test this channel') || CHECKING_ACCESS,
                 runRefusal: mayRunTests === true ? '' : mayRunTests === false ? 'Requires channels:write or channels:deploy permission on this channel' : refusedOnChannel(PERMISSION.CHANNELS_DEPLOY, undefined, groupsError !== null, 'test this channel') || CHECKING_ACCESS,
+                replayRefusal,
               }}
               hasUnsavedChanges={isDirty}
               onDirtyChange={setTestsDirty}

@@ -565,6 +565,22 @@ export const TEST_CASES_RUN = {
   ],
 };
 
+const replayed = (messageId, verdict, more = {}) => ({ messageId, receivedAt: ago(2 + (48213 - messageId) * 7), verdict, reasons: [], differences: [], asStored: true, durationMs: 240, ...more });
+const REPLAYED_DIFFERENCES = [
+  { metaDataId: 1, what: 'content', expected: TEST_SENT, actual: TEST_SENT.replace('0000004821', '4821') },
+  { metaDataId: 1, what: 'variables.mrn', expected: '0000004821', actual: '4821' },
+];
+const DIFFERENT = replayed(48211, 'DIFFERS', { differences: REPLAYED_DIFFERENCES.map(({ metaDataId, what }) => ({ metaDataId, what })) });
+const REPLAYED_VERSIONS = { deployedRevision: 6, savedRevision: 7, settingsChanged: [1] };
+export const REPLAY = {
+  ...REPLAYED_VERSIONS,
+  messages: [
+    replayed(48213, 'SAME'), replayed(48212, 'NOT_COMPARABLE', { reasons: ['CALL'], asStored: null }), DIFFERENT,
+    ...Array.from({ length: 17 }, (_, i) => replayed(48210 - i, 'SAME')),
+  ],
+};
+export const REPLAYED_MESSAGE = { ...REPLAYED_VERSIONS, message: DIFFERENT, differences: REPLAYED_DIFFERENCES, deployed: testResult, saved: testResult };
+
 const page = (data) => ({ data, pagination: { page: 1, pageSize: 25, total: data.length, totalPages: 1 } });
 
 /** The `data` to answer a GET with; `undefined` answers an empty list. */

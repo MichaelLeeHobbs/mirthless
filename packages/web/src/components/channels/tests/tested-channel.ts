@@ -18,6 +18,8 @@ export interface TestedChannel {
   readonly writeRefusal: string;
   /** Why they may not run the saved ones; empty when they may. */
   readonly runRefusal: string;
+  /** Why they may not run stored messages; empty when they may. */
+  readonly replayRefusal: string;
 }
 
 export function destinationName(destinations: readonly TestedChannelDestination[], metaDataId: number): string {

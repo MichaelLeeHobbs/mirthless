@@ -9,42 +9,16 @@ import Typography from '@mui/material/Typography';
 import DeleteIcon from '@mui/icons-material/Delete';
 import type { TestDifference } from '@galvanigraph/core-models';
 import { humanize } from '../../../lib/format.js';
-import { toLf } from '../../../lib/line-ends.js';
 import { canExpect, checkLabel, choicesFor, withoutCheck, withValue, type TestCheck } from '../../../lib/test-case-form.js';
-import { FONT_FAMILY_MONO } from '../../../styles/tokens.js';
 import { StatusDot } from '../../common/StatusChip.js';
-import { CodeDiffEditor } from '../../editors/CodeDiffEditor.js';
-import { CaseText, textLanguage } from './CaseText.js';
+import { CaseText } from './CaseText.js';
 import { destinationName, type TestedChannelDestination } from './tested-channel.js';
-
-const LONG: ReadonlySet<string> = new Set(['content', 'response', 'reply.response']);
-
-const hasLineEnd = (value: unknown): boolean => typeof value === 'string' && /[\r\n]/.test(value);
-
-/** Text in quotes, so that a space at its end and a number are told from it. */
-function shown(value: unknown): string {
-  return value === null || value === undefined ? 'nothing' : JSON.stringify(value);
-}
+import { isLongValue, MONO, shownValue, TextDiff } from './ValueDiff.js';
 
 function cameOut({ what, expected, actual }: TestDifference): string {
   if (typeof actual === 'string' && choicesFor(what) !== null) return humanize(actual);
   const isOtherType = typeof expected === 'string' && (typeof actual === 'number' || typeof actual === 'boolean');
-  return isOtherType ? `${shown(actual)}, which is a ${typeof actual} and not text` : shown(actual);
-}
-
-const MONO = { fontFamily: FONT_FAMILY_MONO, fontSize: 12.5, overflowWrap: 'anywhere' } as const;
-
-const END_NAMES: Readonly<Record<string, string>> = { '\r': 'CR', '\n': 'LF', '\r\n': 'CRLF' };
-
-function endsOf(text: string): string {
-  const ends = [...new Set(text.match(/\r\n|\r|\n/g))].map((end) => END_NAMES[end] ?? end);
-  return ends.length === 0 ? 'no line end' : ends.join(' and ');
-}
-
-/** An editor shows every line end alike. */
-function LineEndNote({ expected, actual }: { readonly expected: string; readonly actual: string }): ReactNode {
-  if (toLf(expected) !== toLf(actual)) return null;
-  return <Typography variant="body2" sx={{ mt: 0.5 }}>Only the line ends differ: expected {endsOf(expected)}, came out {endsOf(actual)}.</Typography>;
+  return isOtherType ? `${shownValue(actual)}, which is a ${typeof actual} and not text` : shownValue(actual);
 }
 
 interface ValueProps {
@@ -70,15 +44,7 @@ function LongValue({ label, check, difference, onChange, isEditing, onEdit }: Lo
   const isDiff = typeof actual === 'string' && !isEditing;
   return (
     <>
-      {isDiff ? (
-        <>
-          <CodeDiffEditor
-            label={`${label}, expected and came out`} originalLabel="− Expected" modifiedLabel="+ Came out"
-            original={value} modified={actual} language={textLanguage(value)} height="200px"
-          />
-          <LineEndNote expected={value} actual={actual} />
-        </>
-      ) : null}
+      {isDiff ? <TextDiff label={label} before={value} after={actual} names={['Expected', 'Came out']} /> : null}
       {isEditing ? <CaseText label={label} showLabel={false} value={value} onChange={onChange} /> : null}
       {!isDiff && !isEditing ? <Typography variant="body2" noWrap sx={{ ...MONO, overflow: 'hidden' }}>{value === '' ? 'empty' : value}</Typography> : null}
       {typeof actual === 'string' ? null : <CameOut difference={difference} />}
@@ -93,7 +59,7 @@ function Value(props: ValueProps): ReactNode {
   // Here, so that a text that loses its last line end stays in the editor it is typed in.
   const [isEditing, setEditing] = useState(false);
   // A field of one line drops the line ends of its text.
-  const isLong = isEditing || LONG.has(what) || hasLineEnd(value) || hasLineEnd(difference?.actual);
+  const isLong = isEditing || isLongValue(what, value, difference?.actual);
   if (typeof value === 'string' && isLong) return <LongValue {...props} check={{ ...check, value }} isEditing={isEditing} onEdit={setEditing} />;
   const choices = choicesFor(what);
   return (
@@ -105,7 +71,7 @@ function Value(props: ValueProps): ReactNode {
         >
           {choices?.map((choice) => <MenuItem key={choice} value={choice}>{humanize(choice)}</MenuItem>)}
         </TextField>
-      ) : <Typography variant="body2" sx={MONO}>{shown(value)}</Typography>}
+      ) : <Typography variant="body2" sx={MONO}>{shownValue(value)}</Typography>}
       <CameOut difference={difference} />
     </>
   );
