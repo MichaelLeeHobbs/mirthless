@@ -44,6 +44,14 @@ const HARMLESS: Readonly<Record<Exclude<DatabaseVendor, 'sqlserver'>, ReadonlySe
  * JSON make one value of all rows, which the limit of a poll would cut. A sign is what `codeOnly` did not recognise.
  */
 const SQLSERVER_DOUBTS = /\bnext\s+value\s+for\b|\bopen(?:query|rowset|datasource)\b|\bfor\s+(?:xml|json|browse)\b|['"[\]]|\/\*|\*\//i;
+const CAN_CHANGE = /\bnext\s+value\s+for\b|\bopen(?:query|rowset|datasource)\s*\(/i;
+
+/** Whether a text for SQL Server starts as a query, and has nothing that changes something from inside one. */
+export function isReadingSelect(query: string): boolean {
+  const code = codeOnly(query, DATABASE_VENDOR.SQLSERVER);
+  return /^[\s;(]*(?:select|with)\b/i.test(code) && !CAN_CHANGE.test(code);
+}
+
 /** A SELECT that sets variables gives no rows. */
 const QUERY_STATEMENT = /^[\s(]*(?:with|select(?!\s+(?:(?:all|distinct)\s+)?(?:top\s*(?:\([^()]*\)|\d+)\s*(?:percent\s+)?)?@[\w$#@]+\s*[-+*/%&|^]?=))\b/i;
 

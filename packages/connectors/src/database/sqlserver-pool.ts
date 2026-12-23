@@ -1,6 +1,6 @@
-import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
+import { plural, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DatabasePool, PoolConfig, QueryResult, ReadingTx, TakingTx, TxQuery } from './connection-pool.js';
-import { readsOnly } from './reads-only.js';
+import { isReadingSelect, readsOnly } from './reads-only.js';
 import { SqlServerLink } from './sqlserver-link.js';
 import { readValuesExactly } from './sqlserver-values.js';
 
@@ -13,7 +13,7 @@ const SNAPSHOT_STATE = 'SELECT snapshot_isolation_state AS state FROM sys.databa
 const NO_SNAPSHOT_THERE = '3952';
 /** What the server answers when it opens no cursor, because the text is not one SELECT, or ends in FOR XML or FOR JSON. */
 const NO_CURSOR: ReadonlySet<unknown> = new Set(['16937', '16938', '6819', '13602']);
-const ONE_SELECT = 'SQL Server refused the query of a read-only data source, which takes one SELECT: no procedure, no other statement, and FOR JSON or FOR XML only in a subquery. Mark the data source read-write for anything else';
+const ONE_SELECT = 'A read-only data source on SQL Server takes one SELECT: no procedure, no other statement, no NEXT VALUE FOR, no OPENQUERY, OPENROWSET or OPENDATASOURCE, and FOR JSON or FOR XML only in a subquery. Mark the data source read-write for anything else';
 
 /** The server ends the transaction of a read with its rollback, whatever the query was. */
 type End = 'COMMIT' | 'ROLLBACK';
@@ -31,7 +31,7 @@ const vendor = 'sqlserver';
  */
 async function first(link: SqlServerLink, sql: string, limit: number): Promise<QueryResult['rows']> {
   const rows: Record<string, unknown>[] = [];
-  for await (const part of link.cursor(sql, [], 'FAST_FORWARD', limit)) {
+  for await (const part of link.cursor(sql, [], { kind: 'FAST_FORWARD', size: limit })) {
     rows.push(...part.slice(0, limit - rows.length));
     if (rows.length === limit) break;
   }
@@ -40,7 +40,7 @@ async function first(link: SqlServerLink, sql: string, limit: number): Promise<Q
 
 /** What is no plain SELECT has no cursor, and is read whole. */
 async function* batches(link: SqlServerLink, tx: TxQuery, sql: string): AsyncGenerator<QueryResult['rows']> {
-  if (readsOnly(sql, vendor)) yield* link.cursor(sql, [], 'STATIC', BATCH_ROWS);
+  if (readsOnly(sql, vendor)) yield* link.cursor(sql, [], { kind: 'STATIC', size: BATCH_ROWS });
   else yield (await tx.query(sql, [])).rows;
 }
 
@@ -82,6 +82,7 @@ export class SqlServerPool implements DatabasePool {
   }
 
   private async take(): Promise<SqlServerLink> {
+    const since = performance.now();
     for (;;) {
       const { config } = this;
       if (config === null) throw new Error('Pool not initialized — call create() first');
@@ -92,9 +93,24 @@ export class SqlServerPool implements DatabasePool {
       } else if (this.size < config.maxConnections) {
         return this.open(config);
       } else {
-        await new Promise<void>((resolve) => { this.waiting.push(resolve); });
+        await this.freed(config.connectionTimeoutMs, since);
       }
     }
+  }
+
+  /** Not longer than it may take to connect, as pg's pool: whoever asked may have given up, and tried again elsewhere. */
+  private async freed(limitMs: number, since: number): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const wake = (): void => {
+        clearTimeout(late);
+        resolve();
+      };
+      const late = setTimeout(() => {
+        this.waiting = this.waiting.filter((waiting) => waiting !== wake);
+        reject(new Error(`No connection came free within ${plural(limitMs / 1_000, 'second')}, so the statement was not run`));
+      }, limitMs - (performance.now() - since));
+      this.waiting.push(wake);
+    });
   }
 
   private async open(config: PoolConfig): Promise<SqlServerLink> {
@@ -159,14 +175,15 @@ export class SqlServerPool implements DatabasePool {
   }
 
   async scanReadOnly<T>(sql: string, fn: (rows: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>> {
-    return this.inTransaction('READ COMMITTED', 'ROLLBACK', (_tx, link) => fn(link.cursor(sql, [], 'STATIC', BATCH_ROWS)));
+    return this.inTransaction('READ COMMITTED', 'ROLLBACK', (_tx, link) => fn(link.cursor(sql, [], { kind: 'STATIC', size: BATCH_ROWS })));
   }
 
   /** The server opens a cursor for a SELECT only, so `COMMIT; DELETE FROM t` cannot end the transaction and write. */
   async queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>> {
+    if (!isReadingSelect(sql)) return { ok: false, value: null, error: stderr(new Error(ONE_SELECT)) };
     const result = await this.inTransaction('READ COMMITTED', 'ROLLBACK', async (_tx, link) => {
       const rows: Record<string, unknown>[] = [];
-      for await (const batch of link.cursor(sql, params, 'FAST_FORWARD', BATCH_ROWS)) for (const row of batch) rows.push(row);
+      for await (const batch of link.cursor(sql, params, { kind: 'FAST_FORWARD', size: BATCH_ROWS, inAllMs: this.config?.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS })) for (const row of batch) rows.push(row);
       return { rows, rowCount: rows.length };
     });
     if (result.ok || !NO_CURSOR.has((result.error as { readonly code?: unknown }).code)) return result;
