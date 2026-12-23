@@ -114,7 +114,7 @@ These are methods of an HL7 v2 message: `msg`, `tmp` or what `parseHL7` gives.
 
 `getRaw` is right for "is there anything in it": `get('OBX.5')` is the first component only, which is empty in `^application^pdf^Base64^...`.
 
-A **segment** has `name`, `get`, `getRaw`, `getText`, `set`, `setText` and `delete`, which work as [those of the message](scripting-api.md#hl7-helpers). Its paths have the name of the segment and no number: `obx.get('OBX.5.1')`. `obx.repetitions('OBX.5')` gives the repetitions of a field, and `obx.remove()` takes the segment out of the message. It stays the same segment when others are put in or removed.
+A **segment** has `name`, `get`, `getRaw`, `getText`, `isNull`, `set`, `setText`, `setNull` and `delete`, which work as [those of the message](scripting-api.md#hl7-helpers). Its paths have the name of the segment and no number: `obx.get('OBX.5.1')`. `obx.repetitions('OBX.5')` gives the repetitions of a field, and `obx.remove()` takes the segment out of the message. It stays the same segment when others are put in or removed.
 
 A **repetition** has the same calls but `delete`, with the paths of its field: `id.get('PID.3.5')`.
 
