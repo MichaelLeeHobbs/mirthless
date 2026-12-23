@@ -51,6 +51,7 @@ export interface StartupDeps {
   readonly startPrunerScheduler: () => Promise<Result<void>>;
   /** Before a channel runs a script. */
   readonly applySettings: () => Promise<void>;
+  readonly recordCutShortAlerts: () => Promise<Result<void>>;
   readonly redeployChannels: () => Promise<Result<void>>;
   readonly ensureAuditPartitions: () => Promise<Result<void>>;
   readonly deleteExpiredRecords: () => Promise<Result<void>>;
@@ -80,6 +81,8 @@ export async function runStartupSteps(deps: StartupDeps): Promise<void> {
     runStep(deps, STARTUP_STEP.CHANNEL_REDEPLOY, async () => {
       const applied = await tryCatch(deps.applySettings);
       if (!applied.ok) deps.logger.error({ phase: 'startup', ...errorInfo(applied.error) }, 'Settings could not be put into force');
+      const recorded = await deps.recordCutShortAlerts();
+      if (!recorded.ok) deps.logger.error({ phase: 'startup', ...errorInfo(recorded.error) }, 'The alerts that the last stop cut short could not be recorded');
       return deps.redeployChannels();
     }),
     runStep(deps, STARTUP_STEP.AUDIT_PARTITIONS, deps.ensureAuditPartitions),

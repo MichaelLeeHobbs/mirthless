@@ -365,7 +365,17 @@ export interface AlertActionDetail {
   readonly properties: Record<string, unknown> | null;
 }
 
+/** The last delivery of an action, which did not arrive. */
+export interface AlertFailure {
+  readonly actionId: string;
+  readonly at: string;
+  readonly attempts: number;
+  readonly error: string;
+}
+
 export interface AlertSummary {
+  /** The latest last. */
+  readonly failures: readonly AlertFailure[];
   readonly id: string;
   readonly name: string;
   readonly description: string | null;
