@@ -67,30 +67,29 @@ describe('transformerStepInputSchema', () => {
   });
 
   it('accepts valid Mapper step', () => {
-    const result = transformerStepInputSchema.safeParse({
-      type: 'MAPPER',
-      sourceField: 'msg["PID"]["PID.3"]["PID.3.1"]',
-      targetField: 'tmp["patientId"]',
-      mapping: 'COPY',
-    });
+    const step = {
+      type: 'MAPPER', sourceField: 'PID.3.1', targetField: 'patientId', targetMap: 'CONNECTOR', defaultValue: 'none',
+      replacements: [{ pattern: '-', replacement: '' }],
+    };
+    expect(transformerStepInputSchema.parse(step)).toMatchObject(step);
+  });
 
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    expect(result.data.type).toBe('MAPPER');
-    expect(result.data.sourceField).toBe('msg["PID"]["PID.3"]["PID.3.1"]');
-    expect(result.data.targetField).toBe('tmp["patientId"]');
-    expect(result.data.mapping).toBe('COPY');
+  it.each([
+    ['a map there is none of', { targetMap: 'OTHER' }],
+    ['a replacement without its text', { replacements: [{ pattern: '-' }] }],
+    ['a pattern that does not compile', { replacements: [{ pattern: '[', replacement: '' }] }],
+  ])('rejects a Mapper step with %s', (_what, fields) => {
+    expect(transformerStepInputSchema.safeParse({ type: 'MAPPER', sourceField: 'PID.3.1', targetField: 'x', ...fields }).success).toBe(false);
   });
 
   it('accepts valid Message Builder step', () => {
     const result = transformerStepInputSchema.safeParse({
-      type: 'MESSAGE_BUILDER',
-      script: 'tmp["output"] = JSON.stringify({ id: msg.get("PID.3") });',
+      type: 'MESSAGE_BUILDER', sourceField: 'PID.3.1', targetField: 'patient.id', defaultValue: 'none',
     });
 
     expect(result.success).toBe(true);
     if (!result.success) return;
-    expect(result.data.type).toBe('MESSAGE_BUILDER');
+    expect(result.data).toMatchObject({ type: 'MESSAGE_BUILDER', sourceField: 'PID.3.1', targetField: 'patient.id', defaultValue: 'none', script: null });
   });
 
   it('applies defaults for optional fields', () => {
@@ -103,7 +102,8 @@ describe('transformerStepInputSchema', () => {
     expect(result.data.sourceField).toBeNull();
     expect(result.data.targetField).toBeNull();
     expect(result.data.defaultValue).toBeNull();
-    expect(result.data.mapping).toBeNull();
+    expect(result.data.targetMap).toBeNull();
+    expect(result.data.replacements).toBeNull();
   });
 
   it('rejects invalid type', () => {
@@ -133,7 +133,7 @@ describe('transformerInputSchema', () => {
       outboundDataType: 'JSON',
       steps: [
         { type: 'JAVASCRIPT', script: 'tmp["out"] = "test";' },
-        { type: 'MAPPER', sourceField: 'PID.3', targetField: 'id', mapping: 'COPY' },
+        { type: 'MAPPER', sourceField: 'PID.3', targetField: 'id', targetMap: 'CONNECTOR', replacements: [{ pattern: '-', replacement: '' }] },
       ],
     });
 

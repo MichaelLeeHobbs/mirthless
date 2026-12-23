@@ -12,7 +12,7 @@ interface ConnectorScriptEditorProps {
   readonly onChange: (properties: Record<string, unknown>) => void;
   readonly label: string;
   /** Where the engine runs the script (deploy checks it on the same surface). */
-  readonly surface: Omit<ScriptSurface, 'dataType'>;
+  readonly surface: Omit<ScriptSurface, 'dataType' | 'outboundDataType'>;
 }
 
 export function ConnectorScriptEditor({ properties, onChange, label, surface }: ConnectorScriptEditorProps): ReactNode {

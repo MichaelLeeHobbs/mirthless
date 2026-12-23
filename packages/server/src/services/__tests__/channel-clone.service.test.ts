@@ -151,7 +151,7 @@ const TRANSFORMER = {
 
 const STEP = {
   enabled: false, name: 'Set MRN', type: 'MAPPER', script: 'tmp.mrn = msg.PID[3];', language: 'TYPESCRIPT',
-  sourceField: 'PID.3', targetField: 'mrn', defaultValue: 'none', mapping: 'COPY',
+  sourceField: 'PID.3', targetField: 'mrn', defaultValue: 'none', targetMap: 'CONNECTOR', replacements: [{ pattern: '-', replacement: '' }],
 };
 
 const METADATA_COLUMNS = [

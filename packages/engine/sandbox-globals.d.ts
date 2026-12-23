@@ -22,6 +22,8 @@ interface Hl7MessageProxy {
   readonly messageControlId: string;
   /** Count of repeating segments by name (e.g., "OBX"). */
   getSegmentCount(name: string): number;
+  /** Count of a field's repetitions (e.g., "PID.3"), over every segment the path does not number. An empty field has one. */
+  getRepetitionCount(path: string): number;
   /** Get raw segment string by name and optional repeat index. */
   getSegmentString(name: string, index?: number): string | undefined;
   /** Every segment, or every one with the name, as objects that read and write the message. */
@@ -94,7 +96,7 @@ interface SandboxLogger {
 
 /** Current message being processed. Type depends on inbound data type. */
 declare var msg: unknown;
-/** The outbound message being built. Type depends on the data type. */
+/** The message made from the transformer's outbound template, or `msg` when it has none. */
 declare var tmp: unknown;
 /** Destinations this message goes to. Source filter and transformer only. */
 declare var destinationSet: {
