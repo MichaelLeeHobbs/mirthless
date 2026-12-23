@@ -47,7 +47,7 @@ const MAP_KEYS = ['sourceMap', 'channelMap', 'connectorMap', 'responseMap', 'des
 
 function ConnectorContentTabs({ connector }: { readonly connector: ConnectorDetail }): ReactNode {
   const availableTabs = CONTENT_TABS.filter(t => connector.content[t.key] !== undefined);
-  const [tabIndex, setTabIndex] = useState(0);
+  const [chosen, setChosen] = useState<typeof CONTENT_TABS[number]['key'] | null>(null);
 
   if (availableTabs.length === 0) {
     return (
@@ -61,20 +61,20 @@ function ConnectorContentTabs({ connector }: { readonly connector: ConnectorDeta
     );
   }
 
-  const activeTab = availableTabs[tabIndex] ?? availableTabs[0]!;
+  const activeTab = availableTabs.find((t) => t.key === chosen) ?? availableTabs[0]!;
   const content = connector.content[activeTab.key] ?? '';
 
   return (
     <Box>
       <Tabs
-        value={tabIndex < availableTabs.length ? tabIndex : 0}
-        onChange={(_e, val: number) => setTabIndex(val)}
+        value={activeTab.key}
+        onChange={(_e, key: typeof activeTab.key) => { setChosen(key); }}
         variant="scrollable"
         scrollButtons="auto"
         sx={{ mb: 1, minHeight: 36, '& .MuiTab-root': { minHeight: 36, py: 0.5 } }}
       >
         {availableTabs.map((t) => (
-          <Tab key={t.key} label={t.label} />
+          <Tab key={t.key} value={t.key} label={t.label} />
         ))}
       </Tabs>
       {activeTab.key === 'scriptLog' ? <ScriptLogView content={content} /> : <ContentViewer content={content} />}

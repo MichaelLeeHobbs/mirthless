@@ -150,7 +150,7 @@ it.each([['is still open', false], ['was left before the answer', true]])('names
   if (left) cleanup();
   await act(async () => { answer(); await Promise.resolve(); });
 
-  expect(await saidInAll()).toEqual(['warning: Reprocessed 1/3; 1 failed. It is not known whether these were reprocessed: #8. Look for new messages in the channel before you reprocess them again.']);
+  expect(await saidInAll()).toEqual(['warning: Reprocessed 1/3; 1 failed: #9. It is not known whether these were reprocessed: #8. Look for new messages in the channel before you reprocess them again.']);
 });
 
 it('says of each of two messages reprocessed at once in Traffic that it was', async () => {
