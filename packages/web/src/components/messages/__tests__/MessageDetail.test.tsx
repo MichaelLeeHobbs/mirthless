@@ -57,6 +57,15 @@ describe('the resend of a destination', () => {
   });
 });
 
+describe('the maps of a message', () => {
+  it('include those a response transformer reads later (#416)', () => {
+    open({ raw: 'MSH|^~', destinationMaps: '{"channelMap":{"mrn":"4711"},"connectorMap":{},"responseMap":{}}' });
+    fireEvent.click(screen.getByText('Maps'));
+
+    expect(screen.getByText('destinationMaps')).toBeTruthy();
+  });
+});
+
 describe('the script log of a message', () => {
   it('has a tab after the contents, which shows its lines', () => {
     open({ raw: 'MSH|^~', scriptLog: LOG });

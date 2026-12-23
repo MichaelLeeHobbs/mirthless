@@ -393,7 +393,7 @@ On channel start, process any messages left in intermediate states from a previo
 
 1. **RECEIVED source messages** — Re-run from the beginning of the pipeline
 2. **RECEIVED destination messages** — Re-run filter/transform/send for that destination
-3. **PENDING messages** — Re-run the response transformer
+3. **PENDING messages** — Sent again; the response transformer runs on the new answer (D-494)
 4. **QUEUED messages** — Queue consumers will pick these up automatically
 
 ```typescript
@@ -409,7 +409,7 @@ class RecoveryManager {
       } else if (msg.status === 'RECEIVED') {
         await this.processor.processDestination(msg, this.signal);
       } else if (msg.status === 'PENDING') {
-        await this.processor.processResponseTransformer(msg, this.signal);
+        await this.processor.sendAgain(msg, this.signal);
       }
       // QUEUED messages are handled by QueueConsumer
     }
