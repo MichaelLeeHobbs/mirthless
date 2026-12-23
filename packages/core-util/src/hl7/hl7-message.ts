@@ -21,6 +21,7 @@ export class Hl7Message {
   private readonly known = new WeakMap<SegmentData, Hl7Segment>();
   private readonly gone = new WeakSet<SegmentData>();
   private readonly owner: SegmentOwner;
+  private hasWrittenEncoding = false;
 
   private constructor(segments: SegmentData[], encoding: Hl7Encoding, hexCodePoints: boolean) {
     this.segments = segments;
@@ -37,6 +38,11 @@ export class Hl7Message {
 
   get encoding(): Hl7Encoding {
     return this._encoding;
+  }
+
+  /** Whether MSH-2 was set, be it to what it was read as, which need not be what was received (D-617). */
+  get wroteEncoding(): boolean {
+    return this.hasWrittenEncoding;
   }
 
   /** MSH.9 message type (e.g. 'ADT^A01'). */
@@ -179,6 +185,7 @@ export class Hl7Message {
     const isDelimiterField = p.segment === 'MSH' && p.field !== undefined && p.field <= 2;
     if (isDelimiterField && !asText) {
       segment()[String(p.field)] = { '1': { '1': { '1': value } } };
+      if (p.field === 2) this.hasWrittenEncoding = true;
       return;
     }
     if (p.field !== undefined) refuseFarPosition(path, p.field, [p.fieldRepetition, p.component, p.subComponent]);

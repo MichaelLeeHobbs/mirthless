@@ -69,7 +69,7 @@ import {
   type SourceConnectorRuntime,
   type DestinationConnectorRuntime,
 } from '@galvanigraph/connectors';
-import { EVENT_NAME, isQueueCheckSeconds, MESSAGE_STORAGE_MODE, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type ContentType, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, withScriptLogRun } from '@galvanigraph/core-models';
+import { EVENT_NAME, isQueueCheckSeconds, MESSAGE_STORAGE_MODE, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type ContentType, type MessageStorageMode, withScriptLogRun } from '@galvanigraph/core-models';
 import { inputStates } from './services/input-state.js';
 import { MessageService } from './services/message.service.js';
 import { RunsUnderWay, type MessageRun } from './lib/runs-under-way.js';
@@ -90,7 +90,8 @@ import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { outboundTemplatesOf } from './lib/outbound-template.js';
 import { batchRefusal } from './lib/batch-source.js';
-import { ERROR_CONTENT_TYPES, shouldStoreContent, storageRefusal } from './lib/storage-mode.js';
+import { isReadOnlyContent, shouldStoreContent, shownNul, storageRefusal } from './lib/storage-mode.js';
+import { deleteCall, findCall, storeCall, updateCall } from './lib/collection-calls.js';
 import { whyNotTaking } from './lib/taking-messages.js';
 import { handOffIn, pauseBeforeNextLook, sendOnce, type HandOffStore } from './lib/channel-hand-off.js';
 import { safeHttpFetch } from './lib/safe-http-fetch.js';
@@ -358,16 +359,6 @@ function fail<T>(error: Error): Result<T> {
   return { ok: false, value: null, error } as Result<T>;
 }
 
-/** Kept for people to read. Nothing sends or runs it again, so it may differ from the original where the original cannot be stored. */
-const READ_ONLY_CONTENT_TYPES: ReadonlySet<number> = new Set([
-  CONTENT_TYPE.RESPONSE, CONTENT_TYPE.RESPONSE_TRANSFORMED, ...ERROR_CONTENT_TYPES,
-]);
-
-/** Never for what is sent on, or run again, from the store (D-367). */
-function shownNul(text: string): string {
-  return text.replaceAll('\u0000', '\u2400');
-}
-
 function storesPlainText(channel: Pick<ChannelDetail, 'encryptData' | 'messageStorageMode'>): boolean {
   return !channel.encryptData && shouldStoreContent(channel.messageStorageMode as MessageStorageMode, CONTENT_TYPE.RAW);
 }
@@ -393,7 +384,7 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
       // Fail loud: never fall back to storing plaintext when encryption is on.
       if (!enc.ok) return Promise.resolve(fail<void>(enc.error));
       toStore = enc.value;
-    } else if (READ_ONLY_CONTENT_TYPES.has(contentType) && content.includes('\u0000')) {
+    } else if (isReadOnlyContent(contentType) && content.includes('\u0000')) {
       logger.warn({ channelId, messageId, metaDataId, contentType }, 'A response or error holds U+0000, which PostgreSQL cannot store as text: U+2400 is stored for each');
       toStore = shownNul(content);
     }
@@ -551,25 +542,14 @@ function forScript<T>(call: string, result: Result<T>): T {
 /** Validates script input with Zod; service errors are thrown into the script. */
 export function createCollectionBridge(): NonNullable<BridgeDependencies['collections']> {
   return {
-    store: async (name, fields, payload, options) => {
-      const input = storeRecordSchema.parse({
-        fields, payload, expireAt: options.expireAt, ttlSeconds: options.ttlSeconds,
-      });
-      return toBridgeRecord(forScript('getCollection', await CollectionService.store(name, input)));
-    },
-    find: async (name, match, options) => {
-      const query = findRecordsSchema.parse({
-        match, filter: options.filter, latest: options.latest, limit: options.limit, order: options.order,
-      });
-      return forScript('getCollection', await CollectionService.find(name, query)).map(toBridgeRecord);
-    },
-    update: async (name, id, changes) => {
-      const recordId = collectionRecordIdSchema.parse(id);
-      const input = updateRecordSchema.parse(changes);
-      const updated = forScript('getCollection', await CollectionService.updateByName(name, recordId, input));
+    store: async (...call) => toBridgeRecord(forScript('getCollection', await CollectionService.store(call[0], storeCall(...call)))),
+    find: async (...call) => forScript('getCollection', await CollectionService.find(call[0], findCall(...call))).map(toBridgeRecord),
+    update: async (...call) => {
+      const { recordId, input } = updateCall(...call);
+      const updated = forScript('getCollection', await CollectionService.updateByName(call[0], recordId, input));
       return updated ? toBridgeRecord(updated) : null;
     },
-    delete: async (name, id) => forScript('getCollection', await CollectionService.removeByName(name, collectionRecordIdSchema.parse(id))),
+    delete: async (...call) => forScript('getCollection', await CollectionService.removeByName(call[0], deleteCall(...call))),
   };
 }
 

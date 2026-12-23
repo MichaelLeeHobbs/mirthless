@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { channelExportSchema, createChannelSchema, updateChannelSchema, type ChannelExportEntry } from '@galvanigraph/core-models';
+import { channelExportSchema, createChannelSchema, updateChannelSchema, type ChannelExportEntry, type CreateChannelInput } from '@galvanigraph/core-models';
 import { getTableColumns } from 'drizzle-orm';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 import { EXPORTED_TABLES, type ExportedTable, type ExportedTableName } from '../exported-tables.js';
@@ -280,7 +280,7 @@ describeIntegration('Channel export and import (real Postgres)', () => {
       initialState: 'PAUSED', messageStorageMode: 'RAW', encryptData: true, removeContentOnCompletion: true,
       removeAttachmentsOnCompletion: true, pruningEnabled: true, pruningMaxAgeDays: 12, pruningArchiveEnabled: true,
       scriptTimeoutSeconds: 240, sourceConnectorType: 'TCP_MLLP', sourceConnectorProperties: { port: 6661 },
-      responseMode: 'DESTINATION', responseConnectorName: 'To EHR',
+      responseMode: 'DESTINATION', responseConnectorName: 'To EHR', nextMetaDataId: 12,
     }).where(eq(s.channels.id, id));
     const [destination] = await db.insert(s.channelConnectors).values({
       channelId: id, metaDataId: 7, position: 1, name: 'To EHR', enabled: false, connectorType: 'CHANNEL', properties: { targetChannelId: id },
@@ -322,6 +322,29 @@ describeIntegration('Channel export and import (real Postgres)', () => {
     expect(unwrap(await importMod.ChannelImportService.importChannels([{ ...entry, id: target.id }], 'OVERWRITE', actor))).toMatchObject({ updated: 1, errors: [] });
     const ownOver = [...OWN_ON_IMPORT, 'enabled'];
     expect(carried(await storedTables(target.id), ownOver)).toEqual(carried(full, ownOver));
+  });
+
+  it('keeps the key of a rule and of a step through a save, and gives a new one a key of its own', async () => {
+    const { ChannelService } = mods;
+    const rule = { name: '', type: 'JAVASCRIPT', script: 'return true;', language: 'JAVASCRIPT' };
+    const step = { name: '', type: 'JAVASCRIPT', script: 'msg = msg;', language: 'JAVASCRIPT' };
+    const parts = (rules: readonly object[], steps: readonly object[]): Pick<CreateChannelInput, 'filters' | 'transformers'> =>
+      createChannelSchema.pick({ filters: true, transformers: true })
+        .parse({ filters: [{ rules }], transformers: [{ inboundDataType: 'RAW', outboundDataType: 'RAW', steps }] });
+    const { id } = unwrap(await ChannelService.create({ ...rawChannel(`itest-keys-${randomUUID()}`), ...parts([rule], [step]) }, actor));
+    created.push(id);
+    const before = unwrap(await ChannelService.getById(id));
+    const ruleKey = before.filters[0]!.rules[0]!.key;
+    const stepKey = before.transformers[0]!.steps[0]!.key;
+    expect([ruleKey, stepKey]).toEqual([expect.stringMatching(/^[0-9a-f]{8}$/), expect.stringMatching(/^[0-9a-f]{8}$/)]);
+
+    const after = unwrap(await ChannelService.update(id, updateChannelSchema.parse({
+      revision: before.revision, ...parts([rule, { ...rule, key: ruleKey }], [step, { ...step, key: stepKey }]),
+    })));
+    const ruleKeys = after.filters[0]!.rules.map((r) => r.key);
+    const stepKeys = after.transformers[0]!.steps.map((s) => s.key);
+    expect([ruleKeys[1], stepKeys[1]]).toEqual([ruleKey, stepKey]);
+    expect(new Set([...ruleKeys, ...stepKeys]).size).toBe(4);
   });
 
   it('takes the script timeout from the file, or without one keeps the stored value or the 30 s default (#334)', async () => {

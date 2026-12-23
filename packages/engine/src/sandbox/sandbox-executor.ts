@@ -14,6 +14,7 @@ import type { SandboxContext } from './sandbox-context.js';
 import { createBridgeFunctions, RefusedCallError, type BridgeDependencies, type BridgeFunctions, type Hl7MessageProxy } from './bridge-functions.js';
 import { isHl7MessageProxy, isX12MessageProxy, type X12MessageProxy } from '../pipeline/data-type-handler.js';
 import { ESCAPED_IMPORT, withoutDynamicImport } from './dynamic-import.js';
+import { FIXED_RUN_SRC, fixedClock, REAL_CLOCK, scriptSeed, type FixedRun, type RunClock } from './run-clock.js';
 import { helperOp } from './script-helpers.js';
 import { SCRIPT_HELPERS_SRC } from './script-helpers-source.js';
 import { SegmentHandles, messageSegmentOp, segmentOp } from './segment-ops.js';
@@ -76,6 +77,7 @@ interface HostBridgeState {
   /** Lines after those. */
   leftOut: number;
   readonly bridges: BridgeFunctions;
+  readonly clock: RunClock;
   readonly hl7Handles: Map<number, Hl7MessageProxy>;
   readonly x12Handles: Map<number, X12MessageProxy>;
   readonly segments: SegmentHandles;
@@ -216,7 +218,7 @@ function makeHostDispatch(state: HostBridgeState): (op: string, ...args: unknown
     if (op.startsWith('hl7.')) return hl7Op(state, op, args);
     if (op.startsWith('x12.')) return x12Op(state, op, args);
     if (op.startsWith('seg.')) return segmentOp(state.segments, op, args);
-    if (op.startsWith('help.')) return helperOp(op, args);
+    if (op.startsWith('help.')) return helperOp(op, args, state.clock);
     if (op.startsWith('ds.')) return dsOp(state, op, args);
     switch (op) {
       case 'log':
@@ -844,6 +846,8 @@ export interface SandboxHost {
   readonly calls: ScriptCalls;
   /** Its methods are called by name. */
   readonly destinationSet: object | undefined;
+  /** For a test of a channel; what a running channel sends must have the real time and new ids. */
+  readonly fixed?: FixedRun | undefined;
 }
 
 /** Runs a script in this process: hardened node:vm, not isolated-vm (D-018). Throws what the script fails with. */
@@ -852,12 +856,14 @@ export async function runInSandbox(input: ScriptInput, host: SandboxHost, option
     throw new Error('Execution aborted before start');
   }
 
+  const clock = host.fixed ? fixedClock(host.fixed) : undefined;
   const state: HostBridgeState = {
     log: options.log,
     logged: 0,
     loggedChars: 0,
     leftOut: 0,
-    bridges: createBridgeFunctions(),
+    bridges: createBridgeFunctions(undefined, clock),
+    clock: clock ?? REAL_CLOCK,
     hl7Handles: new Map(),
     x12Handles: new Map(),
     segments: new SegmentHandles(),
@@ -881,6 +887,11 @@ export async function runInSandbox(input: ScriptInput, host: SandboxHost, option
   // Building the globals has a limit of its own and the script's starts when the
   // script does, so one execute can take the setup time plus the limit (D-300).
   const setup = limitFromNow(options);
+  // First: the bootstrap keeps the Date it finds.
+  if (host.fixed) {
+    contextObj['__fixed'] = JSON.stringify([host.fixed.now, scriptSeed(host.fixed)]);
+    runTimed(FIXED_RUN_SRC, contextObj, setup);
+  }
   runTimed(BOOTSTRAP_SRC, contextObj, setup);
   runTimed(INVOKE_SRC, contextObj, setup);
 
@@ -917,13 +928,13 @@ export async function runInSandbox(input: ScriptInput, host: SandboxHost, option
 export class VmSandboxExecutor implements SandboxExecutor {
   private readonly calls: ScriptCalls;
 
-  constructor(deps?: BridgeDependencies) {
+  constructor(deps?: BridgeDependencies, private readonly fixed?: FixedRun) {
     this.calls = scriptCalls(deps);
   }
 
   async execute(script: CompiledScript, context: SandboxContext, options: ExecutionOptions): Promise<Result<ExecutionResult>> {
     return tryCatch(async () => {
-      const host = { calls: this.calls, destinationSet: context.extras?.['destinationSet'] as object | undefined };
+      const host = { calls: this.calls, destinationSet: context.extras?.['destinationSet'] as object | undefined, fixed: this.fixed };
       return readScriptOutput(await runInSandbox(scriptInput(script, context), host, options));
     });
   }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readRecipients } from '../recipients.js';
+import { readRecipients, readSender } from '../recipients.js';
 
 describe('readRecipients (#822)', () => {
   it.each([
@@ -52,6 +52,10 @@ describe('readRecipients (#822)', () => {
 
   it.each([
     ['a word', 'good@x.com, not-an-address', 'not-an-address'],
+    ['a word with a name', 'good@x.com, Lab <lab>', 'Lab <lab>'],
+    ['nothing before the @', 'good@x.com, @x.com', '@x.com'],
+    ['nothing after the @', 'good@x.com, lab@', 'lab@'],
+    ['two @', 'good@x.com, a@b@x.com', 'a@b@x.com'],
     ['words', 'good@x.com, lab at x.com', 'lab at x.com'],
     ['empty angle brackets', 'good@x.com, <>', '<>'],
     ['an ambiguous address', 'good@x.com, "v@example.com".attacker.net', '"v@example.com".attacker.net'],
@@ -70,5 +74,22 @@ describe('readRecipients (#822)', () => {
     expect(recipients.unread).toEqual([unread]);
     expect(recipients.readable).toHaveLength(1);
     expect(recipients.readable[0]).toContain('good@x.com');
+  });
+});
+
+describe('readSender (#869)', () => {
+  it.each([
+    'lab@x.com', 'root@localhost', 'lab@[IPv6:::1]', 'The Lab <lab@x.com>', '"Lab, night" <lab@x.com>', '"a@b"@x.com',
+    // Mirth sends these, and so did we.
+    'Lab @ Night <lab@x.com>', 'noreply@x.com <lab@x.com>', "'lab@x.com' <lab@x.com>", '<lab@x.com> Lab',
+  ])('reads %s', (from) => {
+    expect(readSender(` ${from} `)).toBe(from);
+  });
+
+  it.each([
+    '', '<>', 'lab at x.com', 'lab@x.com, icu@x.com', 'lab@x.com, icu', 'lab@x.com icu@x.com', 'nobody:;', 'nobody:;, lab@x.com', 'Ward: lab@x.com', '<lab@x.com> <icu@x.com>', '"lab@x.com',
+    '@x.com', 'lab@', 'Lab <lab>', '<@x.com>', 'a@b@x.com', 'lab@x.com\nLab',
+  ])('reads no sender in %j', (from) => {
+    expect(readSender(from)).toBeNull();
   });
 });
