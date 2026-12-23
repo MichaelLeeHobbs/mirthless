@@ -42,7 +42,7 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 - CHAN-DEP-02: source: D-021; docs/user/capabilities.md "Deploy, start, stop and pause channels". The meaning of pause (source only) is from the code.
 - CHAN-DEP-03: source: D-207 (a rule or step that cannot run blocks the deploy), D-229 (a redeploy compiles before it stops the running channel), D-269 and D-274 (unknown types and keys fail), D-285 (type errors); docs/user/quickstart-first-channel.md step 5. Refusing a queued destination whose messages the storage mode does not keep is the Pipeline area's.
 - CHAN-DEP-04: source: docs/research/voice-of-user/ranking.md UI7 ("Validate on save in the editor and at server start"); issue #133. Saving a half-written channel stays allowed (D-229).
-- CHAN-DEP-05: source: D-215; D-119; docs/ops/api-automation.md "Deploy it".
+- CHAN-DEP-05: source: D-215; D-119; docs/ops/api-automation.md "Deploy it". The developer decided on 2026-12-22 that a redeploy that fails after the running version stopped does not bring that version back (#503, D-487).
 - CHAN-DEP-06: source: docs/ops/api-automation.md "Deploy it".
 - CHAN-DEP-07: source: D-328 (#225). Not part of what is recorded, and read when the channel deploys: configuration map values, certificates, alerts, resources, data sources and collections. A channel held after a script hung (D-340) is the Scripting and Operations areas'. A channel an operator stopped follows its initial state at a restart, as a deploy does (D-119).
 - CHAN-DEP-08: source: D-308.
