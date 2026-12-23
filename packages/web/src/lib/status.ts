@@ -1,4 +1,4 @@
-import type { ApiKeyStatus, TestVerdict } from '@galvanigraph/core-models';
+import type { ApiKeyStatus, ReplayVerdict, TestVerdict } from '@galvanigraph/core-models';
 import { ROLE_FLAG } from './role-flags.js';
 
 /** Keys of `theme.palette.status`. */
@@ -79,6 +79,20 @@ export function eventOutcomeLevel(outcome: string): StatusLevel {
     case 'SUCCESS': return 'healthy';
     case 'FAILURE': return 'critical';
     default: return 'neutral';
+  }
+}
+
+/** A difference may be just what the change is for, so it asks to be looked at and is no failure. */
+export function replayVerdictLevel(verdict: ReplayVerdict): StatusLevel {
+  switch (verdict) {
+    case 'SAME': return 'healthy';
+    case 'DIFFERS': return 'warning';
+    case 'NOT_COMPARABLE':
+    case 'NOT_RUN': return 'neutral';
+    default: {
+      const unknown: never = verdict;
+      return unknown;
+    }
   }
 }
 

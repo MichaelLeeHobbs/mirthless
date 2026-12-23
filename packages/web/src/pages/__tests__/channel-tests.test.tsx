@@ -139,6 +139,18 @@ describe('the test cases of a channel', () => {
     expect(sentTo(`POST ${CASES}/run`)).toEqual([{ version: 'SAVED' }]);
   });
 
+  it('stand beside a comparison of stored messages, for someone who may read those', async () => {
+    await openTests();
+    expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Compare' })).disabled).toBe(true);
+    cleanup();
+    signIn({ 'channels:write': ALL_CHANNELS, 'messages:read': ALL_CHANNELS });
+    await openTests();
+    await waitFor(() => { expect(isOff('Compare')).toBe(false); });
+    fireEvent.click(await screen.findByRole('button', { name: 'First' }));
+    await screen.findByRole('textbox', { name: 'Message that comes in' });
+    expect(screen.queryByRole('button', { name: 'Compare' })).toBeNull();
+  });
+
   it('run again by themselves when the time was up, and keep what the others came to', async () => {
     answers[`POST ${CASES}/run`] = (body) => ok({ passed: false, cases: 'ids' in body ? [ran('t2', 'Second', 'PASSED')] : [ran('t1', 'First', 'PASSED'), ran('t2', 'Second', 'NOT_RUN')] });
     await openTests();

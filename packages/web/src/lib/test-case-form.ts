@@ -194,7 +194,7 @@ export function withoutCheck(checks: readonly TestCheck[], { metaDataId, what }:
 const PLAIN_LABELS: Readonly<Record<string, string>> = {
   outcome: 'Outcome', 'reply.status': 'Status the sender gets', 'reply.response': 'Answer the sender gets',
   status: 'Status', content: 'Content', response: 'Answer, after the response transformer', variables: 'Variables',
-  destination: 'Not in the channel',
+  destination: 'Not in the channel', error: 'Error', calls: 'Asked of other systems', 'reply.queued': 'Answered before the destinations are done',
 };
 
 export function checkLabel(what: string): string {
