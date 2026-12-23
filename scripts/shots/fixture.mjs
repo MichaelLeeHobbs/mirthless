@@ -345,7 +345,7 @@ const deletedChannels = [
 }));
 
 const systemInfo = {
-  server: { version: '0.1.0', nodeVersion: 'v24.11.0', env: 'production', pid: 4127, uptime: 389_200, startedAt: ago(6487), hostname: 'mirth-prod-01' },
+  server: { version: '0.1.0', nodeVersion: 'v24.11.0', env: 'production', pid: 4127, uptime: 389_200, startedAt: ago(6487), hostname: 'mirth-prod-01', timeZone: 'America/Chicago' },
   os: { platform: 'linux', release: '6.8.0-49-generic', arch: 'x64', cpus: 8, loadAverage: [0.42, 0.38, 0.31], totalMemory: 16 * 2 ** 30, freeMemory: 9.4 * 2 ** 30 },
   memory: { rss: 512 * 2 ** 20, heapUsed: 214 * 2 ** 20, heapTotal: 300 * 2 ** 20, heapLimit: 4144 * 2 ** 20, external: 12 * 2 ** 20 },
   engine: { deployed: 6, started: 4, stopped: 1, paused: 1 },

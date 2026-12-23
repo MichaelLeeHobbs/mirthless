@@ -4,9 +4,10 @@ import {
 } from './hl7-encoding.js';
 import { numbered, parsePath, type Hl7Path } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
-
-/** Nested record: field → repetition → component → subComponent → value */
-type SegmentData = Record<string, unknown>;
+import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
+import {
+  type SegmentData, asString, deleteAt, numericKeys, parseSegment, readFirst, readRaw, serializeSegment, serializeSubComponents, writeAt,
+} from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
   /** The sender writes a hex escape of 4, 8, 12… digits as Unicode code points (a channel's HL7 v2 setting, D-392). */
@@ -17,11 +18,21 @@ export class Hl7Message {
   private readonly segments: SegmentData[];
   private readonly _encoding: Hl7Encoding;
   private readonly hexCodePoints: boolean;
+  private readonly known = new WeakMap<SegmentData, Hl7Segment>();
+  private readonly gone = new WeakSet<SegmentData>();
+  private readonly owner: SegmentOwner;
 
   private constructor(segments: SegmentData[], encoding: Hl7Encoding, hexCodePoints: boolean) {
     this.segments = segments;
     this._encoding = encoding;
     this.hexCodePoints = hexCodePoints;
+    this.owner = {
+      encoding,
+      has: (segment): boolean => !this.gone.has(segment),
+      decode: (raw): string => this.decode(raw),
+      write: (segment, path, p, value, asText): void => { this.writeKnown(segment, path, p, value, asText); },
+      take: (segment): void => { this.takeOut(this.segments.indexOf(segment)); },
+    };
   }
 
   get encoding(): Hl7Encoding {
@@ -69,22 +80,7 @@ export class Hl7Message {
 
     const segment = this.findSegment(p.segment, p.segmentIndex);
     if (!segment) return undefined;
-    if (p.field === undefined) return undefined;
-
-    const fieldObj = segment[String(p.field)] as Record<string, unknown> | undefined;
-    if (!fieldObj) return undefined;
-    if (p.fieldRepetition === undefined) return asString(fieldObj);
-
-    const repObj = fieldObj[String(p.fieldRepetition)] as Record<string, unknown> | undefined;
-    if (!repObj) return undefined;
-    if (p.component === undefined) return asString(repObj);
-
-    const compObj = repObj[String(p.component)] as Record<string, unknown> | undefined;
-    if (!compObj) return undefined;
-    if (p.subComponent === undefined) return asString(compObj);
-
-    const value = compObj[String(p.subComponent)];
-    return asString(value);
+    return readFirst(segment, p);
   }
 
   /**
@@ -132,7 +128,10 @@ export class Hl7Message {
   /** Hex escapes (`\\X..\\`) decode in the charset MSH-18 names at the time of the call. */
   getText(path: string): string | undefined {
     const raw = this.get(path);
-    if (raw === undefined) return undefined;
+    return raw === undefined ? undefined : this.decode(raw);
+  }
+
+  private decode(raw: string): string {
     const hasHex = raw.includes(`${this._encoding.escapeChar}X`);
     return unescapeValue(raw, this._encoding, hasHex ? hexEscapeCharset(this.get('MSH.18')) : undefined, this.hexCodePoints);
   }
@@ -145,21 +144,7 @@ export class Hl7Message {
     const p = parsePath(path, false);
     const segment = this.findSegment(p.segment, p.segmentIndex);
     if (!segment) return undefined;
-    if (p.field === undefined) return serializeSegment(segment, this._encoding);
-    if (p.segment === 'MSH' && p.field <= 2) return asString(segment[String(p.field)]);
-
-    const fieldObj = segment[String(p.field)] as Record<string, unknown> | undefined;
-    if (!fieldObj || numericKeys(fieldObj).length === 0) return undefined;
-    if (p.fieldRepetition === undefined) return serializeFieldRepetitions(fieldObj, this._encoding);
-
-    const repObj = fieldObj[String(p.fieldRepetition)] as Record<string, unknown> | undefined;
-    if (!repObj) return undefined;
-    if (p.component === undefined) return serializeComponents(repObj, this._encoding);
-
-    const compObj = repObj[String(p.component)] as Record<string, string> | undefined;
-    if (!compObj) return undefined;
-    if (p.subComponent === undefined) return serializeSubComponents(compObj, this._encoding);
-    return compObj[String(p.subComponent)];
+    return readRaw(segment, p, this._encoding);
   }
 
   /**
@@ -171,20 +156,16 @@ export class Hl7Message {
    */
   set(path: string, value: string): void {
     const p = parsePath(path, false);
-    const isDelimiterField = p.segment === 'MSH' && p.field !== undefined && p.field <= 2;
-    if (isDelimiterField) {
-      this.segmentFor(p)[String(p.field)] = { '1': { '1': { '1': value } } };
-      return;
-    }
-    this.store(path, p, escapeStructural(value, this._encoding));
+    this.write(path, p, value, false, () => this.segmentFor(p));
   }
 
   /** Replace whatever the path names with free text, encoding every delimiter so it stays one value. */
   setText(path: string, value: string): void {
-    this.store(path, parsePath(path, false), escapeValue(value, this._encoding));
+    const p = parsePath(path, false);
+    this.write(path, p, value, true, () => this.segmentFor(p));
   }
 
-  private segmentFor(p: ReturnType<typeof parsePath>): SegmentData {
+  private segmentFor(p: Hl7Path): SegmentData {
     let segment = this.findSegment(p.segment, p.segmentIndex);
     if (!segment) {
       segment = { '0': p.segment };
@@ -193,35 +174,20 @@ export class Hl7Message {
     return segment;
   }
 
-  private store(path: string, p: ReturnType<typeof parsePath>, value: string): void {
+  /** The segment is looked up last: a write that is refused must not have made one. */
+  private write(path: string, p: Hl7Path, value: string, asText: boolean, segment: () => SegmentData): void {
+    const isDelimiterField = p.segment === 'MSH' && p.field !== undefined && p.field <= 2;
+    if (isDelimiterField && !asText) {
+      segment()[String(p.field)] = { '1': { '1': { '1': value } } };
+      return;
+    }
     if (p.field !== undefined) refuseFarPosition(path, p.field, [p.fieldRepetition, p.component, p.subComponent]);
-    const segment = this.segmentFor(p);
-    if (p.field === undefined) return;
-    const enc = this._encoding;
+    writeAt(segment(), p, asText ? escapeValue(value, this._encoding) : escapeStructural(value, this._encoding), this._encoding);
+  }
 
-    const fieldKey = String(p.field);
-    if (p.fieldRepetition === undefined) {
-      segment[fieldKey] = parseFieldRepetitions(value, enc);
-      return;
-    }
-    if (!segment[fieldKey]) segment[fieldKey] = {};
-    const fieldObj = segment[fieldKey] as Record<string, unknown>;
-
-    const repKey = String(p.fieldRepetition);
-    if (p.component === undefined) {
-      fieldObj[repKey] = parseComponents(value, enc);
-      return;
-    }
-    if (!fieldObj[repKey]) fieldObj[repKey] = {};
-    const repObj = fieldObj[repKey] as Record<string, unknown>;
-
-    const compKey = String(p.component);
-    if (p.subComponent === undefined) {
-      repObj[compKey] = parseSubComponents(value, enc);
-      return;
-    }
-    if (!repObj[compKey]) repObj[compKey] = {};
-    (repObj[compKey] as Record<string, unknown>)[String(p.subComponent)] = value;
+  private writeKnown(segment: SegmentData, path: string, p: Hl7Path, value: string, asText: boolean): void {
+    this.known.get(segment)?.mustBeThere();
+    this.write(path, p, value, asText, () => segment);
   }
 
   /** Deletes everything at the depth the path names: `PID` removes the segment, `PID.5` the whole field. */
@@ -231,37 +197,62 @@ export class Hl7Message {
 
     if (p.field === undefined) {
       const idx = this.findSegmentIndex(p.segment, p.segmentIndex);
-      if (idx !== -1) {
-        this.segments.splice(idx, 1);
-      }
+      if (idx !== -1) this.takeOut(idx);
       return;
     }
 
     const segment = this.findSegment(p.segment, p.segmentIndex);
     if (!segment) return;
 
-    if (p.fieldRepetition === undefined) {
-      delete segment[String(p.field)];
-      return;
-    }
+    deleteAt(segment, p);
+  }
 
-    const fieldObj = segment[String(p.field)] as Record<string, unknown> | undefined;
-    if (!fieldObj) return;
-    if (p.component === undefined) {
-      delete fieldObj[String(p.fieldRepetition)];
-      return;
-    }
+  private takeOut(index: number): void {
+    for (const segment of this.segments.splice(index, 1)) this.gone.add(segment);
+  }
 
-    const repObj = fieldObj[String(p.fieldRepetition)] as Record<string, unknown> | undefined;
-    if (!repObj) return;
-    if (p.subComponent === undefined) {
-      delete repObj[String(p.component)];
-      return;
-    }
+  /** Every segment, or those with the name, in the order of the message. The same segment is the same object each time. */
+  listSegments(name?: string): Hl7Segment[] {
+    if (name === undefined) return this.segments.map((segment) => this.segmentOf(segment));
+    checkSegmentName(name);
+    return this.segments.filter((segment) => segment['0'] === name).map((segment) => this.segmentOf(segment));
+  }
 
-    const compObj = repObj[String(p.component)] as Record<string, unknown> | undefined;
-    if (!compObj) return;
-    delete compObj[String(p.subComponent)];
+  /** `what` is the name of a new segment, its whole text in this message's encoding characters, or a segment to copy. At the end without a place. */
+  insertSegment(what: string | Hl7Segment, place: SegmentPlace = {}): Hl7Segment {
+    const text = typeof what === 'string' ? what : this.textToCopy(what);
+    if (/[\r\n]/.test(text)) throw new Error('insertSegment takes one segment, and the text has a line break');
+    const name = text.split(this._encoding.fieldSep, 1)[0]!;
+    if (!SEGMENT_NAME.test(name)) throw new Error('The text to insert must start with the name of a segment');
+    if (name === 'MSH') throw new Error('A message has one MSH segment, its first');
+    const at = this.positionOf(place);
+    const segment = parseSegment(text, this._encoding);
+    this.segments.splice(at, 0, segment);
+    return this.segmentOf(segment);
+  }
+
+  private textToCopy(segment: Hl7Segment): string {
+    const other = segment.owner.encoding;
+    const same = other.fieldSep === this._encoding.fieldSep && encodingCharsString(other) === encodingCharsString(this._encoding);
+    if (!same) throw new Error('The other message has other encoding characters: insert the name of the segment and set its fields');
+    return segment.toString();
+  }
+
+  private positionOf({ before, after }: SegmentPlace): number {
+    if (before && after) throw new Error('Give before or after, not both');
+    const anchor = before ?? after;
+    if (!anchor) return this.segments.length;
+    anchor.mustBeThere();
+    const at = this.segments.indexOf(anchor.data);
+    if (at === -1) throw new Error(`The ${anchor.name} segment to insert ${before ? 'before' : 'after'} is one of another message`);
+    if (before && at === 0) throw new Error('No segment can stand before MSH');
+    return before ? at : at + 1;
+  }
+
+  private segmentOf(data: SegmentData): Hl7Segment {
+    const known = this.known.get(data) ?? new Hl7Segment(data, this.owner);
+    this.known.set(data, known);
+    return known;
   }
 
   getSegmentString(name: string, index = 1): string | undefined {
@@ -305,155 +296,4 @@ export class Hl7Message {
     }
     return -1;
   }
-}
-
-function parseSegment(line: string, enc: Hl7Encoding): SegmentData {
-  if (line.startsWith('MSH')) {
-    return parseMshSegment(line, enc);
-  }
-  const fields = line.split(enc.fieldSep);
-  const name = fields.shift() ?? '';
-  const result: SegmentData = { '0': name };
-
-  for (let i = 0; i < fields.length; i++) {
-    result[String(i + 1)] = parseField(fields[i]!, enc);
-  }
-
-  return result;
-}
-
-function parseMshSegment(line: string, enc: Hl7Encoding): SegmentData {
-  const fields = line.split(enc.fieldSep);
-  fields.shift();
-
-  const result: SegmentData = { '0': 'MSH' };
-
-  result['1'] = { '1': { '1': { '1': enc.fieldSep } } };
-  // Kept as sent: HL7 2.7 adds a fifth (truncation) character after the four delimiters.
-  const encodingField = fields.shift() ?? encodingCharsString(enc);
-  result['2'] = { '1': { '1': { '1': encodingField } } };
-
-  for (let i = 0; i < fields.length; i++) {
-    result[String(i + 3)] = parseField(fields[i]!, enc);
-  }
-
-  return result;
-}
-
-/** An empty field has no value to read, but keeps its place, so that a trailing one is written back. */
-function parseField(fieldStr: string, enc: Hl7Encoding): Record<string, unknown> {
-  return fieldStr === '' ? {} : parseFieldRepetitions(fieldStr, enc);
-}
-
-function parseFieldRepetitions(fieldStr: string, enc: Hl7Encoding): Record<string, unknown> {
-  const repetitions = fieldStr.split(enc.repetitionSep);
-  const result: Record<string, unknown> = {};
-  for (let i = 0; i < repetitions.length; i++) {
-    result[String(i + 1)] = parseComponents(repetitions[i]!, enc);
-  }
-  return result;
-}
-
-function parseComponents(fieldStr: string, enc: Hl7Encoding): Record<string, unknown> {
-  const components = fieldStr.split(enc.componentSep);
-  const result: Record<string, unknown> = {};
-  for (let i = 0; i < components.length; i++) {
-    result[String(i + 1)] = parseSubComponents(components[i]!, enc);
-  }
-  return result;
-}
-
-function parseSubComponents(compStr: string, enc: Hl7Encoding): Record<string, string> {
-  const subs = compStr.split(enc.subComponentSep);
-  const result: Record<string, string> = {};
-  for (let i = 0; i < subs.length; i++) {
-    result[String(i + 1)] = subs[i]!;
-  }
-  return result;
-}
-
-function serializeSegment(segment: SegmentData, enc: Hl7Encoding): string {
-  const name = segment['0'] as string;
-  const isMsh = name === 'MSH';
-
-  // Not Math.max(...keys): a call takes only so many arguments, and an empty field is a key too.
-  const maxField = numericKeys(segment).reduce((max, key) => Math.max(max, key), 0);
-  if (maxField === 0) return name;
-
-  const startField = isMsh ? 1 : 1;
-  const parts: string[] = [name];
-
-  for (let f = startField; f <= maxField; f++) {
-    if (isMsh && f === 1) {
-      // MSH.1 is the field separator itself — already used as the join char
-      continue;
-    }
-    if (isMsh && f === 2) {
-      parts.push(asString(segment['2']) ?? encodingCharsString(enc));
-      continue;
-    }
-    const fieldObj = segment[String(f)] as Record<string, unknown> | undefined;
-    if (!fieldObj) {
-      parts.push('');
-      continue;
-    }
-    parts.push(serializeFieldRepetitions(fieldObj, enc));
-  }
-
-  return parts.join(enc.fieldSep);
-}
-
-function serializeFieldRepetitions(fieldObj: Record<string, unknown>, enc: Hl7Encoding): string {
-  const keys = numericKeys(fieldObj);
-  if (keys.length === 0) return '';
-  const maxRep = Math.max(...keys);
-  const reps: string[] = [];
-  for (let r = 1; r <= maxRep; r++) {
-    const repObj = fieldObj[String(r)] as Record<string, unknown> | undefined;
-    reps.push(repObj ? serializeComponents(repObj, enc) : '');
-  }
-  return reps.join(enc.repetitionSep);
-}
-
-function serializeComponents(repObj: Record<string, unknown>, enc: Hl7Encoding): string {
-  const keys = numericKeys(repObj);
-  if (keys.length === 0) return '';
-  const maxComp = Math.max(...keys);
-  const comps: string[] = [];
-  for (let c = 1; c <= maxComp; c++) {
-    const compObj = repObj[String(c)] as Record<string, string> | undefined;
-    comps.push(compObj ? serializeSubComponents(compObj, enc) : '');
-  }
-  return comps.join(enc.componentSep);
-}
-
-function serializeSubComponents(compObj: Record<string, string>, enc: Hl7Encoding): string {
-  const keys = numericKeys(compObj);
-  if (keys.length === 0) return '';
-  const maxSub = Math.max(...keys);
-  const subs: string[] = [];
-  for (let s = 1; s <= maxSub; s++) {
-    subs.push(compObj[String(s)] ?? '');
-  }
-  return subs.join(enc.subComponentSep);
-}
-
-function numericKeys(obj: Record<string, unknown>): number[] {
-  const keys: number[] = [];
-  for (const k of Object.keys(obj)) {
-    const n = parseInt(k, 10);
-    if (!isNaN(n) && n > 0) keys.push(n);
-  }
-  return keys;
-}
-
-function asString(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>;
-    const first = obj['1'];
-    if (first !== undefined) return asString(first);
-  }
-  return undefined;
 }

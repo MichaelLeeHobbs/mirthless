@@ -10,6 +10,7 @@ export interface SystemInfo {
     readonly uptime: number;
     readonly startedAt: string;
     readonly hostname: string;
+    readonly timeZone: string;
   };
   readonly os: {
     readonly platform: string;

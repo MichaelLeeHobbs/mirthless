@@ -30,7 +30,7 @@ import type { StepReading } from './mirth-mapper.js';
 import { mirthOnlyWarning } from './mirth-only-constructs.js';
 import {
   ackWarnings, attachmentHolds, attachmentWarnings, backupHolds, backupWarnings, exportDataWarnings,
-  isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings,
+  isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings, timeZoneWarnings,
 } from './mirth-not-carried.js';
 import { conversionHold, dataTypes, mirthDataType, returnWarnings, templateHold, templateText } from './mirth-outbound.js';
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
@@ -120,6 +120,7 @@ export class MirthImportService {
         if (converted.holds.length > 0) holds[converted.channel.id] = converted.holds;
       }
       const codeTemplateLibraries = extractCodeTemplateLibraries(parsed, mirthChannels, warnings);
+      warnings.push(...timeZoneWarnings([...channels.flatMap(channelScripts), ...codeTemplateLibraries.flatMap((l) => l.templates.map((t) => t.code))]));
 
       return { channels, codeTemplateLibraries, warnings, holds, isBackup: backup !== null };
     });

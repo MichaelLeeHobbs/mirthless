@@ -35,6 +35,8 @@ function paramPlaceholders(params: string): string {
 }
 
 function groupFor(kind: 'function' | 'var', name: string): ReferenceGroup {
+  // Dates, Base64 and the other helpers.
+  if (/^[A-Z]/.test(name)) return 'Functions';
   if (kind === 'var') return MESSAGE_VARS.has(name) ? 'Message' : 'Maps';
   return name.startsWith('$') ? 'Maps' : 'Functions';
 }

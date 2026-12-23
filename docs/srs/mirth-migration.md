@@ -103,10 +103,12 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 | MIG-SCR-01 | The system shall import every script exactly as Mirth held it, a JavaScript Reader's or Writer's included, except Mirth's default scripts that do nothing, which it leaves out; it shall rewrite one only as MIG-SCR-03 allows. | P1 | Test | Proposed |
 | MIG-SCR-02 | The preview shall name, per channel and per code template, each Mirth-only construct that any script the import brings in uses (channel, filter, transformer, response, connector, global and code template scripts), with what to use instead. | P1 | Test | Proposed |
 | MIG-SCR-03 | The import may turn a Mirth script into a draft script in the system's own API; a channel with a draft shall stay disabled until a person has accepted each one, and the script as Mirth held it shall stay readable beside its draft until then. | P2 | Test | Proposed |
+| MIG-SCR-04 | When a script or code template that an import brings in uses local dates or times, the preview shall name the time zone they are read and written in here, and how to set that of the Mirth server. | P1 | Test | Proposed |
 
 - MIG-SCR-01: source: D-244, with the half that rejected rewriting at import reversed by D-519; D-245; docs/user/capabilities.md "Deploy, undeploy and postprocessor scripts" and "JavaScript Reader and Writer"; scenarios S08, S11.
 - MIG-SCR-02: source: D-245; docs/user/capabilities.md "Mirth migration" introduction and "JavaScript Reader and Writer" ("Only for Mirth-only constructs in the script"). Conflict: that row says connector scripts are checked; the code checks channel, filter and transformer scripts only.
 - MIG-SCR-03: source: D-519, the developer's direction of 2026-12-22 ("The import may turn Mirth scripts into draft GalvaniGraph scripts, with the channel off until a person accepts them"). Not built. That the original stays readable is this draft's.
+- MIG-SCR-04: source: D-531; #343.
 
 ## Server backups (BAK)
 

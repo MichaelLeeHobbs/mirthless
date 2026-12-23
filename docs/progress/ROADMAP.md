@@ -85,7 +85,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **[N6] Dependency-ordered deploy** (topological sort in `autoDeployChannels`) — 🔴 graph stored/validated but not applied; channel can start before its dependency.
 - [ ] **[N7] Destination-queue threading** (threadCount/groupBy/rotate) — 🔴 throughput/ordering at volume. Thread count and rotate controls removed from the UI until built; `waitForPrevious` chains now work (D-189).
 - [ ] **[N8] Pruner archiver + content/metadata-day split** — 🟡 `pruningArchiveEnabled` flag has no archiver (half-built); HIPAA retention.
-- [ ] **[N9] JS API breadth** — helpers GalvaniGraph's own API lacks (dates, attachments). Not a port of Mirth's userutil objects (D-244). 🟡
+- [ ] **[N9] JS API breadth** — helpers GalvaniGraph's own API lacks: attachments (dates came with D-530). Not a port of Mirth's userutil objects (D-244). 🟡
 - [ ] **[N10] Per-connector connection monitoring** (Mirth dashboardstatus) + per-channel Prometheus labels — 🔴 ops triage visibility.
 - [ ] **[N11] Iterator transformer step** (+ XSLT / External Script) — 🟡 repeating-segment mapping UX.
 - [x] **[N12] Code-template per-channel library scoping: editor control** — the engine, API, backup and Mirth import scope libraries to channels (2026-11-12, D-249); the library dialog of the Code Templates page sets the scope since #266.
@@ -125,7 +125,8 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[V5]** Dependency/CVE process, SBOM, outside pen test (SEC1, LIC6, SEC12): #341
 - [ ] **[V6]** Free active-active HA (HA1, = B2): notes in #308, with #312 a requirement
 - [ ] **[V7]** Upgrade safety: migration tests per release, published Node LTS policy (UPG2, UPG1): #340, #363
-- [ ] **[V8]** Standard helper library, repeating-segment iteration, one page on maps and the message model (SCR4, SCR5, SCR8): #343
+- [x] **[V8]** Standard helper library, repeating-segment iteration (SCR4, SCR5): #343, D-530
+- [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
 - [ ] **[V10]** HL7 round-trip corpus test, HL7 viewer with field names, conformance-profile validation (DT1, UI11, DT3): #344, #351, #189 to #191, #194
 - [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #342, after #335
