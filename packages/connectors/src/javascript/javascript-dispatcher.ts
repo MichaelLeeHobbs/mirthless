@@ -1,9 +1,14 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import { scriptReturnText } from '@galvanigraph/engine';
+import { scriptReturnText, type MessageMapChanges } from '@galvanigraph/engine';
 import { isUnsendable, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 
 export interface JavaScriptDispatcherConfig {
   readonly script: string;
+}
+
+export interface DestScriptAnswer {
+  readonly returned: unknown;
+  readonly mapChanges: MessageMapChanges;
 }
 
 /** Supplied by the engine: runs the script in its sandbox. An `UnsendableError` says that no other run can do better. */
@@ -11,7 +16,7 @@ export type DestScriptRunner = (
   script: string,
   content: string,
   connectorMessage: ConnectorMessage,
-) => Promise<Result<unknown>>;
+) => Promise<Result<DestScriptAnswer>>;
 
 export class JavaScriptDispatcher implements DestinationConnectorRuntime {
   private readonly config: JavaScriptDispatcherConfig;
@@ -70,7 +75,8 @@ export class JavaScriptDispatcher implements DestinationConnectorRuntime {
         };
       }
 
-      return { status: 'SENT' as const, content: scriptReturnText(result.value) ?? '' };
+      const { returned, mapChanges } = result.value;
+      return { status: 'SENT' as const, content: scriptReturnText(returned) ?? '', mapChanges };
     });
   }
 

@@ -68,6 +68,7 @@ vi.mock('@galvanigraph/engine', () => ({
     return { start: vi.fn(), stop: vi.fn().mockResolvedValue(undefined), halt: vi.fn().mockResolvedValue(undefined) };
   }),
   ScriptRunLog: vi.fn().mockImplementation(function () { return { run: () => null }; }),
+  diffMap: () => ({ set: [], removed: [] }),
   reportUnsaved: async (writes: readonly Promise<unknown>[]) => { await Promise.all(writes); },
   compileScript: mockCompileScript,
   globalsNamed: mockGlobalsNamed,

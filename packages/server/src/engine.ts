@@ -51,6 +51,7 @@ import {
   type DataTypeOptions,
   type DestinationResponse,
   type HandOff,
+  diffMap,
 } from '@galvanigraph/engine';
 import { errorInfo, isPlainObject, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
@@ -1072,9 +1073,9 @@ export class EngineManager {
       this.sandbox, store, sendVia(true), pipelineConfig, DEFAULT_EXECUTION_OPTIONS,
     );
     const transformsResponse = new Set(destConfigs.flatMap((d) => (d.scripts.responseTransformer ? [d.metaDataId] : [])));
-    const transformResponse: TransformResponse = async (messageId, metaDataId, response, signal) => {
+    const transformResponse: TransformResponse = async (messageId, metaDataId, delivered, signal) => {
       if (!transformsResponse.has(metaDataId)) return;
-      await onStoredHops(store, { channelId: channel.id, messageId, metaDataId }, () => processor.transformLaterResponse(messageId, metaDataId, response, signal));
+      await onStoredHops(store, { channelId: channel.id, messageId, metaDataId }, () => processor.transformLaterResponse(messageId, metaDataId, delivered, signal));
     };
 
     // A Channel Writer's send runs the scripts of its target.
@@ -1836,10 +1837,11 @@ export class EngineManager {
         const { messageId, metaDataId } = connectorMessage;
         const script = 'JavaScript destination';
         const log = new ScriptRunLog(script, serverScriptLog({ channelId: channel.id, messageId, metaDataId, script }));
+        const variables = connectorMessage.variables ?? {};
         const execResult = await this.runChannelScript(cachedScript, channel, maps, {
           content,
           msg: parsedOrRaw(content, connectorMessage.dataType, dataTypeOptions),
-          channelMap: connectorMessage.variables ?? {},
+          channelMap: variables,
         }, { connectorMessage }, log);
         const run = log.run();
         if (run !== null && store.storeScriptLog) {
@@ -1848,7 +1850,14 @@ export class EngineManager {
         // Refused again at each retry, it would hold the queue for good (D-468).
         if (!execResult.ok && isRefusedCall(execResult.error)) return tryCatch(() => { throw new UnsendableError(execResult.error.message); });
         if (!execResult.ok) return execResult;
-        return { ok: true as const, value: execResult.value.returnValue, error: null };
+        const { returnValue, mapUpdates } = execResult.value;
+        // Its channel map is the message's variables; the other two maps it gets are empty.
+        const mapChanges = {
+          channelMap: diffMap(variables, mapUpdates.channelMap),
+          connectorMap: diffMap({}, mapUpdates.connectorMap),
+          responseMap: diffMap({}, mapUpdates.responseMap),
+        };
+        return { ok: true as const, value: { returned: returnValue, mapChanges }, error: null };
       }, reads.value);
     }
   }

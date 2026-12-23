@@ -266,7 +266,7 @@ export class QueueConsumer {
 
     if (sendResult.ok && sendResult.value.status === 'SENT') {
       this.failureAlerted = false;
-      await this.finishSent(msg, sendResult.value.content);
+      await this.finishSent(msg, sendResult.value);
       return 'DONE';
     }
     // An answer, even a refusal, came by itself.
@@ -332,19 +332,19 @@ export class QueueConsumer {
     return 'DONE';
   }
 
-  private async finishSent(msg: QueuedMessage, response: string): Promise<void> {
+  private async finishSent(msg: QueuedMessage, delivered: DestinationResponse): Promise<void> {
     const { channelId, serverId } = this.config;
     // Keep the destination's response, as the direct-send path does, so the
     // message browser shows it for queued deliveries too.
     const stored = await this.saved(msg, 'the response of a delivered destination',
-      this.store.storeContent(channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, response, 'TEXT'));
+      this.store.storeContent(channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, delivered.content, 'TEXT'));
     // An earlier attempt left why it failed; a delivered message must not show it.
     const cleared = this.store.removeContent
       ? await this.saved(msg, 'the removal of why an earlier attempt failed',
         this.store.removeContent(channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.ERROR))
       : undefined;
     // Before the status: a message that is delivered can be deleted, and what is stored after that outlives it.
-    await this.config.transformResponse?.(msg.messageId, msg.metaDataId, response, this.haltController.signal);
+    await this.config.transformResponse?.(msg.messageId, msg.metaDataId, delivered, this.haltController.signal);
     await this.record(msg, 'SENT', () => this.store.release(channelId, msg.messageId, msg.metaDataId, 'SENT'), async () => {
       // Not before: they would use up the alert that says the message may be sent again.
       if (!stored.ok) {

@@ -88,7 +88,7 @@ describe('DestinationRedispatcher', () => {
 
       await redispatch();
 
-      expect(transformResponse).toHaveBeenCalledExactlyOnceWith(7, DESTINATION, 'ACK', halt.signal);
+      expect(transformResponse).toHaveBeenCalledExactlyOnceWith(7, DESTINATION, { status: 'SENT', content: 'ACK' }, halt.signal);
       expect(statuses()).toEqual([[7, DESTINATION, 'SENT']]);
     });
 

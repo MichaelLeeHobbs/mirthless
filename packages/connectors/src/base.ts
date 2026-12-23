@@ -1,4 +1,5 @@
 import { fillPlaceholders, halfCharacter, loneSurrogate, placeholderNames, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
+import type { MessageMapChanges } from '@galvanigraph/engine';
 
 export interface ConnectorLifecycle {
   onDeploy(): Promise<Result<void>>;
@@ -158,6 +159,8 @@ export interface ConnectorResponse {
    * The send ends ERROR and is not queued for a retry.
    */
   readonly final?: true;
+  /** Of a SENT: what a script that is the destination changed in the message's maps (D-544). */
+  readonly mapChanges?: MessageMapChanges;
 }
 
 export interface DestinationConnectorRuntime extends ConnectorLifecycle {

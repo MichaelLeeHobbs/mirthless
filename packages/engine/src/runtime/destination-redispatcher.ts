@@ -96,7 +96,7 @@ export class DestinationRedispatcher {
     if (queueMode === 'ALWAYS') return this.enqueue(messageId, metaDataId);
 
     const sent = await this.config.send(metaDataId, messageId, content, haltSignal, undefined, variables);
-    if (sent.ok && sent.value.status === 'SENT') return this.recordSent(messageId, metaDataId, sent.value.content);
+    if (sent.ok && sent.value.status === 'SENT') return this.recordSent(messageId, metaDataId, sent.value);
     // An answer, even a refusal, came by itself.
     if (!sent.ok && haltSignal.aborted) throw new Error('Interrupted: the channel was halted');
 
@@ -119,18 +119,18 @@ export class DestinationRedispatcher {
   }
 
   /** It cannot be taken back, so a write that fails is reported and the message is not sent again. */
-  private async recordSent(messageId: number, metaDataId: number, response: string): Promise<RedispatchOutcome> {
+  private async recordSent(messageId: number, metaDataId: number, delivered: DestinationResponse): Promise<RedispatchOutcome> {
     const { channelId, serverId, store, transformResponse, haltSignal } = this.config;
     await Promise.all([
       this.saved(messageId, metaDataId, 'the response of a delivered destination', [
-        store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, response, 'TEXT'),
+        store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, delivered.content, 'TEXT'),
       ]),
       // The attempt that the server stop interrupted may have left why it failed.
       ...(store.removeContent ? [this.saved(messageId, metaDataId, 'the removal of why an earlier attempt failed', [
         store.removeContent(channelId, messageId, metaDataId, CONTENT_TYPE.ERROR),
       ])] : []),
     ]);
-    await transformResponse(messageId, metaDataId, response, haltSignal);
+    await transformResponse(messageId, metaDataId, delivered, haltSignal);
     await this.saved(messageId, metaDataId, 'the SENT status of a delivered destination', [
       store.updateConnectorMessageStatus(channelId, messageId, metaDataId, 'SENT'),
       store.incrementStats(channelId, metaDataId, serverId, 'sent'),

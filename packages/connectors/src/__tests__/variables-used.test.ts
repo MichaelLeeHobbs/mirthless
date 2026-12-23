@@ -136,7 +136,7 @@ describe('variablesUsed names every variable that a send looks up', () => {
   });
 
   describe('JavaScript', () => {
-    const runner = async (): Promise<{ ok: true; value: string; error: null }> => ({ ok: true, value: '', error: null });
+    const runner: DestScriptRunner = () => Promise.reject(new Error('not run'));
 
     it('is what the engine found its script to read', () => {
       const connector = new JavaScriptDispatcher({ script: 'return $c("mrn");' });

@@ -90,6 +90,10 @@ describe('JavaScript source connector (a polling script generates messages)', ()
 });
 
 describe('JavaScript destination connector (a script transforms the message)', () => {
+  const unchanged = { set: [], removed: [] };
+  const answer = (returned: unknown): Result<DestScriptAnswer> =>
+    ({ ok: true, value: { returned, mapChanges: { channelMap: unchanged, connectorMap: unchanged, responseMap: unchanged } }, error: null }) as Result<DestScriptAnswer>;
+
   it.each([
     ['an object', 'return { id: 7 };', '{"id":7}'],
     ['a parsed message', 'return parseHL7(msg);', 'MSH|^~\\&|abc'],
@@ -97,9 +101,9 @@ describe('JavaScript destination connector (a script transforms the message)', (
   ])('answers with the text of what a real sandbox hands back: %s (#441)', async (_what, script, content) => {
     const compiled = await compile(script);
     const dispatcher = new JavaScriptDispatcher({ script: 'ignored' });
-    dispatcher.setScriptRunner(async (_script: string, input: string): Promise<Result<unknown>> => {
+    dispatcher.setScriptRunner(async (_script: string, input: string): Promise<Result<DestScriptAnswer>> => {
       const exec = await sandbox.execute(compiled, createSandboxContext(input, input), DEFAULT_EXECUTION_OPTIONS);
-      return exec.ok ? { ok: true, value: exec.value.returnValue, error: null } as Result<unknown> : exec;
+      return exec.ok ? answer(exec.value.returnValue) : exec;
     });
     await dispatcher.onStart();
 
@@ -112,12 +116,12 @@ describe('JavaScript destination connector (a script transforms the message)', (
     const dispatcher = new JavaScriptDispatcher({ script: 'ignored' });
 
     const seen: { input: string; output: unknown }[] = [];
-    dispatcher.setScriptRunner(async (_script: string, content: string, _cm: ConnectorMessage): Promise<Result<unknown>> => {
+    dispatcher.setScriptRunner(async (_script: string, content: string, _cm: ConnectorMessage): Promise<Result<DestScriptAnswer>> => {
       const exec = await sandbox.execute(compiled, createSandboxContext(content, content), DEFAULT_EXECUTION_OPTIONS);
       const output = exec.ok ? exec.value.returnValue : null;
       seen.push({ input: content, output });
       if (!exec.ok) return exec;
-      return { ok: true, value: output, error: null } as Result<unknown>;
+      return answer(output);
     });
 
     const port = await freePort();

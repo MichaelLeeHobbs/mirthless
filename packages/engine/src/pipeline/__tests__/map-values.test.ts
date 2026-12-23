@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
-import { MessageProcessor, type DestinationConfig, type MessageStore, type PipelineConfig } from '../message-processor.js';
+import { MessageProcessor, type DestinationConfig, type MessageMapChanges, type MessageStore, type PipelineConfig } from '../message-processor.js';
 import { GlobalChannelMap } from '../../runtime/global-channel-map.js';
 import { GlobalMapProxy } from '../../runtime/global-map-proxy.js';
 import { parseStoredVariables } from '../stored-variables.js';
@@ -37,13 +37,13 @@ interface Ran {
   readonly status: string;
 }
 
-async function run(config: Partial<PipelineConfig>, executor = new VmSandboxExecutor(), sourceMap: Record<string, unknown> = {}, onSend: (metaDataId: number) => void = () => undefined): Promise<Ran> {
+async function run(config: Partial<PipelineConfig>, executor = new VmSandboxExecutor(), sourceMap: Record<string, unknown> = {}, onSend: (metaDataId: number) => MessageMapChanges | undefined = () => undefined): Promise<Ran> {
   const store = makeStore();
   const sent = new Map<number, Readonly<Record<string, unknown>>>();
   const processor = new MessageProcessor(executor, store, async (metaDataId, _messageId, _content, _signal, _correlationId, variables) => {
     sent.set(metaDataId, variables ?? {});
-    onSend(metaDataId);
-    return ok({ status: 'SENT' as const, content: 'ACK' });
+    const mapChanges = onSend(metaDataId);
+    return ok({ status: 'SENT' as const, content: 'ACK', ...(mapChanges ? { mapChanges } : {}) });
   }, { channelId: 'ch-1', serverId: 'srv-1', dataType: 'RAW', scripts: {}, destinations: [destination(1)], ...config }, DEFAULT_EXECUTION_OPTIONS);
   const result = await processor.processMessage({ rawContent: 'x', sourceMap }, noDeadline());
   if (!result.ok) throw result.error;
@@ -179,7 +179,7 @@ describe('PIPE-RTE-08: destinations that do not wait for each other', () => {
     const ran = await run({
       scripts: { sourceTransformer: { code: "$c('x', 'A');" } },
       destinations: [destination(1, { scripts: { transformer: { code: first } } }), destination(2, { scripts: { transformer: { code: second } } })],
-    }, executor, {}, () => { answer(); });
+    }, executor, {}, () => { answer(); return undefined; });
 
     expect(Object.fromEntries(ran.sent)).toEqual({ 1: sentFirst, 2: sentSecond });
   });
@@ -199,6 +199,26 @@ describe('PIPE-RTE-08: destinations that do not wait for each other', () => {
     });
 
     expect(globalChannelMap.toRecord()).toEqual({ channel: { both: 2, kept: 'A', answered: 'ACK' }, answers: ['Dest 1', 'Dest 2'] });
+  });
+});
+
+describe('PIPE-RTE-09: what the script of a JavaScript destination changes in the maps', () => {
+  it('goes to the destination that waits for it and the postprocessor, and not to one beside it', async () => {
+    const globalChannelMap = new GlobalChannelMap();
+    const ran = await run({
+      scripts: {
+        sourceTransformer: { code: "$c('draft', 'D'); $c('kept', 'K');" },
+        postprocessor: { code: "$gc('channel', channelMap); $gc('note', $r('note'));" },
+      },
+      destinations: [destination(1), destination(2, { waitForPrevious: true, scripts: { transformer: { code: "$co('note', $r('note')); $co('step', $co('step') ?? 'its own');" } } }), destination(3)],
+      globalChannelMap,
+    }, undefined, {}, (metaDataId) => (metaDataId === 1 ? {
+      channelMap: { set: [['orderId', 7]], removed: ['draft'] }, connectorMap: { set: [['step', 'of the first']], removed: [] }, responseMap: { set: [['note', 'N']], removed: [] },
+    } : undefined));
+
+    expect(ran.sent.get(2)).toEqual({ kept: 'K', orderId: 7, note: 'N', step: 'its own', 'Dest 1': { status: 'SENT', content: 'ACK' } });
+    expect(ran.sent.get(3)).toEqual({ draft: 'D', kept: 'K' });
+    expect(globalChannelMap.toRecord()).toEqual({ channel: { kept: 'K', orderId: 7 }, note: 'N' });
   });
 });
 
