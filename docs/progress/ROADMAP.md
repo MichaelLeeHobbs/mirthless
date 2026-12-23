@@ -118,7 +118,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 
 > 865 complaints, requests and wishes from Mirth, OIE, BridgeLink, commercial engines and open-source tools, in 160 ranked themes: [`docs/design/18-voice-of-the-user.md`](../design/18-voice-of-the-user.md), full ranking in [`docs/research/voice-of-user/ranking.md`](../research/voice-of-user/ranking.md). Judged against D-260. Recommended order, each line naming doc 18 theme IDs (several overlap B1 to B10 and N4 to N13 above):
 
-- [ ] **[V1]** Channel-health alerts (queue depth, error rate, schedule-aware silence: done, D-525, D-526), webhook alert action (#336), error triage view (MON1, MON2, MON7)
+- [ ] **[V1]** Channel-health alerts (queue depth, error rate, schedule-aware silence: done, D-525, D-526), webhook alert action (done, D-528, D-529), error triage view (MON1, MON2, MON7)
 - [ ] **[V2]** Git and CI/CD for channels, revision diff and restore, environment promotion, env-sourced config (OPS1 to OPS4): #337, #346, after #334. Env-sourced config has no issue
 - [ ] **[V3]** Channel tests in CI, live sample-message editing, step-through debugger (TEST2, TEST4, TEST1): #345
 - [ ] **[V4]** SSO, LDAP and MFA; configurable password policy (SEC3, SEC5): #140 to #143, #148, #209, #210, #362. Custom roles (SEC2) shipped in #265
@@ -157,7 +157,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] Apply row limits in the database, not after the fetch: the Database Writer and `dbQuery` read a whole result before cutting it to the limit, so a huge SELECT can still use a lot of memory (needs a cursor; review item L21)
 - [ ] Stop copying the global and configuration maps into every script run: the cost of a script grows with the size of those maps (needs lazy map access across the sandbox boundary; review item L22)
 - [ ] An overall deadline for one message across all its stages. Each script and each send has its own limit, and a halt now cancels them, but nothing bounds their sum (review item L23)
-- [ ] Run scripts off the main thread (worker threads). A tight loop in a script blocks every channel until its timeout fires (D-212): #348
+- [ ] Run scripts in processes of their own (D-574). A tight loop in a script blocks every channel until its timeout fires (D-212), and one that uses up the memory ends the server: #348
 - [x] ~~Mapper transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-520)
 - [x] ~~Message Builder transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-522)
 - [x] ~~Iterator steps and rules from Mirth~~ run after import, as scripts with a loop, since 2026-12-23 (#800, D-523)

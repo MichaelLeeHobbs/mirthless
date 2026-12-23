@@ -1,5 +1,5 @@
 // Two policies over the same ranges: scripts (httpFetch) may not reach reserved or private
-// addresses; Test Connection may reach private networks, where integration endpoints live, but
+// addresses; Test Connection and alert webhooks may reach private networks, where integration endpoints live, but
 // not reserved ones (loopback, link-local cloud metadata, unspecified, multicast and the like).
 // net.BlockList also matches IPv4-mapped IPv6 addresses against the IPv4 rules.
 //
@@ -60,12 +60,12 @@ export function isBlockedHostname(hostname: string): boolean {
   return isLocalhostName(bare) || isBlockedAddress(bare);
 }
 
-/** The Test Connection policy: private networks pass. Non-IP input returns false. */
+/** The policy of Test Connection and alert webhooks: private networks pass. Non-IP input returns false. */
 export function isReservedAddress(address: string): boolean {
   return inList(RESERVED, address);
 }
 
-/** The Test Connection policy, for any form `isBlockedHostname` accepts. */
+/** The policy of Test Connection and alert webhooks, for any form `isBlockedHostname` accepts. */
 export function isReservedHostname(hostname: string): boolean {
   const bare = bareHost(hostname);
   return isLocalhostName(bare) || isReservedAddress(bare);

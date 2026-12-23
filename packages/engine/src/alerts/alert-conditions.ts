@@ -45,6 +45,8 @@ export interface QueueVerdict {
   readonly watch: QueueWatch;
   /** Null while the queue is as it may be. */
   readonly problem: string | null;
+  /** The limits are kept now, whatever earlier checks saw. Without a problem it may still not be: a start gets the full time again. */
+  readonly over: boolean;
 }
 
 export function judgeQueues(trigger: QueueDepthTrigger, readings: readonly QueueReading[], before: QueueWatch, now: number): QueueVerdict {
@@ -58,16 +60,24 @@ export function judgeQueues(trigger: QueueDepthTrigger, readings: readonly Queue
   // Not from before the queue was seen to hold something: a start, or an old message put back on it, gets the full time too.
   const waited = watch.nonEmptySince === null ? 0 : Math.min(oldestAgeMs, now - watch.nonEmptySince);
   const tooOld = oldestMinutes !== null && waited >= oldestMinutes * MINUTE_MS;
-  return { watch, problem: tooMany || tooOld ? queueText(queues, total, oldestAgeMs) : null };
+  const over = watch.aboveSince === null && (oldestMinutes === null || oldestAgeMs < oldestMinutes * MINUTE_MS);
+  return { watch, problem: tooMany || tooOld ? queueText(queues, total, oldestAgeMs) : null, over };
 }
 
-/** Null while no more fail than may. */
-export function judgeErrorRate(trigger: ErrorRateTrigger, { messages, failed }: Outcomes): string | null {
+export interface RateVerdict {
+  /** Null while no more fail than may. */
+  readonly problem: string | null;
+  /** The limits are kept. Without a problem that may not be known: too few messages came to judge a percentage, or none at all. */
+  readonly over: boolean;
+}
+
+export function judgeErrorRate(trigger: ErrorRateTrigger, { messages, failed }: Outcomes): RateVerdict {
   const { moreThan, percent, windowMinutes } = trigger;
   const tooMany = moreThan !== null && failed > moreThan;
-  const tooLarge = percent !== null && messages >= percent.ofAtLeast && failed * 100 > percent.moreThan * messages;
-  if (!tooMany && !tooLarge) return null;
+  const largerShare = percent !== null && failed * 100 > percent.moreThan * messages;
+  const tooLarge = percent !== null && messages >= percent.ofAtLeast && largerShare;
+  if (!tooMany && !tooLarge) return { problem: null, over: messages > 0 && !largerShare };
   // A queue can give up now on messages that ran before the window.
   const of = failed > messages ? '' : ` of ${String(messages)}`;
-  return `${String(failed)}${of} message${(of === '' ? failed : messages) === 1 ? '' : 's'} failed in the last ${plural(windowMinutes, 'minute')}`;
+  return { problem: `${String(failed)}${of} message${(of === '' ? failed : messages) === 1 ? '' : 's'} failed in the last ${plural(windowMinutes, 'minute')}`, over: false };
 }

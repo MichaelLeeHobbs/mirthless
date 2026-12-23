@@ -66,23 +66,25 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 |---|---|---|---|---|
 | MON-DLV-01 | The system shall send an alert, with a subject and body from the alert's own templates or a default text, to every email address the alert lists. | P1 | Test | Proposed |
 | MON-DLV-02 | The system shall send an alert's text as a message into another started channel the alert names, and shall refuse to send it into the channel the alert is about. | P1 | Test | Proposed |
-| MON-DLV-03 | The system shall send an alert as a web request to an address with a method, headers and JSON body the alert's owner sets, with ready-made bodies for Slack, Microsoft Teams and PagerDuty. | P2 | Test | Proposed |
+| MON-DLV-03 | The system shall send an alert as a web request with an address, method, headers and JSON body the alert's owner sets, signed when the owner gives a signing secret, with ready-made bodies for Slack, Microsoft Teams and PagerDuty. | P2 | Test | Proposed |
 | MON-DLV-04 | The system shall send an alert as a push notification to the phones that the users or roles it names have registered from their own accounts, and stop sending to a phone the push service reports as gone. | P3 | Test | Proposed |
 | MON-DLV-05 | The system shall send an unacknowledged alert to the next person or group of its on-call schedule after a set number of minutes, until someone acknowledges it or the schedule ends. | P3 | Test | Proposed |
 | MON-DLV-06 | The system shall count an attempt to deliver an alert, by any kind of action, as failed when it has not ended after 30 seconds and retry a failed one three times at growing intervals, except when it succeeds before the next attempt, when the receiver refused it as invalid, when the server stops, or when a channel did not answer in time and may already hold the alert. | P1 | Test | Proposed |
 | MON-DLV-07 | The system shall record every alert delivery that did not succeed, including one a server stop cut short, with the alert, channel, action, recipient or target and cause, where a person who may read events finds it, and mark the alert until that action delivers again or is changed. | P1 | Test | Proposed |
 | MON-DLV-08 | The system shall not put message content, attachments or map values into an alert; the only text from a message an alert may carry is the failure's error text. | P1 | Test | Proposed |
 | MON-DLV-09 | The system shall leave the error text out of every push alert, and out of a web request alert unless the person setting it up has turned it on after a warning that it can hold PHI. | P1 | Test | Proposed |
+| MON-DLV-10 | The system shall, when the person setting up a web request alert on a queue, a failure rate or a silence asks for it, send one more request with the same incident key once the condition is over, never before an earlier request of that alert that is still being tried and never once the condition has come back. The most alerts set for it shall then be counted from the start again. | P2 | Test | Proposed |
 
 - MON-DLV-01: source: docs/user/capabilities.md "Alert by email on channel errors" (Yes); D-064, D-068, D-275 (template names).
 - MON-DLV-02: source: D-217 ("refuses the channel the alert is about").
-- MON-DLV-03: source: docs/user/capabilities.md "Webhook alert action and an error triage view" (No); #336; ROADMAP V1. Which addresses it may reach is undecided in #336.
+- MON-DLV-03: source: docs/user/capabilities.md "Alert by webhook" (Yes); #336. The signature and what the request holds are D-528's. Which addresses it may reach is SEC-NET-01, and how its secrets are kept is SEC-CRD-01 to SEC-CRD-03.
 - MON-DLV-04: source: docs/user/capabilities.md "Push alerts to a phone" (No); #147.
 - MON-DLV-05: source: ROADMAP v1.2 "Alert escalation chains"; docs/design/08-paid-plugin-analysis.md "Advanced Alerting" (escalation, on-call); docs/research/voice-of-user/ranking.md MON2.
 - MON-DLV-06: source: #336 ("a timeout, three retries with backoff ... apply to email and channel actions too"); the 30 seconds is the default time limit in AGENTS.md. The intervals and the exceptions are D-527's.
 - MON-DLV-07: source: #336 ("a failed delivery of any action type leaves a record naming the cause"); a delivery cut short by a stop is the drafter's reading of the same rule. The mark is D-527's.
 - MON-DLV-08: source: docs/user/access-control.md `alerts:write` ("Alert emails carry the error text of the failure"); #147 and #336; the alert template names in code.
 - MON-DLV-09: source: #147 ("No PHI in the payload"); #336 ("No message text by default"). Email's default text does carry the error text (docs/user/access-control.md `alerts:write`), and no source says otherwise.
+- MON-DLV-10: source: #336 ("clearing"); D-529, which also says when none is sent.
 
 ## Health (PRB)
 
