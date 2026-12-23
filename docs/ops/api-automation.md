@@ -34,7 +34,7 @@ curl -sS --fail-with-body "$GALVANIGRAPH_URL/api/v1/channels/$CHANNEL_ID/export"
   -H "Authorization: Bearer $GALVANIGRAPH_TOKEN" | jq '.data' > channels/my-channel.json
 ```
 
-`GET /api/v1/channels/export` exports every channel in the same format. For a repository that people read, [export them as files](channels-in-git.md), one per script.
+`GET /api/v1/channels/export` exports every channel in the same format. For a repository that people read, [export them as files](channels-in-git.md), one per script. Those can be imported too.
 
 ## Import it on another server
 
@@ -57,7 +57,7 @@ jq '. + {collisionMode: "OVERWRITE"}' channels/my-channel.json | \
 
 ### Its test cases
 
-A file from this version has the channel's [test cases](../user/channel-tests.md). An `OVERWRITE` puts them in place of the stored ones; a file without a `testCases` list leaves those alone, and an empty list removes them. A case that the import cannot read is left out and named in `notices`, and the channel is imported all the same.
+A file from this version has the channel's [test cases](../user/channel-tests.md). An `OVERWRITE` puts them in place of the stored ones; a file without a `testCases` list leaves those alone, and an empty list removes them. A case that the import cannot read is left out and named in `notices`, and the channel is imported all the same. In an [archive of files](channels-in-git.md#import-from-a-repository) such a case is refused with the archive, as everything there that cannot be read.
 
 ### A channel that was deleted
 
@@ -77,6 +77,7 @@ An export masks connector credentials, and so does a backup: where a connector s
 - When one of those changed, the connector loses all its masked credentials, and you must enter them again before you redeploy. Some connectors refuse to deploy without them. Others deploy: a database connector signs in with an empty password, and an HTTP destination sends without its `Authorization` header. A URL that held a credential is removed whole, so an HTTP or FHIR destination does not deploy until you enter it.
 - The import's answer names in `notices` each connector that is left without a credential the file has a mask for, with the settings that miss one. Until you enter it, an export of the channel has the mask there too, so importing that file where the credential is known does not take it away. If the connector needs none, save that setting with an empty value, which ends the mask.
 - `notices` also names each connector that had a credential here for which the file has neither a value nor a mask. The import removes it.
+- `notices` also says when the file has a channel enabled that is disabled here, or the other way round: an overwrite leaves that as it is.
 - A credential in the file in clear is stored as given. In an HTTP connector's `headers`, `parameters`, `basicAuth` or `auth`, or the `headers` of a FHIR or AMQP connector, it also counts as a change, so the connector's other masked credentials are dropped.
 
 Settings are compared as saved. One that is missing on one side counts as changed, and a `${name}` is compared as text, so a channel whose hosts and user names are configuration map references keeps its credentials on every server it is promoted to.

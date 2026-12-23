@@ -225,7 +225,44 @@ describe('HttpDispatcher', () => {
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result.value).toEqual({ status: 'SENT', content: 'M\u00fcl' });
+    expect(result.value).toEqual({ status: 'SENT', content: 'M\u00fcl', statusCode: 200, headers: expect.objectContaining({ 'content-type': 'text/plain; charset=ISO-8859-1' }) as unknown });
+  });
+
+  it('CONN-HTTP-06: gives the status and the headers of the answer, each value of a header that comes twice, and no session cookie (#342)', async () => {
+    const partner = await serve({ status: 201, headers: { Location: '/orders/7', 'X-Warning': ['late', 'partial'], 'Set-Cookie': ['session=secret', 'b=2'] }, body: 'made' });
+    dispatcher = new HttpDispatcher(makeConfig({ url: partner.url }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+    expect(result.value).toMatchObject({
+      status: 'SENT', content: 'made', statusCode: 201,
+      headers: { location: '/orders/7', 'x-warning': ['late', 'partial'], 'set-cookie': '[redacted]' },
+    });
+  });
+
+  it('CONN-HTTP-07: takes a status in acceptedStatusCodes as sent, and no other refusal (#342)', async () => {
+    const accepting = async (status: number): Promise<unknown> => {
+      const partner = await serve({ status, headers: { Location: '/login' }, body: 'no such order' });
+      dispatcher = new HttpDispatcher(makeConfig({ url: partner.url, acceptedStatusCodes: [404, 409] }));
+      await dispatcher.onStart();
+      return (await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000))).value;
+    };
+
+    expect(await accepting(404)).toMatchObject({ status: 'SENT', content: 'no such order', statusCode: 404 });
+    expect(await accepting(204)).toMatchObject({ status: 'SENT', statusCode: 204 });
+    expect(await accepting(410)).toEqual({ status: 'ERROR', content: 'no such order', errorMessage: 'HTTP 410' });
+    expect(await accepting(302)).toMatchObject({ status: 'ERROR', errorMessage: expect.stringContaining('Redirects are not followed') as string });
+  });
+
+  it('does not send a message again whose accepted answer cannot be stored: the partner has it (#342)', async () => {
+    const partner = await serve({ status: 404, body: 'x'.repeat(11) });
+    dispatcher = new HttpDispatcher(makeConfig({ url: partner.url, acceptedStatusCodes: [404], maxResponseBytes: 10 }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+    expect(result.value).toMatchObject({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringMatching(/^HTTP 404: the partner received the message/) as string });
   });
 
   it.each([
@@ -531,7 +568,8 @@ describe('HttpDispatcher answer charset (#415)', () => {
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result.value).toEqual({ status: 'SENT', content: text });
+    expect(result.value).toMatchObject({ status: 'SENT', content: text });
+    expect(result.value).not.toHaveProperty('charsetError');
     expect(warnings).toEqual([]);
   });
 
@@ -545,7 +583,7 @@ describe('HttpDispatcher answer charset (#415)', () => {
   });
 
   it.each([
-    [200, { status: 'SENT' }],
+    [200, { status: 'SENT', statusCode: 200, headers: expect.objectContaining({ 'content-type': 'text/plain' }) as unknown }],
     [422, { status: 'ERROR', errorMessage: 'HTTP 422' }],
   ])('CONN-DST-17: an answer it cannot read changes nothing about HTTP %i, is flagged, and is logged without its content', async (status, outcome) => {
     const { logger, warnings } = makeMockLogger();

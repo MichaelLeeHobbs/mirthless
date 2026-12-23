@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { Result } from '@galvanigraph/core-util';
+import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { UNIT_WAIT } from '../../../../test-limits.js';
 import { createSandboxContext } from '../../sandbox/sandbox-context.js';
 import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, type ExecutionResult, type SandboxExecutor } from '../../sandbox/sandbox-executor.js';
@@ -35,11 +35,13 @@ function heldSandbox(): { readonly sandbox: SandboxExecutor; readonly started: s
     end: (code) => { ends.get(code)?.(); },
     io: (code) => { ios.get(code)?.(); },
     sandbox: {
-      execute: async (script, context, options) => {
+      execute: async (script, context, { atStart, ...options }) => {
+        const current = await tryCatch(async () => atStart?.());
+        if (!current.ok) return current;
         started.push(script.code);
         if (options.onIo) ios.set(script.code, options.onIo);
         await new Promise<void>((resolve) => { ends.set(script.code, resolve); });
-        return inner.execute(script, context, options);
+        return inner.execute(script, { ...context, ...current.value }, options);
       },
       dispose: () => undefined,
     },

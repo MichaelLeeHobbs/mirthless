@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { bundleOf } from '../../../test/deployment-bundle.js';
 
 const mockSend = vi.hoisted(() => vi.fn());
+const mockStoreContent = vi.hoisted(() => vi.fn());
 
 vi.mock('@galvanigraph/connectors', () => ({
   isHandedOn: () => false,
@@ -37,7 +38,7 @@ vi.mock('../message.service.js', () => ({
     createMessage: vi.fn().mockResolvedValue({ ok: true, value: { messageId: 1, correlationId: '00000000-0000-0000-0000-000000000099' }, error: null }),
     createConnectorMessage: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
     updateConnectorMessageStatus: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
-    storeContent: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
+    storeContent: mockStoreContent,
     markProcessed: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
     enqueue: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
     enqueueBehind: vi.fn().mockResolvedValue({ ok: true, value: false, error: null }),
@@ -125,6 +126,7 @@ beforeEach(() => {
   mockConfigMapList.mockResolvedValue(OK_EMPTY);
   mockGlobalMapList.mockResolvedValue(OK_EMPTY);
   mockPersist.mockResolvedValue(OK);
+  mockStoreContent.mockResolvedValue(OK);
   mockPersistRemoval.mockResolvedValue(OK);
 });
 
@@ -135,14 +137,13 @@ describe('EngineManager script timeout', () => {
       inboundDataType: 'RAW', outboundDataType: 'RAW', scriptTimeoutSeconds: 1,
       scripts: [{ scriptType: 'PREPROCESSOR', script: 'while (true) {}' }],
     })));
-    const started = Date.now();
 
     const result = await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
 
-    expect(Date.now() - started).toBeLessThan(3_000);
     expect(result.ok && result.value.status).toBe('ERROR');
+    expect(mockStoreContent.mock.calls.flat()).toContainEqual(expect.stringContaining('timed out after 1000ms'));
     await engine.dispose();
-  }, 10_000);
+  });
 
   it('does not cut short a destination that takes longer than the script timeout', async () => {
     mockSend.mockImplementation((_msg: unknown, signal: AbortSignal) => new Promise((resolve) => {
