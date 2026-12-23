@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DestinationSet, createDestinationSetProxy } from '../../pipeline/destination-set.js';
+import { DestinationSet } from '../../pipeline/destination-set.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
 
@@ -7,7 +7,7 @@ async function route(code: string): Promise<{ readonly error: string | null; rea
   const set = new DestinationSet([{ name: 'Lab', metaDataId: 1 }, { name: 'Billing', metaDataId: 2 }]);
   const logged: string[] = [];
   const executor = new VmSandboxExecutor();
-  const context = { ...createSandboxContext({}, ''), extras: { destinationSet: createDestinationSetProxy(set) } };
+  const context = { ...createSandboxContext({}, ''), extras: { destinationSet: set } };
   const result = await executor.execute({ code }, context, {
     ...DEFAULT_EXECUTION_OPTIONS, log: { line: (line) => { logged.push(`${line.level} ${line.text}`); }, leftOut: () => undefined },
   });

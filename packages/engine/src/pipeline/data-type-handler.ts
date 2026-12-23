@@ -3,6 +3,7 @@ import { Hl7Message, X12Message, parseDelimited, serializeDelimited, trimEndOf, 
 import { delimitedOptionsSchema, type DelimitedOptions, type Hl7Options } from '@galvanigraph/core-models';
 import { XMLParser } from 'fast-xml-parser';
 import { DOCTYPE_LIMITS, buildXmlInOriginalOrder } from './xml-order.js';
+import { isMessageObject } from '../sandbox/sandbox-value.js';
 import { readableXml } from './xml-doctype.js';
 import type { Hl7MessageProxy } from '../sandbox/bridge-functions.js';
 
@@ -239,7 +240,7 @@ function parseXmlOrUndefined(text: string | undefined): unknown {
 export function serializeFromSandbox(value: unknown, dataType: string, original?: string, options?: DataTypeOptions): string {
   if (typeof value === 'string') return value;
   if (value == null) return '';
-  if (isHl7MessageProxy(value) || isX12MessageProxy(value)) return value.toString();
+  if (typeof value === 'object' && isMessageObject(value)) return value.toString();
   if (dataType === 'DELIMITED' && typeof value === 'object') {
     return serializeDelimited(value, options?.delimited ?? DEFAULT_DELIMITED);
   }

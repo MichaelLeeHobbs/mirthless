@@ -62,6 +62,19 @@ describeIntegration('a list read page by page, of rows that nothing but their id
     expect(read.map((m) => m.messageId)).toEqual(expected);
   });
 
+  it('the message browser and Traffic show each message with a status once', async () => {
+    const { MessageQueryService } = await import('../../src/services/message-query.service.js');
+    const channelId = newChannelId();
+    await messagesOfOneTime(channelId);
+    await mods.db.insert(mods.schema.connectorMessages).values(STORED.map((messageId) => ({ channelId, messageId, metaDataId: 1, status: 'ERROR' })));
+
+    const list = await pages(async (offset) => unwrap(await MessageQueryService.searchMessages(channelId, { status: ['ERROR'], limit: PAGE, offset, sort: 'receivedAt', sortDir: 'desc' })).items, COUNT);
+    const traffic = await pages(async (offset) => unwrap(await mods.CrossChannelSearchService.search({ channelIds: channelId, status: 'ERROR', limit: PAGE, offset })).items, COUNT);
+
+    expect(list.map((m) => m.messageId)).toEqual(DESCENDING);
+    expect(traffic.map((m) => m.messageId)).toEqual(DESCENDING);
+  });
+
   it.each([['desc', DESCENDING], ['asc', [...DESCENDING].reverse()]] as const)('the message browser shows each message once by a metadata column that has one value, %s', async (sortDir, expected) => {
     const { MessageQueryService } = await import('../../src/services/message-query.service.js');
     const channelId = newChannelId();
