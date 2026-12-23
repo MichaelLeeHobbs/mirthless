@@ -636,7 +636,7 @@ describe('FhirDispatcher redirects', () => {
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringContaining(why) });
+    expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, answered: true, errorMessage: expect.stringContaining(why) });
     expect(result.ok && result.value.errorMessage).toMatch(/^HTTP 201: the partner received the message/);
   });
 
@@ -650,6 +650,7 @@ describe('FhirDispatcher redirects', () => {
     expect(result.value).toEqual({
       status: 'ERROR',
       content: '',
+      answered: true,
       errorMessage: 'FHIR 503: Service Unavailable. The answer is larger than the limit of 10 bytes (maxResponseBytes), and none of it was stored.',
     });
   });

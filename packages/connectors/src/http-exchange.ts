@@ -8,7 +8,7 @@ import type { Duplex } from 'node:stream';
 import { trimEndOf } from '@galvanigraph/core-util';
 import { readAnswer } from './answer.js';
 import { unreadAnswer } from './encoding.js';
-import type { ConnectorMessage, ConnectorResponse } from './base.js';
+import { partnerAnswer, type ConnectorMessage, type ConnectorResponse } from './base.js';
 import type { ConnectorLogger } from './logger.js';
 import { connectFailureText } from './nested-errors.js';
 import type { TlsClientOptions } from './tls.js';
@@ -177,6 +177,10 @@ function notStored(answer: Omit<Answer, 'content'>, why: string, outcome: Outcom
 
 /** Sends the message and gives what `outcome` makes of the answer. Of an answer that is not whole, nothing is stored. */
 export async function exchange(request: OutboundRequest, context: SendContext, outcome: Outcome): Promise<ConnectorResponse> {
+  return partnerAnswer(await answerTo(request, context, outcome));
+}
+
+async function answerTo(request: OutboundRequest, context: SendContext, outcome: Outcome): Promise<ConnectorResponse> {
   const { maxResponseBytes, message, logger } = context;
   const { res, bytes } = await roundTrip(request, context);
   const answer = { status: res.statusCode ?? 0, location: res.headers.location ?? null };

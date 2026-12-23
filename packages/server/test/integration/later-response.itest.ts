@@ -3,8 +3,9 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import type { Server } from 'node:http';
 import { CONTENT_TYPE, createChannelSchema, type ContentType } from '@galvanigraph/core-models';
-import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
 
 describeIntegration('The response transformer of a later delivery (real Postgres, real database destination)', () => {
@@ -15,6 +16,7 @@ describeIntegration('The response transformer of a later delivery (real Postgres
   let reprocess: typeof import('../../src/services/message-reprocess.service.js').MessageReprocessService;
   let engineMod: typeof import('../../src/engine.js');
   let channelId: string | null = null;
+  let partner: Server | undefined;
 
   beforeAll(async () => {
     mods = await loadServerModules();
@@ -36,6 +38,8 @@ describeIntegration('The response transformer of a later delivery (real Postgres
       await deleteTestChannel(mods, channelId);
       channelId = null;
     }
+    await closeServer(partner);
+    partner = undefined;
     await mods.pool.query(`DROP TABLE IF EXISTS ${TABLE}`);
   });
 
@@ -45,13 +49,16 @@ describeIntegration('The response transformer of a later delivery (real Postgres
   });
 
   /** The table's answer is its row count. */
-  async function deliver(queueMode: string): Promise<number> {
+  const deliver = (queueMode: string): Promise<number> =>
+    deliverTo(databaseDestination('Partner', queueMode, `INSERT INTO ${TABLE} VALUES (\${messageId}::bigint)`));
+
+  async function deliverTo(destination: Record<string, unknown>): Promise<number> {
     const channel = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
       name: `itest-416-${randomUUID()}`, enabled: true, inboundDataType: 'RAW', outboundDataType: 'RAW', properties: { messageStorageMode: 'PRODUCTION' },
       sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'return [];', pollingIntervalMs: 600_000 },
       transformers: [{ metaDataId: 1, inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: "$co('mrn', 'MRN of ' + msg);" }] }],
       destinations: [{
-        ...databaseDestination('Partner', queueMode, `INSERT INTO ${TABLE} VALUES (\${messageId}::bigint)`),
+        ...destination,
         responseTransformer: "return msg + ' row for ' + $co('mrn');", responseTransformerLanguage: 'JAVASCRIPT',
       }],
     }), actor));
@@ -112,6 +119,36 @@ describeIntegration('The response transformer of a later delivery (real Postgres
     await sent(messageId, 2);
     expect(await content(messageId, CONTENT_TYPE.RESPONSE)).toBe('1');
     expect(await content(messageId, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBeNull();
+  });
+
+  it('CONN-DST-18: shows the latest answer while the queue retries, and keeps it when the partner is gone (#763)', async () => {
+    let answer: { readonly status: number; readonly body: string } | null = { status: 200, body: 'taken' };
+    const { server, base } = await listen((req, res) => {
+      if (answer === null) { req.socket.destroy(); return; }
+      res.writeHead(answer.status, { 'content-type': 'text/plain; charset=utf-8' }).end(answer.body);
+    });
+    partner = server;
+    const messageId = await deliverTo({ name: 'Partner', enabled: true, connectorType: 'HTTP', queueMode: 'ALWAYS', retryIntervalMs: 100, properties: { url: base, method: 'POST' } });
+    const shown = async (): Promise<ReadonlyArray<string | null>> =>
+      [await content(messageId, CONTENT_TYPE.RESPONSE), await content(messageId, CONTENT_TYPE.RESPONSE_TRANSFORMED)];
+    const reason = (): Promise<string | null> => content(messageId, CONTENT_TYPE.ERROR);
+    await expect.poll(shown).toEqual(['taken', 'taken row for MRN of a patient']);
+
+    answer = { status: 503, body: 'busy' };
+    unwrap(await reprocess.resendDestination(channelId!, messageId, 1));
+    await expect.poll(shown).toEqual(['busy', null]);
+    await expect.poll(reason).toContain('503');
+
+    answer = null;
+    await expect.poll(reason).not.toContain('503');
+    expect(await shown()).toEqual(['busy', null]);
+
+    answer = { status: 503, body: '' };
+    await expect.poll(shown).toEqual([null, null]);
+    await expect.poll(reason).toContain('503');
+
+    answer = { status: 200, body: 'taken again' };
+    await expect.poll(shown).toEqual(['taken again', 'taken again row for MRN of a patient']);
   });
 
   it('after a server stop, for a destination that never queues', async () => {
