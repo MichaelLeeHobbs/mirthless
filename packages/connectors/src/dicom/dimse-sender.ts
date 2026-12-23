@@ -1,6 +1,6 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import pkg from 'dcmjs-dimse';
-import { isUnsendable } from '../base.js';
+import { isUnsendable, RefusedError } from '../base.js';
 import type { DcmtkSender, DcmtkSendResult } from './dicom-dispatcher.js';
 import './library-setup.js';
 import { StoredDataset } from './stored-dataset.js';
@@ -85,7 +85,7 @@ class StoreAnswers {
     const statuses = this.stores.map((store) => this.answers.get(store));
     const refused = statuses.find((status) => status !== undefined && !isStored(status));
     if (refused !== undefined) {
-      return new Error(`The remote AE answered C-STORE with status ${statusText(refused)} (${refusal(refused)}); the image was not stored`);
+      return new RefusedError(`The remote AE answered C-STORE with status ${statusText(refused)} (${refusal(refused)}); the image was not stored`);
     }
     return statuses.includes(undefined) ? cause : null;
   }

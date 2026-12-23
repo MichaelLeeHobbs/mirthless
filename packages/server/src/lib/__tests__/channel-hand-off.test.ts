@@ -112,7 +112,7 @@ describe('sendOnce', () => {
     const send = channelSend();
 
     expect(await sendOnce(send, store)).toEqual(ok({
-      status: 'ERROR', content: '', final: true,
+      status: 'ERROR', content: '', final: true, answered: true,
       errorMessage: `Target channel ${TARGET} recorded message 40, from a send a server stop interrupted, with an ERROR status`,
     }));
     expect(send.send).not.toHaveBeenCalled();

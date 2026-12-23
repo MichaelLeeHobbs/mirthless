@@ -1,7 +1,7 @@
 import type { Result } from '@galvanigraph/core-util';
 import { CONTENT_TYPE, type ContentType } from '@galvanigraph/core-models';
 import type { MessageStore, DestinationResponse, SendToDestination, AlertEventHandler, StoreFailure, StoreReadFailure, TransformResponse } from '../pipeline/message-processor.js';
-import { EARLIER_ANSWER, replaceEarlierAnswer } from '../pipeline/answer-fault.js';
+import { clearEarlierAnswer, EARLIER_ANSWER, replaceEarlierAnswer } from '../pipeline/answer-fault.js';
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
 import { sendFailureReason } from '../pipeline/send-failure.js';
 import { parseStoredMaps, parseStoredVariables, STORED_MAPS_INVALID } from '../pipeline/stored-variables.js';
@@ -261,14 +261,8 @@ export class QueueConsumer {
 
     const attempts = (msg.sendAttempts ?? 0) + 1;
     const reason = sendFailureReason(sendResult);
+    if (sendResult.ok) await this.storeRefusal(msg, sendResult.value);
     if (sendResult.ok && sendResult.value.final === true) {
-      // The only record of what the partner did with the message, such as who got an email.
-      if (sendResult.value.content !== '') {
-        await this.saved(msg, 'the response of a failed destination', this.store.storeContent(
-          this.config.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, sendResult.value.content, 'TEXT',
-        ));
-        await this.replaceAnswer(msg, sendResult.value);
-      }
       await this.giveUp(msg, reason);
       return 'DONE';
     }
@@ -356,6 +350,21 @@ export class QueueConsumer {
       await this.saved(msg, 'the count of a delivered destination', this.store.incrementStats(channelId, msg.metaDataId, serverId, 'sent'));
       await this.removeDeliveredContent(msg);
     });
+  }
+
+  /** The only record of what the partner did with the message, such as who got an email. */
+  private async storeRefusal(msg: QueuedMessage, refused: DestinationResponse): Promise<void> {
+    if (refused.content === '') {
+      const at = { channelId: this.config.channelId, messageId: msg.messageId, metaDataId: msg.metaDataId };
+      if (refused.answered === true) await this.saved(msg, EARLIER_ANSWER, clearEarlierAnswer(this.store, at));
+      return;
+    }
+    await Promise.all([
+      this.saved(msg, 'the response of a failed destination', this.store.storeContent(
+        this.config.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, refused.content, 'TEXT',
+      )),
+      this.replaceAnswer(msg, refused),
+    ]);
   }
 
   private replaceAnswer(msg: QueuedMessage, { charsetError }: DestinationResponse): Promise<Result<void>> {

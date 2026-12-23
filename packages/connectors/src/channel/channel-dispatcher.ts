@@ -23,7 +23,7 @@ export function resolveTarget(target: string, variables: Readonly<Record<string,
 function handedOff(target: string, result: DispatchResult, waitForResponse: boolean): ConnectorResponse {
   const id = String(result.messageId);
   if (result.status === DISPATCH_STATUS.ERROR) {
-    return { status: 'ERROR', content: '', errorMessage: `Target channel ${target} recorded message ${id} with an ERROR status`, final: true };
+    return { status: 'ERROR', content: '', errorMessage: `Target channel ${target} recorded message ${id} with an ERROR status`, final: true, answered: true };
   }
   if (!waitForResponse || !result.response) return { status: 'SENT', content: `messageId=${id}` };
   return { status: 'SENT', content: result.response, ...charsetFlag(result) };
