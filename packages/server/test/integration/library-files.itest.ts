@@ -117,18 +117,33 @@ describeIntegration('importing code template libraries from files (real Postgres
         ? { ...json, name: B, templates: json.templates.filter((t) => t.name !== 'one') }
         : { ...json, name: A, templates: [...json.templates, { ...one, code: 'function one() {}' }] });
     });
-    expect(await send(admin, swapped)).toEqual(done({ updated: 2 }));
+    // Channels can link to one of the two only, so to move a template takes it from some.
+    expect(await send(developer, swapped)).toMatchObject({ status: 403, error: expect.stringContaining('code_templates:delete') as string });
+    expect(await send(admin, swapped)).toEqual(done({ updated: 2, notices: [expect.stringContaining(`"one" has moved from the library "${B}" to "${A}"`)] }));
     expect((await rows()).map((r) => [r.library, r.template])).toEqual([[A, 'one'], [A, 'three'], [B, 'two']]);
   });
 
   it('replaces a library of the same name that was made here by hand, so that both servers export the same', async () => {
     const before = await exported();
     await removeAll();
-    await create(A, null, { mine: 'function mine() {}' });
+    await create(A, null, { mine: 'function mine() {}', one: 'function one() { return 2; }' });
     expect(await send(admin, before, 'SKIP')).toEqual(done({ created: 1, skipped: 1 }));
     expect((await rows())[0]).toMatchObject({ library: A, template: 'mine' });
-    expect(await send(admin, before)).toEqual(done({ updated: 2, notices: [expect.stringContaining('"mine" was removed')] }));
+    expect(await send(admin, before)).toEqual(done({ updated: 2, notices: expect.arrayContaining([expect.stringContaining('"mine" was removed'), expect.stringContaining('"one" of the library')]) as string[] }));
     expect((await exported()).equals(before)).toBe(true);
+  });
+
+  it('skips a library whose name is here, also when the file gives that one another name', async () => {
+    const tar = await exported();
+    await removeAll();
+    await create(A, null, {});
+    const { rows: [here] } = await mods.pool.query<{ id: string }>('SELECT id FROM code_template_libraries WHERE name = $1', [A]);
+    const renamed = await changedTar(tar, (path, text) => {
+      if (path.includes('-a-') || !path.endsWith('library.json')) return text;
+      return JSON.stringify({ ...JSON.parse(text) as object, id: here!.id });
+    });
+    expect(await send(admin, renamed, 'SKIP')).toEqual(done({ skipped: 2 }));
+    expect((await rows()).map((r) => r.library)).toEqual([A]);
   });
 
   it('writes nothing when one library cannot be written', async () => {

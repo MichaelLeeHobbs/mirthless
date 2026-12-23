@@ -6,7 +6,7 @@ import { readChannels } from '../read-channels.js';
 import { toTar, type ExportedFile } from '../tar.js';
 import { destination, entry, rule, step, transformer, FOLDER } from './support/exported-channel.js';
 
-const TRICKY = ['a', 'a\n', 'a\r\n', 'a\r', 'a\r\nb', 'a\rb\r', '\n', '\r', '\uFEFFx\u2028y\n\n', '<<<<<<<', 'MSH|^~\\&|\rPID|1\r'];
+const TRICKY = ['a', 'a\n', 'a\r\n', 'a\r', 'a\r\nb', 'a\rb\r', '\n', '\r', '\uFEFFx\u2028y\n\n', '<<<<<<<', '/*\nMapping\n=======\n*/\nreturn 1;', 'MSH|^~\\&|\rPID|1\r'];
 
 const FULL = entry({
   description: 'Two\nlines', sourceConnectorType: 'DATABASE', sourceConnectorProperties: { selectQuery: 'SELECT 1\n', updateQuery: '', host: 'db' },
@@ -68,6 +68,7 @@ describe('reading the files of channels', () => {
     ['a file in no folder', (files) => [...files, { path: 'channels/x.js', text: 'x' }], 'channels/x.js is in no folder'],
     ['a merge conflict in a script', replaced('source/filter/only-a01.js', () => '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n'), 'marks of a merge conflict'],
     ['a merge conflict in the JSON', replaced('channel.json', (text) => `<<<<<<< HEAD\n${text}`), 'is not JSON: it has the marks of a merge conflict'],
+    ['one of its marks that was left', replaced('source/filter/only-a01.js', () => 'a\n>>>>>>> x\n'), 'marks of a merge conflict'],
     ['another version of the format', jsonWith((json) => ({ ...json, formatVersion: 2 })), 'has the formatVersion 2, and this server reads 1'],
     ['a field that is not known', jsonWith((json) => ({ ...json, pruningEnabledd: true })), 'the field pruningEnabledd'],
     ['a field that is missing', jsonWith((json) => ({ ...json, enabled: undefined })), 'enabled'],
@@ -75,6 +76,10 @@ describe('reading the files of channels', () => {
     ['a folder that was copied', (files) => [...files, ...files.map((f) => ({ ...f, path: f.path.replace(FOLDER, 'channels/copy') }))], 'have the same channel id'],
   ])('refuses %s, and says where', async (_what, change, reason) => {
     await expect(readChanged(change)).rejects.toThrow(reason);
+  });
+
+  it('reads a JSON that an editor saved with a byte order mark', async () => {
+    expect(await readChanged(replaced('channel.json', (text) => String.fromCharCode(0xfeff) + text))).toEqual(await readChanged((files) => files));
   });
 
   it('refuses two channels with one destination id', async () => {

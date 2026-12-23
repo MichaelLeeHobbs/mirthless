@@ -55,6 +55,10 @@ describe('reading an archive', () => {
     await expect(read(['README.md', 'x'])).rejects.toThrow('has no channels/<folder>/channel.json');
     const whole = await tarOf(CHANNEL, ['channels/adt-1/x.js', 'x']);
     await expect(readArchive(whole.subarray(0, 1024), 'channels', 'channel.json')).rejects.toThrow('its end is missing');
+    const inside = await tarOf(CHANNEL, ['channels/adt-1/x.js', Buffer.alloc(4096)]);
+    const cut = inside.subarray(0, inside.length - 3072);
+    expect(cut.subarray(-1024).every((byte) => byte === 0)).toBe(true);
+    await expect(readArchive(cut, 'channels', 'channel.json')).rejects.toMatchObject({ code: 'INVALID_INPUT', message: expect.stringContaining('not a tar that can be read') as string });
     await expect(readArchive(Buffer.from('{}'), 'channels', 'channel.json')).rejects.toThrow('not a tar');
     await expect(readArchive(Buffer.alloc(0), 'channels', 'channel.json')).rejects.toThrow('not a tar');
   });
