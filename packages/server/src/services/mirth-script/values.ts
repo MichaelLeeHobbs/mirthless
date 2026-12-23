@@ -52,7 +52,7 @@ export interface Value {
   readonly missing?: Missing;
   /** Of `read` and `eitherField`: the depth and number of the element it is in Mirth. */
   readonly position?: string;
-  /** Of `mirth`: why it does not exist here, and what does. */
+  /** Of `mirth`: why it does not exist here, and what does. Of `marked`: what the mark says. */
   readonly why?: string;
   /** The text of quoted text. */
   readonly literal?: string;
@@ -102,7 +102,7 @@ function quoted(source: string): string {
 /** In the place of a piece that is not converted: a call that stops the script. The whole of Mirth's script is in the draft. */
 export function markedAs(source: string, why: string): Value {
   const shown = source.length > LONGEST_SOURCE ? `${source.slice(0, LONGEST_SOURCE)}...` : source;
-  return { kind: 'marked', text: `notConverted(${quoted(shown)}, ${quoted(why)})`, notes: [] };
+  return { kind: 'marked', text: `notConverted(${quoted(shown)}, ${quoted(why)})`, notes: [], why };
 }
 
 /** What Mirth may have as a Java object. */

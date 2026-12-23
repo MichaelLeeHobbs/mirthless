@@ -22,15 +22,15 @@ export function nodesAt(node: Node, key: string): ReadonlyArray<Node> {
 }
 
 /** The quoted texts in a piece of a script. */
+/** A piece and all that is in it. */
+export function nodesIn(piece: Node): readonly Node[] {
+  const nodes = [piece];
+  for (const node of nodes) nodes.push(...childNodes(node));
+  return nodes;
+}
+
 export function quotedTexts(piece: Node): ReadonlySet<string> {
-  const texts = new Set<string>();
-  const open: Node[] = [piece];
-  while (open.length > 0) {
-    const node = open.pop()!;
-    if (node.type === 'Literal' && typeof node['value'] === 'string') texts.add(node['value']);
-    open.push(...childNodes(node));
-  }
-  return texts;
+  return new Set(nodesIn(piece).flatMap((node) => (node.type === 'Literal' && typeof node['value'] === 'string' ? [node['value']] : [])));
 }
 
 export function nameOf(node: Node | null): string | null {

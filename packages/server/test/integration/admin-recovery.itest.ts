@@ -30,7 +30,8 @@ describeIntegration('letting an administrator back in from the server (real Post
   async function stored(who: Account): Promise<Record<string, unknown>> {
     const { rows } = await mods.pool.query<Record<string, unknown>>(
       `SELECT enabled, locked_until AS locked, failed_login_attempts AS attempts, must_change_password AS "mustChange", password_hash AS hash,
-              (SELECT count(*)::int FROM sessions s WHERE s.user_id = u.id) AS sessions FROM users u WHERE id = $1`, [who.id]);
+              (SELECT count(*)::int FROM sessions s WHERE s.user_id = u.id) AS sessions,
+              (SELECT count(*)::int FROM user_identities i WHERE i.user_id = u.id) AS links FROM users u WHERE id = $1`, [who.id]);
     return rows[0]!;
   }
 
@@ -58,6 +59,7 @@ describeIntegration('letting an administrator back in from the server (real Post
     const admin = await account('admin', `, enabled = false, failed_login_attempts = 5, locked_until = now() + interval '10 minutes'`);
     const other = await account('admin', `, failed_login_attempts = 3`);
     const untouched = await stored(other);
+    await mods.pool.query(`INSERT INTO user_identities (user_id, issuer, subject) VALUES ($1, 'https://login.hospital.example', $2)`, [admin.id, admin.username]);
 
     const run = await command(admin.username);
 
@@ -66,10 +68,10 @@ describeIntegration('letting an administrator back in from the server (real Post
     const signedIn = await AuthService.login(admin.username, password);
     expect(signedIn.ok && signedIn.value.user.mustChangePassword).toBe(true);
     expect((await AuthService.login(admin.username, PASSWORD)).ok).toBe(false);
-    expect(await stored(admin)).toMatchObject({ enabled: true, locked: null, mustChange: true, sessions: 1 });
+    expect(await stored(admin)).toMatchObject({ enabled: true, locked: null, mustChange: true, sessions: 1, links: 0 });
     expect(await recordsOf(admin)).toEqual([
       { action: 'USER_ENABLED_CHANGED', user_id: null, attributes: { targetUserId: admin.id, enabled: true, why: 'admin recovery on the server' } },
-      { action: 'ADMIN_RECOVERED', user_id: null, attributes: { targetUserId: admin.id, username: admin.username, wasEnabled: false, wasLocked: true } },
+      { action: 'ADMIN_RECOVERED', user_id: null, attributes: { targetUserId: admin.id, username: admin.username, wasEnabled: false, wasLocked: true, linksRemoved: 1 } },
     ]);
     expect(await stored(other)).toEqual(untouched);
   }, RUN_LIMIT_MS);

@@ -121,7 +121,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[V1]** Channel-health alerts (queue depth, error rate, schedule-aware silence: done, D-525, D-526), webhook alert action (done, D-528, D-529), error triage view (MON1, MON2, MON7)
 - [ ] **[V2]** Git and CI/CD for channels, revision diff and restore, environment promotion, env-sourced config (OPS1 to OPS4): #337, #346, after #334. Env-sourced config has no issue
 - [ ] **[V3]** Channel tests in CI, live sample-message editing, step-through debugger (TEST2, TEST4, TEST1): #345
-- [ ] **[V4]** SSO, LDAP and MFA; configurable password policy (SEC3, SEC5): #140 to #143, #148, #209, #210, #362. Custom roles (SEC2) shipped in #265
+- [ ] **[V4]** SSO, LDAP and MFA; configurable password policy (SEC3, SEC5): #140 to #143, #148, #209, #210, #362, #905. Sign-in by OpenID Connect is in (D-633); requiring it, accounts without a password and SAML are not. Custom roles (SEC2) shipped in #265
 - [ ] **[V5]** Dependency/CVE process, SBOM, outside pen test (SEC1, LIC6, SEC12): #341
 - [ ] **[V6]** Free active-active HA (HA1, = B2): notes in #308, with #312 a requirement
 - [ ] **[V7]** Upgrade safety: migration tests per release, published Node LTS policy (UPG2, UPG1): #340, #363
@@ -289,7 +289,7 @@ Ideas that may become relevant. Not committed to any timeline.
 |---------|---------------------|------------------------|-----------|
 | Channel pipeline | Yes | Yes | Yes |
 | RBAC | No | Yes | **Free** |
-| MFA, LDAP, SSO | No | Yes | **Planned (V4)** |
+| MFA, LDAP, SSO | OpenID Connect only | Yes | **Planned (V4)** |
 | TLS on TCP/MLLP | No | Yes | **Free** |
 | Channel history/diff | No | Yes | **Free history; diff viewer planned (V2)** |
 | Cross-channel search | No | Yes ($$) | **Free** |
