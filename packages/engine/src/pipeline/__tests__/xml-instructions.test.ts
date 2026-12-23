@@ -15,6 +15,9 @@ describe('a processing instruction ends at its first ?> (#873)', () => {
     ['one before the root element', "<?a it's?><o><id>1</id></o><?b it's?>"],
     ['one before a DOCTYPE and one after it', "<?a it's?><!DOCTYPE o><?b it's?><o><id>1</id></o>"],
     ['one inside a DOCTYPE', `<!DOCTYPE o [<?a it's ]> <o> ?><!ENTITY co "x">]><o><id>1</id></o>`],
+    ['one behind a comment with an apostrophe', "<o><!-- it's --><?a it's?><id>1</id></o>"],
+    ['one behind a CDATA section with an apostrophe', "<o><![CDATA[it's]]><?a it's?><id>1</id></o>"],
+    ['what looks like one in a comment', "<o><!-- <?a it's?> --><id>1</id></o>"],
     ['one with Windows line ends', "<o>\r\n<?a\r\nit's?>\r\n<id>1</id>\r\n<?b it's?></o>"],
   ])('reads the content after %s, and keeps the text', (_name, xml) => {
     const message = read(xml);
@@ -26,12 +29,19 @@ describe('a processing instruction ends at its first ?> (#873)', () => {
     expect(serializeTransformed(message, xml, 'XML')).toBe(xml.replace('<id>1</id>', '<id>2</id>'));
   });
 
+  it.each(["<?a it's?>", `<![CDATA["> <?a it's?>]]>`])('minds no quote in a closing tag before %s, as the library does', (after) => {
+    const xml = `<o><b></b">${after}<id>1</id></o>`;
+    const message = read(xml);
+    (message['o'] as Obj)['id'] = '2';
+
+    expect(serializeTransformed(message, xml, 'XML')).toBe(`<o><b></b>${after}<id>2</id></o>`);
+  });
+
   it('takes what follows a ?> between quotes as text', () => {
     expect(read('<o><?a x="?>"?></o>')).toEqual({ o: { '?a': { '@_x': true }, '#text': '"?>' } });
   });
 
   it.each([
-    ['a comment', "<o><!-- <?a it's --><id>1</id></o>", { id: '1' }],
     ['a CDATA section', "<o><![CDATA[<?a it's?>]]><id>1</id></o>", { '#text': "<?a it's?>", id: '1' }],
     ['an attribute', `<o a="> <?a it's?>"><id>1</id></o>`, { '@_a': "> <?a it's?>", id: '1' }],
   ])('leaves what looks like one alone in %s', (_name, xml, root) => {

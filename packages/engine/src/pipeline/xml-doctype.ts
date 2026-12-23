@@ -26,9 +26,18 @@ function startOf(text: string): number {
   return -1;
 }
 
+/** The place behind the comment or processing instruction that starts here, or here. */
+function pastHidden(text: string, at: number): number {
+  if (text.startsWith('<!--', at)) return past(text, '-->', at + 4);
+  return text.startsWith('<?', at) ? past(text, '?>', at + 2) : at;
+}
+
 interface Doctype {
   readonly end: number;
-  /** The same text for the library, which minds a `>` and the start of a comment in the default of an attribute, and refuses a processing instruction. */
+  /**
+   * The same text for the library, which minds a `>` and the start of a comment in the default of an
+   * attribute, refuses a processing instruction, and ends a comment such as `<!-->-->` too early.
+   */
   readonly readable: string;
 }
 
@@ -50,11 +59,10 @@ function readDoctype(text: string, start: number): Doctype {
       at = next;
       continue;
     }
-    if (inBrackets && text.startsWith('<!--', at)) { at = past(text, '-->', at + 4); continue; }
-    if (inBrackets && text.startsWith('<?', at)) {
-      const next = past(text, '?>', at + 2);
-      blank(at, next, /[^]+/g);
-      at = next;
+    const hidden = inBrackets ? pastHidden(text, at) : at;
+    if (hidden > at) {
+      blank(at, hidden, /[^]+/g);
+      at = hidden;
       continue;
     }
     if (character === '[') inBrackets = true;

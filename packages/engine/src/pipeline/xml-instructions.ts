@@ -23,6 +23,7 @@ function pastMarkup(text: string, start: number): number {
   if (text.startsWith('<?', start)) return past(text, '?>', start + 1);
   if (text.startsWith('<!--', start)) return past(text, '-->', start + 4);
   if (text.startsWith('<![', start)) return past(text, ']]>', start);
+  if (text.startsWith('</', start)) return past(text, '>', start);
   return pastTag(text, start);
 }
 
