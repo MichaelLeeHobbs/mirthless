@@ -207,9 +207,9 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const testSample = useMemo(
     () => ({
       channelId: id, sample: sampleMessage, setSample: setSampleMessage, dataTypeProperties: sourceTransformer.inboundProperties,
-      mayRun, refusal: runRefusal,
+      destinations: destinations.map(({ name, metaDataId, enabled }) => ({ name, metaDataId, enabled })), mayRun, refusal: runRefusal,
     }),
-    [id, sampleMessage, sourceTransformer.inboundProperties, mayRun, runRefusal],
+    [id, sampleMessage, sourceTransformer.inboundProperties, destinations, mayRun, runRefusal],
   );
   const sourceConnectorProperties = watch('sourceConnectorProperties');
 

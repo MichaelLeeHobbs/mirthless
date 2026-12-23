@@ -24,6 +24,7 @@ describe('PIPE-RTE-10: a script that names destinations', () => {
     ['removeAllExcept', "['Lab', null]", 'target[1] is null'],
     ['remove', 'channelMap.target', 'the target is undefined'],
     ['remove', '[NaN]', 'target[0] is NaN'],
+    ['remove', '1 / 0', 'the target is Infinity'],
     ['add', 'null', 'the target is null'],
   ])('fails for a target without a value, and changes nothing: %s(%s)', async (call, target, why) => {
     expect(await route(`destinationSet.${call}(${target});`)).toEqual({ error: `destinationSet.${call}: ${why}, which names no destination`, to: ALL, logged: [] });

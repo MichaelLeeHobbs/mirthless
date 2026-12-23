@@ -7,6 +7,7 @@ import * as vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import type { Result } from '@galvanigraph/core-util';
 import { isPlainObject, tryCatch } from '@galvanigraph/core-util';
+import { firstChars } from './first-chars.js';
 import { MAX_SCRIPT_LOG_LATER_LINE_CHARS, MAX_SCRIPT_LOG_LINES, MAX_SCRIPT_LOG_LINE_CHARS, MAX_SCRIPT_LOG_RUN_CHARS, type ScriptLogLevel } from '@galvanigraph/core-models';
 import type { SandboxContext } from './sandbox-context.js';
 import { createBridgeFunctions, isRefusedCall, RefusedCallError, type BridgeDependencies, type BridgeFunctions, type Hl7MessageProxy, type HttpFetchOptions, type CollectionScalar, type CollectionStoreOptions, type CollectionFindOptions, type CollectionUpdateChanges } from './bridge-functions.js';
@@ -227,13 +228,6 @@ function makeNonThrowingDispatch(
       return errToken;
     }
   };
-}
-
-/** A copy of its own: a part of a string keeps all of that in memory. */
-function firstChars(text: string, max: number): string {
-  const first = Buffer.from(text.slice(0, max), 'utf16le').toString('utf16le');
-  const cut = text.length - first.length;
-  return cut > 0 ? `${first}... (${String(cut)} more characters)` : first;
 }
 
 function writeLog(state: HostBridgeState, level: ScriptLogLevel, text: string): void {

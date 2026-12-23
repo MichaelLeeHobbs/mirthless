@@ -68,6 +68,18 @@ describe('ScriptTestRunService.run', () => {
   });
 
   it.each([
+    ['a channel that is not saved', undefined], ['a saved channel', CHANNEL_ID],
+  ])('goes by the destinations as they are in the editor: %s', async (_what, channelId) => {
+    const routed = await run({
+      kind: 'transformer', dataType: 'HL7V2', templateContext: 'SOURCE_FILTER_TRANSFORMER', destinationSet: true, channelId, sample: ADT,
+      destinations: [{ name: 'Lab', metaDataId: null, enabled: true }, { name: 'EHR renamed', metaDataId: 1, enabled: true }, { name: 'Off', metaDataId: null, enabled: false }],
+      script: "destinationSet.removeAllExcept(['Lab', 'Off']);",
+    }, undefined, BOTH_READS);
+
+    expect(routed).toMatchObject({ ok: true, value: { error: null, outcome: 'completed', destinations: ['Lab'], logs: [] } });
+  });
+
+  it.each([
     ['resources:read', { resources: false, collections: true }, "await getCollection('orders').find({}); await getResource('codes');", collectionFind, getResource],
     ['collections:read', { resources: true, collections: false }, "await getResource('codes'); await getCollection('orders').find({});", getResource, collectionFind],
   ] as const)('wires a read only for a caller holding its read permission, and names the one missing (D-310): %s', async (missing, reads, script, held, refused) => {

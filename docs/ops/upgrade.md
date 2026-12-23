@@ -1132,9 +1132,10 @@ A message that waits on the queue of such a destination during the upgrade was s
 
 `destinationSet` ignored a target that the channel does not have. So `removeAllExcept` with a misspelled name, or with a lookup that found nothing, sent the message to no destination, and it counted as done. Now, in a source filter or transformer:
 
-- A target that is `undefined`, `null` or `NaN` is a script error in `remove`, `removeAllExcept` and `add`, and the message ends in ERROR.
+- A target that is `undefined`, `null`, `NaN` or an infinite number is a script error in `remove`, `removeAllExcept` and `add`, and the message ends in ERROR.
 - `removeAllExcept` with only destinations that the channel does not have is a script error too. `removeAll()` and an empty list still send to none.
 - Any other target that the channel does not have writes a warning in the message's script log.
+- `contains` with a list is false when the channel does not have one of them. It left that one out before, so `contains(['Lab', 'Labb'])` was true when the message goes to Lab.
 
 Look for channels that route by a value of the message, such as `removeAllExcept([$s('contextPath')])`, and that get values no destination is named for. Those messages end in ERROR now, and an HTTP client gets an error answer. To send them nowhere on purpose, ask `destinationSet.contains(...)` first and call `removeAll()`: see [Choosing destinations](../user/scripting-api.md#choosing-destinations).
 

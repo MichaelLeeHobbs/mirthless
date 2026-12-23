@@ -72,6 +72,23 @@ describe('DestinationSet', () => {
     expect(ds.remove('Lab')).toBeNull();
   });
 
+  it('contains goes by the destinations that are switched on, and is false for a list with one the channel does not have', () => {
+    const twins = new DestinationSet([{ name: 'Lab', metaDataId: 1 }, { name: 'Lab', metaDataId: 2, enabled: false }, { name: 'Old', metaDataId: 3, enabled: false }]);
+    expect(['Lab', 1, ['Lab', 1], 2, 'Old', ['Lab', 'Old'], ['Lab', 'Labb'], 'Labb', []].map((target) => twins.contains(target)))
+      .toEqual([true, true, true, false, false, false, false, false, false]);
+  });
+
+  it('knows a destination that has no number yet by its name', () => {
+    const unsaved = new DestinationSet([{ name: 'Lab', metaDataId: 1 }, { name: 'New', metaDataId: null }, { name: 'Newer', metaDataId: null }]);
+    expect(() => unsaved.removeAllExcept('Labb')).toThrow('it has "Lab" (1), "New" (not saved), "Newer" (not saved)');
+    expect(unsaved.removeAllExcept('New')).toBeNull();
+    expect(unsaved.getConnectorNames()).toEqual(['New']);
+  });
+
+  it('quotes no more than the start of a target, which can be a whole message', () => {
+    expect(() => ds.removeAllExcept('x'.repeat(5_000))).toThrow(`has no destination "${'x'.repeat(100)}... (4900 more characters)"; it has`);
+  });
+
   it('knows a destination that is switched off, and never sends to it', () => {
     const partly = new DestinationSet([{ name: 'Lab', metaDataId: 1 }, { name: 'Old', metaDataId: 2, enabled: false }]);
     expect(partly.add('Old')).toBeNull();

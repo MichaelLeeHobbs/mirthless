@@ -275,7 +275,8 @@ const TEXT_MESSAGE = { type: 'string', doc: 'The message text.' } as const;
 const DESTINATION_SET = `
 /**
  * Choose which destinations receive this message. Names or metadata ids (numbers).
- * A target that is undefined, null or NaN is an error. One the channel does not have is ignored, with a warning in the script log.
+ * In remove, removeAllExcept and add, one that is undefined, null or NaN is an error, and one the channel does not have is
+ * ignored with a warning in the script log.
  */
 interface DestinationSet {
   /** Send to no destination. */
@@ -286,8 +287,8 @@ interface DestinationSet {
   removeAllExcept(destinations: string | number | ReadonlyArray<string | number>): void;
   /** Send to these destinations again after removing them. */
   add(destinations: string | number | ReadonlyArray<string | number>): void;
-  /** Whether the message is still going to this destination. */
-  contains(destination: string | number): boolean;
+  /** Whether the message is still going to all of these destinations. False for one the channel does not have. */
+  contains(destinations: string | number | ReadonlyArray<string | number>): boolean;
   /** The destinations the message is still going to. */
   getConnectorNames(): string[];
 }

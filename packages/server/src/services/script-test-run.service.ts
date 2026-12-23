@@ -96,7 +96,7 @@ export class ScriptTestRunService {
               dataTypeOptions,
               templates: scope.templates,
               sample: input.sample,
-              destinations: scope.destinations,
+              destinations: input.destinations ?? scope.destinations,
             },
             {
               getResource: reads.resources ? createResourceBridge() : refused('resources', 'resources:read'),

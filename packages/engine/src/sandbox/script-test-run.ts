@@ -11,7 +11,7 @@ import { scriptReturnText } from './sandbox-value.js';
 import { ScriptRunLog } from './script-run-log.js';
 import type { BridgeDependencies, CollectionBridge } from './bridge-functions.js';
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, type DataTypeOptions } from '../pipeline/data-type-handler.js';
-import { DestinationSet, createDestinationSetProxy } from '../pipeline/destination-set.js';
+import { DestinationSet, createDestinationSetProxy, type DestinationInfo } from '../pipeline/destination-set.js';
 
 /** Also caps the returned value. */
 export const MAX_TEST_OUTPUT_CHARS = 256 * 1024;
@@ -34,7 +34,7 @@ export interface ScriptTestInput {
   readonly templates: readonly TemplateSource[];
   readonly sample: string;
   /** The channel's destinations, for destinationSet in source scripts. */
-  readonly destinations?: ReadonlyArray<{ readonly name: string; readonly metaDataId: number; readonly enabled?: boolean }>;
+  readonly destinations?: ReadonlyArray<DestinationInfo> | undefined;
   readonly timeoutMs: number;
   readonly readers?: ScriptTestReaders;
   /** Called once the sample is parsed and the script compiled, just before it runs. */
