@@ -60,12 +60,13 @@ const fixedPortSelectors = [
 // D-540, #782, #786: a step waits for a CPU, so one second measures the machine.
 const waitLimitSelectors = [
   { selector: 'CallExpression[callee.object.name="vi"][callee.property.name=/^wait(For|Until)$/][arguments.length=1]', message: 'vi.waitFor gives up after one second, which a busy machine takes for one step. Pass a limit: UNIT_WAIT from packages/test-limits.ts in a unit test, WAIT in an integration suite.' },
-  { selector: 'CallExpression[callee.object.name="vi"][callee.property.name=/^wait(For|Until)$/] > ObjectExpression:not(:has(Property[key.name="timeout"]))', message: 'vi.waitFor gives up after one second, which a busy machine takes for one step. Give these options a timeout too.' },
+  { selector: 'CallExpression[callee.object.name="vi"][callee.property.name=/^wait(For|Until)$/] > ObjectExpression:not(:has(> Property[key.name="timeout"], > SpreadElement))', message: 'vi.waitFor gives up after one second, which a busy machine takes for one step. Give these options a timeout too.' },
 ];
 // Testing Library's own waits have their limit from packages/web/test/setup.ts.
+const COMPONENT_WAIT = 'packages/web/test/setup.ts gives every waitFor and findBy its limit. Leave the options out; a test about how soon something happens disables this rule and says so.';
 const componentWaitSelectors = [
-  { selector: 'CallExpression[callee.name=/^(waitFor|waitForElementToBeRemoved)$/] > ObjectExpression > Property[key.name="timeout"]', message: 'packages/web/test/setup.ts gives every waitFor and findBy its limit. Leave the timeout out.' },
-  { selector: 'CallExpression:matches([callee.name=/^find(All)?By/], [callee.property.name=/^find(All)?By/]) > ObjectExpression > Property[key.name="timeout"]', message: 'packages/web/test/setup.ts gives every waitFor and findBy its limit. Leave the timeout out.' },
+  { selector: 'CallExpression[callee.name=/^(waitFor|waitForElementToBeRemoved)$/][arguments.length=2]', message: COMPONENT_WAIT },
+  { selector: 'CallExpression:matches([callee.name=/^find(All)?By/][arguments.length=4], [callee.property.name=/^find(All)?By/][arguments.length=3])', message: COMPONENT_WAIT },
 ];
 // A connector's files stay inside FILE_CONNECTOR_ROOTS (D-564).
 const localWriteSelectors = [
@@ -137,7 +138,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['packages/web/**/*.test.{ts,tsx}'],
+    files: ['packages/web/**/*.test.{ts,tsx}', 'packages/web/**/__tests__/**'],
     rules: { 'no-restricted-syntax': ['error', ...sharedHelperSelectors, ...componentWaitSelectors] },
   },
   // Visual language guards (docs/design/15-visual-language.md); the browser's own popups can't be

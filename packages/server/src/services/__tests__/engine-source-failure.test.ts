@@ -148,7 +148,7 @@ describe('a source that cannot poll, or has lost its partner (#417)', () => {
     await polls(null, DOWN, DOWN, null, DOWN, DOWN);
 
     expect(alerts.sendMail).toHaveBeenCalledTimes(1);
-    expect(alerts.sendMail.mock.calls[0]?.[2]).toBe('ALERT The source cannot receive, and goes on trying: connect ECONNREFUSED');
+    expect(alerts.sendMail.mock.calls[0]?.[2]).toBe('ALERT The source reports a failure, and goes on trying: connect ECONNREFUSED');
   });
 
   it('raises one for the next outage, once the source has worked for a minute', async () => {

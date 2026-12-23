@@ -7,7 +7,6 @@ import { bundleOf } from '../../../test/deployment-bundle.js';
 import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const calls = vi.hoisted((): string[] => []);
-const source = vi.hoisted(() => ({ onMessageDelivered: undefined as ((content: string, messageId: number) => Promise<void>) | undefined }));
 const send = vi.hoisted(() => vi.fn());
 type Dispatcher = (raw: { readonly content: string; readonly sourceMap: Record<string, unknown> }) => Promise<unknown>;
 const received = vi.hoisted(() => ({ dispatch: undefined as Dispatcher | undefined }));
@@ -18,7 +17,8 @@ vi.mock('@galvanigraph/connectors', () => {
   return {
     isHandedOn: () => false,
     withHopsOf: (_sourceMap: unknown, work: () => unknown) => work(),
-    createSourceConnector: () => ({ ...lifecycle(), setDispatcher: (dispatch: Dispatcher) => { received.dispatch = dispatch; }, ...(source.onMessageDelivered ? { onMessageDelivered: source.onMessageDelivered } : {}) }),
+    withCorrelationId: (_id: unknown, work: () => unknown) => work(),
+    createSourceConnector: () => ({ ...lifecycle(), setDispatcher: (dispatch: Dispatcher) => { received.dispatch = dispatch; } }),
     createDestinationConnector: () => ({ ...lifecycle(), variablesUsed: () => [], send }),
     DISPATCH_STATUS: { PROCESSED: 'PROCESSED', FILTERED: 'FILTERED', ERROR: 'ERROR' },
   };
@@ -75,7 +75,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   calls.length = 0;
   waiting = [7];
-  source.onMessageDelivered = async (content, messageId) => { calls.push(`delivered ${content} ${String(messageId)}`); };
   engine = new EngineManager('test-server');
   for (const fn of Object.values(ms)) fn.mockResolvedValue(ok(undefined));
   sendMail.mockResolvedValue(ok(undefined));
@@ -96,31 +95,6 @@ afterEach(async () => {
   await engine.dispose();
 });
 
-describe('a source that keeps its input until every destination has delivered', () => {
-  it('is told once the message has been delivered', async () => {
-    await started();
-
-    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'delivered /in/1.dcm 7']); }, UNIT_WAIT);
-  });
-
-  it('is not told of a message that a destination failed or still has queued', async () => {
-    ms.isFullyDelivered.mockResolvedValue(ok(false));
-    await started();
-
-    await vi.waitFor(() => { expect(ms.isFullyDelivered).toHaveBeenCalled(); }, UNIT_WAIT);
-    expect(calls).toEqual(['sent']);
-  });
-
-  it('raises an alert when it fails, and the next message runs', async () => {
-    waiting = [7, 8];
-    source.onMessageDelivered = async (_content, messageId) => { calls.push(`told ${String(messageId)}`); if (messageId === 7) throw new Error('disk full'); };
-    await started();
-
-    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'told 7', 'sent', 'told 8']); }, UNIT_WAIT);
-    expect(alerts()).toEqual([expect.stringContaining('disk full')]);
-  });
-});
-
 describe('a message that a crash left routed', () => {
   it('is sent once when its end cannot be saved at first, and then ends', async () => {
     const statuses = new Map([[0, 'TRANSFORMED'], [1, 'RECEIVED']]);
@@ -132,16 +106,27 @@ describe('a message that a crash left routed', () => {
     ms.markProcessed.mockResolvedValueOnce(failed('db down'));
     await started();
 
-    await vi.waitFor(() => { expect(calls).toEqual(['sent', 'delivered /in/1.dcm 7']); }, { timeout: 5_000 });
+    await vi.waitFor(() => { expect(waiting).toEqual([]); }, { timeout: 5_000 });
     expect(send).toHaveBeenCalledOnce();
     expect(statuses).toEqual(new Map([[0, 'SENT'], [1, 'SENT']]));
     expect(alerts()).toEqual([expect.stringContaining('Message 7 could not be read, or how it went not be saved')]);
   });
 });
 
+describe('a reprocess', () => {
+  it('is stored with the message that it runs again, which tells when its input is done with', async () => {
+    waiting = [];
+    ms.receiveMessages.mockResolvedValue(ok([{ messageId: 9, correlationId: 'a' }]));
+    await started();
+
+    await engine.getRuntime(CHANNEL_ID)!.processMessage('/in/1.dcm', { reprocessedFrom: 4, correlationId: 'a' }, 3);
+
+    expect(ms.receiveMessages.mock.calls[0]![2]).toEqual([expect.objectContaining({ correlationId: 'a', origin: { originalMessageId: 3 } })]);
+  });
+});
+
 describe('messages that cannot be read', () => {
   it('hold the channel, with an alert, and nothing is sent', async () => {
-    source.onMessageDelivered = undefined;
     ms.getConnectorMessages.mockResolvedValue(failed('db down'));
     await started();
 
