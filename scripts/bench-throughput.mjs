@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 // node_modules. Needs `pnpm --filter @galvanigraph/engine build`.
 import {
   MessageProcessor,
-  VmSandboxExecutor,
+  ProcessSandboxExecutor,
   compileScript,
   DEFAULT_EXECUTION_OPTIONS,
 } from '../packages/engine/dist/index.js';
@@ -112,7 +112,7 @@ async function run() {
     destinations: [{ metaDataId: 1, name: 'bench-dest', enabled: true, scripts: {}, queueEnabled: false }],
   };
 
-  const sandbox = new VmSandboxExecutor();
+  const sandbox = new ProcessSandboxExecutor(undefined, { logger: console });
   const sendFn = (_metaDataId, content) => Promise.resolve(ok({ status: 'SENT', content }));
   const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 

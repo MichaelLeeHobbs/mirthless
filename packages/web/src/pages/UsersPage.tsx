@@ -146,6 +146,11 @@ export function UsersPage(): ReactNode {
     return canWrite ? '' : 'Requires users:write permission';
   };
 
+  const unlockBlockedReason = (user: UserSummary): string => {
+    if (!canWrite) return 'Requires users:write permission';
+    return user.id === myId ? 'Another administrator unlocks your account' : '';
+  };
+
   const handleToggleEnabled = (user: UserSummary): void => {
     if (user.enabled) {
       setDisableTarget(user);
@@ -249,9 +254,9 @@ export function UsersPage(): ReactNode {
                           </IconButton>
                         </span>
                       </Tooltip>
-                      <Tooltip title={canWrite ? 'Unlock' : 'Requires users:write permission'}>
+                      <Tooltip title={unlockBlockedReason(user) || 'Unlock'}>
                         <span>
-                          <IconButton aria-label="Unlock user" size="small" onClick={() => { handleUnlock(user); }} disabled={!canWrite}>
+                          <IconButton aria-label="Unlock user" size="small" onClick={() => { handleUnlock(user); }} disabled={unlockBlockedReason(user) !== ''}>
                             <LockOpenIcon fontSize="small" />
                           </IconButton>
                         </span>

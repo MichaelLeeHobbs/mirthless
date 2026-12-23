@@ -25,6 +25,7 @@ vi.mock('@galvanigraph/connectors', () => ({
   }),
   JavaScriptReceiver: vi.fn(),
   JavaScriptDispatcher: vi.fn(),
+  replyVariables: () => ['status'],
 }));
 
 vi.mock('../message.service.js', () => ({
@@ -167,6 +168,11 @@ async function deployError(bundle: DeploymentBundle = bundleOf(makeChannel())): 
 }
 
 describe('EngineManager.deploy refuses to start a channel it cannot run as configured', () => {
+  it('refuses a channel that answers on receipt with what only a script could set (#342)', async () => {
+    const channel = makeChannel({ sourceConnectorType: 'HTTP', sourceConnectorProperties: { port: 8080, responseStatusCode: '${status}' }, responseMode: 'AUTO_BEFORE' });
+    expect(await deployError(bundleOf(channel))).toContain('Channel Labs: it answers on receipt, before any script has run, but its answer needs status');
+  });
+
   it('refuses a channel that responds from a destination it does not have (renamed or removed)', async () => {
     const engine = new EngineManager('test-server');
     await expect(engine.deploy(bundleOf(makeChannel({ responseMode: 'DESTINATION', responseConnectorName: 'Old Name' }))))

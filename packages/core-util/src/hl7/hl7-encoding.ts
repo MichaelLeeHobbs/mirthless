@@ -1,3 +1,4 @@
+import { escapeRegex } from '../escape-regex.js';
 import { loneSurrogate } from '../lone-surrogate.js';
 import { trimEndOf } from '../trim-end-of.js';
 import { decodeWindows1252 } from '../single-byte.js';
@@ -53,10 +54,6 @@ export function encodingCharsString(enc: Hl7Encoding): string {
 /** Whether a segment of one message can be read, or stand, in the other as it is written. */
 export function isSameEncoding(a: Hl7Encoding, b: Hl7Encoding): boolean {
   return a.fieldSep === b.fieldSep && encodingCharsString(a) === encodingCharsString(b);
-}
-
-export function escapeRegex(char: string): string {
-  return char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**

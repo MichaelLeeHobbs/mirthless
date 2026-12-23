@@ -139,7 +139,7 @@ async function authenticateSession(req: Request, res: Response, payload: AccessT
  * The credential may be good: refusing it would sign people out and record a
  * denial that was none (#473). Nothing is attached, so the request stops here.
  */
-function answerUnreadable(req: Request, res: Response, error: unknown): void {
+export function answerUnreadable(req: Request, res: Response, error: unknown): void {
   logger.error({ ...errorInfo(error), requestId: req.id }, 'Could not read the caller\'s credentials');
   const unavailable = new ServiceError('UNAVAILABLE', 'Credentials cannot be checked right now; try again shortly');
   res.status(mapErrorToStatus(unavailable)).json({ success: false, error: errorResponse(unavailable) });

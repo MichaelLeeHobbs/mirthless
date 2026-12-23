@@ -1,7 +1,7 @@
 // Destinations only: the source connector lives on the channels row.
 
 import { pgTable, uuid, varchar, timestamp, boolean, integer, jsonb, text, uniqueIndex } from 'drizzle-orm/pg-core';
-import { channels } from './channels.js';
+import { channels, type PendingCredentials } from './channels.js';
 
 export const channelConnectors = pgTable('channel_connectors', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -16,6 +16,7 @@ export const channelConnectors = pgTable('channel_connectors', {
   enabled: boolean('enabled').notNull().default(true),
   connectorType: varchar('connector_type', { length: 50 }).notNull(),
   properties: jsonb('properties').notNull().$type<Record<string, unknown>>(),
+  pendingCredentials: jsonb('pending_credentials').$type<PendingCredentials>(),
 
   // Runs on the destination's response after a successful send. Null or empty: none.
   responseTransformer: text('response_transformer'),

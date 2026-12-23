@@ -122,6 +122,8 @@ const PAGES = {
   'user-edit-self': { url: '/users', click: 'Edit user' },
   // The last row is a disabled account, whose email is locked.
   'user-edit-disabled': { url: '/users', click: { last: 'Edit user' } },
+  // Enabling an account when the last check of who you are is old (D-631).
+  'confirm-identity': { url: '/users', click: 'Enable svc-monitor', refused: { status: 401, code: 'REAUTH_REQUIRED', message: 'Confirm that it is you before you change who has access.' } },
   // A scoped user whose temporary access ends in half an hour: the banner, and My access.
   'my-access': {
     url: '/',
@@ -237,7 +239,7 @@ async function launch() {
 }
 
 async function shoot(browser, name, target, variantName) {
-  const { url, keys, type, click, fill, scrollTo, user, fail, failText, posts } = typeof target === 'string' ? { url: target } : target;
+  const { url, keys, type, click, fill, scrollTo, user, fail, failText, posts, refused } = typeof target === 'string' ? { url: target } : target;
   const auth = user ? { ...AUTH, user: { ...AUTH.user, ...user } } : AUTH;
   const v = VARIANTS[variantName];
   const context = await browser.newContext({
@@ -248,7 +250,7 @@ async function shoot(browser, name, target, variantName) {
   page.on('pageerror', (e) => problems.push(`EXC ${e.message.slice(0, 200)}`));
   // The realtime socket has no fake server, so its connection errors are expected noise.
   page.on('console', (m) => {
-    if (m.type() === 'error' && !m.text().includes('socket.io') && !(fail && m.text().includes('status of 500'))) problems.push(`ERR ${m.text().slice(0, 200)}`);
+    if (m.type() === 'error' && !m.text().includes('socket.io') && !(fail && m.text().includes('status of 500')) && !(refused && m.text().includes(`status of ${String(refused.status)}`))) problems.push(`ERR ${m.text().slice(0, 200)}`);
   });
   await page.route('**/socket.io/**', (r) => r.abort());
   // page.route does not see websockets. Without this the dev server proxies the
@@ -258,6 +260,7 @@ async function shoot(browser, name, target, variantName) {
   await page.route('**/api/v1/**', async (r) => {
     const u = new URL(r.request().url());
     if (fail && u.pathname.endsWith(fail)) return r.fulfill({ status: 500, json: { success: false, error: { code: 'INTERNAL', message: 'Internal server error' } } });
+    if (refused && r.request().method() !== 'GET') return r.fulfill({ status: refused.status, json: { success: false, error: { code: refused.code, message: refused.message } } });
     if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: posts ?? null } });
     return r.fulfill({ json: { success: true, data: route(u.pathname, u.search) ?? [] } });
   });

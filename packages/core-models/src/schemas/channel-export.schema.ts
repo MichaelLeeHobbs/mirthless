@@ -190,11 +190,16 @@ export const channelImportSchema = z.object({
 
 export type ChannelImportInput = z.infer<typeof channelImportSchema>;
 
+/** For files (D-622), whose archive is the body of the request. */
+export const channelFilesImportQuerySchema = channelImportSchema.pick({ collisionMode: true, groupId: true });
+
+export type ChannelFilesImportQuery = z.infer<typeof channelFilesImportQuerySchema>;
+
 export interface ImportResult {
   readonly created: number;
   readonly updated: number;
   readonly skipped: number;
   readonly errors: readonly string[];
-  /** What the importer has to know of channels that were imported: each one that had been deleted and is back. */
+  /** What the importer has to know of channels that were imported. One can have several. */
   readonly notices: readonly string[];
 }

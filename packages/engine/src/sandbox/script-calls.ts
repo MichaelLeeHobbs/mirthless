@@ -1,6 +1,7 @@
 // The calls of a script that the server makes for it. They are made where the server's connections
 // are, which need not be where the script runs: arguments are primitives and an answer is text.
 
+import { jsonBytes, textBytes } from './crossing-size.js';
 import { createBridgeFunctions, isRefusedCall, type BridgeDependencies, type BridgeFunctions, type CollectionBridge, type CollectionFindOptions, type CollectionScalar, type CollectionStoreOptions, type CollectionUpdateChanges, type HttpFetchOptions } from './bridge-functions.js';
 
 /** What a script may be offered. `getCollection` is four calls. */
@@ -73,6 +74,21 @@ const CALLS: ReadonlyMap<string, Call> = new Map<string, Call>([
   ...['collectionStore', 'collectionFind', 'collectionUpdate', 'collectionDelete'].map((op): [string, Call] =>
     [op, async (b, args) => collectionCall(op, offered(b.collections), args)]),
 ]);
+
+export function isServerCall(op: string): boolean {
+  return CALLS.has(op);
+}
+
+/** Which arguments of a call the server reads as JSON. The others stay the texts they are. */
+const JSON_ARGUMENTS: ReadonlyMap<string, readonly number[]> = new Map([
+  ['httpFetch', [1]], ['dbQuery', [2]], ['collectionStore', [1, 3]], ['collectionFind', [1, 2]], ['collectionUpdate', [2]],
+]);
+
+/** What the server needs for a call. */
+export function callBytes(op: string, args: readonly unknown[]): number {
+  const asJson = JSON_ARGUMENTS.get(op) ?? [];
+  return args.reduce<number>((sum, arg, i) => (typeof arg === 'string' ? sum + (asJson.includes(i) ? jsonBytes(arg) : textBytes(arg)) : sum), 0);
+}
 
 /** JSON-encoded so no host object, not even an Error, crosses the boundary. */
 async function answered(call: () => Promise<unknown>): Promise<CallAnswer> {

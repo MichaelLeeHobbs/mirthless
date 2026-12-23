@@ -74,7 +74,7 @@ describeIntegration('UserService roles (real Postgres)', () => {
 
   async function addSession(userId: string): Promise<void> {
     await pool.query(
-      `INSERT INTO sessions (user_id, refresh_token, expires_at) VALUES ($1, $2, now() + interval '1 hour')`, [userId, `itest-${randomUUID()}`],
+      `INSERT INTO sessions (user_id, refresh_token, expires_at, checked_at) VALUES ($1, $2, now() + interval '1 hour', now())`, [userId, `itest-${randomUUID()}`],
     );
   }
 

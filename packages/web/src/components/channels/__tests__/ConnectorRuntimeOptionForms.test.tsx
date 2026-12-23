@@ -116,6 +116,40 @@ describe.each([
   });
 });
 
+describe('HttpDestinationForm — accepted statuses', () => {
+  it('shows none, those the API stored as a list, and those typed, and writes what is typed', () => {
+    renderForm(HttpDestinationForm as unknown as FormLike, { url: 'http://lis' });
+    expect(screen.getByLabelText('Accepted Status Codes')).toHaveProperty('value', '');
+    cleanup();
+    renderForm(HttpDestinationForm as unknown as FormLike, { url: 'http://lis', acceptedStatusCodes: [404, 409] });
+    expect(screen.getByLabelText('Accepted Status Codes')).toHaveProperty('value', '404, 409');
+    typeNumber('Accepted Status Codes', '404,');
+    expect(lastProps['acceptedStatusCodes']).toBe('404,');
+  });
+});
+
+describe('CONN-HTTP-11 and 12: the binary settings of HTTP', () => {
+  it.each([
+    ['source', HttpSourceForm, 'Binary: decode the response from base64', 'responseBinary', 'Binary Content Types', 'binaryContentTypes'],
+    ['destination', HttpDestinationForm, 'Binary: decode the content from base64', 'binary', 'Binary Response Types', 'responseBinaryContentTypes'],
+  ])('are off for a %s saved without them, and written when set', (_what, Form, toggle, flag, field, pattern) => {
+    renderForm(Form as unknown as FormLike, { scheme: 'HTTP', url: 'http://lis' });
+    expect(screen.getByLabelText(toggle)).toHaveProperty('checked', false);
+    fireEvent.click(screen.getByLabelText(toggle));
+    fireEvent.change(screen.getByLabelText(field), { target: { value: 'image/.*' } });
+    expect(lastProps).toMatchObject({ [flag]: true, [pattern]: 'image/.*' });
+  });
+
+  it.each([
+    ['source', HttpSourceForm, 'Binary Content Types', 'binaryContentTypes'],
+    ['destination', HttpDestinationForm, 'Binary Response Types', 'responseBinaryContentTypes'],
+  ])('say what is wrong with a pattern of a %s that does not compile', (_what, Form, field, pattern) => {
+    renderForm(Form as unknown as FormLike, { scheme: 'HTTP', url: 'http://lis', [pattern]: 'image/(' });
+    expect(screen.getByLabelText(field).getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText(/Unterminated group/)).toBeDefined();
+  });
+});
+
 describe('HttpSourceForm — error/body-size options', () => {
   it('renders the error status and max-body controls', () => {
     renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {}, errorStatusCode: 500, maxBodyBytes: 52428800 });
@@ -129,6 +163,37 @@ describe('HttpSourceForm — error/body-size options', () => {
     expect(lastProps['errorStatusCode']).toBe(503);
     typeNumber('Max Body Bytes', '1024');
     expect(lastProps['maxBodyBytes']).toBe(1024);
+  });
+
+  it('takes several methods, shows the one an older channel was saved with, and never writes none', () => {
+    renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {}, method: 'post' });
+    expect(screen.getByLabelText('Allowed Methods').textContent).toBe('POST');
+    selectOption('Allowed Methods', 'GET');
+    expect(lastProps['method']).toEqual(['GET', 'POST']);
+    fireEvent.click(screen.getByRole('option', { name: 'POST' }));
+    fireEvent.click(screen.getByRole('option', { name: 'GET' }));
+    expect(lastProps['method']).toEqual(['GET']);
+  });
+
+  it('writes what the answer is made of: a status as a number or a ${name}, headers, and a map variable', () => {
+    renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {}, responseHeaders: { Location: '/x' } });
+    const status = screen.getByLabelText('Response Status Code') as HTMLInputElement;
+    expect(status.value).toBe('200');
+    fireEvent.change(status, { target: { value: '201' } });
+    expect(lastProps['responseStatusCode']).toBe(201);
+    fireEvent.change(status, { target: { value: '${status}' } });
+    expect(lastProps['responseStatusCode']).toBe('${status}');
+    expect(status.value).toBe('${status}');
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '/orders/${id}' } });
+    expect(lastProps['responseHeaders']).toEqual({ Location: '/orders/${id}' });
+    fireEvent.change(screen.getByLabelText('Response Headers Variable'), { target: { value: 'replyHeaders' } });
+    expect(lastProps['responseHeadersVariable']).toBe('replyHeaders');
+  });
+
+  it('writes whether paths below the path are accepted', () => {
+    renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {} });
+    fireEvent.click(screen.getByLabelText('Accept paths below it too'));
+    expect(lastProps['matchSubpaths']).toBe(true);
   });
 
   it('shows UTF-8 for a channel saved without a body charset, and writes the one chosen', () => {
