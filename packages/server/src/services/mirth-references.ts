@@ -21,12 +21,9 @@ const ADDRESSES: Readonly<Record<string, readonly string[]>> = {
   CHANNEL: ['targetChannelId'],
 };
 
-/** In the path or query of a URL, GalvaniGraph percent-encodes a value and Mirth does not. */
-function fillsPathOrQuery(url: unknown): boolean {
-  if (typeof url !== 'string') return false;
-  const afterScheme = url.replace(/^[^/?#]*:\/\//, '');
-  const hostEnd = afterScheme.search(/[/?#]/);
-  return hostEnd !== -1 && afterScheme.includes('${', hostEnd);
+/** A value that starts a URL goes in as it is, as in Mirth. Any other is kept in its part of the URL (D-482). */
+function fillsPartOfUrl(url: unknown): boolean {
+  return typeof url === 'string' && url.trimStart().includes('${', 1);
 }
 
 /** Names Mirth's template engine defines itself, so a map variable of that name is not what Mirth put there. */
@@ -137,8 +134,8 @@ export function referenceWarnings(connector: ImportedConnector, channelName: str
   if (refused.size > 0) {
     warnings.push(`${prefix} ${named(refused)}, which GalvaniGraph fills only when it names a configuration map entry, and otherwise every send is an error; where Mirth filled it, set a map variable in a script and write it \${name}`);
   }
-  if (connector.type === 'HTTP' && connector.direction === 'destination' && fillsPathOrQuery(connector.properties['url'])) {
-    warnings.push(`${prefix} \${...} in the path or query of its URL, where GalvaniGraph percent-encodes the value and Mirth puts it in as it is: take out encoding that a script does itself, and give a value that holds several path parts or parameters a \${...} for each`);
+  if (connector.type === 'HTTP' && connector.direction === 'destination' && fillsPartOfUrl(connector.properties['url'])) {
+    warnings.push(`${prefix} \${...} after the start of its URL, where Mirth puts a value in as it is. GalvaniGraph percent-encodes one from a message in the path or query, and makes the send an error when one in the host holds a /, ? or @: take out encoding that a script does itself, and give a value that holds a host and a path, or several path parts or parameters, a \${...} for each`);
   }
   if (atDeploy.size > 0) {
     warnings.push(`${prefix} ${named(atDeploy)}, which GalvaniGraph fills only from the configuration map at deploy, never from a message or script; add the entries first`);

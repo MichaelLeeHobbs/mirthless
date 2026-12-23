@@ -51,7 +51,10 @@ export class FhirDispatcher implements DestinationConnectorRuntime {
     return tryCatch(async () => {
       if (!this.config.baseUrl) throw new Error('FHIR base URL is required');
       // Not quoted in the error: it may hold credentials. One with `${name}` is filled per message.
-      if (!this.config.baseUrl.includes('${') && !URL.canParse(this.config.baseUrl)) throw new Error('Invalid base URL');
+      if (!this.config.baseUrl.includes('${')) {
+        if (!URL.canParse(this.config.baseUrl)) throw new Error('Invalid base URL');
+        if (/[?#]/.test(this.config.baseUrl)) throw new Error('The base URL cannot hold a ? or #: the resource type comes after it');
+      }
       if (!this.config.resourceType) throw new Error('FHIR resource type is required');
       validateAuth(this.config.authType, this.config.authConfig);
     });

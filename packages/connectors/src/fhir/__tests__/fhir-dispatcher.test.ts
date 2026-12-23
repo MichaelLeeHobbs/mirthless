@@ -230,6 +230,10 @@ describe('FhirDispatcher.onDeploy', () => {
     expect(result.ok).toBe(false);
   });
 
+  it.each(['https://fhir.example.com/r4?tenant=1', 'https://fhir.example.com/r4#x'])('fails when a query or fragment would come before the resource type: %s', async (baseUrl) => {
+    expect(await new FhirDispatcher(makeConfig({ baseUrl })).onDeploy()).toMatchObject({ ok: false, error: { message: expect.stringContaining('cannot hold a ? or #') as string } });
+  });
+
   it('does not quote a URL that is not one', async () => {
     const result = await new FhirDispatcher(makeConfig({ baseUrl: 'https://svc:hunter2/@fhir.example.com/r4' })).onDeploy();
     expect(result.ok).toBe(false);
