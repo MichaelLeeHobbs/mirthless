@@ -179,7 +179,8 @@ function checkImportColumnNames(channel: z.infer<typeof channelExportEntrySchema
   });
 }
 
-export const channelImportSchema = z.object({
+/** Strict, or a misspelt `dryRun` would import. */
+export const channelImportSchema = z.strictObject({
   version: z.literal(1),
   exportedAt: z.string(),
   channels: z.array(channelExportEntrySchema.superRefine(checkImportConnectorTypes).superRefine(checkImportColumnNames)),
