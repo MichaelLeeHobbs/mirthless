@@ -4,6 +4,7 @@
 import { fieldWrite } from '@galvanigraph/engine';
 import { convertTarget, type MessageTarget, type MessageViews } from './mirth-expression.js';
 import { convertExpressions, isTyped, noFields, stepFields, stepScript, stepSettings, type ConvertedValue, type StepFields } from './mirth-mapper.js';
+import { iteratedWrite } from './mirth-iterated-write.js';
 import { dataTypes, templateText } from './mirth-outbound.js';
 
 export interface BuilderContext {
@@ -27,9 +28,13 @@ function canFail({ mapping }: ConvertedValue, views: MessageViews): boolean {
   }
 }
 
-function storeScript(target: MessageTarget, { transformer, dataType, name }: BuilderContext): { readonly store: string } | string {
-  if (target.path === null) return { store: `${target.message} = String(value);` };
+function storeScript(target: MessageTarget, { transformer, views, dataType, name }: BuilderContext, source: string): { readonly store: string } | string {
   const what = `The step "${name}" (Message Builder)`;
+  if (target.loopParts !== null) {
+    const store = iteratedWrite(views[target.message], target.loopParts, { message: target.message, what, path: source });
+    return store === null ? `its target is ${source}, which is not one field of the message here` : { store };
+  }
+  if (target.path === null) return { store: `${target.message} = String(value);` };
   const write = fieldWrite({ path: target.path, message: target.message, dataType: target.message === 'msg' ? dataType : dataTypes(transformer)[1], what });
   if (!write.ok) return write.error.message;
   const guard = target.isOnlyRow ? `if (${target.message}.length > 1) throw new Error(${JSON.stringify(`${what} does not say which row it sets, and the message has more than one`)});\n  ` : '';
@@ -44,12 +49,6 @@ function asFields(target: MessageTarget, value: ConvertedValue, { transformer, v
   return fields === null ? null : { ...noFields, type: 'MESSAGE_BUILDER', targetField: target.path, ...fields };
 }
 
-function asJavaScript(value: ConvertedValue, store: string, context: BuilderContext): StepFields | string {
-  if (context.views.msg.kind === 'xml' && canFail(value, context.views)) return 'its mapping reads an XML element by its number, and without one the message fails in Mirth';
-  const written = stepScript(value, store, 'throw');
-  return typeof written === 'string' ? written : { ...noFields, type: 'JAVASCRIPT', ...written };
-}
-
 /** The step as GalvaniGraph runs it, or why it cannot. */
 export function convertMessageBuilder(node: Record<string, unknown>, context: BuilderContext): StepFields | string {
   const { views } = context;
@@ -57,8 +56,9 @@ export function convertMessageBuilder(node: Record<string, unknown>, context: Bu
   if (settings.target.trim() === '') return 'it names no field to set';
   const target = convertTarget(settings.target, views);
   if (typeof target === 'string') return `its target ${target}`;
-  const stored = storeScript(target, context);
+  const stored = storeScript(target, context, settings.target.trim());
   if (typeof stored === 'string') return stored;
   const converted = convertExpressions(settings, views, 'throw');
-  return typeof converted === 'string' ? converted : asFields(target, converted, context) ?? asJavaScript(converted, stored.store, context);
+  if (typeof converted === 'string') return converted;
+  return asFields(target, converted, context) ?? { ...noFields, type: 'JAVASCRIPT', script: stepScript(converted, stored.store, 'throw') };
 }

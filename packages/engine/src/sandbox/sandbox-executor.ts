@@ -35,6 +35,8 @@ export interface ExecutionOptions {
   readonly log?: ScriptLogSink | undefined;
   /** Which variable `ExecutionResult.msg` is read from: `msg` when left out, `tmp` for a script that fills an outbound template. */
   readonly builds?: 'msg' | 'tmp' | undefined;
+  /** The script has made a call it can wait for. Every executor must say so, or that call may wait for ever (D-573). Must not throw. */
+  readonly onIo?: (() => void) | undefined;
 }
 
 export interface ExecutionResult {
@@ -829,7 +831,7 @@ class AsyncRun {
   /** Set by `start`; no IO can complete before the script has started. */
   private limit: TimeLimit = { deadline: 0, ms: 0, channelId: undefined };
 
-  constructor(private readonly contextObj: vm.Context, private readonly state: HostBridgeState) {}
+  constructor(private readonly contextObj: vm.Context, private readonly state: HostBridgeState, private readonly onIo: (() => void) | undefined) {}
 
   start(limit: TimeLimit): void {
     this.limit = limit;
@@ -849,6 +851,7 @@ class AsyncRun {
       const out = dispatch(op, ...args);
       if (!(out instanceof Promise)) return out;
       if (this.finished) throw new Error('Script execution has already finished');
+      this.onIo?.();
       const ticket = this.nextTicket++;
       void (out as Promise<string>).then((json) => this.settle(ticket, json));
       return ticket;
@@ -972,7 +975,7 @@ export class VmSandboxExecutor implements SandboxExecutor {
         this.deps?.httpFetch || this.deps?.dbQuery || this.deps?.routeMessage || this.deps?.getResource || this.deps?.collections,
       );
       const contextObj = createSandboxGlobal();
-      const run = new AsyncRun(contextObj, state);
+      const run = new AsyncRun(contextObj, state, options.onIo);
       contextObj['__dispatch'] = makeNonThrowingDispatch(run.wrap(dispatch), errToken);
       contextObj['__payloadJson'] = JSON.stringify(payload);
       // Building the globals has a limit of its own and the script's starts when the
