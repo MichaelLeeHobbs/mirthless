@@ -140,7 +140,7 @@ describeSftp('SFTP connector cascade (real SFTP server)', () => {
     await client.connect();
     try {
       await raw.mkdir(realDir);
-      // The library's types omit its ssh2 session; ssh2 swaps the arguments for OpenSSH servers itself.
+      // ssh2 swaps the arguments for OpenSSH servers itself.
       const session = (raw as unknown as RawSession).sftp;
       await new Promise<void>((resolve, reject) => {
         session.symlink(`real-${stamp}`, linkDir, (err) => { if (err) reject(err); else resolve(); });

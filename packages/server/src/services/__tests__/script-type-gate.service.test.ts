@@ -20,7 +20,7 @@ function channel(overrides: Partial<ChannelDetail> = {}): ChannelDetail {
 
 type Step = ChannelDetail['transformers'][number]['steps'][number];
 function step(name: string, script: string, language: 'TYPESCRIPT' | 'JAVASCRIPT' = 'TYPESCRIPT', enabled = true): Step {
-  return { id: name, sequenceNumber: 0, enabled, name, type: 'JAVASCRIPT', script, language, sourceField: null, targetField: null, defaultValue: null, mapping: null } as Step;
+  return { id: name, sequenceNumber: 0, enabled, name, type: 'JAVASCRIPT', script, language, sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null } as Step;
 }
 function sourceTransformer(steps: Step[]): Partial<ChannelDetail> {
   return { transformers: [{ id: 't', connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null, steps }] } as Partial<ChannelDetail>;
@@ -63,6 +63,28 @@ describe('typeScriptScripts', () => {
       ['Destination "To EHR" transformer step "Step 1"', { dataType: 'HL7V2', templateContext: 'DESTINATION_FILTER_TRANSFORMER' }],
       ['Response transformer of destination "To EHR"', { dataType: 'HL7V2', templateContext: 'DESTINATION_RESPONSE_TRANSFORMER' }],
     ]);
+  });
+
+  it('checks what reads a message made from an outbound template against the type of that template', async () => {
+    const made = (connectorId: string | null, outboundDataType: string, steps: Step[]): unknown => ({
+      id: `t-${String(connectorId)}`, connectorId, inboundDataType: 'HL7V2', outboundDataType, inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: 'x', steps,
+    });
+    const js = (id: string): unknown => ({ id, name: id, connectorType: 'JAVASCRIPT', properties: { script: 'x', scriptLanguage: 'TYPESCRIPT' } });
+    const c = channel({
+      scripts: ['PREPROCESSOR', 'POSTPROCESSOR'].map((scriptType) => ({ id: scriptType, scriptType, script: 'x', language: 'TYPESCRIPT' })),
+      destinations: [js('d1'), js('d2')],
+      transformers: [made(null, 'JSON', [step('a', "tmp.id = msg.get('MSH.10');")]), made('d1', 'RAW', [step('b', 'const id = tmp + msg.id;')])],
+    } as unknown as Partial<ChannelDetail>);
+    const types = typeScriptScripts(c).map((s) => [s.segments[0]!.label, s.surface.dataType, s.surface.outboundDataType]);
+    expect(types).toEqual([
+      ['Channel preprocessor', 'HL7V2', undefined],
+      ['Channel postprocessor', 'JSON', undefined],
+      ['Source transformer step "a"', 'HL7V2', 'JSON'],
+      ['Destination "d1" transformer step "b"', 'JSON', 'RAW'],
+      ['Script of JavaScript destination "d1"', 'RAW', undefined],
+      ['Script of JavaScript destination "d2"', 'JSON', undefined],
+    ]);
+    expect(await findTypeFailures(typeScriptScripts({ ...c, scripts: [], destinations: [{ id: 'd1', name: 'd1' }] } as unknown as ChannelDetail), [])).toEqual([]);
   });
 
   // #200: the JavaScript source's polling script and a JavaScript destination's script.

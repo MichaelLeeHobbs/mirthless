@@ -994,7 +994,7 @@ describe('ChannelService', () => {
             id: 'ts1', transformerId: 't1', sequenceNumber: 0,
             enabled: true, name: 'Convert to JSON', type: 'JAVASCRIPT',
             script: 'return JSON.stringify(msg);',
-            sourceField: null, targetField: null, defaultValue: null, mapping: null,
+            sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
           },
         ],
       });
@@ -1062,12 +1062,12 @@ describe('ChannelService', () => {
           {
             id: 'ts2', transformerId: 't1', sequenceNumber: 1, enabled: true,
             name: 'Step B', type: 'JAVASCRIPT', script: null,
-            sourceField: null, targetField: null, defaultValue: null, mapping: null,
+            sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
           },
           {
             id: 'ts1', transformerId: 't1', sequenceNumber: 0, enabled: true,
             name: 'Step A', type: 'MAPPER', script: null,
-            sourceField: 'PID.3', targetField: 'id', defaultValue: '', mapping: 'COPY',
+            sourceField: 'PID.3', targetField: 'id', defaultValue: '', targetMap: 'CONNECTOR', replacements: [{ pattern: '-', replacement: '' }],
           },
         ],
       });
@@ -1146,7 +1146,7 @@ describe('ChannelService', () => {
           {
             id: 'ts1', transformerId: 't1', sequenceNumber: 0, enabled: true,
             name: 'Map PID', type: 'MAPPER', script: null,
-            sourceField: 'PID.3', targetField: 'id', defaultValue: '', mapping: 'COPY',
+            sourceField: 'PID.3', targetField: 'id', defaultValue: '', targetMap: 'CONNECTOR', replacements: [{ pattern: '-', replacement: '' }],
           },
         ],
       });
@@ -1174,7 +1174,7 @@ describe('ChannelService', () => {
             sourceField: 'PID.3',
             targetField: 'id',
             defaultValue: '',
-            mapping: 'COPY',
+            targetMap: 'CONNECTOR', replacements: [{ pattern: '-', replacement: '' }],
           }],
         }],
       });

@@ -52,6 +52,8 @@ const PAGES = {
     },
   },
   'channel-editor': '/channels/c1',
+  // Imported from Mirth and held, with the reasons in its description.
+  'channel-held': '/channels/c6',
   'channel-storage': { url: '/channels/c1', click: 'Message Storage', scrollTo: 'Message Storage' },
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
   'channel-access': { url: '/channels/c1', click: 'Access' },
@@ -69,6 +71,9 @@ const PAGES = {
   'source-response-disabled': { url: '/channels/c9', click: ['Destinations', { last: 'Enabled' }, 'Choose'], scrollTo: 'Response Settings' },
   'destination-javascript': { url: '/channels/c9', click: 'Destinations' },
   'source-delimited': { url: '/channels/c6', click: ['Source', 'Source Transformer'], scrollTo: 'Source Transformer' },
+  'source-mapper': { url: '/channels/c1', click: ['Source', 'Source Transformer', 'Ordering facility'], scrollTo: 'Source Transformer' },
+  'destination-template': { url: '/channels/c1', click: ['Destinations', 'Destination Transformer'], scrollTo: 'Destination Transformer' },
+  'destination-builder': { url: '/channels/c1', click: ['Destinations', 'Destination Transformer', 'Last name'], scrollTo: 'Destination Transformer' },
   'source-hl7': { url: '/channels/c1', click: ['Source', 'Source Transformer'], scrollTo: 'HL7 v2 settings' },
   'destination-database': { url: '/channels/c6', click: 'Destinations', scrollTo: 'Connector Settings' },
   'source-file': { url: '/channels/c6', click: 'Source', scrollTo: 'Connector Settings' },

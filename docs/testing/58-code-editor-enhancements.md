@@ -7,7 +7,7 @@
 - [ ] Click "JS" toggle button — editor switches back to JavaScript
 - [ ] Type TypeScript-only syntax (e.g., `const x: string = 'hello'`) — no errors in TS mode
 - [ ] Language toggle appears in FilterRuleEditor (JavaScript filter type)
-- [ ] Language toggle appears in TransformerStepEditor (JavaScript/Message Builder types)
+- [ ] Language toggle appears in TransformerStepEditor (JavaScript type)
 - [ ] Language toggle appears in Global Scripts page editor
 - [ ] Non-JavaScript filter/transformer types do NOT show language toggle
 
