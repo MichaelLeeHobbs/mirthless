@@ -448,7 +448,8 @@ describeMysql('DATABASE on a real MySQL', () => {
 
     it('does not mark a row whose text was corrected in its case, its accent or a space at its end, by the comparison in the reference (#881)', async () => {
       await sql(`ALTER TABLE ${TABLE} ADD note VARCHAR(20)`);
-      await sql(`UPDATE ${TABLE} SET note = CASE id WHEN 1 THEN 'Smith' WHEN 2 THEN 'Muller' END`);
+      await sql(`UPDATE ${TABLE} SET note = CASE id WHEN 1 THEN 'Smith' WHEN 2 THEN 'Muller' ELSE 'Jones' END`);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (4)`);
       const exact = (value: string): string => `CAST(CONVERT(${value} USING utf8mb4) AS BINARY)`;
       const settings = {
         // Under this name the query locks nothing, so that the row can be corrected while it is sent.
@@ -456,13 +457,13 @@ describeMysql('DATABASE on a real MySQL', () => {
         updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id} AND ${exact('note')} <=> ${exact('${note}')}`,
         compareColumns: 'id, note',
       };
-      const corrected: Record<string, string> = { Smith: 'SMITH', SMITH: 'SMITH ', Muller: 'M\u00fcller' };
+      const corrected: Record<string, string> = { Smith: 'SMITH', Jones: 'Jones ', Muller: 'M\u00fcller' };
       const source = await start(settings, async (row) => {
         const next = corrected[String(row['note'])];
         if (next !== undefined) await sql(`UPDATE ${TABLE} SET note = '${next}' WHERE id = ${String(row['id'])}`);
       });
-      await expect.poll(doneIds).toEqual([1, 2, 3]);
-      expect(source.rows.map(({ note }) => note).sort()).toEqual(['Muller', 'M\u00fcller', 'SMITH', 'SMITH ', 'Smith', null].sort());
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      expect(source.rows.map(({ note }) => note).sort()).toEqual(['Muller', 'M\u00fcller', 'SMITH', 'Smith', 'Jones', 'Jones ', null].sort());
     });
 
     it('sends a correction that won a deadlock against the poll, and the other row once (#849)', async () => {

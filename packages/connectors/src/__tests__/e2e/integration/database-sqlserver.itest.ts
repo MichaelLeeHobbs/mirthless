@@ -507,17 +507,17 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
     });
 
     it('does not mark a row whose text was corrected in its case, its accent or a space at its end, by the comparison in the reference (#881)', async () => {
-      await sql("UPDATE q SET note = CASE id WHEN 1 THEN 'Smith' WHEN 2 THEN 'Muller' ELSE NULL END");
+      await sql("UPDATE q SET note = CASE id WHEN 1 THEN 'Smith' WHEN 2 THEN 'Muller' ELSE 'Jones' END; INSERT q (id) VALUES (4)");
       const exact = (value: string): string => `CAST(CAST(${value} AS nvarchar(max)) AS varbinary(max))`;
       const updateQuery = `UPDATE q SET done = 1 WHERE id = \${id} AND EXISTS (SELECT ${exact('note')} INTERSECT SELECT ${exact('${note}')})`;
-      const corrected: Record<string, string> = { Smith: 'SMITH', SMITH: 'SMITH ', Muller: 'M\u00fcller' };
+      const corrected: Record<string, string> = { Smith: 'SMITH', Jones: 'Jones ', Muller: 'M\u00fcller' };
       // The source's own transaction holds the lock, so the query must not take one: it reads what was there before.
       const source = await start({ selectQuery: 'SELECT id, note FROM q WITH (NOLOCK) WHERE done = 0 ORDER BY id', updateQuery, compareColumns: 'id, note' }, async (row) => {
         const next = corrected[String(row['note'])];
         if (next !== undefined) await sql(`UPDATE q SET note = N'${next}' WHERE id = ${String(row['id'])}`);
       });
-      await expect.poll(doneIds).toEqual([1, 2, 3]);
-      expect(source.rows.map(({ note }) => note).sort()).toEqual(['Muller', 'M\u00fcller', 'SMITH', 'SMITH ', 'Smith', null].sort());
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      expect(source.rows.map(({ note }) => note).sort()).toEqual(['Muller', 'M\u00fcller', 'SMITH', 'Smith', 'Jones', 'Jones ', null].sort());
     });
 
     it.each([waiting, 'EXEC due_orders'])('goes on when several rows end their transaction, for %s', async (selectQuery) => {
