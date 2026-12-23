@@ -409,7 +409,7 @@ class RecoveryManager {
       } else if (msg.status === 'RECEIVED') {
         await this.processor.processDestination(msg, this.signal);
       } else if (msg.status === 'PENDING') {
-        await this.processor.processResponseTransformer(msg, this.signal);
+        await this.processor.sendAgain(msg, this.signal);
       }
       // QUEUED messages are handled by QueueConsumer
     }

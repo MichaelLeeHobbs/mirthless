@@ -854,7 +854,7 @@ export class MessageProcessor {
       ]);
     }
     const stored = await tryCatch(() => this.storedForResponse(messageId, dest));
-    if (!stored.ok) return this.responseTransformerFailed(messageId, metaDataId, stored.error.message);
+    if (!stored.ok) return this.responseTransformerFailed(messageId, metaDataId, stored.error.message, 'The responseTransformer did not run');
     const { input, maps } = stored.value;
     await this.transformResponse(messageId, dest, response, input, signal, {
       channelMap: { ...maps.channelMap },
@@ -866,7 +866,13 @@ export class MessageProcessor {
   private async storedForResponse(messageId: number, dest: DestinationConfig): Promise<{ readonly input: PipelineInput; readonly maps: DestinationMaps }> {
     const load = async (metaDataId: number, contentType: number, what: string): Promise<string | null> => {
       const loaded = await this.store.loadContent(this.config.channelId, messageId, metaDataId, contentType);
-      if (!loaded.ok) throw new Error(`${what} could not be read: ${loaded.error.message}`, { cause: loaded.error });
+      if (!loaded.ok) {
+        this.config.onReadFailure?.({
+          channelId: this.config.channelId, messageId, metaDataId: dest.metaDataId, error: loaded.error,
+          errorMessage: `The response transformer of message ${String(messageId)} did not run: ${what} could not be read`,
+        });
+        throw new Error(`${what} could not be read: ${loaded.error.message}`, { cause: loaded.error });
+      }
       return loaded.value;
     };
     const reads = dest.scripts.responseTransformerReads ?? [];
@@ -908,10 +914,10 @@ export class MessageProcessor {
     return transformed.value;
   }
 
-  private async responseTransformerFailed(messageId: number, metaDataId: number, reason: string): Promise<void> {
+  private async responseTransformerFailed(messageId: number, metaDataId: number, reason: string, what = 'Script error in responseTransformer'): Promise<void> {
     const { channelId } = this.config;
     await this.saved(messageId, metaDataId, 'why the response transformer of a delivered destination failed', [
-      this.store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.PROCESSING_ERROR, `Script error in responseTransformer: ${reason}`, 'TEXT'),
+      this.store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.PROCESSING_ERROR, `${what}: ${reason}`, 'TEXT'),
     ]);
     if (this.config.onError) {
       await this.config.onError({

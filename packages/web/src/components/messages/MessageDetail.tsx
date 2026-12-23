@@ -41,7 +41,7 @@ const CONTENT_TABS = [
   { key: 'scriptLog', label: 'Script Log' },
 ] as const;
 
-const MAP_KEYS = ['sourceMap', 'channelMap', 'connectorMap', 'responseMap'] as const;
+const MAP_KEYS = ['sourceMap', 'channelMap', 'connectorMap', 'responseMap', 'destinationMaps'] as const;
 
 function ConnectorContentTabs({ connector }: { readonly connector: ConnectorDetail }): ReactNode {
   const availableTabs = CONTENT_TABS.filter(t => connector.content[t.key] !== undefined);

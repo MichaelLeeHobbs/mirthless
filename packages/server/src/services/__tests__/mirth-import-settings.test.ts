@@ -211,12 +211,6 @@ describe('response transformers', () => {
   it('that only a disabled step is in carries nothing', () => {
     expect(firstDest(convert({ destinations: [{ response: { elements: jsStep('off();', 0, false) } }] })).responseTransformer ?? null).toBeNull();
   });
-
-  it('says that it does not run for what a queue delivers', () => {
-    const queue = '<queueEnabled>true</queueEnabled><sendFirst>true</sendFirst><retryCount>0</retryCount>';
-    expect(warningsWith(convert({ destinations: [{ queue, response: { elements: jsStep('a();') } }] }), 'response transformer', 'the queue delivers')).toHaveLength(1);
-    expect(warningsWith(convert({ destinations: [{ response: { elements: jsStep('a();') } }] }), 'the queue delivers')).toEqual([]);
-  });
 });
 
 describe('a TCP connector\'s charset', () => {

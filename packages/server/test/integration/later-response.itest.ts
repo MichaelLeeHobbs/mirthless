@@ -47,7 +47,7 @@ describeIntegration('The response transformer of a later delivery (real Postgres
   /** The table's answer is its row count. */
   async function deliver(queueMode: string): Promise<number> {
     const channel = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
-      name: `itest-416-${randomUUID()}`, enabled: true, inboundDataType: 'RAW', outboundDataType: 'RAW', messageStorageMode: 'PRODUCTION',
+      name: `itest-416-${randomUUID()}`, enabled: true, inboundDataType: 'RAW', outboundDataType: 'RAW', properties: { messageStorageMode: 'PRODUCTION' },
       sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'return [];', pollingIntervalMs: 600_000 },
       transformers: [{ metaDataId: 1, inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: "$co('mrn', 'MRN of ' + msg);" }] }],
       destinations: [{
@@ -56,6 +56,7 @@ describeIntegration('The response transformer of a later delivery (real Postgres
       }],
     }), actor));
     channelId = channel.id;
+    expect(channel.messageStorageMode).toBe('PRODUCTION');
     await start();
     return unwrap(await engineMod.getEngine().getRuntime(channelId)!.processMessage('a patient')).messageId;
   }
