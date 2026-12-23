@@ -16,6 +16,8 @@ export interface SettingField {
   readonly help: string;
   readonly check?: SettingCheck;
   readonly placeholder?: string;
+  /** The value is the id of a CA in the certificate store. */
+  readonly picksCa?: true;
 }
 
 export interface SettingSection {
@@ -50,7 +52,8 @@ export const SETTING_SECTIONS: readonly SettingSection[] = [
       { key: 'smtp.port', label: 'Port', help: 'Usually 587 for STARTTLS, 465 for TLS, or 25 for plain SMTP.', check: 'port' },
       { key: 'smtp.secure', label: 'Use TLS', help: 'Connect with TLS from the start. Turn on for port 465.' },
       { key: 'smtp.require_tls', label: 'Require STARTTLS', help: 'Send nothing until the server upgrades the connection to TLS. Always required when a username is set, unless Use TLS is on.' },
-      { key: 'smtp.from', label: 'From address', help: 'The sender address on every email.', check: 'email', placeholder: 'galvanigraph@hospital.example' },
+      { key: 'smtp.ca_cert_id', label: 'Trust CA', help: "The stored CA that signed the mail server's certificate. Leave empty for a certificate of a public CA. Changing it clears the saved password.", picksCa: true },
+      { key: 'smtp.from', label: 'From address', help: 'The sender address on every email. Email alerts fail while this is empty.', check: 'email', placeholder: 'galvanigraph@hospital.example' },
       { key: 'smtp.auth_user', label: 'Username', help: 'Leave empty if the server does not need a sign-in.' },
       { key: 'smtp.auth_pass', label: 'Password', help: 'Write-only: once saved it is never shown again. Type a new one to replace it.' },
     ],
@@ -124,8 +127,10 @@ export const SETTING_SECTIONS: readonly SettingSection[] = [
 /** Saved apart from the others, so that a refused time undoes none of them. */
 export const PRUNER_KEYS = { enabled: 'pruner.enabled', cron: 'pruner.cron_expression' } as const;
 
-/** Saving a new host clears the stored password (D-332). */
-export const SMTP_KEYS = { host: 'smtp.host', password: 'smtp.auth_pass' } as const;
+export const SMTP_PASSWORD_KEY = 'smtp.auth_pass';
+
+/** Saving a new value of one of these clears the stored password (D-332, D-598). */
+export const SMTP_SERVER_KEYS: readonly string[] = ['smtp.host', 'smtp.ca_cert_id'];
 
 /** The value the server sends in place of a stored secret. */
 export const REDACTED = '__REDACTED__';

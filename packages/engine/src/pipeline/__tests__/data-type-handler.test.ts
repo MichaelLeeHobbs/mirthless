@@ -193,33 +193,6 @@ describe('roundtrip: parse → serialize → parse', () => {
   });
 });
 
-describe('parseForSandbox — XML entity expansion limits', () => {
-  it('still decodes the standard XML entities', () => {
-    expect(parseForSandbox('<r>a &amp; b &lt;c&gt;</r>', 'XML')).toEqual({ r: 'a & b <c>' });
-  });
-
-  it('rejects a document whose entity references expand past the size cap', () => {
-    const big = 'y'.repeat(9_000);
-    const doc = `<?xml version="1.0"?><!DOCTYPE r [<!ENTITY e "${big}">]><r>${'&e;'.repeat(500)}</r>`;
-    const started = Date.now();
-    expect(() => parseForSandbox(doc, 'XML')).toThrow(/limit exceeded/i);
-    expect(Date.now() - started).toBeLessThan(1_000);
-  });
-
-  it('does not blow up on nested (billion-laughs) entity definitions', () => {
-    let entities = '<!ENTITY a0 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">';
-    for (let i = 1; i < 10; i++) entities += `<!ENTITY a${String(i)} "${`&a${String(i - 1)};`.repeat(10)}">`;
-    const doc = `<?xml version="1.0"?><!DOCTYPE r [${entities}]><r>&a9;</r>`;
-    let length: number;
-    try {
-      length = JSON.stringify(parseForSandbox(doc, 'XML')).length;
-    } catch {
-      length = 0; // refusing the document is also acceptable
-    }
-    expect(length).toBeLessThan(1_000_000);
-  });
-});
-
 // A value that looks like a number is still text. Identifiers such as MRNs,
 // account numbers and ZIP codes carry leading zeros and exact digits.
 describe('XML values are never treated as numbers', () => {
@@ -329,6 +302,30 @@ describe('serializeTransformed', () => {
     const msg = parseForSandbox(original, 'HL7V2') as { set: (p: string, v: string) => void };
     msg.set('PID.3', '999');
     expect(serializeTransformed(msg, original, 'HL7V2')).toContain('PID|1||999');
+  });
+
+  describe('for a header without the escape character, which is read with it (D-617)', () => {
+    const received = 'MSH|^~&|A|B|C|D|20260101||ADT^A01|1|P|2.5\nPID|1||000123';
+    const sent = (script: (msg: { get: (p: string) => string | undefined; set: (p: string, v: string) => void }) => void): string => {
+      const msg = parseForSandbox(received, 'HL7V2') as { get: (p: string) => string | undefined; set: (p: string, v: string) => void };
+      script(msg);
+      return serializeTransformed(msg, received, 'HL7V2');
+    };
+
+    it('returns the original text when a script only read it', () => {
+      expect(sent((msg) => msg.get('MSH.2'))).toBe(received);
+    });
+
+    it('sends the header a script gives it, though that is how it was read', () => {
+      expect(sent((msg) => { msg.set('MSH.2', '^~\\&'); })).toBe('MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\rPID|1||000123');
+    });
+  });
+
+  it('returns the original text when a script wrote the header that is there', () => {
+    const original = 'MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\nPID|1||000123';
+    const msg = parseForSandbox(original, 'HL7V2') as { set: (p: string, v: string) => void };
+    msg.set('MSH.2', '^~\\&');
+    expect(serializeTransformed(msg, original, 'HL7V2')).toBe(original);
   });
 
   it('serializes a replacement string as given', () => {

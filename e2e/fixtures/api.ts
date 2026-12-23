@@ -67,7 +67,7 @@ export async function removeChannel(api: APIRequestContext, id: string): Promise
 
 export async function createMllpChannel(
   api: APIRequestContext,
-  fields: { readonly name: string; readonly port: number; readonly description?: string; readonly initialState?: string; readonly destinations?: readonly unknown[] },
+  fields: { readonly name: string; readonly port: number; readonly description?: string; readonly initialState?: string; readonly destinations?: readonly unknown[]; readonly transformers?: readonly unknown[] },
 ): Promise<string> {
   const { port, ...rest } = fields;
   const created = await postData<{ id: string }>(api, '/channels', {

@@ -9,7 +9,7 @@ import { scriptDeclarations } from '@galvanigraph/core-models';
 import { VmSandboxExecutor } from '../sandbox-executor.js';
 import { createSandboxContext, type SandboxContext } from '../sandbox-context.js';
 import { compileScript } from '../script-compiler.js';
-import { DestinationSet, createDestinationSetProxy } from '../../pipeline/destination-set.js';
+import { DestinationSet } from '../../pipeline/destination-set.js';
 
 /** Globals every JavaScript realm has; scripts may use them, and they are not ours to declare. */
 const REALM_GLOBALS = new Set(Object.getOwnPropertyNames(globalThis));
@@ -48,7 +48,7 @@ describe('script declarations match the sandbox', () => {
   it('in a pipeline script (filter, transformer, pre- and postprocessor)', async () => {
     const context = createSandboxContext('MSH|^~\\&|', 'MSH|^~\\&|', 'MSH|^~\\&|');
     const ds = new DestinationSet([{ name: 'To EHR', metaDataId: 1 }]);
-    const withDestinations: SandboxContext = { ...context, extras: { destinationSet: createDestinationSetProxy(ds) } };
+    const withDestinations: SandboxContext = { ...context, extras: { destinationSet: ds } };
     const declared = declaredGlobals(scriptDeclarations({ dataType: 'HL7V2', destinationSet: true }));
     expect(drift(declared, await runtimeGlobals(withDestinations))).toEqual({ undeclared: [], missing: [] });
   });
@@ -60,7 +60,7 @@ describe('script declarations match the sandbox', () => {
     expect(drift(declaredGlobals(scriptDeclarations({ message: false })), runtime)).toEqual({ undeclared: [], missing: [] });
   });
 
-  // The server runs a JavaScript destination's script with these extras (engine.ts, wireJavaScriptDestinations).
+  // The server runs a JavaScript destination's script with these extras (channel-scripts.ts, destinationScriptRunner).
   it('in a JavaScript destination script, which also gets the channel identity and the connector message', async () => {
     const connectorMessage = { channelId: 'c1', messageId: 7, metaDataId: 1, content: 'MSH|^~\\&|', dataType: 'HL7V2' };
     const context: SandboxContext = {

@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
-  DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileFilterRulesToScript, compileScript, compileTransformerStepsToScript, createSandboxContext, parseForSandbox,
+  DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileFilterRulesToScript, compileScript, compileTransformerStepsToScript, createSandboxContext, MessageText,
   type ExecutionResult,
 } from '@galvanigraph/engine';
 
@@ -95,8 +95,8 @@ async function run(generated: ReturnType<typeof compileFilterRulesToScript>, mes
   if (!generated.ok) throw generated.error;
   const compiled = await compileScript(generated.value ?? '');
   if (!compiled.ok) throw compiled.error;
-  const msg = parseForSandbox(message, type);
-  const result = await new VmSandboxExecutor().execute(compiled.value, createSandboxContext(msg, message, template === undefined ? msg : parseForSandbox(template, type)), DEFAULT_EXECUTION_OPTIONS);
+  const msg = new MessageText(message, type);
+  const result = await new VmSandboxExecutor().execute(compiled.value, createSandboxContext(msg, message, template === undefined ? msg : new MessageText(template, type)), DEFAULT_EXECUTION_OPTIONS);
   if (!result.ok) throw result.error;
   return result.value;
 }

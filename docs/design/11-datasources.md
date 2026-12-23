@@ -40,7 +40,7 @@ name + policy.
 | `id` | uuid |
 | `name` | unique; how scripts address it |
 | `description` | free text |
-| `driver` | `'postgres'` only in v1 (validated); stored so more drivers can be added |
+| `driver` | `'postgres'` or `'sqlserver'` (D-591) |
 | `host`, `port`, `database`, `user` | structured connection config |
 | `password` | **encrypted at rest** via `content-crypto` (`encryptContent`/`decryptContent`, same `CONTENT_ENCRYPTION_KEY` as PHI); decrypted only when building the pool; never logged; never returned by the API |
 | `readOnly` | policy flag, **default true** (see below) |
@@ -63,13 +63,14 @@ point, and the admin gate is the control.
 `dbQuery(dataSourceName, sql, params?) → readonly Record<string, unknown>[]`:
 
 - **Parameterized only** — `params` is separate from `sql`; docs stress "never
-  string-interpolate values." Passed straight to `pg` as `$1, $2, …`.
+  string-interpolate values." Passed straight to the driver: `$1, $2, …` for PostgreSQL, `@p1, @p2, …` for SQL Server.
 - **Read-only default** — a data source is read-only unless an admin flags it
   read-write. Enforced by the **DB role** (admin configures a read-only user) plus
-  Postgres `default_transaction_read_only` on read-only pools — *not* by SQL-string
-  sniffing (fragile). A read-write query against a read-only source fails at the DB.
+  a read-only transaction on PostgreSQL, and on SQL Server, which has none, a server cursor, which
+  the server opens for one SELECT only (D-591 has what the text is read for besides) — *not* by SQL-string sniffing alone (fragile). A read-write query
+  against a read-only source fails at the DB.
 - **Timeout** — `statement_timeout`/`query_timeout` on the pool bound each query
-  DB-side; the sandbox wall-clock `AbortSignal` still caps the whole script.
+  DB-side on PostgreSQL, and on SQL Server, which has no such setting, the pool cancels the query there; the sandbox wall-clock `AbortSignal` still caps the whole script.
 - **Row cap** — enforce `maxRows`; exceeding it fails loud (not silent truncation).
 - **Errors** — surface as thrown errors inside the script (via the bridge's
   `ioDispatch` ok/err envelope), like the other bridges.
@@ -90,17 +91,15 @@ point, and the admin gate is the control.
 
 ## Drivers
 
-v1 is **Postgres-only** (reuse `pg`/`ConnectionPool`); `driver` validated to
-`'postgres'`. Define a thin `DbDriver` interface (`createPool(config)`,
-`query(sql, params)`) so MySQL/MSSQL/Oracle are additive later — but don't build them
-now (YAGNI).
+PostgreSQL and Microsoft SQL Server (D-591). The pools are those of the Database connector,
+behind its `DatabasePool` interface; `DRIVER_VENDOR` in core-models says which one a driver is.
 
 ## Security summary
 
 - Credentials server-side, encrypted at rest, never logged, never returned by the API.
-- The stored password stays with its connection: an update that changes the host, port, database, user or TLS setting must give the password (D-409).
+- The stored password stays with its connection: an update that changes the driver, host, port, database, user or TLS setting must give the password (D-409).
 - Reachable databases limited to configured sources (allowlist by construction).
-- Read-only by default, enforced by DB role + read-only transactions.
+- Read-only by default, enforced by DB role + a read-only transaction or, on SQL Server, a cursor.
 - Parameterized queries; statement timeout; row cap.
 - `datasources:write/delete` gated to admin + deployer.
 - Optional audit event `DB_QUERY` recording data-source name + row count (not SQL
@@ -127,6 +126,6 @@ now (YAGNI).
 
 ## Open follow-ups (not v1)
 
-- Additional drivers (MySQL/MSSQL/Oracle) behind the `DbDriver` interface.
+- Additional drivers (MySQL, Oracle).
 - Backport encrypted-at-rest credentials to the Database *connector* config.
 - An optional config-gated ad-hoc-URL escape hatch (only if a real need appears).

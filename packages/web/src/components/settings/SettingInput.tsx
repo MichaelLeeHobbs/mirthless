@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import TextField from '@mui/material/TextField';
 import Switch from '@mui/material/Switch';
+import { CertificateSelect } from '../channels/common/CertificateSelect.js';
 import { SecretField } from '../common/SecretField.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 
@@ -15,12 +16,15 @@ interface SettingInputProps {
   /** Defined (even false) only for a secret, which renders the write-only field. */
   readonly secretStored?: boolean;
   readonly placeholder?: string;
+  readonly picksCa: boolean;
 }
 
 export function SettingInput(props: SettingInputProps): ReactNode {
-  const { id, label, type, value, onChange, disabled, error, secretStored, placeholder } = props;
+  const { id, label, type, value, onChange, disabled, error, secretStored, placeholder, picksCa } = props;
 
   if (secretStored !== undefined) return <SecretField {...{ id, label, value, onChange, disabled, error, placeholder }} stored={secretStored} labelElsewhere />;
+
+  if (picksCa) return <CertificateSelect {...{ id, label, disabled }} type="CA" value={value || undefined} onChange={(caId) => { onChange(caId ?? ''); }} labelElsewhere />;
 
   if (type === 'boolean') {
     return (

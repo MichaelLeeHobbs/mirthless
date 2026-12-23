@@ -8,7 +8,7 @@ vi.mock('../certificate.service.js', () => ({
   CertificateService: { getMaterialById: (...args: unknown[]) => mockGetMaterialById(...args) },
 }));
 
-const { resolveHttpDestinationTls, resolveHttpSourceTls, resolveQueueTls, privateKeyCertificateIds, assertCertificatesInScope } = await import('../connector-tls-resolver.js');
+const { resolveHttpDestinationTls, resolveHttpSourceTls, resolveQueueTls, privateKeyCertificateIds, assertCertificatesInScope, SOURCE_TLS_RESOLVERS, DESTINATION_TLS_RESOLVERS } = await import('../connector-tls-resolver.js');
 
 function okMaterial(certificatePem: string, privateKeyPem: string | null): unknown {
   return { ok: true, value: { certificatePem, privateKeyPem }, error: null };
@@ -208,6 +208,23 @@ describe('resolveQueueTls', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.message).toContain(CA_ID);
+  });
+});
+
+describe.each([
+  ['an EMAIL source', () => SOURCE_TLS_RESOLVERS['EMAIL']],
+  ['an SMTP destination', () => DESTINATION_TLS_RESOLVERS['SMTP']],
+])('the certificates of %s (#823)', (_what, resolver) => {
+  it.each([true, false])('swaps the CA id for its PEM with secure %s: without it STARTTLS may still come', async (secure) => {
+    mockGetMaterialById.mockResolvedValueOnce(okMaterial('CA-PEM', null));
+    const result = await resolver()?.({ host: 'mail', secure, tls: { caCertId: CA_ID } });
+    expect(result?.value).toEqual({ host: 'mail', secure, tls: { rejectUnauthorized: true, ca: 'CA-PEM' } });
+  });
+
+  it('fails loud when the CA is not in the store', async () => {
+    mockGetMaterialById.mockResolvedValueOnce(notFound(CA_ID));
+    const result = await resolver()?.({ host: 'mail', tls: { caCertId: CA_ID } });
+    expect(result?.error?.message).toContain(CA_ID);
   });
 });
 
