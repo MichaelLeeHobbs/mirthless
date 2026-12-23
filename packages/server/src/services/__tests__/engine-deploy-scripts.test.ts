@@ -41,7 +41,7 @@ const mockSandboxExecute = vi.fn().mockResolvedValue({
   error: null,
 });
 const mockSandboxDispose = vi.fn();
-const MockVmSandboxExecutor = vi.fn().mockImplementation(function () {
+const MockProcessSandboxExecutor = vi.fn().mockImplementation(function () {
   return {
     execute: mockSandboxExecute,
     dispose: mockSandboxDispose,
@@ -56,7 +56,7 @@ const mockCompileScript = vi.fn().mockImplementation(async (source: string) => (
 vi.mock('@galvanigraph/engine', async (importOriginal) => ({
   runWithSharedMaps: (await importOriginal<typeof import('@galvanigraph/engine')>()).runWithSharedMaps,
   ChannelRuntime: MockChannelRuntime,
-  VmSandboxExecutor: MockVmSandboxExecutor,
+  ProcessSandboxExecutor: MockProcessSandboxExecutor,
   MessageProcessor: vi.fn().mockImplementation(function () {
     return {
       processMessage: vi.fn().mockResolvedValue({

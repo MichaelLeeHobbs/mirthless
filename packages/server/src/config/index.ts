@@ -86,6 +86,9 @@ export const configSchema = z.object({
   SCRIPT_HTTP_ALLOWED_HOSTS: z.string().default('')
     .transform((v): ReadonlyArray<string> => v.split(',').map((h) => h.trim().toLowerCase()).filter((h) => h.length > 0)),
 
+  // How far the scripts in one process may grow it before it is ended (D-574). Unset: by the machine's memory.
+  SCRIPT_MEMORY_LIMIT_MB: z.coerce.number().int().min(128).optional(),
+
   // Directories File sources and File destinations may use (absolute paths,
   // comma separated), with everything under them. Empty: File connectors are
   // off. The server's own directories are refused even inside a root (D-315).

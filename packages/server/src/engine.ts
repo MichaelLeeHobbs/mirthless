@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import {
   ChannelRuntime,
   readyConnectors,
-  VmSandboxExecutor,
+  ProcessSandboxExecutor,
+  isScriptEnded,
   runWithSharedMaps,
   MessageProcessor,
   DEFAULT_EXECUTION_OPTIONS,
@@ -852,13 +853,16 @@ export class EngineManager {
       this.alertChanges += 1;
       void this.refreshAlerts();
     });
-    this.sandbox = new VmSandboxExecutor({
+    this.sandbox = new ProcessSandboxExecutor({
       collections: createCollectionBridge(),
       getResource: createResourceBridge(),
       httpFetch: createHttpFetchBridge(),
       httpAllowedHosts: config.SCRIPT_HTTP_ALLOWED_HOSTS,
       dbQuery: createDbQueryBridge(),
       routeMessage: async (channelName, rawData) => forScript('routeMessage', await this.routeMessage(channelName, rawData)),
+    }, {
+      logger,
+      limits: config.SCRIPT_MEMORY_LIMIT_MB === undefined ? {} : { memoryLimitMb: config.SCRIPT_MEMORY_LIMIT_MB },
     });
     this.serverId = serverId ?? 'server-01';
   }
@@ -1981,8 +1985,8 @@ export class EngineManager {
         if (run !== null && store.storeScriptLog) {
           await reportUnsaved([store.storeScriptLog(channel.id, messageId, metaDataId, run)], { channelId: channel.id, messageId, metaDataId, what: 'what a script logged' }, logStoreFailure);
         }
-        // Refused again at each retry, it would hold the queue for good (D-468).
-        if (!execResult.ok && isRefusedCall(execResult.error)) return tryCatch(() => { throw new UnsendableError(execResult.error.message); });
+        // At each retry it would be refused, or end its process, again (D-468, D-574).
+        if (!execResult.ok && (isRefusedCall(execResult.error) || isScriptEnded(execResult.error))) return tryCatch(() => { throw new UnsendableError(execResult.error.message); });
         if (!execResult.ok) return execResult;
         const { returnValue, mapUpdates } = execResult.value;
         const mapChanges = {

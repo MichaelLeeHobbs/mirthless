@@ -37,7 +37,7 @@ const MockChannelRuntime = vi.fn().mockImplementation(function () { return mockC
 const mockGcm = { clear: vi.fn(), toRecord: vi.fn().mockReturnValue({}), applyChanges: vi.fn() };
 const MockGlobalChannelMap = vi.fn().mockImplementation(function () { return mockGcm; });
 
-const MockVmSandboxExecutor = vi.fn().mockImplementation(function () {
+const MockProcessSandboxExecutor = vi.fn().mockImplementation(function () {
   return {
     execute: vi.fn().mockResolvedValue({
       ok: true,
@@ -50,7 +50,7 @@ const MockVmSandboxExecutor = vi.fn().mockImplementation(function () {
 
 vi.mock('@galvanigraph/engine', () => ({
   ChannelRuntime: MockChannelRuntime,
-  VmSandboxExecutor: MockVmSandboxExecutor,
+  ProcessSandboxExecutor: MockProcessSandboxExecutor,
   MessageProcessor: vi.fn().mockImplementation(function () {
     return {
       processMessage: vi.fn().mockResolvedValue({

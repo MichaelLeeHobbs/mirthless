@@ -36,7 +36,7 @@ const mockSandboxExecute = vi.fn().mockResolvedValue({
   error: null,
 });
 const mockSandboxDispose = vi.fn();
-const MockVmSandboxExecutor = vi.fn().mockImplementation(function () {
+const MockProcessSandboxExecutor = vi.fn().mockImplementation(function () {
   return {
     execute: mockSandboxExecute,
     dispose: mockSandboxDispose,
@@ -51,7 +51,7 @@ const mockGlobalsNamed = vi.fn().mockResolvedValue({ ok: true, value: ['$c'], er
 
 vi.mock('@galvanigraph/engine', async (importOriginal) => ({
   ChannelRuntime: MockChannelRuntime,
-  VmSandboxExecutor: MockVmSandboxExecutor,
+  ProcessSandboxExecutor: MockProcessSandboxExecutor,
   MessageProcessor: vi.fn().mockImplementation(function () {
     return {
       processMessage: vi.fn().mockResolvedValue({
@@ -70,6 +70,7 @@ vi.mock('@galvanigraph/engine', async (importOriginal) => ({
   diffMap: (await importOriginal<typeof import('@galvanigraph/engine')>()).diffMap,
   runWithSharedMaps: (await importOriginal<typeof import('@galvanigraph/engine')>()).runWithSharedMaps,
   isRefusedCall: (await importOriginal<typeof import('@galvanigraph/engine')>()).isRefusedCall,
+  isScriptEnded: (await importOriginal<typeof import('@galvanigraph/engine')>()).isScriptEnded,
   reportUnsaved: async (writes: readonly Promise<unknown>[]) => { await Promise.all(writes); },
   compileScript: mockCompileScript,
   globalsNamed: mockGlobalsNamed,
