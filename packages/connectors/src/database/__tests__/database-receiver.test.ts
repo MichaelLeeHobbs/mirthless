@@ -692,6 +692,20 @@ describe('DatabaseReceiver when the pipeline recorded an error', () => {
     expect(statements.some((sql) => sql.startsWith('UPDATE messages SET processed = true'))).toBe(true);
   });
 
+  it('logs that updateQuery names a column the row does not have, runs no update, and marks the other row (#411)', async () => {
+    const { pool, queryFn } = makeMockPool();
+    queryFn.mockResolvedValueOnce({ ok: true, value: { rows: [{ ID: 1 }, { id: 2 }], rowCount: 2 }, error: null });
+    const { logger, errors } = makeMockLogger();
+    receiver = new DatabaseReceiver(makeConfig({ updateMode: UPDATE_MODE.ALWAYS, updateQuery: 'UPDATE t SET done = true WHERE id = ${id}' }), pool, logger);
+    receiver.setDispatcher(makeDispatcher());
+    await receiver.onStart();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(errors).toMatchObject([{ obj: { errMsg: 'The row has no column "id", which updateQuery names' }, msg: expect.stringContaining('mark-as-processed UPDATE failed') as string }]);
+    expect(queryFn.mock.calls.filter(([sql]) => String(sql).startsWith('UPDATE'))).toEqual([['UPDATE t SET done = true WHERE id = $1', [2]]]);
+  });
+
   it('leaves the row for the next poll under ON_SUCCESS when the pipeline could not take the message', async () => {
     const { pool, queryFn } = makeMockPool();
     queryFn.mockResolvedValue({ ok: true, value: { rows: [{ id: 1 }], rowCount: 1 }, error: null });

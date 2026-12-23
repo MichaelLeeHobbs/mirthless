@@ -71,6 +71,12 @@ function makeDispatcher(
   });
 }
 
+/** The bytes, or the text for a caller that names an encoding, as the ledger's read does. */
+function everyFileHolds(text: string): void {
+  mockReadFile.mockImplementation(((_path: string, options?: { encoding?: string }) =>
+    Promise.resolve(options?.encoding === undefined ? Buffer.from(text) : text)) as never);
+}
+
 function makeDirent(name: string, isFile = true): { name: string; isFile: () => boolean } {
   return { name, isFile: () => isFile };
 }
@@ -224,7 +230,7 @@ describe('FileReceiver', () => {
       mockReaddir.mockResolvedValue([makeDirent('file.hl7')] as never);
       mockStat.mockResolvedValue(makeStatResult(Date.now() - 5_000, 100) as never);
       mockReadFile.mockImplementation(((p: string) =>
-        (String(p).endsWith('file.hl7') ? Promise.resolve('content') : Promise.reject(enoent()))) as never);
+        (String(p).endsWith('file.hl7') ? Promise.resolve(Buffer.from('content')) : Promise.reject(enoent()))) as never);
       mockRealpath.mockImplementation(((p: string) =>
         Promise.resolve(p === path.resolve('/data/processed') ? path.resolve('/app') : p)) as never);
       receiver = new FileReceiver(makeConfig({ postAction: FILE_POST_ACTION.MOVE, moveToDirectory: '/data/processed' }));
@@ -265,7 +271,7 @@ describe('FileReceiver', () => {
       ] as never);
 
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('MSH|^~\\&|SENDER');
+      everyFileHolds('MSH|^~\\&|SENDER');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig());
@@ -292,7 +298,7 @@ describe('FileReceiver', () => {
       ] as never);
 
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig());
@@ -321,7 +327,7 @@ describe('FileReceiver', () => {
       // At poll time old.hl7 is 5s old (passes the 1s threshold), new.hl7 500ms (fails it).
       mockStat.mockImplementation((async (file: unknown) =>
         makeStatResult(pollTime - (String(file).endsWith('old.hl7') ? 5_000 : 500), 100)) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig({ fileAgeMs: 1_000 }));
@@ -346,7 +352,7 @@ describe('FileReceiver', () => {
       ] as never);
 
       mockStat.mockResolvedValue(makeStatResult(now - 100, 50) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig({ checkFileAge: false }));
@@ -374,7 +380,7 @@ describe('FileReceiver', () => {
       ] as never);
 
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig({ sortBy: FILE_SORT_BY.NAME }));
@@ -406,7 +412,7 @@ describe('FileReceiver', () => {
         statIdx++;
         return makeStatResult(t, 100) as never;
       });
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig({ sortBy: FILE_SORT_BY.DATE, checkFileAge: false }));
@@ -438,7 +444,7 @@ describe('FileReceiver', () => {
         statIdx++;
         return makeStatResult(now - 5_000, s) as never;
       });
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig({ sortBy: FILE_SORT_BY.SIZE, checkFileAge: false }));
@@ -460,7 +466,7 @@ describe('FileReceiver', () => {
 
       mockReaddir.mockResolvedValue([makeDirent('file.hl7')] as never);
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig({ postAction: FILE_POST_ACTION.DELETE }));
@@ -476,7 +482,7 @@ describe('FileReceiver', () => {
 
       mockReaddir.mockResolvedValue([makeDirent('file.hl7')] as never);
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       mockMkdir.mockResolvedValue(undefined as never);
       mockLink.mockResolvedValue(undefined);
       mockUnlink.mockResolvedValue(undefined);
@@ -501,7 +507,7 @@ describe('FileReceiver', () => {
 
       mockReaddir.mockResolvedValue([makeDirent('file.hl7')] as never);
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
 
       receiver = new FileReceiver(makeConfig({ postAction: FILE_POST_ACTION.NONE }));
       receiver.setDispatcher(makeDispatcher());
@@ -517,7 +523,7 @@ describe('FileReceiver', () => {
 
       mockReaddir.mockResolvedValue([makeDirent('file.hl7')] as never);
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
 
       const failDispatcher = async (): Promise<Result<DispatchResult>> => ({
         ok: false as const,
@@ -541,7 +547,7 @@ describe('FileReceiver', () => {
 
       mockReaddir.mockResolvedValue([makeDirent('patient.hl7')] as never);
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 256) as never);
-      mockReadFile.mockResolvedValue('MSH|^~\\&|SENDER');
+      everyFileHolds('MSH|^~\\&|SENDER');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig());
@@ -619,7 +625,7 @@ describe('FileReceiver', () => {
       const log = makeMockLogger();
       mockReaddir.mockResolvedValue([makeDirent('a.hl7')] as never);
       mockStat.mockResolvedValue(makeStatResult(Date.now() - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       const halted = new FileReceiver(makeConfig(), log.logger);
       halted.setDispatcher(async () => {
         await halted.onHalt();
@@ -646,7 +652,7 @@ describe('FileReceiver', () => {
         return [makeDirent('file.hl7')] as never;
       });
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('content');
+      everyFileHolds('content');
       mockUnlink.mockResolvedValue(undefined);
 
       receiver = new FileReceiver(makeConfig());
@@ -727,7 +733,7 @@ describe('FileReceiver', () => {
           if (looks <= 3) await new Promise((resolve) => { setTimeout(resolve, 40_000); });
           return makeStatResult(0, 100) as never;
         });
-        mockReadFile.mockResolvedValue('MSH|^~\\&|X');
+        everyFileHolds('MSH|^~\\&|X');
         await start();
 
         await vi.advanceTimersByTimeAsync(5_000 + 3 * 40_000 - 1);
@@ -744,7 +750,7 @@ describe('FileReceiver', () => {
           if (String(p).endsWith('a.hl7')) throw eacces();
           return makeStatResult(Date.now() - 5_000, 100) as never;
         });
-        mockReadFile.mockResolvedValue('MSH|^~\\&|X');
+        everyFileHolds('MSH|^~\\&|X');
         const { errors } = await start();
 
         await vi.advanceTimersByTimeAsync(5_000);
@@ -774,7 +780,7 @@ describe('FileReceiver', () => {
       const now = Date.now();
       mockReaddir.mockResolvedValue([makeDirent('a.hl7', true)] as never);
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('MSH|^~\\&|X');
+      everyFileHolds('MSH|^~\\&|X');
       mockUnlink.mockRejectedValue(new Error('EPERM: unlink failed'));
 
       let dispatchCount = 0;
@@ -793,7 +799,7 @@ describe('FileReceiver', () => {
       const { logger, errors } = makeMockLogger();
       mockReaddir.mockResolvedValue([makeDirent('a.hl7', true)] as never);
       mockStat.mockResolvedValue(makeStatResult(Date.now() - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('MSH|^~\\&|X');
+      everyFileHolds('MSH|^~\\&|X');
       mockUnlink.mockRejectedValue(new Error('EPERM: unlink failed'));
       receiver = new FileReceiver(makeConfig(), logger);
       receiver.setDispatcher(makeDispatcher());
@@ -812,7 +818,7 @@ describe('FileReceiver', () => {
         const name = String(path);
         if (name.endsWith('.json')) throw enoent();
         if (name.endsWith('b.hl7')) throw new Error('EACCES: permission denied');
-        return name.endsWith('a.hl7') ? 'A' : 'C';
+        return Buffer.from(name.endsWith('a.hl7') ? 'A' : 'C');
       }) as never);
       mockUnlink.mockResolvedValue(undefined as never);
       const seen: string[] = [];
@@ -831,7 +837,7 @@ describe('FileReceiver', () => {
       const now = Date.now();
       mockReaddir.mockResolvedValue([makeDirent('a.hl7', true)] as never);
       mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-      mockReadFile.mockResolvedValue('MSH|^~\\&|X');
+      everyFileHolds('MSH|^~\\&|X');
       mockUnlink.mockRejectedValue(new Error('EPERM: unlink failed'));
 
       receiver = new FileReceiver(makeConfig(), logger);
@@ -857,7 +863,7 @@ describe('FileReceiver', () => {
       mockReadFile.mockImplementation((p: unknown) =>
         (typeof p === 'string' && p.endsWith(QUARANTINE_LEDGER)
           ? Promise.resolve(JSON.stringify([key]))
-          : Promise.resolve('MSH|^~\\&|X')) as never,
+          : Promise.resolve(Buffer.from('MSH|^~\\&|X'))) as never,
       );
 
       let dispatchCount = 0;
@@ -878,7 +884,7 @@ describe('FileReceiver', () => {
       mockReadFile.mockImplementation((p: unknown) => {
         if (String(p).endsWith(legacy)) return Promise.resolve(JSON.stringify([`a.hl7:${String(mtime)}`])) as never;
         if (String(p).endsWith('.json')) return Promise.reject(enoent()) as never;
-        return Promise.resolve('MSH|^~\\&|X') as never;
+        return Promise.resolve(Buffer.from('MSH|^~\\&|X')) as never;
       });
 
       let dispatchCount = 0;
@@ -904,7 +910,7 @@ describe('FileReceiver', () => {
       mockReadFile.mockImplementation((p: unknown) => {
         const ledger = Object.keys(ledgers).find((name) => String(p).endsWith(name));
         if (ledger !== undefined) return Promise.resolve(JSON.stringify([`${ledgers[ledger]!}:${String(mtime)}`])) as never;
-        return Promise.resolve('MSH|^~\\&|X') as never;
+        return Promise.resolve(Buffer.from('MSH|^~\\&|X')) as never;
       });
 
       const dispatched: string[] = [];
@@ -961,7 +967,7 @@ describe('FileReceiver', () => {
       mockReadFile.mockImplementation((p: unknown) => {
         if (String(p).endsWith(QUARANTINE_LEDGER)) return Promise.resolve('[not valid json') as never;
         if (isLegacyLedger(p)) return Promise.reject(enoent()) as never;
-        return Promise.resolve('MSH|^~\\&|X') as never;
+        return Promise.resolve(Buffer.from('MSH|^~\\&|X')) as never;
       });
 
       let dispatchCount = 0;
@@ -981,7 +987,7 @@ describe('FileReceiver', () => {
       mockUnlink.mockRejectedValue(new Error('EPERM: unlink failed'));
       mockWriteFile.mockRejectedValue(new Error('ENOSPC: no space left on device'));
       mockReadFile.mockImplementation((p: unknown) =>
-        (String(p).endsWith('.json') ? Promise.reject(enoent()) : Promise.resolve('MSH|^~\\&|X')) as never,
+        (String(p).endsWith('.json') ? Promise.reject(enoent()) : Promise.resolve(Buffer.from('MSH|^~\\&|X'))) as never,
       );
 
       let dispatchCount = 0;
@@ -1002,7 +1008,7 @@ describe('FileReceiver', () => {
       mockReaddir.mockResolvedValue([QUARANTINE_LEDGER, ...LEGACY_LEDGERS, 'a.hl7'].map((n) => makeDirent(n)) as never);
       mockStat.mockResolvedValue(makeStatResult(mtime, 100) as never);
       mockReadFile.mockImplementation((p: unknown) =>
-        (String(p).endsWith('.json') ? Promise.resolve('[]') : Promise.resolve('MSH|^~\\&|X')) as never,
+        (String(p).endsWith('.json') ? Promise.resolve('[]') : Promise.resolve(Buffer.from('MSH|^~\\&|X'))) as never,
       );
 
       const dispatched: string[] = [];
@@ -1025,7 +1031,7 @@ describe('FileReceiver leaves alone the files a Mirth File Reader leaves alone (
     mockReaddir.mockResolvedValue(names.map((n) => makeDirent(n)) as never);
     mockStat.mockResolvedValue(makeStatResult(Date.now() - 5_000, 100) as never);
     mockReadFile.mockImplementation((p: unknown) =>
-      (String(p).endsWith('.json') ? Promise.reject(enoent()) : Promise.resolve('MSH|^~\\&|X')) as never,
+      (String(p).endsWith('.json') ? Promise.reject(enoent()) : Promise.resolve(Buffer.from('MSH|^~\\&|X'))) as never,
     );
     mockUnlink.mockResolvedValue(undefined);
     const dispatched: string[] = [];
@@ -1072,7 +1078,7 @@ describe('FileReceiver when the pipeline recorded an error', () => {
     const now = Date.now();
     mockReaddir.mockResolvedValue([makeDirent('file.hl7')] as never);
     mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-    mockReadFile.mockResolvedValue('content');
+    everyFileHolds('content');
     const dispatched: string[] = [];
 
     receiver = new FileReceiver(makeConfig({ postAction: FILE_POST_ACTION.DELETE }));
@@ -1089,7 +1095,7 @@ describe('FileReceiver when the pipeline recorded an error', () => {
     const now = Date.now();
     mockReaddir.mockResolvedValue([makeDirent('file.hl7')] as never);
     mockStat.mockResolvedValue(makeStatResult(now - 5_000, 100) as never);
-    mockReadFile.mockResolvedValue('content');
+    everyFileHolds('content');
     mockUnlink.mockResolvedValue(undefined);
 
     receiver = new FileReceiver(makeConfig({ postAction: FILE_POST_ACTION.DELETE }));
@@ -1110,6 +1116,43 @@ describe('FileReceiver faults', () => {
     expect(result.error.message).toContain('windows-1252');
   });
 
+  it.each([
+    ['utf-8', Buffer.from('PID|M\u00fcller', 'latin1'), 'PID|M\ufffdller', 'UTF-8'],
+    ['US-ASCII', Buffer.from('PID|M\u00fcller', 'latin1'), 'PID|M\ufffdller', 'US-ASCII'],
+  ])('sends on a file with bytes that are not %s, says so in the source map and the log, and settles it as usual (#415)', async (charset, bytes, content, name) => {
+    listFiles('a.hl7');
+    mockReadFile.mockImplementation((p: unknown) => (String(p).endsWith('.json') ? Promise.reject(enoent()) : Promise.resolve(bytes)) as never);
+    mockUnlink.mockResolvedValue(undefined);
+    const log = makeMockLogger();
+    const seen: RawMessage[] = [];
+    receiver = new FileReceiver(makeConfig({ charset: charset as BufferEncoding, postAction: FILE_POST_ACTION.DELETE }), log.logger);
+    receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw); return { messageId: 1 }; }));
+    await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(seen).toMatchObject([{ content, sourceMap: { originalFilename: 'a.hl7', charsetError: expect.stringContaining(`not valid ${name}`) as string } }]);
+    expect(log.warnings).toEqual([{ obj: { file: expect.stringContaining('a.hl7') as string }, msg: expect.stringContaining('charsetError') as string }]);
+    expect(mockUnlink).toHaveBeenCalledOnce();
+  });
+
+  it('flags nothing in a file it could read, nor in a binary one', async () => {
+    listFiles('a.hl7');
+    mockReadFile.mockImplementation((p: unknown) => (String(p).endsWith('.json') ? Promise.reject(enoent()) : Promise.resolve(Buffer.from([0xfc]))) as never);
+    const log = makeMockLogger();
+    const seen: RawMessage[] = [];
+    for (const overrides of [{ charset: 'latin1' as const }, { binary: true }]) {
+      receiver = new FileReceiver(makeConfig(overrides), log.logger);
+      receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw); return { messageId: 1 }; }));
+      await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await receiver.onStop();
+    }
+
+    expect(seen.map(({ content }) => content)).toEqual(['\u00fc', '/A==']);
+    expect(seen.filter(({ sourceMap }) => 'charsetError' in sourceMap)).toEqual([]);
+    expect(log.warnings).toEqual([]);
+  });
+
   it('accepts the IANA names the editor offers', async () => {
     for (const charset of ['utf-8', 'ISO-8859-1', 'US-ASCII', 'utf-16le']) {
       const r = new FileReceiver(makeConfig({ charset: charset as BufferEncoding }), makeMockLogger().logger);
@@ -1128,7 +1171,7 @@ describe('FileReceiver faults', () => {
     mockReadFile.mockImplementation((async (file: unknown) => {
       if (String(file).endsWith('a.hl7')) throw new Error('EACCES: permission denied');
       if (String(file).endsWith('.json')) throw enoent();
-      return `content of ${String(file)}`;
+      return Buffer.from(`content of ${String(file)}`);
     }) as never);
     const log = makeMockLogger();
     const seen: unknown[] = [];
@@ -1152,7 +1195,7 @@ describe('FileReceiver faults', () => {
     }) as never);
     mockReadFile.mockImplementation((async (file: unknown) => {
       if (String(file).endsWith('.json')) throw enoent();
-      return 'content';
+      return Buffer.from('content');
     }) as never);
     const seen: unknown[] = [];
 
@@ -1168,7 +1211,7 @@ describe('FileReceiver faults', () => {
     listFiles('a.hl7', 'b.hl7', 'c.hl7');
     mockReadFile.mockImplementation((async (file: unknown) => {
       if (String(file).endsWith('.json')) throw enoent();
-      return 'content';
+      return Buffer.from('content');
     }) as never);
     const seen: unknown[] = [];
     let stopping: Promise<unknown> | null = null;
@@ -1191,7 +1234,7 @@ describe('FileReceiver faults', () => {
     listFiles('a.hl7');
     mockReadFile.mockImplementation((async (file: unknown) => {
       if (String(file).endsWith('.json')) throw enoent();
-      return 'content';
+      return Buffer.from('content');
     }) as never);
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });

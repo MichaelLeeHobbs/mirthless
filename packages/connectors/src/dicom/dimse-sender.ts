@@ -2,7 +2,7 @@ import { tryCatch, type Result } from '@galvanigraph/core-util';
 import pkg from 'dcmjs-dimse';
 import { isUnsendable } from '../base.js';
 import type { DcmtkSender, DcmtkSendResult } from './dicom-dispatcher.js';
-import './quiet-libraries.js';
+import './library-setup.js';
 import { StoredDataset } from './stored-dataset.js';
 
 const { Client, association: associations, constants, requests, responses } = pkg;

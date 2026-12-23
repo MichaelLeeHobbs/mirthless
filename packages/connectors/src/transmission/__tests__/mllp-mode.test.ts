@@ -234,12 +234,11 @@ describe('MllpParser charset', () => {
     expect(messages).toEqual([name]);
   });
 
-  it('corrupts latin1 bytes when decoded as utf-8 (demonstrates why charset matters)', () => {
-    const name = 'MSH|café';
-    const framed = wrapMllp(name, 'latin1');
-    const utf8Parser = new MllpParser({ charset: 'utf-8' });
-    const messages = utf8Parser.parse(framed);
-    expect(messages[0]).not.toBe(name);
+  it('says of each message whether it could read it (#415)', () => {
+    const parser = new MllpParser();
+    const messages = parser.read(Buffer.concat([wrapMllp('MSH|caf\u00e9', 'latin1'), wrapMllp('MSH|caf\u00e9')]));
+
+    expect(messages).toEqual([{ text: 'MSH|caf\ufffd', charsetError: expect.stringContaining('not valid UTF-8') as string }, { text: 'MSH|caf\u00e9' }]);
   });
 });
 

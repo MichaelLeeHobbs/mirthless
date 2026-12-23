@@ -767,11 +767,13 @@ describe('${...} references', () => {
     expect(warningsWith(convert({ source }), 'File Reader', atDeploy, "${date.get('yyyyMMdd')} (moveToDirectory)")).toHaveLength(1);
   });
 
-  it('in SQL bind only plain names', () => {
+  it('in SQL are reported when neither the message nor the row can hold them', () => {
     const writer = (query: string): ChannelXml => ({ destinations: [{ transport: 'Database Writer', className: 'jdbc.DatabaseDispatcherProperties', props: `<url>jdbc:postgresql://localhost:5432/lab</url><query>${query}</query>` }] });
-    expect(convert(writer('INSERT INTO t VALUES (${accession})')).warnings).toEqual([]);
-    expect(warningsWith(convert(writer('INSERT INTO t VALUES (${message.rawData})')), 'Database Writer "Out"', cannotFill, '${message.rawData}')).toHaveLength(1);
+    expect(convert(writer('INSERT INTO t VALUES (${accession}, ${channelId}, ${messageId})')).warnings).toEqual([]);
+    expect(warningsWith(convert(writer('INSERT INTO t VALUES (${message.rawData})')), 'Database Writer "Out"', 'cannot fill, so every send is an error', '${message.rawData}')).toHaveLength(1);
     const reader: SourceXml = { transport: 'Database Reader', className: 'jdbc.DatabaseReceiverProperties', props: '<url>jdbc:postgresql://localhost:5432/lab</url><select>SELECT * FROM t WHERE id &gt; ${lastId}</select><update>UPDATE t SET done = 1 WHERE id = ${id}</update><updateMode>3</updateMode>' };
+    const lost = { ...reader, props: (reader.props ?? '').replace('${id}', '${message.rawData}') };
+    expect(warningsWith(convert({ source: lost }), 'Database Reader', '${message.rawData} (updateQuery)', 'so no row is marked as read')).toHaveLength(1);
     const [select] = warningsWith(convert({ source: reader }), 'Database Reader', cannotFill);
     expect(select).toContain('${lastId} (selectQuery)');
     expect(select).not.toContain('${id}');

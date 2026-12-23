@@ -1,6 +1,6 @@
 import { loneSurrogate } from '../lone-surrogate.js';
 import { trimEndOf } from '../trim-end-of.js';
-import { decodeWindows1252 } from '../windows-1252.js';
+import { decodeWindows1252 } from '../single-byte.js';
 
 export interface Hl7Encoding {
   readonly fieldSep: string;

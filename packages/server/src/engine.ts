@@ -542,9 +542,13 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
   const mode = config?.messageStorageMode ?? MESSAGE_STORAGE_MODE.DEVELOPMENT;
   const encrypt = config?.encryptData ?? false;
   // Whatever the mode: the hops are counted on from it (#512, #588), and a run again without it can route
-  // the message another way than the send that is not sent again (D-403).
-  const keepsSourceMap = (sourceMap: string): boolean => shouldStoreContent(mode, CONTENT_TYPE.RAW)
-    && (config?.takesFromChannels === true || hopsIn(JSON.parse(sourceMap) as Record<string, unknown>) > 0);
+  // the message another way than the send that is not sent again (D-403). A `charsetError` in it is all that
+  // tells a stored U+FFFD from one that was sent (D-483).
+  const keepsSourceMap = (stored: string): boolean => {
+    if (!shouldStoreContent(mode, CONTENT_TYPE.RAW)) return false;
+    const sourceMap = JSON.parse(stored) as Record<string, unknown>;
+    return config?.takesFromChannels === true || hopsIn(sourceMap) > 0 || Object.hasOwn(sourceMap, 'charsetError');
+  };
   const removesOnCompletion = Boolean(config?.removeContentOnCompletion) || Boolean(config?.removeAttachmentsOnCompletion);
   const removeContent = async (channelId: string, messageId: number): Promise<Result<void>> => {
     const deletes: Promise<Result<void>>[] = [];
