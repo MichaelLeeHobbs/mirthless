@@ -64,7 +64,7 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
   // The same stored channel for each test: creating one makes its message partitions, which is slow.
   beforeEach(async () => {
     const { db, eq, schema } = mods;
-    await db.update(schema.channels).set({ sourceConnectorType: 'HTTP', sourceConnectorProperties: SOURCE, scriptTimeoutSeconds: 240, nextMetaDataId: 3, deletedAt: null })
+    await db.update(schema.channels).set({ sourceConnectorType: 'HTTP', sourceConnectorProperties: SOURCE, sourcePendingCredentials: null, scriptTimeoutSeconds: 240, nextMetaDataId: 3, deletedAt: null })
       .where(eq(schema.channels.id, channelId));
     await db.delete(schema.channelConnectors).where(eq(schema.channelConnectors.channelId, channelId));
     await db.insert(schema.channelConnectors).values([
@@ -333,7 +333,38 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
       expect(await exportOf()).toEqual(before);
     });
 
-    it('is not missing any more once somebody has entered it, and not known here when somebody has changed the rest', async () => {
+    it('is not counted as a deleted channel that is back', async () => {
+      await forget();
+      expect((await importFile(file)).notices).toHaveLength(1);
+      const counts = async (): Promise<readonly unknown[]> => (await mods.pool.query<{ back: unknown }>(
+        `SELECT attributes->'broughtBack' AS back FROM events WHERE user_id = $1 AND name = 'CHANNEL_UPDATED' AND attributes->>'action' = 'import'`, [actor.userId])).rows.map((r) => r.back);
+      await expect.poll(async () => (await counts()).length).toBeGreaterThan(0);
+      expect(new Set(await counts())).toEqual(new Set([0]));
+    });
+
+    it('is still masked when somebody has changed another part of its setting', async () => {
+      await forget();
+      await importFile(file);
+      const detail = unwrap(await mods.ChannelService.getById(channelId));
+      unwrap(await mods.ChannelService.update(channelId, updateChannelSchema.parse({
+        revision: detail.revision,
+        destinations: detail.destinations.map((d) => (d.name === 'To API' ? { ...d, properties: { ...d.properties, headers: { Accept: 'text/plain' } } } : d)),
+      }), actor));
+      expect((await exportedFile()).destinations[1]?.properties).toEqual({
+        ...HTTP, headers: { Accept: 'text/plain', Authorization: '__REDACTED__' }, basicAuth: { username: 'svc', password: '__REDACTED__' },
+      });
+    });
+
+    it('is named when the file takes it away without a mask', async () => {
+      const without = { ...file, destinations: file.destinations.map((d) => (d.metaDataId === 1 ? { ...d, properties: omit(d.properties, 'password') } : d)) };
+      expect((await importFile(without)).notices).toEqual([
+        `Channel "${file.name}" no longer has credentials that it had here, because the file has none in their place: destination "Archive" (password)`,
+      ]);
+      expect((await stored()).destinations.get(1)).toEqual(omit(DATABASE, 'password'));
+      expect((await importFile(without)).notices).toEqual([]);
+    });
+
+    it('is not missing any more once somebody has entered it, or removed the setting that held it', async () => {
       await importFile(withDestination(1, { host: 'db-2.example.org' }));
       const detail = unwrap(await mods.ChannelService.getById(channelId));
       const saved = updateChannelSchema.parse({

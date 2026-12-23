@@ -1,4 +1,4 @@
-import { errorInfo } from '@galvanigraph/core-util';
+import { errorInfo, isPlainObject } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { randomUUID } from 'node:crypto';
 import { eq, inArray, isNull, and, ne, sql } from 'drizzle-orm';
@@ -26,7 +26,7 @@ import { assertCertificatesInScope } from './connector-tls-resolver.js';
 import { queryUserStanding } from '../lib/principal.js';
 import { logEntryFailure } from '../lib/entry-failure.js';
 import { QueryError } from '../lib/query-error.js';
-import { pendingCredentials, type Connector } from '../lib/pending-credentials.js';
+import { lostCredentials, pendingCredentials, type Connector } from '../lib/pending-credentials.js';
 import { numberError, planImport, type ImportedRow, type ImportPlan, type ImportTarget, type StoredDestination } from '../lib/import-destinations.js';
 import { overwriteProperties, type ConnectorDirection, type ConnectorSettings } from '../lib/stored-credentials.js';
 import { withCopies } from '../lib/import-copies.js';
@@ -184,6 +184,8 @@ function importErrorText(err: unknown): string {
 interface FilledSettings {
   readonly properties: Record<string, unknown>;
   readonly pending: PendingCredentials | null;
+  /** The settings that had a credential here which the file neither has nor masks. */
+  readonly lost: readonly string[];
 }
 
 interface FilledConnectors {
@@ -194,7 +196,9 @@ interface FilledConnectors {
 
 function fillSettings(direction: ConnectorDirection, file: Connector, stored: ConnectorSettings | undefined): FilledSettings {
   const properties = overwriteProperties(direction, file, stored);
-  return { properties, pending: pendingCredentials(file, properties) };
+  const pending = pendingCredentials(file, properties);
+  const lost = stored?.connectorType === file.connectorType && isPlainObject(stored.properties) ? lostCredentials(stored.properties, properties) : [];
+  return { properties, pending, lost: lost.filter((key) => !Object.hasOwn(pending?.settings ?? {}, key)) };
 }
 
 /** The settings to store, with the credentials that stay (D-335). `source`: the one that the file's replaces. */
@@ -206,10 +210,13 @@ function fillConnectors(entry: ChannelExportEntry, rows: readonly ImportedRow[],
 }
 
 function tellMissingCredentials(entry: ChannelExportEntry, run: ImportRun, { source, destinations }: FilledConnectors): void {
-  const missing = [{ what: 'the source', ...source }, ...destinations.map((d, i) => ({ what: `destination "${entry.destinations[i]!.name}"`, ...d }))]
-    .flatMap(({ what, pending }) => (pending === null ? [] : [`${what} (${Object.keys(pending.settings).join(', ')})`]));
-  if (missing.length === 0) return;
-  run.notices.push(`Channel "${entry.name}" has no value for credentials that the file does not show: ${missing.join('; ')}. Enter them before you deploy it: some connectors send without one`);
+  const connectors = [{ what: 'the source', ...source }, ...destinations.map((d, i) => ({ what: `destination "${entry.destinations[i]!.name}"`, ...d }))];
+  const named = (settingsOf: (filled: FilledSettings) => readonly string[]): string => connectors
+    .flatMap((c) => (settingsOf(c).length === 0 ? [] : [`${c.what} (${settingsOf(c).join(', ')})`])).join('; ');
+  const missing = named((c) => Object.keys(c.pending?.settings ?? {}));
+  const lost = named((c) => c.lost);
+  if (missing !== '') run.notices.push(`Channel "${entry.name}" has no value for credentials that the file does not show: ${missing}. Enter them before you deploy it: some connectors send without one`);
+  if (lost !== '') run.notices.push(`Channel "${entry.name}" no longer has credentials that it had here, because the file has none in their place: ${lost}`);
 }
 
 type ImportedColumns = Omit<typeof channels.$inferInsert, 'id' | 'enabled' | 'revision' | 'createdAt' | 'updatedAt'>;
