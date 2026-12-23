@@ -13,6 +13,7 @@ import { DestinationConnectorSettings } from './DestinationConnectorSettings.js'
 import { QueueSettingsSection } from './QueueSettingsSection.js';
 import { DestinationFilterSection } from './DestinationFilterSection.js';
 import { DestinationTransformerSection } from './DestinationTransformerSection.js';
+import { OutboundTemplateContext, outboundTemplateOf } from '../../editors/script-context.js';
 import { ResponseTransformerSection } from './ResponseTransformerSection.js';
 
 const DESTINATION_TYPE_LABELS: Readonly<Record<DestinationConnectorType, string>> = {
@@ -37,7 +38,7 @@ interface DestinationSettingsPanelProps {
 
 export function DestinationSettingsPanel({ destination, onChange }: DestinationSettingsPanelProps): ReactNode {
   return (
-    <Box>
+    <OutboundTemplateContext.Provider value={outboundTemplateOf(destination.transformer)}>
       <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>
         General
       </Typography>
@@ -105,6 +106,6 @@ export function DestinationSettingsPanel({ destination, onChange }: DestinationS
       <Divider sx={{ my: 2 }} />
 
       <QueueSettingsSection destination={destination} onChange={onChange} />
-    </Box>
+    </OutboundTemplateContext.Provider>
   );
 }

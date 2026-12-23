@@ -297,7 +297,7 @@ describe('updateChannelSchema', () => {
 
 describe('filters, transformers and metadata columns on update, which are replaced (#400)', () => {
   const rule = { enabled: false, operator: 'OR', type: 'JAVASCRIPT', script: null, field: null, condition: null, values: null };
-  const step = { enabled: false, type: 'MAPPER', script: null, sourceField: null, targetField: null, defaultValue: null, mapping: null };
+  const step = { enabled: false, type: 'MAPPER', script: null, sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null };
   const filter = { connectorId: null, rules: [rule] };
   const transformer = {
     connectorId: null, inboundDataType: 'JSON', outboundDataType: 'XML', inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null, steps: [step],
@@ -766,7 +766,7 @@ describe('destinations on update', () => {
 // JavaScript on save, which would switch off their deploy type check.
 describe('script languages on update', () => {
   const rule = { enabled: true, operator: 'AND', type: 'JAVASCRIPT', script: 'return true;', field: null, condition: null, values: null };
-  const step = { enabled: true, type: 'JAVASCRIPT', script: 'msg = msg;', sourceField: null, targetField: null, defaultValue: null, mapping: null };
+  const step = { enabled: true, type: 'JAVASCRIPT', script: 'msg = msg;', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null };
   const transformer = { connectorId: null, inboundDataType: 'RAW', outboundDataType: 'RAW', inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null };
   const dest = { id: 'new', name: 'D', enabled: true, connectorType: 'HTTP', properties: {} };
 

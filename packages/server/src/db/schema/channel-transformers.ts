@@ -1,4 +1,5 @@
 import { pgTable, uuid, varchar, text, boolean, integer, jsonb, index } from 'drizzle-orm/pg-core';
+import type { TextReplacement } from '@galvanigraph/core-models';
 import { channels } from './channels.js';
 import { channelConnectors } from './channel-connectors.js';
 
@@ -35,7 +36,9 @@ export const transformerSteps = pgTable('transformer_steps', {
   sourceField: varchar('source_field', { length: 500 }),
   targetField: varchar('target_field', { length: 500 }),
   defaultValue: text('default_value'),
-  mapping: varchar('mapping', { length: 30 }),
+  /** One of MAPPER_TARGET_MAP; null is the channel map. */
+  targetMap: varchar('target_map', { length: 30 }),
+  replacements: jsonb('replacements').$type<readonly TextReplacement[]>(),
 }, (table) => [
   index('transformer_steps_trans_seq').on(table.transformerId, table.sequenceNumber),
 ]);

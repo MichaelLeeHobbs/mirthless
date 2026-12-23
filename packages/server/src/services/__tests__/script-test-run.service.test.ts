@@ -110,6 +110,23 @@ describe('ScriptTestRunService.run', () => {
     expect((await run({ kind: 'script', destinationSet: false, sample: '', script: 'return 1;' }, undefined, BOTH_READS)).ok).toBe(true);
   });
 
+  it('gives a transformer its outbound template as tmp, and shows the message it makes', async () => {
+    const template = { content: '{"id":""}', dataType: 'JSON', properties: {} } as const;
+    const step = { kind: 'transformer', dataType: 'HL7V2', destinationSet: false, sample: 'MSH|^~\\&|||||||ADT^A08|7|P|2.5\r' } as const;
+    const filled = await run({ ...step, script: "tmp.id = msg.get('MSH.10');", outboundTemplate: template }, undefined, BOTH_READS);
+    expect(filled.ok && filled.value.output).toBe('{"id":"7"}');
+    const blank = await run({ ...step, script: '', outboundTemplate: { ...template, content: ' ' } }, undefined, BOTH_READS);
+    expect(blank.ok && blank.value.output).toBe('MSH|^~\\&|||||||ADT^A08|7|P|2.5');
+  });
+
+  it('refuses an outbound template that would not deploy', async () => {
+    const result = await run({
+      kind: 'transformer', dataType: 'RAW', destinationSet: false, sample: 'x', script: '', outboundTemplate: { content: '{', dataType: 'JSON', properties: {} },
+    }, undefined, BOTH_READS);
+    if (!result.ok) expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message: expect.stringContaining('The outbound template cannot be used: it is not valid JSON: ') });
+    expect(result.ok).toBe(false);
+  });
+
   it('audits who ran a script for which channel, never the sample', async () => {
     await run(
       { kind: 'filter', dataType: 'HL7V2', destinationSet: false, channelId: CHANNEL_ID, sample: ADT, script: 'return true;' },

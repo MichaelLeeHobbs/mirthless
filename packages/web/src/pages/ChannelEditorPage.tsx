@@ -20,7 +20,7 @@ import Tooltip from '@mui/material/Tooltip';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SaveIcon from '@mui/icons-material/Save';
 import HistoryIcon from '@mui/icons-material/History';
-import { type CreateChannelInput, type ScriptLanguageCode, type UpdateChannelInput } from '@galvanigraph/core-models';
+import { type CreateChannelInput, type MapperTargetMap, type ScriptLanguageCode, type TextReplacement, type UpdateChannelInput } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { useChannel, useCreateChannel, useUpdateChannel, type ChannelDetail } from '../hooks/use-channels.js';
 import { useNewChannelGroups } from '../hooks/use-new-channel-groups.js';
@@ -40,7 +40,7 @@ import type { FilterFormValues, TransformerFormValues, FilterRuleFormValues, Tra
 import { createDefaultFilter, createDefaultTransformer, transformerHasContent } from '../components/channels/source/types.js';
 import { NEW_CHANNEL_SCRIPT_LANGUAGES, loadedScriptLanguage } from '../lib/script-language.js';
 import { RevisionHistoryDialog } from '../components/channels/RevisionHistoryDialog.js';
-import { ScriptDataTypeContext, ScriptTestSampleContext } from '../components/editors/script-context.js';
+import { ChannelMessagesContext, outboundTemplateOf, ScriptTestSampleContext } from '../components/editors/script-context.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { chosenResponseDestination, followedResponseDestination, NO_RESPONSE_DESTINATION, responseDestinationProblem, storedResponseDestination, type ResponseDestination } from '../lib/response-destination.js';
 import { ChannelHealth } from '../components/channels/ChannelHealth.js';
@@ -107,7 +107,8 @@ function stepFromApi(s: ApiTransformerStep): TransformerStepFormValues {
     sourceField: s.sourceField ?? '',
     targetField: s.targetField ?? '',
     defaultValue: s.defaultValue ?? '',
-    mapping: s.mapping ?? '',
+    targetMap: (s.targetMap as MapperTargetMap | null) ?? 'CHANNEL',
+    replacements: s.replacements ?? [],
   };
 }
 
@@ -206,11 +207,15 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const runRefusal = writeRefusal(mayWrite, isEditMode, groupsError !== null, 'run a script of this channel');
   const testSample = useMemo(
     () => ({
-      channelId: id, sample: sampleMessage, setSample: setSampleMessage, dataTypeProperties: sourceTransformer.inboundProperties,
+      channelId: id, sample: sampleMessage, setSample: setSampleMessage,
       destinations: destinations.map(({ name, metaDataId, enabled }) => ({ name, metaDataId, enabled })), mayRun, refusal: runRefusal,
     }),
-    [id, sampleMessage, sourceTransformer.inboundProperties, destinations, mayRun, runRefusal],
+    [id, sampleMessage, destinations, mayRun, runRefusal],
   );
+  const channelMessages = useMemo(() => {
+    const received = { dataType: inboundDataType, properties: sourceTransformer.inboundProperties };
+    return { received, routed: outboundTemplateOf(sourceTransformer) ?? received };
+  }, [inboundDataType, sourceTransformer]);
   const sourceConnectorProperties = watch('sourceConnectorProperties');
 
   const fillForm = useCallback((channel: ChannelDetail): void => {
@@ -446,7 +451,8 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     sourceField: string | null;
     targetField: string | null;
     defaultValue: string | null;
-    mapping: string | null;
+    targetMap: MapperTargetMap | null;
+    replacements: readonly TextReplacement[] | null;
   }> => {
     return steps.map((s) => ({
       enabled: s.enabled,
@@ -457,7 +463,8 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
       sourceField: s.sourceField || null,
       targetField: s.targetField || null,
       defaultValue: s.defaultValue || null,
-      mapping: s.mapping || null,
+      targetMap: s.type === 'MAPPER' ? s.targetMap : null,
+      replacements: s.replacements.length > 0 ? s.replacements : null,
     }));
   };
 
@@ -704,7 +711,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         {isEditMode && canSeeAccess ? <Tab label="Access" /> : null}
       </Tabs>
 
-      <ScriptDataTypeContext.Provider value={inboundDataType}>
+      <ChannelMessagesContext.Provider value={channelMessages}>
       <ScriptTestSampleContext.Provider value={testSample}>
       {/* What was typed during a save would be lost with it: the form then takes what was sent as its saved state. */}
       <Paper sx={{ p: { xs: 1.5, sm: 3 } }} inert={isSaving}>
@@ -751,7 +758,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         ) : null}
       </Paper>
       </ScriptTestSampleContext.Provider>
-      </ScriptDataTypeContext.Provider>
+      </ChannelMessagesContext.Provider>
 
       <Dialog open={question.asked}>
         <DialogTitle>Unsaved Changes</DialogTitle>
