@@ -23,20 +23,22 @@ export function hasPlaceholderText(value: unknown): boolean {
 }
 
 /**
- * A name with no writable value, or an empty name, is left as written, so the
- * mistake shows in what is sent. One pass: a value put in is never scanned for
- * further placeholders.
+ * Each placeholder as `fill` gives it, from its name, itself and where it starts. One pass: a value put
+ * in is never scanned for further placeholders.
  */
-export function fillPlaceholders(text: string, lookup: PlaceholderLookup): string {
+export function replacePlaceholders(text: string, fill: (name: string, whole: string, at: number) => string): string {
   if (!text.includes('${')) return text;
   const end = closedEnd(text);
-  const filled = text.slice(0, end).replace(PLACEHOLDER, (whole, raw: string) => {
-    const name = raw.trim();
+  return text.slice(0, end).replace(PLACEHOLDER, (whole, raw: string, at: number) => fill(raw.trim(), whole, at)) + text.slice(end);
+}
+
+/** A name with no writable value, or an empty name, is left as written, so the mistake shows in what is sent. */
+export function fillPlaceholders(text: string, lookup: PlaceholderLookup): string {
+  return replacePlaceholders(text, (name, whole) => {
     if (name === '') return whole;
     const value = lookup(name);
     return hasPlaceholderText(value) ? placeholderText(value) : whole;
   });
-  return filled + text.slice(end);
 }
 
 /**

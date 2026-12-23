@@ -61,8 +61,7 @@ describe('send', () => {
   it('errors instead of publishing when the topic names a variable the message lacks', async () => {
     const { dispatcher, producer } = await started({ topic: 'results-${site}' });
     const result = await dispatcher.send(message({}), new AbortController().signal);
-    expect(result.ok && result.value.status).toBe('ERROR');
-    expect(result.value?.errorMessage).toContain('results-${site}');
+    expect(result.ok && result.value).toMatchObject({ status: 'ERROR', errorMessage: expect.stringContaining('${site}') as string, final: true });
     expect(producer.sent).toHaveLength(0);
   });
 
