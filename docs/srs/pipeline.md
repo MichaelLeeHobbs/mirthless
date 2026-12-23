@@ -36,6 +36,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 | PIPE-RTE-06 | The system shall let a channel set a longest time for one message across all its stages, and when a message passes it shall end the scripts and sends still running for it and show it as error with that reason. | P2 | Test | Proposed |
 | PIPE-RTE-07 | The system shall refuse to hand a message to another channel when it has already been handed from channel to channel 25 times, counting destinations and scripts together, through queues and server stops, and shall show the hand-off that was refused as error. | P1 | Test | Proposed |
 | PIPE-RTE-08 | A destination that is not set to wait for the previous one shall get the channel and response maps as they were when the message was routed, whatever another destination that does not wait for it puts there or takes away; the postprocessor shall get the changes of every destination. | P1 | Test | Proposed |
+| PIPE-RTE-09 | What the script of a JavaScript destination changes in the channel, connector and response maps, removals included, shall reach the response transformer of that destination, also when the message was sent from the queue or after a server stop, and, when it was sent directly, the destinations that wait for it and the postprocessor. | P1 | Test | Proposed |
 
 - PIPE-RTE-01: source: docs/user/capabilities.md "Filter, transform and route messages through a channel" (Yes); docs/design/04-transformer-sandbox.md "Destination Routing Control"; D-238.
 - PIPE-RTE-02: source: docs/design/02-engine.md "Destination Routing"; D-189; docs/user/capabilities.md "Multiple threads per destination queue" (destinations run as parallel chains).
@@ -45,6 +46,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 - PIPE-RTE-06: source: ROADMAP "Remaining for v1.0" (overall deadline, review item L23); D-212 says there is none.
 - PIPE-RTE-07: source: the developer's decision of 2026-12-22 on #588 (one count, 25), D-468; D-433 for queues and server stops. A script that catches the refusal decides itself what its message ends as; one that does not makes a JavaScript destination's send a final error.
 - PIPE-RTE-08: source: #724, D-511; Mirth copies both maps for each destination. Where two destinations change one entry, the one further down the list decides, as in Mirth.
+- PIPE-RTE-09: source: #728, D-544; Mirth's JavaScript Writer changes the message's own maps.
 
 ## Answer to the sender (RSP)
 

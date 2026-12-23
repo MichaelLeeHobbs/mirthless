@@ -103,9 +103,14 @@ A delivery after the message was routed gives it `channelMap`, `connectorMap` an
 ## Maps
 
 All maps are plain objects. What a script that ends without an error did to the read/write
-maps is carried to later pipeline stages. Of the script of a JavaScript destination, only
-changes to the two global maps are carried
-([#728](https://github.com/MichaelLeeHobbs/mirthless/issues/728)).
+maps is carried to later pipeline stages.
+
+The script of a JavaScript destination finds the entries of all three message maps in its
+`channelMap`; its `connectorMap` and `responseMap` start empty. What it changes in the three goes
+to the destination's own response transformer, to the destinations that wait for it and to the
+postprocessor. After a send from the queue, or by crash recovery of a routed message, only its
+response transformer gets it: the others have run. A retry starts again with the maps as they
+were when the message was routed.
 
 Destinations that do not wait for each other run at the same time, so, as in Mirth, each starts
 with the channel and response maps as the source left them and does not see what another puts

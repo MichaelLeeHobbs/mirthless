@@ -1116,6 +1116,10 @@ A script that gives `NaN`, `Infinity` or a date that is not valid to `httpFetch`
 
 `getCollection(name).find()` now fails when a condition in `match` or `filter` is `undefined`, or when `match` or `filter` itself is given as `undefined` or `null`. It searched without that condition before, and could return the record of another patient. Leave out the key of a condition you do not want.
 
+## What a JavaScript destination's script changes in the maps is kept (D-544, #728)
+
+The changes that the script of a JavaScript destination makes to the channel, connector and response maps were lost when it ended. They now reach the destination's response transformer, the destinations that wait for it and the postprocessor, as in Mirth. Look for such a script that sets or deletes an entry under a name that one of those reads: that one now gets the new value.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

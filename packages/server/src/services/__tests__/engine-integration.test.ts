@@ -600,7 +600,7 @@ describe('EngineManager', () => {
       expect(sandboxCtx).toHaveProperty('msg', { parsed: 'test-content', dataType: 'HL7V2' });
       expect(sandboxCtx).toHaveProperty('rawData', 'test-content');
       expect(result.ok).toBe(true);
-      expect(result.value).toBe('test-result');
+      expect(result.value).toMatchObject({ returned: 'test-result' });
     });
   });
 
