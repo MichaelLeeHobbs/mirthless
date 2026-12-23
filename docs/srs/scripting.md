@@ -54,6 +54,8 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-API-06 | The system shall give scripts helpers that encode and decode base64, hexadecimal and URL text, make a UUID, and compute SHA-256 and HMAC-SHA-256. | P2 | Test | Proposed |
 | SCR-API-07 | The system shall give scripts helpers that go through the segments, groups and repetitions of an HL7 v2 message as objects, and insert, copy and remove a segment at a position. | P2 | Test | Proposed |
 | SCR-API-08 | The system shall let scripts list, read and add attachments of the message they run on. | P2 | Test | Proposed |
+| SCR-API-09 | When a script that ends without an error deletes an entry of the channel, connector, response, global channel or global map, or sets it to undefined, no later script and no later delivery of the message, from a queue or after a server stop included, shall get the value it had. | P1 | Test | Proposed |
+| SCR-API-10 | A NaN, an infinite number or a date that is not valid that a script puts in a map, alone or inside an object or a list, shall reach every later script and destination as the text of its name, and never as null. | P1 | Test | Proposed |
 
 - SCR-API-01: source: docs/user/scripting-api.md "HL7 helpers"; docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes), "X12 messages read and edited by path" (Partial); D-218, D-224, D-244, D-258. Exact parsing rules are in Data types.
 - SCR-API-02: source: docs/user/capabilities.md "Channel, connector, response, global and configuration maps" (Yes); docs/user/scripting-api.md "Maps"; D-191. How long shared maps keep values is in Shared data.
@@ -63,6 +65,8 @@ What people can write inside a channel and what the system promises about it: la
 - SCR-API-06: source: #343; ROADMAP V8.
 - SCR-API-07: source: #343; ROADMAP V8; docs/design/18 theme SCR5.
 - SCR-API-08: source: docs/user/capabilities.md "Helper functions for dates, attachments and other common jobs" (Partial); ROADMAP N9. #343 does not list attachments; the capability row and N9 do.
+- SCR-API-09: source: #724, D-509. A script that fails changes no map.
+- SCR-API-10: source: #724, D-510; D-275 for the names in a filled `${name}`.
 
 ## Limits and isolation (ISO)
 

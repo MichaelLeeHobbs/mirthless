@@ -6,6 +6,7 @@ import { createSandboxContext } from '../sandbox/sandbox-context.js';
 import { scriptReturnText } from '../sandbox/sandbox-value.js';
 import { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from '../sandbox/script-run-log.js';
 import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
+import { applyMapChanges } from '../runtime/map-diff.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
 import { DestinationSet, createDestinationSetProxy } from './destination-set.js';
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, serializeTransformed, type DataTypeOptions } from './data-type-handler.js';
@@ -1012,9 +1013,9 @@ export class MessageProcessor {
     const base = createSandboxContext(parsedMsg, input.rawContent, parsedMsg);
     const gcm = this.config.globalChannelMap;
     const globalMapProxy = this.config.globalMapProxy;
-    // Snapshots of the shared maps as the script sees them. Only the keys the
-    // script changes are written back, so a slow script cannot overwrite what
-    // another message stored while it was running.
+    // Snapshots of the maps as the script sees them. Only the keys the script
+    // changes are written back, so a slow script cannot overwrite what another
+    // message, or another destination of this one, stored while it was running.
     const gcmBefore = gcm?.toRecord();
     const globalBefore = globalMapProxy?.toRecord();
     const context: SandboxContext = {
@@ -1033,9 +1034,9 @@ export class MessageProcessor {
     // Before anything is waited for: what another message's script reads in that time has these changes.
     if (result.ok) {
       const updates = result.value.mapUpdates;
-      Object.assign(mapState.channelMap, updates.channelMap);
-      Object.assign(mapState.responseMap, updates.responseMap);
-      Object.assign(mapState.connectorMap, updates.connectorMap);
+      applyMapChanges(mapState.channelMap, context.channelMap, updates.channelMap);
+      applyMapChanges(mapState.responseMap, context.responseMap, updates.responseMap);
+      applyMapChanges(mapState.connectorMap, context.connectorMap, updates.connectorMap);
       if (gcm && gcmBefore) gcm.applyChanges(gcmBefore, updates.globalChannelMap);
       if (globalMapProxy && globalBefore) globalMapProxy.applyChanges(globalBefore, updates.globalMap);
     }

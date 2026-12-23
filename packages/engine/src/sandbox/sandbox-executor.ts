@@ -406,6 +406,8 @@ globalThis.__build = function (hostDispatch, payload) {
   var refusals = new WeakSet();
   var addTo = WeakSet.prototype.add;
   var isIn = WeakSet.prototype.has;
+  var finite = isFinite;
+  var timeOf = Date.prototype.getTime;
   // Every value handed to the host is converted here, in the sandbox, to a string,
   // a number or a JSON string. The host refuses anything else.
   function text(v) { return v == null ? '' : S(v); }
@@ -474,19 +476,25 @@ globalThis.__build = function (hostDispatch, payload) {
     }
     return { k: 'j', v: v };
   }
+  // What JSON would write as null in a map goes by its name (D-510). A date has been through its
+  // toJSON here, so it is looked up again.
+  function named(key, v) {
+    if (typeof v === 'number') { return finite(v) ? v : S(v); }
+    if (v !== null) { return v; }
+    var own = this[key];
+    if (own === null || typeof own !== 'object') { return v; }
+    try { return finite(apply(timeOf, own, [])) ? v : 'Invalid Date'; } catch (notADate) { return v; }
+  }
   Object.defineProperty(globalThis, '__collect', { value: function () {
     try {
-      return stringify({
-        r: enc(globalThis.__result),
-        m: enc(globalThis.msg),
-        maps: {
-          channelMap: globalThis.channelMap || {},
-          connectorMap: globalThis.connectorMap || {},
-          globalChannelMap: globalThis.globalChannelMap || {},
-          globalMap: globalThis.globalMap || {},
-          responseMap: globalThis.responseMap || {}
-        }
-      });
+      var maps = stringify({
+        channelMap: globalThis.channelMap || {},
+        connectorMap: globalThis.connectorMap || {},
+        globalChannelMap: globalThis.globalChannelMap || {},
+        globalMap: globalThis.globalMap || {},
+        responseMap: globalThis.responseMap || {}
+      }, named);
+      return '{"data":' + stringify({ r: enc(globalThis.__result), m: enc(globalThis.msg) }) + ',"maps":' + maps + '}';
     } catch (e) {
       return stringify({ err: 'Script result cannot be converted to JSON: ' + describe(e, false) });
     }
@@ -532,7 +540,7 @@ globalThis.__build = function (hostDispatch, payload) {
   globalThis.globalChannelMap = payload.globalChannelMap;
   globalThis.globalMap = payload.globalMap;
   globalThis.responseMap = payload.responseMap;
-  globalThis.sourceMap = payload.sourceMap;
+  globalThis.sourceMap = Object.freeze(payload.sourceMap);
   globalThis.configMap = Object.freeze(payload.configMap);
   globalThis.msg = message(payload.msgKind, payload.msgVal);
   globalThis.tmp = message(payload.tmpKind, payload.tmpVal);
@@ -660,8 +668,7 @@ interface Collected { readonly k: 'u' | 'h' | 'x' | 'j'; readonly v?: unknown }
 
 interface CollectedResult {
   readonly err?: string;
-  readonly r: Collected;
-  readonly m: Collected;
+  readonly data: { readonly r: Collected; readonly m: Collected };
   readonly maps: ExecutionResult['mapUpdates'];
 }
 
@@ -898,8 +905,8 @@ export class VmSandboxExecutor implements SandboxExecutor {
 
         const collected = collect(contextObj, options);
         return {
-          returnValue: restore(state, collected.r),
-          msg: restore(state, collected.m),
+          returnValue: restore(state, collected.data.r),
+          msg: restore(state, collected.data.m),
           mapUpdates: collected.maps,
         };
       } finally {

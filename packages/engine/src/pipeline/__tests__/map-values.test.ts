@@ -1,0 +1,201 @@
+import { describe, it, expect, vi } from 'vitest';
+import { CONTENT_TYPE } from '@galvanigraph/core-models';
+import type { Result } from '@galvanigraph/core-util';
+import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
+import { MessageProcessor, type DestinationConfig, type MessageStore, type PipelineConfig } from '../message-processor.js';
+import { GlobalChannelMap } from '../../runtime/global-channel-map.js';
+import { GlobalMapProxy } from '../../runtime/global-map-proxy.js';
+import { parseStoredVariables } from '../stored-variables.js';
+import { noDeadline } from './support/no-deadline.js';
+
+const ok = <T>(value: T): Result<T> => ({ ok: true, value, error: null }) as Result<T>;
+
+function makeStore(): MessageStore & { readonly storeContent: ReturnType<typeof vi.fn> } {
+  return {
+    createMessage: vi.fn().mockResolvedValue(ok({ messageId: 1, correlationId: 'c' })),
+    createConnectorMessage: vi.fn().mockResolvedValue(ok(undefined)),
+    updateConnectorMessageStatus: vi.fn().mockResolvedValue(ok(undefined)),
+    storeContent: vi.fn().mockResolvedValue(ok(undefined)),
+    markProcessed: vi.fn().mockResolvedValue(ok(undefined)),
+    enqueue: vi.fn().mockResolvedValue(ok(undefined)),
+    enqueueBehind: vi.fn().mockResolvedValue(ok(false)),
+    loadContent: vi.fn().mockResolvedValue(ok(null)),
+    dequeue: vi.fn().mockResolvedValue(ok([])),
+    release: vi.fn().mockResolvedValue(ok(undefined)),
+    incrementStats: vi.fn().mockResolvedValue(ok(undefined)),
+  };
+}
+
+function destination(metaDataId: number, overrides: Partial<DestinationConfig> = {}): DestinationConfig {
+  return { metaDataId, name: `Dest ${String(metaDataId)}`, enabled: true, scripts: {}, queueMode: 'NEVER', ...overrides };
+}
+
+interface Ran {
+  /** What each destination was sent with. */
+  readonly sent: ReadonlyMap<number, Readonly<Record<string, unknown>>>;
+  readonly store: ReturnType<typeof makeStore>;
+  readonly status: string;
+}
+
+async function run(config: Partial<PipelineConfig>, executor = new VmSandboxExecutor(), sourceMap: Record<string, unknown> = {}, onSend: (metaDataId: number) => void = () => undefined): Promise<Ran> {
+  const store = makeStore();
+  const sent = new Map<number, Readonly<Record<string, unknown>>>();
+  const processor = new MessageProcessor(executor, store, async (metaDataId, _messageId, _content, _signal, _correlationId, variables) => {
+    sent.set(metaDataId, variables ?? {});
+    onSend(metaDataId);
+    return ok({ status: 'SENT' as const, content: 'ACK' });
+  }, { channelId: 'ch-1', serverId: 'srv-1', dataType: 'RAW', scripts: {}, destinations: [destination(1)], ...config }, DEFAULT_EXECUTION_OPTIONS);
+  const result = await processor.processMessage({ rawContent: 'x', sourceMap }, noDeadline());
+  if (!result.ok) throw result.error;
+  return { sent, store, status: result.value.status };
+}
+
+function stored({ store }: Ran, metaDataId: number, contentType: number): string | undefined {
+  const call = store.storeContent.mock.calls.find((c) => c[2] === metaDataId && c[3] === contentType);
+  return call?.[4] as string | undefined;
+}
+
+const TAKE_AWAY = [
+  ['sets it to undefined with the short name', "$c('x', undefined)"],
+  ['sets it to undefined', 'channelMap.x = undefined'],
+  ['deletes it', 'delete channelMap.x'],
+  ['puts a new object in the map\'s place', 'channelMap = {}'],
+] as const;
+
+describe('SCR-API-09: a value that a script takes out of a map', () => {
+  it.each(TAKE_AWAY)('is not sent when the destination\'s transformer %s', async (_how, code) => {
+    const ran = await run({ scripts: { sourceTransformer: { code: "$c('x', 'OLD');" } }, destinations: [destination(1, { scripts: { transformer: { code } } })] });
+
+    expect(ran.sent.get(1)).toEqual({});
+  });
+
+  it('is gone for the later scripts, the later destination and the postprocessor', async () => {
+    const ran = await run({
+      scripts: {
+        sourceFilter: { code: "$c('x', 'OLD'); return true;" },
+        sourceTransformer: { code: 'delete channelMap.x;' },
+        postprocessor: { code: "$gc('after', 'x' in channelMap);" },
+      },
+      destinations: [destination(1, { scripts: { transformer: { code: "$co('seen', 'x' in channelMap);" } } }), destination(2, { waitForPrevious: true })],
+      globalChannelMap: new GlobalChannelMap(),
+    });
+
+    expect(ran.sent.get(1)).toEqual({ seen: false });
+    expect(ran.sent.get(2)).not.toHaveProperty('x');
+  });
+
+  it('is gone from the connector map and the response map too', async () => {
+    const ran = await run({
+      scripts: { sourceTransformer: { code: "$r('note', 'OLD');" } },
+      destinations: [destination(1, { scripts: { filter: { code: "$co('x', 'OLD'); return true;" }, transformer: { code: "$co('x', undefined); $r('note', undefined);" } } })],
+    });
+
+    expect(ran.sent.get(1)).toEqual({});
+  });
+
+  it.each(['$gc', '$g'])('is gone from the shared map of %s', async (map) => {
+    const globalChannelMap = new GlobalChannelMap();
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const globalMapProxy = new GlobalMapProxy({ save: vi.fn().mockResolvedValue(undefined), remove, onFlushError: vi.fn() });
+    await run({ scripts: { sourceFilter: { code: `${map}('x', 'OLD'); return true;` }, sourceTransformer: { code: `${map}('x', undefined);` } }, globalChannelMap, globalMapProxy });
+    await globalMapProxy.flush();
+
+    expect({ ...globalChannelMap.toRecord(), ...globalMapProxy.toRecord() }).toEqual({});
+    expect(remove.mock.calls).toEqual(map === '$g' ? [['x']] : []);
+  });
+
+  it('is not in what a queued destination sends with', async () => {
+    const ran = await run({
+      scripts: { sourceTransformer: { code: "$c('x', 'OLD'); $c('kept', 1);" } },
+      destinations: [destination(1, { queueMode: 'ALWAYS', scripts: { transformer: { code: "$c('x', undefined);" } } })],
+    });
+
+    expect(parseStoredVariables(stored(ran, 1, CONTENT_TYPE.CHANNEL_MAP) ?? null)).toEqual({ kept: 1 });
+  });
+
+  it('stays away when a slower destination, which started with it, ends later', async () => {
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const executor = new VmSandboxExecutor({ httpFetch: async () => { await answered; return { status: 200, headers: {}, body: '' }; } });
+    const ran = await run({
+      scripts: { sourceTransformer: { code: "$c('x', 'OLD'); $c('y', 'OLD');" } },
+      destinations: [
+        destination(1, { scripts: { transformer: { code: "await httpFetch('https://slow.example.org'); $c('slow', true);" } } }),
+        destination(2, { scripts: { transformer: { code: "delete channelMap.x; $c('y', 'NEW');" } } }),
+      ],
+    }, executor, {}, (metaDataId) => { if (metaDataId === 2) answer(); });
+
+    expect([...ran.sent.keys()]).toEqual([2, 1]);
+    expect(ran.sent.get(1)).toMatchObject({ y: 'NEW', slow: true });
+    expect(ran.sent.get(1)).not.toHaveProperty('x');
+  });
+
+  it('comes back when the script that took it away fails', async () => {
+    const ran = await run({
+      scripts: { sourceTransformer: { code: "$c('x', 'OLD');" } },
+      destinations: [destination(1, { scripts: { filter: { code: "delete channelMap.x; throw new Error('no');" } } }), destination(2, { waitForPrevious: true })],
+    });
+
+    expect(ran.sent.get(1)).toBeUndefined();
+    expect(ran.sent.get(2)).toEqual({ x: 'OLD' });
+  });
+
+  it('cannot be a value of the source map, which refuses the change', async () => {
+    const ran = await run({ scripts: { sourceTransformer: { code: 'delete sourceMap.from;' } } }, undefined, { from: 'LAB' });
+
+    expect(ran.status).toBe('ERROR');
+    expect(stored(ran, 0, CONTENT_TYPE.PROCESSING_ERROR)).toContain("Cannot delete property 'from'");
+    expect(ran.sent.size).toBe(0);
+  });
+});
+
+describe('SCR-API-10: a value that JSON would write as null in a map', () => {
+  const NAMED = [
+    ['NaN', 'NaN'],
+    ['Infinity', 'Infinity'],
+    ['-Infinity', '-Infinity'],
+    ["new Date('?')", 'Invalid Date'],
+  ] as const;
+
+  it.each(NAMED)('%s is sent by its name, from the queue too', async (code, name) => {
+    const ran = await run({
+      scripts: { sourceTransformer: { code: `$c('dose', ${code}); $r('list', [1, ${code}, null]); $c('none', null);` } },
+      destinations: [destination(1, { queueMode: 'ON_FAILURE', scripts: { transformer: { code: `$co('in', { deep: { dose: ${code} } });` } } })],
+    });
+
+    const variables = ran.sent.get(1);
+    expect(variables).toMatchObject({ dose: name, list: [1, name, null], in: { deep: { dose: name } } });
+    expect(parseStoredVariables(stored(ran, 1, CONTENT_TYPE.CHANNEL_MAP) ?? null)).toEqual(variables);
+  });
+
+  it.each(NAMED)('%s is kept by its name in both shared maps', async (code, name) => {
+    const globalChannelMap = new GlobalChannelMap();
+    const save = vi.fn().mockResolvedValue(undefined);
+    const globalMapProxy = new GlobalMapProxy({ save, remove: vi.fn().mockResolvedValue(undefined), onFlushError: vi.fn() });
+    globalMapProxy.set({ key: 'x', value: 'null', isJson: true });
+    await run({ scripts: { sourceTransformer: { code: `$gc('x', ${code}); $g('x', ${code});` } }, globalChannelMap, globalMapProxy });
+    await globalMapProxy.flush();
+
+    expect(globalChannelMap.get('x')).toBe(name);
+    expect(save.mock.calls).toEqual([['x', name, false]]);
+  });
+
+  it('is in the map of the next script as text that reads as the same value', async () => {
+    const ran = await run({
+      scripts: {
+        sourceFilter: { code: "$c('dose', NaN); $c('most', Infinity); $c('when', new Date('?')); return true;" },
+        sourceTransformer: { code: "$c('same', isNaN($c('dose')) && Number($c('most')) === Infinity && isNaN(new Date($c('when'))));" },
+      },
+    });
+
+    expect(ran.sent.get(1)).toMatchObject({ same: true });
+  });
+
+  it('leaves null, a date that is valid and an object of the script\'s own as they are', async () => {
+    const ran = await run({
+      scripts: { sourceTransformer: { code: "$c('a', { none: null, when: new Date(0), own: { toJSON() { return null; } } });" } },
+    });
+
+    expect(ran.sent.get(1)).toEqual({ a: { none: null, when: '1970-01-01T00:00:00.000Z', own: null } });
+  });
+});
