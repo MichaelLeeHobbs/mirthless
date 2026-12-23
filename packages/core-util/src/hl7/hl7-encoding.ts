@@ -210,15 +210,15 @@ function decodeHexRun(run: string, escapeChar: string, reading: HexEscapeReading
 /**
  * One pass, so a decoded escape character never joins what follows into a
  * second sequence (`\E\F\E\` must decode to the text `\F\`). Unknown sequences
- * such as `\H\` and `\.br\` are kept. Adjacent escapes read as bytes decode as
- * one run, so a UTF-8 character split across two of them still decodes.
+ * and formatting other than a line break, such as `\H\`, are kept. Adjacent escapes read
+ * as bytes decode as one run, so a UTF-8 character split across two of them still decodes.
  */
 export function unescapeValue(value: string, enc: Hl7Encoding, charset: HexEscapeCharset = 'windows-1252', codePoints = false): string {
   const e = escapeRegex(enc.escapeChar);
   const single: Readonly<Record<string, string>> = {
-    E: enc.escapeChar, F: enc.fieldSep, S: enc.componentSep, T: enc.subComponentSep, R: enc.repetitionSep,
+    E: enc.escapeChar, F: enc.fieldSep, S: enc.componentSep, T: enc.subComponentSep, R: enc.repetitionSep, '.br': '\n',
   };
-  const pattern = new RegExp(`${e}([EFSTR])${e}|(?:${e}X(?:[0-9A-Fa-f]{2})+${e})+`, 'g');
+  const pattern = new RegExp(`${e}([EFSTR]|\\.br)${e}|(?:${e}X(?:[0-9A-Fa-f]{2})+${e})+`, 'g');
   return value.replace(pattern, (match: string, code: string | undefined) => {
     // The second alternative is the only other way to match, so a match without a code is a hex run.
     if (code !== undefined) return single[code] ?? match;

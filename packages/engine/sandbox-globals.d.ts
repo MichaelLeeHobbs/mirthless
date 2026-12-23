@@ -47,8 +47,12 @@ interface Hl7Segment {
   get(path: string): string | undefined;
   /** Get everything at a path as encoded: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
-  /** Get the decoded text at a path (escape sequences resolved). */
+  /** Get the decoded text at a path (escape sequences resolved, a line break as "\n"). */
   getText(path: string): string | undefined;
+  /** Whether everything at a path is the explicit null "" (delete what you have), where an empty value means no change. */
+  isNull(path: string): boolean;
+  /** Write the explicit null "" at a path: the receiver deletes what it has. */
+  setNull(path: string): void;
   /** Replace whatever the path names; ^, ~ and & in the value are kept. */
   set(path: string, value: string | number): void;
   /** Replace whatever the path names with free text; every delimiter is encoded. */
@@ -68,6 +72,8 @@ interface Hl7Repetition {
   get(path: string): string | undefined;
   getRaw(path: string): string | undefined;
   getText(path: string): string | undefined;
+  isNull(path: string): boolean;
+  setNull(path: string): void;
   set(path: string, value: string | number): void;
   setText(path: string, value: string | number): void;
   /** The whole repetition as encoded. */

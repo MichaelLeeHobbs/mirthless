@@ -4,6 +4,9 @@ import type { Hl7Path } from './hl7-path.js';
 /** Nested record: field → repetition → component → subComponent → value */
 export type SegmentData = Record<string, unknown>;
 
+/** Tells the receiver to delete what it has, where an empty value says nothing (HL7 v2 chapter 2). */
+export const EXPLICIT_NULL = '""';
+
 /** The first value at the depth the path names, as encoded. */
 export function readFirst(segment: SegmentData, p: Hl7Path): string | undefined {
   if (p.field === undefined) return undefined;

@@ -1,5 +1,5 @@
 import { type Hl7Path, parsePath } from './hl7-path.js';
-import { type SegmentData, deleteAt, readFirst, readRaw, serializeSegment } from './hl7-segment-data.js';
+import { EXPLICIT_NULL, type SegmentData, deleteAt, readFirst, readRaw, serializeSegment } from './hl7-segment-data.js';
 import type { Hl7Encoding } from './hl7-encoding.js';
 
 /** What a segment needs of the message it is in. */
@@ -41,6 +41,15 @@ export class Hl7Segment {
 
   getRaw(path: string): string | undefined {
     return readRaw(this.data, this.parse(path, false), this.owner.encoding);
+  }
+
+  isNull(path: string): boolean {
+    this.parseField(path);
+    return this.getRaw(path) === EXPLICIT_NULL;
+  }
+
+  setNull(path: string): void {
+    this.set(path, EXPLICIT_NULL);
   }
 
   set(path: string, value: string): void {

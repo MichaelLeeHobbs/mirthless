@@ -1,7 +1,7 @@
 import { escapeRegex } from '../escape-regex.js';
 import { unescapeValue, type Hl7Encoding, type HexEscapeCharset } from './hl7-encoding.js';
 
-/** An escape sequence that lays text out instead of standing for characters. `getText` keeps these as written. */
+/** An escape sequence that lays text out instead of standing for characters. `getText` keeps these as written, but for the line break `\.br\`. */
 export interface Hl7Formatting {
   readonly kind: 'formatting';
   readonly written: string;
@@ -45,7 +45,7 @@ function formattingOf(written: string): Hl7Formatting {
 
 /**
  * One value for a person to read: text decoded as `getText` decodes it, and
- * what the formatting sequences between it stand for.
+ * what the formatting sequences between it stand for, `\.br\` among them.
  */
 export function readablePieces(value: string, enc: Hl7Encoding, charset?: HexEscapeCharset, codePoints = false): Hl7Piece[] {
   const e = escapeRegex(enc.escapeChar);

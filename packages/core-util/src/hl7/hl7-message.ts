@@ -6,7 +6,7 @@ import { numbered, parsePath, type Hl7Path } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
 import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
 import {
-  type SegmentData, asString, deleteAt, highestKey, parseSegment, readFirst, readRaw, serializeSegment, serializeSubComponents, writeAt,
+  EXPLICIT_NULL, type SegmentData, asString, deleteAt, highestKey, parseSegment, readFirst, readRaw, serializeSegment, serializeSubComponents, writeAt,
 } from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
@@ -151,6 +151,17 @@ export class Hl7Message {
     const segment = this.findSegment(p.segment, p.segmentIndex);
     if (!segment) return undefined;
     return readRaw(segment, p, this._encoding);
+  }
+
+  /** Whether everything at the path is the explicit null `""`. A null field is not null at a component after its first. */
+  isNull(path: string): boolean {
+    if (parsePath(path, false).field === undefined) throw new Error(`"${path}" names no field`);
+    return this.getRaw(path) === EXPLICIT_NULL;
+  }
+
+  setNull(path: string): void {
+    if (parsePath(path, false).field === undefined) throw new Error(`"${path}" names no field`);
+    this.set(path, EXPLICIT_NULL);
   }
 
   /**

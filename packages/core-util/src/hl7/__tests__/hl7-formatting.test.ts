@@ -34,8 +34,8 @@ describe('MSG-SRCH-09: an escape sequence is shown for what it stands for', () =
   });
 });
 
-it('reads a value as getText does, but for the formatting', () => {
+it('reads a value as getText does, which has a line feed for a line break and other formatting as written', () => {
   const value = '\\E\\H\\E\\ a\\.br\\b \\XC3\\\\XA9\\ \\H\\c\\N\\ \\S\\\\F\\';
-  const joined = readablePieces(value, enc, 'utf-8').map((p) => (p.kind === 'text' ? p.text : p.written)).join('');
+  const joined = readablePieces(value, enc, 'utf-8').map((p) => (p.kind === 'text' ? p.text : p.written === '\\.br\\' ? '\n' : p.written)).join('');
   expect(joined).toBe(unescapeValue(value, enc, 'utf-8'));
 });
