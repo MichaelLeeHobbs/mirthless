@@ -7,6 +7,7 @@ import { redirectMessage } from '../redirect.js';
 import type { TlsClientOptions } from '../tls.js';
 import type { HttpDestinationProperties } from '@galvanigraph/core-models';
 import { digestSignIn } from './digest-sign-in.js';
+import { oauth2SignIn } from './oauth2-sign-in.js';
 import { bytesOf, formVariables, writeForm, type FormPartConfig } from './form-parts.js';
 
 export interface HttpDispatcherConfig {
@@ -41,6 +42,7 @@ function outcomeOf({ status, location, content }: Answer, accepted: readonly num
 
 /** Of a sign-in that the server's answers have a part in. */
 function signInOf(auth: HttpDispatcherConfig['auth']): SignIn | undefined {
+  if (auth?.type === 'OAUTH2') return oauth2SignIn(auth);
   return auth?.type === 'DIGEST' ? digestSignIn(auth) : undefined;
 }
 

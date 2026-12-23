@@ -202,6 +202,19 @@ describe('the sign-in of an HTTP connector', () => {
     expect(lastProps['auth']).toEqual({ type: 'DIGEST', username: '', password: '' });
   });
 
+  it('asks for what an OAuth2 server needs, with a scope that may be left out', () => {
+    renderForm(Destination, { url: 'http://lis' });
+    selectOption('Sign-in', 'OAuth2 client credentials');
+    const auth = { type: 'OAUTH2', endpoint: '', clientId: '', clientSecret: '', scope: '', clientAuth: 'HEADER' };
+    expect(lastProps['auth']).toEqual(auth);
+    cleanup();
+    renderForm(Destination, lastProps);
+    expect(screen.getAllByText(/is required: the channel does not deploy without it$/).map(({ textContent }) => textContent?.split(' is ')[0])).toEqual(['Token URL', 'Client ID', 'Client Secret']);
+    expect(screen.getByLabelText('Client Secret')).toHaveProperty('type', 'password');
+    selectOption('Send the Secret', 'In the body');
+    expect(lastProps['auth']).toEqual({ ...auth, clientAuth: 'BODY' });
+  });
+
   it('hides what is secret, and says which setting is missing', () => {
     renderForm(Source, { scheme: 'HTTP', auth: { type: 'BASIC', username: '', password: 'pw' } });
     expect(screen.getByLabelText('Password')).toHaveProperty('type', 'password');

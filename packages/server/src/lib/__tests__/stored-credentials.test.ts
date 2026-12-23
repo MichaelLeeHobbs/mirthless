@@ -199,6 +199,18 @@ describe('overwriteProperties', () => {
     expect(overHttp({ method: 'PUT' })).toEqual({ ...http, method: 'PUT' });
   });
 
+  it('keeps an OAuth2 secret, but not for another server that the file asks for a token', () => {
+    const auth = { type: 'OAUTH2', endpoint: 'https://login.example.org/token', clientId: 'hub', clientSecret: 'pw', clientAuth: 'HEADER' };
+    const over = (changes: Record<string, unknown>): Record<string, unknown> => overwriteProperties(
+      'destination',
+      { connectorType: 'HTTP', properties: { ...http, auth: { ...auth, clientSecret: REDACTED, ...changes } } },
+      { connectorType: 'HTTP', properties: { ...http, auth } },
+    );
+    expect(redactConnectorProperties({ auth })['auth']).toEqual({ ...auth, clientSecret: REDACTED });
+    expect(over({})['auth']).toEqual(auth);
+    expect(over({ endpoint: 'https://login.example.net/token' })['auth']).not.toHaveProperty('clientSecret');
+  });
+
   it.each([
     ['a header that is not a secret', { headers: { Accept: 'text/plain', Authorization: REDACTED, 'X-API-Key': REDACTED } }],
     ['a header left out', { headers: { Authorization: REDACTED, 'X-API-Key': REDACTED } }],

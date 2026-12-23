@@ -200,6 +200,10 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', auth: { type: 'BASIC', username: '', password: 'p' } }],
     [{ url: 'http://lis', auth: { type: 'BASIC', username: 'u' } }],
     [{ url: 'http://lis', auth: { type: 'DIGEST', username: '', password: 'p' } }],
+    [{ url: 'http://lis', auth: { type: 'OAUTH2', endpoint: 'https://login/token', clientId: 'hub' } }],
+    [{ url: 'http://lis', auth: { type: 'OAUTH2', endpoint: 'https://login/token', clientId: '', clientSecret: 's' } }],
+    [{ url: 'http://lis', auth: { type: 'OAUTH2', endpoint: 'https://login/token', clientId: 'hub', clientSecret: '' } }],
+    [{ url: 'http://lis', auth: { type: 'OAUTH2', endpoint: 'https://login/token', clientId: 'hub', clientSecret: 's', clientAuth: 'JWT' } }],
     [{ url: 'http://lis', auth: { type: 'DIGEST', username: 'u' } }],
     [{ url: 'http://lis', auth: { type: 'DIGEST', username: 'u', password: 'p', realm: 'x' } }],
     [{ url: 'http://lis', auth: { username: 'u', password: 'p' } }],
@@ -244,6 +248,16 @@ describe('httpDestinationPropertiesSchema', () => {
     const { auth: read, ...others } = httpDestinationPropertiesSchema.parse({ url: 'http://lis', basicAuth });
     expect(read).toEqual(auth);
     expect(others).not.toHaveProperty('basicAuth');
+  });
+
+  it.each([
+    ['https://login.example.org/token?tenant=a', true], ['http://localhost:8080/token', true], ['http://127.0.0.1/token', true], ['http://[::1]:8080/token', true],
+    ['http://login.example.org/token', false], ['http://127.0.0.1.example.org/token', false], ['http://localhost.example.org/token', false],
+    ['https://hub:s@login.example.org/token', false], ['ftp://localhost/token', false], ['login.example.org/token', false], ['', false],
+  ])('sends a client secret to the OAuth2 server at %j: %j', (endpoint, isTaken) => {
+    const auth = { type: 'OAUTH2', endpoint, clientId: 'hub', clientSecret: 's' };
+    const read = httpDestinationPropertiesSchema.safeParse({ url: 'http://lis', auth });
+    expect(read.success ? read.data.auth : null).toEqual(isTaken ? { ...auth, clientAuth: 'HEADER' } : null);
   });
 
   it('leaves out the header and the parameter that the editor added and nobody named', () => {

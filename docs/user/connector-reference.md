@@ -9,7 +9,7 @@ Every property below is the key the connector reads from the channel's saved pro
 | Connector | Source | Destination | Covers | Transport security | Auth | Mirth equivalent |
 |---|---|---|---|---|---|---|
 | [TCP_MLLP](#tcp_mllp) | Yes | Yes | HL7 v2 (or other text) over TCP with MLLP or custom frame bytes | Optional TLS from raw PEM in a `tls` block, set through the API or an import (no editor control). A source `tls` block missing its cert or key fails the deploy; the check in [tls-and-phi.md](../ops/tls-and-phi.md#check-tls-is-on) confirms a listener speaks TLS | Mutual TLS only; no other sign-in | TCP Listener / TCP Sender |
-| [HTTP](#http) | Yes | Yes | HTTP and HTTPS requests in either direction | `scheme` HTTPS with certificates from the certificate store. An HTTPS source with no server certificate refuses to deploy. A destination verifies the server certificate by default | Source: Basic, Digest or bearer token, client certificates. Destination: Basic, Digest, custom headers, client certificate | HTTP Listener / HTTP Sender |
+| [HTTP](#http) | Yes | Yes | HTTP and HTTPS requests in either direction | `scheme` HTTPS with certificates from the certificate store. An HTTPS source with no server certificate refuses to deploy. A destination verifies the server certificate by default | Source: Basic, Digest or bearer token, client certificates. Destination: Basic, Digest, OAuth2 client credentials, custom headers, client certificate | HTTP Listener / HTTP Sender |
 | [FILE](#file) | Yes | Yes | Local disk and OS mounts only. No SMB, S3, FTP or WebDAV | None in the connector; protect the mount | Only directories under `FILE_CONNECTOR_ROOTS`, never the server's own; then the server process's file permissions | File Reader / File Writer |
 | [SFTP](#sftp) | Yes | Yes | Files on a remote SFTP server | SSH, with host key checking on by default; an empty `hostKey` refuses to deploy while it is on | Password or private key | File Reader / File Writer with the sftp scheme, imported automatically by the Mirth importer |
 | [DATABASE](#database) | Yes | Yes | PostgreSQL, MySQL/MariaDB and Microsoft SQL Server. No Oracle | `tls` flag; when on, the server certificate and its host name are verified | Database username and password | Database Reader / Database Writer |
@@ -347,6 +347,15 @@ With Digest (RFC 7616) the password itself is never sent, only a hash of it with
 - **As a source**, it answers a request without a right signature with 401 and a new number (nonce). It takes each signed request once; a nonce serves for 5 minutes and 1,024 requests, after which the client is told to sign again. What is signed includes the path and the query as they arrive, so a proxy in between must not change them.
 - **As a destination**, it sends the first message unsigned, is refused, and sends it again signed with what the server asked for. Messages after it are signed at once. A server that acts on a message before it refuses it would get it twice; use Basic there. It answers SHA-512/256, SHA-256 and MD5, whichever is the strongest that the server offers.
 
+#### OAuth2 sign-in
+
+A destination with `auth.type` `OAUTH2` gets a token from an OAuth2 server with the client credentials grant, and sends each message with it. It keeps the token, asks for another before it ends, and when the partner refuses one that it kept (401), it sends that message once more with a new one.
+
+- When the OAuth2 server gives no token, the message is not sent. The error names the status and the OAuth2 error code, and a queue tries again. `responseTimeout` is for the token and the message together.
+- An OAuth2 server on another host than the partner is always verified, by the public CAs and by `tls.caCertId`. It does not get the client certificate. One on the same host is reached with the `tls` settings of the partner.
+- To share a client between channels, put the secret in the configuration map and set `auth.clientSecret` to `${name}`.
+- A signed assertion in place of the secret (SMART backend services) and other parameters in the token request are not there. The [FHIR](#fhir) destination has no OAuth2; an HTTP destination can post a resource with it.
+
 ### HTTP as a destination
 
 | Property | Required | Notes |
@@ -355,9 +364,14 @@ With Digest (RFC 7616) the password itself is never sent, only a hash of it with
 | `method` | No | `GET`, `POST` (default), `PUT`, `PATCH` or `DELETE`, in any case. |
 | `headers` | No | Name and value pairs; values may use `${name}`. Text saved by older editors is read as `Name: value` lines. |
 | `parameters` | No | Query parameters added to the URL; values may use `${name}`, and a variable the message lacks is an ERROR. |
-| `auth.type` | No | `BASIC` or `DIGEST`. With no `auth` object, only what the URL and the headers hold is sent. Credentials saved as `basicAuth` are read as `BASIC`. |
+| `auth.type` | No | `BASIC`, `DIGEST` or `OAUTH2`. With no `auth` object, only what the URL and the headers hold is sent. Credentials saved as `basicAuth` are read as `BASIC`. |
 | `auth.username` | No | User name. Required with `BASIC` and `DIGEST`. |
 | `auth.password` | No | Password; may be blank. Required with `BASIC` and `DIGEST`. |
+| `auth.endpoint` | No | With `OAUTH2`, and required then: the token URL of the OAuth2 server. It must be https, but for one on the same computer. |
+| `auth.clientId` | No | With `OAUTH2`, and required then: the client ID. |
+| `auth.clientSecret` | No | With `OAUTH2`, and required then: the client secret. |
+| `auth.scope` | No | With `OAUTH2`, what the token is for, with spaces between several. Some servers require one. |
+| `auth.clientAuth` | No | With `OAUTH2`, where the client ID and the secret go: `HEADER` (default) for a Basic header, or `BODY` for the body of the token request. |
 | `contentType` | No | Content-Type of the request body. |
 | `responseTimeout` | No | Milliseconds before the send is an ERROR, from 1 to 2147483647; `30000` by default. |
 | `maxResponseBytes` | No | Largest answer in bytes, as received and once decompressed: from 1 to 268435456 (256 MiB), `52428800` (50 MiB) by default. A larger one is not stored, and the message is an ERROR. |

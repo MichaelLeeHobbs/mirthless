@@ -23,6 +23,17 @@ import { clientTlsRefSchema, queueCharsetSchema } from './queue-connector.schema
 export const DIGEST_ALGORITHMS = ['MD5', 'SHA-256'] as const;
 export const DEFAULT_DIGEST_REALM = 'GalvaniGraph';
 
+/** Where an OAuth2 server wants the client's own login: in a Basic header, or in the form that asks for the token. */
+export const OAUTH2_CLIENT_AUTH = ['HEADER', 'BODY'] as const;
+
+/** A client secret goes there, so only this computer may be asked in the clear (RFC 6749, 3.2). */
+function isTokenEndpoint(text: string): boolean {
+  if (!URL.canParse(text)) return false;
+  const { protocol, hostname, username, password } = new URL(text);
+  const isHere = hostname === 'localhost' || hostname === '[::1]' || /^127\.[\d.]+$/.test(hostname);
+  return (protocol === 'https:' || (protocol === 'http:' && isHere)) && username === '' && password === '';
+}
+
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
 
@@ -176,6 +187,12 @@ export const httpDestinationObjectSchema = z.strictObject({
   auth: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('BASIC'), username: z.string().min(1), password: z.string() }),
     z.strictObject({ type: z.literal('DIGEST'), username: z.string().min(1), password: z.string() }),
+    z.strictObject({
+      type: z.literal('OAUTH2'),
+      endpoint: z.string().refine(isTokenEndpoint, { error: 'must be an https address without a login in it; http is only for this computer' }),
+      clientId: z.string().min(1), clientSecret: z.string().min(1), scope: z.string().optional(),
+      clientAuth: z.enum(OAUTH2_CLIENT_AUTH).default('HEADER'),
+    }),
   ]).optional(),
   contentType: z.string().default('text/plain'),
   /** Milliseconds; 0 would abort every send at once. */

@@ -403,7 +403,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-OAU-01 | An HTTP or FHIR destination shall be able to sign in with an OAuth2 client-credentials token from a credential defined once and shared by any number of channels, and shall get and renew the token without a script, so that no message fails because a token expired. | P2 | Test | Proposed |
 | CONN-OAU-02 | The SMTP destination and the Email source shall be able to sign in with OAuth2 to Microsoft 365 and Google mailboxes. | P2 | Demonstration | Proposed |
 
-- CONN-OAU-01: source: docs/user/capabilities.md "HTTP Sender OAuth2 with token refresh" (No), "Shared OAuth2 credential vault" (No); ROADMAP V11 and B10; docs/design/18-voice-of-the-user.md CON5. Storing the secret is SEC-CRD-01.
+- CONN-OAU-01: source: docs/user/capabilities.md "HTTP destination with OAuth2 client credentials, the token renewed", "Shared OAuth2 credential vault" (No); D-653 (the HTTP destination, each with a credential of its own); ROADMAP V11 and B10; docs/design/18-voice-of-the-user.md CON5. Storing the secret is SEC-CRD-01.
 - CONN-OAU-02: source: docs/user/connector-reference.md "EMAIL limits", "SMTP limits"; docs/design/18-voice-of-the-user.md CON13 and its ranking (Microsoft is retiring password sign-in). No issue or ROADMAP item tracks it.
 
 ## Third-party connectors (EXT)

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
-import { DEFAULT_DIGEST_REALM, DIGEST_ALGORITHMS } from '@galvanigraph/core-models';
+import { DEFAULT_DIGEST_REALM, DIGEST_ALGORITHMS, type OAUTH2_CLIENT_AUTH } from '@galvanigraph/core-models';
 import { getStr } from './connector-properties.js';
 
 interface SignInField {
@@ -10,10 +10,11 @@ interface SignInField {
   readonly secret?: true;
   /** Some partners take a key as the user name alone. One that is not there at all is still missing. */
   readonly mayBeBlank?: true;
+  readonly isOptional?: true;
   /** What the deploy check takes when it is not there. */
   readonly initial?: string;
-  /** Of a setting with a list to choose from. */
-  readonly options?: readonly string[];
+  /** Of a setting with a list to choose from: how each value reads. */
+  readonly options?: Readonly<Record<string, string>>;
   readonly help?: string;
 }
 
@@ -23,6 +24,7 @@ export interface SignInType {
   readonly fields: readonly SignInField[];
 }
 
+const OAUTH2_SECRET_IN: Readonly<Record<(typeof OAUTH2_CLIENT_AUTH)[number], string>> = { HEADER: 'In a Basic header', BODY: 'In the body' };
 const USERNAME: SignInField = { key: 'username', label: 'Username' };
 const PASSWORD: SignInField = { key: 'password', label: 'Password', secret: true };
 
@@ -32,13 +34,20 @@ export const SOURCE_SIGN_IN: readonly SignInType[] = [
   { type: 'DIGEST', label: 'Digest', fields: [
     USERNAME, PASSWORD,
     { key: 'realm', label: 'Realm', initial: DEFAULT_DIGEST_REALM, help: 'What a caller is told it signs in to' },
-    { key: 'algorithm', label: 'Algorithm', initial: 'MD5', options: DIGEST_ALGORITHMS, help: 'Many clients know only MD5' },
+    { key: 'algorithm', label: 'Algorithm', initial: 'MD5', options: Object.fromEntries(DIGEST_ALGORITHMS.map((name) => [name, name])), help: 'Many clients know only MD5' },
   ] },
 ];
 
 export const DESTINATION_SIGN_IN: readonly SignInType[] = [
   { type: 'BASIC', label: 'Basic', fields: [USERNAME, { ...PASSWORD, mayBeBlank: true }] },
   { type: 'DIGEST', label: 'Digest', fields: [USERNAME, { ...PASSWORD, mayBeBlank: true }] },
+  { type: 'OAUTH2', label: 'OAuth2 client credentials', fields: [
+    { key: 'endpoint', label: 'Token URL', help: 'Where the OAuth2 server gives out tokens; https' },
+    { key: 'clientId', label: 'Client ID' },
+    { key: 'clientSecret', label: 'Client Secret', secret: true },
+    { key: 'scope', label: 'Scope', isOptional: true, help: 'Optional: what the token is for, with spaces between several' },
+    { key: 'clientAuth', label: 'Send the Secret', initial: 'HEADER', options: OAUTH2_SECRET_IN, help: 'Try the other when the server answers invalid_client' },
+  ] },
 ];
 
 type Auth = Readonly<Record<string, unknown>>;
@@ -82,9 +91,9 @@ export function SignInFields({ types, value, onChange, none }: SignInFieldsProps
         {isNotKnown && <MenuItem value={NOT_KNOWN} disabled>Not known</MenuItem>}
         {types.map(({ type, label }) => <MenuItem key={type} value={type}>{label}</MenuItem>)}
       </TextField>
-      {chosen?.fields.map(({ key, label, secret, mayBeBlank, initial = '', options, help }) => {
+      {chosen?.fields.map(({ key, label, secret, mayBeBlank, isOptional, initial = '', options, help }) => {
         const text = getStr(stored, key, initial);
-        const missing = mayBeBlank ? typeof stored[key] !== 'string' : text === '';
+        const missing = !isOptional && (mayBeBlank ? typeof stored[key] !== 'string' : text === '');
         return (
           <TextField
             key={key}
@@ -99,7 +108,7 @@ export function SignInFields({ types, value, onChange, none }: SignInFieldsProps
             sx={{ mb: 2 }}
             slotProps={{ htmlInput: { autoComplete: secret ? 'new-password' : 'off' } }}
           >
-            {options?.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+            {Object.entries(options ?? {}).map(([option, name]) => <MenuItem key={option} value={option}>{name}</MenuItem>)}
           </TextField>
         );
       })}
