@@ -54,6 +54,7 @@ export const DATABASE_SOURCE_DEFAULTS: Readonly<Record<string, unknown>> = {
   selectQuery: '',
   updateQuery: '',
   updateMode: 'NEVER',
+  compareColumns: '',
   pollingIntervalMs: 5000,
   rowFormat: 'JSON',
 };

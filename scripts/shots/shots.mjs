@@ -95,6 +95,9 @@ const PAGES = {
   'message-hl7': { url: '/channels/c1/messages', click: ['48211'], scrollTo: 'Fields' },
   'message-hl7-find': { url: '/channels/c1/messages', click: ['48211'], fill: { 'Find a field': 'OBX.5' }, scrollTo: 'Fields' },
   'message-hl7-text': { url: '/channels/c1/messages', click: ['48211', 'Text'], scrollTo: 'Fields' },
+  // By field, and the same two as text (#834).
+  'message-compare': { url: '/channels/c1/messages', click: ['48211', { list: 'Compare with' }, { last: 'Source: Transformed' }], scrollTo: 'Fields' },
+  'message-compare-text': { url: '/channels/c1/messages', click: ['48211', { list: 'Compare with' }, { last: 'Source: Transformed' }, 'Text', { wait: /^\d+ changes$/ }], scrollTo: 'Fields' },
   'message-script-log': { url: '/channels/c1/messages', click: ['48210'] },
   'message-delete': { url: '/channels/c1/messages', click: ['48210', 'Delete'] },
   'message-delete-dicom': { url: '/channels/c5/messages', click: ['48210', 'Delete'] },
@@ -274,6 +277,10 @@ async function shoot(browser, name, target, variantName) {
     if (step.upload) {
       await page.locator('input[type="file"]').setInputFiles({ name: step.upload, mimeType: 'application/json', buffer: Buffer.from('{"channels":[{},{},{}]}') });
       await page.waitForTimeout(200);
+      continue;
+    }
+    if (step.wait) {
+      await page.getByText(step.wait).first().waitFor();
       continue;
     }
     if (step.list) {

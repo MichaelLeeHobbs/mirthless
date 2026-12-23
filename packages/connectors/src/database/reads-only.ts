@@ -64,15 +64,34 @@ export function isMysqlQuery(sql: string): boolean {
 /** A SELECT that sets variables gives no rows. */
 const QUERY_STATEMENT = /^[\s(]*(?:with|select(?!\s+(?:(?:all|distinct)\s+)?(?:top\s*(?:\([^()]*\)|\d+)\s*(?:percent\s+)?)?@[\w$#@]+\s*[-+*/%&|^]?=))\b/i;
 
-function mayCallAWriter(code: string, vendor: keyof typeof HARMLESS): boolean {
-  return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) => qualified !== undefined || !HARMLESS[vendor].has(word.toLowerCase()));
+function mayCallAWriter(code: string, vendor: keyof typeof HARMLESS, alsoHarmless?: ReadonlySet<string>): boolean {
+  return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) =>
+    qualified !== undefined || !(HARMLESS[vendor].has(word.toLowerCase()) || alsoHarmless?.has(word.toLowerCase())));
 }
 
-const COLUMN_LIST = /\binto\s+[^\s(]+\s*\(/gi;
+/** Before a list of columns. */
+const COLUMN_LIST: Readonly<Record<keyof typeof HARMLESS, RegExp>> = {
+  [DATABASE_VENDOR.MYSQL]: /\binto\s+[^\s(]+\s*\(/gi,
+  [DATABASE_VENDOR.POSTGRESQL]: /\binto\s+[^\s(]+\s*\(|\bon\s+conflict\s*\(/gi,
+};
+/** They change something, but leave nothing in the session. MySQL has no NEXTVAL: one there is a stored function. */
+const LEAVES_NOTHING: Readonly<Record<keyof typeof HARMLESS, ReadonlySet<string>>> = {
+  [DATABASE_VENDOR.MYSQL]: new Set(['uuid']),
+  [DATABASE_VENDOR.POSTGRESQL]: new Set(['set', 'nextval', 'gen_random_uuid']),
+};
+/** The pools' and the receiver's own statements around each row are among them. */
+const SETS_NOTHING = /^\s*(?:select|with|insert|update|delete|replace|merge|savepoint|release|rollback|fetch|close)\b/i;
+/** Outlives its statement: on MySQL a variable (@a), on PostgreSQL the table of a SELECT INTO TEMP. */
+const OUTLIVES: Readonly<Record<keyof typeof HARMLESS, RegExp>> = { [DATABASE_VENDOR.MYSQL]: /@/, [DATABASE_VENDOR.POSTGRESQL]: /\b(?:pg_)?temp(?:orary)?\b/i };
 
-/** Whether a statement for MySQL calls a function that may be a stored one. A trigger that a write starts is not seen. */
-export function mayCallStoredFunction(sql: string): boolean {
-  return mayCallAWriter(codeOnly(sql, DATABASE_VENDOR.MYSQL).replace(COLUMN_LIST, ' '), DATABASE_VENDOR.MYSQL);
+/**
+ * Whether a statement may leave something in its session: a setting, a lock, a temporary table. A function that is not
+ * known may take a lock. In doubt true. What a trigger, a view or a column's default does is not seen.
+ */
+export function mayLeaveSomething(sql: string, vendor: keyof typeof HARMLESS): boolean {
+  const code = codeOnly(sql, vendor);
+  return !SETS_NOTHING.test(sql) || OUTLIVES[vendor].test(sql) || (vendor === DATABASE_VENDOR.MYSQL && RUN_COMMENT.test(sql))
+    || NEXT_STATEMENT.test(code) || UNREAD.test(code) || mayCallAWriter(code.replace(COLUMN_LIST[vendor], ' '), vendor, LEAVES_NOTHING[vendor]);
 }
 
 /** The first word of what is surely no query. Any other first word may be a query that codeOnly garbled. */
@@ -97,14 +116,17 @@ function outsideParentheses(code: string): string {
 /** PostgreSQL ends a comment that holds another one later than codeOnly does. */
 const hasNestedComment = (query: string): boolean => query.split('/*').slice(1, -1).some((part) => !part.includes('*/'));
 
+/** The first word of a statement that is no query, or what follows its WITH queries. */
+function mainWord(code: string): string | undefined {
+  if (!/^[\s(]*with\b/i.test(code)) return NO_QUERY.exec(code)?.[1];
+  const outside = outsideParentheses(code);
+  return AFTER_RECURSION.test(outside) ? undefined : AFTER_WITH.exec(outside)?.[1];
+}
+
 /** The word that makes a statement surely no query, such as CALL. Null for a query, and in doubt. */
 function statementWord(query: string, code: string, vendor: DatabaseVendor): string | null {
   if (UNREAD.test(code) || hasNestedComment(query) || (vendor === DATABASE_VENDOR.MYSQL && RUN_COMMENT.test(query))) return null;
-  let word = NO_QUERY.exec(code)?.[1];
-  if (/^[\s(]*with\b/i.test(code)) {
-    const outside = outsideParentheses(code);
-    word = AFTER_RECURSION.test(outside) ? undefined : AFTER_WITH.exec(outside)?.[1];
-  }
+  const word = mainWord(code);
   // The lock is valid after INSERT ... SELECT, and on MySQL such a source gets the new row's id.
   if (word?.toLowerCase() === 'insert' && !/\breturning\b/i.test(code)) return null;
   return word?.toUpperCase() ?? null;
@@ -141,6 +163,29 @@ export function hasSecondStatement(query: string, vendor: DatabaseVendor): boole
   const code = codeOnly(query, vendor);
   if (vendor === DATABASE_VENDOR.SQLSERVER) return code.split(';').filter((statement) => QUERY_STATEMENT.test(statement) && !WRITES.test(statement)).length > 1;
   return NEXT_STATEMENT.test(code) && !UNREAD.test(code);
+}
+
+const COUNTS_ROWS = /^(?:insert|update|delete|merge)$/i;
+/** On SQL Server a statement needs no semicolon before it. */
+const STARTS_A_BATCH = /^\s*(?:begin|declare|if|set|while)\b/i;
+const STARTS_ANOTHER = /\b(?:insert|update|delete|exec|execute|declare|if|while)\b/gi;
+
+function isBatch(code: string): boolean {
+  if (STARTS_A_BATCH.test(code)) return true;
+  const verbs = [...outsideParentheses(code).matchAll(STARTS_ANOTHER)].length;
+  // A MERGE updates, deletes and inserts in one statement.
+  return !/^merge$/i.test(mainWord(code) ?? '') && verbs > 1;
+}
+
+/**
+ * What it says when a statement wrote 0 rows: that it found none (COUNTS), nothing, since it may be a procedure
+ * (UNCOUNTED), or not which of its statements did not (SEVERAL).
+ */
+export function rowCountOf(statement: string, vendor: DatabaseVendor): 'COUNTS' | 'UNCOUNTED' | 'SEVERAL' {
+  // A row's column can have the name of a statement.
+  const code = codeOnly(statement, vendor).replace(/\$\{[^}]*\}/g, '0');
+  if (NEXT_STATEMENT.test(code) || (vendor === DATABASE_VENDOR.SQLSERVER && isBatch(code))) return 'SEVERAL';
+  return COUNTS_ROWS.test(mainWord(code) ?? '') ? 'COUNTS' : 'UNCOUNTED';
 }
 
 /**

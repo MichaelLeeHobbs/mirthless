@@ -6,8 +6,9 @@ import { checkServerIdentity, type PeerCertificate } from 'node:tls';
 import mysql from 'mysql2/promise';
 import { plural, settleWithin, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import { TimeoutError, withTimeout } from '../timeout.js';
-import { STOPPED_STATEMENT_TIMEOUT_MS, type DatabasePool, type PoolConfig, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
-import { isMysqlQuery, mayCallStoredFunction } from './reads-only.js';
+import { STOPPED_STATEMENT_TIMEOUT_MS, leftOpen, type DatabasePool, type PoolConfig, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
+import { DATABASE_VENDOR } from './database-vendor.js';
+import { isMysqlQuery, mayLeaveSomething } from './reads-only.js';
 
 /** How much sooner the server gives up than the client, so the server's error is the one that arrives. */
 const SERVER_MARGIN_MS = 5_000;
@@ -16,9 +17,8 @@ const SERVER_NAME_SQL = "SELECT CONCAT_WS(':', @@hostname, @@port, @@server_id) 
 const UNKNOWN_VARIABLE = 1193;
 /** The bit of the status that the server sends with each answer. */
 const IN_TRANSACTION = 1;
-/** What sets nothing for the statements after it, unless it sets a variable (@a) or a function takes a lock. */
-const LEAVES_NOTHING = /^\s*(?:select|with|insert|update|delete|replace)\b/i;
-const NAMES_ROLE = /\brole\b/i;
+/** In a comment too, which the server may run. A query or a write can name a column so. */
+const SETS_ROLE = /^(?!\s*(?:select|with|insert|update|delete|replace)\b)[^]*\brole\b/i;
 /** What mysql2 asks for when it connects, which a reset does not bring back. */
 const CHARSET = 'utf8mb4 COLLATE utf8mb4_unicode_ci';
 const ONE_QUERY = 'A read-only data source on MySQL takes one query: a SELECT, which may start with WITH, or TABLE, VALUES, SHOW, DESCRIBE or EXPLAIN, '
@@ -270,9 +270,10 @@ export class MysqlPool implements DatabasePool {
    * answer, stopped or done, is the result. Without an answer the error says so.
    */
   private async statement(on: Connection, sql: string, params: readonly unknown[]): Promise<QueryResult> {
-    const mayLeave = !LEAVES_NOTHING.test(sql);
-    if (mayLeave || sql.includes('@') || mayCallStoredFunction(sql)) on.marked = true;
-    if (mayLeave && NAMES_ROLE.test(sql)) on.otherRole = true;
+    if (mayLeaveSomething(sql, DATABASE_VENDOR.MYSQL)) {
+      on.marked = true;
+      if (SETS_ROLE.test(sql)) on.otherRole = true;
+    }
     let ended = false;
     let stopping: Promise<void> = Promise.resolve();
     const timer = setTimeout(() => {
@@ -329,7 +330,7 @@ export class MysqlPool implements DatabasePool {
       const result = await this.statement(on, sql, params);
       if ((underlyingOf(on.connection).serverStatus & IN_TRANSACTION) === 0) return result;
       on.lost = true;
-      throw new Error('The statement began a transaction and did not end it, so what it wrote is undone. Add a COMMIT');
+      throw leftOpen('COMMIT');
     } finally {
       await this.finish(on);
     }

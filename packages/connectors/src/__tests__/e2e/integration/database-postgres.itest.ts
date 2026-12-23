@@ -522,6 +522,53 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
       expect(source.rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
     });
 
+    it('sends the rows of a query that writes what it returns once, when compareColumns leave that out (#881)', async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, version int NOT NULL DEFAULT 1, taken timestamptz, done boolean NOT NULL DEFAULT false)`);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const selectQuery = `UPDATE ${TABLE} SET taken = clock_timestamp() WHERE id IN (SELECT id FROM ${TABLE} WHERE NOT done ORDER BY id FOR UPDATE SKIP LOCKED) RETURNING id, version, taken`;
+      const updateQuery = `UPDATE ${TABLE} SET done = true WHERE id = \${id} AND version = \${version}`;
+      const source = await start({ selectQuery, updateQuery, compareColumns: 'id, version' }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      second.open();
+
+      await expect.poll(doneIds).toEqual([1, 2]);
+      expect(source.rows.map((row) => row['id'])).toEqual([1, 2]);
+      expect(source.log.warnings).toEqual([]);
+    });
+
+    it('leaves a corrected row for the next start when it is stopped as the connection breaks, for a query that may write (#881)', async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, note text, done boolean NOT NULL DEFAULT false)`);
+      await sql('CREATE OR REPLACE FUNCTION itest_db_due(id int) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$');
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const settings = {
+        selectQuery: `SELECT id, note, xmin::text AS version FROM ${TABLE} WHERE NOT done AND itest_db_due(id) ORDER BY id`,
+        updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id} AND xmin::text = \${version}`,
+        compareColumns: 'id, version',
+      };
+      const source = await start(settings, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const corrected = sql(`UPDATE ${TABLE} SET note = 'right' WHERE id = 1`);
+      await expect.poll(() => sql("SELECT 1 AS waits FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).toHaveLength(1);
+      const stopped = source.receiver.onStop();
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      second.open();
+      await corrected;
+      await stopped;
+
+      expect(await doneIds()).toEqual([2]);
+      expect(source.log.warnings.filter(({ msg }) => msg.startsWith('Rows were sent and are not marked')).map(({ obj }) => obj)).toEqual([expect.objectContaining({ rows: 1 })]);
+
+      const next = await start(settings);
+      await expect.poll(doneIds).toEqual([1, 2]);
+      expect(next.rows).toEqual([expect.objectContaining({ id: 1, note: 'right' })]);
+      expect(next.log.warnings).toEqual([]);
+    });
+
     it('fails the transaction that held it, and runs the next one', async () => {
       const lost = await lossy.transaction(async (tx) => {
         await end((await tx.query(PID, [])).rows[0]?.['pid']);
@@ -530,5 +577,95 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
       expect(lost.ok).toBe(false);
       expect((await lossy.transaction((tx) => tx.query(PID, []))).ok).toBe(true);
     });
+  });
+});
+
+describeDb('what a statement leaves behind on a real PostgreSQL (#900)', () => {
+  const admin = new ConnectionPool();
+  let pool: ConnectionPool;
+
+  async function sql(text: string, on = pool): Promise<readonly Record<string, unknown>[]> {
+    const result = await on.query(text, []);
+    if (!result.ok) throw result.error;
+    return result.value.rows;
+  }
+
+  const doneIds = async (): Promise<readonly unknown[]> => (await sql(`SELECT id FROM ${TABLE} WHERE done ORDER BY id`, admin)).map((row) => row['id']);
+
+  beforeAll(async () => {
+    const created = await admin.create(requireDb());
+    if (!created.ok) throw created.error;
+  });
+
+  beforeEach(async () => {
+    await sql(`DROP TABLE IF EXISTS ${TABLE}`, admin);
+    await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, done boolean NOT NULL DEFAULT false)`, admin);
+    await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2), (3)`, admin);
+    pool = new ConnectionPool();
+    // One connection, so a statement gets the one that the statement before it used.
+    const created = await pool.create({ ...requireDb(), maxConnections: 1 });
+    if (!created.ok) throw created.error;
+  });
+
+  afterEach(async () => {
+    await pool.destroy();
+  });
+
+  afterAll(async () => {
+    await sql(`DROP TABLE IF EXISTS ${TABLE}`, admin);
+    await sql('DROP FUNCTION IF EXISTS itest_db_lock()', admin);
+    await admin.destroy();
+  });
+
+  it.each(['BEGIN', `BEGIN; UPDATE ${TABLE} SET done = true`, `UPDATE ${TABLE} SET done = true; START TRANSACTION`])('fails %j and says that it is undone, and keeps what the next statement writes', async (statement) => {
+    const result = await pool.query(statement, []);
+    await sql(`UPDATE ${TABLE} SET done = true WHERE id = 2`);
+    await pool.destroy();
+
+    expect(!result.ok && result.error.message).toContain('is undone');
+    expect(await doneIds()).toEqual([2]);
+  });
+
+  it('takes a text that ends the transaction it began', async () => {
+    await sql(`BEGIN; UPDATE ${TABLE} SET done = true WHERE id = 3; COMMIT`);
+    expect(await doneIds()).toEqual([3]);
+  });
+
+  it('ends the lock that a function takes', async () => {
+    await sql("CREATE OR REPLACE FUNCTION itest_db_lock() RETURNS void LANGUAGE sql AS 'SELECT pg_advisory_lock(900)'", admin);
+    await sql('SELECT itest_db_lock()');
+    expect(await sql('SELECT pg_try_advisory_lock(900) AS free', admin)).toEqual([{ free: true }]);
+  });
+
+  it('keeps the role that the user has for each login', async () => {
+    await sql("CREATE ROLE itest_db_login LOGIN PASSWORD 'itest-900' IN ROLE pg_monitor", admin);
+    await sql("ALTER ROLE itest_db_login SET role = 'pg_monitor'", admin);
+    const own = new ConnectionPool();
+    try {
+      const created = await own.create({ ...requireDb(), user: 'itest_db_login', password: 'itest-900', maxConnections: 1 });
+      if (!created.ok) throw created.error;
+      expect(await sql('SELECT current_user AS who', own)).toEqual([{ who: 'pg_monitor' }]);
+      await sql('SET ROLE NONE', own);
+      expect(await sql('SELECT current_user AS who', own)).toEqual([{ who: 'pg_monitor' }]);
+    } finally {
+      await own.destroy();
+      await sql('DROP ROLE itest_db_login', admin);
+    }
+  });
+
+  it('gives the connection to the next statement as a new one', async () => {
+    const HOW = `SELECT pg_backend_pid() AS pid, current_user AS who, current_setting('search_path') AS path, current_setting('statement_timeout') AS stop,
+      current_setting('client_encoding') AS charset, to_regclass('pg_temp.itest_db_temp') AS temp`;
+    const fresh = await sql(HOW);
+    await sql('SET search_path = pg_catalog');
+    await sql('SET statement_timeout = 0');
+    await sql("SET client_encoding = 'LATIN1'");
+    await sql('CREATE TEMPORARY TABLE itest_db_temp (id int)');
+    await sql('SELECT id INTO TEMP itest_db_temp2 FROM ' + TABLE);
+    await sql('SET ROLE pg_monitor');
+
+    expect(await sql(HOW)).toEqual(fresh);
+    await pool.transaction((tx) => tx.query("SELECT set_config('search_path', 'pg_catalog', false)", []));
+    expect(await sql(HOW)).toEqual(fresh);
   });
 });
