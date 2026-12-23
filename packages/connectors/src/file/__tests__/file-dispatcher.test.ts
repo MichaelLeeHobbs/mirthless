@@ -325,6 +325,15 @@ describe('FileDispatcher', () => {
       expect(mockUnlink).toHaveBeenCalledWith(mockWriteFile.mock.calls[0]![0]);
     });
 
+    it('does not put an earlier message over a later one that was written after the file could not be looked at (#709)', async () => {
+      mockStat.mockRejectedValueOnce(Object.assign(new Error('EPERM: operation not permitted, stat'), { code: 'EPERM' }));
+      dispatcher = new FileDispatcher(makeConfig());
+      await dispatcher.onStart();
+      const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+      expect(result.error?.message).toBe('The file was in use and has been written again since, so it was left as it is');
+      expect(mockRename).not.toHaveBeenCalled();
+    });
+
     it('waits no longer for a file in use once the channel is halted (#709)', async () => {
       const halt = new AbortController();
       mockRename.mockImplementation(async () => {
