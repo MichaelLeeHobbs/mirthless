@@ -1,3 +1,4 @@
+import type { Response } from 'express';
 import { isServiceError } from './service-error.js';
 
 export function mapErrorToStatus(error: unknown): number {
@@ -29,6 +30,12 @@ export function errorResponse(error: unknown): { code: string; message: string }
   const body = isServiceError(error) ? { code: error.code, message: error.message } : { code: 'INTERNAL', message: 'Internal server error' };
   if (mapErrorToStatus(error) === 500) internalCauses.set(body, { cause: error });
   return body;
+}
+
+export function sendTar(res: Response, name: string, archive: Buffer): void {
+  res.setHeader('Content-Type', 'application/x-tar');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}.tar"`);
+  res.status(200).send(archive);
 }
 
 /** What an `error` body that `errorResponse` made for a 500 was made from. */

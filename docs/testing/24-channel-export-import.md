@@ -16,6 +16,7 @@
 | 6 | Filters included | Export channel with filter rules | Filters array contains connectorId and rules with key, enabled, name, operator, type, script, field, condition, values | |
 | 7 | Transformers included | Export channel with transformer steps | Transformers array contains connectorId, data types, templates, and steps with key, enabled, name, type, script, sourceField, targetField | |
 | 8 | Metadata columns included | Export channel with custom metadata columns | metadataColumns array contains name, dataType, mappingExpression | |
+| 8a | Export as files | GET /api/v1/channels/:id/export/files, and unpack the tar | A folder with `channel.json` and one file per script. A second export has the same bytes (`packages/server/test/integration/export-files.itest.ts`) | |
 | 9 | Export non-existent channel | GET /api/channels/{invalid-uuid}/export | 404 response with NOT_FOUND error | |
 | 10 | Export requires authentication | Call export endpoint without auth token | 401 Unauthorized | |
 | 11 | Export requires channels:read permission | Call export as viewer role (which has channels:read) | Export succeeds | |

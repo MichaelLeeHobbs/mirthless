@@ -1,11 +1,14 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { ALL_CHANNELS, toScriptLanguage, type ChannelExport, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
+import { db } from '../lib/db.js';
 import { nextNumber } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { foundOrThrow, ServiceError } from '../lib/service-error.js';
 import { redactConnectorProperties } from '../lib/secret-redaction.js';
+import { channelFiles } from '../lib/channel-files/channel-files.js';
+import { gitArchive } from '../lib/channel-files/git-archive.js';
 import { ChannelService, type ChannelDetail } from './channel.service.js';
 import type { ChannelScope } from '../lib/channel-scope.js';
 
@@ -110,11 +113,20 @@ function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number): Ch
 
 const MAX_CHANNELS = 10000;
 
-/** Null: there is no such channel. */
-async function entryOf(id: string): Promise<ChannelExportEntry | null> {
-  const detail = foundOrThrow(await ChannelService.getById(id));
-  const next = foundOrThrow(await ChannelService.nextMetaDataId(id));
-  return detail === null || next === null ? null : channelToExportEntry(detail, nextNumber(next, detail.destinations));
+/** Null: there is no such channel. In one snapshot, or a save meanwhile could give a mixture of two revisions. */
+function entryOf(id: string): Promise<ChannelExportEntry | null> {
+  return db.transaction(async (tx) => {
+    const detail = foundOrThrow(await ChannelService.getById(id, tx));
+    const next = foundOrThrow(await ChannelService.nextMetaDataId(id, tx));
+    return detail === null || next === null ? null : channelToExportEntry(detail, nextNumber(next, detail.destinations));
+  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+}
+
+type ExportFormat = 'json' | 'files';
+
+async function filesOf(exported: Result<ChannelExport>): Promise<Result<Buffer>> {
+  if (!exported.ok) return exported;
+  return tryCatch(gitArchive('channels', exported.value.channels.flatMap(channelFiles)));
 }
 
 /** Null: deleted after the list was read, so not missing from the export. */
@@ -128,7 +140,16 @@ async function readEntry(summary: { readonly id: string; readonly name: string }
 }
 
 export class ChannelExportService {
-  static async exportChannel(id: string, context?: AuditContext): Promise<Result<ChannelExport>> {
+  /** A tar of files for Git (D-622). */
+  static async exportChannelFiles(id: string, context?: AuditContext): Promise<Result<Buffer>> {
+    return filesOf(await ChannelExportService.exportChannel(id, context, 'files'));
+  }
+
+  static async exportAllFiles(context?: AuditContext, scope: ChannelScope = ALL_CHANNELS): Promise<Result<Buffer>> {
+    return filesOf(await ChannelExportService.exportAll(context, scope, 'files'));
+  }
+
+  static async exportChannel(id: string, context?: AuditContext, format: ExportFormat = 'json'): Promise<Result<ChannelExport>> {
     return tryCatch(async () => {
       const entry = await entryOf(id);
       if (entry === null) throw new ServiceError('NOT_FOUND', `Channel ${id} not found`);
@@ -137,7 +158,7 @@ export class ChannelExportService {
         level: 'INFO', name: 'CHANNEL_EXPORTED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId: id,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { scope: 'single' },
+        attributes: { scope: 'single', format },
       });
 
       return {
@@ -148,7 +169,7 @@ export class ChannelExportService {
     });
   }
 
-  static async exportAll(context?: AuditContext, scope: ChannelScope = ALL_CHANNELS): Promise<Result<ChannelExport>> {
+  static async exportAll(context?: AuditContext, scope: ChannelScope = ALL_CHANNELS, format: ExportFormat = 'json'): Promise<Result<ChannelExport>> {
     return tryCatch(async () => {
       const listResult = await ChannelService.list({ page: 1, pageSize: MAX_CHANNELS }, scope);
       if (!listResult.ok) throw listResult.error;
@@ -167,7 +188,7 @@ export class ChannelExportService {
         level: 'INFO', name: 'CHANNEL_EXPORTED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId: null,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { scope: 'all', count: entries.length },
+        attributes: { scope: 'all', count: entries.length, format },
       });
 
       return {

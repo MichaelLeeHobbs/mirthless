@@ -9,6 +9,8 @@ vi.mock('../channel.service.js', () => ({
   },
 }));
 
+vi.mock('../../lib/db.js', () => ({ db: { transaction: (run: (tx: unknown) => unknown) => run({}) } }));
+
 vi.mock('../../lib/event-emitter.js', () => ({
   emitEvent: vi.fn(),
 }));
