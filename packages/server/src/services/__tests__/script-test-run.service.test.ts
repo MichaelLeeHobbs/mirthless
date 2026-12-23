@@ -163,13 +163,13 @@ describe('ScriptTestRunService.run', () => {
     expect(result.value.error).toBe(`Script execution timed out after ${String(TEST_RUN_TIMEOUT_MS)}ms`);
   });
 
-  it('runs one test at a time per server, refusing the second instead of queueing it', async () => {
-    const first = run({ kind: 'script', destinationSet: false, sample: '', script: 'while (true) {}' }, undefined, BOTH_READS);
-    const second = await run({ kind: 'script', destinationSet: false, sample: '', script: 'return 1;' }, undefined, BOTH_READS);
-    expect(second.ok).toBe(false);
-    if (!second.ok) expect(second.error).toHaveProperty('code', 'CONFLICT');
+  it('runs one test at a time per server, and the second after the first', async () => {
+    const ended: string[] = [];
+    const first = run({ kind: 'script', destinationSet: false, sample: '', script: 'await new Promise((r) => setTimeout(r, 200)); return 1;' }, undefined, BOTH_READS).then(() => ended.push('first'));
+    const second = run({ kind: 'script', destinationSet: false, sample: '', script: 'return 1;' }, undefined, BOTH_READS).then((result) => { ended.push('second'); return result; });
+    expect((await second).ok).toBe(true);
     await first;
-    expect((await run({ kind: 'script', destinationSet: false, sample: '', script: 'return 1;' }, undefined, BOTH_READS)).ok).toBe(true);
+    expect(ended).toEqual(['first', 'second']);
   });
 
   it('audits a run whose script fails, as well as one that succeeds', async () => {
