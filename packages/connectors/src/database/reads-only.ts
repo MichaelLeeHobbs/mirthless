@@ -64,12 +64,21 @@ export function isMysqlQuery(sql: string): boolean {
 /** A SELECT that sets variables gives no rows. */
 const QUERY_STATEMENT = /^[\s(]*(?:with|select(?!\s+(?:(?:all|distinct)\s+)?(?:top\s*(?:\([^()]*\)|\d+)\s*(?:percent\s+)?)?@[\w$#@]+\s*[-+*/%&|^]?=))\b/i;
 
-function mayCallAWriter(code: string, vendor: keyof typeof HARMLESS): boolean {
-  return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) => qualified !== undefined || !HARMLESS[vendor].has(word.toLowerCase()));
+function mayCallAWriter(code: string, vendor: keyof typeof HARMLESS, alsoHarmless?: ReadonlySet<string>): boolean {
+  return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) =>
+    qualified !== undefined || !(HARMLESS[vendor].has(word.toLowerCase()) || alsoHarmless?.has(word.toLowerCase())));
 }
 
-/** What stands before a parenthesis in a write, and leaves nothing in the session either. */
-const IN_A_WRITE = /\binto\s+[^\s(]+\s*\(|(?<![.\w])(?:conflict|set|nextval|gen_random_uuid|uuid)\s*\(/gi;
+/** Before a list of columns. */
+const COLUMN_LIST: Readonly<Record<keyof typeof HARMLESS, RegExp>> = {
+  [DATABASE_VENDOR.MYSQL]: /\binto\s+[^\s(]+\s*\(/gi,
+  [DATABASE_VENDOR.POSTGRESQL]: /\binto\s+[^\s(]+\s*\(|\bon\s+conflict\s*\(/gi,
+};
+/** They change something, but leave nothing in the session. MySQL has no NEXTVAL: one there is a stored function. */
+const LEAVES_NOTHING: Readonly<Record<keyof typeof HARMLESS, ReadonlySet<string>>> = {
+  [DATABASE_VENDOR.MYSQL]: new Set(['uuid']),
+  [DATABASE_VENDOR.POSTGRESQL]: new Set(['set', 'nextval', 'gen_random_uuid']),
+};
 /** The pools' and the receiver's own statements around each row are among them. */
 const SETS_NOTHING = /^\s*(?:select|with|insert|update|delete|replace|merge|savepoint|release|rollback|fetch|close)\b/i;
 /** Outlives its statement: on MySQL a variable (@a), on PostgreSQL the table of a SELECT INTO TEMP. */
@@ -77,11 +86,12 @@ const OUTLIVES: Readonly<Record<keyof typeof HARMLESS, RegExp>> = { [DATABASE_VE
 
 /**
  * Whether a statement may leave something in its session: a setting, a lock, a temporary table. A function that is not
- * known may take a lock. In doubt true. What a trigger or a view does is not seen.
+ * known may take a lock. In doubt true. What a trigger, a view or a column's default does is not seen.
  */
 export function mayLeaveSomething(sql: string, vendor: keyof typeof HARMLESS): boolean {
   const code = codeOnly(sql, vendor);
-  return !SETS_NOTHING.test(sql) || OUTLIVES[vendor].test(sql) || NEXT_STATEMENT.test(code) || UNREAD.test(code) || mayCallAWriter(code.replace(IN_A_WRITE, ' '), vendor);
+  return !SETS_NOTHING.test(sql) || OUTLIVES[vendor].test(sql) || (vendor === DATABASE_VENDOR.MYSQL && RUN_COMMENT.test(sql))
+    || NEXT_STATEMENT.test(code) || UNREAD.test(code) || mayCallAWriter(code.replace(COLUMN_LIST[vendor], ' '), vendor, LEAVES_NOTHING[vendor]);
 }
 
 /** The first word of what is surely no query. Any other first word may be a query that codeOnly garbled. */

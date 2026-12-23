@@ -623,7 +623,7 @@ describeDb('what a statement leaves behind on a real PostgreSQL (#900)', () => {
     await pool.destroy();
 
     expect(!result.ok && result.error.message).toContain('is undone');
-    expect(await doneIds()).toContain(2);
+    expect(await doneIds()).toEqual([2]);
   });
 
   it('takes a text that ends the transaction it began', async () => {
@@ -635,6 +635,22 @@ describeDb('what a statement leaves behind on a real PostgreSQL (#900)', () => {
     await sql("CREATE OR REPLACE FUNCTION itest_db_lock() RETURNS void LANGUAGE sql AS 'SELECT pg_advisory_lock(900)'", admin);
     await sql('SELECT itest_db_lock()');
     expect(await sql('SELECT pg_try_advisory_lock(900) AS free', admin)).toEqual([{ free: true }]);
+  });
+
+  it('keeps the role that the user has for each login', async () => {
+    await sql("CREATE ROLE itest_db_login LOGIN PASSWORD 'itest-900' IN ROLE pg_monitor", admin);
+    await sql("ALTER ROLE itest_db_login SET role = 'pg_monitor'", admin);
+    const own = new ConnectionPool();
+    try {
+      const created = await own.create({ ...requireDb(), user: 'itest_db_login', password: 'itest-900', maxConnections: 1 });
+      if (!created.ok) throw created.error;
+      expect(await sql('SELECT current_user AS who', own)).toEqual([{ who: 'pg_monitor' }]);
+      await sql('SET ROLE NONE', own);
+      expect(await sql('SELECT current_user AS who', own)).toEqual([{ who: 'pg_monitor' }]);
+    } finally {
+      await own.destroy();
+      await sql('DROP ROLE itest_db_login', admin);
+    }
   });
 
   it('gives the connection to the next statement as a new one', async () => {

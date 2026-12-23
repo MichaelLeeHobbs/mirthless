@@ -105,10 +105,18 @@ export interface DatabasePool {
   destroy(): Promise<Result<void>>;
 }
 
-/** Of several statements in one text, the first that returns rows, as with the other databases. pg's types leave the list out. */
+/** Of a statement that did so. What it wrote in an earlier transaction, which it ended, stays. */
+export function leftOpen(end: string): Error {
+  return new Error(`The statement began a transaction and did not end it, so what it wrote in it is undone. Add a ${end}`);
+}
+
+/**
+ * Of several statements in one text, the first that returns rows, or else the count of the last that has one: a COMMIT
+ * has none. pg's types leave the list out.
+ */
 function rowsOf(result: pg.QueryResult | readonly pg.QueryResult[]): QueryResult {
   const all = Array.isArray(result) ? result as readonly pg.QueryResult[] : [result as pg.QueryResult];
-  const { rows, rowCount } = all.find(({ fields }) => fields?.length > 0) ?? all.at(-1)!;
+  const { rows, rowCount } = all.find(({ fields }) => fields?.length > 0) ?? all.filter((one) => one.rowCount !== null).at(-1) ?? all.at(-1)!;
   return { rows: rows as Record<string, unknown>[], rowCount: rowCount ?? 0 };
 }
 
@@ -117,10 +125,13 @@ interface CursorTx extends TxQuery {
   declare(sql: string): Promise<void>;
 }
 
-/** False when the connection cannot be used again. */
+/** False when the connection cannot be used again. DISCARD ALL can lose a role that ALTER ROLE gave the user for each login. */
 async function renewed(client: pg.PoolClient): Promise<boolean> {
   try {
-    await client.query('DISCARD ALL');
+    for (const text of ['DISCARD ALL', 'RESET ROLE']) {
+      const limited = { text, query_timeout: CLIENT_MARGIN_MS }; // pg reads it, but its types do not name it here
+      await client.query(limited);
+    }
     return true;
   } catch {
     return false;
@@ -251,7 +262,7 @@ export class ConnectionPool implements DatabasePool {
       let close = true;
       try {
         const result = rowsOf(await client.query(sql, [...params]));
-        if (IN_TRANSACTION.has(client.getTransactionStatus())) throw new Error('The statement began a transaction and did not end it, so what it wrote is undone. Add a COMMIT');
+        if (IN_TRANSACTION.has(client.getTransactionStatus())) throw leftOpen('COMMIT');
         close = mayLeaveSomething(sql, DATABASE_VENDOR.POSTGRESQL) && !(await renewed(client));
         return result;
       } finally {

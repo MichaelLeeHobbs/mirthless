@@ -302,7 +302,7 @@ describe('ConnectionPool', () => {
     it.each(['T', 'E'])('fails a statement that leaves a transaction in state %s, and closes the connection', async (status) => {
       mockStatus.mockReturnValue(status);
       const result = await (await made()).query('CALL p()', []);
-      expect(!result.ok && result.error.message).toContain('what it wrote is undone');
+      expect(!result.ok && result.error.message).toBe('The statement began a transaction and did not end it, so what it wrote in it is undone. Add a COMMIT');
       expect(mockRelease.mock.calls).toEqual([[true]]);
     });
 
@@ -312,15 +312,15 @@ describe('ConnectionPool', () => {
       expect(mockRelease.mock.calls).toEqual([[true]]);
     });
 
-    it.each(['SELECT a FROM t', 'INSERT INTO t (a, b) VALUES ($1, now()) ON CONFLICT (a) DO UPDATE SET (b) = (1)', 'UPDATE t SET a = 1'])('gives the connection back as it is after %j', async (sql) => {
+    it.each(['SELECT a FROM t', 'INSERT INTO t (a, b) VALUES ($1, now()) ON CONFLICT (a) DO UPDATE SET (b) = (1)', 'UPDATE t SET a = 1', "INSERT INTO t (id, n) VALUES (gen_random_uuid(), nextval('s'))"])('gives the connection back as it is after %j', async (sql) => {
       expect((await (await made()).query(sql, [])).ok).toBe(true);
       expect(sent()).toEqual([sql]);
       expect(mockRelease.mock.calls).toEqual([[false]]);
     });
 
-    it.each(['SET search_path = x', 'CALL p()', 'SELECT f(1)', 'SELECT a INTO TEMP u FROM t', 'SELECT a INTO pg_temp.u FROM t', 'UPDATE t SET a = 1; SET ROLE r'])('sets the connection back after %j', async (sql) => {
+    it.each(['SET search_path = x', 'CALL p()', 'SELECT f(1)', 'SELECT a INTO TEMP u FROM t', 'SELECT a INTO pg_temp.u FROM t', 'UPDATE t SET a = 1; SET ROLE r', "SELECT lab.nextval('s')"])('sets the connection back after %j', async (sql) => {
       expect((await (await made()).query(sql, [])).ok).toBe(true);
-      expect(sent()).toEqual([sql, 'DISCARD ALL']);
+      expect(sent()).toEqual([sql, 'DISCARD ALL', 'RESET ROLE']);
       expect(mockRelease.mock.calls).toEqual([[false]]);
     });
 
@@ -331,13 +331,13 @@ describe('ConnectionPool', () => {
         await tx.query('SET search_path = x', []);
         throw new Error('boom');
       });
-      expect(sent()).toEqual(['BEGIN', 'SELECT f(1)', 'COMMIT', 'DISCARD ALL', 'BEGIN', 'SET search_path = x', 'ROLLBACK', 'DISCARD ALL']);
+      expect(sent()).toEqual(['BEGIN', 'SELECT f(1)', 'COMMIT', 'DISCARD ALL', 'RESET ROLE', 'BEGIN', 'SET search_path = x', 'ROLLBACK', 'DISCARD ALL', 'RESET ROLE']);
       expect(mockRelease.mock.calls).toEqual([[false], [false]]);
     });
 
     it('closes a connection that cannot be set back, and keeps the result', async () => {
       mockClientQuery.mockImplementation(async (text: unknown) => {
-        if (text === 'DISCARD ALL') throw new Error('Connection terminated');
+        if ((text as { text?: string }).text === 'DISCARD ALL') throw new Error('Connection terminated');
         return { rows: [{ f: 1 }], rowCount: 1 };
       });
       const result = await (await made()).query('SELECT f(1)', []);
@@ -352,9 +352,10 @@ describe('ConnectionPool', () => {
       expect(result.ok && result.value).toEqual({ rows: [{ a: 1 }], rowCount: 1 });
     });
 
-    it('gives the count of the last statement when none returns rows', async () => {
-      mockClientQuery.mockResolvedValue([{ rows: [], fields: [], rowCount: null }, { rows: [], fields: [], rowCount: 4 }]);
-      const result = await (await made()).query('SET a = 1; UPDATE t SET a = 1', []);
+    it('gives the count of the last statement that has one when none returns rows', async () => {
+      const none = { rows: [], fields: [], rowCount: null };
+      mockClientQuery.mockResolvedValue([none, { rows: [], fields: [], rowCount: 4 }, none]);
+      const result = await (await made()).query('BEGIN; UPDATE t SET a = 1; COMMIT', []);
       expect(result.ok && result.value).toEqual({ rows: [], rowCount: 4 });
     });
   });

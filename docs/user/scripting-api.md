@@ -419,8 +419,10 @@ const [order] = await dbQuery('reporting-db',
   and MariaDB, `@p1, @p2, …` for SQL Server); never build SQL by string concatenation.
 - **Read-only by default** — a data source rejects writes unless an admin marks it read-write.
 - Bounded by a per-source statement timeout and a max-rows cap (a larger result set fails loud).
-- What a statement sets for its session (`SET`, a lock, a temporary table) is gone for the next one, but for what a trigger or a view does.
-  A statement that begins a transaction must end it, or it fails and what it wrote is undone.
+- What a statement sets for its session (`SET`, a lock, a temporary table) is gone for the next one, but for what a trigger, a view, the default of a column or the like does.
+  A statement that begins a transaction must end it, or it fails and what it wrote in it is undone.
+  Read an id that PostgreSQL made with `RETURNING`: `lastval()` in a query of its own can give another message's.
+- PostgreSQL takes several statements in one text only without `params`, and gives the rows of the first that returns some.
 - Dates, times and large numbers come back as text, as they stand in a DATABASE source's message
   ([connector reference](connector-reference.md#database-what-it-does)).
 
