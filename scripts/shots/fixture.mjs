@@ -289,7 +289,7 @@ const roles = [
 
 const alerts = [
   ['a1', 'Channel errors', 'Any errored message on a production channel', true, 'CHANNEL_ERROR', 4, 2],
-  ['a2', 'Queue backlog', null, true, 'QUEUE_THRESHOLD', 2, 1],
+  ['a2', 'Queue backlog', null, true, 'QUEUE_DEPTH', 2, 1],
   ['a3', 'No traffic for 30 minutes', 'ADT should never go quiet', false, 'NO_MESSAGES', 1, 1],
 ].map(([id, name, description, enabled, triggerType, channelCount, actionCount]) => ({
   id, name, description, enabled, triggerType, revision: 1, channelCount, actionCount, createdAt: ago(50000), updatedAt: ago(3000),
@@ -326,6 +326,7 @@ const settings = [
   ['s11', 'features.maintenance_mode', 'false', 'boolean', null, 'features'],
   ['s12', 'audit.retention_years', '6', 'number', null, 'audit'],
   ['s14', 'logging.script_output', 'false', 'boolean', null, 'logging'],
+  ['s15', 'alerts.queue_check_seconds', '30', 'number', null, 'alerts'],
 ].map(([id, key, value, type, description, category]) => ({ id, key, value, type, description, category, createdAt: ago(90000), updatedAt: ago(500) }));
 
 const deletedChannels = [
@@ -375,6 +376,13 @@ const alertDetail = {
   actions: [{ id: 'aa1', actionType: 'EMAIL', recipients: ['oncall@example.test'], properties: null }, { id: 'aa2', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'gone' } }],
   subjectTemplate: 'GalvaniGraph: ${channelName} errored', bodyTemplate: '${error}', reAlertIntervalMs: 900000, maxAlerts: 5,
 };
+
+const alertOn = (id, name, trigger) => ({ ...alertDetail, id, name, description: null, triggerType: trigger.type, trigger, channelIds: ['c1'] });
+const alertsOnOtherThings = [
+  alertOn('a2', 'Queue backlog', { type: 'QUEUE_DEPTH', depth: { moreThan: 100, forMinutes: 5 }, oldestMinutes: 30, destination: null }),
+  alertOn('a3', 'No traffic for 30 minutes', { type: 'NO_MESSAGES', windowMinutes: 30, activeHours: { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], start: '07:00', end: '19:00', timeZone: 'America/Chicago' } }),
+  alertOn('a4', 'Failures of the lab feed', { type: 'ERROR_RATE', windowMinutes: 15, moreThan: 10, percent: { moreThan: 5, ofAtLeast: 20 } }),
+];
 
 const collection = { id: 'k1', name: 'pending-orders', description: 'Orders waiting for a result, by accession', indexedFields: ['accession', 'facility'], defaultTtlSeconds: 2592000, revision: 1, createdAt: ago(90000), updatedAt: ago(100) };
 
@@ -472,5 +480,7 @@ export function route(pathname, search) {
     { id: 'x2', name: 'DICOM connector', version: '0.1.0', type: 'CONNECTOR', description: 'C-STORE SCP and SCU', enabled: true, capabilities: ['source', 'destination'] },
   ];
   if (p === '/alerts/a1') return alertDetail;
+  const otherAlert = alertsOnOtherThings.find((a) => p === `/alerts/${a.id}`);
+  if (otherAlert) return otherAlert;
   return undefined;
 }

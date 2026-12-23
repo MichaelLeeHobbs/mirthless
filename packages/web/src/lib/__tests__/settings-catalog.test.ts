@@ -84,6 +84,10 @@ describe('validateSetting', () => {
     expect(validateSetting('number', '', 'retentionYears')).toBe('Enter a number.');
   });
 
+  it.each([['10', true], ['3600', true], ['9', false], ['3601', false], ['30.5', false]])('takes %s seconds between two checks of the queues: %s', (value, taken) => {
+    expect(validateSetting('number', value, 'queueCheckSeconds') === null).toBe(taken);
+  });
+
   it('requires a number for a number setting', () => {
     expect(validateSetting('number', '', undefined)).toBe('Enter a number.');
     expect(validateSetting('number', 'abc', undefined)).toBe('Enter a number.');

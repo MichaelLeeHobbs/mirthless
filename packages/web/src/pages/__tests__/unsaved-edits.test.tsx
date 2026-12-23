@@ -528,7 +528,7 @@ describe('the alert editor', () => {
   const NAME = 'Name';
   const ALERT = {
     id: A, name: 'Lab down', description: '', enabled: true, revision: 3, channelIds: [], actions: [], subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
-    trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null }, createdAt: AT, updatedAt: AT,
+    trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null }, createdAt: AT, updatedAt: AT,
   };
   const READ = `GET /alerts/${A}`;
   const SAVE = `PUT /alerts/${A}`;
@@ -1046,7 +1046,7 @@ describe('leaving an editor while its save runs (#654)', () => {
   };
   const ALERT = {
     id: A, name: 'Lab errors', description: '', enabled: true, revision: 3, channelIds: [], actions: [], subjectTemplate: null, bodyTemplate: null,
-    reAlertIntervalMs: null, maxAlerts: null, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null, windowMinutes: null }, createdAt: AT, updatedAt: AT,
+    reAlertIntervalMs: null, maxAlerts: null, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null }, createdAt: AT, updatedAt: AT,
   };
   const ROLE = { id: A, name: 'Night shift', description: 'Reads', permissions: ['channels:read'], admin: false, builtIn: false, holders: 0, revision: 4 };
   const leave = async (to = '/elsewhere'): Promise<void> => { await act(async () => { await router.navigate(to); }); };

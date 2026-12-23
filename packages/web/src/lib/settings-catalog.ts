@@ -1,12 +1,14 @@
 // The Settings page is built from this list: a new setting needs one entry here.
 
-import { SETTING_TYPE, type SettingType } from '@galvanigraph/core-models';
+import { isQueueCheckSeconds, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, SETTING_TYPE, type SettingType } from '@galvanigraph/core-models';
 import { humanize } from './format.js';
 
-export type SettingCheck = 'port' | 'email' | 'cron' | 'retentionYears';
+export type SettingCheck = 'port' | 'email' | 'cron' | 'retentionYears' | 'queueCheckSeconds';
 
 /** The least audit retention, in years (D-312). The database function enforces it too. */
 export const MIN_AUDIT_RETENTION_YEARS = 6;
+
+const QUEUE_CHECK_RANGE = `from ${String(QUEUE_CHECK_SECONDS.min)} to ${QUEUE_CHECK_SECONDS.max.toLocaleString('en-US')}`;
 
 export interface SettingField {
   readonly key: string;
@@ -51,6 +53,19 @@ export const SETTING_SECTIONS: readonly SettingSection[] = [
       { key: 'smtp.from', label: 'From address', help: 'The sender address on every email.', check: 'email', placeholder: 'galvanigraph@hospital.example' },
       { key: 'smtp.auth_user', label: 'Username', help: 'Leave empty if the server does not need a sign-in.' },
       { key: 'smtp.auth_pass', label: 'Password', help: 'Write-only: once saved it is never shown again. Type a new one to replace it.' },
+    ],
+  },
+  {
+    id: 'alerts',
+    label: 'Alerts',
+    intro: 'How the server checks what alerts watch.',
+    fields: [
+      {
+        key: QUEUE_CHECK_SETTING,
+        label: 'Check queues every (seconds)',
+        help: `How often the queues are read for alerts on them, ${QUEUE_CHECK_RANGE}. An alert fires at a check, so a long time between them makes it late. A change is used after the next check.`,
+        check: 'queueCheckSeconds',
+      },
     ],
   },
   {
@@ -177,6 +192,7 @@ function checkNumber(value: string, check: SettingCheck | undefined): string | n
   if (check === 'retentionYears') {
     return Number.isInteger(n) && n >= MIN_AUDIT_RETENTION_YEARS && n <= 999 ? null : `Enter whole years, at least ${String(MIN_AUDIT_RETENTION_YEARS)}.`;
   }
+  if (check === 'queueCheckSeconds') return isQueueCheckSeconds(value) ? null : `Enter whole seconds, ${QUEUE_CHECK_RANGE}.`;
   if (check !== 'port') return null;
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? null : 'Enter a port from 1 to 65535.';
 }
