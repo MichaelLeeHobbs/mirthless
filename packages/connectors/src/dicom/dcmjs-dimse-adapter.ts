@@ -22,6 +22,7 @@ import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData
 import { DatasetStream } from './dataset-stream.js';
 import { fileHeader, imageUids, MAX_UID_LENGTH, readableDataset, startsWithFileMeta } from './dicom-file.js';
 import { makeDirectory, syncDirectory } from './durable-file.js';
+import { copyName } from './image-copy.js';
 import './library-setup.js';
 
 const { Server, Scp, Dataset, Implementation, constants, responses } = pkg;
@@ -181,7 +182,7 @@ const MAX_COPIES = 100;
  */
 async function claimFileName(dir: string, uid: string): Promise<string> {
   for (let n = 1; n <= MAX_COPIES; n++) {
-    const filePath = path.join(dir, n === 1 ? `${uid}.dcm` : `${uid}_${String(n)}.dcm`);
+    const filePath = path.join(dir, copyName(`${uid}.dcm`, n));
     try {
       await (await fs.open(filePath, 'wx')).close();
       return filePath;
