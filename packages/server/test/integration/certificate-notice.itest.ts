@@ -40,7 +40,8 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
   });
 
   afterEach(async () => {
-    for (const { key, value } of smtp) await mods.pool.query('UPDATE system_settings SET value = $2 WHERE key = $1', [key, value]);
+    await mods.pool.query("DELETE FROM system_settings WHERE key IN ('smtp.host', 'smtp.ca_cert_id') AND NOT key = ANY($1)", [smtp.map(({ key }) => key)]);
+    for (const { key, value } of smtp) await setting(key, value);
     for (const id of alerts.splice(0)) await AlertService.delete(id);
     for (const id of channels.splice(0)) await deleteTestChannel(mods, id);
     await mods.pool.query('DELETE FROM certificates WHERE id = ANY($1)', [certificates.splice(0)]);
@@ -58,12 +59,16 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
     return rows[0]!.id;
   }
 
+  const setting = (key: string, value: string | null): Promise<unknown> =>
+    mods.pool.query("INSERT INTO system_settings (key, value, category) VALUES ($1, $2, 'smtp') ON CONFLICT (key) DO UPDATE SET value = excluded.value", [key, value]);
+
   const expiresIn = (id: string, ms: number): Promise<unknown> => mods.pool.query('UPDATE certificates SET not_after = $2 WHERE id = $1', [id, new Date(Date.now() + ms)]);
 
   async function deployed(name: string, destinations: readonly Destination[], source: Partial<Destination> = {}): Promise<string> {
     const id = randomUUID();
     await insertTestChannel(mods, id);
     channels.push(id);
+    await mods.pool.query('UPDATE channels SET enabled = true WHERE id = $1', [id]);
     const saved = unwrap(await Records.loadSaved(id));
     const channel = {
       ...saved.channel, name,
@@ -231,15 +236,16 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
   it('tells an alert on every channel, and no other, of the CA of the alert email', async () => {
     const id = await certificate('mail-ca', DAY);
     const lab = await deployed('Lab', []);
-    const set = (key: string, value: string): Promise<unknown> => mods.pool.query('UPDATE system_settings SET value = $2 WHERE key = $1', [key, value]);
-    await set('smtp.ca_cert_id', id);
-    await set('smtp.host', '');
+    await setting('smtp.ca_cert_id', id);
+    await setting('smtp.host', '');
     const all = await alertFor([]);
     expect(await toldOf(all)).not.toContain(id);
-    await set('smtp.host', 'mail.example.test');
+    await setting('smtp.host', 'mail.example.test');
 
-    expect(await toldOf(await alertFor([lab]))).toEqual([]);
-    const notice = (await told(all)).find(({ certificateId }) => certificateId === id);
+    await alertFor([lab]);
+    const due = unwrap(await Notices.takeDue(Date.now(), () => false)).filter(({ notice }) => notice.certificateId === id);
+    expect(due.map(({ alert }) => alert.id)).toEqual([all.id]);
+    const notice = due[0]?.notice;
     expect(notice?.text).toBe(`${notice?.summary ?? ''}. It is used by the alert email of this server. ${EMAIL_FIRST}.`);
     expect(notice?.usedBy).toEqual({ ids: '', names: 'the alert email of this server' });
   });
@@ -247,7 +253,8 @@ describeIntegration('SEC-CRT-02: what an alert is told of the certificates (#204
   it('puts the alert email first where channels use its CA too, as the CA cannot be replaced before', async () => {
     const id = await certificate('house-ca', DAY);
     const lab = await deployed('Lab', [httpsTo(id)]);
-    await mods.pool.query("UPDATE system_settings SET value = CASE key WHEN 'smtp.host' THEN 'mail.example.test' ELSE $1 END WHERE key IN ('smtp.host', 'smtp.ca_cert_id')", [id]);
+    await setting('smtp.ca_cert_id', id);
+    await setting('smtp.host', 'mail.example.test');
 
     const [notice] = await told(await alertFor([lab]));
 
