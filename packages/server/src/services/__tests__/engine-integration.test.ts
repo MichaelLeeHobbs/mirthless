@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { DestScriptRunner, ScriptRunner } from '@galvanigraph/connectors';
 import { bundleOf } from '../../../test/deployment-bundle.js';
+import { startedAsReal } from '../../../test/started-script.js';
 import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const mockAlertManager = {
@@ -38,7 +39,7 @@ const mockSandboxExecute = vi.fn().mockResolvedValue({
 const mockSandboxDispose = vi.fn();
 const MockProcessSandboxExecutor = vi.fn().mockImplementation(function () {
   return {
-    execute: mockSandboxExecute,
+    execute: startedAsReal(mockSandboxExecute),
     dispose: mockSandboxDispose,
   };
 });

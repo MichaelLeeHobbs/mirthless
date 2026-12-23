@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { bundleOf } from '../../../test/deployment-bundle.js';
+import { startedAsReal } from '../../../test/started-script.js';
 
 const mockAlertManager = {
   loadAlerts: vi.fn(),
@@ -43,7 +44,7 @@ const mockSandboxExecute = vi.fn().mockResolvedValue({
 const mockSandboxDispose = vi.fn();
 const MockProcessSandboxExecutor = vi.fn().mockImplementation(function () {
   return {
-    execute: mockSandboxExecute,
+    execute: startedAsReal(mockSandboxExecute),
     dispose: mockSandboxDispose,
   };
 });
