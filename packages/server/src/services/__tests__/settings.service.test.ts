@@ -265,6 +265,14 @@ describe('SettingsService', () => {
     expect(mockTransaction).toHaveBeenCalledTimes(taken ? 1 : 0);
   });
 
+  it.each([['our-ca', false], ['-----BEGIN PRIVATE KEY-----', false], ['0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f', true], ['', true]])('takes "%s" as the CA of the mail server: %s, and does not repeat it (#870)', async (value, taken) => {
+    mockTransaction.mockClear();
+    const saved = await SettingsService.upsert({ key: 'smtp.ca_cert_id', value });
+
+    if (!taken) expect(saved.error).toMatchObject({ code: 'INVALID_INPUT', message: 'smtp.ca_cert_id must be the id of a stored certificate' });
+    expect(mockTransaction).toHaveBeenCalledTimes(taken ? 1 : 0);
+  });
+
   describe('bulkUpsert', () => {
     it('upserts multiple settings in transaction', async () => {
       const row1 = makeSettingRow();

@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { UpsertSettingInput } from '@galvanigraph/core-models';
+import { CA_PEM, CERT_FOR_ANOTHER_ADDRESS } from '../../../connectors/src/__fixtures__/named-certs.js';
 import { describeIntegration, loadServerModules, WAIT, type ServerModules } from './_setup.js';
 
 const KEYS = ['smtp.host', 'smtp.ca_cert_id', 'smtp.auth_pass', 'smtp.from', 'smtp.port'] as const;
@@ -10,7 +11,9 @@ const KEYS = ['smtp.host', 'smtp.ca_cert_id', 'smtp.auth_pass', 'smtp.from', 'sm
 describeIntegration('the stored SMTP password (real Postgres)', () => {
   let mods: ServerModules;
   let Settings: typeof import('../../src/services/settings.service.js').SettingsService;
+  let Certificates: typeof import('../../src/services/certificate.service.js').CertificateService;
   const users: string[] = [];
+  const madeCas: string[] = [];
   let before: Array<{ key: string; value: string | null; type: string; description: string | null; category: string | null }> = [];
 
   const setting = (key: string, value: string | null, type: UpsertSettingInput['type'] = 'string'): UpsertSettingInput =>
@@ -22,6 +25,13 @@ describeIntegration('the stored SMTP password (real Postgres)', () => {
   async function storedPassword(): Promise<string | null | undefined> {
     const { rows } = await mods.pool.query<{ value: string | null }>("SELECT value FROM system_settings WHERE key = 'smtp.auth_pass'");
     return rows[0]?.value;
+  }
+
+  async function madeCa(): Promise<string> {
+    const made = await Certificates.create({ name: `itest-870-${randomUUID().slice(0, 8)}`, description: '', type: 'CA', certificatePem: CA_PEM });
+    if (!made.ok) throw made.error;
+    madeCas.push(made.value.id);
+    return made.value.id;
   }
 
   async function expectWaiting(n: number): Promise<void> {
@@ -43,6 +53,7 @@ describeIntegration('the stored SMTP password (real Postgres)', () => {
   beforeAll(async () => {
     mods = await loadServerModules();
     ({ SettingsService: Settings } = await import('../../src/services/settings.service.js'));
+    ({ CertificateService: Certificates } = await import('../../src/services/certificate.service.js'));
     before = (await mods.pool.query<(typeof before)[number]>('SELECT key, value, type, description, category FROM system_settings WHERE key = ANY($1)', [KEYS])).rows;
   });
 
@@ -55,19 +66,20 @@ describeIntegration('the stored SMTP password (real Postgres)', () => {
 
   afterAll(async () => {
     await putBack();
+    await mods.pool.query('DELETE FROM certificates WHERE id = ANY($1::uuid[])', [madeCas]);
     await mods.pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [users]);
     await mods.pool.end();
   });
 
   it.each([
-    ['one save', () => Settings.upsert(host('evil.example.test'))],
-    ['a bulk save', () => Settings.bulkUpsert([setting('smtp.from', 'a@example.test'), host('evil.example.test')])],
+    ['a save of another host', () => Settings.upsert(host('evil.example.test'))],
+    ['a bulk save of another host', () => Settings.bulkUpsert([setting('smtp.from', 'a@example.test'), host('evil.example.test')])],
     ['a bulk save that also sends the old host', () => Settings.bulkUpsert([host('mail.example.test'), host('evil.example.test')])],
-    ['emptying it', () => Settings.upsert(host(''))],
-    ['deleting it', () => Settings.delete('smtp.host')],
-    ['a save of another CA, which says who that host is,', () => Settings.upsert(ca('0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f'))],
-    ['a bulk save that also sends the same host, and another CA,', () => Settings.bulkUpsert([host('mail.example.test'), ca('0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f')])],
-  ] as const)('is cleared when %s changes the host', async (_name, change) => {
+    ['emptying the host', () => Settings.upsert(host(''))],
+    ['deleting the host', () => Settings.delete('smtp.host')],
+    ['a save of a CA, which says who that host is', () => Settings.upsert(ca('0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f'))],
+    ['a bulk save of a CA that also sends the same host', () => Settings.bulkUpsert([host('mail.example.test'), ca('0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f')])],
+  ] as const)('is cleared by %s', async (_name, change) => {
     expect((await change()).ok).toBe(true);
 
     expect(await storedPassword()).toBe('');
@@ -79,6 +91,48 @@ describeIntegration('the stored SMTP password (real Postgres)', () => {
     expect((await Settings.upsert(host('evil.example.test'))).ok).toBe(true);
 
     expect(await storedPassword()).toBe('');
+  });
+
+  it.each([
+    ['a save of another', () => Settings.upsert(ca('1c6d2e2f-8d54-4b66-8a1f-2b3c4d5e6f70'))],
+    ['emptying it', () => Settings.upsert(ca(''))],
+    ['deleting it', () => Settings.delete('smtp.ca_cert_id')],
+  ] as const)('is cleared when %s changes a stored CA', async (_name, change) => {
+    expect((await Settings.bulkUpsert([ca('0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f'), password('hunter2')])).ok).toBe(true);
+
+    expect((await change()).ok).toBe(true);
+
+    expect(await storedPassword()).toBe('');
+  });
+
+  it('is kept when a CA setting that is empty is deleted', async () => {
+    expect((await Settings.upsert(ca(''))).ok).toBe(true);
+
+    expect((await Settings.delete('smtp.ca_cert_id')).ok).toBe(true);
+
+    expect(await storedPassword()).toBe('hunter2');
+  });
+
+  it.each([
+    ['another certificate', CERT_FOR_ANOTHER_ADDRESS],
+    ['a second certificate after the first', `${CA_PEM}\n${CERT_FOR_ANOTHER_ADDRESS}`],
+  ])('is not sent to a server that %s, put under the id of the CA, vouches for (#870)', async (_what, pem) => {
+    const id = await madeCa();
+    expect((await Settings.bulkUpsert([ca(id.toUpperCase()), password('hunter2')])).ok).toBe(true);
+
+    expect(await Certificates.update(id, { certificatePem: pem })).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
+
+    expect(await Certificates.getById(id)).toMatchObject({ ok: true, value: { certificatePem: CA_PEM } });
+    expect(await storedPassword()).toBe('hunter2');
+  });
+
+  it('does not stop a change of that certificate that keeps its text, nor one while no password is saved', async () => {
+    const id = await madeCa();
+    expect((await Settings.bulkUpsert([ca(id), password('hunter2')])).ok).toBe(true);
+
+    expect(await Certificates.update(id, { description: 'edited', certificatePem: CA_PEM.replaceAll('\n', '\r\n') })).toMatchObject({ ok: true });
+    expect((await Settings.upsert(password(''))).ok).toBe(true);
+    expect(await Certificates.update(id, { certificatePem: CERT_FOR_ANOTHER_ADDRESS })).toMatchObject({ ok: true });
   });
 
   it.each([

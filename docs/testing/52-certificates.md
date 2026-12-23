@@ -52,6 +52,7 @@ expiry of certificates and key pairs used to secure connectors.
 | 21 | PEM loading state | Immediately after opening Edit | Certificate PEM field disabled with "Loading..." until detail loads | |
 | 22 | Rename | Change Name, click Update | Row name updates in the list | |
 | 23 | Replace PEM | Paste a different valid PEM, Update | Subject/Issuer/Expiry re-parse to match the new PEM | |
+| 23a | Replace the CA of alert email | With the certificate picked as Trust CA on the Settings page and an SMTP password saved, paste a different valid PEM, Update | Error that says to add the new CA as a certificate of its own; existing row unchanged | |
 | 24 | Replace with invalid PEM | Paste an unparseable PEM, Update | "Invalid PEM certificate" error; dialog stays open; existing row unchanged | |
 | 24a | Edit keeps the key | On a certificate with a private key, change only Description, Update | Private Key column still says Stored | |
 | 24b | Remove the key | On the same certificate, Edit, "Remove Private Key", "Remove Key" | The dialog stays open and says "No private key is stored."; the column says None | |

@@ -4,3 +4,4 @@
 
 - The setting appears once the seed has run. With `SEED_ON_START=false`, add it with `PUT /api/v1/settings/smtp.ca_cert_id`.
 - Changing it clears the saved password, so type it again in the same save. A script that sets the settings one at a time must set `smtp.host` and `smtp.ca_cert_id` before `smtp.auth_pass`.
+- To renew that CA, store the new one as a certificate of its own and pick it. Replacing the text of the one in use is refused while a password is saved.

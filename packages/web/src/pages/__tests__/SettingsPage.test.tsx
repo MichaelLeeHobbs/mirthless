@@ -25,12 +25,14 @@ const SETTINGS = [
   setting('custom.retry_limit', '3', 'number', 'custom'),
 ];
 
+let stored: readonly Record<string, unknown>[] = SETTINGS;
+
 vi.mock('../../hooks/use-permissions.js', () => ({
   usePermissions: () => ({ has: (p: string) => granted.includes(p) }),
 }));
 
 vi.mock('../../hooks/use-settings.js', () => ({
-  useSettings: () => ({ data: SETTINGS, isLoading: false, error: null, isFetching: false, refetch }),
+  useSettings: () => ({ data: stored, isLoading: false, error: null, isFetching: false, refetch }),
   useBulkUpsertSettings: () => ({ mutateAsync: bulkMutate }),
 }));
 
@@ -55,6 +57,7 @@ const saveBar = (): HTMLElement | null => screen.queryByRole('region', { name: '
 const lastNotice = (): string | undefined => useNotificationStore.getState().notifications.at(-1)?.message;
 
 beforeEach(() => {
+  stored = SETTINGS;
   bulkMutate.mockReset().mockResolvedValue([]);
   scheduleMutate.mockReset().mockResolvedValue({});
   refetch.mockReset().mockResolvedValue({});
@@ -136,6 +139,7 @@ describe('SettingsPage', () => {
   it('picks the CA of the mail server from the certificate store, and says that the saved password goes (#870)', async () => {
     renderPage();
     fireEvent.mouseDown(field('Trust CA'));
+    expect(screen.getByRole('listbox', { name: 'Trust CA' })).toBeTruthy();
     fireEvent.click(screen.getByRole('option', { name: 'Hospital CA' }));
     expect(field('Trust CA').value).toBe('Hospital CA');
     expect(field('Password').placeholder).toBe('Cleared when you save. Type it again.');
@@ -147,7 +151,9 @@ describe('SettingsPage', () => {
   });
 
   it('shows the CA but does not let a reader change it', () => {
+    stored = SETTINGS.map((s) => (s['key'] === 'smtp.ca_cert_id' ? { ...s, value: 'ca-1' } : s));
     renderPage(['settings:read']);
+    expect(field('Trust CA').value).toBe('Hospital CA');
     expect(field('Trust CA').disabled).toBe(true);
   });
 

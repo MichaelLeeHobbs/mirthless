@@ -1,7 +1,7 @@
 import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
-import { isQueueCheckSeconds, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, type UpsertSettingInput } from '@galvanigraph/core-models';
+import { idSchema, isQueueCheckSeconds, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, type UpsertSettingInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
@@ -42,7 +42,8 @@ function toReadDetail(row: typeof systemSettings.$inferSelect): SettingDetail {
 }
 
 /** They say which server gets the password: the CA is who may vouch for the host. */
-const SMTP_SERVER: readonly string[] = ['smtp.host', 'smtp.ca_cert_id'];
+const SMTP_CA = 'smtp.ca_cert_id';
+const SMTP_SERVER: readonly string[] = ['smtp.host', SMTP_CA];
 const SMTP_PASSWORD = 'smtp.auth_pass';
 
 /**
@@ -75,6 +76,19 @@ async function clearPasswordOfChangedServer(tx: DbTransaction, inputs: readonly 
   return clearPassword(tx);
 }
 
+/**
+ * For a change of a stored certificate: another one under the id that the setting names changes who may vouch for the
+ * mail server, and leaves the setting as it is (D-598). Refused and not cleared, or a renewed CA would end alert email
+ * without a word.
+ */
+export async function refuseForAlertEmail(tx: DbTransaction, certificateId: string): Promise<void> {
+  await lockSmtp(tx, [SMTP_CA]);
+  const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [SMTP_CA, SMTP_PASSWORD]));
+  const stored = new Map(rows.map((row) => [row.key, row.value]));
+  if (!stored.get(SMTP_PASSWORD) || stored.get(SMTP_CA)?.toLowerCase() !== certificateId.toLowerCase()) return;
+  throw new ServiceError('CONFLICT', 'Alert email signs in to the mail server that this CA vouches for. Add the new CA as a certificate of its own, then pick it as Trust CA on the Settings page and type the password again');
+}
+
 /** Drizzle skips what is undefined: a stored setting keeps it, a new one takes the column's default. */
 async function upsertRow(tx: DbTransaction, input: UpsertSettingInput): Promise<SettingDetail> {
   const { key, value, type, description, category } = input;
@@ -98,9 +112,16 @@ function refuseBadQueueCheck(inputs: readonly UpsertSettingInput[]): void {
   throw new ServiceError('INVALID_INPUT', `${QUEUE_CHECK_SETTING} must be whole seconds from ${String(QUEUE_CHECK_SECONDS.min)} to ${String(QUEUE_CHECK_SECONDS.max)}`);
 }
 
+/** The text would be repeated in the error of each alert email, where a pasted key would be shown. */
+function refuseBadCa(inputs: readonly UpsertSettingInput[]): void {
+  if (inputs.every(({ key, value }) => key !== SMTP_CA || !value || idSchema.safeParse(value).success)) return;
+  throw new ServiceError('INVALID_INPUT', `${SMTP_CA} must be the id of a stored certificate`);
+}
+
 async function saveAll(inputs: readonly UpsertSettingInput[]): Promise<{ readonly detail: readonly SettingDetail[]; readonly cleared: boolean; readonly schedule: PrunerSchedule | null }> {
   refuseMasked(inputs);
   refuseBadQueueCheck(inputs);
+  refuseBadCa(inputs);
   const keys = inputs.map((i) => i.key);
   const { value, schedule } = await changeSettings(keys, async (tx) => {
     await lockSmtp(tx, keys);

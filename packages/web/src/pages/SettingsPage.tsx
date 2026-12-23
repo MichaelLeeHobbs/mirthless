@@ -54,7 +54,7 @@ function SettingRow({ setting, value, edited, error, placeholder, canWrite, onCh
     >
       <Box sx={{ minWidth: 0 }}>
         <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
-          <Typography variant="subtitle2" component="label" htmlFor={id}>{field.label}</Typography>
+          <Typography variant="subtitle2" component="label" id={`${id}-label`} htmlFor={id}>{field.label}</Typography>
           {edited ? <Typography variant="caption" sx={{ color: 'primary.main', fontWeight: 600 }}>Edited</Typography> : null}
         </Box>
         {help ? <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.25 }}>{help}</Typography> : null}
