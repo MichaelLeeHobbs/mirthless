@@ -19,15 +19,16 @@ const MAP_LABEL: Readonly<Record<MapperTargetMap, string>> = {
   RESPONSE: 'Response map ($r)',
 };
 
-interface MapperStepFieldsProps {
+interface FieldStepFieldsProps {
   readonly step: TransformerStepFormValues;
   readonly onChange: (updates: Partial<TransformerStepFormValues>) => void;
 }
 
 const FIELD = { flex: '1 1 220px' } as const;
 
-/** A field of the message into a map variable. */
-export function MapperStepFields({ step, onChange }: MapperStepFieldsProps): ReactNode {
+/** A field of the message into a map variable, or into a field of the message that goes out. */
+export function FieldStepFields({ step, onChange }: FieldStepFieldsProps): ReactNode {
+  const Target = step.type === 'MAPPER' ? MapTarget : MessageTarget;
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
       <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
@@ -49,28 +50,48 @@ export function MapperStepFields({ step, onChange }: MapperStepFieldsProps): Rea
           sx={FIELD}
         />
       </Box>
-      <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-        <TextField
-          label="Variable"
-          value={step.targetField}
-          onChange={(e) => { onChange({ targetField: e.target.value }); }}
-          size="small"
-          placeholder="e.g. patientId"
-          sx={FIELD}
-        />
-        <TextField
-          label="Save in"
-          value={step.targetMap}
-          onChange={(e) => { onChange({ targetMap: e.target.value as MapperTargetMap }); }}
-          select
-          size="small"
-          sx={FIELD}
-        >
-          {Object.values(MAPPER_TARGET_MAP).map((map) => <MenuItem key={map} value={map}>{MAP_LABEL[map]}</MenuItem>)}
-        </TextField>
-      </Box>
+      <Target step={step} onChange={onChange} />
       <Replacements replacements={step.replacements} onChange={(replacements) => { onChange({ replacements }); }} />
     </Box>
+  );
+}
+
+function MapTarget({ step, onChange }: FieldStepFieldsProps): ReactNode {
+  return (
+    <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
+      <TextField
+        label="Variable"
+        value={step.targetField}
+        onChange={(e) => { onChange({ targetField: e.target.value }); }}
+        size="small"
+        placeholder="e.g. patientId"
+        sx={FIELD}
+      />
+      <TextField
+        label="Save in"
+        value={step.targetMap}
+        onChange={(e) => { onChange({ targetMap: e.target.value as MapperTargetMap }); }}
+        select
+        size="small"
+        sx={FIELD}
+      >
+        {Object.values(MAPPER_TARGET_MAP).map((map) => <MenuItem key={map} value={map}>{MAP_LABEL[map]}</MenuItem>)}
+      </TextField>
+    </Box>
+  );
+}
+
+function MessageTarget({ step, onChange }: FieldStepFieldsProps): ReactNode {
+  return (
+    <TextField
+      label="Target field"
+      value={step.targetField}
+      onChange={(e) => { onChange({ targetField: e.target.value }); }}
+      size="small"
+      placeholder="e.g. PID.5.1"
+      helperText="A path in the message that goes out, which is made from the outbound template if there is one. Number a segment or field that repeats, as in OBX[2].5.1, or the message fails"
+      fullWidth
+    />
   );
 }
 

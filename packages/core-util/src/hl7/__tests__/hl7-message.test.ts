@@ -703,6 +703,32 @@ describe('find', () => {
   it('refuses what is no path', () => {
     expect(() => message.find('nope')).toThrow('Invalid HL7 path');
   });
+
+  it('counts a numbered repetition over all the segments when none is numbered', () => {
+    const results = Hl7Message.parse('MSH|^~\\&|LAB\rOBX|1|TX|N||4~\rOBX|2|TX|N\rOBX|3|TX|N||\rOBX|4|TX|N||a~b');
+    expect([1, 2, 3, 4, 5, 6].map((at) => results.find(`OBX.5[${String(at)}].1`))).toEqual(['4', undefined, undefined, 'a', 'b', undefined]);
+  });
+});
+
+describe('getRepetitionCount', () => {
+  const message = Hl7Message.parse('MSH|^~\\&|LAB\rPID|1||1^^^A~2~|\rOBX|1|TX|N||4~5\rOBX|2|TX|N\rOBX|3|TX|N||');
+
+  it.each([
+    ['PID.3', 3], ['PID.1', 1], ['PID.2', 1], ['PID.4', 1], ['PID.5', 0], ['NK1.2', 0], ['OBX.5', 3], ['OBX[1].5', 2], ['OBX[2].5', 0], ['OBX[3].5', 1], ['OBX[4].5', 0],
+    ['MSH.1', 1], ['MSH.2', 1], ['MSH.3', 1], ['MSH.4', 0], ['PID.3[2].1', 3],
+  ])('%s has %i', (path, count) => {
+    expect(message.getRepetitionCount(path)).toBe(count);
+  });
+
+  it('counts an empty field that a write to a later one made', () => {
+    const written = Hl7Message.parse('MSH|^~\\&|LAB\rPID|1');
+    written.set('PID.5.1', 'DOE');
+    expect(written.getRepetitionCount('PID.4')).toBe(1);
+  });
+
+  it('refuses a path without a field', () => {
+    expect(() => message.getRepetitionCount('PID')).toThrow('"PID" names no field');
+  });
 });
 
 describe('getRaw', () => {

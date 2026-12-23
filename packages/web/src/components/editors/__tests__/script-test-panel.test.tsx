@@ -6,7 +6,7 @@ import type { ScriptTestResult } from '@galvanigraph/core-models';
 import { lightTheme } from '../../../styles/theme.js';
 import { ScriptTestPanel } from '../ScriptTestPanel.js';
 import { ScriptEditor } from '../ScriptEditor.js';
-import { ScriptDataTypeContext, ScriptTestSampleContext } from '../script-context.js';
+import { ChannelMessagesContext, OutboundTemplateContext, ScriptTestSampleContext } from '../script-context.js';
 import { api } from '../../../api/client.js';
 
 afterEach(() => { cleanup(); });
@@ -70,7 +70,7 @@ describe('ScriptTestPanel', () => {
 });
 
 describe('ScriptEditor test run button', () => {
-  const sample = { channelId: undefined, sample: '', setSample: vi.fn(), dataTypeProperties: {}, destinations: [], mayRun: true, refusal: '' };
+  const sample = { channelId: undefined, sample: '', setSample: vi.fn(), destinations: [], mayRun: true, refusal: '' };
 
   it('is off, with the reason, where the server would refuse the run', () => {
     wrap(
@@ -96,16 +96,45 @@ describe('ScriptEditor test run button', () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({ success: true, data: BASE });
     const dataTypeProperties = { delimited: { columnDelimiter: '|' } };
     wrap(
-      <ScriptDataTypeContext.Provider value="DELIMITED">
-        <ScriptTestSampleContext.Provider value={{ ...sample, sample: '1|a\n', dataTypeProperties }}>
+      <ChannelMessagesContext.Provider value={{ received: { dataType: 'DELIMITED', properties: dataTypeProperties }, routed: { dataType: 'RAW', properties: {} } }}>
+        <ScriptTestSampleContext.Provider value={{ ...sample, sample: '1|a\n' }}>
           <ScriptEditor value="return true;" onChange={vi.fn()} testKind="filter" />
         </ScriptTestSampleContext.Provider>
-      </ScriptDataTypeContext.Provider>,
+      </ChannelMessagesContext.Provider>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Test run' }));
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     await waitFor(() => { expect(post).toHaveBeenCalledOnce(); });
     expect(post).toHaveBeenCalledWith('/scripts/test-run', expect.objectContaining({ dataType: 'DELIMITED', sample: '1|a\n', dataTypeProperties }));
+    post.mockRestore();
+  });
+
+  const received = { dataType: 'HL7V2', properties: { hl7: { hexCodePoints: true } } };
+  const routed = { dataType: 'JSON', properties: {} };
+  const template = { dataType: 'XML', content: '<a/>', properties: {} };
+  it.each([
+    ['source filter or transformer', 'SOURCE_FILTER_TRANSFORMER', received, template],
+    ['destination filter or transformer', 'DESTINATION_FILTER_TRANSFORMER', routed, template],
+    ['JavaScript destination', 'DESTINATION_DISPATCHER', template, undefined],
+    ['response transformer', 'DESTINATION_RESPONSE_TRANSFORMER', received, undefined],
+    ['postprocessor', 'CHANNEL_POSTPROCESSOR', routed, undefined],
+    ['preprocessor', 'CHANNEL_PREPROCESSOR', received, undefined],
+  ])('runs the script of a %s with the message the engine gives it', async (_what, templateContext, msg, outboundTemplate) => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ success: true, data: BASE });
+    wrap(
+      <ChannelMessagesContext.Provider value={{ received, routed }}>
+        <OutboundTemplateContext.Provider value={template}>
+          <ScriptTestSampleContext.Provider value={sample}>
+            <ScriptEditor value="return true;" onChange={vi.fn()} testKind="script" surface={{ templateContext }} />
+          </ScriptTestSampleContext.Provider>
+        </OutboundTemplateContext.Provider>
+      </ChannelMessagesContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Test run' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => { expect(post).toHaveBeenCalledOnce(); });
+    const sent = post.mock.calls[0]![1] as Record<string, unknown>;
+    expect([sent['dataType'], sent['dataTypeProperties'], sent['outboundTemplate']]).toEqual([msg.dataType, msg.properties, outboundTemplate]);
     post.mockRestore();
   });
 

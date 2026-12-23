@@ -180,7 +180,8 @@ describe('a Mapper step of an expression becomes a JavaScript step', () => {
     ["msg['PID']['PID.3'][5]['PID.3.1'].toString() + '!'", 'none'],
     ["msg['ZZ1']['ZZ1.1']['ZZ1.1.1'].toString() + '!'", '!'],
     ["msg['PID']['PID.7']['PID.7.1'].toString().substring(0, 4)", '1980'],
-    ["msg['PID']['PID.3'][0]['PID.3.1'].toString().split('-')[1]", null],
+    ["msg['PID']['PID.3'][0]['PID.3.1'].toString().split('-')[1]", '45'],
+    ["msg['PID']['PID.30'][0]['PID.30.1'].toString() + '!'", 'none'],
     ["msg['PID']['PID.7']['PID.7.1'].toString().split('0')[9]", 'none'],
     ["msg['PID']['PID.7']['PID.7.1'].toString().replace(/0/g, '_').toLowerCase()", '198__1_2'],
     ["msg['PID']['PID.8']['PID.8.1'].toString() == 'M' ? 'male' : 'other'", 'male'],
@@ -209,6 +210,12 @@ describe('a Mapper step of an expression becomes a JavaScript step', () => {
   it('for a default value that is an expression', async () => {
     const defaultValue = "msg['PID']['PID.5']['PID.5.2'].toString()";
     expect(await mapped({ mapping: "msg['PID']['PID.30']['PID.30.1'].toString()", defaultValue })).toBe('JOHN');
+  });
+
+  it('whose default value fails, also when it is not needed, fails the message as in Mirth', async () => {
+    const defaultValue = "msg['OBX'][7]['OBX.5']['OBX.5.1'].toString()";
+    await expect(mapped({ mapping: PATIENT, defaultValue })).rejects.toThrow('The message has not all that');
+    await expect(mapped({ mapping: "''", defaultValue })).rejects.toThrow('The message has not all that');
   });
 
   it.each([["$c('gone')", ''], ['null', ''], ["$c('gone') + '!'", 'null!']])('whose default value %s is no text, as Mirth does', async (defaultValue, expected) => {
@@ -314,7 +321,6 @@ describe('a Mapper step with no equivalent holds the channel, with the reason, a
     ["msg['PID']['PID.5'].toString()", 'not one value of an HL7 message'],
     ["msg['PID'].toString()", 'not one value of an HL7 message'],
     ["msg['PID']['PID.5'][0][0]['PID.5.1'].toString()", 'not one value of an HL7 message'],
-    ["msg['PID']['PID.3'][0]['PID.3.1'].toString() + 'x'", 'by the index of its first repetition'],
     ["msg['PID']['PID.8']['PID.8.1'] == ''", 'as XML'],
     ["msg['PID']['PID.8']['PID.8.1'] === 'M'", 'as XML'],
     ["msg['PID']['PID.8']['PID.8.1'] ? 'a' : 'b'", 'as XML'],
@@ -368,25 +374,6 @@ describe('a Mapper step with no equivalent holds the channel, with the reason, a
     expect(sourceSteps(step)[0]).toMatchObject({ enabled: false, script: expect.stringContaining('throw new Error') });
     const destination = convert({ destinationEnabled: false, destination: { steps: mapperXml({ mapping: 'msg' }) } });
     expect(destination.holds).toEqual({});
-  });
-});
-
-describe('an outbound template, which GalvaniGraph does not use,', () => {
-  const template = (text: string): string => `<outboundTemplate encoding="base64">${Buffer.from(text).toString('base64')}</outboundTemplate>`;
-  const hold = (whose: string): string => `Imported disabled from Mirth: ${whose} makes its message from an outbound template in Mirth, which GalvaniGraph does not use.`;
-
-  it.each([
-    ['the source', { source: { more: template('MSH|^~\\&|') } }, 'its source transformer'],
-    ['a destination', { destination: { more: template('MSH|^~\\&|') } }, 'the transformer of "Out"'],
-    ['a response transformer', { response: { more: template('MSH|^~\\&|') } }, 'the response transformer of "Out"'],
-    ['the source of an older Mirth, as plain text', { source: { more: '<outboundTemplate>MSH|</outboundTemplate>' } }, 'its source transformer'],
-  ])('holds the channel for %s, with no step as well', (_what, channel, whose) => {
-    expect(convert(channel).channels[0]).toMatchObject({ enabled: false, description: expect.stringContaining(hold(whose)) });
-  });
-
-  it('holds nothing when it is blank or its destination is disabled', () => {
-    expect(convert({ source: { more: template(' \n') } }).holds).toEqual({});
-    expect(convert({ destinationEnabled: false, destination: { more: template('MSH|') } }).holds).toEqual({});
   });
 });
 

@@ -5,7 +5,7 @@ import {
 import { type Hl7Path, numbered, parsePath } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
 import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
-import { type SegmentData, deleteAt, findValue, parseSegment, readFirst, readRaw, serializeSegment, writeAt } from './hl7-segment-data.js';
+import { type SegmentData, deleteAt, firstText, parseSegment, readFirst, readRaw, serializeSegment, valuesOf, writeAt } from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
   /** The sender writes a hex escape of 4, 8, 12… digits as Unicode code points (a channel's HL7 v2 setting, D-392). */
@@ -84,18 +84,28 @@ export class Hl7Message {
   /**
    * The first value that is not blank in the segments and repetitions the path does not number, as
    * encoded: `OBX.5.1` goes through every OBX, `OBX[2].5.1` through one. A component is whole,
-   * with its subcomponents.
+   * with its subcomponents. A repetition with a number, of a segment without one, is counted over all of them.
    */
   find(path: string): string | undefined {
     const p = parsePath(path, false);
     const only = numbered(path);
     if (p.field === undefined) return undefined;
+    return firstText(this.segmentsAt(p, only.segment).flatMap((segment) => valuesOf(segment, p, this._encoding)), p, only.repetition);
+  }
+
+  /**
+   * How many repetitions the field has, in every segment the path does not number. A field that is
+   * there but empty has one, and one past the end of its segment none.
+   */
+  getRepetitionCount(path: string): number {
+    const p = parsePath(path, false);
+    if (p.field === undefined) throw new Error(`"${path}" names no field`);
+    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + valuesOf(segment, p, this._encoding).length, 0);
+  }
+
+  private segmentsAt(p: Hl7Path, one: boolean): readonly SegmentData[] {
     const segments = this.segments.filter((segment) => segment['0'] === p.segment);
-    for (const segment of only.segment ? segments.slice(p.segmentIndex - 1, p.segmentIndex) : segments) {
-      const value = findValue(segment, p, only.repetition, this._encoding);
-      if (value !== undefined) return value;
-    }
-    return undefined;
+    return one ? segments.slice(p.segmentIndex - 1, p.segmentIndex) : segments;
   }
 
   /** Hex escapes (`\\X..\\`) decode in the charset MSH-18 names at the time of the call. */

@@ -33,7 +33,7 @@ function transformer(connectorId: string | null, steps: ChannelTransformerStepDe
 }
 
 function channelWith(parts: Pick<ChannelDetail, 'filters' | 'transformers'>): ChannelDetail {
-  return { filters: parts.filters, transformers: parts.transformers } as unknown as ChannelDetail;
+  return { ...parts, destinations: [] } as unknown as ChannelDetail;
 }
 
 describe('filterTransformerDataOf', () => {
@@ -73,6 +73,16 @@ describe('filterTransformerDataOf', () => {
     }));
 
     expect(data.sourceTransformerSteps).toEqual([{ enabled: true, type: 'MAPPER', script: null, ...fields }]);
+  });
+
+  it('has the outbound template of each transformer, and none for a blank one', () => {
+    const [source, blank] = [transformer(null, []), transformer(DEST, [])];
+    const data = filterTransformerDataOf({
+      ...channelWith({ filters: [], transformers: [{ ...source, outboundTemplate: 'to fill' }, { ...blank, outboundTemplate: ' ' }] }),
+      destinations: [{ id: DEST, enabled: true }],
+    } as unknown as ChannelDetail);
+
+    expect([...data.outboundTemplates]).toEqual([[null, expect.objectContaining({ content: 'to fill', dataType: 'RAW' })]]);
   });
 
   it('returns nothing for a channel with no filters or transformers', () => {

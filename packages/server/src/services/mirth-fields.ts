@@ -14,12 +14,12 @@ export type ValueKind = 'text' | 'java' | 'js' | 'list' | 'number' | 'other';
 export type Part = string | number;
 
 export interface FieldRead {
-  /** For a Mapper step; null when it has no path for the field. */
+  /** For a step with fields; null when it has no path for the field. */
   readonly path: string | null;
-  /** Null where only a Mapper step can read the field. */
+  /** Null for XML, which only a step with fields reads. */
   readonly script: string | null;
   readonly kind: ValueKind;
-  /** What must be in the message: without it Mirth's whole expression fails, and not only this field is empty. */
+  /** JavaScript conditions under which Mirth's whole expression fails, and not only this field is empty: something it names by a number is not there. */
   readonly requires?: readonly string[];
 }
 
@@ -50,23 +50,26 @@ export function isBelow(name: string, above: string): boolean {
 /**
  * The path of `['PID']['PID.3'][1]['PID.3.1']`, whose indexes count from 0 and a path's from 1.
  * Where Mirth's names match several fields it reads all of them, as XML; the path reads the first that has a value.
+ * `shortest` is how many names it has at least.
  */
-function hl7Path(parts: readonly Part[]): string | null {
+function hl7Path(parts: readonly Part[], shortest: 2 | 3): string | null {
   const levels = levelsOf(parts) ?? [];
   const [segment] = levels;
   const last = levels.at(-1);
   if (segment === undefined || last === undefined || !HL7_SEGMENT.test(segment.name)) return null;
   const isPath = levels.every(({ name, index }, depth) => (depth === 0 || isBelow(name, levels[depth - 1]!.name)) && (index === null || depth <= 1));
   // A field holds components, so it is XML in Mirth and not a value; the two that hold the delimiters are.
-  const isValue = levels.length === 3 || levels.length === 4 || last.name === 'MSH.1' || last.name === 'MSH.2';
+  const isValue = (levels.length >= shortest && levels.length <= 4) || last.name === 'MSH.1' || last.name === 'MSH.2';
   if (!isPath || !isValue) return null;
   return levels.map(({ name, index }, depth) =>
     `${depth === 0 ? name : name.slice(levels[depth - 1]!.name.length)}${index === null ? '' : `[${String(index + 1)}]`}`).join('');
 }
 
-/** The segments and repetitions a path names by index, as in `OBX[2]` and `PID.3[1]`. */
-function indexedParts(path: string): readonly string[] {
-  return [...path.matchAll(/\]/g)].map((end) => path.slice(0, end.index + 1));
+function hl7Requirements(name: string, path: string): readonly string[] {
+  return [...path.matchAll(/\[(\d+)\]/g)].map(({ index, 1: number }) => {
+    const numbered = path.slice(0, index);
+    return `${name}.${numbered.includes('.') ? 'getRepetitionCount' : 'getSegmentCount'}('${numbered}') < ${String(number)}`;
+  });
 }
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -88,10 +91,18 @@ function xmlPath(parts: readonly Part[]): string | null {
   return names.some((name) => /[:*]/.test(String(name))) ? null : dotted(['*', ...names]);
 }
 
-/** `['row'][1]['name']` of a Delimited message; without an index, the first row. */
-function rowRead(name: string, parts: readonly Part[]): FieldRead | null {
+/** `['row'][1]['name']` of a Delimited message. */
+function rowPlace(parts: readonly Part[]): { readonly index: number | null; readonly column: string } | null {
   const [row, index, column] = parts.length === 2 ? [parts[0], null, parts[1]] : parts;
   if (parts.length > 3 || row !== 'row' || typeof index === 'string' || index === undefined || typeof column !== 'string') return null;
+  return { index, column };
+}
+
+/** Without an index, the first row. */
+function rowRead(name: string, parts: readonly Part[]): FieldRead | null {
+  const place = rowPlace(parts);
+  if (place === null) return null;
+  const { index, column } = place;
   const read = `[${singleQuoted(column)}]`;
   // A row that is not there fails the expression in Mirth when it is named by its index.
   return { path: dotted([index ?? 0, column]), script: `(${name}${index === null ? '[0]?.' : `[${String(index)}]`}${read} ?? '').trim()`, kind: 'text' };
@@ -106,8 +117,8 @@ function columnRead(name: string, parts: readonly Part[]): FieldRead | null {
 }
 
 function hl7Read(name: string, parts: readonly Part[]): FieldRead | null {
-  const path = hl7Path(parts);
-  return path === null ? null : { path, script: `(${name}.find('${path}') ?? '').trim()`, kind: 'text', requires: indexedParts(path) };
+  const path = hl7Path(parts, 3);
+  return path === null ? null : { path, script: `(${name}.find('${path}') ?? '').trim()`, kind: 'text', requires: hl7Requirements(name, path) };
 }
 
 function xmlRead(_name: string, parts: readonly Part[]): FieldRead | null {
@@ -128,6 +139,36 @@ const READS: Readonly<Record<Exclude<MessageView['kind'], 'text' | 'unreadable'>
   rows: { read: rowRead, otherwise: 'which is not a column of a row' },
   xml: { read: xmlRead, otherwise: 'which has no path here' },
 };
+
+export interface FieldTarget {
+  /** For `fieldWrite`; null for a message that is text and set as a whole. */
+  readonly path: string | null;
+  /** Whether Mirth names a row without its number, which fails there when there are several. */
+  readonly isOnlyRow: boolean;
+}
+
+function rowTarget(parts: readonly Part[]): FieldTarget | null {
+  const place = rowPlace(parts);
+  const path = place === null ? null : dotted([place.index ?? 0, place.column]);
+  return path === null ? null : { path, isOnlyRow: place?.index === null };
+}
+
+const PATHS = {
+  hl7: (parts: readonly Part[]): string | null => hl7Path(parts, 2),
+  xml: xmlPath,
+  object: dotted,
+} as const;
+
+/** Where a value goes that Mirth assigns to a field, or why GalvaniGraph cannot put it there. */
+export function fieldTarget(view: MessageView, parts: readonly Part[], source: string): FieldTarget | string {
+  if (view.kind === 'unreadable') return view.why;
+  if (view.kind === 'text') return parts.length === 0 ? { path: null, isOnlyRow: false } : 'is a field of a message that is text here';
+  if (parts.length === 0) return 'is the whole message';
+  if (view.kind === 'row') return 'is a column of a row, which is no XML here';
+  if (view.kind === 'rows') return rowTarget(parts) ?? `is ${source}, which is not a column of a row`;
+  const path = PATHS[view.kind](parts);
+  return path === null ? `is ${source}, which is not one field of the message here` : { path, isOnlyRow: false };
+}
 
 /** A field as GalvaniGraph reads it, or why it cannot. `source` is the expression as Mirth has it. */
 export function fieldRead(name: string, view: MessageView, parts: readonly Part[], source: string): FieldRead | string {

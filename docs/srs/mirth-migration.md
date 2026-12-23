@@ -81,6 +81,8 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 | MIG-SET-07 | Message storage mode, encryption, content and attachment removal, initial state and custom metadata columns shall be imported as set in Mirth. | P1 | Test | Proposed |
 | MIG-SET-08 | Pruning shall be on after import only when it deletes nothing Mirth would have kept; otherwise it shall be off with Mirth's message age kept, and the preview shall say why. | P1 | Test | Proposed |
 | MIG-SET-09 | A Mapper step shall put the same value in the same map as in Mirth, but for the differences the capabilities page names: as a Mapper step where its fields say the same, otherwise as a script with the same meaning; where the import cannot read the step, it shall import the channel disabled and name the step and the reason. | P1 | Test | Proposed |
+| MIG-SET-10 | A transformer's outbound template shall come with the import and make the same message as in Mirth, but for the differences the capabilities page and D-521 name; where GalvaniGraph cannot build it, or would send a message unconverted that Mirth converts to another data type by itself, the import shall give the channel disabled and name the transformer or destination and the reason. | P1 | Test | Proposed |
+| MIG-SET-11 | A Message Builder step shall set the same field to the same value as in Mirth, and fail the messages it fails there, but for the differences the capabilities page names; where the import cannot read the step, it shall import the channel disabled and name the step and the reason. | P1 | Test | Proposed |
 
 - MIG-SET-01: source: docs/user/capabilities.md rows for data types and "Process Batch on an HL7 v2 source"; D-254; D-257; D-258; scenarios S03, S19, S20, S21. Acknowledgement codes and texts are added under MIG-SAFE-01; docs/design/01-core-models.md lists HL7 v2 data type properties.
 - MIG-SET-02: source: docs/user/capabilities.md "JavaScript filter rules and transformer steps"; D-241; scenarios S03, S13. The response transformer is added under MIG-SAFE-01: docs/user/capabilities.md has the feature ("Response transformers and response modes") but no migration row for it.
@@ -91,6 +93,8 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 - MIG-SET-07: source: docs/user/capabilities.md "Storage mode, encryption and pruning" and "Custom metadata columns"; D-240; D-421 (encrypted attachments and columns, and content removed from filtered messages only, take the safer setting under MIG-SAFE-02); scenario S10.
 - MIG-SET-08: source: D-301; docs/user/capabilities.md "Storage mode, encryption and pruning".
 - MIG-SET-09: source: D-520; #800; docs/user/capabilities.md "Mapper transformer steps"; scenario S30.
+- MIG-SET-10: source: D-521; #801; docs/user/capabilities.md "Outbound template of a transformer or response transformer" and the row after it; scenario S31.
+- MIG-SET-11: source: D-522; #800; docs/user/capabilities.md "Message Builder transformer steps"; scenario S32.
 
 ## Scripts (SCR)
 

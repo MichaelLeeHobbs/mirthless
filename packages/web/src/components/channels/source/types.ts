@@ -42,8 +42,9 @@ export interface TransformerFormValues {
   readonly inboundDataType: string;
   readonly outboundDataType: string;
   readonly steps: readonly TransformerStepFormValues[];
-  // Not edited in the UI, but a Mirth import can set them: carried through load→save so saving does not strip them.
+  /** Not edited in the UI, but an import can set it: carried through load→save so saving does not strip it. */
   readonly inboundTemplate: string | null;
+  /** What the steps fill as `tmp`; null or blank for none. */
   readonly outboundTemplate: string | null;
   readonly inboundProperties: Record<string, unknown>;
   readonly outboundProperties: Record<string, unknown>;

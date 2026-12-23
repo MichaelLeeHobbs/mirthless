@@ -8,7 +8,7 @@ const SEGMENT_TERMINATOR_AT = 105;
 
 const PATH = /^([A-Z][A-Z0-9]{1,2})(?:\[(\d+)\])?(?:\.(\d+)(?:\.(\d+))?)?$/;
 
-interface X12Path {
+export interface X12Path {
   readonly segment: string;
   /** 1-based occurrence of the segment. */
   readonly occurrence: number;
@@ -18,7 +18,8 @@ interface X12Path {
   readonly component: number | undefined;
 }
 
-function parsePath(path: string): X12Path {
+/** Throws for what is no path. */
+export function parseX12Path(path: string): X12Path {
   const match = PATH.exec(path.trim());
   if (!match) throw new Error(`Invalid X12 path "${path}": expected SEG, SEG.e, SEG[n].e or SEG[n].e.c`);
   const number = (text: string | undefined): number | undefined => (text === undefined ? undefined : Number(text));
@@ -84,7 +85,7 @@ export class X12Message {
 
   /** A segment path returns the segment's text. */
   get(path: string): string | undefined {
-    const p = parsePath(path);
+    const p = parseX12Path(path);
     const segment = this.find(p);
     if (!segment) return undefined;
     if (p.element === undefined) return segment.join(this.elementSeparator);
@@ -98,7 +99,7 @@ export class X12Message {
    * element may hold component separators: it is a composite).
    */
   set(path: string, value: string): void {
-    const p = parsePath(path);
+    const p = parseX12Path(path);
     const segment = this.find(p);
     if (!segment) throw new Error(`X12 message has no ${p.segment}[${String(p.occurrence)}] segment`);
     if (p.element === undefined) throw new Error(`Set an element of ${p.segment}, not the whole segment`);
@@ -117,7 +118,7 @@ export class X12Message {
 
   /** Removes a segment, but only empties an element or component. */
   delete(path: string): void {
-    const p = parsePath(path);
+    const p = parseX12Path(path);
     if (p.element === undefined) {
       const index = this.indexesOf(p.segment)[p.occurrence - 1];
       if (index !== undefined) this.segments.splice(index, 1);

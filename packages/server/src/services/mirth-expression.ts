@@ -1,8 +1,8 @@
-// The JavaScript expressions of Mirth's Mapper steps, in GalvaniGraph's API. An expression is read
+// The JavaScript expressions of Mirth's Mapper and Message Builder steps, in GalvaniGraph's API. An expression is read
 // token by token and refused, with the reason, at the first thing whose meaning here is not certain.
 
 import { tokenize, type Token } from './mirth-expression-tokens.js';
-import { fieldRead, type FieldRead, type MessageView, type Part, type ValueKind } from './mirth-fields.js';
+import { fieldRead, fieldTarget, type FieldRead, type FieldTarget, type MessageView, type Part, type ValueKind } from './mirth-fields.js';
 
 export interface MessageViews {
   readonly msg: MessageView;
@@ -11,10 +11,17 @@ export interface MessageViews {
 
 export type ConvertedExpression =
   | { readonly kind: 'text'; readonly text: string }
-  /** The whole expression is one field of `msg`: `script` is null where only a step can read it. */
+  /** The whole expression is one field of `msg`. `script` is null for XML, which only a step with fields reads. */
   | { readonly kind: 'field'; readonly path: string; readonly script: string | null }
   | { readonly kind: 'script'; readonly script: string; readonly canThrow: boolean }
   | { readonly kind: 'refused'; readonly why: string };
+
+/** What becomes of an expression that names a segment or repetition that is not there, which fails in Mirth. */
+export type OnMissing = 'empty' | 'throw';
+
+export interface MessageTarget extends FieldTarget {
+  readonly message: 'msg' | 'tmp';
+}
 
 const TEXT_METHODS: Readonly<Record<string, ValueKind>> = {
   toString: 'text' as const, trim: 'text', toUpperCase: 'text', toLowerCase: 'text', substring: 'text', substr: 'text', slice: 'text',
@@ -90,7 +97,22 @@ class ExpressionReader {
   private readonly frames: Frame[] = [];
   private readonly out: string[] = [];
 
-  constructor(private readonly tokens: readonly Token[], private readonly source: string, private readonly views: MessageViews) {}
+  constructor(
+    private readonly tokens: readonly Token[],
+    private readonly source: string,
+    private readonly views: MessageViews,
+    private readonly onMissing: OnMissing,
+  ) {}
+
+  /** The field that the whole expression is, to be set. */
+  target(): MessageTarget | string {
+    const message = this.tokens[0]?.text;
+    if (message !== 'msg' && message !== 'tmp') return `is ${this.source}, which is no field of msg or tmp`;
+    const { parts, length } = this.namedField();
+    if (length !== this.tokens.length) return `is ${this.source}, which is not only a field`;
+    const target = fieldTarget(this.views[message], parts, this.source);
+    return typeof target === 'string' ? target : { message, ...target };
+  }
 
   read(): ConvertedExpression {
     while (this.at < this.tokens.length && this.why === null) {
@@ -103,10 +125,15 @@ class ExpressionReader {
   }
 
   private result(): ConvertedExpression {
-    const script = this.out.join('').trim();
+    const script = this.guarded(this.out.join('').trim());
     if (this.field !== null) return { kind: 'field', path: this.field, script: script === '' ? null : script };
-    const guarded = this.failsWhen.size === 0 ? script : `${[...this.failsWhen].join(' || ')} ? '' : ${script}`;
-    return { kind: 'script', script: guarded, canThrow: this.canThrow };
+    return { kind: 'script', script, canThrow: this.canThrow };
+  }
+
+  private guarded(script: string): string {
+    if (this.failsWhen.size === 0) return script;
+    const missing = this.onMissing === 'empty' ? "''" : `(() => { throw new Error(${JSON.stringify(`The message has not all that ${this.source} names`)}); })()`;
+    return `${[...this.failsWhen].join(' || ')} ? ${missing} : ${script}`;
   }
 
   /** What an operator is refused for, whatever stands beside it. */
@@ -210,17 +237,14 @@ class ExpressionReader {
     const whole = this.at === 0 && count === this.tokens.length;
     if (whole && name === 'msg') this.field = read.path;
     if (read.script === null && this.field === null) { this.why = `reads ${source} of an XML message inside a larger expression`; return; }
-    if (!whole) this.require(name, read.requires ?? [], source);
+    // A field that is the whole expression is only empty when what it names is not there, unless that fails.
+    if (!whole || this.onMissing === 'throw') this.require(read);
     this.emit(count, read.script ?? '');
     this.after(read.kind);
   }
 
-  private require(name: string, paths: readonly string[], source: string): void {
-    for (const path of paths) {
-      // An empty first repetition is there in Mirth and a field past the end of its segment is not; here they look the same.
-      if (path.endsWith('[1]') && path.includes('.')) this.why = `reads ${source} by the index of its first repetition inside a larger expression`;
-      this.failsWhen.add(`${name}.getRaw('${path}') === undefined`);
-    }
+  private require({ requires = [] }: FieldRead): void {
+    for (const missing of requires) this.failsWhen.add(missing);
   }
 
   private namedField(): NamedField {
@@ -314,12 +338,23 @@ class ExpressionReader {
   }
 }
 
-export function convertExpression(expression: string, views: MessageViews): ConvertedExpression {
-  const source = expression.trim().replace(/;$/, '').trimEnd();
+function withoutSemicolon(expression: string): string {
+  return expression.trim().replace(/;$/, '').trimEnd();
+}
+
+/** The field left of a `=`, or what it is instead. */
+export function convertTarget(expression: string, views: MessageViews): MessageTarget | string {
+  const source = withoutSemicolon(expression);
+  const tokens = tokenize(source);
+  return typeof tokens === 'string' ? tokens : new ExpressionReader(tokens, source, views, 'throw').target();
+}
+
+export function convertExpression(expression: string, views: MessageViews, onMissing: OnMissing = 'empty'): ConvertedExpression {
+  const source = withoutSemicolon(expression);
   if (source === '') return { kind: 'text', text: '' };
   const tokens = tokenize(source);
   if (typeof tokens === 'string') return { kind: 'refused', why: tokens };
   const [only] = tokens;
   if (tokens.length === 1 && only?.type === 'string') return { kind: 'text', text: only.value ?? '' };
-  return new ExpressionReader(tokens, source, views).read();
+  return new ExpressionReader(tokens, source, views, onMissing).read();
 }

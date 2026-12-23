@@ -84,13 +84,12 @@ describe('transformerStepInputSchema', () => {
 
   it('accepts valid Message Builder step', () => {
     const result = transformerStepInputSchema.safeParse({
-      type: 'MESSAGE_BUILDER',
-      script: 'tmp["output"] = JSON.stringify({ id: msg.get("PID.3") });',
+      type: 'MESSAGE_BUILDER', sourceField: 'PID.3.1', targetField: 'patient.id', defaultValue: 'none',
     });
 
     expect(result.success).toBe(true);
     if (!result.success) return;
-    expect(result.data.type).toBe('MESSAGE_BUILDER');
+    expect(result.data).toMatchObject({ type: 'MESSAGE_BUILDER', sourceField: 'PID.3.1', targetField: 'patient.id', defaultValue: 'none', script: null });
   });
 
   it('applies defaults for optional fields', () => {

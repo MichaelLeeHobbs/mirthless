@@ -33,6 +33,8 @@ export interface ExecutionOptions {
   readonly channelId?: string | undefined;
   /** Without one, what the script logs is dropped. */
   readonly log?: ScriptLogSink | undefined;
+  /** Which variable `ExecutionResult.msg` is read from: `msg` when left out, `tmp` for a script that fills an outbound template. */
+  readonly builds?: 'msg' | 'tmp' | undefined;
 }
 
 export interface ExecutionResult {
@@ -139,6 +141,7 @@ function hl7Op(state: HostBridgeState, op: string, args: readonly unknown[]): un
     case 'hl7.messageType': return proxy.messageType;
     case 'hl7.controlId': return proxy.messageControlId;
     case 'hl7.segCount': return proxy.getSegmentCount(str(args[1]));
+    case 'hl7.repCount': return proxy.getRepetitionCount(str(args[1]));
     case 'hl7.segString': return proxy.getSegmentString(str(args[1]), typeof args[2] === 'number' ? args[2] : undefined);
     default: return messageSegmentOp(state.segments, proxy, op, args.slice(1));
   }
@@ -297,6 +300,7 @@ interface SandboxPayload {
   readonly msgVal: unknown;
   readonly tmpKind: 'hl7' | 'x12' | 'data';
   readonly tmpVal: unknown;
+  readonly builds: 'msg' | 'tmp';
   readonly channelMap: Record<string, unknown>;
   readonly connectorMap: Record<string, unknown>;
   readonly globalChannelMap: Record<string, unknown>;
@@ -314,6 +318,7 @@ function buildPayload(
   context: SandboxContext,
   deps: BridgeDependencies | undefined,
   errToken: string,
+  builds: 'msg' | 'tmp',
 ): SandboxPayload {
   const extrasData: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(context.extras ?? {})) {
@@ -326,6 +331,7 @@ function buildPayload(
     msgVal: messageValue(state, context.msg),
     tmpKind: messageKind(context.tmp),
     tmpVal: messageValue(state, context.tmp),
+    builds,
     channelMap: { ...context.channelMap },
     connectorMap: { ...context.connectorMap },
     globalChannelMap: { ...(context.globalChannelMap ?? {}) },
@@ -553,11 +559,11 @@ globalThis.__build = function (hostDispatch, payload) {
         responseMap: globalThis.responseMap || {}
       }, named);
       var r = globalThis.__result;
-      var m = globalThis.msg;
+      var m = globalThis[payload.builds];
       var data = stringify({ r: enc(r), m: enc(m) });
       // A large message without a null is not gone through a second time.
       if (apply(includes, data, ['null'])) {
-        warnOfNull(m, 'msg');
+        warnOfNull(m, payload.builds);
         if (r !== m) { warnOfNull(r, 'returned'); }
       }
       return '{"data":' + data + ',"maps":' + maps + '}';
@@ -583,6 +589,7 @@ ${SCRIPT_HELPERS_SRC}
       get messageType() { return dispatch('hl7.messageType', handle); },
       get messageControlId() { return dispatch('hl7.controlId', handle); },
       getSegmentCount: function (n) { return dispatch('hl7.segCount', handle, text(n)); },
+      getRepetitionCount: function (p) { return dispatch('hl7.repCount', handle, text(p)); },
       getSegmentString: function (n, i) { return dispatch('hl7.segString', handle, text(n), i == null ? undefined : N(i)); }
     }, handle);
   }
@@ -959,7 +966,7 @@ export class VmSandboxExecutor implements SandboxExecutor {
       };
       const dispatch = makeHostDispatch(state);
       const errToken = `__host_error_${randomUUID()}__`;
-      const payload = buildPayload(state, context, this.deps, errToken);
+      const payload = buildPayload(state, context, this.deps, errToken, options.builds ?? 'msg');
 
       const hasAsyncBridges = Boolean(
         this.deps?.httpFetch || this.deps?.dbQuery || this.deps?.routeMessage || this.deps?.getResource || this.deps?.collections,

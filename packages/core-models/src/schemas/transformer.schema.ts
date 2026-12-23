@@ -21,11 +21,12 @@ export const transformerStepInputSchema = z.object({
   script: z.string().nullable().default(null),
   /** Create stores JavaScript when it is left out; update requires it with a script (D-294). */
   language: scriptLanguageSchema.optional(),
-  // MAPPER only; null for other types.
+  // MAPPER and MESSAGE_BUILDER only; null for other types.
   /** A path into `msg`, as a Rule Builder rule has it: `PID.5.1`, or `patient.id` of an object. */
   sourceField: z.string().max(500).nullable().default(null),
+  /** The variable of a MAPPER; for a MESSAGE_BUILDER a path into the message the transformer sends. */
   targetField: z.string().max(500).nullable().default(null),
-  /** Null is the channel map. */
+  /** MAPPER only. Null is the channel map. */
   targetMap: z.enum(MAPPER_TARGET_MAP).nullable().default(null),
   defaultValue: z.string().nullable().default(null),
   replacements: z.array(textReplacementSchema).nullable().default(null),

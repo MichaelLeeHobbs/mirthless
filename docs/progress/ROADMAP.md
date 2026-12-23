@@ -159,9 +159,11 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] An overall deadline for one message across all its stages. Each script and each send has its own limit, and a halt now cancels them, but nothing bounds their sum (review item L23)
 - [ ] Run scripts off the main thread (worker threads). A tight loop in a script blocks every channel until its timeout fires (D-212): #348
 - [x] ~~Mapper transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-520)
+- [x] ~~Message Builder transformer steps~~ run, and import from Mirth, since 2026-12-23 (#800, D-522)
 - [ ] Attachment extraction and batch splitting: library code exists, no channel setting reaches it
 - [ ] `${originalFilename}` for file and SFTP destinations: needs the source map passed to destinations (D-219)
-- [ ] Apply a channel's outbound data type. Destination content is serialized as the inbound type
+- [x] ~~Outbound templates of transformers~~ are filled, sent and imported from Mirth, since 2026-12-23 (#801, D-521)
+- [ ] Convert a message to the outbound data type without a template. It goes out in the type it came in, where Mirth converts it (#172)
 - [ ] Persist alert throttle state, so a restart cannot send an extra alert (D-217)
 - [ ] Raise unit coverage of the server (controllers, `engine.ts`) and the web pages toward the 95% aim (D-222)
 - [ ] Security review — HIPAA checklist written (`docs/ops/hipaa-security-checklist.md`, 2026-10-09, lists the open gaps); penetration testing not done

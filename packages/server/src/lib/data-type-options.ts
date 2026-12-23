@@ -12,8 +12,8 @@ function settings<T>(schema: z.ZodType<T>, value: unknown, label: string): T {
 }
 
 /**
- * The settings a data type reads from the source transformer's inbound
- * properties. Deploy and the script test run both read them here, so a test
+ * The settings a data type reads from a transformer's properties: the source's
+ * inbound ones for a message, the outbound ones for a template. Deploy and the script test run both read them here, so a test
  * run reads its sample as the deployed channel would (#474). Throws a
  * ServiceError on settings that do not validate.
  */
