@@ -39,6 +39,8 @@ export interface RouteMessageResult {
   readonly success: boolean;
   readonly messageId?: number;
   readonly filtered?: boolean;
+  /** Set when `success` is false. */
+  readonly error?: string;
   readonly response?: string;
 }
 

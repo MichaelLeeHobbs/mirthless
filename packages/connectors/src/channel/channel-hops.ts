@@ -12,11 +12,15 @@ const hopDepth = new AsyncLocalStorage<number>();
 /** The `connectorType` in the source map of a message that a script handed on; a Channel Writer's says CHANNEL. */
 export const SCRIPT_HAND_OFF = 'SCRIPT';
 
+/** Whether a Channel Writer or a script of another channel handed the message on, by its source map. */
+export function isHandedOn({ connectorType }: Readonly<Record<string, unknown>>): boolean {
+  return connectorType === 'CHANNEL' || connectorType === SCRIPT_HAND_OFF;
+}
+
 /** The hops of a message by its source map: 0 for one that no channel handed on. */
 export function hopsIn(sourceMap: Readonly<Record<string, unknown>>): number {
-  const { connectorType, channelHops } = sourceMap;
-  const handedOn = connectorType === 'CHANNEL' || connectorType === SCRIPT_HAND_OFF;
-  return handedOn && typeof channelHops === 'number' && Number.isSafeInteger(channelHops) ? channelHops : 0;
+  const { channelHops } = sourceMap;
+  return isHandedOn(sourceMap) && typeof channelHops === 'number' && Number.isSafeInteger(channelHops) ? channelHops : 0;
 }
 
 /**

@@ -16,22 +16,13 @@ export function resolveTarget(target: string, variables: Readonly<Record<string,
 }
 
 /**
- * A target that recorded the message with an error, reported or hidden by its response mode, is an
- * ERROR here: SENT would hide the failure from this channel's status and alerts. The target keeps the
- * message, where it can be reprocessed, so the ERROR is final: a resend would be a second message there (D-393).
+ * The target's response mode decides what this channel is told (D-480): `destinationFailed` is not read. A reported error is final, since the target keeps the message,
+ * where it can be reprocessed, and a resend would be a second one there (D-393).
  */
 function handedOff(target: string, result: DispatchResult, waitForResponse: boolean): ConnectorResponse {
   const id = String(result.messageId);
   if (result.status === DISPATCH_STATUS.ERROR) {
     return { status: 'ERROR', content: '', errorMessage: `Target channel ${target} recorded message ${id} with an ERROR status`, final: true };
-  }
-  if (result.destinationFailed === true) {
-    return {
-      status: 'ERROR',
-      content: waitForResponse ? result.response ?? '' : '',
-      errorMessage: `Target channel ${target} recorded message ${id} with an error that its response mode does not report`,
-      final: true,
-    };
   }
   return { status: 'SENT', content: waitForResponse && result.response ? result.response : `messageId=${id}` };
 }
