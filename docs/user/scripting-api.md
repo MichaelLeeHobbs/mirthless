@@ -102,8 +102,8 @@ A step that cannot set its field fails the message. It never leaves the field ou
   first. A row that has a column named by a whole number, and whose columns are then not in
   the order of the channel's names, is written in that order, with your other keys after
   it. To choose another order for such a row, give it as an array.
-- **XML** keeps the original document's element order, comments, CDATA sections and
-  whitespace. Elements you add are appended to their parent; elements you remove are
+- **XML** keeps the original document's element order, comments, CDATA sections,
+  processing instructions and whitespace. Elements you add are appended to their parent; elements you remove are
   dropped. Values are always text, never converted to numbers.
 - **XML references** reach your script as their characters: `Jos&#233;`, `Jos&#xE9;` and
   `José` are all `José`, and `&amp;` is `&`. Text and attributes you leave alone go out as
