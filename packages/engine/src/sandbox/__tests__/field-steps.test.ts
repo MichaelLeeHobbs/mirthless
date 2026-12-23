@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { compileScript, compileTransformerStepsToScript, type TransformerStepInput } from '../script-compiler.js';
 import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, type ExecutionResult } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
-import { parseForSandbox } from '../../pipeline/data-type-handler.js';
+import { MessageText } from '../script-input.js';
 
 const HL7 = 'MSH|^~\\&|LAB|SITE|||20261223||ORU^R01|7|P|2.5\rPID|1||123-45^^^MRN~99^^^SSN||DOE^JOHN||19800102\rOBX|1|NM|WBC||\rOBX|2|NM|HGB||13.5';
 
@@ -19,7 +19,7 @@ async function run(steps: readonly TransformerStepInput[], message: string, data
   if (!generated.ok) throw generated.error;
   const compiled = await compileScript(generated.value ?? '');
   if (!compiled.ok) throw compiled.error;
-  const msg = parseForSandbox(message, dataType);
+  const msg = new MessageText(message, dataType);
   const result = await new VmSandboxExecutor().execute(compiled.value, createSandboxContext(msg, message, msg), DEFAULT_EXECUTION_OPTIONS);
   if (!result.ok) throw result.error;
   return result.value.mapUpdates;

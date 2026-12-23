@@ -89,14 +89,3 @@ function listed(target: unknown): readonly unknown[] {
 function isNamed(destination: DestinationInfo, item: unknown): boolean {
   return typeof item === 'number' ? destination.metaDataId === item : destination.name === String(item);
 }
-
-export function createDestinationSetProxy(set: DestinationSet): Record<string, unknown> {
-  return {
-    removeAll(): void { set.removeAll(); },
-    remove(target: unknown): string | null { return set.remove(target); },
-    removeAllExcept(target: unknown): string | null { return set.removeAllExcept(target); },
-    add(target: unknown): string | null { return set.add(target); },
-    contains(target: unknown): boolean { return set.contains(target); },
-    getConnectorNames(): ReadonlyArray<string> { return set.getConnectorNames(); },
-  };
-}

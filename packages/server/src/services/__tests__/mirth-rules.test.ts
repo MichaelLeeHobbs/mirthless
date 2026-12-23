@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
-  DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileFilterRulesToScript, compileScript, createSandboxContext, parseForSandbox,
+  DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileFilterRulesToScript, compileScript, createSandboxContext, MessageText,
 } from '@galvanigraph/engine';
 
 vi.mock('../../lib/db.js', () => ({ db: {} }));
@@ -44,7 +44,7 @@ async function answer(result: MirthConvertResult, message: string, type: string)
   if (!script.ok) throw script.error;
   const compiled = await compileScript(script.value!);
   if (!compiled.ok) throw compiled.error;
-  const context = createSandboxContext(parseForSandbox(message, type), message);
+  const context = createSandboxContext(new MessageText(message, type), message);
   const ran = await new VmSandboxExecutor().execute(compiled.value, context, DEFAULT_EXECUTION_OPTIONS);
   if (!ran.ok) throw ran.error;
   return ran.value.returnValue;
