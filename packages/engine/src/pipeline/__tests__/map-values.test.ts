@@ -300,3 +300,13 @@ describe('SCR-API-10: a value that JSON would write as null in a map', () => {
     expect(ran.sent.get(1)).toEqual({ a: { none: null, when: '1970-01-01T00:00:00.000Z', boxed: 5, own: null } });
   });
 });
+
+describe('SHR-MAP-06: messages of one channel that run at the same time', () => {
+  it('each count in the global channel map and the global map', async () => {
+    const globalChannelMap = new GlobalChannelMap();
+    const globalMapProxy = new GlobalMapProxy({ save: async () => undefined, remove: async () => undefined, onFlushError: () => undefined });
+    const sourceFilter = { code: "$gc('n', ($gc('n') || 0) + 1); $g('all', ($g('all') || 0) + 1); return true;" };
+    await Promise.all(Array.from({ length: 8 }, () => run({ globalChannelMap, globalMapProxy, scripts: { sourceFilter } })));
+    expect([globalChannelMap.get('n'), globalMapProxy.toRecord()]).toEqual([8, { all: 8 }]);
+  });
+});

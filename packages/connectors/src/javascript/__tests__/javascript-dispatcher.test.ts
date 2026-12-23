@@ -201,7 +201,7 @@ describe('JavaScriptDispatcher.send', () => {
     expect(result.ok).toBe(false);
   });
 
-  it('passes message content and connector message to runner', async () => {
+  it('passes message content, connector message and the halt signal to runner', async () => {
     const runnerSpy = vi.fn(async () => ({
       ok: true as const,
       value: { returned: 'done', mapChanges: NO_CHANGES },
@@ -213,9 +213,10 @@ describe('JavaScriptDispatcher.send', () => {
     await dispatcher.onStart();
 
     const msg = makeMessage({ content: 'my content', channelId: 'ch-99' });
-    await dispatcher.send(msg, makeSignal());
+    const signal = makeSignal();
+    await dispatcher.send(msg, signal);
 
-    expect(runnerSpy).toHaveBeenCalledWith('my-script', 'my content', msg);
+    expect(runnerSpy).toHaveBeenCalledExactlyOnceWith('my-script', 'my content', msg, signal);
   });
 
   it('cannot send after stop', async () => {

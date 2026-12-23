@@ -43,7 +43,7 @@ How did you verify this? Check all that apply and describe:
 
 ## Progress Docs
 
-- [ ] Recorded any non-obvious decision in `docs/progress/DECISIONS.md`
+- [ ] Recorded any non-obvious decision in `docs/progress/decisions/D-NNN.md`
 
 ## Notes for Reviewer
 

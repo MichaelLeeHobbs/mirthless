@@ -11,11 +11,15 @@ export interface DestScriptAnswer {
   readonly mapChanges: MessageMapChanges;
 }
 
-/** Supplied by the engine: runs the script in its sandbox. An `UnsendableError` says that no other run can do better. */
+/**
+ * Supplied by the engine: runs the script in its sandbox. An `UnsendableError` says that no other run can do better.
+ * `halted` keeps a script that still waits for its turn from starting; one that has started runs to its end (D-342).
+ */
 export type DestScriptRunner = (
   script: string,
   content: string,
   connectorMessage: ConnectorMessage,
+  halted: AbortSignal,
 ) => Promise<Result<DestScriptAnswer>>;
 
 export class JavaScriptDispatcher implements DestinationConnectorRuntime {
@@ -65,7 +69,7 @@ export class JavaScriptDispatcher implements DestinationConnectorRuntime {
         throw new Error('Script runner not set — call setScriptRunner before send');
       }
 
-      const result = await this.scriptRunner(this.config.script, message.content, message);
+      const result = await this.scriptRunner(this.config.script, message.content, message, signal);
       if (!result.ok) {
         return {
           status: 'ERROR' as const,

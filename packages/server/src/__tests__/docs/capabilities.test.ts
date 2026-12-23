@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { REPO_ROOT, readRepoFile, tables, brokenRelativeLinks, type Table } from '../../../test/markdown.js';
+import { allDecisions } from '../../../test/decisions.js';
 
 const DOC = 'docs/user/capabilities.md';
 const markdown = readRepoFile(DOC);
@@ -52,13 +53,10 @@ function rows(): ReadonlyArray<{ readonly section: string; readonly cells: reado
   return statusTables().flatMap((t) => t.rows.map((cells) => ({ section: t.under?.text ?? '', cells })));
 }
 
-const decisions = readRepoFile('docs/progress/DECISIONS.md');
+const decisions = new Map(allDecisions().map((d) => [d.id, d.text]));
 
 function decisionText(id: string): string | null {
-  const start = decisions.search(new RegExp(`^${id}:`, 'm'));
-  if (start < 0) return null;
-  const next = decisions.slice(start + 1).search(/^D-\d+:/m);
-  return next < 0 ? decisions.slice(start) : decisions.slice(start, start + 1 + next);
+  return decisions.get(id) ?? null;
 }
 
 describe('capabilities page: tables', () => {

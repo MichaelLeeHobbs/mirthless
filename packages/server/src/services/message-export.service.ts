@@ -7,6 +7,7 @@ import { CONTENT_TYPE, type MessageExportQuery } from '@galvanigraph/core-models
 import { db } from '../lib/db.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { escapeCsvField } from '../lib/csv.js';
+import { messageConditions } from '../lib/message-filter.js';
 
 export interface MessageExportRow {
   readonly messageId: number;
@@ -28,21 +29,6 @@ const CSV_COLUMNS = ['messageId', 'correlationId', 'receivedAt', 'processed', 's
 
 function toIso(value: string | Date): string {
   return typeof value === 'string' ? value : value.toISOString();
-}
-
-function buildWhere(channelId: string, query: MessageExportQuery): ReturnType<typeof sql> {
-  const conditions = [sql`m.channel_id = ${channelId}`];
-  if (query.startDate !== undefined) {
-    conditions.push(sql`m.received_at >= ${query.startDate.toISOString()}`);
-  }
-  if (query.endDate !== undefined) {
-    conditions.push(sql`m.received_at <= ${query.endDate.toISOString()}`);
-  }
-  if (query.status !== undefined && query.status.length > 0) {
-    const statusList = sql.join(query.status.map((s) => sql`${s}`), sql`, `);
-    conditions.push(sql`m.id IN (SELECT DISTINCT cm.message_id FROM connector_messages cm WHERE cm.channel_id = ${channelId} AND cm.status IN (${statusList}))`);
-  }
-  return sql.join(conditions, sql` AND `);
 }
 
 async function loadStatuses(channelId: string, ids: readonly number[]): Promise<Map<number, string>> {
@@ -83,14 +69,14 @@ async function loadRawContent(channelId: string, ids: readonly number[]): Promis
 export class MessageExportService {
   static async collect(channelId: string, query: MessageExportQuery): Promise<Result<MessageExportData>> {
     return tryCatch(async () => {
-      const where = buildWhere(channelId, query);
+      const where = messageConditions(channelId, query);
 
-      const countRes = await db.execute<{ count: string }>(sql`SELECT COUNT(*) as count FROM messages m WHERE ${where}`);
+      const countRes = await db.execute<{ count: string }>(sql`SELECT COUNT(*) as count FROM messages WHERE ${where}`);
       const total = Number(countRes.rows[0]?.count ?? 0);
 
       const dataRes = await db.execute<{ id: number; correlation_id: string; received_at: string; processed: boolean }>(sql`
         SELECT id, correlation_id, received_at, processed
-        FROM messages m
+        FROM messages
         WHERE ${where}
         ORDER BY received_at DESC, id DESC
         LIMIT ${query.limit}
