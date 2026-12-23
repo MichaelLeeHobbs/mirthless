@@ -89,6 +89,19 @@ export interface CollectionBridge {
   readonly delete: (name: string, id: string) => Promise<boolean>;
 }
 
+/**
+ * Thrown by a bridge for a call that is refused again however often the script runs. A script it
+ * ends fails with an error of this kind (D-468).
+ */
+export class RefusedCallError extends Error {
+  /** `tryCatch` keeps an error's own properties and not its class. */
+  readonly isRefusedCall = true;
+}
+
+export function isRefusedCall(err: unknown): err is Error & { readonly isRefusedCall: true } {
+  return err instanceof Error && 'isRefusedCall' in err && err.isRefusedCall === true;
+}
+
 export interface BridgeDependencies {
   readonly httpFetch?: (url: string, options: HttpFetchOptions) => Promise<HttpFetchResult>;
   /** Hosts scripts may reach although their address is private. */

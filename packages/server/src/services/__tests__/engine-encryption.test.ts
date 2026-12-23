@@ -27,7 +27,8 @@ vi.mock('@galvanigraph/engine', () => ({
   }),
 }));
 
-vi.mock('@galvanigraph/connectors', () => ({
+vi.mock('@galvanigraph/connectors', async (importOriginal) => ({
+  hopsIn: (await importOriginal<typeof import('@galvanigraph/connectors')>()).hopsIn,
   createSourceConnector: vi.fn(),
   createDestinationConnector: vi.fn(),
   JavaScriptReceiver: vi.fn(),
@@ -184,6 +185,13 @@ describe('message store adapter — encryptData enabled', () => {
       await production(false, false).initializeMessage!('ch1', 'srv', 'Source', rows);
 
       expect(storedTypes()).toEqual([CONTENT_TYPE.RAW]);
+    });
+
+    it('keeps it there for a message that a script handed on, for the hops in it (#588)', async () => {
+      const [raw, sourceMap] = rows;
+      await production(false, false).initializeMessage!('ch1', 'srv', 'Source', [raw!, { ...sourceMap!, content: '{"connectorType":"SCRIPT","channelHops":1}' }]);
+
+      expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
     });
 
     it('leaves the source map out where the storage mode keeps no raw content either', async () => {

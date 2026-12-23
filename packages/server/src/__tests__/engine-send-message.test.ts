@@ -21,7 +21,7 @@ describe('EngineManager.sendMessage', () => {
     const result = await engine.sendMessage(CHANNEL_ID, 'MSH|raw');
 
     expect(result).toEqual({ ok: true, value: outcome, error: null });
-    expect(processMessage).toHaveBeenCalledWith('MSH|raw');
+    expect(processMessage).toHaveBeenCalledWith('MSH|raw', {});
   });
 
   it('fails with NOT_FOUND when the channel is not deployed', async () => {

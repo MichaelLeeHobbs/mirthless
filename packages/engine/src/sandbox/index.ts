@@ -10,7 +10,7 @@ export { createSandboxContext } from './sandbox-context.js';
 export type { CompileOptions, FilterRuleInput, TransformerStepInput } from './script-compiler.js';
 export { compileScript, globalsNamed, compileErrorMessages, clearScriptCache, scriptCacheSize, compileFilterRulesToScript, compileTransformerStepsToScript } from './script-compiler.js';
 export type { BridgeFunctions, Hl7MessageProxy, BridgeDependencies, HttpFetchOptions, HttpFetchResult, RouteMessageResult } from './bridge-functions.js';
-export { createBridgeFunctions } from './bridge-functions.js';
+export { createBridgeFunctions, isRefusedCall, RefusedCallError } from './bridge-functions.js';
 export { isAllowedHost, isBlockedAddress, isBlockedHostname, isReservedAddress, isReservedHostname } from './ssrf.js';
 export type { ScriptTestInput, ScriptTestKind, ScriptTestReaders, ScriptTestResult } from './script-test-run.js';
 export { runScriptTest } from './script-test-run.js';

@@ -9,7 +9,7 @@ import type { Result } from '@galvanigraph/core-util';
 import { tryCatch } from '@galvanigraph/core-util';
 import { MAX_SCRIPT_LOG_LATER_LINE_CHARS, MAX_SCRIPT_LOG_LINES, MAX_SCRIPT_LOG_LINE_CHARS, MAX_SCRIPT_LOG_RUN_CHARS, type ScriptLogLevel } from '@galvanigraph/core-models';
 import type { SandboxContext } from './sandbox-context.js';
-import { createBridgeFunctions, type BridgeDependencies, type BridgeFunctions, type Hl7MessageProxy, type HttpFetchOptions, type CollectionScalar, type CollectionStoreOptions, type CollectionFindOptions, type CollectionUpdateChanges } from './bridge-functions.js';
+import { createBridgeFunctions, isRefusedCall, RefusedCallError, type BridgeDependencies, type BridgeFunctions, type Hl7MessageProxy, type HttpFetchOptions, type CollectionScalar, type CollectionStoreOptions, type CollectionFindOptions, type CollectionUpdateChanges } from './bridge-functions.js';
 import { isHl7MessageProxy, isX12MessageProxy, type X12MessageProxy } from '../pipeline/data-type-handler.js';
 import { ESCAPED_IMPORT, withoutDynamicImport } from './dynamic-import.js';
 import { ownString, thrownText } from './sandbox-value.js';
@@ -71,6 +71,8 @@ interface HostBridgeState {
   nextHandle: number;
   /** Set from inside the sandbox; the host never reads the value a script threw. */
   failure: string | undefined;
+  /** Whether a call was refused for good. Without one, no error of the script is taken for a refusal. */
+  refused: boolean;
 }
 
 /** Sandbox wrappers already convert; this is the host's own check. */
@@ -187,7 +189,7 @@ async function ioDispatch(fn: () => Promise<unknown>): Promise<string> {
   try {
     return JSON.stringify({ ok: true, v: await fn() });
   } catch (e) {
-    return JSON.stringify({ ok: false, e: e instanceof Error ? e.message : String(e) });
+    return JSON.stringify({ ok: false, e: e instanceof Error ? e.message : String(e), refused: isRefusedCall(e) });
   }
 }
 
@@ -256,7 +258,10 @@ function makeHostDispatch(state: HostBridgeState): (op: string, ...args: unknown
       case 'createACK': return bridges.createACK(str(args[0]), str(args[1]), optStr(args[2]));
       case 'httpFetch': return ioDispatch(async () => bridges.httpFetch!(str(args[0]), jsonObject(args[1]) as HttpFetchOptions));
       case 'dbQuery': return ioDispatch(async () => bridges.dbQuery!(str(args[0]), str(args[1]), jsonArray(args[2])));
-      case 'routeMessage': return ioDispatch(async () => bridges.routeMessage!(str(args[0]), str(args[1])));
+      case 'routeMessage': return ioDispatch(async () => bridges.routeMessage!(str(args[0]), str(args[1])).catch((e: unknown) => {
+        if (isRefusedCall(e)) state.refused = true;
+        throw e;
+      }));
       case 'getResource': return ioDispatch(async () => bridges.getResource!(str(args[0])));
       case 'collectionStore': return ioDispatch(async () => bridges.collections!.store(
         str(args[0]),
@@ -393,7 +398,14 @@ globalThis.__build = function (hostDispatch, payload) {
   var S = String;
   var N = Number;
   var stringify = JSON.stringify;
+  var parse = JSON.parse;
   var apply = Reflect.apply;
+  var RealError = Error;
+  var RealPromise = Promise;
+  // The errors made here for calls that were refused for good. Not by a property: a script could set it.
+  var refusals = new WeakSet();
+  var addTo = WeakSet.prototype.add;
+  var isIn = WeakSet.prototype.has;
   // Every value handed to the host is converted here, in the sandbox, to a string,
   // a number or a JSON string. The host refuses anything else.
   function text(v) { return v == null ? '' : S(v); }
@@ -426,7 +438,7 @@ globalThis.__build = function (hostDispatch, payload) {
   var pendingIo = {};
   function io() {
     var id = apply(dispatch, null, arguments);
-    return new Promise(function (resolve) { pendingIo[id] = resolve; });
+    return new RealPromise(function (resolve) { pendingIo[id] = resolve; });
   }
   // One result at a time: many large results in one string could pass V8's
   // string limit. An empty string means none is left.
@@ -443,7 +455,7 @@ globalThis.__build = function (hostDispatch, payload) {
   Object.defineProperty(globalThis, '__watch', { value: function (p) {
     p.then(
       function (v) { globalThis.__result = v; dispatch('io.done', true); },
-      function (e) { dispatch('io.done', false, describe(e, true)); }
+      function (e) { dispatch('io.done', false, describe(e, true), apply(isIn, refusals, [e])); }
     );
   } });
   // Runs a synchronous script. Whatever it throws is described here, under the
@@ -583,9 +595,11 @@ globalThis.__build = function (hostDispatch, payload) {
   }
   if (payload.bridges.routeMessage) {
     globalThis.routeMessage = async function (channelName, data) {
-      var r = JSON.parse(await io('routeMessage', text(channelName), text(data)));
-      if (!r.ok) { throw new Error(r.e); }
-      return r.v;
+      var r = parse(await io('routeMessage', text(channelName), text(data)));
+      if (r.ok) { return r.v; }
+      var failure = new RealError(r.e);
+      if (r.refused) { apply(addTo, refusals, [failure]); }
+      throw failure;
     };
   }
   if (payload.bridges.getResource) {
@@ -711,7 +725,7 @@ class AsyncRun {
   /** Set by `start`; no IO can complete before the script has started. */
   private limit: TimeLimit = { deadline: 0, ms: 0, channelId: undefined };
 
-  constructor(private readonly contextObj: vm.Context) {}
+  constructor(private readonly contextObj: vm.Context, private readonly state: HostBridgeState) {}
 
   start(limit: TimeLimit): void {
     this.limit = limit;
@@ -723,7 +737,11 @@ class AsyncRun {
         const next = this.ioResults.shift();
         return next === undefined ? '' : JSON.stringify(next);
       }
-      if (op === 'io.done') { this.finish(args[0] === true ? undefined : new Error(String(args[1])), args[0] === true); return undefined; }
+      if (op === 'io.done') {
+        const ErrorKind = this.state.refused && args[2] === true ? RefusedCallError : Error;
+        this.finish(args[0] === true ? undefined : new ErrorKind(String(args[1])), args[0] === true);
+        return undefined;
+      }
       const out = dispatch(op, ...args);
       if (!(out instanceof Promise)) return out;
       if (this.finished) throw new Error('Script execution has already finished');
@@ -836,6 +854,7 @@ export class VmSandboxExecutor implements SandboxExecutor {
         destSet: context.extras?.['destinationSet'] as Record<string, unknown> | undefined,
         nextHandle: 1,
         failure: undefined,
+        refused: false,
       };
       const dispatch = makeHostDispatch(state);
       const errToken = `__host_error_${randomUUID()}__`;
@@ -845,7 +864,7 @@ export class VmSandboxExecutor implements SandboxExecutor {
         this.deps?.httpFetch || this.deps?.dbQuery || this.deps?.routeMessage || this.deps?.getResource || this.deps?.collections,
       );
       const contextObj = createSandboxGlobal();
-      const run = new AsyncRun(contextObj);
+      const run = new AsyncRun(contextObj, state);
       contextObj['__dispatch'] = makeNonThrowingDispatch(run.wrap(dispatch), errToken);
       contextObj['__payloadJson'] = JSON.stringify(payload);
       // Building the globals has a limit of its own and the script's starts when the

@@ -1,5 +1,6 @@
 export { ChannelReceiver, type ChannelReceiverConfig } from './channel-receiver.js';
-export { ChannelDispatcher, resolveTarget, withHopsOf, type ChannelDispatcherConfig } from './channel-dispatcher.js';
+export { ChannelDispatcher, resolveTarget, type ChannelDispatcherConfig } from './channel-dispatcher.js';
+export { hopRefusal, hopsIn, onNextHop, SCRIPT_HAND_OFF, withHopsOf } from './channel-hops.js';
 export {
   registerChannel,
   unregisterChannel,

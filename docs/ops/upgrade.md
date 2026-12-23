@@ -948,12 +948,6 @@ A script's `routeMessage` returned `success` when the target channel answers bef
 
 Look at scripts that route to a channel that answers before its destinations, those of JavaScript destinations that queue first. Catch the error where the script should not run again, and reprocess the failed message in the target channel.
 
-## A message stops after 10 channels, also through queues (D-433, #512)
-
-A CHANNEL destination refuses a message that has passed through 10 channels, which ends a routing loop. With a destination in the loop that queues, or a restart in between, the count began again, so such a loop went round without end, storing a message at each turn. The hops are now counted there too, from the messages handed on after the upgrade, and the send that goes over the limit ends in ERROR with an alert ("Channel routing loop detected"). A channel that starts to show this has a loop, or a chain of more than 10 channels: change where it sends, or join channels. Then reprocess the messages that were refused, which also sends them again to the channel's other destinations; a Resend is refused again.
-
-A channel with a CHANNEL source now stores the source map of every message it takes when its storage mode stores raw content: the ids of the message it came from, and `channelHops`.
-
 ## A TCP/MLLP destination with TLS names the partner in the handshake (#595)
 
 A TCP/MLLP destination with a `tls` object now sends its `host` in the TLS handshake (SNI), without a dot at its end. A `host` that is an IP address, or no valid host name (one with an underscore, say), is not sent, as before. A partner that serves one certificate and does not look at the name answers as before. One that does look at it can answer differently:
@@ -1062,6 +1056,16 @@ The answers of `POST /channels/:id/send-message`, `POST /channels/:id/messages/:
 When a connection to GalvaniGraph's own database broke during a transaction, as when Postgres restarts, the server logged `Uncaught exception. Shutting down` and exited with code 1. Now only what used the connection fails, and the next statement opens another. The log line is a warning, `The database ended a connection; the pool opens another when it needs one`. It replaces the error `Unexpected database pool error`, so change log monitoring that looks for that text.
 
 A message that cannot be recorded in Events as deleted or resent is now not deleted or resent: the request is answered 500 (D-466, #691).
+
+## A message stops after 25 channels, also through queues and scripts (D-433, D-468, #512, #588)
+
+A message that has gone from channel to channel 25 times is not handed on again, which ends a routing loop. There were two limits, 10 for CHANNEL destinations and 25 for a script's `routeMessage`. Each counted only its own hand-offs, and began again with a queue in the loop or a restart in between, so such a loop went round without end, storing a message at each turn. Both are now one count of 25, kept with each message handed on after the upgrade.
+
+- A chain of more than 25 hand-offs that worked because the two were counted apart, or because a queue began the count again, is now refused. Its error and the alert say `Channel routing loop detected`. Change where a channel sends, or join channels. Then reprocess the messages that were refused, which also sends them again to the channel's other destinations; a Resend is refused again.
+- A CHANNEL destination passes a message on up to 25 times instead of 10, so a loop of CHANNEL destinations alone makes more messages before it ends. One that hands each message on twice doubles them at every turn.
+- A CHANNEL destination that is refused ends in ERROR, and its queue does not try again. `routeMessage` throws, so what ends in ERROR is what a script that throws there fails. For a JavaScript destination that is the send, which its queue does not try again either, whatever the retry count. That goes for its own hand-off only: when the channel it calls is the one that is refused, the queue tries again as after any error of that channel, and each try makes a message there (#582). With a retry count of 0, the default, that does not end, so give such a queue a retry count.
+- A script of the target channel sees a source map for a message that `routeMessage` sent, where it was empty: `connectorType`, which is `SCRIPT`, and `channelHops`. The script of a JavaScript destination does not: `sourceMap` is always empty there. `${connectorType}` and `${channelHops}` in a destination template, and metadata columns mapped to these names, get a value too. Look for scripts that test whether `sourceMap` is empty, and for `$('connectorType')` and `$('channelHops')`, which look there last.
+- A channel whose storage mode keeps raw content now also stores the source map of messages that came from a `routeMessage`, and one with a CHANNEL source that of every message, also where that mode stores no source maps. It holds the count, and for a message from a CHANNEL destination the ids of the message it came from.
 
 ## The tags are shown to everyone who can read channels (D-472, #637)
 

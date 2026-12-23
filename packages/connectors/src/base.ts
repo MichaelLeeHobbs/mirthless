@@ -118,7 +118,7 @@ export function fillVariables(text: string, message: Pick<ConnectorMessage, 'var
   return message.variables ? wholeCharacters(fillPlaceholders(text, recordLookup(message.variables))) : text;
 }
 
-/** Why a message can never be sent as it is. Thrown in {@link attemptSend}, which makes it final. */
+/** Why another try can never send the message. {@link attemptSend} makes it final, and so does the JavaScript destination, whose script runner gives it. */
 export class UnsendableError extends Error {
   /** `tryCatch` keeps an error's own properties and not its class. */
   readonly isUnsendable = true;
