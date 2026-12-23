@@ -46,6 +46,13 @@ const LOCAL_LEDGER_STORAGE: LedgerStorage = {
   async write(ledgerPath: string, text: string): Promise<void> {
     await fs.writeFile(ledgerPath, text, { encoding: 'utf8' });
   },
+  async replace(from: string, to: string): Promise<boolean> {
+    await fs.rename(from, to);
+    return true;
+  },
+  async remove(filePath: string): Promise<void> {
+    await fs.rm(filePath, { force: true });
+  },
 };
 
 export interface FileReceiverConfig {
@@ -137,6 +144,8 @@ export class FileReceiver implements SourceConnectorRuntime {
    */
   private readonly quarantine: QuarantineLedger;
   private ledgerRead = false;
+  /** A listing of this start succeeded. */
+  private listed = false;
 
   constructor(config: FileReceiverConfig, logger?: ConnectorLogger) {
     this.config = config;
@@ -188,6 +197,7 @@ export class FileReceiver implements SourceConnectorRuntime {
       this.running = true;
       this.halting = new AbortController();
       this.ledgerRead = false;
+      this.listed = false;
       this.backoff.worked();
       void this.checkDirectory();
       this.pollTimer = setInterval(() => {
@@ -226,7 +236,7 @@ export class FileReceiver implements SourceConnectorRuntime {
   private async checkDirectory(): Promise<void> {
     const found = await tryCatch(async () => fs.access(await resolveWithinRoots(this.config.directory, this.config.roots)));
     // A listing that succeeded meanwhile knows better.
-    if (found.ok || !this.running || this.ledgerRead) return;
+    if (found.ok || !this.running || this.listed) return;
     this.logger.error({ ...errorInfo(found.error), directory: this.config.directory }, 'The directory of the File source cannot be read; trying again at each poll');
     this.reportHealth(found.error);
   }
@@ -237,13 +247,13 @@ export class FileReceiver implements SourceConnectorRuntime {
     try {
       this.listingSince = Date.now();
       this.lateListingLogged = false;
-      // Until a listing after it succeeds: a share that is away hides the ledger, and its files would be sent again.
-      if (!this.ledgerRead) {
+      // Until it is found or the folder shows a file: a share that is not mounted yet looks empty, and would hide both.
+      const found = this.ledgerRead
         // The pre-rename ledgers too, so files quarantined before the rename are still skipped.
-        await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map((name) => path.join(this.config.directory, name)));
-      }
+        || await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map((name) => path.join(this.config.directory, name)));
       const entries = await this.listMatchingFiles();
-      this.ledgerRead = true;
+      this.listed = true;
+      this.ledgerRead = found || entries.length > 0;
       this.listingSince = null;
       this.backoff.worked();
       this.reportHealth(null);

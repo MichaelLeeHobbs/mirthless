@@ -1,7 +1,9 @@
+import { tryCatch } from '@galvanigraph/core-util';
 import type { MessageDispatcher, RawMessage } from './base.js';
 import { dispatchFailure } from './base.js';
 import { retryWhileInUse } from './file-in-use.js';
 import { errorInfo, type ConnectorLogger } from './logger.js';
+import { tempFileName } from './temp-file.js';
 
 export const QUARANTINE_LEDGER_NAME = '.galvanigraph-quarantine.json';
 
@@ -21,15 +23,35 @@ export function isQuarantineLedgerName(name: string): boolean {
 }
 
 export interface LedgerStorage {
-  /** `null` when the ledger does not exist; rejects when it exists but cannot be read. */
+  /** `null` only when the storage says that there is no such file; any other failure rejects. */
   read(path: string): Promise<string | null>;
   write(path: string, text: string): Promise<void>;
+  /** Puts `from` in the place of `to` in one step; false where the storage has no such step. */
+  replace(from: string, to: string): Promise<boolean>;
+  remove(path: string): Promise<void>;
+}
+
+const HELD = 'No file is taken, because one that was sent already could be sent again';
+
+/** Without a cause: the parser's error quotes the text, which holds file names. */
+function parseKeys(text: string, ledgerPath: string): readonly string[] {
+  try {
+    const parsed: unknown = JSON.parse(text.trim());
+    if (Array.isArray(parsed) && parsed.every((key) => typeof key === 'string')) return parsed;
+  } catch {
+    // Told below, as for any other text that is not a list of keys.
+  }
+  throw new Error(
+    `${HELD}: the quarantine ledger "${ledgerPath}" is damaged. Restore it, or move the files that were sent already out of the folder and then delete the ledger`,
+  );
 }
 
 export class QuarantineLedger {
   private readonly quarantined = new Set<string>();
   /** Quarantined keys already reported in this run, so each is logged once, not every poll. */
   private readonly reported = new Set<string>();
+  /** False once a temporary file could not be removed: a folder that allows no delete would fill up with them. */
+  private viaTempFile = true;
 
   /** `ledgerPath` is the one ledger {@link add} writes. */
   constructor(
@@ -38,21 +60,26 @@ export class QuarantineLedger {
     private readonly logger: ConnectorLogger,
   ) {}
 
-  /** Never throws: one bad ledger must not keep the source from its files, so it is logged and ignored. */
-  async load(paths: readonly string[]): Promise<void> {
+  /**
+   * Whether there was a ledger. Rejects when that is not known, or what is in one: the source must then take no file (D-500).
+   * `listed` is the paths that the folder names, for storage whose "no such file" is not to be trusted.
+   */
+  async load(paths: readonly string[], listed: ReadonlySet<string> = new Set()): Promise<boolean> {
+    let found = false;
     for (const ledgerPath of paths) {
-      let text: string | null;
-      try {
-        text = await this.storage.read(ledgerPath);
-      } catch (err) {
-        this.logger.error(
-          { ...errorInfo(err), file: ledgerPath },
-          'Failed to read quarantine ledger; ignoring it (files may be re-dispatched)',
-        );
-        continue;
+      const text = await tryCatch(async () => {
+        const read = await this.storage.read(ledgerPath);
+        if (read === null && listed.has(ledgerPath)) throw new Error('the folder lists it, but it cannot be opened');
+        return read;
+      });
+      if (!text.ok) {
+        throw new Error(`${HELD}: the quarantine ledger "${ledgerPath}" cannot be read: ${text.error.message}`, { cause: text.error });
       }
-      if (text !== null) this.parse(text.trim(), ledgerPath);
+      if (text.value === null) continue;
+      for (const key of parseKeys(text.value, ledgerPath)) this.quarantined.add(key);
+      found = true;
     }
+    return found;
   }
 
   has(key: string): boolean {
@@ -72,7 +99,7 @@ export class QuarantineLedger {
   async add(key: string): Promise<void> {
     this.quarantined.add(key);
     try {
-      await this.storage.write(this.ledgerPath, JSON.stringify([...this.quarantined]));
+      await this.save(JSON.stringify([...this.quarantined]));
     } catch (err) {
       this.logger.error(
         { ...errorInfo(err), file: this.ledgerPath },
@@ -81,22 +108,26 @@ export class QuarantineLedger {
     }
   }
 
-  private parse(text: string, ledgerPath: string): void {
-    // The ledger is always a JSON array. Anything else is not ours: do not
-    // treat it as corruption.
-    if (!text.startsWith('[')) return;
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (!Array.isArray(parsed)) return;
-      for (const key of parsed) {
-        if (typeof key === 'string') this.quarantined.add(key);
+  /** A ledger that is cut short holds the source at its next start, so it is written in place only where it cannot be replaced. */
+  private async save(text: string): Promise<void> {
+    if (this.viaTempFile) {
+      const tempPath = this.ledgerPath.slice(0, -QUARANTINE_LEDGER_NAME.length) + tempFileName();
+      const written = await tryCatch(() => this.storage.write(tempPath, text));
+      if (!written.ok) {
+        await this.removeTemp(tempPath);
+        throw written.error;
       }
-    } catch (err) {
-      this.logger.error(
-        { ...errorInfo(err), file: ledgerPath },
-        'Quarantine ledger is corrupt; ignoring it (files may be re-dispatched)',
-      );
+      const replaced = await tryCatch(() => this.storage.replace(tempPath, this.ledgerPath));
+      if (replaced.ok && replaced.value) return;
+      this.viaTempFile = await this.removeTemp(tempPath);
     }
+    await this.storage.write(this.ledgerPath, text);
+  }
+
+  private async removeTemp(tempPath: string): Promise<boolean> {
+    const removed = await tryCatch(() => this.storage.remove(tempPath));
+    if (!removed.ok) this.logger.warn({ ...errorInfo(removed.error), file: tempPath }, 'Temporary file of the quarantine ledger could not be removed');
+    return removed.ok;
   }
 }
 

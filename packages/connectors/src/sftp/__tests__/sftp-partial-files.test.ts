@@ -99,6 +99,38 @@ describe('a file that changes under an SFTP source', () => {
   });
 });
 
+describe('the ledger of files that were sent already', () => {
+  it('holds the source while the server does not say whether it is there', async () => {
+    server.put('/in/a.hl7', 'A', aged());
+    server.put('/in/b.hl7', 'B', aged());
+    const mtime = server.files.get('/in/a.hl7')!.mtime * 1000;
+    server.put(LEDGER, JSON.stringify([`a.hl7:${String(mtime)}`]));
+    server.rules.failStat = (filePath) => filePath === LEDGER;
+    const { seen, log } = await start({});
+    await soon(() => { expect(log.errors.filter((e) => String(e.obj['errMsg']).includes(LEDGER)).length).toBeGreaterThan(1); });
+    expect(seen).toEqual([]);
+
+    delete server.rules.failStat;
+    await soon(() => { expect(seen).toEqual(['B']); });
+  });
+
+  it.each([
+    ['cannot replace a file in one step', {}],
+    ['allows no rename', { denyRename: true }],
+    ['replaces a file on a plain rename', { renameReplaces: true }],
+  ])('is whole after each file on a server that %s, with nothing left beside it', async (_what, rules) => {
+    Object.assign(server.rules, rules);
+    server.put('/in/a.hl7', 'A', aged());
+    server.put('/in/b.hl7', 'B', aged());
+    const { seen, log } = await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(() => { expect(JSON.parse(server.text(LEDGER) ?? '[]')).toHaveLength(2); });
+    await pollsPass(2);
+    expect(seen).toEqual(['A', 'B']);
+    expect(server.list('/in').sort()).toEqual([LEDGER.slice('/in/'.length), 'a.hl7', 'b.hl7']);
+    expect(log.errors.some((e) => e.msg.includes('persist'))).toBe(false);
+  });
+});
+
 describe('a pick-up folder whose server takes a file away once it was downloaded', () => {
   it('still delivers the file, once', async () => {
     server.rules.removeOnRead = true;

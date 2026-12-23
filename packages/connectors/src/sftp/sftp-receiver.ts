@@ -26,7 +26,6 @@ import {
   type SftpClientFactory,
   type SftpConnectionOptions,
   type SftpFileInfo,
-  type SftpPathKind,
 } from './sftp-client.js';
 
 /** A hung server must not wedge the poll loop. */
@@ -277,19 +276,22 @@ export class SftpReceiver implements SourceConnectorRuntime {
     return { client, entries: await this.listOn(session, client) };
   }
 
-  /** The ledger is read until a listing after it succeeds: a lost connection would hide it, and its files would be sent again. */
+  /** The ledger is read until it is found or the folder shows a file: storage that the server has not mounted yet looks empty, and would hide both. */
   private async listOn(session: Session, client: SftpClient): Promise<readonly SftpFileInfo[]> {
+    const listing = await withTimeout(client.list(this.config.remoteDirectory), SFTP_OP_TIMEOUT_MS, 'SFTP list');
+    const entries = this.matching(listing);
     if (!session.ledgerRead) {
+      const inFolder = (name: string): string => joinRemote(this.config.remoteDirectory, name);
+      // ssh2-sftp-client says "no such file" for a server's plain "failure" too, so the listing is asked as well.
+      const listed = new Set(listing.map((entry) => inFolder(entry.name)));
       // The pre-rename ledgers too, so files quarantined before the rename are still skipped.
-      await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map((name) => joinRemote(this.config.remoteDirectory, name)));
+      const found = await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map(inFolder), listed);
+      session.ledgerRead = found || entries.length > 0;
     }
-    const entries = await this.listMatchingFiles(client);
-    session.ledgerRead = true;
     return entries;
   }
 
-  private async listMatchingFiles(client: SftpClient): Promise<readonly SftpFileInfo[]> {
-    const entries = await withTimeout(client.list(this.config.remoteDirectory), SFTP_OP_TIMEOUT_MS, 'SFTP list');
+  private matching(entries: readonly SftpFileInfo[]): readonly SftpFileInfo[] {
     const results: SftpFileInfo[] = [];
     for (const entry of entries) {
       if (!entry.isFile) continue;
@@ -366,26 +368,22 @@ export class SftpReceiver implements SourceConnectorRuntime {
   }
 
   private remoteLedgerStorage(): LedgerStorage {
+    // Only a cycle uses it, on its own session: a later start's may not be connected yet.
+    const connected = (): SftpClient => {
+      const client = this.polling?.client;
+      if (!client) throw new Error('not connected');
+      return client;
+    };
     return {
       read: async (ledgerPath: string): Promise<string | null> => {
-        const client = this.polling?.client;
-        if (!client) return null;
-        let kind: SftpPathKind;
-        try {
-          kind = await withTimeout(client.pathKind(ledgerPath), SFTP_OP_TIMEOUT_MS, 'SFTP pathKind');
-        } catch {
-          return null;
-        }
-        if (kind === 'missing') return null;
+        const client = connected();
+        if (await withTimeout(client.stat(ledgerPath), SFTP_OP_TIMEOUT_MS, 'SFTP stat ledger') === null) return null;
         const buf = await withTimeout(client.get(ledgerPath), SFTP_OP_TIMEOUT_MS, 'SFTP get ledger');
         return buf.toString('utf8');
       },
-      write: async (ledgerPath: string, text: string): Promise<void> => {
-        // Only a cycle writes it, on its own session: a later start's may not be connected yet.
-        const client = this.polling?.client;
-        if (!client) throw new Error('not connected');
-        await withTimeout(client.put(Buffer.from(text, 'utf8'), ledgerPath), SFTP_OP_TIMEOUT_MS, 'SFTP put ledger');
-      },
+      write: (ledgerPath, text) => withTimeout(connected().put(Buffer.from(text, 'utf8'), ledgerPath), SFTP_OP_TIMEOUT_MS, 'SFTP put ledger'),
+      replace: (from, to) => withTimeout(connected().replace(from, to), SFTP_OP_TIMEOUT_MS, 'SFTP rename ledger'),
+      remove: (filePath) => withTimeout(connected().delete(filePath), SFTP_OP_TIMEOUT_MS, 'SFTP delete ledger'),
     };
   }
 

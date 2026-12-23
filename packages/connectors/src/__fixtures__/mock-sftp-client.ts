@@ -22,6 +22,8 @@ export interface MockFailures {
   put?: boolean;
   delete?: boolean;
   rename?: boolean;
+  /** Paths ending in this cannot be looked at. */
+  statOf?: string;
   /** File names whose download fails while every other file works. */
   getNames?: readonly string[];
 }
@@ -113,7 +115,11 @@ export function makeMockSftpClient(state: RemoteState, failures: MockFailures = 
       state.deleted.push(name);
     },
     async stat(remotePath: string): Promise<FileVersion | null> {
-      const f = state.files.get(basename(remotePath));
+      const name = basename(remotePath);
+      if (name === failures.statOf) throw new Error('SFTP stat failed');
+      const ledger = name === LEDGER_NAME ? state.ledger : state.legacyLedgers.get(name) ?? null;
+      if (ledger !== null) return { modifyTime: 0, size: ledger.length };
+      const f = state.files.get(name);
       return f === undefined ? null : { modifyTime: f.modifyTime, size: f.size };
     },
     async rename(from: string, to: string): Promise<void> {
@@ -124,6 +130,11 @@ export function makeMockSftpClient(state: RemoteState, failures: MockFailures = 
       state.renamed.push([from, to]);
     },
     async replace(from: string, to: string): Promise<boolean> {
+      if (basename(to) === LEDGER_NAME) {
+        state.ledger = state.files.get(basename(from))!.content;
+        state.files.delete(basename(from));
+        return true;
+      }
       await this.rename(from, to);
       return true;
     },

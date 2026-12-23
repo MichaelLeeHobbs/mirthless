@@ -100,6 +100,28 @@ const pollsPass = (count: number): Promise<void> => new Promise((resolve) => { s
 /** A wait long enough for a loaded machine; it ends as soon as the condition holds. */
 const soon = (check: () => void | Promise<void>): Promise<void> => vi.waitFor(check, { timeout: 10_000 });
 
+describe('the ledger of files that were sent already', () => {
+  it('holds the source while it is cut short, until a person has put it right', async () => {
+    await drop('a.hl7', 'A');
+    await fs.writeFile(path.join(inbound, LEDGER), '["a.hl7:');
+    const { seen, log } = await start({});
+    await soon(() => { expect(log.errors.length).toBeGreaterThan(1); });
+    expect(seen).toEqual([]);
+
+    await fs.rm(path.join(inbound, LEDGER));
+    await soon(() => { expect(seen).toEqual(['A']); });
+  });
+
+  it('is replaced in one step, and nothing else is left in the folder', async () => {
+    await drop('a.hl7', 'A');
+    await drop('b.hl7', 'B');
+    const { seen } = await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(async () => { expect(JSON.parse(await fs.readFile(path.join(inbound, LEDGER), 'utf8'))).toHaveLength(2); });
+    expect(seen).toEqual(['A', 'B']);
+    expect((await fs.readdir(inbound)).sort()).toEqual([LEDGER, 'a.hl7', 'b.hl7']);
+  });
+});
+
 describe('a file that changes under a File source (#412)', () => {
   it('reads a file rewritten while an earlier file was processed only once it is whole', async () => {
     await drop('a.hl7', 'A');
