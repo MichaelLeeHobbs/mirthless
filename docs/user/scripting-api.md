@@ -285,7 +285,7 @@ Every number in a path counts from 1, as in the HL7 spec: `PID.3[2]` is the 2nd 
 
 ### Find the path of a value
 
-The message browser shows a stored HL7 message field by field, each with the path that `get`, `getRaw` and `getText` take. Open a message, choose the stage (**Raw**, **Transformed**, **Sent**) and:
+The message browser shows a stored HL7 message field by field, each with the path that `get`, `getRaw` and `getText` take, and the source field of a [Mapper](#mapper-steps) or [Message Builder](#message-builder-steps) step. Open a message, choose the stage (**Raw**, **Transformed**, **Sent**) and:
 
 - Type in **Find a field**: a path (`PID.5`, `OBX[2].5.1`, also `PID-5`), a part of a field's name (`birth`), or a part of a value.
 - Select a path to copy it. The button at the end of a row copies the value as `getText` returns it; on a row whose components follow in rows of their own, it copies what `getRaw` returns.
