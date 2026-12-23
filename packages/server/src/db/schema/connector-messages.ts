@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { pgTable, uuid, varchar, timestamp, boolean, integer, bigint, primaryKey, index } from 'drizzle-orm/pg-core';
 
 export const MESSAGE_STATUS = {
@@ -12,7 +12,7 @@ export const MESSAGE_STATUS = {
 } as const;
 
 /** A message that the source has taken and whose first run has not begun (D-501). */
-export const WAITS_ON_RECEIPT = sql`meta_data_id = 0 AND status = 'RECEIVED' AND interrupted_runs < 0`;
+export const waitsOnReceipt = (): SQL => sql`meta_data_id = 0 AND status = 'RECEIVED' AND interrupted_runs < 0`;
 
 export type MessageStatus = (typeof MESSAGE_STATUS)[keyof typeof MESSAGE_STATUS];
 
@@ -45,7 +45,7 @@ export const connectorMessages = pgTable('connector_messages', {
     .where(sql`status = 'QUEUED'`),
   index('connector_messages_on_receipt_idx')
     .on(table.channelId, table.messageId)
-    .where(WAITS_ON_RECEIPT),
+    .where(waitsOnReceipt()),
 ]);
 
 export type ConnectorMessage = typeof connectorMessages.$inferSelect;

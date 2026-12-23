@@ -3,7 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import { db } from '../lib/db.js';
 import { ALL_CHANNELS } from '@galvanigraph/core-models';
 import type { ChannelScope } from '../lib/channel-scope.js';
-import { messageStatistics, WAITS_ON_RECEIPT } from '../db/schema/index.js';
+import { messageStatistics, waitsOnReceipt } from '../db/schema/index.js';
 
 export interface ConnectorStats {
   readonly metaDataId: number | null;
@@ -110,7 +110,7 @@ export class StatisticsService {
           SELECT channel_id, COUNT(*) as queued FROM (
             SELECT channel_id FROM connector_messages WHERE status = 'QUEUED' ${inQueued}
             UNION ALL
-            SELECT channel_id FROM connector_messages WHERE ${WAITS_ON_RECEIPT} ${inQueued}
+            SELECT channel_id FROM connector_messages WHERE ${waitsOnReceipt()} ${inQueued}
           ) waiting
           GROUP BY channel_id
         ) q ON q.channel_id = c.id
