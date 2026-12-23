@@ -776,8 +776,8 @@ export class ChannelService {
   }
 
   /** Not part of a channel's detail, which a deployment records. */
-  static async nextMetaDataId(id: string): Promise<Result<number>> {
-    return tryCatch(async () => (await findChannel(id)).nextMetaDataId);
+  static async nextMetaDataId(id: string, reader: DbReader = db): Promise<Result<number>> {
+    return tryCatch(async () => (await findChannel(id, reader)).nextMetaDataId);
   }
 
   /** A deploy passes its transaction, so the parts are read from one snapshot. */

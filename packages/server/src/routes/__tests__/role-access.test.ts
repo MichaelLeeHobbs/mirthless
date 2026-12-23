@@ -13,6 +13,7 @@ import { AttachmentController } from '../../controllers/attachment.controller.js
 import { MessageReprocessController } from '../../controllers/message-reprocess.controller.js';
 import { DeploymentController } from '../../controllers/deployment.controller.js';
 import { ChannelController } from '../../controllers/channel.controller.js';
+import { ChannelTestController } from '../../controllers/channel-test.controller.js';
 import { ChannelGroupController } from '../../controllers/channel-group.controller.js';
 import { UserController } from '../../controllers/user.controller.js';
 import { SettingsController } from '../../controllers/settings.controller.js';
@@ -48,6 +49,7 @@ const ENDPOINTS: readonly Endpoint[] = [
   { method: 'POST', path: `${C}/messages/bulk-reprocess`, permission: 'messages:reprocess', handler: MessageReprocessController.bulkReprocess },
   { method: 'POST', path: `${C}/messages/:msgId/connectors/:metaDataId/resend`, permission: 'messages:reprocess', handler: MessageReprocessController.resend },
   { method: 'POST', path: `${C}/send-message`, permission: 'channels:deploy', handler: DeploymentController.sendMessage },
+  { method: 'POST', path: `${C}/test-cases/run`, permission: 'channels:write', handler: ChannelTestController.run },
   { method: 'POST', path: `${C}/deploy`, permission: 'channels:deploy', handler: DeploymentController.deploy },
   { method: 'GET', path: C, permission: 'channels:read', handler: ChannelController.getById },
   { method: 'PUT', path: C, permission: 'channels:write', handler: ChannelController.update },

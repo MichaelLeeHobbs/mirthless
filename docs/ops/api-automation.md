@@ -34,7 +34,7 @@ curl -sS --fail-with-body "$GALVANIGRAPH_URL/api/v1/channels/$CHANNEL_ID/export"
   -H "Authorization: Bearer $GALVANIGRAPH_TOKEN" | jq '.data' > channels/my-channel.json
 ```
 
-`GET /api/v1/channels/export` exports every channel in the same format.
+`GET /api/v1/channels/export` exports every channel in the same format. For a repository that people read, [export them as files](channels-in-git.md), one per script.
 
 ## Import it on another server
 

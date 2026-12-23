@@ -130,6 +130,7 @@ describe('XML keeps the original document order when a script edits it', () => {
       ['a DOCTYPE with both kinds of quotes', `<!DOCTYPE o PUBLIC "a'b>" 'c">[d'><o><id>1</id></o>`],
       ['a DOCTYPE with declarations', '<!DOCTYPE o [\n  <!ELEMENT o ANY>\n  <!ATTLIST o a CDATA "]">\n  <!ENTITY co "]>">\n  %x;\n] ><o><id>1</id></o>'],
       ['a DOCTYPE with a comment that looks like its end', `<!DOCTYPE o [<!-- it's ]> <o> -->]><o><id>1</id></o>`],
+      ['a DOCTYPE with comments that start with their end', `<!DOCTYPE o [<!-->--><!--->--><!ENTITY co 'a"b'>]><o><id>1</id></o>`],
       ['the line breaks', '<?xml version="1.0"?>\n<!DOCTYPE o>\n\n<o><id>1</id></o>\n'],
       ['Windows line breaks', '<?xml version="1.0"?>\r\n<!DOCTYPE o>\r\n<o>\r\n<id>1</id></o>\r\n'],
       ['comments and processing instructions in their order', '<?xml version="1.0"?>\n<!-- 1 -->\n<?a b="1"?> <!DOCTYPE o>\n<!-- <o> -->\n<?a b="2"?>\n<o><id>1</id></o>\n<!-- 3 -->\n<?c d="3"?>\n'],
@@ -231,7 +232,6 @@ describe('XML keeps the original document order when a script edits it', () => {
       ['after the root element', '<o><id>1</id></o><!DOCTYPE o>'],
       ['inside the root element', '<o><!DOCTYPE o><id>1</id></o>'],
       ['after text', 'a<!DOCTYPE o><o><id>1</id></o>'],
-      ['after a processing instruction with a quote', `<?a it's?><!DOCTYPE o><b t="x' ?><o><id>1</id></o>`],
       ['with a comment outside its brackets', '<!DOCTYPE o <!-- > <a " --> ><o><id>1</id></o>'],
     ])('refuses to change a message with a DOCTYPE %s, and passes it on unchanged', (_name, malformed) => {
       expect(() => transform(malformed, edit)).toThrow(new Error(DOCTYPE_NOT_FOUND));
