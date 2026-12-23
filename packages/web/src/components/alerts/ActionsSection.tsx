@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
@@ -10,9 +11,13 @@ import Autocomplete from '@mui/material/Autocomplete';
 import Chip from '@mui/material/Chip';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
+import type { AlertActionDetail, AlertFailure } from '../../api/client.js';
 import { useChannels } from '../../hooks/use-channels.js';
+import { formatTimestamp, plural } from '../../lib/format.js';
 
 export interface ActionFormValues {
+  /** Of one that is stored. */
+  readonly id?: string;
   readonly type: 'EMAIL' | 'CHANNEL';
   readonly recipients: readonly string[];
   readonly channelId: string;
@@ -20,6 +25,7 @@ export interface ActionFormValues {
 
 interface ActionsSectionProps {
   readonly actions: readonly ActionFormValues[];
+  readonly failures: readonly AlertFailure[];
   readonly onChange: (actions: readonly ActionFormValues[]) => void;
 }
 
@@ -29,7 +35,39 @@ const DEFAULT_ACTION: ActionFormValues = {
   channelId: '',
 };
 
-export function ActionsSection({ actions, onChange }: ActionsSectionProps): ReactNode {
+export function actionFormValues({ id, actionType, recipients, properties }: AlertActionDetail): ActionFormValues {
+  return { id, type: actionType === 'CHANNEL' ? 'CHANNEL' : 'EMAIL', recipients: [...recipients], channelId: String(properties?.['channelId'] ?? '') };
+}
+
+function NotDelivered({ failure }: { readonly failure: AlertFailure | undefined }): ReactNode {
+  if (failure === undefined) return null;
+  return (
+    <Alert severity="error" sx={{ mb: 2, overflowWrap: 'anywhere' }}>
+      The last alert did not arrive ({formatTimestamp(failure.at)}, after {plural(failure.attempts, 'attempt')}): {failure.error}
+    </Alert>
+  );
+}
+
+/** Shows what is typed until the field is left: the list has no comma at its end, so the next address could not be begun (#336). */
+function RecipientsField({ recipients, onChange }: { readonly recipients: readonly string[]; readonly onChange: (recipients: readonly string[]) => void }): ReactNode {
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <TextField
+      label="Recipients (comma-separated emails)"
+      value={typed ?? recipients.join(', ')}
+      onChange={(e) => {
+        setTyped(e.target.value);
+        onChange(e.target.value.split(',').map((r) => r.trim()).filter((r) => r.length > 0));
+      }}
+      onBlur={() => { setTyped(null); }}
+      fullWidth
+      size="small"
+      helperText="Enter email addresses separated by commas"
+    />
+  );
+}
+
+export function ActionsSection({ actions, failures, onChange }: ActionsSectionProps): ReactNode {
   const { data, error } = useChannels();
   const channels = data ?? [];
   const targetNote = (channelId: string): string | null => {
@@ -52,14 +90,6 @@ export function ActionsSection({ actions, onChange }: ActionsSectionProps): Reac
     const updated = [...actions];
     updated[index] = { ...updated[index]!, ...updates };
     onChange(updated);
-  };
-
-  const handleRecipientsChange = (index: number, recipientStr: string): void => {
-    const recipients = recipientStr
-      .split(',')
-      .map((r) => r.trim())
-      .filter((r) => r.length > 0);
-    handleUpdate(index, { recipients });
   };
 
   return (
@@ -88,6 +118,8 @@ export function ActionsSection({ actions, onChange }: ActionsSectionProps): Reac
             </IconButton>
           </Box>
 
+          <NotDelivered failure={failures.find(({ actionId }) => actionId === action.id)} />
+
           <TextField
             select
             label="Type"
@@ -102,14 +134,7 @@ export function ActionsSection({ actions, onChange }: ActionsSectionProps): Reac
           </TextField>
 
           {action.type === 'EMAIL' ? (
-            <TextField
-              label="Recipients (comma-separated emails)"
-              value={action.recipients.join(', ')}
-              onChange={(e) => { handleRecipientsChange(index, e.target.value); }}
-              fullWidth
-              size="small"
-              helperText="Enter email addresses separated by commas"
-            />
+            <RecipientsField recipients={action.recipients} onChange={(recipients) => { handleUpdate(index, { recipients }); }} />
           ) : (
             <Autocomplete
               options={channels}

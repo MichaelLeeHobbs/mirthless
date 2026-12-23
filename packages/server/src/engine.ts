@@ -16,10 +16,13 @@ import {
   compileFilterRulesToScript,
   compileTransformerStepsToScript,
   prependTemplates,
+  AlertDeliveries,
   AlertManager,
+  UndeliverableError,
   DestinationRedispatcher,
   type RedispatchConfig,
   RecoveryManager,
+  type AlertDelivery,
   type AlertEventHandler,
   type ContentRow,
   type ReceiptStore,
@@ -71,6 +74,7 @@ import {
   resolveTarget,
   hopRefusal,
   isHandedOn,
+  isRefused,
   onNextHop,
   SCRIPT_HAND_OFF,
   UnsendableError,
@@ -81,7 +85,7 @@ import {
   type SourceConnectorRuntime,
   type DestinationConnectorRuntime,
 } from '@galvanigraph/connectors';
-import { AUDIT_ACTION, EVENT_NAME, isQueueCheckSeconds, MESSAGE_STORAGE_MODE, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type ContentType, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, destinationTemplate, withScriptLogRun } from '@galvanigraph/core-models';
+import { EVENT_NAME, isQueueCheckSeconds, MESSAGE_STORAGE_MODE, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type ContentType, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, destinationTemplate, withScriptLogRun } from '@galvanigraph/core-models';
 import { inputStates } from './services/input-state.js';
 import { MessageService, type StoredSourceState } from './services/message.service.js';
 import { RunsUnderWay, type MessageRun } from './lib/runs-under-way.js';
@@ -91,6 +95,7 @@ import { config } from './config/index.js';
 import { CollectionService, type CollectionRecordResult } from './services/collection.service.js';
 import { ResourceService } from './services/resource.service.js';
 import { DataSourceService } from './services/data-source.service.js';
+import { AlertDeliveryService } from './services/alert-delivery.service.js';
 import { AlertService, type AlertDetail } from './services/alert.service.js';
 import { EmailService } from './services/email.service.js';
 import { QueueManagerService, QUEUE_READ_MS } from './services/queue-manager.service.js';
@@ -109,7 +114,7 @@ import { encryptContent, isContentEncryptionConfigured } from './lib/content-cry
 import logger from './lib/logger.js';
 import { serverScriptLog } from './lib/script-log.js';
 import { messagesProcessedTotal } from './lib/metrics.js';
-import { emitAuditEvent, emitEvent } from './lib/event-emitter.js';
+import { emitEvent } from './lib/event-emitter.js';
 import { emitToChannelAudience } from './lib/socket.js';
 import type { ChannelDetail } from './services/channel.service.js';
 import type { DeploymentBundle } from './services/deployment-record.service.js';
@@ -798,7 +803,10 @@ interface DeployScriptRun {
 
 export class EngineManager {
   private readonly runtimes = new Map<string, DeployedChannel>();
-  private readonly alertsUnderWay = new Set<Promise<void>>();
+  private readonly alertDeliveries = new AlertDeliveries({
+    logger, journal: AlertDeliveryService, report: AlertDeliveryService.report, currentAction: AlertDeliveryService.currentAction,
+    send: (delivery, signal) => this.sendAlert(delivery, signal),
+  });
   private readonly sandbox: SandboxExecutor;
   private readonly serverId: string;
   private alertTimer: ReturnType<typeof setInterval> | undefined;
@@ -965,38 +973,9 @@ export class EngineManager {
       channel, templates, filterTransformerData,
     );
 
-    const emailSender = async (to: readonly string[], subject: string, body: string): Promise<void> => {
-      const result = await EmailService.sendMail(to, subject, body);
-      if (!result.ok) {
-        logger.error(errorInfo(result.error), 'Failed to send alert email');
-      }
-      // An alert can carry message details out by email: who it went to, never what it said (D-312).
-      emitAuditEvent({
-        action: AUDIT_ACTION.ALERT_SENT, outcome: result.ok ? 'SUCCESS' : 'FAILURE',
-        channelId: channel.id, attributes: { recipients: [...to] },
-      });
-    };
-
-    const channelSender = async (targetChannelId: string, content: string): Promise<void> => {
-      if (targetChannelId === channel.id) {
-        throw new Error('An alert cannot be sent into the channel it is about');
-      }
-      const target = this.runtimes.get(targetChannelId);
-      if (!target || whyNotTaking(target.runtime) !== null) {
-        throw new Error(`Alert target channel ${targetChannelId} is not deployed and started`);
-      }
-      const unstorable = content.includes('\u0000') && storesPlainText(target.config);
-      if (unstorable) logger.warn({ channelId: channel.id, targetChannelId }, 'An alert holds U+0000, which its target channel cannot store as text: it is sent with U+2400 for each');
-      // Of no message's hops: the alert about a routing loop would be refused by the limit that ended the loop.
-      const sent = await withHopsOf({}, () => target.processMessage(unstorable ? shownNul(content) : content, { alertSourceChannelId: channel.id }));
-      if (!sent.ok) throw sent.error;
-    };
-
-    const alertManager = new AlertManager({ logger, emailSender, channelSender, channelName: channel.name });
+    const alertManager = new AlertManager({ logger, deliver: (delivery) => { this.alertDeliveries.start(delivery); }, channelName: channel.name });
     alertManager.loadAlerts(alertsFor(channel.id, enabledAlerts.value));
 
-    // Alerts are sent in the background. Awaiting them made every failing
-    // message wait on the mail server, and the sender on the message.
     const raiseAlert = this.alertRaiser(alertManager);
 
     // A Kafka or AMQP source stops itself when a message keeps failing to store;
@@ -1283,7 +1262,7 @@ export class EngineManager {
 
     this.runtimes.set(channel.id, { channelId: channel.id, runtime, config: channel, globalChannelMap: gcm, globalMapProxy: globalMapProxyInstance, configMap: maps.configMap, alertManager, queueConsumers, receiptQueue, scripts, processMessage, variablesUsed, missingInput, recoverOnce, resetClaimsOnce, activity });
     if (alertChanges !== this.alertChanges) void this.refreshAlerts();
-    this.alertTimer ??= setInterval(() => { void this.checkSilentChannels(); this.checkErrorRates(); }, ALERT_CHECK_INTERVAL_MS).unref();
+    this.alertTimer ??= setInterval(() => { this.checkSilentChannels(); this.checkErrorRates(); }, ALERT_CHECK_INTERVAL_MS).unref();
     this.queueTimer ??= this.queueCheckIn(QUEUE_CHECK_SECONDS.default * 1_000);
   }
 
@@ -1442,24 +1421,21 @@ export class EngineManager {
    * A channel that is not STARTED restarts its silence clock, so stopping it
    * never alerts and a restart gets a full window before the first alert.
    */
-  async checkSilentChannels(now: number = Date.now()): Promise<void> {
+  checkSilentChannels(now: number = Date.now()): void {
     if (this.alertsStale) void this.refreshAlerts();
     for (const deployed of this.runtimes.values()) {
       if (deployed.runtime.getState() !== 'STARTED') {
         deployed.activity.lastAt = now;
         continue;
       }
-      try {
-        await deployed.alertManager.checkSilence(deployed.channelId, deployed.activity.lastAt, now);
-      } catch (err) {
-        logger.error({ ...errorInfo(err), channelId: deployed.channelId }, 'NO_MESSAGES alert check failed');
-      }
+      const { channelId, alertManager, activity } = deployed;
+      alertCheck(channelId, 'NO_MESSAGES alert check failed', () => { alertManager.checkSilence(channelId, activity.lastAt, now); });
     }
   }
 
   checkErrorRates(now: number = Date.now()): void {
     for (const { channelId, alertManager } of this.runtimes.values()) {
-      this.sendInBackground(channelId, alertManager.checkErrorRate(channelId, now), 'ERROR_RATE alert check failed');
+      alertCheck(channelId, 'ERROR_RATE alert check failed', () => { alertManager.checkErrorRate(channelId, now); });
     }
   }
 
@@ -1488,7 +1464,7 @@ export class EngineManager {
       const readings = read.value.filter((q) => q.channelId === channelId).map(({ metaDataId, waiting, oldestAgeMs }) => ({
         metaDataId, waiting, oldestAgeMs, name: destinations.find((d) => d.metaDataId === metaDataId)?.name ?? 'Source',
       }));
-      this.sendInBackground(channelId, alertManager.checkQueues(channelId, readings, now), 'QUEUE_DEPTH alert check failed');
+      alertCheck(channelId, 'QUEUE_DEPTH alert check failed', () => { alertManager.checkQueues(channelId, readings, now); });
     }
   }
 
@@ -2097,23 +2073,32 @@ export class EngineManager {
 
   private alertRaiser(alertManager: AlertManager): AlertEventHandler {
     return (event) => {
-      this.sendInBackground(event.channelId, alertManager.handleEvent(event), 'Alert handling failed');
+      alertCheck(event.channelId, 'Alert handling failed', () => { alertManager.handleEvent(event); });
       return Promise.resolve();
     };
   }
 
-  /** A mail server that does not answer holds up no check, and a stop waits for the send. */
-  private sendInBackground(channelId: string, work: Promise<void>, failed: string): void {
-    const sending = work
-      .catch((error: unknown) => { logger.error({ channelId, ...errorInfo(error) }, failed); })
-      .finally(() => { this.alertsUnderWay.delete(sending); });
-    this.alertsUnderWay.add(sending);
+  private async sendAlert({ action, channelId, subject, body }: AlertDelivery, signal: AbortSignal): Promise<void> {
+    if (action.actionType === 'CHANNEL') return this.sendAlertIntoChannel(channelId, String(action.properties?.['channelId']), body);
+    const sent = await EmailService.sendMail(action.recipients, subject, body, signal);
+    if (!sent.ok) throw isRefused(sent.error) ? new UndeliverableError(sent.error.message, { cause: sent.error }) : sent.error;
+  }
+
+  private async sendAlertIntoChannel(channelId: string, targetChannelId: string, content: string): Promise<void> {
+    if (targetChannelId === channelId) throw new UndeliverableError('An alert cannot be sent into the channel it is about');
+    const target = this.runtimes.get(targetChannelId);
+    if (!target || whyNotTaking(target.runtime) !== null) {
+      throw new Error(`Alert target channel ${targetChannelId} is not deployed and started`);
+    }
+    const unstorable = content.includes('\u0000') && storesPlainText(target.config);
+    if (unstorable) logger.warn({ channelId, targetChannelId }, 'An alert holds U+0000, which its target channel cannot store as text: it is sent with U+2400 for each');
+    // Of no message's hops: the alert about a routing loop would be refused by the limit that ended the loop.
+    const sent = await withHopsOf({}, () => target.processMessage(unstorable ? shownNul(content) : content, { alertSourceChannelId: channelId }));
+    if (!sent.ok) throw sent.error;
   }
 
   async dispose(): Promise<void> {
-    if (!(await settleWithin(Promise.all(this.alertsUnderWay), ALERTS_SENT_MS))) {
-      logger.error({ alerts: this.alertsUnderWay.size }, 'The server stops before these alerts were sent');
-    }
+    await this.alertDeliveries.stop(ALERTS_SENT_MS);
     if (this.alertTimer) clearInterval(this.alertTimer);
     this.alertTimer = undefined;
     if (this.queueTimer) clearTimeout(this.queueTimer);
@@ -2138,6 +2123,15 @@ function alertOnOutages(source: SourceConnectorRuntime, { channelId, runtime, ra
     if (!run.health.report(failure, timestamp) || failure === null) return;
     void raiseAlert({ channelId, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `The source reports a failure, and goes on trying: ${failure.message}`, timestamp });
   });
+}
+
+/** The checks of the other channels go on after one that fails. */
+function alertCheck(channelId: string, failed: string, check: () => void): void {
+  try {
+    check();
+  } catch (error: unknown) {
+    logger.error({ channelId, ...errorInfo(error) }, failed);
+  }
 }
 
 /** Read at each check, so a change is in force from the next. Never rejects. */
