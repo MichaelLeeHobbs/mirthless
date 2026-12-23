@@ -572,7 +572,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             { name: 'reason', in: 'query', required: true, schema: { type: 'string' }, description: 'Recorded in the audit log and in the file' },
             { name: 'format', in: 'query', schema: { type: 'string', enum: ['csv', 'json'], default: 'csv' } },
             ...messageFilterParameters,
-            { name: 'includeContent', in: 'query', schema: { type: 'boolean', default: false }, description: 'Add the received content' },
+            { name: 'includeContent', in: 'query', schema: { type: 'boolean', default: false }, description: 'Add the received content and the attachments' },
             { name: 'limit', in: 'query', schema: { type: 'integer', default: MESSAGE_EXPORT_MAX, maximum: MESSAGE_EXPORT_MAX }, description: 'The newest so many messages' },
           ],
           responses: {

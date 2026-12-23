@@ -45,7 +45,7 @@ describeIntegration('Rows that deleted messages left behind (real Postgres)', ()
     unwrap(await MessageService.storeContent(channelId, messageId, 0, CONTENT_TYPE.RAW, 'PHI', 'RAW'));
     unwrap(await MessageService.storeContent(channelId, messageId, 1, CONTENT_TYPE.RESPONSE, 'PHI', 'RAW'));
     unwrap(await MessageService.storeCustomMetadata(channelId, messageId, 0, { mrn: '1' }));
-    unwrap(await MessageService.storeAttachment(channelId, messageId, randomUUID(), 'text/plain', 'PHI', 3));
+    unwrap(await MessageService.storeAttachment(channelId, messageId, randomUUID(), 'text/plain', 'PHI', 3, false));
     return messageId;
   }
 

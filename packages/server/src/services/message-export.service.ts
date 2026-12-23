@@ -1,5 +1,5 @@
-// Metadata only by default (no PHI); includeContent adds the raw source, which the
-// controller audits.
+// Metadata only by default (no PHI); includeContent adds the raw source and the attachments,
+// which the controller audits.
 
 import { tryCatch, type Result } from 'stderr-lib';
 import { sql } from 'drizzle-orm';
@@ -8,6 +8,15 @@ import { db, type DbTransaction } from '../lib/db.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { escapeCsvField } from '../lib/csv.js';
 import { messageConditions } from '../lib/message-filter.js';
+import { attachmentText } from './attachment.service.js';
+
+export interface ExportedAttachment {
+  readonly id: string;
+  readonly mimeType: string | null;
+  readonly size: number;
+  /** Decrypted PHI. */
+  readonly content: string;
+}
 
 export interface MessageExportRow {
   readonly messageId: number;
@@ -17,6 +26,8 @@ export interface MessageExportRow {
   readonly statuses: string;
   /** Decrypted PHI; present only with includeContent. */
   readonly content?: string;
+  /** Present only with includeContent. */
+  readonly attachments?: readonly ExportedAttachment[];
 }
 
 export interface MessageExportData {
@@ -66,6 +77,28 @@ async function loadRawContent(tx: DbTransaction, channelId: string, ids: readonl
   return map;
 }
 
+async function loadAttachments(tx: DbTransaction, channelId: string, ids: readonly number[]): Promise<Map<number, ExportedAttachment[]>> {
+  const idParams = ids.map((id) => sql`${id}`);
+  const { rows } = await tx.execute<{ message_id: number; id: string; mime_type: string | null; attachment_size: number; content: string; is_encrypted: boolean }>(sql`
+    SELECT message_id, id, mime_type, attachment_size, content, is_encrypted
+    FROM message_attachments
+    WHERE channel_id = ${channelId} AND message_id IN (${sql.join(idParams, sql`, `)})
+    ORDER BY message_id, id, segment_id
+  `);
+  const map = new Map<number, ExportedAttachment[]>();
+  for (const row of rows) {
+    const attachment = {
+      id: row.id, mimeType: row.mime_type, size: row.attachment_size,
+      content: attachmentText({ content: row.content, isEncrypted: row.is_encrypted }),
+    };
+    const id = Number(row.message_id);
+    const ofMessage = map.get(id);
+    if (ofMessage) ofMessage.push(attachment);
+    else map.set(id, [attachment]);
+  }
+  return map;
+}
+
 export class MessageExportService {
   static async collect(channelId: string, query: MessageExportQuery): Promise<Result<MessageExportData>> {
     // In one snapshot: a message that arrives between the reads would make a cut file count as complete.
@@ -85,7 +118,9 @@ export class MessageExportService {
 
       const ids = dataRes.rows.map((r) => Number(r.id));
       const statuses = ids.length > 0 ? await loadStatuses(tx, channelId, ids) : new Map<number, string>();
-      const contents = query.includeContent && ids.length > 0 ? await loadRawContent(tx, channelId, ids) : new Map<number, string>();
+      const withContent = query.includeContent && ids.length > 0;
+      const contents = withContent ? await loadRawContent(tx, channelId, ids) : new Map<number, string>();
+      const attachments = withContent ? await loadAttachments(tx, channelId, ids) : new Map<number, ExportedAttachment[]>();
 
       const rows: MessageExportRow[] = dataRes.rows.map((r) => {
         const id = Number(r.id);
@@ -96,7 +131,7 @@ export class MessageExportService {
           processed: r.processed,
           statuses: statuses.get(id) ?? '',
         };
-        return query.includeContent ? { ...base, content: contents.get(id) ?? '' } : base;
+        return query.includeContent ? { ...base, content: contents.get(id) ?? '', attachments: attachments.get(id) ?? [] } : base;
       });
 
       return { rows, total, truncated: total > rows.length };
@@ -105,7 +140,7 @@ export class MessageExportService {
 
   /** RFC 4180 CSV. */
   static toCsv(data: MessageExportData, includeContent: boolean): string {
-    const columns = includeContent ? [...CSV_COLUMNS, 'content'] : [...CSV_COLUMNS];
+    const columns = includeContent ? [...CSV_COLUMNS, 'content', 'attachments'] : [...CSV_COLUMNS];
     const header = columns.join(',');
     const lines = data.rows.map((row) => {
       const fields = [
@@ -115,7 +150,7 @@ export class MessageExportService {
         String(row.processed),
         row.statuses,
       ];
-      if (includeContent) fields.push(row.content ?? '');
+      if (includeContent) fields.push(row.content ?? '', row.attachments?.length ? JSON.stringify(row.attachments) : '');
       return fields.map(escapeCsvField).join(',');
     });
     return `${header}\r\n${lines.join('\r\n')}${data.rows.length > 0 ? '\r\n' : ''}`;
@@ -130,7 +165,10 @@ export class MessageExportService {
         processed: row.processed,
         statuses: row.statuses,
       };
-      if (includeContent) base['content'] = row.content ?? '';
+      if (includeContent) {
+        base['content'] = row.content ?? '';
+        base['attachments'] = row.attachments ?? [];
+      }
       return base;
     });
     return JSON.stringify(out, null, 2);

@@ -27,7 +27,7 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 | MSG-ENC-01 | On a channel with content encryption on, the system shall store message content and attachments only encrypted: without a usable key the channel does not deploy, and content that cannot be encrypted is not stored and is reported as a failed store. | P1 | Test | Proposed |
 | MSG-ENC-02 | The system shall turn content encryption on by default for each channel a person creates new, not by import, clone or restore, when the server has a content key. | P1 | Test | Proposed |
 
-- MSG-ENC-01: source: D-156 ("never store PHI as plaintext"; supersedes D-143); docs/user/capabilities.md "Encrypt message content at rest" (Partial: attachments are not encrypted); docs/ops/hipaa-security-checklist.md "Encryption at rest"; docs/ops/deployment.md.
+- MSG-ENC-01: source: D-156 ("never store PHI as plaintext"; supersedes D-143); docs/user/capabilities.md "Encrypt message content at rest"; docs/ops/hipaa-security-checklist.md "Encryption at rest"; docs/ops/deployment.md; D-648 (attachments).
 - MSG-ENC-02: source: docs/user/capabilities.md "Encrypt message content at rest" ("Off by default per channel"); docs/ops/hipaa-security-checklist.md lists that as a gap. The default is this draft's proposal, and no decision asks for it. Cost: stored content on such a channel cannot be text-searched (D-156). Replacing the key is Security's.
 
 ## Search and view (SRCH)
@@ -85,7 +85,7 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 | MSG-EXP-02 | When an export holds fewer messages than matched, the system shall state in the file both how many matched and how many it holds. | P1 | Test | Proposed |
 | MSG-EXP-03 | The system shall take parts a channel's attachment rule picks out of each inbound message into attachments, and shall put them back unchanged into what a destination sends. | P2 | Test | Proposed |
 
-- MSG-EXP-01: source: docs/user/capabilities.md "Export messages" (Yes); docs/design/06-web-admin.md "Message Browser". The export takes the filters of the list and refuses one it does not know (#835). The reason for an export and the header that names its audit record (D-318) are Audit's, keeping a CSV cell from running as a formula is Security's; a permission of its own (#172) is Access control's.
+- MSG-EXP-01: source: docs/user/capabilities.md "Export messages" (Yes); docs/design/06-web-admin.md "Message Browser". The export takes the filters of the list and refuses one it does not know (#835). Content includes attachments (D-648). The reason for an export and the header that names its audit record (D-318) are Audit's, keeping a CSV cell from running as a formula is Security's; a permission of its own (#172) is Access control's.
 - MSG-EXP-02: source: code only (an export is capped at 10,000 rows and tells the caller, outside the file, that it was cut); stated in the file so that a partial export is never taken for a complete one. Built with #842: the CSV and the JSON form, and the page. An event export does the same.
 - MSG-EXP-03: source: ROADMAP "Attachment extraction and batch splitting: library code exists, no channel setting reaches it"; docs/design/02-engine.md "Attachment Handler"; D-189. Conflict: docs/design/09-feature-comparison-and-vision.md says extraction is done; D-189 and docs/ops/deployment.md say it is not. Putting parts back is docs/research/voice-of-user/ranking.md MSG7 (reattach).
 
