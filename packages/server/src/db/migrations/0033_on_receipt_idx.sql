@@ -1,0 +1,1 @@
+CREATE INDEX "connector_messages_on_receipt_idx" ON "connector_messages" USING btree ("channel_id","message_id") WHERE meta_data_id = 0 AND status = 'RECEIVED' AND interrupted_runs < 0;

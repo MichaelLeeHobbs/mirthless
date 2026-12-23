@@ -16,6 +16,7 @@ const mockRuntime = {
 const deployedChannels = new Map<string, unknown>();
 
 const mockEngine = {
+  deployAll: (work: () => Promise<unknown>): Promise<unknown> => work(),
   deploy: vi.fn().mockResolvedValue(undefined),
   undeploy: vi.fn().mockImplementation(async (id: string) => {
     deployedChannels.delete(id);

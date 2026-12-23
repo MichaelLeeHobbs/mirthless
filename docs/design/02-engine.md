@@ -212,11 +212,11 @@ async processMessage(raw: RawMessage, signal: AbortSignal): Promise<Result<Proce
 // | Mode                    | When response is sent            | Response content                |
 // |-------------------------|----------------------------------|---------------------------------|
 // | NONE                    | Never (HTTP: status, no body)    | N/A                             |
-// | AUTO_BEFORE             | Immediately on receive           | Auto-generated ACK              |
-// | AUTO_AFTER_TRANSFORMER  | After source transformer         | Auto-generated ACK              |
+// | AUTO_BEFORE             | Once the message is stored       | Auto-generated ACK              |
+// | AUTO_AFTER_TRANSFORMER  | After the pipeline has ended     | Auto-generated ACK: its errors before the destinations only |
 // | AUTO_AFTER_DESTINATIONS | After all destinations complete  | Auto-generated ACK              |
-// | POSTPROCESSOR           | After postprocessor              | Postprocessor return value      |
-// | DESTINATION             | After named destination completes| That destination's response     |
+// | POSTPROCESSOR           | After the pipeline has ended     | Postprocessor return value      |
+// | DESTINATION             | After the pipeline has ended     | That destination's response     |
 //
 // For AUTO modes with HL7v2, the ACK is generated from the original MSH segment.
 // The responseMode is set on SourceConnector (see 01-core-models.md).
@@ -256,36 +256,9 @@ private async routeToDestinations(
 
 ## Source Queue
 
-When the channel's `responseMode` is `AUTO_BEFORE`, the source connector decouples receive from processing:
+When the channel's `responseMode` is `AUTO_BEFORE` ("On receipt"), the message is stored with status `RECEIVED`, the sender is answered, and the channel processes it afterwards (D-501). In every other mode the source holds the sender until the pipeline has ended.
 
-1. Source receives raw message
-2. Source stores message in DB with status `RECEIVED`
-3. Source **immediately** generates and sends the ACK response (before any pipeline processing)
-4. Message enters the processing pipeline asynchronously
-
-This is the "source queue" concept. The `processingThreads` setting on the source connector controls how many messages can be processed concurrently from this queue. Incoming messages that arrive while all processing threads are busy wait in the DB (status `RECEIVED`) until a thread is available.
-
-When `responseMode` is anything other than `AUTO_BEFORE`, processing is synchronous — the source connector holds the connection/request open until the pipeline stage indicated by `responseMode` completes, then sends the response.
-
-```typescript
-// In SourceConnectorRuntime:
-async onMessage(raw: RawMessage): Promise<Result<string | null>> {
-  // Store immediately
-  const message = await this.dao.createMessage(this.channelId, raw);
-
-  if (this.config.responseMode === 'AUTO_BEFORE') {
-    // Generate ACK immediately, don't wait for pipeline
-    const ack = this.generateAutoResponse(raw);
-    // Queue for async processing via the channel's processing limiter
-    this.processingLimiter(() => this.processor.processMessage(message, this.signal));
-    return { ok: true, value: ack };
-  }
-
-  // Synchronous: process and wait for the configured response stage
-  const result = await this.processor.processMessage(message, this.signal);
-  return this.buildResponse(result, raw);
-}
-```
+The store is the queue. `ReceiptQueue` (`packages/engine/src/runtime/receipt-queue.ts`), one for each such channel, reads the channel's unfinished messages in id order and runs them one at a time through the same code as crash recovery, so a message that a crash left half done is finished in its turn. It is woken when a message is stored and does not poll. A message that waits has `interrupted_runs = -1` on its source row, and its first run makes it 0. A stop lets the message under way end and leaves the rest; a pause stops only the source; a halt ends the message under way in ERROR. At a start of the server nothing runs before every channel has been deployed.
 
 ---
 

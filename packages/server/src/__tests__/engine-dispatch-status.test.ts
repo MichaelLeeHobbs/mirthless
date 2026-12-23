@@ -94,7 +94,11 @@ describe('reportedState', () => {
   });
 
   it.each(['SENT', 'FILTERED', 'TRANSFORMED', null])('leaves %s as it is', (status) => {
-    expect(reportedState({ processed: false, status, routed: true, responseMode: 'AUTO_BEFORE' })).toEqual({ processed: false, status });
+    expect(reportedState({ processed: false, status, routed: true, responseMode: 'AUTO_AFTER_DESTINATIONS' })).toEqual({ processed: false, status });
+  });
+
+  it.each(['RECEIVED', 'TRANSFORMED', 'SENT', 'FILTERED', 'ERROR', null])('reads %s as delivered for a channel that answers on receipt, whether it has run or not', (status) => {
+    expect(reportedState({ processed: false, status, routed: false, responseMode: 'AUTO_BEFORE' })).toEqual({ processed: true, status: 'SENT' });
   });
 });
 
