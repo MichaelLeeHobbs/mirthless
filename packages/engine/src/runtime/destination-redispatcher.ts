@@ -151,7 +151,7 @@ export class DestinationRedispatcher {
     await this.saved(messageId, metaDataId, 'the count of a failed destination', [store.incrementStats(channelId, metaDataId, serverId, 'errored')]);
     await this.config.onError({
       channelId,
-      errorType: 'DESTINATION_CONNECTOR',
+      errorTypes: ['DESTINATION_CONNECTOR'],
       errorMessage: `Crash recovery could not deliver message ${String(messageId)} to destination ${String(metaDataId)}: ${reason}`,
       timestamp: Date.now(),
     });

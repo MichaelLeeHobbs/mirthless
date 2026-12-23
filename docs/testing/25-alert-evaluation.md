@@ -15,6 +15,8 @@
 | 4 | Error type ANY matches all error types | Create alert with errorTypes=["ANY"], trigger SOURCE_CONNECTOR error | Alert fires | |
 | 5 | Error type filter matches specific type | Create alert with errorTypes=["SOURCE_CONNECTOR"], trigger SOURCE_CONNECTOR error | Alert fires | |
 | 6 | Error type filter excludes non-matching type | Create alert with errorTypes=["DESTINATION_CONNECTOR"], trigger SOURCE_CONNECTOR error | Alert does not fire | |
+| 6a | A script's failure is of its stage and of its connector | Create one alert for SOURCE_FILTER and one for SOURCE_CONNECTOR, make the source filter throw | Both fire; one for SOURCE_TRANSFORMER does not | |
+| 6b | A failed deploy script | Create an alert for DEPLOY_SCRIPT, deploy a channel whose deploy script throws | The deploy is refused and the alert fires | |
 | 7 | Regex matches error message | Create alert with regex="timeout.*connection", trigger error "timeout on connection" | Alert fires | |
 | 8 | Regex does not match error message | Create alert with regex="^fatal", trigger error "warning: low memory" | Alert does not fire | |
 | 9 | No regex means all messages match | Create alert with regex=null | Alert fires regardless of error message content | |

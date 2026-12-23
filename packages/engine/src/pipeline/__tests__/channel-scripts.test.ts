@@ -167,7 +167,7 @@ describe('channel preprocessor', () => {
       const store = makeStore();
       const sendFn = makeSendFn();
       const alerted: unknown[] = [];
-      const config = makeConfig({ dataType, scripts, onError: async (e) => { alerted.push([e.errorType, e.errorMessage]); } });
+      const config = makeConfig({ dataType, scripts, onError: async (e) => { alerted.push([e.errorTypes.join(), e.errorMessage]); } });
       const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
       const result = await processor.processMessage(makeInput(rawContent), noDeadline());
       const value = result.ok ? result.value : null;
@@ -206,7 +206,7 @@ describe('channel preprocessor', () => {
 
       expect(outcome).toEqual(['ERROR', 'SOURCE']);
       expect(kept).toEqual([expect.stringMatching(/msg\.get is not a function \(as received: Invalid HL7V2: /)]);
-      expect(alerted).toEqual([['SOURCE_CONNECTOR', expect.stringMatching(new RegExp(`^Script error in ${which}: .*Invalid HL7V2: `))]]);
+      expect(alerted).toEqual([['PREPROCESSOR_SCRIPT', expect.stringMatching(new RegExp(`^Script error in ${which}: .*Invalid HL7V2: `))]]);
     });
 
     it('DATA-GEN-04: the stored reason and the alert quote nothing of the message', async () => {

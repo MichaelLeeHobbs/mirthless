@@ -71,7 +71,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **[N13] Custom RBAC roles** (roles as permission sets vs 4 fixed), shipped in #265 (#280, #281 and the Roles screen) — 🟡 "dev who can't deploy to prod".
 - [x] **Channel-scoped permissions**, shipped in #266 as access by channel group (D-310, D-311). Scope is not a boundary for channel code; see [access control](../user/access-control.md).
 - [ ] **[N14] Export completeness** (templates/deps/groups/tags + set export) — 🟡
-- [ ] **[N15] Alert per-connector scope + error-stage granularity** — 🟡
+- [ ] **[N15] Alert per-connector scope** — 🟡 an alert chooses channels and stages (D-497), not one destination of a channel.
 - [ ] **[DECIDE] Extension/plugin platform** — 🔴 strategic: Mirth's third-party plugin loader has no equivalent. Decide curated-built-in vs a modern manifest-based SPI. Not a scheduled task until decided.
 
 ### Beyond-Mirth Horizon (vs the broader integration landscape)

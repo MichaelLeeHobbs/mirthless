@@ -18,6 +18,7 @@ export const ERROR_EVENT_TYPES = [
   'DEPLOY_SCRIPT',
   'UNDEPLOY_SCRIPT',
 ] as const;
+export type ErrorEventType = (typeof ERROR_EVENT_TYPES)[number];
 
 export const ALERT_ACTION_TYPES = ['EMAIL', 'CHANNEL'] as const;
 
