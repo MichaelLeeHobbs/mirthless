@@ -57,7 +57,7 @@ const SOURCE_KEYS: Readonly<Record<SourceConnectorType, ConnectorKeys>> = {
   ),
   DATABASE: {
     ...DATABASE_LOGIN,
-    free: ['selectQuery', 'updateQuery', 'updateMode', 'pollingIntervalMs', 'rowFormat', ...SOURCE_COMMON],
+    free: ['selectQuery', 'updateQuery', 'updateMode', 'compareColumns', 'pollingIntervalMs', 'rowFormat', ...SOURCE_COMMON],
   },
   JAVASCRIPT: withoutCredentials('script', 'scriptLanguage', 'pollingIntervalMs', ...SOURCE_COMMON),
   CHANNEL: withoutCredentials('channelId', ...SOURCE_COMMON),

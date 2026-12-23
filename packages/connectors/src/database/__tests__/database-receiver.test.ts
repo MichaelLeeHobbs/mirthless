@@ -1018,6 +1018,67 @@ describe('DatabaseReceiver row limit', () => {
   });
 });
 
+describe('DatabaseReceiver with compareColumns (#881)', () => {
+  const GUARDED = 'UPDATE t SET done = true WHERE id = ${id} AND version = ${version}';
+
+  /** What two polls send and log. The statement that marks a row finds `found` rows, and `rows2` are those of the second poll. */
+  async function polledTwice(rows: readonly Record<string, unknown>[], found: number, overrides: Partial<DatabaseReceiverConfig> = {}, rows2 = rows): Promise<{ readonly sent: number; readonly log: ReturnType<typeof makeMockLogger> }> {
+    const { pool, queryFn } = makeMockPool();
+    let polls = 0;
+    queryFn.mockImplementation(async (sql: string) => ({ ok: true, value: { rows: sql.startsWith('SELECT') && ++polls > 1 ? rows2 : rows, rowCount: found }, error: null }));
+    Object.assign(pool, { scanReadOnly: async () => ({ ok: true, value: new Map(), error: null }) });
+    const log = makeMockLogger();
+    let sent = 0;
+    receiver = new DatabaseReceiver(makeConfig({ updateMode: UPDATE_MODE.ON_SUCCESS, updateQuery: GUARDED, compareColumns: 'id, version', ...overrides }), pool, log.logger);
+    receiver.setDispatcher(makeDispatcher(() => ({ messageId: ++sent })));
+    await receiver.onStart();
+    await vi.advanceTimersByTimeAsync(10_000);
+    return { sent, log };
+  }
+
+  const notFound = (entries: readonly { readonly msg: string }[]): number => entries.filter(({ msg }) => msg.startsWith('updateQuery marked no row')).length;
+
+  it('refuses to deploy when updateQuery does not compare one of them, naming it', async () => {
+    const source = new DatabaseReceiver(makeConfig({ updateMode: UPDATE_MODE.ALWAYS, updateQuery: 'UPDATE t SET done = true WHERE id = ${ID}', compareColumns: 'id, version' }), makeMockPool().pool, makeMockLogger().logger);
+    const result = await source.onDeploy();
+    expect(result.error?.message).toContain('compareColumns names version, and updateQuery does not');
+  });
+
+  it.each([UPDATE_MODE.NEVER, UPDATE_MODE.ONCE])('does not use them with %s', async (updateMode) => {
+    const source = new DatabaseReceiver(makeConfig({ updateMode, updateQuery: 'UPDATE t SET done = true', compareColumns: 'id, version' }), makeMockPool().pool, makeMockLogger().logger);
+    expect((await source.onDeploy()).ok).toBe(true);
+  });
+
+  it('sends a row once when the statement never finds it, and says so more loudly when the row is still there', async () => {
+    const { sent, log } = await polledTwice([{ id: 1, version: 7, at: 'x' }], 0);
+    expect(sent).toBe(1);
+    expect([notFound(log.warnings), notFound(log.errors)]).toEqual([1, 1]);
+  });
+
+  it('takes a statement that counts no rows for one that marked its row, when it is no UPDATE', async () => {
+    const { sent, log } = await polledTwice([{ id: 1, version: 7 }], 0, { updateQuery: 'CALL mark(${id}, ${version})' });
+    expect(sent).toBe(2);
+    expect([notFound(log.warnings), notFound(log.errors)]).toEqual([0, 0]);
+  });
+
+  it.each([
+    ['again when one of them changed', { ID: 1, Version: 2, at: 'x' }, 2],
+    ['once when another column changed', { ID: 1, Version: 1, at: 'y' }, 1],
+  ])('sends a row that could not be marked %s, whatever the case of their names', async (_what, later, times) => {
+    expect((await polledTwice([{ ID: 1, Version: 1, at: 'x' }], 0, {}, [later])).sent).toBe(times);
+  });
+
+  it.each([
+    ['two rows of a poll have the same values in them', [{ id: 1, version: 1, line: 1 }, { id: 1, version: 1, line: 2 }], 'nothing tells them apart'],
+    ['a row lacks one of them', [{ id: 1 }], 'The row has no column "version", which compareColumns names'],
+    ['two columns could be one of them', [{ Id: 1, ID: 1, version: 1 }], 'compareColumns names "id"'],
+  ])('sends nothing and says why when %s', async (_what, rows, why) => {
+    const { sent, log } = await polledTwice(rows, 1);
+    expect(sent).toBe(0);
+    expect(JSON.stringify(log.errors)).toContain(JSON.stringify(why).slice(1, -1));
+  });
+});
+
 describe('DatabaseReceiver when a row cannot be marked', () => {
   /** A table behind a pool: `held` ids are locked by others, `fails` says which ids the mark statement refuses, `broken` fails whole transactions at COMMIT. */
   function makeTable(rows: Array<Record<string, unknown>>): {

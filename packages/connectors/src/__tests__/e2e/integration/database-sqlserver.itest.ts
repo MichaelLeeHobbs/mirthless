@@ -475,6 +475,27 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect(source.log.errors.map(({ msg }) => msg)).toEqual(['Database poll transaction failed']);
     });
 
+    it('sends a correction of a row whose mark ended the transaction, though its procedure cannot be asked again (#881)', async () => {
+      await sql('ALTER TABLE q ADD version ROWVERSION');
+      await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id, note, version FROM q WITH (UPDLOCK) WHERE done = 0 ORDER BY id');
+      await sql("CREATE TRIGGER no_two ON q AFTER UPDATE AS IF EXISTS (SELECT * FROM inserted WHERE id = 2 AND done = 1 AND ISNULL(note, '') <> 'right') THROW 50001, 'not two', 1");
+      const four = gate();
+      const source = await start(
+        { selectQuery: 'EXEC due_orders', updateQuery: 'UPDATE q SET done = 1 WHERE id = ${id} AND version = ${version}', compareColumns: 'id, version' },
+        async (row) => { if (row['id'] === 4) await four.opened; },
+      );
+      await expect.poll(doneIds).toEqual([1, 3]);
+      await sql('INSERT q (id) VALUES (4)');
+      await expect.poll(() => source.rows.length).toBe(4);
+      const corrected = sql("UPDATE q SET note = 'right' WHERE id = 2");
+      await expect.poll(() => sql('SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0 AND database_id = DB_ID()')).toHaveLength(1);
+      four.open();
+      await corrected;
+
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      expect(source.rows.map(({ id, note }) => ({ id, note }))).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 3, note: null }, { id: 4, note: null }, { id: 2, note: 'right' }]);
+    });
+
     it.each([waiting, 'EXEC due_orders'])('goes on when several rows end their transaction, for %s', async (selectQuery) => {
       await fill(8);
       await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id FROM q WITH (UPDLOCK) WHERE done = 0 ORDER BY id');
