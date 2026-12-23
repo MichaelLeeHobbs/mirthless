@@ -16,6 +16,7 @@ import {
   sourceCommonProperties,
   destinationCommonProperties,
 } from './connector-property-fields.js';
+import { regexError } from '../regex-error.js';
 import { clientTlsRefSchema, queueCharsetSchema } from './queue-connector.schema.js';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
@@ -98,6 +99,9 @@ const replyHeaderMap = headerMapSchema
     for (const message of Object.entries(headers).map(headerProblem)) if (message !== null) context.addIssue({ code: 'custom', message });
   });
 
+/** For the media type as a whole, without its parameters; blank for none (D-585). */
+const contentTypePattern = z.string().trim().refine((pattern) => regexError(pattern) === null, { error: 'This is not a valid regular expression' });
+
 /** The source's keys; the docs guard compares them with the connector reference. */
 export const httpSourceObjectSchema = z.strictObject({
   host: z.string().default('0.0.0.0'),
@@ -122,6 +126,10 @@ export const httpSourceObjectSchema = z.strictObject({
    * must not start changing how bodies are read.
    */
   bodyCharset: queueCharsetSchema,
+  /** Their bodies are kept as base64, and any other is read as text. */
+  binaryContentTypes: contentTypePattern.optional(),
+  /** The response is base64, and the caller gets its bytes. */
+  responseBinary: z.boolean().optional(),
   /** Every credential is required: a missing one would let a request with an empty one in (#207). */
   auth: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('BASIC'), username: z.string().min(1), password: z.string().min(1) }),
@@ -148,6 +156,10 @@ export const httpDestinationObjectSchema = z.strictObject({
   /** Milliseconds; 0 would abort every send at once. */
   responseTimeout: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
   maxResponseBytes: maxResponseBytesSchema,
+  /** The content is base64, and the partner gets its bytes. */
+  binary: z.boolean().optional(),
+  /** Their answers are stored as base64, and any other is read as text. */
+  responseBinaryContentTypes: contentTypePattern.optional(),
   /** Refusals that count as sent, for the response transformer to judge by `statusCode` (D-582). */
   acceptedStatusCodes: acceptedStatusCodes.optional(),
   scheme: z.enum(HTTP_SCHEMES).optional(),

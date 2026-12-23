@@ -109,6 +109,21 @@ describe('an HTTP source', () => {
     expect(sink.lastContent()).toBe('B+A 7 lab+er north');
   });
 
+  it('DATA-CHR-03: hands a scanned image on to a partner, and the PDF that it answers back to the caller, each byte unchanged', async () => {
+    const image = Buffer.from(Array.from({ length: 512 }, (_, at) => (at * 7) % 256));
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from([0x00, 0xff, 0x80, 0x0d, 0x0a, 0xc3])]);
+    partner = await startPartner({ headers: { 'Content-Type': 'application/pdf' }, body: pdf });
+    const url = await listen({
+      responseFrom: 'Archive',
+      destinations: [{ metaDataId: 1, name: 'Archive', connector: sender(partner.url, { contentType: 'image/png', binary: true, responseBinaryContentTypes: 'application/pdf' }) }],
+    }, { binaryContentTypes: 'image/.*', responseBinary: true, responseContentType: 'application/pdf' });
+
+    const answer = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: new Uint8Array(image) });
+    expect([answer.status, answer.headers.get('content-type')]).toEqual([200, 'application/pdf']);
+    expect(Buffer.from(await answer.arrayBuffer())).toEqual(pdf);
+    expect(partner.requests.map((r) => r.bytes)).toEqual([image]);
+  });
+
   it('CONN-HTTP-08: takes the methods it is set to, tells the scripts which, and refuses the others', async () => {
     const sink = new CaptureDestination();
     const url = await listen({ transformer: "return sourceMap.method + ' ' + sourceMap.path;", destinations: [{ metaDataId: 1, name: 'Orders', connector: sink }] },

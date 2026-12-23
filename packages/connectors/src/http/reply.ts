@@ -1,8 +1,9 @@
-// The status and the headers of an answer to a request, as the channel's scripts set them (D-583).
+// The answer to a request: its status and headers as the channel's scripts set them (D-583), and its body.
 
 import * as http from 'node:http';
 import { hasPlaceholderText, isPlainObject, placeholderNames, placeholderText, replacePlaceholders, type PlaceholderLookup } from '@galvanigraph/core-util';
 import { isServerReplyHeader } from '@galvanigraph/core-models';
+import { decodeBase64 } from '../encoding.js';
 import { REDACTED } from '../http-headers.js';
 
 const DEFAULT_STATUS = 200;
@@ -14,11 +15,14 @@ export interface ReplyConfig {
   readonly responseHeaders?: Readonly<Record<string, string>> | undefined;
   /** The map variable that holds more of them, by name; a list gives a header several times. */
   readonly responseHeadersVariable?: string | undefined;
+  /** The response is base64, and its bytes are the body. */
+  readonly responseBinary?: boolean | undefined;
 }
 
-export interface ReplyHead {
+export interface Reply {
   readonly status: number;
   readonly headers: ReadonlyMap<string, string | readonly string[]>;
+  readonly body: string | Buffer;
 }
 
 /** Says which setting or header, never the value, which a message can have filled. */
@@ -87,7 +91,7 @@ function variableHeaders({ responseHeadersVariable: variable }: ReplyConfig, loo
   return Object.entries(held).filter(([name, value]) => !isServerReplyHeader(name) && value !== REDACTED);
 }
 
-export function replyHeaders(config: ReplyConfig, lookup: PlaceholderLookup): ReplyHead['headers'] {
+export function replyHeaders(config: ReplyConfig, lookup: PlaceholderLookup): Reply['headers'] {
   const fixed = Object.entries(config.responseHeaders ?? {}).map(([name, value]) => [name, filled(value, lookup)] as const);
   const headers = new Map<string, readonly [string, string | readonly string[]]>([['content-type', ['Content-Type', config.responseContentType]]]);
   for (const [name, given] of [...fixed, ...variableHeaders(config, lookup)]) {
@@ -96,4 +100,13 @@ export function replyHeaders(config: ReplyConfig, lookup: PlaceholderLookup): Re
     if (value !== null) headers.set(name.toLowerCase(), [name, value]);
   }
   return new Map(headers.values());
+}
+
+export function replyBody(config: ReplyConfig, response: string | undefined): string | Buffer {
+  if (config.responseBinary !== true || response === undefined) return response ?? '';
+  try {
+    return decodeBase64(response);
+  } catch (cause) {
+    throw new ReplyError(`responseBinary is on, but the response is not base64: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
 }

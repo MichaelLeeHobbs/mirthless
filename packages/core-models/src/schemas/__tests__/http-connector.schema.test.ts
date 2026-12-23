@@ -26,7 +26,7 @@ describe('httpSourcePropertiesSchema', () => {
   it('accepts every key the connector reads', () => {
     const all = {
       host: '127.0.0.1', port: '8080', path: '/api', matchSubpaths: true, method: 'PUT',
-      responseContentType: 'application/json', responseStatusCode: 202, errorStatusCode: 503, maxBodyBytes: 1024, bodyCharset: 'base64',
+      responseContentType: 'application/json', responseStatusCode: 202, errorStatusCode: 503, maxBodyBytes: 1024, bodyCharset: 'base64', binaryContentTypes: 'image/.*', responseBinary: true,
       auth: { type: 'BASIC', username: 'u', password: 'p' }, scheme: 'HTTPS',
       tls: { serverCertId: 'srv', caCertId: 'ca', requireClientCert: true }, processBatch: true,
       responseHeaders: { Location: '/orders/${orderId}', ETag: '"1"' }, responseHeadersVariable: 'replyHeaders',
@@ -58,6 +58,8 @@ describe('httpSourcePropertiesSchema', () => {
     ['responseStatusCode', 'created'],
     ['responseStatusCode', '${status'],
     ['responseStatusCode', '${}'],
+    ['binaryContentTypes', 'image/('],
+    ['responseBinary', 'yes'],
     ['responseHeaders', { 'X Y': 'a' }],
     ['responseHeaders', { 'X-A': 'a\r\nX-B: b' }],
     ['responseHeaders', { 'X-A': '\u2192' }],
@@ -145,7 +147,7 @@ describe('httpDestinationPropertiesSchema', () => {
       url: 'https://lis/${accession}', method: 'PATCH', headers: { 'X-Site': '${site}' }, parameters: { a: 'b' },
       basicAuth: { username: 'u', password: 'p' }, contentType: 'application/json', responseTimeout: 5000, maxResponseBytes: 268_435_456,
       scheme: 'HTTPS', tls: { caCertId: 'ca', clientCertId: 'client', rejectUnauthorized: false }, template: '${message.encodedData}',
-      acceptedStatusCodes: [404, 409],
+      acceptedStatusCodes: [404, 409], binary: true, responseBinaryContentTypes: 'application/pdf',
     };
     expect(httpDestinationPropertiesSchema.parse(all)).toEqual(all);
   });
@@ -166,6 +168,8 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', tls: { ca: '-----BEGIN CERTIFICATE-----' } }],
     [{ url: 'http://lis', timeout: 5 }],
     [{ url: 'http://lis', acceptedStatusCodes: [302] }],
+    [{ url: 'http://lis', responseBinaryContentTypes: 'image/[' }],
+    [{ url: 'http://lis', binary: 'yes' }],
     [{ url: 'http://lis', acceptedStatusCodes: [200] }],
     [{ url: 'http://lis', acceptedStatusCodes: [600] }],
     [{ url: 'http://lis', acceptedStatusCodes: '404, 4xx' }],

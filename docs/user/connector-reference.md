@@ -207,7 +207,7 @@ The source keeps a body whole or refuses it, and a refused body is never stored 
 - A body with `Content-Encoding` `gzip` (or `x-gzip`), `deflate` (the zlib format) or `br` is decompressed. Any other coding, or two codings, gets 415. A body that does not decompress, or has bytes after the compressed data, gets 400. A `Transfer-Encoding` other than `chunked` gets 501.
 - A few bytes can decompress to a large body, so the source decompresses at most two at once, the rest waiting in order. When the decompressed bytes of the requests not answered yet reach four times `maxBodyBytes`, or 64 MiB if that is more, a compressed body gets 503 with `Retry-After: 1`. Uncompressed bodies are not affected, and there is no setting for either limit.
 - Text is read in the charset the Content-Type declares, or in `bodyCharset` when it declares none. A body that is not valid in that charset, and a declared charset the server cannot decode, get 415. The response names the charset, and the server logs a warning with the sender's address and Content-Type, never the body. ISO-8859-1 and Windows-1252 have a character for every byte, so a body read in them is never refused for its charset. A charset is read the same on every Node version, or gets 415 on one that does not know it (`ISO-8859-16` on early versions of Node 24). As in browsers, a body that declares ISO-8859-1 or US-ASCII is read as Windows-1252, which differs from ISO-8859-1 only in the bytes 0x80 to 0x9F; `bodyCharset` `latin1` reads those as control characters.
-- A binary body (a PDF, an image, a form with a file in it) is not valid UTF-8, so it gets 415. PostgreSQL cannot store text that holds U+0000 in plain either, so a channel that stores its content without encryption answers `errorStatusCode` to such text in any charset, and the sender may send it again. Set `bodyCharset` to `base64` to keep a binary body: the message is then the base64 of the decompressed bytes, which a File destination with `binary` on writes back as they were.
+- A binary body (a PDF, an image, a form with a file in it) is not valid UTF-8, so it gets 415. PostgreSQL cannot store text that holds U+0000 in plain either, so a channel that stores its content without encryption answers `errorStatusCode` to such text in any charset, and the sender may send it again. To keep binary bodies, name their types in `binaryContentTypes`, or set `bodyCharset` to `base64` for every body: see [binary bodies](#binary-bodies).
 - A body over `maxBodyBytes` gets its 413 at its end, or after 10 more seconds if it is still arriving, and the connection is then closed.
 - A sender that closes its connection before its compressed body is handled is not dispatched: it got no answer, so it sends the message again.
 - Requests pipelined on one connection behind a compressed one may be handled first.
@@ -249,6 +249,25 @@ channelMap.replyHeaders = { 'Cache-Control': 'no-store', 'Set-Cookie': ['a=1', '
 
 A batch (`processBatch`) is answered once: for its first message that failed, or else its last.
 
+#### Binary bodies
+
+A message is text, so a PDF or an image travels through a channel as base64, and each side has a setting for it (D-585). All are off by default.
+
+| Body | Setting | Does |
+|---|---|---|
+| A request to the source | `binaryContentTypes` | A body whose content type fits is the message as base64. Any other is read as text. |
+| The source's answer | `responseBinary` | The response is decoded from base64, and the caller gets the bytes. |
+| A request of the destination | `binary` | The content is decoded from base64, and the partner gets the bytes. |
+| The answer to the destination | `responseBinaryContentTypes` | An answer whose content type fits is stored as base64. Any other is read as text. |
+
+- The two for content types are regular expressions for the whole type, in any case and without its parameters: `application/pdf|image/.*`, or `application/.*(?<!json|xml)|image/.*|video/.*|audio/.*`, which is Mirth's default. That one also has `application/x-www-form-urlencoded` and `application/hl7-v2`, whose bodies are text. A body without a Content-Type is `text/plain`.
+- A type that fits is base64 whatever charset it declares and whatever `bodyCharset` says. Compressed bodies are decompressed first.
+- A script tells the two apart by `sourceMap.contentType`, or `headers['content-type']` of an answer, and reads the bytes with `Base64` of the [script helpers](script-helpers.md).
+- To hand a file on unchanged, put no script between that edits it, and set `contentType` or `responseContentType` to its type.
+- Content that is not base64 is not sent. For the destination the message is an ERROR that no queue retries. For the source the caller gets `errorStatusCode`, and the log says why. So with `responseBinary` every response of the channel must be base64, one that explains an error too.
+- `maxBodyBytes` and `maxResponseBytes` count the bytes, not the base64, which is a third longer.
+- With `processBatch`, a body kept as base64 is an error to its sender: a batch is split as text.
+
 ### HTTP security
 
 Set `scheme` to `HTTPS` and pick certificates from the certificate store. At deploy the server replaces the certificate IDs with PEM.
@@ -270,9 +289,11 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `responseStatusCode` | No | Status for an accepted message, 100 to 599; `200` by default. Or a text with `${name}`, for [one that a script sets](#a-status-and-headers-of-your-own). |
 | `responseHeaders` | No | More headers of the reply. Values may use `${name}`. A `Content-Type` here takes the place of `responseContentType`. |
 | `responseHeadersVariable` | No | The map variable in which a script puts headers, by name. They take the place of those in `responseHeaders`. |
+| `responseBinary` | No | `true` decodes the response from base64 and answers with the bytes: see [binary bodies](#binary-bodies). |
 | `errorStatusCode` | No | Status when the pipeline fails and no script set one, or the request cannot be handled, 100 to 599; `500` by default. |
 | `maxBodyBytes` | No | Largest request body, both as received and once decompressed; a larger one gets 413. |
 | `bodyCharset` | No | How a body is read when its Content-Type declares no charset: `utf-8` (default), `latin1` (ISO-8859-1) or `windows-1252`. A declared charset wins over these. `base64` keeps the bytes of every body, text included, whatever its Content-Type says. The `charset` key older editors saved is still ignored. |
+| `binaryContentTypes` | No | A regular expression for the content types whose body is kept as base64: see [binary bodies](#binary-bodies). None by default. |
 | `auth.type` | No | `BASIC` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. API only. |
 | `auth.username` | No | Expected Basic username. Required with `BASIC`: a guard without it refuses to deploy. |
 | `auth.password` | No | Expected Basic password. Required with `BASIC`: a guard without it refuses to deploy. |
@@ -295,6 +316,8 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `responseTimeout` | No | Milliseconds before the send is an ERROR, from 1 to 2147483647; `30000` by default. |
 | `maxResponseBytes` | No | Largest answer in bytes, as received and once decompressed: from 1 to 268435456 (256 MiB), `52428800` (50 MiB) by default. A larger one is not stored, and the message is an ERROR. |
 | `acceptedStatusCodes` | No | Statuses from 400 to 599 that count as sent, as a list of numbers or as text such as `404, 409`. None by default. |
+| `binary` | No | `true` decodes the content from base64 and sends the bytes: see [binary bodies](#binary-bodies). |
+| `responseBinaryContentTypes` | No | A regular expression for the content types whose answer is stored as base64. None by default. |
 | `scheme` | No | `HTTPS` uses the certificates below, and a send to a URL that is not `https://` is an ERROR. Without it the URL decides, and the certificates are not used. |
 | `tls.caCertId` | No | CA used to verify the server. The Node trust store when empty. |
 | `tls.clientCertId` | No | Client certificate with a private key, for mutual TLS. |
@@ -304,7 +327,7 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 
 - Redirects are not followed; set the final URL.
 - The source's `auth`, and the destination's `parameters` and `basicAuth` have no editor control.
-- `bodyCharset` applies to the whole connector; the source cannot keep some content types as base64 and read the rest as text.
+- `multipart/form-data` is neither taken apart nor sent (#861).
 
 ## FILE
 

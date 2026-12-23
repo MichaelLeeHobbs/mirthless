@@ -128,6 +128,19 @@ describe('HttpDestinationForm — accepted statuses', () => {
   });
 });
 
+describe('CONN-HTTP-11 and 12: the binary settings of HTTP', () => {
+  it.each([
+    ['source', HttpSourceForm, 'Binary: decode the response from base64', 'responseBinary', 'Binary Content Types', 'binaryContentTypes'],
+    ['destination', HttpDestinationForm, 'Binary: decode the content from base64', 'binary', 'Binary Response Types', 'responseBinaryContentTypes'],
+  ])('are off for a %s saved without them, and written when set', (_what, Form, toggle, flag, field, pattern) => {
+    renderForm(Form as unknown as FormLike, { scheme: 'HTTP', url: 'http://lis' });
+    expect(screen.getByLabelText(toggle)).toHaveProperty('checked', false);
+    fireEvent.click(screen.getByLabelText(toggle));
+    fireEvent.change(screen.getByLabelText(field), { target: { value: 'image/.*' } });
+    expect(lastProps).toMatchObject({ [flag]: true, [pattern]: 'image/.*' });
+  });
+});
+
 describe('HttpSourceForm — error/body-size options', () => {
   it('renders the error status and max-body controls', () => {
     renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {}, errorStatusCode: 500, maxBodyBytes: 52428800 });

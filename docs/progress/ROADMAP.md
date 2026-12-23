@@ -31,7 +31,7 @@ What is built, in this order:
 4. Whole-channel tests and replay (#345).
 5. Alerts (#338, #336).
 6. SQL Server.
-7. HTTP (#342).
+7. HTTP (#861).
 8. Channels in Git (#337, #346).
 9. Hospital sign-in (#140, #148, #142).
 10. The HL7 viewer (#351) and metadata columns.
@@ -68,7 +68,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[7] Document Writer** (PDF/RTF destination) — 🟡 no workaround for rendered clinical docs.
 - [ ] **[8] DICOM TLS** (cert/key/trust, in #350) — 🟡 secured PACS. (Assoc-rejection bug already fixed, D-181.)
 - [x] **[9] SMTP multi-attachment** — config-driven attachments array (filename/mimeType/content, `${msg}` substitution) alongside the `attachContent` body attachment; dispatcher + registry + web form + tests.
-- [ ] **[10] Binary data type** across TCP/HTTP — 🟡 imaging/PDF/non-text feeds. The HTTP source keeps every body as base64 text when its `bodyCharset` is `base64`, and with the default, UTF-8, refuses a binary one (2026-11-23, D-334). Not yet: base64 by content type, as Mirth's binary MIME types do, the HTTP destination, and TCP.
+- [ ] **[10] Binary data type** across TCP/HTTP — 🟡 imaging/PDF/non-text feeds. HTTP carries them both ways as base64, by content type or a switch (D-334, D-585). Not yet: TCP.
 - [ ] **[11] JMS connector** — 🟡 defer unless a customer needs it.
 - [ ] **[12] WebDAV File scheme** — 🟢 rare; do last alongside File schemes.
 
@@ -129,7 +129,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
 - [ ] **[V10]** HL7 round-trip corpus test, HL7 viewer with field names, conformance-profile validation (DT1, UI11, DT3): #344, #351, #189 to #191, #194
-- [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #342, after #335
+- [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #861. Done in #342: status and headers of answers both ways, several methods, repeated parameters and headers, binary bodies
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349
 - [ ] **[V13]** Docs site, recipe gallery, generated channel docs, guided first channel (DOC1, DOC3, UI13, UI3): docs cleanup is #193, the rest has no issue
 - [ ] **[V14]** Complete OpenAPI and generated clients, MCP server, AI-assisted mapping (API1, AI2, AI1): #347

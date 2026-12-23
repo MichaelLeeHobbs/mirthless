@@ -140,6 +140,8 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-HTTP-08 | One HTTP source shall accept a chosen set of methods on its port, and tell the channel which one each request used. | P2 | Test | Proposed |
 | CONN-HTTP-09 | A channel script shall be able to set the status code and headers of the HTTP source's answer to the request it is processing, but no value it sets shall start another header or another answer, and no request whose message failed, as the response mode counts it, shall be answered with a status below 400. | P2 | Test | Proposed |
 | CONN-HTTP-10 | The HTTP source shall give the scripts every value of a request header or a query parameter that comes more than once, in the order they came. | P2 | Test | Proposed |
+| CONN-HTTP-11 | The HTTP source shall take a request body of a content type its channel names as binary, and answer with a binary response where the channel says so, each with its bytes unchanged, and shall answer with an error status, never with other bytes, when that response is not one. | P2 | Test | Proposed |
+| CONN-HTTP-12 | The HTTP destination shall send a binary body where the channel says so, and store an answer of a content type the channel names as binary, each with its bytes unchanged, and shall make a message whose content is not such a body an ERROR that it neither sends nor retries. | P2 | Test | Proposed |
 
 - CONN-HTTP-01: source: docs/user/connector-reference.md "HTTP: what it does", `matchSubpaths`; D-243, D-583.
 - CONN-HTTP-02: source: D-334, #335; docs/user/connector-reference.md "HTTP: what it does". That page also limits what decompression may use across requests; CONN-SRC-11 holds the size limit.
@@ -151,6 +153,8 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-HTTP-08: source: #342 step 2, D-583; docs/user/connector-reference.md `method`.
 - CONN-HTTP-09: source: #342 step 2, D-583. A channel that answers on receipt has run no script by then, and refuses to deploy when its answer needs one.
 - CONN-HTTP-10: source: #342 step 3, D-584. CONN-HTTP-04 comes first: a credential has no value there.
+- CONN-HTTP-11: source: #342 step 4, D-585; D-334 refuses a binary body of any other type. The message is base64, as D-270 has it.
+- CONN-HTTP-12: source: #342 step 4, D-585; D-419 for the ERROR that is not retried.
 
 ## Files, local and shared rules (FILE)
 

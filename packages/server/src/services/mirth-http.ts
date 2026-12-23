@@ -6,6 +6,7 @@ import { isPlainObject, trimEndOf } from '@galvanigraph/core-util';
 import { answerWait, type AnswerWait } from './mirth-answer-wait.js';
 import { httpListenerAuth } from './mirth-not-carried.js';
 import { asPlaceholders } from './mirth-references.js';
+import { convertPattern } from './mirth-regex.js';
 import { RESPONDS_ON_RECEIPT } from './mirth-running.js';
 import { getBoolean, getString, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 
@@ -39,6 +40,26 @@ function linkedMap(node: unknown): Record<string, string> {
   return result;
 }
 
+/**
+ * The content types whose bodies Mirth keeps as base64, as a pattern, or why there is no such pattern here.
+ * Null for none. In Mirth they are a regular expression, or what the types begin with, by comma.
+ */
+function binaryTypes(propsNode: Record<string, unknown>, setting: 'binaryMimeTypes' | 'responseBinaryMimeTypes'): { readonly pattern: string } | string | null {
+  const types = text(propsNode, setting);
+  if (types === '') return null;
+  if (types.includes('${')) return `${types}, which is filled in Mirth`;
+  if (getBoolean(propsNode, `${setting}Regex`, false)) return convertPattern(types);
+  const starts = types.split(',').map((type) => type.trim()).filter((type) => type !== '').map((type) => type.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+  return starts.length === 0 ? null : { pattern: `(?:${starts.join('|')}).*` };
+}
+
+function carriedTypes(propsNode: Record<string, unknown>, setting: 'binaryMimeTypes' | 'responseBinaryMimeTypes'): string | null {
+  const types = binaryTypes(propsNode, setting);
+  return types === null || typeof types === 'string' ? null : types.pattern;
+}
+
+const LENIENT_BASE64 = 'Mirth leaves out what is not base64';
+
 function senderMethod(propsNode: Record<string, unknown>): string {
   return (getString(propsNode, 'method') ?? 'post').toUpperCase();
 }
@@ -46,6 +67,10 @@ function senderMethod(propsNode: Record<string, unknown>): string {
 /** Mirth writes a body, and its charset, for these only. */
 function sendsBody(propsNode: Record<string, unknown>): boolean {
   return ['POST', 'PUT', 'PATCH'].includes(senderMethod(propsNode));
+}
+
+function sendsBinary(propsNode: Record<string, unknown>): boolean {
+  return sendsBody(propsNode) && getBoolean(propsNode, 'dataTypeBinary', false);
 }
 
 function senderCharset(propsNode: Record<string, unknown>): string | null {
@@ -80,6 +105,9 @@ export function httpSenderProperties(propsNode: Record<string, unknown>): Record
     // GalvaniGraph sends one with a DELETE, and with no template that is the message.
     ...(senderMethod(propsNode) === 'DELETE' ? { template: '' } : {}),
   };
+  if (sendsBinary(propsNode)) result['binary'] = true;
+  const binaryAnswers = carriedTypes(propsNode, 'responseBinaryMimeTypes');
+  if (binaryAnswers !== null) result['responseBinaryContentTypes'] = binaryAnswers;
   const contentType = getString(propsNode, 'contentType');
   if (contentType) result['contentType'] = getBoolean(propsNode, 'dataTypeBinary', false) ? contentType : labelledUtf8(contentType);
   if (getBoolean(propsNode, 'useAuthentication', false) && getString(propsNode, 'authenticationType') === 'Basic') {
@@ -99,7 +127,6 @@ function bodyChanges(propsNode: Record<string, unknown>): readonly string[] {
   if (Object.entries(senderHeaders(propsNode)).filter(isHeader('content-encoding')).some(([, value]) => /^\s*(x-)?gzip\s*$/i.test(value))) {
     changes.push('compresses its content with gzip in Mirth, and GalvaniGraph would send it as it is under a header that says gzip');
   }
-  if (getBoolean(propsNode, 'dataTypeBinary', false)) changes.push('decodes its content from base64 in Mirth, and GalvaniGraph would send the base64 text');
   const charset = senderCharset(propsNode);
   if (charset !== null && charset !== SERVER_DEFAULT) changes.push(`writes ${charset} in Mirth, and GalvaniGraph would write UTF-8`);
   return changes;
@@ -127,6 +154,9 @@ export function httpSenderWarnings(propsNode: Record<string, unknown>, destinati
     warnings.push(`${prefix} uses Digest authentication, which GalvaniGraph does not have; its credentials were dropped, so requests go without them. Build the Authorization header in a JavaScript writer`);
   }
   if (senderCharset(propsNode) === SERVER_DEFAULT) warnings.push(`${prefix} wrote the Mirth server's default charset (often windows-1252 on Windows before Java 18); GalvaniGraph writes UTF-8`);
+  if (sendsBinary(propsNode)) warnings.push(`${prefix} decodes its content from base64. ${LENIENT_BASE64}; GalvaniGraph makes such a message an ERROR and sends nothing`);
+  const binaryAnswers = binaryTypes(propsNode, 'responseBinaryMimeTypes');
+  if (typeof binaryAnswers === 'string') warnings.push(`${prefix} keeps binary answers as base64 in Mirth, by ${binaryAnswers}; GalvaniGraph reads them as text until responseBinaryContentTypes is set`);
   // Not its address, which can hold a login.
   if (getBoolean(propsNode, 'useProxyServer', false)) warnings.push(`${prefix} sends through a proxy in Mirth; GalvaniGraph connects to the server itself, so this server must be able to reach it`);
   // Mirth 3.0 has one setting for both.
@@ -196,12 +226,17 @@ function answerHeadersVariable(propsNode: Record<string, unknown>): string | nul
   return variable === '' ? null : variable;
 }
 
+function answersBinary(propsNode: Record<string, unknown>): boolean {
+  return getBoolean(propsNode, 'responseDataTypeBinary', false) && !answersNothing(propsNode);
+}
+
 function answerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const headers = answerHeaders(propsNode).filter(({ lost }) => lost === null).map(({ name, value }) => [name, value] as const);
   const contentType = text(propsNode, 'responseContentType');
   const variable = answersOnReceipt(propsNode) ? null : answerHeadersVariable(propsNode);
   const status = answerStatus(propsNode);
   return {
+    ...(answersBinary(propsNode) ? { responseBinary: true } : {}),
     ...(contentType === '' || contentType.includes('$') ? {} : { responseContentType: getBoolean(propsNode, 'responseDataTypeBinary', false) ? contentType : labelledUtf8(contentType) }),
     ...(status === undefined ? {} : { responseStatusCode: status }),
     ...(headers.length === 0 ? {} : { responseHeaders: Object.fromEntries(headers) }),
@@ -215,10 +250,12 @@ function answerProperties(propsNode: Record<string, unknown>): Record<string, un
  */
 export function httpListenerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const contextPath = getString(propsNode, 'contextPath') ?? '';
+  const binary = carriedTypes(propsNode, 'binaryMimeTypes');
   return {
     path: contextPath.startsWith('/') ? contextPath : `/${contextPath}`,
     matchSubpaths: true,
     method: [...HTTP_SOURCE_METHODS],
+    ...(binary === null ? {} : { binaryContentTypes: binary }),
     ...httpListenerAuth(propsNode),
     ...answerProperties(propsNode),
   };
@@ -240,9 +277,6 @@ function listenerChanges(propsNode: Record<string, unknown>): readonly string[] 
   }
   const status = text(propsNode, 'responseStatusCode');
   if (!answersOnReceipt(propsNode) && asPlaceholders(status) === null) changes.push(`answers with the status ${status} in Mirth, and GalvaniGraph would answer 200 to every message it takes, also where that is meant to say it failed`);
-  if (getBoolean(propsNode, 'responseDataTypeBinary', false) && !answersNothing(propsNode)) {
-    changes.push('decodes its answer from base64 in Mirth, and GalvaniGraph would answer the base64 text');
-  }
   return changes;
 }
 
@@ -275,6 +309,7 @@ function answerWarnings(propsNode: Record<string, unknown>, prefix: string): rea
   }
   const charset = getBoolean(propsNode, 'responseDataTypeBinary', false) ? null : otherCharset(getString(propsNode, 'charset')?.trim() ?? null);
   if (charset !== null) warnings.push(`${prefix} answers in ${charset === SERVER_DEFAULT ? 'the Mirth server\'s default charset' : charset}; GalvaniGraph answers in UTF-8 and says so`);
+  if (answersBinary(propsNode)) warnings.push(`${prefix} decodes its answer from base64. ${LENIENT_BASE64}; GalvaniGraph answers 500 (errorStatusCode) to such a one`);
   const paths = staticPaths(propsNode);
   if (paths.length > 0) warnings.push(`${prefix} serves static resources (${paths.join(', ')}) in Mirth; GalvaniGraph serves none, so serve them elsewhere`);
   return warnings;
@@ -292,8 +327,9 @@ export function httpListenerWarnings(propsNode: Record<string, unknown>, channel
     ...listenerChanges(propsNode).map((change) => `${prefix} ${change}`),
     ...answerWarnings(propsNode, prefix),
   ];
-  if (text(propsNode, 'binaryMimeTypes') !== '') {
-    warnings.push(`${prefix} keeps binary bodies as base64 in Mirth; GalvaniGraph refuses them (415) unless bodyCharset is base64, which applies to every body`);
+  const binary = binaryTypes(propsNode, 'binaryMimeTypes');
+  if (typeof binary === 'string') {
+    warnings.push(`${prefix} keeps binary bodies as base64 in Mirth, by ${binary}; GalvaniGraph refuses them (415) until binaryContentTypes is set`);
   }
   const timeout = text(propsNode, 'timeout');
   if (timeout !== '' && timeout !== String(DEFAULT_TIMEOUT_MS)) {

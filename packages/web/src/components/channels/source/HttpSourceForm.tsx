@@ -126,7 +126,7 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
           value={getStr(properties, 'bodyCharset', 'utf-8')}
           onChange={handleText('bodyCharset')}
           select
-          helperText="Used when Content-Type names no charset; a body that is not valid text is refused (415). Binary keeps every body as base64 instead."
+          helperText="Used when Content-Type names no charset; a body that is not valid text is refused (415). Binary keeps every body as base64, text too."
           fullWidth
           sx={{ mb: 2 }}
         >
@@ -134,6 +134,16 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
             <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>
           ))}
         </TextField>
+
+        <TextField
+          label="Binary Content Types"
+          value={getStr(properties, 'binaryContentTypes', '')}
+          onChange={handleText('binaryContentTypes')}
+          placeholder="application/pdf|image/.*"
+          helperText="Optional: a regular expression for the whole content type. A body of such a type reaches the channel as base64, and any other as text."
+          fullWidth
+          sx={{ mb: 2 }}
+        />
       </Grid>
 
       <Grid
@@ -165,6 +175,11 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
           onChange={handleText('responseContentType')}
           helperText="Content-Type header of the response"
           fullWidth
+        />
+
+        <FormControlLabel
+          control={<Switch checked={getBool(properties, 'responseBinary', false)} onChange={handleBool('responseBinary')} />}
+          label="Binary: decode the response from base64"
           sx={{ mb: 2 }}
         />
 

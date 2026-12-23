@@ -167,6 +167,7 @@ describe('what a partner receives', () => {
       method: 'POST',
       url: '/in',
       body: 'Mül',
+      bytes: Buffer.from('Mül'),
       headers: {
         'host': new URL(partner.url).host,
         'connection': 'keep-alive',

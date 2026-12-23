@@ -11,7 +11,7 @@ import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logge
 import { Decompressor } from './decompression.js';
 import { HttpListener, type Exchange } from './http-listener.js';
 import { RefusedBodyError, stopping } from './refused-body.js';
-import { ReplyError, replyHeaders, replyStatus, replyVariables, type ReplyConfig, type ReplyHead } from './reply-head.js';
+import { ReplyError, replyBody, replyHeaders, replyStatus, replyVariables, type Reply, type ReplyConfig } from './reply.js';
 import { readRequestBody, type RequestBody } from './request-body.js';
 
 /** Hashing first keeps the length from leaking and meets timingSafeEqual's equal-length rule. */
@@ -52,6 +52,8 @@ export interface HttpReceiverConfig extends ReplyConfig {
   readonly maxBodyBytes: number;
   /** For a body whose Content-Type declares no charset, except `base64`, which keeps the bytes of every body. */
   readonly bodyCharset: QueueCharset;
+  /** A pattern for the content types whose body is kept as base64, whatever `bodyCharset` says. */
+  readonly binaryContentTypes?: string | undefined;
   readonly auth?: HttpAuthConfig | undefined;
   readonly tls?: TlsServerOptions | undefined;
 }
@@ -249,8 +251,8 @@ export class HttpReceiver implements SourceConnectorRuntime {
       if (!result.ok && halted.aborted) this.logger.warn(errorInfo(failure), 'Pipeline did not take the request while the source was being halted');
       else this.logger.error(errorInfo(failure), 'Pipeline dispatch failed');
     }
-    const head = result.ok ? this.replyHead(result.value, raw, failure !== null) : null;
-    if (result.ok && head !== null) this.writeReply(res, head, result.value.response);
+    const reply = result.ok ? this.replyTo(result.value, raw, failure !== null) : null;
+    if (reply !== null) this.writeReply(res, reply);
     else this.writeFailure(res);
   }
 
@@ -258,12 +260,12 @@ export class HttpReceiver implements SourceConnectorRuntime {
    * Null for the error status, so that the sender never believes in a success: the message failed and no
    * script chose a status that says so, or what a script set cannot be written.
    */
-  private replyHead(result: DispatchResult, raw: RawMessage, failed: boolean): ReplyHead | null {
+  private replyTo(result: DispatchResult, raw: RawMessage, failed: boolean): Reply | null {
     const lookup = replyLookup(result, raw);
     try {
       const status = replyStatus(this.config, lookup);
       if (failed && (typeof this.config.responseStatusCode === 'number' || status < 400)) return null;
-      return { status, headers: replyHeaders(this.config, lookup) };
+      return { status, headers: replyHeaders(this.config, lookup), body: replyBody(this.config, result.response) };
     } catch (err) {
       if (!(err instanceof ReplyError)) throw err;
       this.logger.error({ messageId: result.messageId, problem: err.message }, 'The answer that the channel made cannot be sent; its sender gets the error status');
@@ -271,7 +273,7 @@ export class HttpReceiver implements SourceConnectorRuntime {
     }
   }
 
-  private writeReply(res: http.ServerResponse, { status, headers }: ReplyHead, body = ''): void {
+  private writeReply(res: http.ServerResponse, { status, headers, body }: Reply): void {
     for (const [name, value] of headers) res.setHeader(name, value);
     res.writeHead(status);
     res.end(body);

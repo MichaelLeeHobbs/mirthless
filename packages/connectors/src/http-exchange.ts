@@ -7,6 +7,7 @@ import * as https from 'node:https';
 import type { Duplex } from 'node:stream';
 import { trimEndOf } from '@galvanigraph/core-util';
 import { readAnswer } from './answer.js';
+import { isBinaryType } from './binary-type.js';
 import { unreadAnswer } from './encoding.js';
 import { partnerAnswer, type ConnectorMessage, type ConnectorResponse } from './base.js';
 import { answerHeaders } from './http-headers.js';
@@ -49,7 +50,7 @@ export interface OutboundRequest {
   /** May hold credentials: never log them. */
   readonly headers: Readonly<Record<string, string>>;
   /** Undefined for a method without one. */
-  readonly body: string | undefined;
+  readonly body: string | Buffer | undefined;
   /** Of an https URL. With none, Node's defaults and its environment settings decide. */
   readonly tls?: TlsClientOptions | undefined;
 }
@@ -60,6 +61,8 @@ export interface SendContext {
   readonly signal: AbortSignal;
   /** Of the answer, as it arrives and once it is decompressed. */
   readonly maxResponseBytes: number;
+  /** A pattern for the content types whose answer is stored as base64. */
+  readonly binaryTypes?: string | undefined;
 }
 
 export interface Answer {
@@ -150,8 +153,8 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
       socket.destroy();
       resolve({ res, bytes: Buffer.alloc(0) });
     });
-    // Not as text: Node would write the headers in the body's encoding, and an é in one is Latin-1.
-    req.end(request.body === undefined ? undefined : Buffer.from(request.body));
+    // Never as text: Node would write the headers in the body's encoding, and an é in one is Latin-1.
+    req.end(typeof request.body === 'string' ? Buffer.from(request.body) : request.body);
   });
 }
 
@@ -182,14 +185,15 @@ export async function exchange(request: OutboundRequest, context: SendContext, o
 }
 
 async function answerTo(request: OutboundRequest, context: SendContext, outcome: Outcome): Promise<ConnectorResponse> {
-  const { maxResponseBytes, message, logger } = context;
+  const { maxResponseBytes, message, logger, binaryTypes } = context;
   const { res, bytes } = await roundTrip(request, context);
   const answer = { status: res.statusCode ?? 0, location: res.headers.location ?? null };
   if (typeof bytes === 'string') return notStored(answer, bytes, outcome);
 
   const contentType = res.headers['content-type'] ?? null;
   const contentEncoding = res.headers['content-encoding'];
-  const { text, problem, lost } = await readAnswer(bytes, { contentType, contentEncoding }, maxResponseBytes);
+  const binary = isBinaryType(binaryTypes, contentType);
+  const { text, problem, lost } = await readAnswer(bytes, { contentType, contentEncoding }, maxResponseBytes, binary);
   if (lost === 'tooLarge') return notStored(answer, tooLarge(maxResponseBytes), outcome);
   if (lost === 'damaged') return notStored(answer, `is compressed (${contentEncoding ?? ''}) and is damaged or ends too early`, outcome);
   const made = outcome({ ...answer, content: text });
@@ -198,7 +202,7 @@ async function answerTo(request: OutboundRequest, context: SendContext, outcome:
   const { channelId, messageId, metaDataId } = message;
   logger.warn(
     { channelId, messageId, metaDataId, status: answer.status, contentType, problem },
-    'The answer to a message could not be read as it was sent; it is stored flagged (charsetError), with U+FFFD for bytes that could not be read',
+    `The answer to a message could not be read as it was sent; it is stored flagged (charsetError), ${binary ? 'as it came' : 'with U+FFFD for bytes that could not be read'}`,
   );
-  return { ...response, ...unreadAnswer(problem) };
+  return { ...response, ...unreadAnswer(problem, binary) };
 }

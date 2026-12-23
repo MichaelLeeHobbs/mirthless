@@ -12,15 +12,18 @@ import {
   CHANNEL_READER, NO_QUEUE, convertChannel, destinationSettings as sent, expectHeld, expectWarned, sourceSettings as answered, xml,
 } from '../../../test/mirth-channel.js';
 
+const BINARY_TYPES = 'application/.*(?<!json|xml)$|image/.*|video/.*|audio/.*';
+
 /** Mirth's defaults for a new HTTP Sender and HTTP Listener, which a test changes by name. */
 const SENDER: Readonly<Record<string, string>> = {
   host: 'http://partner.example/in', useProxyServer: 'false', proxyAddress: '', proxyPort: '', method: 'post', headers: '', parameters: '',
   useHeadersVariable: 'false', headersVariable: '', useParametersVariable: 'false', parametersVariable: '',
   responseXmlBody: 'false', responseParseMultipart: 'true', responseIncludeMetadata: 'false', multipart: 'false',
   useAuthentication: 'false', content: '${message.encodedData}', contentType: 'text/plain', dataTypeBinary: 'false', charset: 'UTF-8', socketTimeout: '30000',
+  responseBinaryMimeTypes: BINARY_TYPES.replace('<', '&lt;'), responseBinaryMimeTypesRegex: 'true',
 };
 const LISTENER: Readonly<Record<string, string>> = {
-  xmlBody: 'false', parseMultipart: 'true', includeMetadata: 'false', binaryMimeTypes: '', responseContentType: 'text/plain', responseDataTypeBinary: 'false',
+  xmlBody: 'false', parseMultipart: 'true', includeMetadata: 'false', binaryMimeTypes: BINARY_TYPES.replace('<', '&lt;'), binaryMimeTypesRegex: 'true', responseContentType: 'text/plain', responseDataTypeBinary: 'false',
   responseStatusCode: '', responseHeaders: '', responseHeadersVariable: '', useResponseHeadersVariable: 'false', charset: 'UTF-8', contextPath: '', timeout: '30000', staticResources: '',
 };
 
@@ -47,7 +50,34 @@ describe('an HTTP Sender', () => {
   it('with Mirth\'s defaults says in its Content-Type that it sends UTF-8, as Mirth does, and warns about nothing', () => {
     const result = sender();
     expect(result).toMatchObject({ warnings: [], holds: {} });
-    expect(sent(result)).toEqual({ url: 'http://partner.example/in', method: 'POST', headers: {}, parameters: {}, contentType: 'text/plain; charset=UTF-8', responseTimeout: 30000 });
+    expect(sent(result)).toEqual({ url: 'http://partner.example/in', method: 'POST', headers: {}, parameters: {}, contentType: 'text/plain; charset=UTF-8', responseTimeout: 30000, responseBinaryContentTypes: BINARY_TYPES });
+    expect(validateConnectorProperties('HTTP', 'destination', sent(result)).ok).toBe(true);
+  });
+
+  it('that decodes its content from base64 does so here, and says what becomes of content that is none', () => {
+    const result = sender({ contentType: 'application/pdf', dataTypeBinary: 'true' });
+    expect(result.holds).toEqual({});
+    expectWarned(result, 'makes such a message an ERROR');
+    expect(sent(result)).toMatchObject({ binary: true, contentType: 'application/pdf' });
+    expect(validateConnectorProperties('HTTP', 'destination', sent(result)).ok).toBe(true);
+  });
+
+  it.each([
+    ['the start of each', 'application/pdf, image/ ,', 'false', '(?:application/pdf|image/).*'],
+    ['a start with a character of patterns', 'application/a+b', 'false', '(?:application/a\\+b).*'],
+    ['a pattern', 'image/\\w+', 'true', 'image/\\w+'],
+    ['none', '', 'true', undefined],
+  ])('keeps answers of its binary types as base64: %s', (_what, responseBinaryMimeTypes, responseBinaryMimeTypesRegex, pattern) => {
+    const result = sender({ responseBinaryMimeTypes, responseBinaryMimeTypesRegex });
+    expect(result.warnings).toEqual([]);
+    expect(sent(result)['responseBinaryContentTypes']).toBe(pattern);
+  });
+
+  it.each([['image/\\p{Alpha}+', 'means something else in Java'], ['${types}', 'filled in Mirth'], ['image/(', 'does not compile here']])('says that it reads binary answers as text when the pattern cannot be carried: %s', (responseBinaryMimeTypes, why) => {
+    const result = sender({ responseBinaryMimeTypes });
+    expectWarned(result, 'reads them as text until responseBinaryContentTypes is set');
+    expectWarned(result, why);
+    expect(sent(result)).not.toHaveProperty('responseBinaryContentTypes');
   });
 
   it.each([
@@ -61,7 +91,6 @@ describe('an HTTP Sender', () => {
 
   it.each([
     ['a multipart form', { multipart: 'true' }, 'as a file of a multipart form'],
-    ['content it decodes from base64', { dataTypeBinary: 'true' }, 'decodes its content from base64'],
     ['its parameters as a form', { contentType: 'application/x-www-form-urlencoded', parameters: table(['id', '1']) }, 'sends its parameters as the body'],
     ['another charset', { charset: 'windows-1252' }, 'writes windows-1252'],
     ['the charset its Content-Type names', { contentType: 'text/xml; charset=ISO-8859-1' }, 'writes ISO-8859-1'],
@@ -77,13 +106,14 @@ describe('an HTTP Sender', () => {
     expect(sent(sender({ contentType: 'text/xml; charset=utf-8;' }))['contentType']).toBe('text/xml; charset=UTF-8');
   });
 
-  it('leaves the Content-Type of binary content, and one a message fills, as written', () => {
-    expect(sent(sender({ contentType: 'application/pdf', dataTypeBinary: 'true' }))['contentType']).toBe('application/pdf');
+  it('leaves a Content-Type that a message fills as written', () => {
     expect(sent(sender({ contentType: '${type}' }))['contentType']).toBe('${type}');
   });
 
   it.each(['get', 'delete'])('that sends no body with a %s is not held for how it would write one', (method) => {
-    expect(sender({ method, multipart: 'true', dataTypeBinary: 'true', charset: 'windows-1252' })).toMatchObject({ warnings: [], holds: {} });
+    const result = sender({ method, multipart: 'true', dataTypeBinary: 'true', charset: 'windows-1252' });
+    expect(result).toMatchObject({ warnings: [], holds: {} });
+    expect(sent(result)).not.toHaveProperty('binary');
   });
 
   it('sends no body with a DELETE, as in Mirth: with no template the message would go', () => {
@@ -165,10 +195,19 @@ describe('an HTTP Listener', () => {
     expect(listener({ includeMetadata: 'true' }).warnings).toHaveLength(1);
   });
 
-  it('whose answer is decoded from base64 holds the channel, unless it answers nothing', () => {
-    expectHeld(listener({ responseDataTypeBinary: 'true', responseContentType: 'application/pdf' }), 'decodes its answer from base64');
-    expect(answered(listener({ responseDataTypeBinary: 'true', responseContentType: 'application/pdf' }))['responseContentType']).toBe('application/pdf');
-    expect(listener({ responseDataTypeBinary: 'true' }, 'None').holds).toEqual({});
+  it('whose answer is decoded from base64 has it decoded here, unless it answers nothing', () => {
+    const result = listener({ responseDataTypeBinary: 'true', responseContentType: 'application/pdf' });
+    expect(result.holds).toEqual({});
+    expectWarned(result, 'answers 500 (errorStatusCode) to such a one');
+    expect(answered(result)).toMatchObject({ responseBinary: true, responseContentType: 'application/pdf' });
+    expect(validateConnectorProperties('HTTP', 'source', answered(result)).ok).toBe(true);
+    expect(answered(listener({ responseDataTypeBinary: 'true' }, 'None'))).not.toHaveProperty('responseBinary');
+  });
+
+  it('keeps bodies of its binary types as base64, or says that it refuses them', () => {
+    expect(answered(listener())).toMatchObject({ binaryContentTypes: BINARY_TYPES });
+    expect(answered(listener({ binaryMimeTypes: '' }))).not.toHaveProperty('binaryContentTypes');
+    expectWarned(listener({ binaryMimeTypes: 'image/\\p{Alpha}+' }), 'refuses them (415) until binaryContentTypes is set');
   });
 
   it.each(['${status}', '$status', '$!{status}'])('whose status a message fills has it filled here: %s', (status) => {
