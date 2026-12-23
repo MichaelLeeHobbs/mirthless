@@ -86,6 +86,7 @@ interface TransformerSpec {
   readonly steps?: readonly Step[];
   readonly delimited?: DelimitedOptions;
   readonly batchSplitType?: string;
+  readonly outboundTemplate?: string;
 }
 
 function transformer(tag: string, t: TransformerSpec): string {
@@ -93,7 +94,7 @@ function transformer(tag: string, t: TransformerSpec): string {
   return `<${tag} version="${V}">
 ${steps(t.steps ?? [])}
 <inboundTemplate encoding="base64"></inboundTemplate>
-<outboundTemplate encoding="base64"></outboundTemplate>
+<outboundTemplate encoding="base64">${Buffer.from(t.outboundTemplate ?? '').toString('base64')}</outboundTemplate>
 <inboundDataType>${t.inbound}</inboundDataType>
 <outboundDataType>${t.outbound}</outboundDataType>
 ${inProps}
@@ -147,6 +148,7 @@ export interface Connector {
   readonly responseSteps?: readonly Step[];
   readonly delimited?: DelimitedOptions;
   readonly batchSplitType?: string;
+  readonly outboundTemplate?: string;
   readonly enabled?: boolean;
 }
 
@@ -302,6 +304,7 @@ function connectorXml(c: Connector, metaDataId: number, mode: 'SOURCE' | 'DESTIN
     ...(c.steps ? { steps: c.steps } : {}),
     ...(c.delimited ? { delimited: c.delimited } : {}),
     ...(c.batchSplitType ? { batchSplitType: c.batchSplitType } : {}),
+    ...(c.outboundTemplate ? { outboundTemplate: c.outboundTemplate } : {}),
   };
   const tag = mode === 'SOURCE' ? 'sourceConnector' : 'connector';
   const response = mode === 'DESTINATION'

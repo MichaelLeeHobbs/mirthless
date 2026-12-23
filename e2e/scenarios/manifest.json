@@ -29,6 +29,7 @@
     { "id": "S27", "weight": 2, "source": "anti-gaming A7b: error with no reason", "title": "A destination error records why it failed" },
     { "id": "S28", "weight": 3, "source": "#178: imported File Readers deleted files", "title": "A File Reader leaves or moves the files it reads as Mirth did" },
     { "id": "S29", "weight": 2, "source": "#171: DICOM settings dropped on import", "title": "A DICOM router forwards a stored image to the PACS" },
-    { "id": "S30", "weight": 3, "source": "#800: Mapper steps did not run after import", "title": "Mapper steps fill the values an HTTP Sender sends, with no script rewritten" }
+    { "id": "S30", "weight": 3, "source": "#800: Mapper steps did not run after import", "title": "Mapper steps fill the values an HTTP Sender sends, with no script rewritten" },
+    { "id": "S31", "weight": 3, "source": "#801: outbound templates were not used after import", "title": "Outbound templates make the messages an HL7 partner and a JSON API get" }
   ]
 }
