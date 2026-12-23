@@ -138,6 +138,7 @@ describeKafka('Kafka connectors (real broker)', () => {
     redelivery: `e2e-redelivery-${RUN}`,
     halted: `e2e-halted-${RUN}`,
     sasl: `e2e-sasl-${RUN}`,
+    deleted: `e2e-deleted-${RUN}`,
   };
   const small = `e2e-small-${RUN}`;
   const groups = { cascade: `g-cascade-${RUN}`, redelivery: `g-redelivery-${RUN}`, halted: `g-halted-${RUN}`, sasl: `g-sasl-${RUN}` };
@@ -281,6 +282,26 @@ describeKafka('Kafka connectors (real broker)', () => {
     }));
     await send('second');
     await vi.waitFor(() => { expect(sink2.received.map((m) => m.content)).toEqual(['second']); }, WAIT);
+  }, TEST_TIMEOUT);
+
+  it('CONN-KFK-04: a source says which topic is missing, at its start and when the topic is deleted under it', async () => {
+    const missing = `e2e-missing-${RUN}`;
+    await expect(subscribeKafka({ ...connection(), topic: missing, groupId: `g-missing-${RUN}`, startFrom: 'EARLIEST' })).rejects.toThrow(missing);
+
+    const member = await subscribeKafka({ ...connection(), topic: topics.deleted, groupId: `g-deleted-${RUN}`, startFrom: 'EARLIEST' });
+    const reading = (async (): Promise<void> => { for await (const _record of member) { /* none is sent */ } })();
+    const ended = expect(reading).rejects.toThrow(topics.deleted);
+    const admin = new Admin({ clientId: 'galvanigraph-e2e-admin', bootstrapBrokers: [requireKafka().brokers] });
+    try {
+      await admin.deleteTopics({ topics: [topics.deleted] });
+    } finally {
+      await admin.close();
+    }
+    try {
+      await ended;
+    } finally {
+      await member.close(true).catch(() => undefined);
+    }
   }, TEST_TIMEOUT);
 
   it('publishes and consumes over SASL/PLAIN, and refuses a wrong password', async () => {
