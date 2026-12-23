@@ -36,7 +36,7 @@ const lines = async (code: string): Promise<string[]> => {
 };
 const failure = async (code: string): Promise<string | undefined> => (await execute(code)).error;
 
-describe('Dates in a script', () => {
+describe('SCR-API-05: Dates in a script', () => {
   it.each([
     ["Dates.convert('20260105', 'yyyyMMdd', 'MM/dd/yyyy')", '01/05/2026'],
     ["Dates.convert('20260105143000', 'yyyyMMdd', 'MM/dd/yyyy', { ignoreRest: true })", '01/05/2026'],
@@ -87,12 +87,12 @@ describe('Dates in a script', () => {
     ["Dates.age('19800203', { zone: undefined })", 'Dates.age: the option zone is not text'],
     ["Dates.formatHL7(new Date(0), { precision: 'seconds' })", 'Dates.formatHL7: the precision is one of year, month, day, hour, minute, second, tenth, hundredth, millisecond'],
     ["Dates.formatHL7('2026')", 'Dates.formatHL7 takes a Date, such as Dates.parse gives'],
-  ])('refuses %s', async (code, message) => {
+  ])('SCR-API-14: refuses %s', async (code, message) => {
     expect(await failure(`return ${code};`)).toBe(message);
   });
 });
 
-describe('Base64 and Hex in a script', () => {
+describe('SCR-API-06: Base64 and Hex in a script', () => {
   // RFC 4648, section 10.
   it.each([['', '', ''], ['f', 'Zg==', '66'], ['fo', 'Zm8=', '666f'], ['foo', 'Zm9v', '666f6f'], ['foob', 'Zm9vYg==', '666f6f62'], ['fooba', 'Zm9vYmE=', '666f6f6261'], ['foobar', 'Zm9vYmFy', '666f6f626172']])('encodes and decodes %j', async (plain, base64, hex) => {
     expect(await run(`return [Base64.encode(${JSON.stringify(plain)}), Hex.encode(${JSON.stringify(plain)}), Base64.decode('${base64}'), Hex.decode('${hex}')];`)).toEqual([base64, hex, plain, plain]);
@@ -127,8 +127,12 @@ describe('Base64 and Hex in a script', () => {
     ['Base64.encode({ a: 1 })', 'Base64.encode takes text or a Uint8Array; use JSON.stringify for an object'],
     ['Hex.encode([1, 2])', 'Hex.encode takes text or a Uint8Array; use JSON.stringify for an object'],
     ["Hex.encode('\\ud83d')", 'Hex.encode: the text holds half of a character (U+D83D), which a script leaves when it cuts text in the middle of an emoji'],
-  ])('refuses %s', async (code, message) => {
+  ])('SCR-API-14: refuses %s', async (code, message) => {
     expect(await failure(`return ${code};`)).toBe(message);
+  });
+
+  it('has the functions of JavaScript for URL text', async () => {
+    expect(await run("return [encodeURIComponent('é & b'), decodeURIComponent('%C3%A9%20%26%20b')];")).toEqual(['%C3%A9%20%26%20b', 'é & b']);
   });
 
   it('refuses more data than its limit', () => {
@@ -139,7 +143,7 @@ describe('Base64 and Hex in a script', () => {
   });
 });
 
-describe('Hash and newUUID in a script', () => {
+describe('SCR-API-06: Hash and newUUID in a script', () => {
   it('computes SHA-256 as FIPS 180-4 does', async () => {
     expect(await run("return [Hash.sha256(''), Hash.sha256('abc'), Hash.sha256(Hex.decodeBytes('616263')), Hash.sha256('abc', 'base64')];")).toEqual([
       'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
@@ -171,7 +175,7 @@ describe('Hash and newUUID in a script', () => {
   });
 });
 
-describe('segments of an HL7 message in a script', () => {
+describe('SCR-API-07: segments of an HL7 message in a script', () => {
   it('goes through them as objects that write into the message', async () => {
     expect((await lines("msg.segments('OBX').forEach(function (obx, i) { obx.set('OBX.1', i + 1); obx.setText('OBX.6', 'a&b'); });")).filter((l) => l.startsWith('OBX'))).toEqual([
       'OBX|1|NM|WBC^White cells||7.1|a\\T\\b', 'OBX|2|NM|HGB^Hemoglobin||13.2|a\\T\\b', 'OBX|3|NM|GLU^Glucose||99|a\\T\\b',

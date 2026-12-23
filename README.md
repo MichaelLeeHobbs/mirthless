@@ -96,7 +96,7 @@ Channel scripts run in `node:vm` with no `require`, `process` or file system, an
 - [What GalvaniGraph can do, and what it can't](docs/user/capabilities.md)
 - [Connector reference](docs/user/connector-reference.md)
 - [Users, roles and permissions](docs/user/access-control.md)
-- [Scripting API](docs/user/scripting-api.md)
+- [Scripting API](docs/user/scripting-api.md) and [script helpers](docs/user/script-helpers.md)
 - [Operator guides](docs/ops/): deployment, backup and restore, upgrades, TLS, sizing and metrics
 - [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md)
 

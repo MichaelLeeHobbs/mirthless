@@ -5,7 +5,7 @@ import {
 import { type Hl7Path, parsePath } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
 import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
-import { type SegmentData, asString, deleteAt, parseSegment, readFirst, readRaw, serializeSegment, writeAt } from './hl7-segment-data.js';
+import { type SegmentData, deleteAt, parseSegment, readFirst, readRaw, serializeSegment, writeAt } from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
   /** The sender writes a hex escape of 4, 8, 12… digits as Unicode code points (a channel's HL7 v2 setting, D-392). */
