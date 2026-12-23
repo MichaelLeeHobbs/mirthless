@@ -198,7 +198,9 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const mayWrite = id === undefined ? hasPermission(PERMISSION.CHANNELS_WRITE) : may(PERMISSION.CHANNELS_WRITE, id);
   // Who can access a channel lists people and their roles: users:read (D-310).
   const canSeeAccess = hasPermission(PERMISSION.USERS_READ);
-  const mayRunTests = id === undefined ? false : mayWrite === true || may(PERMISSION.CHANNELS_DEPLOY, id);
+  const mayDeploy = id === undefined ? false : may(PERMISSION.CHANNELS_DEPLOY, id);
+  // Either is enough. No is only known once both are.
+  const mayRunTests = mayWrite === true || mayDeploy === true || (mayWrite === undefined || mayDeploy === undefined ? undefined : false);
 
   const {
     control,
@@ -646,7 +648,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   }
 
   // A failed read hides no unsaved edits.
-  if (isEditMode && isError && !isDirty) {
+  if (isEditMode && isError && !isDirty && !testsDirty) {
     return (
       <Box>
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -781,7 +783,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
               channel={{
                 id: channel.id, revision: channel.revision, destinations: channel.destinations, isHl7: channel.inboundDataType === 'HL7V2',
                 writeRefusal: mayWrite === true ? '' : writeRefusal(mayWrite, true, groupsError !== null, 'test this channel') || CHECKING_ACCESS,
-                runRefusal: mayRunTests === true ? '' : writeRefusal(mayRunTests, true, groupsError !== null, 'test this channel') || CHECKING_ACCESS,
+                runRefusal: mayRunTests === true ? '' : mayRunTests === false ? 'Requires channels:write or channels:deploy permission on this channel' : refusedOnChannel(PERMISSION.CHANNELS_DEPLOY, undefined, groupsError !== null, 'test this channel') || CHECKING_ACCESS,
               }}
               hasUnsavedChanges={isDirty}
               onDirtyChange={setTestsDirty}
@@ -801,7 +803,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
         <DialogTitle>Unsaved Changes</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            You have unsaved changes. Are you sure you want to leave this page?
+            {testsDirty ? `${isDirty ? 'The channel and a test case on the Tests tab have' : 'A test case on the Tests tab has'} unsaved changes.` : 'You have unsaved changes.'} Are you sure you want to leave this page?
           </DialogContentText>
         </DialogContent>
         <DialogActions>

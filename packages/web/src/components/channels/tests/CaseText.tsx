@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
+import Typography from '@mui/material/Typography';
 import { isHl7 } from '../../../lib/hl7-view.js';
-import { mixesLineEnds, typedOver } from '../../../lib/line-ends.js';
+import { MIXED_HL7_LINE_ENDS_NOTE, MIXED_LINE_ENDS_NOTE, mixesLineEnds, typedMessage } from '../../../lib/line-ends.js';
 import { TextEditor, type TextLanguage } from '../../editors/TextEditor.js';
 
 export function textLanguage(text: string): TextLanguage {
@@ -17,13 +18,16 @@ interface CaseTextProps {
   readonly showLabel?: boolean;
 }
 
-/** A text of a test, which is compared exactly: an edit keeps the line ends it has. */
+/** A text of a test, which is compared exactly: an edit keeps the line ends it has, and a pasted HL7 message gets those a sender uses. */
 export function CaseText({ label, value, onChange, height = '140px', showLabel = true }: CaseTextProps): ReactNode {
-  const hasLineEnds = /[\r\n]/.test(value) && !mixesLineEnds(value);
+  const isMixed = onChange !== undefined && mixesLineEnds(value);
   return (
+    <>
     <TextEditor
       label={label} showLabel={showLabel} value={value} language={textLanguage(value)} height={height}
-      {...(onChange ? { onChange: (typed: string) => { onChange(hasLineEnds ? typedOver(value, typed) : typed); } } : {})}
+      {...(onChange ? { onChange: (typed: string) => { onChange(typedMessage(value, typed)); } } : {})}
     />
+    {isMixed ? <Typography variant="caption" sx={{ color: 'text.secondary' }}>{isHl7(value) ? MIXED_HL7_LINE_ENDS_NOTE : MIXED_LINE_ENDS_NOTE}</Typography> : null}
+    </>
   );
 }

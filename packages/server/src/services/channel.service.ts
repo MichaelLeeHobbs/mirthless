@@ -32,6 +32,7 @@ import {
   channels,
   channelScripts,
   channelConnectors,
+  type PendingCredentials,
   channelMetadataColumns,
   channelTagAssignments,
   channelTags,
@@ -166,6 +167,16 @@ export interface ChannelDetail extends ChannelSummary {
   readonly tags: readonly ChannelTagInfo[];
   readonly filters: readonly ChannelFilterDetail[];
   readonly transformers: readonly ChannelTransformerDetail[];
+}
+
+/** What an import needs of a channel and nothing else reads. */
+export interface ChannelImportState {
+  readonly nextMetaDataId: number;
+  readonly pending: {
+    readonly source: PendingCredentials | null;
+    /** By the destination's id. */
+    readonly destinations: ReadonlyMap<string, PendingCredentials | null>;
+  };
 }
 
 export interface ChannelListResult {
@@ -776,9 +787,14 @@ export class ChannelService {
       .orderBy(asc(channels.id)));
   }
 
-  /** Not part of a channel's detail, which a deployment records. */
-  static async nextMetaDataId(id: string, reader: DbReader = db): Promise<Result<number>> {
-    return tryCatch(async () => (await findChannel(id, reader)).nextMetaDataId);
+  /** For an export. Not part of a channel's detail, which a deployment records. */
+  static async getImportState(id: string, reader: DbReader = db): Promise<Result<ChannelImportState>> {
+    return tryCatch(async () => {
+      const { nextMetaDataId, sourcePendingCredentials: source } = await findChannel(id, reader);
+      const rows = await reader.select({ id: channelConnectors.id, pending: channelConnectors.pendingCredentials })
+        .from(channelConnectors).where(eq(channelConnectors.channelId, id));
+      return { nextMetaDataId, pending: { source, destinations: new Map(rows.map((r) => [r.id, r.pending])) } };
+    });
   }
 
   /** A deploy passes its transaction, so the parts are read from one snapshot. */

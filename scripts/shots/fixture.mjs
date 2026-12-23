@@ -479,7 +479,7 @@ export const TRIED_WITHOUT_ALL = {
   verdict: null, differences: [],
   result: { ...testResult, missing: { calls: [{ at: 0, kind: 'collectionFind', target: 'facilities' }, { at: 1, kind: 'httpFetch', target: 'GET https://codes.example.test/v2/facilities' }], answers: [1], configuration: ['epic.facility'] } },
 };
-const ran = (i, verdict, more = {}) => ({ id: testCases[i].id, name: testCases[i].name, verdict, error: null, differences: [], missing: 0, durationMs: 200, ...more });
+const ran = (i, verdict, more = {}) => ({ id: testCases[i].id, name: testCases[i].name, revision: testCases[i].revision, verdict, error: null, differences: [], missing: 0, durationMs: 200, ...more });
 export const TEST_CASES_RUN = {
   passed: false,
   cases: [

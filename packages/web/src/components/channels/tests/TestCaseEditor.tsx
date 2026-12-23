@@ -13,16 +13,15 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import SaveIcon from '@mui/icons-material/Save';
-import type { ChannelTestResult, TestCaseDetail, TestDifference } from '@galvanigraph/core-models';
+import { TEST_CASE_DESCRIPTION_MAX, TEST_CASE_NAME_MAX, type ChannelTestResult, type TestCaseDetail } from '@galvanigraph/core-models';
 import { testDifferences, testVerdict } from '@galvanigraph/core-util';
 import { useSaveTestCase, useTryTestCase } from '../../../hooks/use-channel-tests.js';
 import { sentDateTimeLocal, toDateTimeLocal } from '../../../lib/datetime-local.js';
 import { errorMessage } from '../../../lib/error-message.js';
 import { humanize } from '../../../lib/format.js';
-import { identifyingFields } from '../../../lib/identifying-fields.js';
 import { testVerdictLevel } from '../../../lib/status.js';
 import {
-  blankTestCase, checksOfResult, formOfTestCase, readExpected, readForSave, readTestCase, withMissing, withValue, type TestCaseForm,
+  blankTestCase, canExpect, checksOfResult, formOfTestCase, readExpected, readForSave, readTestCase, withMissing, withValue, type TestCaseForm,
 } from '../../../lib/test-case-form.js';
 import { ConfirmDialog } from '../../common/ConfirmDialog.js';
 import { StatusChip } from '../../common/StatusChip.js';
@@ -40,7 +39,6 @@ interface TestCaseEditorProps {
   /** Null for a new one. */
   readonly stored: TestCaseDetail | null;
   readonly onClose: () => void;
-  readonly onSaved: (id: string) => void;
   readonly onDirtyChange: (isDirty: boolean) => void;
 }
 
@@ -63,8 +61,8 @@ interface CaseFieldsProps {
 function CaseFields({ channel, form, savedTime, onChange }: CaseFieldsProps): ReactNode {
   return (
     <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <TextField size="small" label="Name" required value={form.name} onChange={(e) => { onChange({ name: e.target.value }); }} slotProps={{ htmlInput: { maxLength: 255 } }} />
-      <TextField size="small" label="Description" multiline value={form.description} onChange={(e) => { onChange({ description: e.target.value }); }} slotProps={{ htmlInput: { maxLength: 2_000 } }} />
+      <TextField size="small" label="Name" required value={form.name} onChange={(e) => { onChange({ name: e.target.value }); }} slotProps={{ htmlInput: { maxLength: TEST_CASE_NAME_MAX } }} />
+      <TextField size="small" label="Description" multiline value={form.description} onChange={(e) => { onChange({ description: e.target.value }); }} slotProps={{ htmlInput: { maxLength: TEST_CASE_DESCRIPTION_MAX } }} />
       <Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
           <Box sx={{ flexGrow: 1 }}><Heading>Message</Heading></Box>
@@ -99,22 +97,19 @@ interface OutcomeProps {
   readonly form: TestCaseForm;
   readonly result: ChannelTestResult | null;
   readonly isStale: boolean;
-  readonly onChange: (form: TestCaseForm) => void;
-}
-
-/** Those of one check, whose new value can be expected instead. */
-function takeable(found: readonly TestDifference[]): readonly TestDifference[] {
-  return found.filter(({ what }) => what !== 'destination' && what !== 'variables');
+  readonly onChange: (fields: Partial<TestCaseForm>) => void;
 }
 
 function Outcome({ channel, form, result, isStale, onChange }: OutcomeProps): ReactNode {
   const { destinations } = channel;
   const { checks } = form;
-  const hasRun = result !== null && result.outcome !== 'NOT_RUN';
+  // A result of another case or channel says nothing of these: no verdict, and nothing to take over from it.
+  const isJudged = result !== null && !isStale;
+  const hasRun = isJudged && result.outcome !== 'NOT_RUN';
   const expected = useMemo(() => readExpected(checks), [checks]);
   const found = useMemo(() => (hasRun && expected !== null ? testDifferences(expected, result) : []), [hasRun, expected, result]);
-  const changed = takeable(found);
-  const verdict = result === null || (expected === null && hasRun) ? null : testVerdict(found, result);
+  const changed = found.filter(canExpect);
+  const verdict = !isJudged || (expected === null && hasRun) ? null : testVerdict(found, result);
   return (
     <Box role="region" aria-label="Result" sx={{ minWidth: 0 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', minHeight: 32 }}>
@@ -125,28 +120,28 @@ function Outcome({ channel, form, result, isStale, onChange }: OutcomeProps): Re
       {result === null ? <Typography variant="body2" sx={{ color: 'text.secondary', mt: 1 }}>Run the case to see what the channel makes of the message. Nothing is sent or stored.</Typography> : null}
       {isStale ? <Alert severity="info" sx={{ mt: 1 }}>The case or the channel changed after this run. Run it again.</Alert> : null}
       {result !== null && result.error !== null ? <Alert severity="error" sx={{ mt: 1, '& .MuiAlert-message': { minWidth: 0, overflowWrap: 'anywhere' } }}>{result.error}</Alert> : null}
-      {hasRun && !isStale ? <MissingNote missing={result.missing} destinations={destinations} onAdd={() => { onChange(withMissing(form, result.missing)); }} /> : null}
+      {hasRun ? <MissingNote missing={result.missing} destinations={destinations} onAdd={() => { onChange(withMissing(form, result.missing)); }} /> : null}
 
       {hasRun || checks.length > 0 ? (
         <Box sx={{ mt: 3 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1 }}>
             <Box sx={{ flexGrow: 1 }}><Heading>What has to come out</Heading></Box>
             {changed.length > 1 ? (
-              <Button size="small" onClick={() => { onChange({ ...form, checks: changed.reduce((all, d) => withValue(all, d, d.actual), checks) }); }}>Expect all {String(changed.length)} new values</Button>
+              <Button size="small" onClick={() => { onChange({ checks: changed.reduce((all, d) => withValue(all, d, d.actual), checks) }); }}>Expect all {String(changed.length)} new values</Button>
             ) : null}
             {hasRun ? (
-              <Button size="small" variant={checks.length === 0 ? 'contained' : 'text'} onClick={() => { onChange({ ...form, checks: checksOfResult(result) }); }}>
+              <Button size="small" variant={checks.length === 0 ? 'contained' : 'text'} onClick={() => { onChange({ checks: checksOfResult(result) }); }}>
                 {checks.length === 0 ? 'Expect this result' : 'Check everything'}
               </Button>
             ) : null}
           </Box>
           {checks.length === 0
             ? <Typography variant="body2" sx={{ color: 'text.secondary' }}>If the result below is right, expect it. Then take out what you do not want to check.</Typography>
-            : <ExpectedChecks destinations={destinations} checks={checks} found={hasRun && expected !== null ? found : null} onChange={(next) => { onChange({ ...form, checks: next }); }} />}
+            : <ExpectedChecks destinations={destinations} checks={checks} found={hasRun && expected !== null ? found : null} onChange={(next) => { onChange({ checks: next }); }} />}
         </Box>
       ) : null}
 
-      {hasRun ? (
+      {result !== null && result.outcome !== 'NOT_RUN' ? (
         <Accordion key={checks.length === 0 ? 'open' : 'closed'} defaultExpanded={checks.length === 0} disableGutters variant="outlined" sx={{ mt: 2 }} slotProps={{ transition: { unmountOnExit: true } }}>
           <AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography sx={{ fontWeight: 600 }}>Everything that came out</Typography></AccordionSummary>
           <AccordionDetails><CameOutOfTest result={result} destinations={destinations} /></AccordionDetails>
@@ -156,7 +151,7 @@ function Outcome({ channel, form, result, isStale, onChange }: OutcomeProps): Re
   );
 }
 
-export function TestCaseEditor({ channel, stored, onClose, onSaved, onDirtyChange }: TestCaseEditorProps): ReactNode {
+export function TestCaseEditor({ channel, stored, onClose, onDirtyChange }: TestCaseEditorProps): ReactNode {
   const [saved, setSaved] = useState(stored);
   const [base, setBase] = useState<TestCaseForm>(() => (stored === null ? blankTestCase(new Date()) : formOfTestCase(stored)));
   const [form, setForm] = useState(base);
@@ -170,7 +165,10 @@ export function TestCaseEditor({ channel, stored, onClose, onSaved, onDirtyChang
   useEffect(() => { onDirtyChange(isDirty); }, [isDirty, onDirtyChange]);
   useEffect(() => () => { onDirtyChange(false); }, [onDirtyChange]);
 
-  const change = (next: TestCaseForm): void => { setForm(next); setProblem(null); };
+  // Over what is there by then: a generated message arrives after more was typed.
+  const change = (fields: Partial<TestCaseForm>): void => { setForm((now) => ({ ...now, ...fields })); setProblem(null); };
+  // Neither starts while the other is on: `reset` would drop its answer.
+  const isBusy = attempt.isPending || save.isPending;
   const clear = (): void => { setProblem(null); attempt.reset(); save.reset(); };
 
   const run = (): void => {
@@ -196,8 +194,7 @@ export function TestCaseEditor({ channel, stored, onClose, onSaved, onDirtyChang
         setBase(now);
         // The server fills in what the JSON left out, which is no other case.
         setRan((before) => (before !== null && before.of === readBy(form, channel) ? { ...before, of: readBy(now, channel) } : before));
-        setForm(now);
-        onSaved(detail.id);
+        setForm((latest) => (latest === form ? now : latest));
       },
     });
   };
@@ -206,27 +203,27 @@ export function TestCaseEditor({ channel, stored, onClose, onSaved, onDirtyChang
   return (
     <Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 2 }}>
-        <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => { if (isDirty) setAsking('discard'); else onClose(); }}>All test cases</Button>
+        <Button size="small" startIcon={<ArrowBackIcon />} disabled={save.isPending} onClick={() => { if (isDirty) setAsking('discard'); else onClose(); }}>All test cases</Button>
         <Typography variant="h6" component="h2" sx={{ flexGrow: 1, overflowWrap: 'anywhere', minWidth: 0 }}>{saved?.name ?? 'New test case'}</Typography>
         <Tooltip title={channel.writeRefusal}>
           <span>
-            <Button size="small" variant="contained" startIcon={attempt.isPending ? <CircularProgress size={14} color="inherit" /> : <PlayArrowIcon />} disabled={attempt.isPending || channel.writeRefusal !== ''} onClick={run}>Run</Button>
+            <Button size="small" variant="contained" startIcon={attempt.isPending ? <CircularProgress size={14} color="inherit" /> : <PlayArrowIcon />} disabled={isBusy || channel.writeRefusal !== ''} onClick={run}>Run</Button>
           </span>
         </Tooltip>
         <Tooltip title={channel.writeRefusal}>
           <span>
-            <Button size="small" variant="outlined" startIcon={save.isPending ? <CircularProgress size={14} /> : <SaveIcon />} disabled={!isDirty || save.isPending || channel.writeRefusal !== ''} onClick={askToSave}>Save test case</Button>
+            <Button size="small" variant="outlined" startIcon={save.isPending ? <CircularProgress size={14} /> : <SaveIcon />} disabled={!isDirty || isBusy || channel.writeRefusal !== ''} onClick={askToSave}>Save test case</Button>
           </span>
         </Tooltip>
       </Box>
       {error !== null ? <Alert severity="error" sx={{ mb: 2, '& .MuiAlert-message': { minWidth: 0, overflowWrap: 'anywhere' } }}>{error}</Alert> : null}
       {/* What was typed during a save would be lost with it. */}
       <Box inert={save.isPending} sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) minmax(0, 1fr)' }, gap: 3 }}>
-        <CaseFields channel={channel} form={form} savedTime={base.time} onChange={(fields) => { change({ ...form, ...fields }); }} />
+        <CaseFields channel={channel} form={form} savedTime={base.time} onChange={change} />
         <Outcome channel={channel} form={form} result={ran?.result ?? null} isStale={ran !== null && ran.of !== readBy(form, channel)} onChange={change} />
       </Box>
       {asking === 'made-up' ? (
-        <MadeUpDialog open fields={identifyingFields(form.input)} onConfirm={saveIt} onCancel={() => { setAsking(null); }} />
+        <MadeUpDialog open input={form.input} onConfirm={saveIt} onCancel={() => { setAsking(null); }} />
       ) : null}
       <ConfirmDialog
         open={asking === 'discard'} title="Discard your changes?" message="The changes to this test case are not saved."

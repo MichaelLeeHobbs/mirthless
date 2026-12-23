@@ -30,9 +30,11 @@ export function placeName(destinations: readonly TestedChannelDestination[], at:
   return at === 0 ? 'the source or the channel' : destinationName(destinations, at);
 }
 
+const lowerFirst = (label: string): string => label.charAt(0).toLowerCase() + label.slice(1);
+
 /** In a few words, for a list. */
 export function whatDiffers(destinations: readonly TestedChannelDestination[], differences: TestCaseRun['differences']): string {
-  const shown = differences.slice(0, 3).map(({ metaDataId, what }) => (metaDataId === null ? checkLabel(what) : `${destinationName(destinations, metaDataId)}: ${checkLabel(what).toLowerCase()}`));
+  const shown = differences.slice(0, 3).map(({ metaDataId, what }) => (metaDataId === null ? checkLabel(what) : `${destinationName(destinations, metaDataId)}: ${lowerFirst(checkLabel(what))}`));
   const more = differences.length - shown.length;
   return [...shown, ...(more > 0 ? [`${String(more)} more`] : [])].join(', ');
 }

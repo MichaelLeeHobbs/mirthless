@@ -115,11 +115,11 @@ export class ChannelTestService {
       const lastStart = performance.now() + LAST_START_MS;
 
       const cases: TestCaseRun[] = [];
-      for (const { id, name, case: given, expected } of stored.filter((one) => ids === undefined || ids.includes(one.id))) {
+      for (const { id, name, revision, case: given, expected } of stored.filter((one) => ids === undefined || ids.includes(one.id))) {
         const result = await runUnlessBusy(channel, given, { signal, limit, msLeft: Math.floor(lastStart - performance.now()) });
         const found = testDifferences(expected, result);
         cases.push({
-          id, name, verdict: testVerdict(found, result), error: result.error?.slice(0, SHOWN_ERROR) ?? null, missing: missingCount(result.missing), durationMs: result.durationMs,
+          id, name, revision, verdict: testVerdict(found, result), error: result.error?.slice(0, SHOWN_ERROR) ?? null, missing: missingCount(result.missing), durationMs: result.durationMs,
           differences: result.outcome === 'NOT_RUN' ? [] : found.map(({ metaDataId, what }) => ({ metaDataId, what })),
         });
       }

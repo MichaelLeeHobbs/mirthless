@@ -1,8 +1,8 @@
 // A test case of a channel while it is edited (#345, D-605). What has to come out is a flat list here, one line per check.
 
 import {
-  channelTestCaseSchema, createTestCaseSchema, expectedTestResultSchema,
-  type ChannelTestCase, type ChannelTestResult, type CreateTestCaseInput, type ExpectedTestResult, type MissingFromCase, type TestCaseDetail, type TestCallKind,
+  channelTestCaseSchema, createTestCaseSchema, expectedTestResultSchema, TESTED_DESTINATION_STATUSES, TESTED_OUTCOMES,
+  type ChannelTestCase, type ChannelTestResult, type CreateTestCaseInput, type ExpectedTestResult, type MissingFromCase, type TestCaseDetail, type TestCallKind, type TestDifference,
 } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 
@@ -203,11 +203,13 @@ export function checkLabel(what: string): string {
   return PLAIN_LABELS[what] ?? what;
 }
 
-const OUTCOMES = ['PROCESSED', 'FILTERED', 'ERROR'] as const;
-const DESTINATION_STATUSES = ['SENT', 'FILTERED', 'QUEUED', 'ERROR', 'NOT_ROUTED'] as const;
-
 /** The values a check can have, or null for one that takes any. */
 export function choicesFor(what: string): readonly string[] | null {
-  if (what === 'status') return DESTINATION_STATUSES;
-  return what === 'outcome' || what === 'reply.status' ? OUTCOMES : null;
+  if (what === 'status') return TESTED_DESTINATION_STATUSES;
+  return what === 'outcome' || what === 'reply.status' ? TESTED_OUTCOMES : null;
+}
+
+/** Whether the case can expect what came out. A destination that is gone has no value, and a sender that is told nothing has no status. */
+export function canExpect({ what, actual }: Pick<TestDifference, 'what' | 'actual'>): boolean {
+  return what !== 'destination' && what !== 'variables' && (actual !== null || choicesFor(what) === null);
 }
