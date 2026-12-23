@@ -1,10 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import TextField from '@mui/material/TextField';
 import Switch from '@mui/material/Switch';
-import IconButton from '@mui/material/IconButton';
-import InputAdornment from '@mui/material/InputAdornment';
-import Visibility from '@mui/icons-material/Visibility';
-import VisibilityOff from '@mui/icons-material/VisibilityOff';
+import { SecretField } from '../common/SecretField.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 
 interface SettingInputProps {
@@ -20,41 +17,10 @@ interface SettingInputProps {
   readonly placeholder?: string;
 }
 
-function SecretInput({ id, label, value, onChange, disabled, error, secretStored, placeholder }: SettingInputProps): ReactNode {
-  const [shown, setShown] = useState(false);
-  return (
-    <TextField
-      id={id}
-      size="small"
-      fullWidth
-      type={shown ? 'text' : 'password'}
-      autoComplete="new-password"
-      value={value}
-      disabled={disabled}
-      placeholder={placeholder ?? (secretStored ? 'Saved. Type to replace.' : 'Not set')}
-      error={error !== null}
-      helperText={error}
-      onChange={(e) => { onChange(e.target.value); }}
-      slotProps={{
-        htmlInput: { 'aria-label': label },
-        input: {
-          endAdornment: (
-            <InputAdornment position="end">
-              <IconButton size="small" edge="end" aria-label={shown ? `Hide ${label}` : `Show ${label}`} onClick={() => { setShown((s) => !s); }} disabled={disabled}>
-                {shown ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-              </IconButton>
-            </InputAdornment>
-          ),
-        },
-      }}
-    />
-  );
-}
-
 export function SettingInput(props: SettingInputProps): ReactNode {
   const { id, label, type, value, onChange, disabled, error, secretStored, placeholder } = props;
 
-  if (secretStored !== undefined) return <SecretInput {...props} />;
+  if (secretStored !== undefined) return <SecretField {...{ id, label, value, onChange, disabled, error, placeholder }} stored={secretStored} labelElsewhere />;
 
   if (type === 'boolean') {
     return (

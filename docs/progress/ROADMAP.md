@@ -59,7 +59,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 > Full analysis + fix specs + migration matrix: [`docs/design/12-connector-parity-gap-analysis.md`](../design/12-connector-parity-gap-analysis.md).
 > The connectors above exist but several are **partial** — these gaps block whole classes of channel migration. Ranked by channels unblocked, not effort.
 
-- [ ] **[1] Multi-vendor Database connector** — Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259), SQL Server 2026-12-23 (D-588, #833; its `dbQuery` data sources and the options of its JDBC URL are still open there); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
+- [ ] **[1] Multi-vendor Database connector** — Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259), SQL Server 2026-12-23 (D-588, #833; the options of its JDBC URL are still open there), also for `dbQuery` (D-591); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
 - [ ] **[2] File scheme abstraction** — FTP/FTPS, SMB, S3; fold standalone SFTP in as a scheme. 🔴 Local-disk-only today.
 - [x] **[3] Configurable TCP framing + Basic mode** — `frameStart`/`frameEnd` hex bytes on TCP listeners and senders, imported from Mirth (2026-11-13, D-253). No form field yet.
 - [x] **[4] Surface hidden runtime options in forms** — surfaced TCP responseMode/charset/maxFrameBytes/acquireTimeoutMs, HTTP-source errorStatusCode/maxBodyBytes, SMTP requireTLS (2026-07-15). TCP TLS deferred to the rank-8 cert-resolver work (not surfacing-only); HTTP inbound auth folded into rank 5. 🟡 cheapest wins.
@@ -118,7 +118,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 
 > 865 complaints, requests and wishes from Mirth, OIE, BridgeLink, commercial engines and open-source tools, in 160 ranked themes: [`docs/design/18-voice-of-the-user.md`](../design/18-voice-of-the-user.md), full ranking in [`docs/research/voice-of-user/ranking.md`](../research/voice-of-user/ranking.md). Judged against D-260. Recommended order, each line naming doc 18 theme IDs (several overlap B1 to B10 and N4 to N13 above):
 
-- [ ] **[V1]** Channel-health alerts (queue depth, error rate, schedule-aware silence: done, D-525, D-526), webhook alert action (#336), error triage view (MON1, MON2, MON7)
+- [ ] **[V1]** Channel-health alerts (queue depth, error rate, schedule-aware silence: done, D-525, D-526), webhook alert action (done, D-528, D-529), error triage view (MON1, MON2, MON7)
 - [ ] **[V2]** Git and CI/CD for channels, revision diff and restore, environment promotion, env-sourced config (OPS1 to OPS4): #337, #346, after #334. Env-sourced config has no issue
 - [ ] **[V3]** Channel tests in CI, live sample-message editing, step-through debugger (TEST2, TEST4, TEST1): #345
 - [ ] **[V4]** SSO, LDAP and MFA; configurable password policy (SEC3, SEC5): #140 to #143, #148, #209, #210, #362. Custom roles (SEC2) shipped in #265
@@ -128,7 +128,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **[V8]** Standard helper library, repeating-segment iteration (SCR4, SCR5): #343, D-530
 - [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
-- [ ] **[V10]** HL7 round-trip corpus test, HL7 viewer with field names, conformance-profile validation (DT1, UI11, DT3): #344, #351, #189 to #191, #194
+- [ ] **[V10]** HL7 round-trip corpus test, conformance-profile validation (DT1, DT3): #344, #189 to #191, #194. The HL7 viewer with field names (UI11, #351) is done (D-578); comparing two stages is #834
 - [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #342, after #335
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349
 - [ ] **[V13]** Docs site, recipe gallery, generated channel docs, guided first channel (DOC1, DOC3, UI13, UI3): docs cleanup is #193, the rest has no issue
@@ -278,7 +278,7 @@ Ideas that may become relevant. Not committed to any timeline.
 - `pino-http` error logging shows generic "failed with status code 500" — actual error in service layer
 - Channel group is single-select but schema is many-to-many — consider schema migration
 - Extension system is static catalog — no runtime plugin loading yet
-- A changed XML message loses the line break after its `<?xml ...?>` declaration (the document is otherwise written as it arrived)
+- A changed XML message loses its DOCTYPE and the line break after its `<?xml ...?>` declaration (the document is otherwise written as it arrived)
 - A queued delivery that finishes before the pipeline finalizes its message keeps its content until the pruner, even with "remove content on completion" on (safe side of a race)
 - `POST /scripts/validate` compiles every script as an async function body, but deploy embeds filter rules in a synchronous function, so a filter rule using `await` validates and then fails to deploy ("await can only be used inside an async function"). No web caller uses the endpoint today; fix it (validate takes the script's kind and compiles a filter rule the way deploy does) before anything does. Found in the PR #101 review.
 

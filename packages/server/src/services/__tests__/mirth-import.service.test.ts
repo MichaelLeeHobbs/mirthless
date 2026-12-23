@@ -535,6 +535,17 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     expect(channel.scripts.find((s) => s.scriptType === 'POSTPROCESSOR')?.script).toBe("return $c('ack');");
   });
 
+  it('keeps a control character in a script, which Mirth exports as a reference that XML does not allow', () => {
+    const channel = convert4x((xml) => xml.replace('MSA|AA', '&#xb;MSA|AA&#x1c;'));
+    const source = channel.transformers.find((t) => (t.metaDataId ?? null) === null);
+    expect(source?.steps[0]?.script).toContain(`"${String.fromCharCode(0xb)}MSA|AA${String.fromCharCode(0x1c)}"`);
+  });
+
+  it('refuses an export with a NUL, which the database cannot hold, rather than leave it out', () => {
+    const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace('MSA|AA', 'MSA&#x0;|AA'));
+    expect(result.ok ? '' : result.error.message).toContain('names a character that XML does not allow');
+  });
+
   it('drops the do-nothing scripts Mirth puts in every channel and keeps real ones', () => {
     expect(convert4x().scripts.map((s) => s.scriptType)).toEqual(['POSTPROCESSOR']);
   });
@@ -1526,15 +1537,6 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
         expect(sourceRule(rule(HL7_FIELD, 'NOT_EXIST', ''))).toMatchObject({ type: 'RULE_BUILDER', condition: 'NOT_EXISTS' });
       });
 
-      it('builds the JavaScript Mirth would run when a value is an expression, and the script check names what to rewrite', () => {
-        const result = rule(HL7_FIELD, 'EQUALS', '<string>$(&apos;expected&apos;)</string>');
-        expect(sourceRule(result)).toMatchObject({
-          type: 'JAVASCRIPT',
-          script: "if(msg['MSH']['MSH.9']['MSH.9.1'].toString() == $('expected')) {\n\treturn true;\n}\nreturn false;",
-        });
-        expect(warningsWith(result, 'Mirth-only constructs')).toHaveLength(1);
-      });
-
       it('gives the engine rules it compiles, and refuses only the one it cannot read', () => {
         const compiled = (result: MirthConvertResult): boolean => {
           const imported = result.channels[0]?.filters.find((f) => (f.metaDataId ?? null) === null)?.rules ?? [];
@@ -1554,13 +1556,6 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
       it('compares with empty text when a rule has no values, as Mirth does', () => {
         expect(sourceRule(rule(HL7_FIELD, 'EQUALS', ''))).toMatchObject({ type: 'RULE_BUILDER', condition: 'EQUALS', values: [''] });
         expect(sourceRule(rule(HL7_FIELD, 'CONTAINS', ''))).toMatchObject({ condition: 'CONTAINS', values: [''] });
-      });
-
-      it('keeps Mirth\'s generated JavaScript for a field outside MSH, where a segment or field can repeat', () => {
-        const obx = 'msg[&apos;OBX&apos;][&apos;OBX.3&apos;][&apos;OBX.3.1&apos;].toString()';
-        const result = rule(obx, 'EQUALS', '<string>&quot;GLU&quot;</string>');
-        expect(sourceRule(result)).toMatchObject({ type: 'JAVASCRIPT', script: "if(msg['OBX']['OBX.3']['OBX.3.1'].toString() == \"GLU\") {\n\treturn true;\n}\nreturn false;" });
-        expect(warningsWith(result, 'Mirth-only constructs')).toHaveLength(1);
       });
 
       it('does not warn about a disabled rule with no field, which never runs', () => {

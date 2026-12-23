@@ -3,31 +3,18 @@
 // address that was checked (no second lookup, so no DNS rebinding). Redirects
 // are never followed and the body is capped, for allowlisted hosts too.
 
-import * as dns from 'node:dns';
 import * as http from 'node:http';
 import * as https from 'node:https';
-import type { LookupFunction } from 'node:net';
 import { readAnswer, unreadAnswer } from '@galvanigraph/connectors';
 import { isAllowedHost, isBlockedAddress, isBlockedHostname, type HttpFetchOptions, type HttpFetchResult } from '@galvanigraph/engine';
+import { guardedLookup } from './guarded-lookup.js';
 import logger from './logger.js';
 
 export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-const guardedLookup: LookupFunction = (hostname, options, callback) => {
-  dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
-    if (err) { callback(err, '', 0); return; }
-    const blocked = addresses.find((a) => isBlockedAddress(a.address));
-    if (blocked || addresses.length === 0) {
-      callback(new Error(`SSRF blocked: ${hostname} resolves to a disallowed address`), '', 0);
-      return;
-    }
-    if (options.all) { callback(null, addresses); return; }
-    const first = addresses[0]!;
-    callback(null, first.address, first.family);
-  });
-};
+const scriptLookup = guardedLookup((address) => isBlockedAddress(address), (hostname) => new Error(`SSRF blocked: ${hostname} resolves to a disallowed address`));
 
 /** An allowlisted host skips the address checks, here and in the lookup. */
 function vetUrl(url: string, allowedHosts: ReadonlyArray<string>): URL {
@@ -95,7 +82,7 @@ export function safeHttpFetch(
     const req = client.request(parsed, {
       method: options.method ?? 'GET',
       headers: { ...(options.headers ?? {}) },
-      ...(allowed ? {} : { lookup: guardedLookup }),
+      ...(allowed ? {} : { lookup: scriptLookup }),
       signal: AbortSignal.timeout(options.timeout ?? DEFAULT_TIMEOUT_MS),
     }, (res) => {
       readCapped(res).then((bytes) => readBody(bytes, res, parsed.host)).then(
