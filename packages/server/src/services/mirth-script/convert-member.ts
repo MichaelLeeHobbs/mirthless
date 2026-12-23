@@ -49,16 +49,22 @@ function freeName(name: string, c: Conversion): Value {
   return isSameHere(name) ? plain('js', name) : { ...plain('js', name), notes: [{ id: 'template', about: name }] };
 }
 
-/** Assigned without `var`, one of Mirth's own names is still Mirth's. */
-function isMirthsOwn({ name, isUndeclared }: Variable): boolean {
-  return isUndeclared && (Object.hasOwn(MAP_OBJECTS, name) || whyNotHere(name) !== null);
+/** Assigned without `var`, one of Mirth's own names is still Mirth's, and one of another script's may hold what that put there. */
+function isMirthsOwn({ name, isUndeclared }: Variable, { context }: Conversion): boolean {
+  return isUndeclared && (Object.hasOwn(MAP_OBJECTS, name) || context.elsewhere.has(name) || whyNotHere(name) !== null);
+}
+
+/** A call cannot stand there, so it is never marked. */
+function isLoopVariable(node: Node, parent: Node | undefined): boolean {
+  return (parent?.type === 'ForInStatement' || parent?.type === 'ForOfStatement') && parent['left'] === node;
 }
 
 export function identifierValue(node: Node, c: Conversion): Value {
   const name = nameOf(node)!;
-  if (isOnlyName(node, c.parent(node))) return plain('js', name);
+  const parent = c.parent(node);
+  if (isOnlyName(node, parent) || isLoopVariable(node, parent)) return plain('js', name);
   const variable = c.variables.find(node);
-  return variable === undefined || isMirthsOwn(variable) ? freeName(name, c) : variableValue(variable);
+  return variable === undefined || isMirthsOwn(variable, c) ? freeName(name, c) : variableValue(variable);
 }
 
 /** What `[...]` or `.name` after a field names, or why it is not known. */

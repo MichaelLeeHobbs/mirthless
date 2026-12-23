@@ -26,15 +26,15 @@ import { databaseReaderHold, databaseReaderWarnings } from './mirth-database-rea
 import { databaseUrlHolds, databaseUrlProperties, databaseUrlWarnings } from './mirth-database-url.js';
 import { dataTypeChanges, dataTypeWarnings } from './mirth-data-types.js';
 import { httpListenerHold, httpListenerProperties, httpListenerWarnings, httpSenderHold, httpSenderProperties, httpSenderWarnings } from './mirth-http.js';
-import type { StepReading } from './mirth-mapper.js';
-import { mirthOnlyWarning } from './mirth-only-constructs.js';
+import { messageViews, type StepReading } from './mirth-mapper.js';
 import {
   ackWarnings, attachmentHolds, attachmentWarnings, backupHolds, backupWarnings, exportDataWarnings,
   isMirthDefaultScript, pluginHold, pluginWarnings, smtpHold, smtpTextAttachments, smtpWarnings, timeZoneWarnings,
 } from './mirth-not-carried.js';
-import { conversionHold, dataTypes, mirthDataType, returnWarnings, templateHold, templateText } from './mirth-outbound.js';
+import { conversionHold, dataTypes, mirthDataType, templateHold, templateText } from './mirth-outbound.js';
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
 import { RESPONDS_ON_RECEIPT, destinationRunHolds, destinationRunWarnings, queueThreads, runWarnings, splitsBatches, storageHolds, storageSettings } from './mirth-running.js';
+import { convertedRules, convertedScript, namesFromFilter } from './mirth-scripts.js';
 import {
   filterOf, unrunnableStepWarnings, responseTransformer, responseTransformerWarnings, scriptElements, transforms, transformerSteps,
 } from './mirth-steps.js';
@@ -42,8 +42,9 @@ import { tcpListenerHold, tcpListenerProperties, tcpListenerWarnings, tcpSenderH
 import { destinationGroup, getBoolean, getNestedRecord, getNumber, getString, numberOrReference, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 import { withCopies } from '../lib/import-copies.js';
 import { batchRefusal } from '../lib/batch-source.js';
+import { draftRefusal, openDrafts, withScriptsFromHere, type ScriptedChannel } from '../lib/mirth-drafts.js';
 import { storageRefusal } from '../lib/storage-mode.js';
-import { errorInfo, isPlainObject, placeholderNames, unescapeControlChars } from '@galvanigraph/core-util';
+import { errorInfo, isPlainObject, placeholderNames, plural, unescapeControlChars } from '@galvanigraph/core-util';
 import { DATABASE_VENDOR, unknownPlaceholders } from '@galvanigraph/connectors';
 
 export interface MirthConvertResult {
@@ -84,8 +85,12 @@ function createParser(): XMLParser {
   });
 }
 
+/** Channels by their id. */
+type ChannelsHere = ReadonlyMap<string, ScriptedChannel>;
+
 export class MirthImportService {
-  static convertXml(xml: string): Result<MirthConvertResult> {
+  /** `here`: the channels that this file will replace, whose scripts are kept where a person has worked on them. */
+  static convertXml(xml: string, here: ChannelsHere = new Map()): Result<MirthConvertResult> {
     return tryCatch(() => {
       // Reject a DOCTYPE outright — Mirth exports never carry one, and it is the
       // vehicle for entity-expansion/XXE attacks.
@@ -115,7 +120,7 @@ export class MirthImportService {
       for (const mirthChannel of mirthChannels) {
         const channelHolds = [...backupHeld, ...disablingSettings(mirthChannel)];
         // With what the conversion adds, so an OVERWRITE of an enabled channel is refused for it too.
-        const converted = convertChannel(mirthChannel, channelHolds, warnings);
+        const converted = convertChannel(mirthChannel, { holds: channelHolds, here, warnings });
         channels.push(converted.channel);
         if (converted.holds.length > 0) holds[converted.channel.id] = converted.holds;
       }
@@ -133,7 +138,7 @@ export class MirthImportService {
   ): Promise<Result<MirthImportResult>> {
     const { collisionMode, dryRun } = options;
     return tryCatch(async () => {
-      const convertResult = MirthImportService.convertXml(xml);
+      const convertResult = await convertedFor(xml, collisionMode, context);
       if (!convertResult.ok) throw new ServiceError('INVALID_INPUT', convertResult.error.message, undefined, { cause: convertResult.error });
 
       if (dryRun) {
@@ -161,6 +166,13 @@ export class MirthImportService {
       return { convertResult: { ...converted, warnings: [...converted.warnings, ...warnings] }, ...result };
     });
   }
+}
+
+async function convertedFor(xml: string, mode: MirthImportInput['collisionMode'], context: AuditContext | undefined): Promise<Result<MirthConvertResult>> {
+  const converted = MirthImportService.convertXml(xml);
+  if (!converted.ok || mode !== 'OVERWRITE') return converted;
+  const here = await ChannelImportService.overwritten(converted.value.channels, context);
+  return here.size === 0 ? converted : MirthImportService.convertXml(xml, here);
 }
 
 /** The file's channels under the ids their copies get, each pointing at the other copies. */
@@ -286,10 +298,26 @@ function extractChannels(parsed: Record<string, unknown>): readonly Record<strin
   return [];
 }
 
+interface ChannelConversion {
+  /** Why it may not run, whatever its scripts are. */
+  readonly holds: readonly string[];
+  readonly here: ChannelsHere;
+  readonly warnings: string[];
+}
+
+const DRAFTS_HOLD = "scripts of it are drafts made from Mirth's, and someone has to check and accept each in the channel editor";
+
+function draftWarnings(channel: ChannelExportEntry, kept: number): string[] {
+  const drafts = openDrafts(channel);
+  return [
+    ...(drafts.length === 0 ? [] : [`Channel "${channel.name}": ${plural(drafts.length, 'script')} converted from Mirth, as drafts to check and accept in the channel editor: ${drafts.join('; ')}`]),
+    ...(kept === 0 ? [] : [`Channel "${channel.name}": kept ${plural(kept, 'script')} as someone has left it here, because Mirth's script is still the same`]),
+  ];
+}
+
 function convertChannel(
   mirthChannel: Record<string, unknown>,
-  disabling: readonly string[],
-  warnings: string[],
+  { holds: disabling, here, warnings }: ChannelConversion,
 ): { readonly channel: ChannelExportEntry; readonly holds: readonly string[] } {
   const name = getString(mirthChannel, 'name') ?? 'Unnamed Channel';
   const fileId = getString(mirthChannel, 'id') ?? randomUUID();
@@ -320,21 +348,19 @@ function convertChannel(
     batchRefusal({ inboundDataType, sourceConnectorType: sourceConnectorResult.type, sourceConnectorProperties }),
     storageRefusal({ messageStorageMode, responseMode: response.responseMode, destinations }),
   ];
-  const { transformers, holds: stepHolds, routedDataType } = convertTransformers(mirthChannel, { dataType: inboundDataType, rows: sourceConnectorResult.type === 'DATABASE' });
-  const allHolds = [...disabling, ...stepHolds, ...refusals.filter((why) => why !== null)];
-  const holds = channelEnabled(mirthChannel) ? allHolds : [];
-  const enabled = channelEnabled(mirthChannel) && holds.length === 0;
-  const description = withHoldNote(getString(mirthChannel, 'description'), holds);
+  const reading = { dataType: inboundDataType, rows: sourceConnectorResult.type === 'DATABASE' };
+  const { transformers, holds: stepHolds, routed } = convertTransformers(mirthChannel, reading);
+  const isEnabled = channelEnabled(mirthChannel);
 
   const outboundDataType = extractDataType(sourceConnector, 'outbound') ?? 'HL7V2';
 
-  const filters = convertFilters(mirthChannel, { channelName: name, warnings });
+  const filters = convertFilters(mirthChannel, { source: reading, routed }, { channelName: name, warnings });
 
-  const entry: ChannelExportEntry = {
+  const asInFile: ChannelExportEntry = {
     id,
     name,
-    description,
-    enabled,
+    description: getString(mirthChannel, 'description'),
+    enabled: isEnabled,
     revision: 1,
     inboundDataType,
     outboundDataType,
@@ -347,27 +373,30 @@ function convertChannel(
     ...storageSettings(props),
     removeAttachmentsOnCompletion: getBoolean(props, 'removeAttachmentsOnCompletion', false),
     ...convertPruning(mirthChannel, props, name, warnings),
-    scripts: convertScripts(mirthChannel),
+    scripts: convertChannelScripts(mirthChannel),
     destinations,
     metadataColumns: convertMetadataColumns(mirthChannel),
     filters,
     transformers,
   };
+  const mine = here.get(id);
+  const { channel: entry, kept } = mine === undefined ? { channel: asInFile, kept: 0 } : withScriptsFromHere(asInFile, mine);
+  const allHolds = [...disabling, ...stepHolds, ...refusals.filter((why) => why !== null), ...(draftRefusal(entry) === null ? [] : [DRAFTS_HOLD])];
+  const holds = isEnabled ? allHolds : [];
   if (sourceConnector) warnings.push(...ackWarnings(sourceConnector, name));
   warnings.push(...attachmentWarnings(mirthChannel, name), ...exportDataWarnings(mirthChannel, name));
   warnings.push(...runWarnings(mirthChannel, destinationConnectorsById(mirthChannel).map(([, dest]) => dest), name));
-  warnings.push(...transformers.flatMap((t) => unrunnableStepWarnings(t, (t.metaDataId ?? null) === null ? inboundDataType : routedDataType, name)));
-  warnings.push(...transformers.flatMap((t) => returnWarnings(t, name)));
+  warnings.push(...transformers.flatMap((t) => unrunnableStepWarnings(t, (t.metaDataId ?? null) === null ? inboundDataType : routed.dataType, name)));
   warnings.push(...delimitedWarnings(entry));
-  const scriptWarning = mirthOnlyWarning(`Channel "${name}": its scripts use`, channelScripts(entry));
-  if (scriptWarning) warnings.push(scriptWarning);
+  warnings.push(...draftWarnings(entry, kept));
   if (holds.length > 0) {
     warnings.push(`Channel "${name}": imported disabled because${reasonList(holds)}Enable it once you have decided how it should run here.`);
   }
   const images = entry.sourceConnectorType === 'DICOM' ? imageAction(entry) : null;
-  if (!images) return { channel: entry, holds: allHolds };
+  const channel = { ...entry, enabled: isEnabled && holds.length === 0, description: withHoldNote(entry.description, holds) };
+  if (!images) return { channel, holds: allHolds };
   warnings.push(images.warning);
-  return { channel: { ...entry, sourceConnectorProperties: { ...sourceConnectorProperties, postAction: images.postAction } }, holds: allHolds };
+  return { channel: { ...channel, sourceConnectorProperties: { ...sourceConnectorProperties, postAction: images.postAction } }, holds: allHolds };
 }
 
 /**
@@ -1010,7 +1039,7 @@ function extractConnectorProperties(propsNode: Record<string, unknown>, connecto
     }
     case 'JAVASCRIPT': {
       const script = getString(propsNode, 'script');
-      if (script) result['script'] = script;
+      if (script) result['script'] = convertedScript(script, direction === 'source' ? 'reader' : 'writer');
       break;
     }
     case 'DICOM':
@@ -1404,14 +1433,20 @@ interface WarningSink {
   readonly warnings: string[];
 }
 
-function convertFilters(mirthChannel: Record<string, unknown>, sink: WarningSink): ChannelExportEntry['filters'] {
+interface ConnectorReadings {
+  readonly source: Omit<StepReading, 'of'>;
+  /** Of the destinations. */
+  readonly routed: Omit<StepReading, 'of'>;
+}
+
+function convertFilters(mirthChannel: Record<string, unknown>, { source, routed }: ConnectorReadings, sink: WarningSink): ChannelExportEntry['filters'] {
   const filters: ChannelExportEntry['filters'] = [];
 
-  const sourceFilter = extractFilterFromConnector(mirthChannel['sourceConnector'], null, sink);
+  const sourceFilter = extractFilterFromConnector(mirthChannel['sourceConnector'], null, { ...source, of: 'source' }, sink);
   if (sourceFilter) filters.push(sourceFilter);
 
   for (const [metaDataId, conn] of destinationConnectorsById(mirthChannel)) {
-    const filter = extractFilterFromConnector(conn, metaDataId, sink);
+    const filter = extractFilterFromConnector(conn, metaDataId, { ...routed, of: 'destination' }, sink);
     if (filter) filters.push(filter);
   }
 
@@ -1428,6 +1463,7 @@ function destinationConnectorsById(mirthChannel: Record<string, unknown>): Reado
 function extractFilterFromConnector(
   connector: unknown,
   metaDataId: number | null,
+  reading: StepReading,
   sink: WarningSink,
 ): ChannelExportEntry['filters'][number] | null {
   if (!isPlainObject(connector)) return null;
@@ -1451,7 +1487,14 @@ function extractFilterFromConnector(
 
   if (rules.length === 0) return null;
 
-  return { connectorId: null, metaDataId, rules };
+  return { connectorId: null, metaDataId, rules: [...convertedRules(rules, messageViews(getNestedRecord(connector, 'transformer') ?? {}, reading))] };
+}
+
+/** Of the filter's rules, as Mirth has them, what a transformer after it can see. */
+function namesBeforeTransformer(connector: Record<string, unknown>): ReturnType<typeof namesFromFilter> {
+  return namesFromFilter(scriptElements(filterOf(connector) ?? {}, 'rules', 'rule').map(({ className, node }) => ({
+    enabled: getBoolean(node, 'enabled', true), type: mapFilterRuleType(className ?? getString(node, 'type')), script: getString(node, 'script'),
+  })));
 }
 
 /** A filter rule's type: Mirth 4.x `RuleBuilderRule` and older `Rule Builder` rules are RULE_BUILDER. */
@@ -1551,7 +1594,7 @@ interface ConvertedTransformers {
   /** The steps and templates with no equivalent here, but for those of a destination disabled in Mirth. */
   readonly holds: readonly string[];
   /** What destinations read the message as. */
-  readonly routedDataType: string;
+  readonly routed: Omit<StepReading, 'of'>;
 }
 
 function convertTransformers(mirthChannel: Record<string, unknown>, channel: Omit<StepReading, 'of'>): ConvertedTransformers {
@@ -1570,7 +1613,7 @@ function convertTransformers(mirthChannel: Record<string, unknown>, channel: Omi
     transformers.push(found.transformer);
     if (getBoolean(conn, 'enabled', true)) holds.push(...found.holds);
   }
-  return { transformers, holds, routedDataType: routed.dataType };
+  return { transformers, holds, routed };
 }
 
 function extractTransformerFromConnector(
@@ -1584,7 +1627,7 @@ function extractTransformerFromConnector(
   const transformer = connector['transformer'];
   if (!isPlainObject(transformer)) return null;
 
-  const { steps, refused } = transformerSteps(transformer, reading);
+  const { steps, refused } = transformerSteps(transformer, reading, namesBeforeTransformer(connector));
 
   const [inboundDataType, outboundDataType] = dataTypes(transformer);
   const outboundTemplate = templateText(transformer, 'outboundTemplate');
@@ -1661,10 +1704,10 @@ function delimitedWarnings(entry: ChannelExportEntry): string[] {
 }
 
 const CHANNEL_SCRIPTS = [
-  ['deployScript', 'DEPLOY'],
-  ['undeployScript', 'UNDEPLOY'],
-  ['preprocessingScript', 'PREPROCESSOR'],
-  ['postprocessingScript', 'POSTPROCESSOR'],
+  ['deployScript', 'DEPLOY', 'channel'],
+  ['undeployScript', 'UNDEPLOY', 'channel'],
+  ['preprocessingScript', 'PREPROCESSOR', 'preprocessor'],
+  ['postprocessingScript', 'POSTPROCESSOR', 'postprocessor'],
 ] as const;
 
 /** Every script of the channel, its connectors' included. */
@@ -1678,11 +1721,11 @@ function channelScripts(entry: ChannelExportEntry): readonly string[] {
   ];
 }
 
-function convertScripts(mirthChannel: Record<string, unknown>): ChannelExportEntry['scripts'] {
+function convertChannelScripts(mirthChannel: Record<string, unknown>): ChannelExportEntry['scripts'] {
   const scripts: ChannelExportEntry['scripts'] = [];
-  for (const [key, scriptType] of CHANNEL_SCRIPTS) {
+  for (const [key, scriptType, role] of CHANNEL_SCRIPTS) {
     const script = getString(mirthChannel, key);
-    if (script && !isMirthDefaultScript(script)) scripts.push({ scriptType, script });
+    if (script && !isMirthDefaultScript(script)) scripts.push({ scriptType, script: convertedScript(script, role) });
   }
   return scripts;
 }

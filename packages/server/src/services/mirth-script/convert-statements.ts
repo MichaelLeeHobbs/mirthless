@@ -76,12 +76,22 @@ function fieldWrite(node: Node, left: Node, right: Node, c: Conversion): Value {
   return plain('js', `${place.object}.set('${place.path}', ${text})`, [...value.notes, ...placeNotes(place, 'severalWrite')]);
 }
 
+/** `msg = value`. A message that is text or an object here is one in Mirth too. */
+function messageWrite(node: Node, right: Node, c: Conversion): Value {
+  const name = nameOf(nodeAt(node, 'left'))!;
+  if (c.context.role === 'filter') return c.mark(node, FILTER_WRITES);
+  const { kind } = c.view(name);
+  const value = c.use(right, 'keep');
+  const isSame = kind === 'object' ? value.kind !== 'java' && value.kind !== 'read' : kind === 'text' && ['text', 'js'].includes(value.kind);
+  const hasMessage = c.context.role === 'transformer' || c.context.role === 'response';
+  if (!isSame || !hasMessage || node['operator'] !== '=') return c.mark(node, `the whole of ${name} is replaced: return the new text at the end of the script, or change ${name}`);
+  return { ...value, text: c.source.slice(node.start, right.start) + value.text };
+}
+
 function variableWrite(node: Node, left: Node, right: Node, c: Conversion): Value {
   const name = nameOf(left)!;
   const variable = c.variables.find(left);
-  if (['msg', 'tmp'].includes(name) && variable?.isUndeclared !== false) {
-    return c.context.role === 'filter' ? c.mark(node, FILTER_WRITES) : c.mark(node, `the whole of ${name} is replaced: return the new text at the end of the script, or change ${name}`);
-  }
+  if (['msg', 'tmp'].includes(name) && variable?.isUndeclared !== false) return messageWrite(node, right, c);
   const why = c.context.elsewhere.get(name) ?? (variable?.isUndeclared === true ? whyNotHere(name) : null);
   if (variable === undefined || why !== null) return c.mark(node, why ?? 'a name that is not known');
   if (variable.isConst) return c.mark(node, 'Mirth ignores an assignment to a const, and here it stops the script');

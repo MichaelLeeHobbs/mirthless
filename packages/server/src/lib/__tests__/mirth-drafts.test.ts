@@ -1,6 +1,6 @@
-import { acceptMirthDraft, mirthDraftText } from '@galvanigraph/core-models';
+import { acceptMirthDraft, mirthDraftText, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { describe, expect, it } from 'vitest';
-import { acceptedDrafts, draftRefusal, openDrafts, type ScriptedChannel } from '../mirth-drafts.js';
+import { acceptedDrafts, draftRefusal, openDrafts, withScriptsFromHere, type ScriptedChannel } from '../mirth-drafts.js';
 
 const draft = (original: string, script = "$c('a', 1);"): string => mirthDraftText({ script, notes: [], original });
 
@@ -28,6 +28,7 @@ describe('draftRefusal', () => {
   ])('refuses %s, and names it', (_, channel, name) => {
     expect(draftRefusal(channel)).toBe(`${name} ${REASON}. Read each in the channel editor, and accept it there`);
     expect(openDrafts(channel)).toEqual([name]);
+    expect(withScriptsFromHere(channel as ChannelExportEntry, channel)).toEqual({ channel, kept: 0 });
   });
 
   it('refuses an accepted script with a piece that was not converted', () => {
@@ -73,5 +74,53 @@ describe('acceptedDrafts', () => {
   it('does not take one draft for another with a different script in Mirth', () => {
     const before = source(step(draft('x'), 'A'), step(draft('y'), 'B'));
     expect(acceptedDrafts(before, source(step(draft('x'), 'A'), step(acceptMirthDraft(draft('y')), 'B')))).toEqual(['Source transformer step "B"']);
+  });
+});
+
+describe('openDrafts', () => {
+  it('says how much of each is left to write, and names those that are off', () => {
+    const two = draft('x', "notConverted('a', 'b'); notConverted('c', 'd');");
+    expect(openDrafts(source(step(two, 'A', false), step(draft('y'), 'B'), step('return;', 'C')))).toEqual(['Source transformer step "A" (2 pieces to write)', 'Source transformer step "B"']);
+  });
+});
+
+describe('withScriptsFromHere', () => {
+  const MINE = acceptMirthDraft(draft('x', '$c("mine", 1);'));
+  const inFile = (channel: ScriptedChannel): ChannelExportEntry => channel as ChannelExportEntry;
+
+  it.each<[string, (script: string) => ScriptedChannel]>([
+    ['a channel script', (script) => ({ ...EMPTY, scripts: [{ scriptType: 'DEPLOY', script }] })],
+    ['a filter rule', (script) => ({ ...EMPTY, filters: [{ connectorId: null, rules: [step(script)] }] })],
+    ['a JavaScript source', (script) => ({ ...EMPTY, sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script, pollingIntervalMs: 5 } })],
+    ['a JavaScript destination', (script) => ({ ...EMPTY, destinations: [destination({ connectorType: 'JAVASCRIPT', properties: { script } })] })],
+    ['a response transformer', (script) => ({ ...EMPTY, destinations: [destination({ responseTransformer: script })] })],
+  ])('keeps %s that someone accepted', (_, having) => {
+    expect(withScriptsFromHere(inFile(having(draft('x'))), having(MINE))).toEqual({ channel: having(MINE), kept: 1 });
+  });
+
+  it('knows a step by its script in Mirth, wherever it is among the steps and whatever its name', () => {
+    const { channel, kept } = withScriptsFromHere(inFile(source(step(draft('new'), 'New'), step(draft('x'), 'Renamed'))), source(step(MINE)));
+    expect(kept).toBe(1);
+    expect(channel.transformers[0]?.steps).toEqual([step(draft('new'), 'New'), step(MINE, 'Renamed')]);
+  });
+
+  it('knows the destination of a stored step by its number', () => {
+    const here: ScriptedChannel = { ...EMPTY, destinations: [destination()], transformers: [{ connectorId: 'd1', steps: [step(MINE)] }] };
+    const file = (metaDataId: number): ChannelExportEntry => inFile({ ...EMPTY, destinations: [destination({ id: undefined, metaDataId })], transformers: [{ connectorId: null, metaDataId, steps: [step(draft('x'))] }] });
+    expect(withScriptsFromHere(file(1), here).kept).toBe(1);
+    expect(withScriptsFromHere(file(2), here).kept).toBe(0);
+  });
+
+  it('keeps an open draft with what someone wrote in it', () => {
+    const begun = draft('x', '$c("begun", 1);');
+    expect(withScriptsFromHere(inFile(source(step(draft('x')))), source(step(begun))).channel.transformers[0]?.steps[0]?.script).toBe(begun);
+  });
+
+  it('takes the new draft where the script changed in Mirth, where there are two versions here, and for a script of another place', () => {
+    const file = inFile(source(step(draft('y'))));
+    expect(withScriptsFromHere(file, source(step(MINE)))).toEqual({ channel: file, kept: 0 });
+    const same = inFile(source(step(draft('x'))));
+    expect(withScriptsFromHere(same, source(step(MINE), step(draft('x', '$c("other", 1);')))).kept).toBe(0);
+    expect(withScriptsFromHere(same, { ...EMPTY, filters: [{ connectorId: null, rules: [step(MINE)] }] }).kept).toBe(0);
   });
 });

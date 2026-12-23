@@ -1,6 +1,5 @@
 // What a Mirth transformer sends when it is not the message it got: an outbound template its steps fill (#801), or the message in another data type.
 
-import type { ChannelExportEntry } from '@galvanigraph/core-models';
 import { parseFailureReason, parseForSandbox } from '@galvanigraph/engine';
 import { ServiceError } from '../lib/service-error.js';
 import { readOutboundTemplate } from '../lib/outbound-template.js';
@@ -97,14 +96,6 @@ export function conversionHold(source: Record<string, unknown> | null, destinati
   const converted = conversionSent(source, destination);
   if (converted === null) return null;
   return `"${getString(destination, 'name') ?? ''}" sends a message that Mirth converts to ${converted} by itself, and GalvaniGraph would send it unconverted unless a step makes the ${converted}`;
-}
-
-/** Mirth sends `tmp` whatever a step returns. */
-export function returnWarnings({ outboundTemplate, steps }: ChannelExportEntry['transformers'][number], channelName: string): string[] {
-  if (outboundTemplate === null) return [];
-  return steps
-    .filter(({ enabled, script }) => enabled && /\breturn\b[ \t]*[^\s;}]/.test(script ?? ''))
-    .map(({ name }) => `Channel "${channelName}": the step "${name ?? ''}" returns a value, which GalvaniGraph sends in place of the outbound template and Mirth ignores; write "return;" there, unless it is in a function of the step`);
 }
 
 /** What `tmp` is set to in the script of a response transformer, which has no template of its own, or why it cannot be. */

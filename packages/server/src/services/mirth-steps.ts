@@ -1,11 +1,12 @@
 // Mirth filter rules and transformer steps, response transformers included.
 
-import { builtDataType, type ChannelExportEntry } from '@galvanigraph/core-models';
+import { builtDataType, readMirthDraft, withoutMirthScript, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { isPlainObject, type Result } from '@galvanigraph/core-util';
 import { compileTransformerStepsToScript } from '@galvanigraph/engine';
 import { convertMapper, messageViews, settingsText, type StepFields, type StepReading } from './mirth-mapper.js';
 import { convertMessageBuilder } from './mirth-message-builder.js';
 import { dataTypes, hasOutboundTemplate, responseTemplate, templateText } from './mirth-outbound.js';
+import { convertedSteps, joinedDraft, type NamesElsewhere } from './mirth-scripts.js';
 import { getBoolean, getNestedRecord, getNumber, getString, toRecordList } from './mirth-xml.js';
 
 type TransformerStep = ChannelExportEntry['transformers'][number]['steps'][number];
@@ -94,7 +95,8 @@ function isFieldStep(type: string): type is keyof typeof FIELD_STEPS {
   return Object.hasOwn(FIELD_STEPS, type);
 }
 
-export function transformerSteps(transformer: Record<string, unknown>, reading: StepReading): ConvertedSteps {
+/** The steps as GalvaniGraph runs them. `elsewhere`: what the filter leaves behind for them in Mirth. */
+export function transformerSteps(transformer: Record<string, unknown>, reading: StepReading, elsewhere?: NamesElsewhere): ConvertedSteps {
   const views = messageViews(transformer, reading);
   const asScript = reading.of === 'response';
   const convert = (type: keyof typeof FIELD_STEPS, node: Record<string, unknown>, name: string): StepFields | string => (type === 'MAPPER'
@@ -119,7 +121,10 @@ export function transformerSteps(transformer: Record<string, unknown>, reading: 
     if (step.enabled) refused.set(replaced, what);
     return replaced;
   });
-  return { steps, refused, generated };
+  const scripts = convertedSteps(steps.filter((step) => !generated.has(step)), {
+    role: asScript ? 'response' : 'transformer', views, ...(elsewhere === undefined ? {} : { elsewhere }),
+  });
+  return { steps: steps.map((step) => (scripts.has(step) ? { ...step, script: scripts.get(step)! } : step)), refused, generated };
 }
 
 function runnable(step: TransformerStep, dataType: string, builtType: string | null = null): boolean {
@@ -160,6 +165,11 @@ function filling(expression: string, steps: readonly TransformerStep[], dataType
   return { ok: true, value: `tmp = ${expression};\n${script}`, error: null };
 }
 
+/** As it is in Mirth. */
+function mirthScript({ script }: TransformerStep): string {
+  return readMirthDraft(script ?? '')?.original ?? script ?? '';
+}
+
 /** The enabled steps, each that GalvaniGraph cannot run replaced by one that fails, and why. */
 function answerSteps(converted: ConvertedSteps, dataType: string, of: string): { readonly parts: readonly TransformerStep[]; readonly holds: readonly string[] } {
   const enabled = converted.steps.filter((s) => s.enabled);
@@ -170,7 +180,7 @@ function answerSteps(converted: ConvertedSteps, dataType: string, of: string): {
     holds.push(`${of} has ${what}, which GalvaniGraph cannot run`);
     return failing(step, what);
   });
-  const decides = DECIDES_DELIVERY.filter((word) => enabled.some((step) => !converted.generated.has(step) && new RegExp(`\\b${word}\\b`).test(step.script ?? '')));
+  const decides = DECIDES_DELIVERY.filter((word) => enabled.some((step) => !converted.generated.has(step) && new RegExp(`\\b${word}\\b`).test(mirthScript(step))));
   if (decides.length > 0) holds.push(`${of} uses ${decides.join(' and ')}, which decides in Mirth whether the message was delivered and cannot here`);
   return { parts, holds };
 }
@@ -191,9 +201,9 @@ export function responseTransformer(destination: Record<string, unknown>, dataTy
   const { parts, holds } = answerSteps(converted, dataType, of);
   const text = templateText(node, 'outboundTemplate');
   if (parts.length === 0 && text === null) return NO_RESPONSE_TRANSFORMER;
-  const { compiled, why } = answerScript(node, text, parts, dataType);
+  const { compiled, why } = answerScript(node, text, parts.map((step) => ({ ...step, script: step.script === null ? null : withoutMirthScript(step.script) })), dataType);
   return {
-    script: compiled.ok ? compiled.value : null,
+    script: compiled.ok && compiled.value !== null ? joinedDraft(parts, compiled.value) : null,
     holds: [...(why === null ? [] : [`${of} makes its answer from an outbound template ${why}`]), ...holds],
     disabledSteps: converted.steps.filter((s) => !s.enabled).map((s) => s.name ?? ''),
     dataTypes: dataTypes(node),

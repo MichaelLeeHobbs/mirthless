@@ -17,10 +17,11 @@ import {
   type ImportResult,
 } from '@galvanigraph/core-models';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
-import { db } from '../lib/db.js';
+import { db, type DbReader } from '../lib/db.js';
 import logger from '../lib/logger.js';
 import { holdsMessageRows, messageCounts, type MessageCountRow } from '../lib/message-counts.js';
 import { PartitionManagerService } from './partition-manager.service.js';
+import { ChannelService, type ChannelDetail } from './channel.service.js';
 import { GrantService } from './grant.service.js';
 import { assertCertificatesInScope } from './connector-tls-resolver.js';
 import { queryUserStanding } from '../lib/principal.js';
@@ -105,6 +106,21 @@ export class ChannelImportService {
     if (ids.length === 0) return new Map();
     const existing = await db.select({ id: channels.id }).from(channels).where(inArray(channels.id, ids));
     return new Map(existing.map((c) => [c.id, randomUUID()]));
+  }
+
+  /** The channels here, as they are, that an overwrite with these entries replaces, but for those the importer may not change. */
+  static async overwritten(entries: readonly ChannelExportEntry[], context?: AuditContext): Promise<ReadonlyMap<string, ChannelDetail>> {
+    const ids = entries.flatMap((e) => idSchema.safeParse(e.id).data ?? []);
+    if (ids.length === 0) return new Map();
+    const existing = await db.select({ id: channels.id }).from(channels).where(and(inArray(channels.id, ids), isNull(channels.deletedAt)));
+    const found = new Map<string, ChannelDetail>();
+    for (const { id } of existing) {
+      if (!(await mayOverwrite(db, id, { context, placement: {} }))) continue;
+      const detail = await ChannelService.getById(id);
+      if (!detail.ok) throw detail.error;
+      found.set(id, detail.value);
+    }
+    return found;
   }
 }
 
@@ -246,12 +262,12 @@ async function createPartitions(tx: ImportTx, channelId: string): Promise<void> 
   }
 }
 
-async function groupsOf(tx: ImportTx, channelId: string): Promise<readonly ChannelGroupId[]> {
+async function groupsOf(tx: DbReader, channelId: string): Promise<readonly ChannelGroupId[]> {
   const rows = await tx.select({ id: channelGroupMembers.channelGroupId }).from(channelGroupMembers).where(eq(channelGroupMembers.channelId, channelId));
   return rows.map((r) => r.id as ChannelGroupId);
 }
 
-async function mayOverwrite(tx: ImportTx, channelId: string, run: ImportRun): Promise<boolean> {
+async function mayOverwrite(tx: DbReader, channelId: string, run: Pick<ImportRun, 'placement' | 'context'>): Promise<boolean> {
   if (run.placement === 'restore') return true;
   const userId = run.context?.userId;
   const standing = userId ? await queryUserStanding(tx, userId) : null;

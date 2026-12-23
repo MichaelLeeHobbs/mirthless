@@ -12,6 +12,7 @@ import {
 } from './convert-statements.js';
 import { isPlainScript, parseMirthScript, type Node } from './e4x-parser.js';
 import { whyNotHere } from './mirth-names.js';
+import { readsBeforeSetting } from './own-names.js';
 import { nodeAt, nodesAt, treeOf, type Tree } from './tree.js';
 import { markedAs, noteLines, type Note, type Value } from './values.js';
 import { Variables } from './variables.js';
@@ -164,10 +165,12 @@ function firstNamed({ tree }: Script, names: ReadonlySet<string>): readonly stri
 const NEVER_DECLARED: ReadonlySet<string> = new Set(['msg', 'tmp', 'message']);
 
 /** Converts scripts that Mirth runs one after the other with the same variables, as the steps of a transformer. */
-export function convertScripts(sources: readonly string[], context: ScriptContext): readonly ConvertedScript[] {
+export function convertScripts(sources: readonly string[], given: ScriptContext): readonly ConvertedScript[] {
   const scripts = sources.map(parsed);
   const readable = scripts.filter((script) => script !== null);
-  const variables = new Variables(readable.map(({ tree }) => tree));
+  const trees = readable.map(({ tree }) => tree);
+  const variables = new Variables(trees);
+  const context = { ...given, elsewhere: new Map([...given.elsewhere].filter(([name]) => readsBeforeSetting(name, trees, variables))) };
   const converted = convertAll(readable, variables, context);
   const open = new Set(variables.undeclared.filter((name) => !NEVER_DECLARED.has(name) && !context.elsewhere.has(name) && whyNotHere(name) === null));
   return sources.map((source, at) => {

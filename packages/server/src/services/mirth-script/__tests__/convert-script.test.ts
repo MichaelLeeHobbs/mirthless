@@ -141,7 +141,35 @@ describe('variables', () => {
   it('marks one that another script of the connector sets', () => {
     const elsewhere = new Map([['mrn', 'the filter sets mrn']]);
     expect(converted('transformer', "$c('v', mrn);", { elsewhere })).toBe("$c('v', notConverted('mrn', 'the filter sets mrn'));");
-    expect(converted('transformer', 'mrn = 5;', { elsewhere })).toBe("notConverted('mrn = 5', 'the filter sets mrn');");
+  });
+
+  it.each([
+    ['mrn = 5;\n$c("v", mrn);', true],
+    ['if (a) { mrn = 5; $c("v", mrn); }', true],
+    ['a = mrn = 5; $c("v", mrn);', true],
+    ['for (mrn = 0; mrn < 2; mrn++) { logger.info(mrn); }', true],
+    ['for (mrn in {}) { logger.info(mrn); }', true],
+    ['mrn = 5; [1].forEach(function () { logger.info(mrn); });', true],
+    ['var mrn = 1; mrn = 2; logger.info(mrn);', true],
+    ['mrn = 5;', true],
+    ['if (a) { mrn = 5; }\n$c("v", mrn);', false],
+    ['if (a) mrn = 5;\n$c("v", mrn);', false],
+    ['mrn = mrn + 1;', false],
+    ['mrn += 1;', false],
+    ['a && (mrn = 5); $c("v", mrn);', false],
+    ['for (mrn in {}) { a = 1; }\nlogger.info(mrn);', false],
+    ['f(); mrn = 5; function f() { logger.info(mrn); }', false],
+    ['function f() { mrn = 5; }\nlogger.info(mrn);', false],
+  ])('knows whether %s has its own value of a name that another script sets too', (script, isOwn) => {
+    const text = converted('transformer', script, { elsewhere: new Map([['mrn', 'the filter sets mrn']]) });
+    expect(text.includes('the filter sets mrn')).toBe(!isOwn);
+  });
+
+  it('knows a name that an earlier step always sets', () => {
+    const elsewhere = new Map([['mrn', 'the filter sets mrn']]);
+    const text = (first: string): string => convertScripts([first, "$c('v', mrn);"], { role: 'transformer', views: HL7, elsewhere })[1]!.script;
+    expect(text('mrn = 5;')).not.toContain('the filter sets mrn');
+    expect(text('if (a) { mrn = 5; }')).toContain('the filter sets mrn');
   });
 
   it('finds those a filter leaves behind for the scripts after it', () => {
