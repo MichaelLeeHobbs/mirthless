@@ -11,7 +11,7 @@ export type {
   InputLookup,
   InputState,
 } from './base.js';
-export { DISPATCH_STATUS, INPUT_STATE, UnsendableError } from './base.js';
+export { DISPATCH_STATUS, INPUT_STATE, isRefused, RefusedError, UnsendableError } from './base.js';
 
 export { readAnswer } from './answer.js';
 export { unreadAnswer } from './encoding.js';
@@ -96,6 +96,7 @@ export {
 } from './javascript/index.js';
 export {
   SmtpDispatcher,
+  refusedMail,
   substituteTemplate,
   createNodemailerTransport,
   buildNodemailerOptions,

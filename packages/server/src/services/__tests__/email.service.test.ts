@@ -25,9 +25,11 @@ vi.mock('../../lib/logger.js', () => ({
   },
 }));
 
+const { isRefused } = await import('@galvanigraph/connectors');
 const { EmailService, setTransportFactory, resetTransportFactory } = await import('../email.service.js');
 
-const mockSendMail = vi.fn().mockResolvedValue({ messageId: 'test-msg-id' });
+const SENT = { messageId: 'test-msg-id', rejected: [] };
+const mockSendMail = vi.fn().mockResolvedValue(SENT);
 const mockClose = vi.fn();
 
 function makeMockTransport(): { sendMail: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> } {
@@ -53,7 +55,7 @@ function mockSmtpSettings(overrides?: Partial<Record<string, string | null>>): v
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockSendMail.mockResolvedValue({ messageId: 'test-msg-id' });
+  mockSendMail.mockResolvedValue(SENT);
   mockTransportFactory.mockReturnValue(makeMockTransport());
   setTransportFactory(mockTransportFactory);
 });
@@ -223,6 +225,21 @@ describe('EmailService', () => {
       expect(result.error.message).toContain('Connection refused');
     });
 
+    it.each([
+      ['the mail server refuses the message for good', () => mockSendMail.mockRejectedValueOnce(Object.assign(new Error('554 refused as spam'), { responseCode: 554, command: 'DATA' })), true, '554'],
+      ['the mail server is busy', () => mockSendMail.mockRejectedValueOnce(Object.assign(new Error('451 try again'), { responseCode: 451, command: 'DATA' })), false, '451'],
+      ['some of the recipients were refused, since the others got it', () => mockSendMail.mockResolvedValueOnce({ messageId: 'x', rejected: ['left@example.com'] }), true, 'left@example.com'],
+    ])('tells whether another try can help when %s (#336)', async (_when, answer, refused, text) => {
+      mockSmtpSettings();
+      answer();
+
+      const result = await EmailService.sendMail(['admin@example.com', 'left@example.com'], 'Test', 'Body');
+
+      expect(result.ok).toBe(false);
+      expect(isRefused(result.error)).toBe(refused);
+      expect(result.error?.message).toContain(text);
+    });
+
     it('closes transport on success', async () => {
       mockSmtpSettings();
 
@@ -282,7 +299,7 @@ describe('EmailService', () => {
   describe('default transport factory', () => {
     type CreateTransport = (opts: Record<string, unknown>) => unknown;
     const nodemailer = createRequire(import.meta.url)('nodemailer') as { createTransport: CreateTransport };
-    const realSendMail = vi.fn().mockResolvedValue({ messageId: 'real-id' });
+    const realSendMail = vi.fn().mockResolvedValue(SENT);
     const realClose = vi.fn();
 
     beforeEach(() => {

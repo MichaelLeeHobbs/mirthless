@@ -1147,6 +1147,14 @@ Look for channels that route by a value of the message, such as `removeAllExcept
 
 The answer to a TCP_MLLP, HTTP or FHIR destination that could not be read as it was sent is stored as before, with U+FFFD for what could not be read. The message browser now shows the reason under Response Error, and a response transformer, the postprocessor, a CHANNEL destination with `waitForResponse` and a script's `routeMessage` get it as `charsetError`. The result of a script's `httpFetch` has `charsetError` too when its body could not be read (#758). Whether a message counts as sent has not changed. Answers stored before the upgrade have no mark.
 
+## A failed alert is tried again, and marked (D-527, #336)
+
+An alert email that failed, or an alert that could not go into its target channel, was sent once and left a line in the server log. It is now tried three more times over about 6 minutes, and one that still fails has a mark on the Alerts page ([what to do](resource-and-observability.md#when-an-alert-does-not-arrive)). Without a mail server set, each email alert now ends in that mark: set one on the Settings page, or remove the action.
+
+- **Log monitoring:** `Failed to send alert email` and `Failed to dispatch alert to channel` are gone. Look for `An alert was not delivered` (ERROR, after the last try) and `An alert was not delivered yet: it is tried again` (WARN).
+- **Events:** `ALERT_DELIVERY_FAILED` is new. `ALERT_SENT` is written once for an email, when it was sent or given up.
+- **API:** the actions of `PUT /alerts/:id` take the `id` that `GET` gives them. Send it, or the action counts as a new one, which loses its mark and ends a try that waits.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

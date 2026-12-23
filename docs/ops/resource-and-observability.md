@@ -88,6 +88,14 @@ An alert on errors tells of the first failure of a destination, not of the 5,000
 
 Each is sent once until things are back to normal, or again at each re-alert interval if you set one. A stopped channel has no alert on its queues or its silence.
 
+## When an alert does not arrive
+
+Each action of an alert is sent by itself, so a mail server that is away does not hold up the others. A try ends after 30 seconds. A failed one is tried again after 10 seconds, 1 minute and 5 minutes, by the action and the mail server settings as they are then; switching the alert off or removing the action ends it. It is not tried again when the mail server refused the message for good or only some of its recipients, when the alert would go into the channel it is about, or when a target channel did not finish in 30 seconds and may already have it (D-527).
+
+After the last try the alert has the mark **Not delivered** on the Alerts page, with the time and the cause, and the action has it in the editor. The mark goes when that action delivers again or is changed. The server also writes an `ALERT_DELIVERY_FAILED` event, with the recipients or the target channel, and an ERROR line, `An alert was not delivered`. Watch for that line with whatever reads your logs: a mail server that is down cannot tell you so by email. None of these holds the text of the alert, which can hold patient data.
+
+A server that stops gives a try under way 5 seconds, tries nothing again, and records what did not arrive in the same way. After a crash the next start does that. The alert is not sent again, because its text is not kept.
+
 ## A send to another channel that a server stop interrupts
 
 A CHANNEL destination waits for its target channel's whole pipeline, unless the target answers on receipt. A stop in between leaves the sender's destination RECEIVED (or PENDING on its queue) and the target's message open. At the next start the target's crash recovery runs its message, and the sender's send finds what the target recorded and does not make a second message (D-403):

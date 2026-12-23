@@ -1,5 +1,5 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { createNodemailerTransport, type SmtpTransport as ConnectorSmtpTransport } from '@galvanigraph/connectors';
+import { createNodemailerTransport, RefusedError, refusedMail, type SmtpTransport as ConnectorSmtpTransport } from '@galvanigraph/connectors';
 import { SettingsService } from './settings.service.js';
 import logger from '../lib/logger.js';
 
@@ -77,6 +77,7 @@ export class EmailService {
     });
   }
 
+  /** Fails with a {@link RefusedError} where another try would be refused too, or would send the email twice to some. */
   static async sendMail(
     to: readonly string[],
     subject: string,
@@ -91,12 +92,11 @@ export class EmailService {
       const config = configResult.value;
       const transport = transportFactory(config);
       try {
-        await transport.sendMail({
-          from: config.from,
-          to: to.join(', '),
-          subject,
-          text: body,
-        });
+        const { rejected } = await transport.sendMail({ from: config.from, to: to.join(', '), subject, text: body })
+          .catch((err: unknown) => { throw refusedMail(err) ?? err; });
+        if (rejected.length > 0) {
+          throw new RefusedError(`The mail server refused ${rejected.join(', ')}. The other recipients got the email, so it is not sent again`);
+        }
         logger.info({ to }, 'Alert email sent');
       } finally {
         transport.close();

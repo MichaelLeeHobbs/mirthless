@@ -25,7 +25,8 @@ import { usePermissions } from '../hooks/use-permissions.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
-import { humanize } from '../lib/format.js';
+import { StatusChip } from '../components/common/StatusChip.js';
+import { formatTimestamp, humanize } from '../lib/format.js';
 import { HIDE_ON_PHONE } from '../lib/responsive.js';
 import { EmptyState } from '../components/common/states/EmptyState.js';
 import { ErrorState } from '../components/common/states/ErrorState.js';
@@ -33,6 +34,19 @@ import { TableSkeleton } from '../components/common/states/LoadingState.js';
 import type { AlertSummary } from '../api/client.js';
 
 const PAGE_SIZES = [10, 25, 50] as const;
+
+function NotDelivered({ failures }: Pick<AlertSummary, 'failures'>): ReactNode {
+  const last = failures.at(-1);
+  if (last === undefined) return null;
+  return (
+    <Box sx={{ mt: 0.5 }}>
+      <StatusChip level="critical" label="Not delivered" />
+      <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', overflowWrap: 'anywhere' }}>
+        {formatTimestamp(last.at)}: {last.error}
+      </Typography>
+    </Box>
+  );
+}
 
 export function AlertsPage(): ReactNode {
   const navigate = useNavigate();
@@ -120,6 +134,7 @@ export function AlertsPage(): ReactNode {
                           color: 'text.secondary'
                         }}>{alert.description}</Typography>
                       ) : null}
+                      <NotDelivered failures={alert.failures} />
                     </TableCell>
                     <TableCell sx={HIDE_ON_PHONE}>
                       {humanize(alert.triggerType)}

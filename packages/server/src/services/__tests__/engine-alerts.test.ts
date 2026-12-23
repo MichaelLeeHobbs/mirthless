@@ -5,6 +5,7 @@ const mockSend = vi.hoisted(() => vi.fn());
 
 vi.mock('@galvanigraph/connectors', () => ({
   isHandedOn: () => false,
+  isRefused: (error: Error) => error.message.startsWith('refused'),
   createSourceConnector: vi.fn().mockReturnValue({
     setDispatcher: vi.fn(),
     onDeploy: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
@@ -64,6 +65,8 @@ vi.mock('../config-map.service.js', () => ({
 
 const alerts = vi.hoisted(() => ({ listEnabled: vi.fn(), onChange: vi.fn(), sendMail: vi.fn() }));
 vi.mock('../alert.service.js', () => ({ AlertService: { listEnabled: alerts.listEnabled, onChange: alerts.onChange } }));
+const journal = vi.hoisted(() => ({ opened: vi.fn(), tried: vi.fn(), delivered: vi.fn(), failed: vi.fn(), dropped: vi.fn(), currentAction: vi.fn() }));
+vi.mock('../alert-delivery.service.js', () => ({ AlertDeliveryService: journal }));
 vi.mock('../email.service.js', () => ({ EmailService: { sendMail: alerts.sendMail } }));
 
 vi.mock('../../lib/logger.js', () => ({
@@ -140,6 +143,8 @@ beforeEach(() => {
   ms.waitingByDestination.mockResolvedValue(ok([]));
   ms.initializeMessage.mockResolvedValue(ok({ messageId: 99, correlationId: '00000000-0000-0000-0000-000000000099' }));
   alerts.sendMail.mockResolvedValue(OK);
+  for (const fn of Object.values(journal)) fn.mockResolvedValue(undefined);
+  journal.currentAction.mockImplementation(async ({ action }: { readonly action: unknown }) => action);
 });
 
 /** Generous: delivery runs a deploy and a second channel, which takes seconds on a loaded machine (#125). */
@@ -168,7 +173,7 @@ describe('EngineManager alerts', () => {
     await engine.dispose();
   });
 
-  it('does not hold a message up while the alert email is being sent', async () => {
+  it('MON-ALT-11: does not hold a message up while the alert email is being sent', async () => {
     alertWith({ actionType: 'EMAIL', recipients: ['oncall@example.org'] });
     alerts.sendMail.mockImplementation(() => new Promise(() => undefined)); // SMTP server that never answers
     const engine = new EngineManager('test-server');
@@ -178,8 +183,41 @@ describe('EngineManager alerts', () => {
     const result = await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
 
     expect(result.ok && result.value.status).toBe('ERROR');
-    expect(alerts.sendMail).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => { expect(alerts.sendMail).toHaveBeenCalledTimes(1); }, WAIT);
     await engine.dispose();
+  });
+
+  describe('an email that fails (#336)', () => {
+    async function failing(...answers: readonly unknown[]): Promise<void> {
+      alertWith(EMAIL);
+      for (const answer of answers) alerts.sendMail.mockResolvedValueOnce(answer);
+      const engine = new EngineManager('test-server');
+      await engine.deploy(bundleOf(makeChannel(FAILING)));
+      vi.useFakeTimers();
+      try {
+        await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
+        await vi.advanceTimersByTimeAsync(10_000);
+      } finally {
+        vi.useRealTimers();
+      }
+      await engine.dispose();
+    }
+    const failure = (message: string): unknown => ({ ok: false, value: null, error: new Error(message) });
+
+    it('MON-DLV-06: is sent again, and nothing is recorded as failed once it arrives', async () => {
+      await failing(failure('mail server away'));
+
+      expect(alerts.sendMail).toHaveBeenCalledTimes(2);
+      expect(journal.delivered).toHaveBeenCalledOnce();
+      expect(journal.failed).not.toHaveBeenCalled();
+    });
+
+    it('is not sent again when the mail server refused it for good', async () => {
+      await failing(failure('refused as spam'));
+
+      expect(alerts.sendMail).toHaveBeenCalledTimes(1);
+      expect(journal.failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ attempts: 1, channelId: CHANNEL_ID, error: expect.objectContaining({ message: 'refused as spam' }) as Error }));
+    });
   });
 
   it('delivers a CHANNEL alert action to the target channel', async () => {
@@ -225,8 +263,7 @@ describe('EngineManager alerts', () => {
     await engine.dispose();
   });
 
-  it('warns, and says why, instead of sending when the target channel is not running', async () => {
-    const logger = (await import('../../lib/logger.js')).default;
+  it('is tried again, and says why, when the target channel is not running', async () => {
     alertWith({ actionType: 'CHANNEL', properties: { channelId: TARGET_ID } });
     const engine = new EngineManager('test-server');
     await engine.deploy(bundleOf(makeChannel(FAILING)));
@@ -234,7 +271,7 @@ describe('EngineManager alerts', () => {
     await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
 
     await vi.waitFor(() => {
-      expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ errMsg: `Alert target channel ${TARGET_ID} is not deployed and started`, targetChannelId: TARGET_ID }), expect.stringContaining('Failed to dispatch alert'));
+      expect(journal.tried).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ attempts: 1, error: new Error(`Alert target channel ${TARGET_ID} is not deployed and started`) }));
     }, WAIT);
     await engine.dispose();
   });
@@ -246,8 +283,7 @@ describe('EngineManager alerts', () => {
     await engine.getRuntime(CHANNEL_ID)!.runtime.start();
 
     await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
-    await new Promise((resolve) => { setTimeout(resolve, 20); });
-
+    await vi.waitFor(() => { expect(journal.failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ attempts: 1, error: new Error('An alert cannot be sent into the channel it is about') })); }, WAIT);
     expect(ms.initializeMessage).toHaveBeenCalledTimes(1);
     await engine.dispose();
   });
@@ -310,7 +346,7 @@ describe('a change to an alert, on a channel that is running (#417)', () => {
     expect(loaded()).toHaveLength(1);
 
     alerts.listEnabled.mockResolvedValue(OK_EMPTY);
-    await engine.checkSilentChannels();
+    engine.checkSilentChannels();
 
     await vi.waitFor(() => { expect(loaded()).toHaveLength(0); }, WAIT);
   });
@@ -325,7 +361,7 @@ describe('a change to an alert, on a channel that is running (#417)', () => {
       expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ errMsg: expect.stringContaining('30 s') as string }), expect.stringContaining('alerts'));
 
       alertWith(EMAIL);
-      await engine.checkSilentChannels();
+      engine.checkSilentChannels();
       await vi.advanceTimersByTimeAsync(0);
 
       expect(loaded()).toHaveLength(1);
@@ -345,10 +381,10 @@ describe('a change to an alert, on a channel that is running (#417)', () => {
     await vi.waitFor(() => { expect(loaded()).toHaveLength(1); }, WAIT);
   });
 
-  it('reads the alerts for the checks only when a change is outstanding', async () => {
+  it('reads the alerts for the checks only when a change is outstanding', () => {
     alerts.listEnabled.mockClear();
 
-    await engine.checkSilentChannels();
+    engine.checkSilentChannels();
 
     expect(alerts.listEnabled).not.toHaveBeenCalled();
   });
@@ -412,11 +448,12 @@ describe('an alert of an undeploy script while the server stops', () => {
     expect(ended()).toBe(true);
   });
 
-  it('does not hold up the stop when the mail server never answers', async () => {
+  it('does not hold up the stop when the mail server never answers, and is recorded as failed (#336)', async () => {
     const { ended } = await stopping();
 
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(ended()).toBe(true);
+    expect(journal.failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ attempts: 1 }));
   });
 });

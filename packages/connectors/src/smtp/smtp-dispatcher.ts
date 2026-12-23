@@ -100,7 +100,7 @@ const FIRST_PERMANENT_REPLY = 500;
 const LOGIN_REQUIRED = 530;
 
 /** The mail server's answer that it does not take this message, or null for any other failure. */
-function refusedMail(err: unknown): RefusedError | null {
+export function refusedMail(err: unknown): RefusedError | null {
   if (!(err instanceof Error) || !('responseCode' in err) || !('command' in err)) return null;
   const { responseCode, command } = err;
   if (typeof responseCode !== 'number' || responseCode < FIRST_PERMANENT_REPLY || responseCode === LOGIN_REQUIRED || !MESSAGE_COMMANDS.includes(command)) return null;

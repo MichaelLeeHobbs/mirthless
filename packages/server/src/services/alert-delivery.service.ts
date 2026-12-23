@@ -1,0 +1,103 @@
+// What becomes of each delivery of an alert, written down so that none fails unseen (D-527).
+
+import { and, eq, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { tryCatch, type Result } from 'stderr-lib';
+import { AUDIT_ACTION, EVENT_NAME } from '@galvanigraph/core-models';
+import { thrownText, type AlertAction, type AlertDelivery, type FailedDelivery } from '@galvanigraph/engine';
+import { errorInfo } from '@galvanigraph/core-util';
+import { db, type DbTransaction } from '../lib/db.js';
+import { emitAuditEvent } from '../lib/event-emitter.js';
+import logger from '../lib/logger.js';
+import { alertActions, alertDeliveries, alerts } from '../db/schema/index.js';
+import { EventService } from './event.service.js';
+
+function causeOf({ error }: FailedDelivery): string {
+  return thrownText(error, 'The cause is not known');
+}
+
+function toAction(row: typeof alertActions.$inferSelect): AlertAction {
+  return { id: row.id, actionType: row.actionType as AlertAction['actionType'], recipients: row.recipients, properties: row.properties ?? null };
+}
+
+/** An alert can carry message details out by email: who it went to, never what it said (D-312). */
+function auditEmail({ action, channelId }: AlertDelivery, outcome: 'SUCCESS' | 'FAILURE'): void {
+  if (action.actionType !== 'EMAIL') return;
+  emitAuditEvent({ action: AUDIT_ACTION.ALERT_SENT, outcome, channelId, attributes: { recipients: [...action.recipients] } });
+}
+
+/** A delivery that ends takes the place of its own row and of the last failure of its action. */
+function settledBy({ id, action }: Pick<AlertDelivery, 'id' | 'action'>): SQL | undefined {
+  return and(eq(alertDeliveries.actionId, action.id), or(eq(alertDeliveries.id, id), isNotNull(alertDeliveries.failedAt)));
+}
+
+async function markFailed(tx: DbTransaction, delivery: FailedDelivery): Promise<void> {
+  const { id, alert, action, channelId, attempts } = delivery;
+  // First, as a change of the alert does: the other way round the two could wait for each other. One that is gone has nothing left to mark.
+  const [there] = await tx.select({ id: alertActions.id }).from(alertActions).where(eq(alertActions.id, action.id)).for('key share');
+  if (!there) return;
+  await tx.delete(alertDeliveries).where(settledBy({ id, action }));
+  await tx.insert(alertDeliveries).values({ id, alertId: alert.id, actionId: action.id, channelId, attempts, lastError: causeOf(delivery), failedAt: new Date() });
+}
+
+export class AlertDeliveryService {
+  static async opened({ id, alert, action, channelId }: AlertDelivery): Promise<void> {
+    await db.insert(alertDeliveries).values({ id, alertId: alert.id, actionId: action.id, channelId });
+  }
+
+  static async tried(delivery: FailedDelivery): Promise<void> {
+    const { alert, action, channelId, attempts } = delivery;
+    logger.warn({ ...errorInfo(delivery.error), alertId: alert.id, channelId, actionType: action.actionType, attempts }, 'An alert was not delivered yet: it is tried again');
+    await db.update(alertDeliveries).set({ attempts: delivery.attempts, lastError: causeOf(delivery) }).where(eq(alertDeliveries.id, delivery.id));
+  }
+
+  static async delivered(delivery: AlertDelivery): Promise<void> {
+    auditEmail(delivery, 'SUCCESS');
+    await db.delete(alertDeliveries).where(settledBy(delivery));
+  }
+
+  static async failed(delivery: FailedDelivery): Promise<void> {
+    const { alert, action, channelId, attempts } = delivery;
+    logger.error({ ...errorInfo(delivery.error), alertId: alert.id, alertName: alert.name, channelId, actionType: action.actionType, attempts }, 'An alert was not delivered');
+    auditEmail(delivery, 'FAILURE');
+    await db.transaction(async (tx) => {
+      await markFailed(tx, delivery);
+      await EventService.createInTx(tx, {
+        level: 'ERROR', name: EVENT_NAME.ALERT_DELIVERY_FAILED, outcome: 'FAILURE', userId: null, channelId, serverId: null, ipAddress: null,
+        attributes: {
+          alertId: alert.id, alertName: alert.name, actionType: action.actionType, attempts, error: causeOf(delivery),
+          ...(action.actionType === 'CHANNEL' ? { targetChannelId: action.properties?.['channelId'] } : { recipients: [...action.recipients] }),
+        },
+      });
+    });
+  }
+
+  static async dropped({ id, alert, channelId }: AlertDelivery): Promise<void> {
+    logger.info({ alertId: alert.id, channelId }, 'A failed alert is not sent again: its action or the alert was removed or switched off');
+    await db.delete(alertDeliveries).where(eq(alertDeliveries.id, id));
+  }
+
+  static async currentAction({ action }: AlertDelivery): Promise<AlertAction | null> {
+    const [row] = await db.select({ action: alertActions, enabled: alerts.enabled }).from(alertActions)
+      .innerJoin(alerts, eq(alerts.id, alertActions.alertId)).where(eq(alertActions.id, action.id));
+    return row?.enabled === true ? toAction(row.action) : null;
+  }
+
+  /** At a start: those that the process before was still at when it ended. They cannot be sent again, because their text is not kept. */
+  static async recordCutShort(): Promise<Result<void>> {
+    return tryCatch(async () => {
+      const rows = await db.select({ delivery: alertDeliveries, alertName: alerts.name, action: alertActions }).from(alertDeliveries)
+        .innerJoin(alerts, eq(alerts.id, alertDeliveries.alertId)).innerJoin(alertActions, eq(alertActions.id, alertDeliveries.actionId))
+        // A channel that someone deployed just now may have begun one.
+        .where(and(isNull(alertDeliveries.failedAt), sql`${alertDeliveries.startedAt} < now() - make_interval(secs => ${process.uptime()})`));
+      for (const { delivery: { id, alertId, channelId, attempts, lastError }, alertName, action } of rows) {
+        const last = lastError === null ? '' : `. The last try: ${lastError}`;
+        await AlertDeliveryService.failed({
+          id, alert: { id: alertId, name: alertName }, action: toAction(action), channelId, subject: '', body: '',
+          // The row is written just before the first try.
+          attempts: Math.max(attempts, 1),
+          error: new Error(`The server ended before the alert was known to be delivered${last}`),
+        });
+      }
+    });
+  }
+}
