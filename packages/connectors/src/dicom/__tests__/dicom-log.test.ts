@@ -77,12 +77,12 @@ type CStoreResponseType = InstanceType<typeof pkg.responses.CStoreResponse>;
 /** Every UID of the instance starts with it. */
 const ROOT = '1.2.840.99999.7';
 const SOP = `${ROOT}.1`;
-const NAME = `${SOP}_c0ffee00_${ID}_00000000.dcm`;
-/** printf %s 1.2.840.99999.7.1_c0ffee00_0a0b0c0d-0000-4000-8000-000000000001_00000000.dcm | sha256sum | cut -c1-12 */
-const HASH = '2981c8aab2fd';
+const NAME = `${SOP}_c0ffee00444455556666_${ID}_00000000.dcm`;
+/** printf %s 1.2.840.99999.7.1_c0ffee00444455556666_0a0b0c0d-0000-4000-8000-000000000001_00000000.dcm | sha256sum | cut -c1-12 */
+const HASH = '19292a527f8b';
 /** The same, of a channel that keeps its images. */
-const KEPT = `${SOP}_c0ffee00_${ID}_00000000_keep.dcm`;
-const KEPT_HASH = '3be25b928c55';
+const KEPT = `${SOP}_c0ffee00444455556666_${ID}_00000000_keep.dcm`;
+const KEPT_HASH = '6fe065300be4';
 const CT = StorageClass.CtImageStorage;
 const SAMPLE_DCM = fileURLToPath(new URL('../../__tests__/e2e/fixtures/sample.dcm', import.meta.url));
 const SWEEP_MS = 100;
@@ -405,7 +405,8 @@ describe('the Listener, when it acts on a file after its message', () => {
     await store();
 
     expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: 'rename failed: EBUSY', directory: dir, file: HASH });
-    expect(await fs.readdir(path.join(dir, 'moved'))).toEqual([]);
+    // The next try can be under way, and has the name while it is.
+    await waitFor(async () => { expect(await fs.readdir(path.join(dir, 'moved'))).toEqual([]); });
   });
 
   // The names in the directory are all it goes by, and one of them can be a link.
@@ -471,7 +472,7 @@ describe('the Sender, whose ERROR text is stored, logged and put in alerts', () 
     ['relative', () => `${ROOT}/${NAME}`, 'The message content is not the absolute path of a DICOM file'],
     ['in a list, as a Listener\'s association is', () => JSON.stringify([path.join(dir, NAME)]), 'The message content is not the absolute path of a DICOM file'],
     ['in a denied directory', () => path.join(dir, 'denied', ROOT, NAME), `The path of DICOM file ${HASH} is in one of the server's own directories, which File connectors may not use`],
-    ['of a file that is not there', () => path.join(dir, ROOT, NAME), `DICOM file ${HASH} cannot be read: open failed: ENOENT. It was removed, or its folder is out of reach. Put it back, or delete the message when it waits on a queue: it can hold up the messages behind it`],
+    ['of a file that is not there', () => path.join(dir, ROOT, NAME), `DICOM file ${HASH} cannot be read: open failed: ENOENT. It was removed, or its folder is out of reach. Put it back, or delete the message when it waits on a queue: it can hold up the messages behind it. An image out of reach may be deleted with its message once its folder is back`],
     ['with a U+0000 in it', () => path.join(dir, `${ROOT}\0`, NAME), `DICOM file ${HASH} could not be checked against FILE_CONNECTOR_ROOTS: file operation failed: ERR_INVALID_ARG_VALUE`],
   ])('a path %s', async (_case, content, errorMessage) => {
     expect(await send(content())).toEqual({ status: 'ERROR', content: '', errorMessage });
