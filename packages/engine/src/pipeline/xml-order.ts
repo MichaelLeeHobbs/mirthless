@@ -12,6 +12,9 @@ const TEXT = '#text';
 const COMMENT = '#comment';
 const CDATA = '#cdata';
 const ATTRS = ':@';
+const DECLARATION = '?xml';
+/** Text of the original that goes out as it stands. No element can have this name. */
+const AS_IT_STANDS = '#raw';
 
 /** For reading a DOCTYPE. No entity that it declares is expanded (D-571). */
 export const DOCTYPE_LIMITS = { enabled: true, maxEntityCount: 100, maxEntitySize: 10_000 } as const;
@@ -111,7 +114,7 @@ function mergeOriginal(work: Work, used: Map<string, number>, stack: Work[]): vo
   let wroteText = !textChanged;
   for (const node of work.original) {
     const tag = tagOf(node);
-    if (tag === COMMENT) { work.out.push(node); continue; }
+    if (tag === COMMENT || tag === AS_IT_STANDS) { work.out.push(node); continue; }
     if (tag === TEXT || tag === CDATA) {
       // Whitespace between elements is formatting the script never saw: keep it.
       if (!textChanged || (tag === TEXT && isBlankText(node) && work.original.length > 1)) { work.out.push(node); continue; }
@@ -136,7 +139,11 @@ function appendAdded(work: Work, used: Map<string, number>, stack: Work[]): void
     for (let i = used.get(key) ?? 0; i < now.length; i++) {
       if (key === CDATA) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]) }] });
       else if (key === COMMENT) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]).replace(/-(?=-|$)/g, '- ') }] });
-      else work.out.push(element(key, { edited: now[i], before: undefined, node: undefined }, stack));
+      else {
+        const added = element(key, { edited: now[i], before: undefined, node: undefined }, stack);
+        if (key === DECLARATION) work.out.unshift(added);
+        else work.out.push(added);
+      }
     }
   }
 }
@@ -159,6 +166,7 @@ function write(root: readonly OrderedNode[]): string {
     if (typeof node === 'string') { parts.push(node); continue; }
     const tag = tagOf(node);
     if (tag === TEXT) parts.push(textOf(node));
+    else if (tag === AS_IT_STANDS) parts.push(String(node[tag]));
     else if (tag === COMMENT) parts.push(`<!--${contentOf(node, tag)}-->`);
     else if (tag === CDATA) parts.push(`<![CDATA[${contentOf(node, tag).replaceAll(']]>', ']]]]><![CDATA[>')}]]>`);
     else if (tag.startsWith('?')) parts.push(openTag(tag, node, '?>'));
@@ -178,13 +186,44 @@ function withLineEndsOf(original: string | undefined, built: string): string {
   return onlyWindows ? built.replaceAll('\n', '\r\n') : built;
 }
 
+const DOCTYPE = /<!DOCTYPE(?:[^"'<>[]|"[^"]*"|'[^']*')*(?:\[(?:[^"'<\]]|"[^"]*"|'[^']*'|<!--[\s\S]*?-->|<(?!!--))*\]\s*)?>/y;
+const BEFORE_ROOT = /\s+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>/y;
+
+function matchAt(pattern: RegExp, text: string, position: number): string {
+  pattern.lastIndex = position;
+  return pattern.exec(text)?.[0] ?? '';
+}
+
+/**
+ * The library leaves a DOCTYPE out of its tree, and white space beside one, before the root element
+ * and at the end of the document. They are put back from the text. A DOCTYPE names the root element,
+ * so it goes when the script has replaced that.
+ */
+function withWhatStandsAround(ordered: readonly OrderedNode[], text: string, edited: unknown): OrderedNode[] {
+  const original = text.replace(/\r\n?/g, '\n');
+  const rest = [...ordered];
+  const nodes: OrderedNode[] = [];
+  const root = ordered.map(tagOf).find((tag) => !/^[?#]/.test(tag));
+  const keepsRoot = root !== undefined && occurrences(edited, root).length > 0;
+  for (let position = 0; ;) {
+    const doctype = matchAt(DOCTYPE, original, position);
+    const found = doctype === '' ? matchAt(BEFORE_ROOT, original, position) : doctype;
+    if (found === '') break;
+    position += found.length;
+    while (rest[0] !== undefined && tagOf(rest[0]) === TEXT) rest.shift();
+    if (found.startsWith('<?') || found.startsWith('<!--')) nodes.push(...rest.splice(0, 1));
+    else if (doctype === '' || keepsRoot) nodes.push({ [AS_IT_STANDS]: found });
+  }
+  return [...nodes, ...rest, { [AS_IT_STANDS]: original.slice(original.trimEnd().length) }];
+}
+
 /**
  * `before` is the object form of `original` before the script ran. It is undefined when the original is
  * not XML, because the script built the document from other data.
  */
 export function buildXmlInOriginalOrder(edited: unknown, before: unknown, original: string | undefined): string {
   const root: OrderedNode[] = [];
-  const ordered = original === undefined || before === undefined ? [] : orderedParser.parse(original) as OrderedNode[];
+  const ordered = original === undefined || before === undefined ? [] : withWhatStandsAround(orderedParser.parse(original) as OrderedNode[], original, edited);
   const stack: Work[] = [{ edited, before, original: ordered, out: root }];
   while (stack.length > 0) {
     const work = stack.pop()!;

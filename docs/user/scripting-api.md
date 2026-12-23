@@ -108,8 +108,11 @@ A step that cannot set its field fails the message. It never leaves the field ou
   `&#1;`, cannot be read and is stored as ERROR, as in Mirth. White space between two
   elements (`<b>5</b> <i>mg</i>`, `&#32;` too) is kept but not shown to your script.
 - **XML with a DOCTYPE** is read, but an entity that the DOCTYPE declares is never
-  expanded: a message that uses one is stored as ERROR. The DOCTYPE itself is left out of a
-  message that your script changes.
+  expanded: a message that uses one is stored as ERROR. Your script does not see the
+  DOCTYPE, and a message it changes keeps it. It is left out when your script replaces the
+  root element with one of another name, because it describes the old one.
+- **XML element names** `constructor`, `prototype` and `__proto__` are not supported: a
+  message with an element of that name is stored as ERROR. Attributes may have them.
 - **JSON** numbers you leave alone are written exactly as they arrived (`1.50` stays `1.50`).
   A number a double cannot hold exactly, such as an integer above 2^53, reaches your script
   as a string so no digit is lost, and goes back out as a number if you leave it at the same

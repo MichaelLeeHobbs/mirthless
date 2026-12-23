@@ -119,6 +119,54 @@ describe('XML keeps the original document order when a script edits it', () => {
     expect(out).toBe('<r><a>1</a><!--a - -> b- --><![CDATA[<b> & ]]]]><![CDATA[> c]]></r>');
   });
 
+  describe('DATA-DOC-01: what stands around the root element', () => {
+    const edit = (m: Obj): void => { (m['o'] as Obj)['id'] = '2'; };
+    const BOM = String.fromCharCode(0xfeff);
+
+    it.each([
+      ['a DOCTYPE', '<!DOCTYPE o SYSTEM "http://example.com/o.dtd"><o><id>1</id></o>'],
+      ['a DOCTYPE with both kinds of quotes', `<!DOCTYPE o PUBLIC "a'b>" 'c">[d'><o><id>1</id></o>`],
+      ['a DOCTYPE with declarations', '<!DOCTYPE o [\n  <!ELEMENT o ANY>\n  <!ATTLIST o a CDATA "]">\n  <!ENTITY co "]>">\n  %x;\n] ><o><id>1</id></o>'],
+      ['a DOCTYPE with a comment that looks like its end', `<!DOCTYPE o [<!-- it's ]> <o> -->]><o><id>1</id></o>`],
+      ['the line breaks', '<?xml version="1.0"?>\n<!DOCTYPE o>\n\n<o><id>1</id></o>\n'],
+      ['Windows line breaks', '<?xml version="1.0"?>\r\n<!DOCTYPE o>\r\n<o>\r\n<id>1</id></o>\r\n'],
+      ['comments and processing instructions in their order', '<?xml version="1.0"?>\n<!-- 1 -->\n<?a b="1"?> <!DOCTYPE o>\n<!-- <o> -->\n<?a b="2"?>\n<o><id>1</id></o>\n<!-- 3 -->\n<?c d="3"?>\n'],
+      ['a byte order mark', `${BOM}<o><id>1</id></o>`],
+      ['a byte order mark before the declaration', `${BOM}<?xml version="1.0"?>\n<o><id>1</id></o>`],
+    ])('keeps %s', (_name, original) => {
+      expect(transform(original, edit)).toBe(original.replace('<id>1</id>', '<id>2</id>'));
+    });
+
+    const original = '<?xml version="1.0"?>\n<!DOCTYPE o SYSTEM "o.dtd">\n<o><id>1</id></o>';
+
+    it('keeps the DOCTYPE when the script changes or removes the declaration', () => {
+      expect(transform(original, (m) => { (m['?xml'] as Obj)['@_encoding'] = 'UTF-8'; }))
+        .toBe('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE o SYSTEM "o.dtd">\n<o><id>1</id></o>');
+      expect(transform(original, (m) => { delete m['?xml']; })).toBe('\n<!DOCTYPE o SYSTEM "o.dtd">\n<o><id>1</id></o>');
+    });
+
+    it('leaves the DOCTYPE out when its element is not the root any more', () => {
+      expect(transform(original, (m) => { delete m['o']; m['p'] = '3'; })).toBe('<?xml version="1.0"?>\n\n<p>3</p>');
+    });
+
+    it('puts a declaration that the script adds first', () => {
+      expect(transform('<!DOCTYPE o><o/>', (m) => { m['?xml'] = { '@_version': '1.0' }; })).toBe('<?xml version="1.0"?><!DOCTYPE o><o></o>');
+    });
+
+    it('reads what it wrote as the same message', () => {
+      const out = transform('<!DOCTYPE o [<!ENTITY co "x">]><o><id>1</id></o>', (m) => { (m['o'] as Obj)['id'] = '&co;'; });
+
+      expect(out).toBe('<!DOCTYPE o [<!ENTITY co "x">]><o><id>&amp;co;</id></o>');
+      expect(parseForSandbox(out, 'XML')).toEqual({ o: { id: '&co;' } });
+    });
+
+    it('keeps a DOCTYPE of several megabytes', () => {
+      const long = `<!DOCTYPE o [${'<!ELEMENT o (a, b)>\n'.repeat(250_000)}]><o><id>1</id></o>`;
+
+      expect(transform(long, edit) === long.replace('<id>1</id>', '<id>2</id>')).toBe(true);
+    });
+  });
+
   it('writes an element with very many children', () => {
     const original = `<r>${'<a>1</a>'.repeat(200_000)}<b>1</b></r>`;
 
