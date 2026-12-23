@@ -3,18 +3,20 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 interface MockState {
   rows: Record<string, unknown>[];
   created: string[];
+  configs: unknown[];
   destroyed: number;
   txStatements: string[];
   directStatements: string[];
   readOnlyStatements: string[];
 }
 
-const state: MockState = { rows: [], created: [], destroyed: 0, txStatements: [], directStatements: [], readOnlyStatements: [] };
+const state: MockState = { rows: [], created: [], configs: [], destroyed: 0, txStatements: [], directStatements: [], readOnlyStatements: [] };
 
 class MockPool {
   constructor(private readonly vendor: string) {}
-  async create(): Promise<{ ok: true; value: void }> {
+  async create(config: unknown): Promise<{ ok: true; value: void }> {
     state.created.push(this.vendor);
+    state.configs.push(config);
     return { ok: true, value: undefined };
   }
   async transaction<T>(fn: (tx: { query: (sql: string, params: readonly unknown[]) => Promise<{ rows: Record<string, unknown>[]; rowCount: number }> }) => Promise<T>): Promise<{ ok: true; value: T }> {
@@ -48,13 +50,14 @@ type PooledDataSource = import('../data-source-pool-manager.js').PooledDataSourc
 function makeSource(overrides?: Partial<PooledDataSource>): PooledDataSource {
   return {
     id: 'ds-1', driver: 'postgres', host: 'db.internal', port: 5432, database: 'reports', user: 'ro', password: 'pw',
-    readOnly: true, tls: false, maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 100, ...overrides,
+    readOnly: true, tls: false, serverPublicKey: '', maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 100, ...overrides,
   };
 }
 
 beforeEach(() => {
   state.rows = [];
   state.created = [];
+  state.configs = [];
   state.destroyed = 0;
   state.txStatements = [];
   state.directStatements = [];
@@ -103,6 +106,7 @@ describe('DataSourcePoolManager', () => {
   it.each([
     ['host', { host: 'other' }, 'postgresql'],
     ['database type', { driver: 'sqlserver' as const }, 'sqlserver'],
+    ['server key', { serverPublicKey: 'other' }, 'postgresql'],
   ])('rebuilds the pool when its %s changes', async (_what, change, vendor) => {
     const mgr = new DataSourcePoolManager();
 
@@ -111,6 +115,14 @@ describe('DataSourcePoolManager', () => {
 
     expect(state.created).toEqual(['postgresql', vendor]);
     expect(state.destroyed).toBe(1);
+  });
+
+  it('gives a MySQL pool the key of the server and the time limit', async () => {
+    const mgr = new DataSourcePoolManager();
+    await mgr.runQuery(makeSource({ driver: 'mysql', serverPublicKey: 'pem', statementTimeoutMs: 700 }), 'SELECT 1', []);
+
+    expect(state.created).toEqual(['mysql']);
+    expect(state.configs).toEqual([expect.objectContaining({ serverPublicKey: 'pem', statementTimeoutMs: 700 })]);
   });
 
   it('invalidate() destroys the cached pool', async () => {

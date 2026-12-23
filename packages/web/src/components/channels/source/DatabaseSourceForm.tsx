@@ -20,6 +20,9 @@ const UPDATE_MODE_HELP: Readonly<Record<string, string>> = {
   ONCE: 'Runs once per poll, after every row was stored. It marks all rows together, so it cannot name a column, and a row it marks that the SELECT did not return is never sent. ON_SUCCESS with the row\'s key is safer',
 } satisfies Record<(typeof DATABASE_UPDATE_MODES)[number], string>;
 
+const COMPARE_HELP = 'Optional: the key of a row and a column that changes with every correction, such as id, version. The UPDATE must compare each of them. Left empty, all columns are compared, and two things can go wrong when the connection breaks or the channel stops in mid-poll: a row is sent twice if the SELECT returns something new each time, such as now(), and a correction is marked as sent without being sent if the SELECT is a procedure or writes to the rows itself';
+const COMPARE_UNUSED = 'Used with ALWAYS and ON_SUCCESS only';
+
 export function DatabaseSourceForm({ properties, onChange }: SourceConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
 
@@ -33,6 +36,7 @@ export function DatabaseSourceForm({ properties, onChange }: SourceConnectorForm
   }, [properties, onChange]);
 
   const { update, handleText, handleNumber } = propertyUpdaters(properties, onChange);
+  const marksEachRow = ['ALWAYS', 'ON_SUCCESS'].includes(getStr(properties, 'updateMode', 'NEVER'));
 
   return (
     <Grid container spacing={3}>
@@ -161,6 +165,16 @@ export function DatabaseSourceForm({ properties, onChange }: SourceConnectorForm
             <MenuItem key={m} value={m}>{m}</MenuItem>
           ))}
         </TextField>
+
+        <TextField
+          label="Columns to Compare"
+          value={getStr(properties, 'compareColumns', '')}
+          onChange={handleText('compareColumns')}
+          helperText={marksEachRow ? COMPARE_HELP : COMPARE_UNUSED}
+          disabled={!marksEachRow}
+          fullWidth
+          sx={{ mb: 2 }}
+        />
 
         <TextField
           label="Polling Interval (ms)"

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   const orderBy = vi.fn().mockResolvedValue([]);
-  const tx = { select: vi.fn(() => ({ from: () => ({ orderBy }) })) };
+  const tx = { select: vi.fn(() => ({ from: () => ({ where: () => ({ orderBy }) }) })) };
   return { tx, transaction: vi.fn((run: (reader: unknown) => unknown) => run(tx)), select: vi.fn() };
 });
 vi.mock('../../lib/db.js', () => ({ db: { transaction: mocks.transaction, select: mocks.select } }));

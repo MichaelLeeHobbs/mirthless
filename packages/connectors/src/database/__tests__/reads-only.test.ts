@@ -1,8 +1,37 @@
 import { describe, it, expect } from 'vitest';
 import { appendLockClause } from '../lock-clause.js';
-import { hasSecondStatement, readsOnly, unpollable } from '../reads-only.js';
+import { hasSecondStatement, readsOnly, rowCountOf, unpollable } from '../reads-only.js';
 
 const BOTH = ['postgresql', 'mysql'] as const;
+
+describe('rowCountOf', () => {
+  const ALL = ['postgresql', 'mysql', 'sqlserver'] as const;
+
+  it.each(ALL.flatMap((vendor) => ([
+    ['COUNTS', 'UPDATE t SET done = 1 WHERE id = ${id};'],
+    ['COUNTS', '-- mark; it\n delete from t where id = ${update} and v = ${if}'],
+    ['COUNTS', "UPDATE t SET note = 'a; delete' WHERE id IN (SELECT id FROM u)"],
+    ['COUNTS', 'WITH a AS (SELECT id FROM t), b AS (SELECT id FROM a) UPDATE t SET done = 1 WHERE id IN (SELECT id FROM b)'],
+    ['COUNTS', 'INSERT INTO sent SELECT id FROM t WHERE id = ${id} AND version = ${version}'],
+    ['COUNTS', 'MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN UPDATE SET done = 1 WHEN NOT MATCHED THEN INSERT (id) VALUES (1);'],
+    ['UNCOUNTED', 'CALL mark(${id})'],
+    ['UNCOUNTED', 'SELECT mark(${id})'],
+    ['UNCOUNTED', 'EXEC mark ${id}'],
+    ['SEVERAL', 'UPDATE t SET done = 1 WHERE id = ${id}; INSERT INTO audit (id) VALUES (1)'],
+  ] as const).map(([says, statement]) => [vendor, says, statement] as const)))('for %s it is %s: %s', (vendor, says, statement) => {
+    expect(rowCountOf(statement, vendor)).toBe(says);
+  });
+
+  it.each([
+    'UPDATE t SET done = 1 WHERE id = ${id} INSERT audit (id) VALUES (1)',
+    'UPDATE t SET done = 1 WHERE id = ${id} EXEC told',
+    'SET NOCOUNT ON UPDATE t SET done = 1',
+    'IF 1 = 1 UPDATE t SET done = 1',
+    'BEGIN UPDATE t SET done = 1 END',
+  ])('sees several statements for SQL Server, which needs no semicolon: %s', (statement) => {
+    expect(rowCountOf(statement, 'sqlserver')).toBe('SEVERAL');
+  });
+});
 
 describe('readsOnly', () => {
   it.each(BOTH.flatMap((vendor) => [

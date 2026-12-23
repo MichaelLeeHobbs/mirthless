@@ -11,6 +11,15 @@ function columnsNamed(row: Row, name: string): readonly string[] {
   return Object.keys(row).filter((column) => column.toLowerCase() === lower);
 }
 
+/** Throws for a name that two columns could be, and is undefined for one that no column has. */
+export function columnOf(row: Row, name: string, setting: 'updateQuery' | 'compareColumns'): string | undefined {
+  const [column, other] = columnsNamed(row, name);
+  if (column !== undefined && other !== undefined) {
+    throw new Error(`The row has the columns "${column}" and "${other}", and ${setting} names "${name}"; name one of them as it is written, or give them names that differ`);
+  }
+  return column;
+}
+
 export function namesNotInRow(row: Row, names: readonly string[]): readonly string[] {
   return names.filter((name) => columnsNamed(row, name).length === 0);
 }
@@ -28,11 +37,7 @@ function variable(name: string, variables: RowVariables): unknown {
 /** The value of each name, from the row or else from its message. Throws for one that neither has, and for one that two columns could be. */
 export function updateValues(names: readonly string[], row: Row, variables: RowVariables): Readonly<Record<string, unknown>> {
   return Object.fromEntries(names.map((name) => {
-    const [column, other] = columnsNamed(row, name);
-    if (column === undefined) return [name, variable(name, variables)];
-    if (other !== undefined) {
-      throw new Error(`The row has the columns "${column}" and "${other}", and updateQuery names "${name}"; name one of them as it is written, or give them names that differ`);
-    }
-    return [name, row[column]];
+    const column = columnOf(row, name, 'updateQuery');
+    return [name, column === undefined ? variable(name, variables) : row[column]];
   }));
 }

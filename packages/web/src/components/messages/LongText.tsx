@@ -7,7 +7,8 @@ const LONG_TEXT_STEP = 50_000;
 
 const count = (n: number): string => n.toLocaleString('en-US');
 
-function cut(text: string, length: number): string {
+/** The start of a text, without half a character at its end. */
+export function cut(text: string, length: number): string {
   const start = text.slice(0, length);
   return /[\uD800-\uDBFF]$/.test(start) ? text.slice(0, length + 1) : start;
 }

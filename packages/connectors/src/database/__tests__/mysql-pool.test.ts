@@ -3,10 +3,16 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { UNIT_WAIT } from '../../../../test-limits.js';
+import type { PoolConfig } from '../connection-pool.js';
 
 const OK = [{ affectedRows: 0, insertId: 0 }, undefined];
 const INTERRUPTED = Object.assign(new Error('Query execution was interrupted'), { errno: 1317, code: 'ER_QUERY_INTERRUPTED' });
 const LOST = Object.assign(new Error('Connection lost'), { fatal: true });
+
+/** The bits of the server's status after a statement. */
+const IN_TRANSACTION = 1;
+const AUTOCOMMIT = 2;
+const settings = (): string[] => statements().filter((sql) => /^(?:USE|SET NAMES|SET SESSION)\b/.test(sql));
 
 /** Answers as a server of this name does; everything else is OK. */
 function answer(server: string): (sql: string) => Promise<unknown> {
@@ -14,10 +20,13 @@ function answer(server: string): (sql: string) => Promise<unknown> {
 }
 
 function makeConnection(): {
-  threadId: number; connection: object; execute: ReturnType<typeof vi.fn>; query: ReturnType<typeof vi.fn>;
-  release: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>;
+  threadId: number; connection: { serverStatus: number }; execute: ReturnType<typeof vi.fn>; query: ReturnType<typeof vi.fn>;
+  reset: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>;
 } {
-  return { threadId: 77, connection: {}, execute: vi.fn(), query: vi.fn(answer('db1')), release: vi.fn(), destroy: vi.fn() };
+  return {
+    threadId: 77, connection: { serverStatus: AUTOCOMMIT }, execute: vi.fn(), query: vi.fn(answer('db1')),
+    reset: vi.fn(async () => undefined), release: vi.fn(), destroy: vi.fn(),
+  };
 }
 
 let connection = makeConnection();
@@ -40,7 +49,7 @@ const { MysqlPool } = await import('../mysql-pool.js');
 
 const CONFIG = {
   host: 'db', port: 3306, database: 'partner', user: 'u', password: 'p',
-  maxConnections: 5, idleTimeoutMs: 30_000, connectionTimeoutMs: 10_000, statementTimeoutMs: 30_000,
+  maxConnections: 5, idleTimeoutMs: 30_000, connectionTimeoutMs: 10_000,
 };
 
 beforeEach(() => {
@@ -50,9 +59,9 @@ beforeEach(() => {
   pool.getConnection.mockImplementation(async () => connection);
 });
 
-async function created(): Promise<InstanceType<typeof MysqlPool>> {
+async function created(config: Partial<PoolConfig> = {}): Promise<InstanceType<typeof MysqlPool>> {
   const p = new MysqlPool();
-  const result = await p.create(CONFIG);
+  const result = await p.create({ ...CONFIG, ...config });
   expect(result.ok).toBe(true);
   return p;
 }
@@ -128,9 +137,20 @@ describe('MysqlPool', () => {
     await p.query('SELECT 1 WHERE ? = 1', [1]);
     await p.query('SELECT 1 WHERE ? = 1', [1]);
 
-    expect(statements().filter((sql) => sql.startsWith('SET SESSION'))).toEqual([
-      'SET SESSION innodb_lock_wait_timeout = 25, SESSION lock_wait_timeout = 25',
+    expect(settings()).toEqual([
+      'USE `partner`',
+      'SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci, SESSION autocommit = 1, SESSION innodb_lock_wait_timeout = 25, SESSION lock_wait_timeout = 25',
       'SET SESSION max_execution_time = 25000',
+    ]);
+  });
+
+  it('gives the server the whole of a limit that is set', async () => {
+    await created({ statementTimeoutMs: 1_500 });
+
+    expect(settings()).toEqual([
+      'USE `partner`',
+      'SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci, SESSION autocommit = 1, SESSION innodb_lock_wait_timeout = 2, SESSION lock_wait_timeout = 2',
+      'SET SESSION max_execution_time = 1500',
     ]);
   });
 
@@ -263,6 +283,100 @@ describe('MysqlPool', () => {
     const result = await p.queryReadOnly('SELECT id FROM t WHERE a = ?', [1]);
     expect(result.ok && result.value.rows).toEqual([{ id: 1 }]);
     expect(statements().slice(-2)).toEqual(['START TRANSACTION READ ONLY', 'COMMIT']);
+  });
+
+  it.each([
+    'SELECT 1', ' ( select 1)', '-- the orders\nSELECT 1', 'WITH o AS (SELECT 1) SELECT * FROM o', 'TABLE t', 'VALUES ROW(1)',
+    "SHOW TABLES LIKE 'a'", 'DESCRIBE t', 'EXPLAIN SELECT 1',
+  ])('reads with %j', async (sql) => {
+    const p = await created();
+    expect((await p.queryReadOnly(sql, [])).ok).toBe(true);
+    expect(statements().slice(-3)).toEqual(['START TRANSACTION READ ONLY', sql, 'COMMIT']);
+  });
+
+  it.each([
+    ['a procedure, which can end the transaction and write', 'CALL p()'],
+    ['a setting of the server', 'SET GLOBAL max_connections = 1'],
+    ['a temporary table, which the transaction lets through', 'CREATE TEMPORARY TABLE t (id INT)'],
+    ['a write', 'DELETE FROM t'],
+    ['a file on the server', "SELECT id FROM t INTO/**/OUTFILE '/tmp/t'"],
+    ['a file of one value', "SELECT id FROM t INTO DUMPFILE '/tmp/t'"],
+    ['a comment that the server runs', '/*!50000 SET GLOBAL max_connections = 1, @a = */ (SELECT 1)'],
+    ['a comment that MariaDB runs', '/*M! SET GLOBAL max_connections = 1, @a = */ (SELECT 1)'],
+    ['nothing', ' '],
+  ])('refuses %s, before anything is sent', async (_what, sql) => {
+    const p = await created();
+    const before = statements().length;
+
+    const result = await p.queryReadOnly(sql, []);
+
+    expect(!result.ok && result.error.message).toContain('A read-only data source on MySQL takes one query');
+    expect(statements()).toHaveLength(before);
+  });
+
+  describe('what a statement leaves behind', () => {
+    it.each([
+      ['a transaction it began', AUTOCOMMIT | IN_TRANSACTION],
+      ['the one that a write begins once autocommit is off', IN_TRANSACTION],
+    ])('undoes %s, and says so', async (_what, serverStatus) => {
+      const p = await created();
+      connection.release.mockClear();
+      connection.query.mockImplementation(async () => {
+        connection.connection.serverStatus = serverStatus;
+        return OK;
+      });
+
+      const result = await p.query('START TRANSACTION', []);
+
+      expect(!result.ok && result.error.message).toContain('is undone');
+      expect(connection.destroy).toHaveBeenCalledTimes(1);
+      expect(connection.release).not.toHaveBeenCalled();
+    });
+
+    it('is no failure of a write whose answer does not say whether autocommit is on, as through a proxy', async () => {
+      const p = await created();
+      connection.connection.serverStatus = 0;
+      expect((await p.query('INSERT INTO t VALUES (1)', [])).ok).toBe(true);
+    });
+
+    it.each([
+      'SET SESSION sql_mode = ""', 'USE other', 'LOCK TABLES t WRITE', 'CALL p()', "SELECT GET_LOCK('a', 0)", 'SELECT @last := id FROM t', "SELECT take_lock('a')",
+      'INSERT INTO t (a) VALUES (lab.next_id())',
+    ])('is gone after %j, and the connection is made ready again', async (sql) => {
+      const p = await created();
+      const ready = settings();
+      await p.query(sql, []);
+      expect(connection.reset).toHaveBeenCalledTimes(1);
+      expect(connection.reset.mock.invocationCallOrder[0]).toBeLessThan(connection.release.mock.invocationCallOrder[1]!);
+
+      connection.query.mockClear();
+      await p.query('SELECT 1', []);
+      expect(settings()).toEqual(ready);
+    });
+
+    it.each([
+      'SELECT 1', 'INSERT INTO t VALUES (1)', 'INSERT INTO lab.t (a, b) VALUES (?, NOW())', 'INSERT INTO `my table` (a) VALUES (1) ON DUPLICATE KEY UPDATE a = VALUES(a)',
+      'update t set a = 1', "DELETE FROM t WHERE note = 'f(x)'",
+    ])('is nothing after %j', async (sql) => {
+      const p = await created();
+      await p.query(sql, []);
+      expect(connection.reset).not.toHaveBeenCalled();
+    });
+
+    it('is a role, which a reset does not take back, so the connection is closed', async () => {
+      const p = await created();
+      expect((await p.query('SET ROLE reporting', [])).ok).toBe(true);
+      expect(connection.reset).not.toHaveBeenCalled();
+      expect(connection.destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('is no reason to lose the answer when the reset fails, but the connection is closed', async () => {
+      const p = await created();
+      connection.reset.mockRejectedValue(LOST);
+
+      expect((await p.query('CALL p()', [])).ok).toBe(true);
+      expect(connection.destroy).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('scans in a transaction that cannot write', async () => {
@@ -474,6 +588,37 @@ describe('MysqlPool when a statement is over its limit', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect((await result).ok).toBe(false);
     expect((await p.destroy()).ok).toBe(true);
+  });
+
+  it('stops one at the limit that is set, and waits 5 s longer for the answer', async () => {
+    const p = await created({ statementTimeoutMs: 100 });
+    pending();
+    const result = p.query('INSERT INTO t VALUES (?)', [1]);
+
+    await vi.advanceTimersByTimeAsync(99);
+    expect(createConnection).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stops()).toEqual(['KILL QUERY 77']);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    const failed = await result;
+    expect(!failed.ok && failed.error.message).toContain('timed out after 5100ms');
+  });
+
+  it('does not run a statement for which no connection came free in the time to connect, and gives a late one back', async () => {
+    const p = await created();
+    connection.release.mockClear();
+    const late = deferred();
+    pool.getConnection.mockReturnValueOnce(late.promise);
+    const result = p.query('INSERT INTO t VALUES (?)', [1]);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    const failed = await result;
+    expect(!failed.ok && failed.error.message).toBe('No connection to the MySQL server within 10 seconds, so the statement was not run');
+    late.resolve(connection);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.release).toHaveBeenCalledTimes(1);
+    expect(connection.execute).not.toHaveBeenCalled();
   });
 
   it('leaves a statement that ends in time alone', async () => {

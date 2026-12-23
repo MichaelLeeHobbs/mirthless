@@ -1,5 +1,5 @@
 {
-  "id": "082f51c0-2ece-45d1-b0d2-c636bf42cc33",
+  "id": "8347acc9-b1ee-4648-b7aa-d51da5291af3",
   "prevId": "b5b34aac-624c-4ea1-a2d7-aa3375bce5f8",
   "version": "7",
   "dialect": "postgresql",
@@ -2128,113 +2128,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.channel_test_cases": {
-      "name": "channel_test_cases",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "channel_id": {
-          "name": "channel_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "varchar(255)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "test_case": {
-          "name": "test_case",
-          "type": "json",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expected": {
-          "name": "expected",
-          "type": "json",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "channel_test_cases_channel_name": {
-          "name": "channel_test_cases_channel_name",
-          "columns": [
-            {
-              "expression": "channel_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "channel_test_cases_channel_id_channels_id_fk": {
-          "name": "channel_test_cases_channel_id_channels_id_fk",
-          "tableFrom": "channel_test_cases",
-          "tableTo": "channels",
-          "columnsFrom": [
-            "channel_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.code_template_libraries": {
       "name": "code_template_libraries",
       "schema": "",
@@ -3883,6 +3776,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "server_public_key": {
+          "name": "server_public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
         },
         "max_connections": {
           "name": "max_connections",
