@@ -98,7 +98,7 @@ We follow the **mission-critical-ts** standard strictly. Full rules live in
 
 ## Progress Docs
 
-Say in the pull request description what changed, what you checked and what you left out. Record any non-obvious design decision in [`docs/progress/DECISIONS.md`](docs/progress/DECISIONS.md) with the next `D-NNN` number; if another branch took that number first, renumber yours.
+Say in the pull request description what changed, what you checked and what you left out. Record any non-obvious design decision in a file of its own, [`docs/progress/decisions/`](docs/progress/decisions/)`D-NNN.md`, with the next number; if another branch took that number first, renumber yours.
 
 ## Code of Conduct
 
