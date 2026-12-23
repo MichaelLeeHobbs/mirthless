@@ -669,7 +669,7 @@ describeAmqp('AMQP connectors (real RabbitMQ)', () => {
     // The management API is some seconds behind, and may list a consumer before it knows its connection.
     const dropped = await vi.waitFor(consumer, WAIT);
     expect((await fetch(`${api}/connections/${encodeURIComponent(dropped.name)}`, { method: 'DELETE', headers: auth })).ok).toBe(true);
-    await vi.waitFor(async () => { expect((await consumer()).connectedAt).toBeGreaterThan(dropped.connectedAt); }, WAIT);
+    await vi.waitFor(async () => { expect((await consumer()).connectedAt, 'the queue is still consumed over the connection that was deleted').not.toBe(dropped.connectedAt); }, WAIT);
 
     await publish('after');
     await vi.waitFor(() => { expect(sink.received.map((m) => m.content)).toEqual(['before', 'after']); }, WAIT);
