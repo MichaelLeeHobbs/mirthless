@@ -3,7 +3,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod/v4';
-import { channelImportSchema } from '../channel-export.schema.js';
+import { channelFilesImportQuerySchema, channelImportSchema } from '../channel-export.schema.js';
+import { codeTemplateFilesImportQuerySchema } from '../code-template.schema.js';
 import { channelPropertiesSchema } from '../channel.schema.js';
 import { SOURCE_CONNECTOR_TYPES, DESTINATION_CONNECTOR_TYPES } from '../../constants.js';
 
@@ -73,6 +74,21 @@ describe('channelImportSchema connector types', () => {
 });
 
 // The database holds one column per name in a channel (#450).
+describe('a dry run', () => {
+  it('is off unless it is asked for, and a misspelt one is refused', () => {
+    const file = importFile([entry('TCP_MLLP', [])]) as object;
+    expect(channelImportSchema.parse(file).dryRun).toBe(false);
+    expect(channelImportSchema.parse({ ...file, dryRun: true }).dryRun).toBe(true);
+    expect(channelImportSchema.safeParse({ ...file, dryrun: true }).success).toBe(false);
+    for (const schema of [channelFilesImportQuerySchema, codeTemplateFilesImportQuerySchema]) {
+      expect(schema.parse({ collisionMode: 'SKIP' }).dryRun).toBe(false);
+      expect(schema.parse({ collisionMode: 'SKIP', dryRun: 'true' }).dryRun).toBe(true);
+      expect(schema.safeParse({ collisionMode: 'SKIP', dryRun: 'maybe' }).success).toBe(false);
+      expect(schema.safeParse({ collisionMode: 'SKIP', dryrun: 'true' }).success).toBe(false);
+    }
+  });
+});
+
 describe('channelImportSchema metadata column names', () => {
   const column = { name: 'PatientId', dataType: 'STRING', mappingExpression: null };
 

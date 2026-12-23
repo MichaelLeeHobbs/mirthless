@@ -78,6 +78,25 @@ For one channel, name its folder: `git archive --format=tar HEAD channels/adt-in
 
 `collisionMode`, `groupId`, what happens to stored credentials and the answer are those of the [JSON import](api-automation.md#import-it-on-another-server). An import does not deploy a channel, and does not delete one that the archive lacks. An overwrite leaves the channel enabled or disabled, as it is here; a new channel, or a deleted one that comes back, is as its file says.
 
+### See what an import would change
+
+Add `dryRun=true` to the query of either import. The server does the import, takes it back, and answers what it did:
+
+```bash
+git archive --format=tar HEAD channels | \
+  curl -sS --fail-with-body "$GALVANIGRAPH_URL/api/v1/channels/import/files?collisionMode=OVERWRITE&dryRun=true" \
+    -H "Authorization: Bearer $GALVANIGRAPH_TOKEN" \
+    -H 'Content-Type: application/x-tar' --data-binary @- | \
+  jq '.data | {created, updated, errors, notices, files: [.preview.changes[] | {name, files: [.files[].path]}], onlyHere: .preview.onlyHere}'
+```
+
+- `created`, `updated`, `errors` and `notices` are those that the import would give.
+- `preview.changes` has each channel or library that would be different afterwards, with the files that differ, each with its text `before` and `after`. `null` means that there is no such file on that side. One that is replaced by the same is counted in `updated` and not listed here.
+- `preview.onlyHere` lists what is on the server and not in the archive. An import leaves it alone.
+- A credential that would change is named in `notices`, because the files do not show it.
+
+A dry run does not say whether a channel would deploy. It shows only channels that the key may read, so give it `channels:read` too; for libraries it needs `code_templates:read`. It is not in the event log.
+
 ### Code template libraries
 
 They have an import of their own, for a key with `code_templates:write` on every channel that they link to:

@@ -170,7 +170,7 @@ describeIntegration('a dry run of an import (real Postgres)', () => {
     };
     const [changed, absent] = [await create(`${NAME} changed`), await create(`${NAME} absent`)];
     const tar = await changedTar(await libraries(), (path, text) => {
-      if (!path.includes('-changed-')) return undefined;
+      if (!path.includes(`${NAME.replaceAll(' ', '-')}-changed-`)) return undefined;
       return path.endsWith('one.js') ? 'function one() { return 1; }\n' : text;
     });
     const post = async (who: TestUser, query: string): Promise<{ readonly status: number; readonly data?: ImportResult }> => {

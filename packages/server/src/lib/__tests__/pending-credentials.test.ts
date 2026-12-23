@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { lostCredentials, maskedProperties, pendingCredentials, type Connector } from '../pending-credentials.js';
+import { changedCredentials, lostCredentials, maskedProperties, pendingCredentials, type Connector } from '../pending-credentials.js';
 import { REDACTED, redactConnectorProperties, stripRedactedProperties } from '../secret-redaction.js';
 
 type Properties = Readonly<Record<string, unknown>>;
@@ -98,5 +98,14 @@ describe('credentials that an import took away', () => {
     ['none', { password: 'x', headers: { Accept: 'a' } }, { password: 'y' }, []],
   ])('names the setting of %s', (_what, before, after, lost) => {
     expect(lostCredentials(before, after)).toEqual(lost);
+  });
+
+  it.each<[string, Properties, Properties, readonly string[]]>([
+    ['a password', { host: 'db', password: 'x' }, { host: 'db', password: 'y' }, ['password']],
+    ['one in a header', { headers: { Authorization: 'x', Accept: 'a' } }, { headers: { Authorization: 'y', Accept: 'a' } }, ['headers']],
+    ['none, where an export shows the difference', { host: 'a', password: 'x' }, { host: 'b', password: 'x' }, []],
+    ['none, where one is new or gone', { password: 'x' }, { apiKey: 'y' }, []],
+  ])('names the setting where only a credential differs: %s', (_what, before, after, changed) => {
+    expect(changedCredentials(before, after)).toEqual(changed);
   });
 });

@@ -55,6 +55,8 @@ jq '. + {collisionMode: "OVERWRITE"}' channels/my-channel.json | \
     -H 'Content-Type: application/json' --data-binary @-
 ```
 
+With `"dryRun": true` in the body the server writes nothing, and answers what the import would do: the same counts, `errors` and `notices`, and in `preview` what would be different in each channel ([how to read it](channels-in-git.md#see-what-an-import-would-change)). The body is refused when it has a field that the server does not know.
+
 ### A channel that was deleted
 
 A deleted channel stays in the database with its messages, its groups and its stored credentials. When the file has a channel whose ID a deleted one has:
