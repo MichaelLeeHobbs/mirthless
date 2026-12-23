@@ -29,9 +29,9 @@ function pick(name: string, text: string): void {
   fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File([text], name)] } });
 }
 
-async function startImport(onClose = vi.fn()): Promise<void> {
+async function startImport(onClose = vi.fn(), text = '{"channels":[{}]}'): Promise<void> {
   show(onClose);
-  pick('channels.json', '{"channels":[{}]}');
+  pick('channels.json', text);
   await screen.findByText('channels.json (1 channel)');
   fireEvent.click(screen.getByRole('button', { name: 'Import' }));
 }
@@ -71,6 +71,14 @@ it('says to look first when the answer was lost, because the channels may be in'
   fireEvent.click(screen.getByRole('button', { name: 'Import' }));
   expect((await screen.findByRole('alert')).textContent).toMatch(/^Failed to parse server response\. The channels may have been imported all the same/);
   expect(onSuccess).toHaveBeenCalledOnce();
+});
+
+it('sends only the channels of a file that holds more, such as a server backup or one with dryRun', async () => {
+  post.mockResolvedValue({ success: true, data: { created: 1, updated: 0, skipped: 0, errors: [], notices: [] } });
+  const file = { version: 1, exportedAt: '2026-01-01T00:00:00Z', channels: [{}] };
+  await startImport(vi.fn(), JSON.stringify({ ...file, dryRun: true, alerts: [] }));
+  await screen.findByText(/^Import complete/);
+  expect(post).toHaveBeenCalledExactlyOnceWith('/channels/import', { ...file, collisionMode: 'SKIP' });
 });
 
 describe('ImportDialog result', () => {

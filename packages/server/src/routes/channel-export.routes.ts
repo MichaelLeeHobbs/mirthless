@@ -46,7 +46,8 @@ router.get(
 router.post(
   '/import',
   requirePermission('channels:write'),
-  validate({ body: channelImportSchema }),
+  // Its options are in the body: one in the query, such as dryRun, would be ignored.
+  validate({ query: z.strictObject({}), body: channelImportSchema }),
   ChannelExportController.importChannels
 );
 

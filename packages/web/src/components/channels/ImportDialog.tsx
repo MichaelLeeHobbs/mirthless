@@ -70,7 +70,8 @@ async function importFile(file: PickedFile, collisionMode: CollisionMode, group:
     const mirth = await importMirthFile(file.xml, { collisionMode, dryRun: false, ...group });
     return { result: mirth.importResult, mirth };
   }
-  const response = await api.post<ImportResult>('/channels/import', { ...file.channels, collisionMode, ...group });
+  const { version, exportedAt, channels } = file.channels;
+  const response = await api.post<ImportResult>('/channels/import', { version, exportedAt, channels, collisionMode, ...group });
   if (!response.success) throw changeError(response.error);
   return { result: response.data, mirth: null };
 }

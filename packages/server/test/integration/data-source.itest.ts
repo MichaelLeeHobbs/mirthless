@@ -40,7 +40,7 @@ describeIntegration('DataSourceService (real Postgres)', () => {
   async function makeSource(readOnly: boolean, overrides: Record<string, unknown> = {}): Promise<string> {
     const name = `itest-ds-${Math.random().toString(36).slice(2)}`;
     const summary = unwrap(await mods.DataSourceService.create({
-      name, description: '', driver: 'postgres', ...dbParts(), readOnly, tls: false,
+      name, description: '', driver: 'postgres', ...dbParts(), readOnly, tls: false, serverPublicKey: '',
       maxConnections: 2, statementTimeoutMs: 10_000, maxRows: 10_000, ...overrides,
     }));
     created.push(summary.id);
@@ -115,6 +115,16 @@ describeIntegration('DataSourceService (real Postgres)', () => {
     unwrap(await mods.DataSourceService.update(id, { host: 'other.example.test', password: 'typed' }));
     unwrap(await mods.DataSourceService.update(id, { host, password }));
     expect(unwrap(await mods.DataSourceService.runQuery(name, 'SELECT 2 AS n', []))).toEqual([{ n: 2 }]);
+  });
+
+  it('stores the key of a MySQL server, and another one asks for the password (#846)', async () => {
+    await makeSource(true, { driver: 'mysql', serverPublicKey: 'pem' });
+    const id = created[0]!;
+    expect(unwrap(await mods.DataSourceService.getById(id))).toMatchObject({ driver: 'mysql', serverPublicKey: 'pem' });
+
+    expect(await mods.DataSourceService.update(id, { serverPublicKey: 'other' })).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+    unwrap(await mods.DataSourceService.update(id, { serverPublicKey: 'other', password: 'typed' }));
+    expect(unwrap(await mods.DataSourceService.getById(id)).serverPublicKey).toBe('other');
   });
 
   it('SEC-CRD-04: compares an update with the connection saved just before it', async () => {
