@@ -216,5 +216,5 @@ describe('E2E Destination Scripts (filter + transformer + responseTransformer)',
     await runtime.stop();
     await runtime.undeploy();
     runtime = null;
-  }, 20_000);
+  });
 });

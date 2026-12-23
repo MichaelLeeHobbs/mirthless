@@ -25,7 +25,7 @@ import { deployChannel, teardownAll, type DeployedChannel } from './support/e2e-
 import { mllpSource, sendMllp } from './support/tcp-helpers.js';
 import { freePort } from '../../__fixtures__/free-port.js';
 
-/** Two of these fit in a test's 30 s, so a miss names the wait. */
+/** Below the limit of a test, so a miss names the wait. */
 const DELIVERY_WAIT = { timeout: 10_000, interval: 10 } as const;
 
 let deployed: DeployedChannel[] = [];

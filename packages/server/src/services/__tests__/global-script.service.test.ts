@@ -68,9 +68,6 @@ vi.mock('../code-template.service.js', () => ({
   CodeTemplateService: { listTemplates: vi.fn(async () => ({ ok: true, value: [], error: null })) },
 }));
 
-// A real TypeScript check starts a worker thread, past the 5 s default when cold.
-vi.setConfig({ testTimeout: 60_000 });
-
 const { GlobalScriptService } = await import('../global-script.service.js');
 const { isServiceError } = await import('../../lib/service-error.js');
 const { emitEvent } = await import('../../lib/event-emitter.js');

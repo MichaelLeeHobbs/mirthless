@@ -275,7 +275,7 @@ describe('MllpParser chunking', () => {
     // 131,072 chunks. Re-copying the buffer per chunk moves about 500 GB and
     // takes minutes; one copy at the end takes well under a second.
     expect(elapsed).toBeLessThan(5_000);
-  }, 60_000);
+  });
 
   it('does not join a frame of CR-separated segments on every chunk (regression)', () => {
     // Every HL7 segment ends in CR, the last byte of MLLP's end, so a chunk
