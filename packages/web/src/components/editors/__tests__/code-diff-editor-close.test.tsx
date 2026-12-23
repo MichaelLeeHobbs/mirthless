@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
+import { ThemeProvider } from '@mui/material/styles';
+import { lightTheme } from '../../../styles/theme.js';
 import { CodeDiffEditor } from '../CodeDiffEditor.js';
 
 const happened = vi.hoisted((): string[] => []);
@@ -24,7 +26,7 @@ afterEach(cleanup);
 
 describe('a diff that is closed', () => {
   it('disposes its texts only after the editor let them go and stopped comparing them', async () => {
-    render(<CodeDiffEditor label="Diff" original="a" modified="b" originalLabel="Before" modifiedLabel="After" />);
+    render(<ThemeProvider theme={lightTheme}><CodeDiffEditor label="Diff" original="a" modified="b" originalLabel="Before" modifiedLabel="After" /></ThemeProvider>);
     cleanup();
     await waitFor(() => { expect(happened).toEqual(['let go', 'cancelled', 'original disposed', 'modified disposed']); });
   });

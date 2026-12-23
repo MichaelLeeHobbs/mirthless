@@ -17,6 +17,6 @@ guard.once('message', () => {
   Atomics.store(runs, GUARD_WORDS.RUNS, 1);
   Atomics.notify(runs, GUARD_WORDS.RUNS);
   const end = Date.now() + Number(loopMs);
-  watchScript(Number(limitMs), 'c', () => { while (Date.now() < end) { /* stuck */ } });
+  watchScript(Number(limitMs), () => { while (Date.now() < end) { /* stuck */ } });
   process.exit(0);
 });

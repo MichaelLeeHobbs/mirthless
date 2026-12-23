@@ -20,6 +20,7 @@ import {
 import { useScriptBodyTypeMarkers } from './script-body-check.js';
 import { appliedSurfaceKey, onSurfaceApplied, surfaceLibs } from './surface-state.js';
 import { EditorToolbarButton } from './EditorToolbarButton.js';
+import { MirthDraftNotice } from './MirthDraftNotice.js';
 import { ProblemStatus } from './ProblemStatus.js';
 import { ScriptTestPanel } from './ScriptTestPanel.js';
 import { useScriptTestRun, type ScriptTestRunRequest } from '../../hooks/use-script-test-run.js';
@@ -229,6 +230,8 @@ export function ScriptEditor({
   );
 
   return (
+    <>
+    <MirthDraftNotice script={value} label={label} readOnly={readOnly} onChange={onChange} />
     <EditorFrame
       label={label}
       showLabel={showLabel}
@@ -288,5 +291,6 @@ export function ScriptEditor({
         options={{ ...BASE_EDITOR_OPTIONS, readOnly, ariaLabel: label, autoClosingBrackets: 'always', formatOnPaste: true }}
       />
     </EditorFrame>
+    </>
   );
 }

@@ -2,12 +2,10 @@ import {
   type Hl7Encoding, detectEncoding, isSameEncoding, splitSegments, escapeValue, unescapeValue, escapeStructural,
   hexEscapeCharset,
 } from './hl7-encoding.js';
-import { numbered, parsePath, type Hl7Path } from './hl7-path.js';
+import { type Hl7Path, numbered, parsePath } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
 import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
-import {
-  type SegmentData, asString, deleteAt, highestKey, parseSegment, readFirst, readRaw, serializeSegment, serializeSubComponents, writeAt,
-} from './hl7-segment-data.js';
+import { type SegmentData, deleteAt, firstText, parseSegment, readFirst, readRaw, serializeSegment, valuesOf, writeAt } from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
   /** The sender writes a hex escape of 4, 8, 12… digits as Unicode code points (a channel's HL7 v2 setting, D-392). */
@@ -98,9 +96,7 @@ export class Hl7Message {
     const p = parsePath(path, false);
     const only = numbered(path);
     if (p.field === undefined) return undefined;
-    const values = this.segmentsAt(p, only.segment).flatMap((segment) => this.valuesOf(segment, p.field!, p));
-    const named = only.repetition ? values.slice(p.fieldRepetition! - 1, p.fieldRepetition) : values;
-    return named.find((text) => text !== undefined && text.trim() !== '');
+    return firstText(this.segmentsAt(p, only.segment).flatMap((segment) => valuesOf(segment, p, this._encoding)), p, only.repetition);
   }
 
   /**
@@ -110,25 +106,12 @@ export class Hl7Message {
   getRepetitionCount(path: string): number {
     const p = parsePath(path, false);
     if (p.field === undefined) throw new Error(`"${path}" names no field`);
-    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + this.valuesOf(segment, p.field!, p).length, 0);
+    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + valuesOf(segment, p, this._encoding).length, 0);
   }
 
   private segmentsAt(p: Hl7Path, one: boolean): readonly SegmentData[] {
     const segments = this.segments.filter((segment) => segment['0'] === p.segment);
     return one ? segments.slice(p.segmentIndex - 1, p.segmentIndex) : segments;
-  }
-
-  /** The value in each repetition of a field. */
-  private valuesOf(segment: SegmentData, field: number, p: Hl7Path): ReadonlyArray<string | undefined> {
-    if (field > highestKey(segment)) return [];
-    const repetitions = (segment[String(field)] ?? {}) as Record<string, Record<string, Record<string, string>>>;
-    if (p.segment === 'MSH' && field <= 2) return [asString(repetitions)];
-    const count = Math.max(1, highestKey(repetitions));
-    return Array.from({ length: count }, (_, at) => at + 1).map((key) => {
-      const component = repetitions[String(key)]?.[String(p.component ?? 1)];
-      if (!component) return undefined;
-      return p.subComponent === undefined ? serializeSubComponents(component, this._encoding) : component[String(p.subComponent)];
-    });
   }
 
   /** Hex escapes (`\\X..\\`) decode in the charset MSH-18 names at the time of the call. */

@@ -221,6 +221,68 @@ const billingDetail = {
   }],
 };
 
+// Two steps as the import makes them of Mirth's (#819): one to check, one with a piece to write.
+const DRAFT_TO_CHECK = [
+  '// MIRTH DRAFT: made from the Mirth script below, and not in use until someone has checked and accepted it.',
+  '// What differs from Mirth:',
+  '// - PID.3.1, PID.7.1, OBX.8.1, OBX.5.1: where the field or its segment is there more than once, or has subcomponents, Mirth has the XML of all of it, and this the first text that is not blank',
+  '// - $c(\'results\'): Mirth writes a number from a map with its decimals, as 1.0, and GalvaniGraph as 1',
+  '// - OBX.5.1: Mirth fails the message when it is there more than once, and this writes the first',
+  'var obx;',
+  'var pid /* msg[\'PID\'], written out where it is used */;',
+  '$c(\'mrn\', (msg.find(\'PID.3.1\') ?? \'\').trim());',
+  '$c(\'born\', Dates.convert((msg.find(\'PID.7.1\') ?? \'\').trim(), \'yyyyMMdd\', \'MM/dd/yyyy\', { ignoreRest: true }));',
+  '$c(\'results\', msg.segments(\'OBX\').length);',
+  'msg.segments(\'ZBD\').forEach((segment) => segment.remove());',
+  '',
+  'for (obx of msg.segments(\'OBX\')) {',
+  '\tif ((obx.find(\'OBX.8.1\') ?? \'\').trim() == \'H\') {',
+  '\t\tobx.set(\'OBX.5.1\', \'*\' + (obx.find(\'OBX.5.1\') ?? \'\').trim());',
+  '\t}',
+  '}',
+  '// The script in Mirth:',
+  '//| var pid = msg[\'PID\'];',
+  '//| channelMap.put(\'mrn\', pid[\'PID.3\'][\'PID.3.1\'].toString());',
+  '//| channelMap.put(\'born\', DateUtil.convertDate(\'yyyyMMdd\', \'MM/dd/yyyy\', pid[\'PID.7\'][\'PID.7.1\'].toString()));',
+  '//| channelMap.put(\'results\', msg[\'OBX\'].length());',
+  '//| delete msg[\'ZBD\'];',
+  '//|',
+  '//| for each (obx in msg[\'OBX\']) {',
+  '//| \tif (obx[\'OBX.8\'][\'OBX.8.1\'].toString() == \'H\') {',
+  '//| \t\tobx[\'OBX.5\'][\'OBX.5.1\'] = \'*\' + obx[\'OBX.5\'][\'OBX.5.1\'].toString();',
+  '//| \t}',
+  '//| }',
+].join('\n');
+
+const DRAFT_TO_WRITE = [
+  '// MIRTH DRAFT: made from the Mirth script below, and not in use until someone has checked and accepted it.',
+  '// What differs from Mirth:',
+  '// - OBX.6.1: where the field or its segment is there more than once, or has subcomponents, Mirth has the XML of all of it, and this the first text that is not blank',
+  '// - OBX.6.1: Mirth fails the message when it is there more than once, and this writes the first',
+  'var seg;',
+  'var units = notConverted(\'new Packages.com.example.UnitTable()\', \'a Java class: use JavaScript, or Dates, Base64, Hex, Hash and newUUID\');',
+  'for (seg of msg.segments(\'OBX\')) {',
+  '\tseg.set(\'OBX.6.1\', units.lookup((seg.find(\'OBX.6.1\') ?? \'\').trim()));',
+  '}',
+  '// The script in Mirth:',
+  '//| var units = new Packages.com.example.UnitTable();',
+  '//| for each (seg in msg[\'OBX\']) {',
+  '//| \tseg[\'OBX.6\'][\'OBX.6.1\'] = units.lookup(seg[\'OBX.6\'][\'OBX.6.1\'].toString());',
+  '//| }',
+].join('\n');
+
+const mirthDetail = {
+  ...channelDetail,
+  id: 'c12', name: 'Lab Results from Mirth', enabled: false,
+  transformers: [{
+    id: 'x8', connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundTemplate: null, outboundTemplate: null,
+    inboundProperties: {}, outboundProperties: {},
+    steps: [['s81', 'Demographics', DRAFT_TO_CHECK], ['s82', 'Units', DRAFT_TO_WRITE]].map(([id, name, script], sequenceNumber) => ({
+      id, sequenceNumber, enabled: true, name, type: 'JAVASCRIPT', script, language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
+    })),
+  }],
+};
+
 const messages = Array.from({ length: 14 }, (_, i) => ({
   messageId: 48211 - i, correlationId: `corr-${String(48211 - i)}`, receivedAt: ago(i * 3 + 1), processed: true,
   processedAt: ago(i * 3), metaData: i % 6 === 4 ? {} : { MRN: String(4821193 + i * 137), ACCESSION: `ACC-2026-${String(5510 - i)}`, STAT: i % 4 === 0 },
@@ -511,6 +573,7 @@ export function route(pathname, search) {
 
   if (p === '/channels/c8') return queueChannelDetail;
   if (p === '/channels/c6') return billingDetail;
+  if (p === '/channels/c12') return mirthDetail;
   if (p === '/channels/c9') return scriptedDetail;
   if (p === '/channels/c10') return databaseSourceDetail;
   if (p === '/channels/c11') return mailDetail;
