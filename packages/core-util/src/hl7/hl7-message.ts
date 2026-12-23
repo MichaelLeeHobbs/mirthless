@@ -334,15 +334,10 @@ function serializeSegment(segment: SegmentData, enc: Hl7Encoding): string {
   const name = segment['0'] as string;
   const isMsh = name === 'MSH';
 
-  const keys: number[] = [];
-  for (const k of Object.keys(segment)) {
-    if (k === '0') continue;
-    const n = parseInt(k, 10);
-    if (!isNaN(n)) keys.push(n);
-  }
-  if (keys.length === 0) return name;
+  // Not Math.max(...keys): a call takes only so many arguments, and an empty field is a key too.
+  const maxField = numericKeys(segment).reduce((max, key) => Math.max(max, key), 0);
+  if (maxField === 0) return name;
 
-  const maxField = Math.max(...keys);
   const startField = isMsh ? 1 : 1;
   const parts: string[] = [name];
 

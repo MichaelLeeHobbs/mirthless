@@ -1,6 +1,6 @@
 import type { QueueCharset } from '@galvanigraph/core-models';
 import type { ConnectorLogger } from './logger.js';
-import { codePointName, decodeWindows1252, singleByteDecoder, trimEndOf } from '@galvanigraph/core-util';
+import { codePointName, decodeAscii, decodeWindows1252, singleByteDecoder, trimEndOf } from '@galvanigraph/core-util';
 
 // fs.readFile/writeFile reject IANA names like 'ISO-8859-1' or 'US-ASCII' with ERR_UNKNOWN_ENCODING.
 const ALIASES: Readonly<Record<string, BufferEncoding>> = {
@@ -60,13 +60,6 @@ function decodeStrictly(bytes: Buffer, strict: InstanceType<typeof TextDecoder>,
   }
 }
 
-/** Node reads a byte above 0x7F as another ASCII character. */
-function decodeAscii(bytes: Buffer): DecodedPayload {
-  const text = bytes.toString('latin1');
-  const marked = text.replace(/[\u0080-\u00ff]/g, '\ufffd');
-  return marked === text ? { text } : replaced(marked, 'US-ASCII');
-}
-
 /** What a source reads as text. */
 export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncoding): DecodedPayload {
   switch (charset) {
@@ -75,8 +68,10 @@ export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncod
       return decodeStrictly(bytes, STRICT_UTF8, () => replaced(bytes.toString('utf8'), 'UTF-8'));
     case 'utf16le':
       return decodeStrictly(bytes, STRICT_UTF16LE, () => replaced(UTF16LE.decode(bytes), 'UTF-16LE'));
-    case 'ascii':
-      return decodeAscii(bytes);
+    case 'ascii': {
+      const text = decodeAscii(bytes);
+      return text.includes('\ufffd') ? replaced(text, 'US-ASCII') : { text };
+    }
     case 'windows-1252':
       return { text: decodeWindows1252(bytes) };
     default:
@@ -91,7 +86,7 @@ export function charsetFlag({ charsetError }: DecodedPayload): Readonly<Record<s
 
 /** `where` names the input, never its content. */
 export function warnOfCharset(logger: Pick<ConnectorLogger, 'warn'>, { charsetError }: { readonly charsetError?: unknown }, where: Readonly<Record<string, unknown>>): void {
-  if (typeof charsetError === 'string') logger.warn({ ...where }, `${charsetError} The message is stored with this in its source map (charsetError)`);
+  if (typeof charsetError === 'string') logger.warn({ ...where }, `${charsetError} The message is flagged with this in its source map (charsetError)`);
 }
 
 export interface CharsetDecoder {

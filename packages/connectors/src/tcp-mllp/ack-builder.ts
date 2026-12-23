@@ -2,7 +2,7 @@
 // content (e.g. a file path). The MLLP destination treats a NAK (MSA-1 =
 // AE/AR/CE/CR) as an ERROR, not a silent SENT.
 
-import { Hl7Message, createAck, formatTimestamp, escapeValue, newControlId, type Hl7Encoding } from '@galvanigraph/core-util';
+import { Hl7Message, createAck, formatTimestamp, escapeValue, newControlId, trimEndOf, type Hl7Encoding } from '@galvanigraph/core-util';
 
 export type AckCode = 'AA' | 'AE' | 'AR';
 
@@ -83,7 +83,7 @@ function extractMsa(response: string): { code: string; controlId?: string; text?
     const msg = Hl7Message.parse(response);
     const code = msg.get('MSA.1');
     if (code !== undefined) {
-      const controlId = msg.getRaw('MSA.2');
+      const controlId = withoutEmptyEnds(msg.getRaw('MSA.2'), msg.encoding);
       const text = msg.get('MSA.3');
       return { code, ...(controlId !== undefined ? { controlId } : {}), ...(text !== undefined ? { text } : {}) };
     }
@@ -100,6 +100,13 @@ function extractMsa(response: string): { code: string; controlId?: string; text?
   return undefined;
 }
 
+/** HL7 gives `MSG1^` and `MSG1` one meaning, so a receiver may echo either. */
+function withoutEmptyEnds(raw: string | undefined, { repetitionSep, componentSep, subComponentSep }: Hl7Encoding): string | undefined {
+  return raw?.split(repetitionSep)
+    .map((repetition) => trimEndOf(repetition.split(componentSep).map((component) => trimEndOf(component, subComponentSep)).join(componentSep), componentSep))
+    .join(repetitionSep);
+}
+
 /** MSH-10 of a sent message: the whole field as encoded, and its first component. */
 export interface SentControlId {
   readonly whole: string;
@@ -110,9 +117,9 @@ export interface SentControlId {
 export function controlIdOf(message: string): SentControlId | undefined {
   try {
     const msg = Hl7Message.parse(message);
-    const whole = msg.getRaw('MSH.10');
+    const whole = withoutEmptyEnds(msg.getRaw('MSH.10'), msg.encoding);
     if (whole === undefined || whole === '') return undefined;
-    return { whole, first: msg.getRaw('MSH.10.1') ?? whole };
+    return { whole, first: withoutEmptyEnds(msg.getRaw('MSH.10.1'), msg.encoding) ?? whole };
   } catch {
     return undefined;
   }
