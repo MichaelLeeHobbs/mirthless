@@ -1092,6 +1092,16 @@ An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose c
 
 A `${name}` that the message has no value for, in an HTTP or FHIR URL, a query parameter or an email address, is now an ERROR and nothing is sent. No queue retries it, nor one for a Kafka topic, an AMQP routing key or a target channel. A value filled into the path or query of a URL is percent-encoded: take out encoding that a script does itself. See [the connector reference](../user/connector-reference.md#variables-that-decide-where-a-message-goes).
 
+## A value a script takes out of a map stays out, and `NaN` is no longer null (D-509, D-510, #724)
+
+An entry of the channel, connector or response map that a later script deleted or set to `undefined` kept its earlier value, and the destinations sent it. It is gone now for every later script and destination. A script that relied on the old value coming back has to leave the entry alone.
+
+`NaN`, `Infinity` and a date that is not valid became null when the script ended. They are now the text of their name (`NaN`, `Invalid Date`), in the global maps too, and a destination sends that text. Look for scripts that put the result of `parseFloat`, `Number` or `new Date` in a map: a check such as `$c('dose') || 0` in a later script saw null and used 0, and now gets `'NaN'`. Check the number before you store it.
+
+Destinations that do not wait for each other no longer share the channel and response maps while they run (D-511). Each starts with them as the source left them, as in Mirth. A destination that reads what an earlier one put there has to wait for the previous one.
+
+A script that changes an entry of `sourceMap`, also with `$s(key, value)`, now fails with an error, and so does `$cfg(key, value)`; the write was lost before. Use `channelMap`.
+
 ## Text in another charset is marked, and read the same on every Node (D-483, D-484, #415, #427)
 
 A TCP/MLLP, File or SFTP source marks a message with bytes that are not valid in its `charset` (`charsetError` in the source map, a warning in the log). With `ascii`, a byte above 0x7F was read as another letter and is U+FFFD now. An HL7 v2 message that a script changes keeps its trailing empty fields and components, and `getRaw` and `getSegmentString` return them too. On Node 24.13 and earlier, text in KOI8-U, IBM866, Windows-1253, Windows-1255, windows-874 or GBK was read with some wrong characters; it is now read as later versions do.

@@ -129,7 +129,7 @@ rawData: string;     // The original raw message content (always a string)
 
 ```typescript
 sourceMap: Readonly<Record<string, unknown>>;      // Set by source connector, read-only
-channelMap: Record<string, unknown>;               // Read-write, shared across all connectors in this message
+channelMap: Record<string, unknown>;               // Read-write, from the source to every destination (D-511)
 connectorMap: Record<string, unknown>;             // Read-write, scoped to current connector
 responseMap: Record<string, unknown>;              // Read-write, stores destination responses
 globalChannelMap: Record<string, unknown>;         // Read-write, persists across messages for THIS channel (in-memory, cleared on undeploy)
