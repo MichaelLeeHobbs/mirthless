@@ -73,3 +73,25 @@ describe('the editor of a Mapper step', () => {
     expect(screen.getByRole('option', { name: 'Mapper' })).toBeDefined();
   });
 });
+
+describe('the editor of a Message Builder step', () => {
+  it('changes both fields, the default value and the replacements, and has no map', () => {
+    const latest = renderStep({ type: 'MESSAGE_BUILDER', targetField: 'PID.3.1' });
+    fireEvent.change(field('Source field'), { target: { value: 'PID.5.1' } });
+    fireEvent.change(field('Target field'), { target: { value: 'PID.5.2' } });
+    fireEvent.change(field('Default value'), { target: { value: 'none' } });
+    press('Add replacement');
+    expect(latest.current).toEqual({
+      ...STEP, type: 'MESSAGE_BUILDER', sourceField: 'PID.5.1', targetField: 'PID.5.2', defaultValue: 'none', replacements: [{ pattern: '', replacement: '' }],
+    });
+    expect(screen.queryByRole('combobox', { name: 'Save in' })).toBeNull();
+  });
+
+  it('is what a Mapper step becomes when its type is changed', () => {
+    const latest = renderStep({ type: 'MAPPER' });
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Type' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Message Builder' }));
+    expect(latest.current.type).toBe('MESSAGE_BUILDER');
+    expect(field('Target field')).toHaveProperty('value', 'mrn');
+  });
+});

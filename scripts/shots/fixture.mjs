@@ -65,7 +65,8 @@ const channelDetail = {
   ] }, {
     connectorId: 'd1', inboundDataType: 'HL7V2', outboundDataType: 'HL7V2',
     outboundTemplate: 'MSH|^~\\&|GALVANI|HUB|EHR|MAIN|||ADT^A08||P|2.5\rEVN|A08\rPID|1||||',
-    steps: [{ enabled: true, name: 'Patient', type: 'JAVASCRIPT', script: "tmp.set('MSH.10', msg.get('MSH.10') ?? '');\ntmp.set('PID.3', msg.get('PID.3') ?? '');\n", language: 'TYPESCRIPT' }],
+    steps: [{ enabled: true, name: 'Patient', type: 'JAVASCRIPT', script: "tmp.set('MSH.10', msg.get('MSH.10') ?? '');\ntmp.set('PID.3', msg.get('PID.3') ?? '');\n", language: 'TYPESCRIPT' },
+      { enabled: true, name: 'Last name', type: 'MESSAGE_BUILDER', script: null, sourceField: 'PID.5.1', targetField: 'PID.5.1', targetMap: null, defaultValue: 'UNKNOWN', replacements: null }],
   }],
 };
 

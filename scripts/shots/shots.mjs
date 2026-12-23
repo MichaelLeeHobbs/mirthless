@@ -72,6 +72,7 @@ const PAGES = {
   'source-delimited': { url: '/channels/c6', click: ['Source', 'Source Transformer'], scrollTo: 'Source Transformer' },
   'source-mapper': { url: '/channels/c1', click: ['Source', 'Source Transformer', 'Ordering facility'], scrollTo: 'Source Transformer' },
   'destination-template': { url: '/channels/c1', click: ['Destinations', 'Destination Transformer'], scrollTo: 'Destination Transformer' },
+  'destination-builder': { url: '/channels/c1', click: ['Destinations', 'Destination Transformer', 'Last name'], scrollTo: 'Destination Transformer' },
   'source-hl7': { url: '/channels/c1', click: ['Source', 'Source Transformer'], scrollTo: 'HL7 v2 settings' },
   'destination-database': { url: '/channels/c6', click: 'Destinations', scrollTo: 'Connector Settings' },
   'source-file': { url: '/channels/c6', click: 'Source', scrollTo: 'Connector Settings' },

@@ -7,7 +7,7 @@ import Switch from '@mui/material/Switch';
 import { ScriptEditor } from '../../editors/ScriptEditor.js';
 import { ItemOrderActions } from './ItemOrderActions.js';
 import { ItemCard } from './ItemCard.js';
-import { MapperStepFields } from './MapperStepFields.js';
+import { FieldStepFields } from './FieldStepFields.js';
 import { FILTER_TRANSFORMER_SURFACE, type ScriptStage } from '../../editors/script-context.js';
 import type { TransformerStepFormValues } from './types.js';
 
@@ -87,7 +87,7 @@ export function TransformerStepEditor({
   return (
     <ItemCard title={title} summary={summary} settings={settings}>
 
-        {step.type === 'JAVASCRIPT' || step.type === 'MESSAGE_BUILDER' ? (
+        {step.type === 'JAVASCRIPT' ? (
           <ScriptEditor
             height="auto"
             showLabel={false}
@@ -102,7 +102,7 @@ export function TransformerStepEditor({
             showLanguageToggle
           />
         ) : (
-          <MapperStepFields step={step} onChange={onChange} />
+          <FieldStepFields step={step} onChange={onChange} />
         )}
     </ItemCard>
   );
