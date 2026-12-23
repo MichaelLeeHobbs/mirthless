@@ -116,9 +116,9 @@ function parseProps<T>(
   return parsed.data;
 }
 
-function tcpMllpReceiver(props: Record<string, unknown>): TcpMllpReceiver {
+function tcpMllpReceiver(props: Record<string, unknown>, { noResponse }: ConnectorEnvironment): TcpMllpReceiver {
   const { frameStart, frameEnd, tls, processBatch: _processBatch, ...config } = parseProps('TCP_MLLP', tcpMllpSourcePropertiesSchema, props);
-  return new TcpMllpReceiver({ ...config, tls: readTlsServerOptions({ tls }), framing: readFraming({ frameStart, frameEnd }) });
+  return new TcpMllpReceiver({ ...config, noResponse, tls: readTlsServerOptions({ tls }), framing: readFraming({ frameStart, frameEnd }) });
 }
 
 function tcpMllpDispatcher(props: Record<string, unknown>): TcpMllpDispatcher {
@@ -269,6 +269,8 @@ export interface ConnectorEnvironment {
   /** Where File connectors may read and write (FILE_CONNECTOR_ROOTS, D-315). */
   readonly fileRoots: FileRoots;
   readonly channelId: string;
+  /** The channel is set to answer no sender (response mode NONE). */
+  readonly noResponse?: boolean | undefined;
 }
 
 /** A File connector built without the server's environment can use no path. */

@@ -507,6 +507,49 @@ describe('TcpMllpReceiver ACK of a message whose delimiters are not characters',
   });
 });
 
+describe('TcpMllpReceiver of a channel that sends no response', () => {
+  it.each([
+    ['handled', { ok: true as const, value: { messageId: 1, response: 'MSA|AA|1' }, error: null }],
+    ['recorded with an error', { ok: true as const, value: { messageId: 1, status: DISPATCH_STATUS.ERROR }, error: null }],
+    ['not taken', { ok: false as const, value: null, error: stderr('pipeline boom') }],
+  ])('writes nothing for a message that was %s, and takes the next one on the connection', async (_how, result) => {
+    const log = makeMockLogger();
+    const received: string[] = [];
+    receiver = new TcpMllpReceiver(makeConfig({ noResponse: true, responseMode: MLLP_RESPONSE_MODE.PASSTHROUGH }), log.logger);
+    receiver.setDispatcher(async (raw) => { received.push(raw.content); return result; });
+    await receiver.onStart();
+    const { client, closed } = await openPersistent(TEST_PORT);
+    let bytes = 0;
+    client.on('data', (chunk: Buffer) => { bytes += chunk.length; });
+
+    client.write(wrapMllp(hl7('ONE')));
+    client.end(wrapMllp(hl7('TWO')));
+    await closed;
+
+    expect(received).toEqual([hl7('ONE'), hl7('TWO')]);
+    expect(bytes).toBe(0);
+    expect(log.errors.map((e) => e.msg)).toEqual(result.ok ? [] : Array(2).fill('Pipeline did not take the MLLP message; the channel sends no response, so its sender is not told'));
+  });
+
+  it('says in the log that the sender of a message that a stop left out is not told', async () => {
+    const log = makeMockLogger();
+    const held = heldDispatcher();
+    receiver = new TcpMllpReceiver(makeConfig({ noResponse: true }), log.logger);
+    receiver.setDispatcher(held.dispatch);
+    await receiver.onStart();
+    const { client, closed } = await openPersistent(TEST_PORT);
+    client.write(Buffer.concat([wrapMllp(hl7('ONE')), wrapMllp(hl7('TWO'))]));
+    await held.entered;
+
+    const stopped = receiver.onStop();
+    held.letGo();
+    await Promise.all([stopped, closed]);
+
+    expect(held.received).toEqual([hl7('ONE')]);
+    expect(log.warnings.map((w) => w.msg)).toEqual([expect.stringContaining('The channel sends no response, so their sender is not told')]);
+  });
+});
+
 describe('TcpMllpReceiver message the pipeline did not take', () => {
   it('answers AE and says why in the log', async () => {
     const log = makeMockLogger();

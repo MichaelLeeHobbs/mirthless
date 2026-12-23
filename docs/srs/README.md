@@ -151,6 +151,7 @@ Newest first. One line per decision: the date, what moved, and the developer's w
 
 - 2026-12-22: CONN-DST-05 and CONN-DB-03 keep their words, still Proposed. Their notes have the developer's decisions of that day: a database query that names a variable the message lacks is an error, always (#411, D-485), and the warning at deploy is enough for a query whose lock may hold nothing (#445, D-486).
 - 2026-12-22: CONN-SRC-05 and CPI-SRC-19 reworded in place, still Proposed (D-483): a source other than HTTP stores a message with bytes it cannot read, marked. The developer's decision of that day on #415. The notes of DATA-CHR-01, DATA-CHR-02 and DATA-HL7-04 follow D-483 and D-484.
+- 2026-12-22: PIPE-RSP-01 keeps its words, still Proposed (#416, D-493): the developer decided that a channel set to answer never sends no response.
 - 2026-12-22: CONN-DST-16 added, Proposed (D-482): a value filled into a URL stays in its part. The note of CONN-DST-05 has the developer's decision of that day on #414: a URL or an email address whose variable the message lacks refuses the send. Its wording stands.
 - 2026-12-22: CONN-DST-02 and CONN-DST-12 reworded in place, still Proposed (#416, D-492): the time limit set on a destination decides, above 5 minutes too. The developer's decision of that day.
 - 2026-12-22: DATA-GEN-07 added, Proposed (D-478): no write to a field number that no message has. Not a decision of the developer's: found by a review and filed as #705.
