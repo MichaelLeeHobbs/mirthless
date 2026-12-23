@@ -63,11 +63,12 @@ vi.mock('../config-map.service.js', () => ({
   ConfigMapService: { list: mockConfigMapList },
 }));
 
-const alerts = vi.hoisted(() => ({ listEnabled: vi.fn(), onChange: vi.fn(), sendMail: vi.fn() }));
+const alerts = vi.hoisted(() => ({ listEnabled: vi.fn(), onChange: vi.fn(), sendMail: vi.fn(), sendWebhook: vi.fn() }));
 vi.mock('../alert.service.js', () => ({ AlertService: { listEnabled: alerts.listEnabled, onChange: alerts.onChange } }));
 const journal = vi.hoisted(() => ({ report: vi.fn(), opened: vi.fn(), tried: vi.fn(), delivered: vi.fn(), failed: vi.fn(), dropped: vi.fn(), currentAction: vi.fn() }));
 vi.mock('../alert-delivery.service.js', () => ({ AlertDeliveryService: journal }));
 vi.mock('../email.service.js', () => ({ EmailService: { sendMail: alerts.sendMail } }));
+vi.mock('../../lib/alert-webhook.js', () => ({ sendWebhook: alerts.sendWebhook }));
 
 vi.mock('../../lib/logger.js', () => ({
   default: {
@@ -185,6 +186,76 @@ describe('EngineManager alerts', () => {
     expect(result.ok && result.value.status).toBe('ERROR');
     await vi.waitFor(() => { expect(alerts.sendMail).toHaveBeenCalledTimes(1); }, WAIT);
     await engine.dispose();
+  });
+
+  it('MON-DLV-03: gives a webhook its encrypted settings and what each placeholder stands for', async () => {
+    const webhook = { actionType: 'WEBHOOK', recipients: [], properties: { host: 'hooks.example.org' }, sealed: 'enc:v1:abc' };
+    alertWith(webhook);
+    const engine = new EngineManager('test-server');
+    await engine.deploy(bundleOf(makeChannel(FAILING)));
+
+    await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
+
+    await vi.waitFor(() => { expect(journal.delivered).toHaveBeenCalledOnce(); }, WAIT);
+    expect(alerts.sendWebhook).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      action: { id: 'act1', ...webhook }, channelId: CHANNEL_ID,
+      values: expect.objectContaining({ alertName: 'Errors', channelName: 'Labs', summary: 'Error in the preprocessor script' }) as unknown,
+    }), expect.any(AbortSignal));
+    expect(alerts.sendMail).not.toHaveBeenCalled();
+    await engine.dispose();
+  });
+
+  it('MON-DLV-10: says that a silence is over once a message comes, also after a deploy in between', async () => {
+    const webhook = { actionType: 'WEBHOOK', recipients: [], properties: { host: 'hooks.example.org', whenCleared: true }, sealed: 'enc:v1:abc' };
+    alerts.listEnabled.mockResolvedValue(ok([{ ...alertDetail(webhook), trigger: { type: 'NO_MESSAGES', windowMinutes: 10, activeHours: null } }]));
+    const sentAs = (): unknown[] => alerts.sendWebhook.mock.calls.map((call: unknown[]) => (call[0] as { cleared: boolean }).cleared);
+    const quiet = makeChannel({ inboundDataType: 'RAW', outboundDataType: 'RAW' });
+    const engine = new EngineManager('test-server');
+    await engine.deploy(bundleOf(quiet));
+    await engine.getRuntime(CHANNEL_ID)!.runtime.start();
+    engine.checkSilentChannels(Date.now() + 11 * 60_000);
+    await vi.waitFor(() => { expect(sentAs()).toEqual([false]); }, WAIT);
+
+    await engine.getRuntime(CHANNEL_ID)!.runtime.stop();
+    await engine.undeploy(CHANNEL_ID);
+    await engine.deploy(bundleOf(quiet));
+    await engine.getRuntime(CHANNEL_ID)!.runtime.start();
+    engine.checkSilentChannels();
+    await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
+    expect(sentAs()).toEqual([false]);
+    engine.checkSilentChannels();
+
+    await vi.waitFor(() => { expect(sentAs()).toEqual([false, true]); }, WAIT);
+    await engine.dispose();
+  });
+
+  it('does not say that an alert is over that was switched off and on again while its channel was not deployed', async () => {
+    const webhook = { actionType: 'WEBHOOK', recipients: [], properties: { host: 'hooks.example.org', whenCleared: true }, sealed: 'enc:v1:abc' };
+    const saved = ok([{ ...alertDetail(webhook), trigger: { type: 'NO_MESSAGES', windowMinutes: 10, activeHours: null } }]);
+    alerts.listEnabled.mockResolvedValue(saved);
+    const quiet = makeChannel({ inboundDataType: 'RAW', outboundDataType: 'RAW' });
+    const engine = new EngineManager('test-server');
+    await engine.deploy(bundleOf(quiet));
+    await engine.getRuntime(CHANNEL_ID)!.runtime.start();
+    engine.checkSilentChannels(Date.now() + 11 * 60_000);
+    await vi.waitFor(() => { expect(journal.delivered).toHaveBeenCalledOnce(); }, WAIT);
+    await engine.getRuntime(CHANNEL_ID)!.runtime.stop();
+    await engine.undeploy(CHANNEL_ID);
+    const reads = alerts.listEnabled.mock.calls.length;
+    for (const [read, now] of [ok([]), saved].entries()) {
+      alerts.listEnabled.mockResolvedValue(now);
+      alertsChanged();
+      await vi.waitFor(() => { expect(alerts.listEnabled).toHaveBeenCalledTimes(reads + read + 1); }, WAIT);
+      await new Promise((resolve) => { setImmediate(resolve); });
+    }
+
+    await engine.deploy(bundleOf(quiet));
+    await engine.getRuntime(CHANNEL_ID)!.runtime.start();
+    await engine.getRuntime(CHANNEL_ID)!.processMessage('x');
+    engine.checkSilentChannels();
+    await engine.dispose();
+
+    expect(alerts.sendWebhook).toHaveBeenCalledOnce();
   });
 
   describe('an email that fails (#336)', () => {
