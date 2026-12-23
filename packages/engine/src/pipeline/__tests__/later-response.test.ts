@@ -289,9 +289,13 @@ describe('CONN-DST-18: what an earlier answer left with the message (#759)', () 
     expect(left(store)).toEqual([undefined, undefined, undefined]);
   });
 
-  it.each(LATER)('goes with a refusal that no queue sends again: %s', async (delivery) => {
+  it.each(LATER.flatMap((delivery) => [
+    [delivery, 'that no queue sends again', { final: true as const }],
+    [delivery, 'that a queue sends again (#763)', {}],
+  ] as const))('goes with a refusal, %s, %s', async (delivery, _which, final) => {
     const { store, send, queue, recovery } = await answeredBefore(delivery);
-    send.mockReset().mockResolvedValue(ok({ status: 'ERROR', content: 'NAK', errorMessage: 'refused', final: true }));
+    await store.storeContent(CHANNEL, MESSAGE, LAB, CONTENT_TYPE.RESPONSE, 'an earlier ACK', 'TEXT');
+    send.mockReset().mockResolvedValue(ok({ status: 'ERROR', content: 'NAK', errorMessage: 'refused', ...final }));
     if (delivery === 'from the queue') await queue.poll();
     else await recovery.redispatch({ messageId: MESSAGE, metaDataId: LAB, status: 'RECEIVED' });
 

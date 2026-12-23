@@ -268,14 +268,8 @@ export class QueueConsumer {
 
     const attempts = (msg.sendAttempts ?? 0) + 1;
     const reason = sendFailureReason(sendResult);
+    if (sendResult.ok) await this.storeRefusal(msg, sendResult.value);
     if (sendResult.ok && sendResult.value.final === true) {
-      // The only record of what the partner did with the message, such as who got an email.
-      if (sendResult.value.content !== '') {
-        await this.saved(msg, 'the response of a failed destination', this.store.storeContent(
-          this.config.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, sendResult.value.content, 'TEXT',
-        ));
-        await this.replaceAnswer(msg, sendResult.value);
-      }
       await this.giveUp(msg, reason);
       return 'DONE';
     }
@@ -365,6 +359,17 @@ export class QueueConsumer {
       await this.notifyDelivered(msg);
       await this.removeDeliveredContent(msg);
     });
+  }
+
+  /** The only record of what the partner did with the message, such as who got an email. */
+  private async storeRefusal(msg: QueuedMessage, refused: DestinationResponse): Promise<void> {
+    if (refused.content === '') return;
+    await Promise.all([
+      this.saved(msg, 'the response of a failed destination', this.store.storeContent(
+        this.config.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, refused.content, 'TEXT',
+      )),
+      this.replaceAnswer(msg, refused),
+    ]);
   }
 
   private replaceAnswer(msg: QueuedMessage, { charsetError }: DestinationResponse): Promise<Result<void>> {

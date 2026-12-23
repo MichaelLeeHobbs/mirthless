@@ -963,9 +963,9 @@ describe('QueueConsumer', () => {
     });
 
     it.each([
-      ['a refusal that comes as the channel is halted', 'halt', ok({ status: 'ERROR' as const, content: 'NAK', errorMessage: 'refused' }), 'refused'],
-      ['a failure that comes as the channel is stopped', 'stop', fail('Connection refused'), 'Connection refused'],
-    ] as const)('%s counts as an attempt', async (_what, action, result, reason) => {
+      ['a refusal that comes as the channel is halted', 'halt', ok({ status: 'ERROR' as const, content: 'NAK', errorMessage: 'refused' }), ['NAK', 'refused']],
+      ['a failure that comes as the channel is stopped', 'stop', fail('Connection refused'), ['Connection refused']],
+    ] as const)('%s counts as an attempt', async (_what, action, result, stored) => {
       const store = makeStore();
       (store.dequeue as Mock).mockResolvedValueOnce(ok([{ channelId: 'ch', messageId: 10, metaDataId: 1, sendAttempts: 0 }]));
       let answer = (): void => undefined;
@@ -980,7 +980,7 @@ describe('QueueConsumer', () => {
       await ended;
 
       expect(store.updateConnectorMessageStatus).toHaveBeenCalledExactlyOnceWith(expect.anything(), 10, 1, 'QUEUED');
-      expect((store.storeContent as Mock).mock.calls.map((c: unknown[]) => c[4])).toEqual([reason]);
+      expect((store.storeContent as Mock).mock.calls.map((c: unknown[]) => c[4])).toEqual(stored);
       expect(onError).toHaveBeenCalledOnce();
       expect(store.release).not.toHaveBeenCalled();
     });
