@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 /**
- * A destination's temporary file, in the folder of the file it becomes. The dot and the
+ * A destination's temporary file, or a quarantine ledger's, in the folder of the file it becomes. The dot and the
  * extension keep it from most partners' patterns; its own name per write keeps two
  * messages for one file name apart.
  */

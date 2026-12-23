@@ -13,7 +13,7 @@ import { makeMockLogger, type MockLogger } from '../../__fixtures__/mock-logger.
 
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>();
-  return { ...real, link: vi.fn(real.link), unlink: vi.fn(real.unlink) };
+  return { ...real, link: vi.fn(real.link), unlink: vi.fn(real.unlink), rename: vi.fn(real.rename), lstat: vi.fn(real.lstat), writeFile: vi.fn(real.writeFile) };
 });
 
 const realFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -38,6 +38,9 @@ afterEach(async () => {
   receiver = null;
   vi.mocked(fs.link).mockReset().mockImplementation(realFs.link);
   vi.mocked(fs.unlink).mockReset().mockImplementation(realFs.unlink);
+  vi.mocked(fs.rename).mockReset().mockImplementation(realFs.rename);
+  vi.mocked(fs.lstat).mockReset().mockImplementation(realFs.lstat);
+  vi.mocked(fs.writeFile).mockReset().mockImplementation(realFs.writeFile);
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -99,6 +102,47 @@ const pollsPass = (count: number): Promise<void> => new Promise((resolve) => { s
 
 /** A wait long enough for a loaded machine; it ends as soon as the condition holds. */
 const soon = (check: () => void | Promise<void>): Promise<void> => vi.waitFor(check, { timeout: 10_000 });
+
+describe('the ledger of files that were sent already', () => {
+  it('holds the source while it is cut short, until a person has put it right', async () => {
+    await drop('a.hl7', 'A');
+    await fs.writeFile(path.join(inbound, LEDGER), '["a.hl7:');
+    const { seen, log } = await start({});
+    await soon(() => { expect(log.errors.length).toBeGreaterThan(1); });
+    expect(seen).toEqual([]);
+
+    await fs.rm(path.join(inbound, LEDGER));
+    await soon(() => { expect(seen).toEqual(['A']); });
+  });
+
+  it('is still replaced in one step when another program has it open for a moment', async () => {
+    await drop('a.hl7', 'A');
+    const inUse = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    vi.mocked(fs.rename).mockRejectedValueOnce(inUse).mockRejectedValueOnce(inUse);
+    await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(async () => { expect((await fs.readdir(inbound)).sort()).toEqual([LEDGER, 'a.hl7']); });
+    expect(vi.mocked(fs.rename)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(fs.writeFile).mock.calls.map(([file]) => path.basename(String(file)))).not.toContain(LEDGER);
+  });
+
+  it('is written in place where the folder takes no new file', async () => {
+    await drop('a.hl7', 'A');
+    await fs.writeFile(path.join(inbound, LEDGER), '[]');
+    vi.mocked(fs.writeFile).mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES', syscall: 'open' }));
+    const { log } = await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(async () => { expect(JSON.parse(await fs.readFile(path.join(inbound, LEDGER), 'utf8'))).toHaveLength(1); });
+    expect(log.errors.some((e) => e.msg.includes('persist'))).toBe(false);
+  });
+
+  it('is replaced in one step, and nothing else is left in the folder', async () => {
+    await drop('a.hl7', 'A');
+    await drop('b.hl7', 'B');
+    const { seen } = await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(async () => { expect(JSON.parse(await fs.readFile(path.join(inbound, LEDGER), 'utf8'))).toHaveLength(2); });
+    expect(seen).toEqual(['A', 'B']);
+    expect((await fs.readdir(inbound)).sort()).toEqual([LEDGER, 'a.hl7', 'b.hl7']);
+  });
+});
 
 describe('a file that changes under a File source (#412)', () => {
   it('reads a file rewritten while an earlier file was processed only once it is whole', async () => {
@@ -222,6 +266,65 @@ describe('a File source that moves what it read (#412)', () => {
     expect(await exists(path.join(inbound, 'b.hl7'))).toBe(false);
     await expectKeptBoth();
     expect(log.errors.some((e) => e.msg.includes('quarantining'))).toBe(true);
+  });
+
+  describe('without hard links', () => {
+    let from: string;
+    let to: string;
+
+    beforeEach(async () => {
+      vi.mocked(fs.link).mockRejectedValue(Object.assign(new Error('EPERM: operation not permitted, link'), { code: 'EPERM' }));
+      await fs.mkdir(archive);
+      await drop('a.hl7', 'A');
+      from = path.join(inbound, 'a.hl7');
+      to = path.join(archive, 'a.hl7');
+    });
+
+    it('does not replace a file that gets the name while the move is under way', async () => {
+      await drop('b.hl7', 'B');
+      let second: Promise<unknown> = Promise.resolve();
+      vi.mocked(fs.rename).mockImplementationOnce(async (a, b) => {
+        second = moveWithoutReplacing(path.join(inbound, 'b.hl7'), to).then(() => 'moved', (err: unknown) => (err as Error).message);
+        await second;
+        await realFs.rename(a, b);
+      });
+
+      await moveWithoutReplacing(from, to);
+
+      expect(await second).toContain('already exists');
+      expect(await fs.readFile(to, 'utf8')).toBe('A');
+      expect(await fs.readFile(path.join(inbound, 'b.hl7'), 'utf8')).toBe('B');
+    });
+
+    it('leaves nothing in the target folder when the file cannot be moved', async () => {
+      vi.mocked(fs.rename).mockRejectedValue(Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' }));
+
+      await expect(moveWithoutReplacing(from, to)).rejects.toThrow('EIO');
+
+      expect(await fs.readdir(archive)).toEqual([]);
+      expect(await fs.readFile(from, 'utf8')).toBe('A');
+    });
+
+    it('keeps the moved file when a rename that reported an error did move it', async () => {
+      vi.mocked(fs.rename).mockImplementation(async (a, b) => {
+        await realFs.rename(a, b);
+        throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
+      });
+
+      await expect(moveWithoutReplacing(from, to)).rejects.toThrow('EIO');
+
+      expect(await fs.readFile(to, 'utf8')).toBe('A');
+    });
+  });
+
+  it('does not say that a name is taken by another file when it cannot tell', async () => {
+    await fs.mkdir(archive);
+    await drop('a.hl7', 'A');
+    const from = path.join(inbound, 'a.hl7');
+    await fs.link(from, path.join(archive, 'a.hl7'));
+    vi.mocked(fs.lstat).mockRejectedValueOnce(Object.assign(new Error('EIO: i/o error, lstat'), { code: 'EIO' }));
+
+    await expect(moveWithoutReplacing(from, path.join(archive, 'a.hl7'))).rejects.toThrow('EIO: i/o error, lstat');
   });
 
   it('keeps the moved file when its old name is already gone', async () => {

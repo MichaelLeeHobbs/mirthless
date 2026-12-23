@@ -78,6 +78,10 @@ export interface SftpServerRules {
   removeOnRead?: boolean;
   /** Opening a name that starts with a dot for writing is refused. */
   denyDotfiles?: boolean;
+  /** Looking at a path that this names is answered FAILURE, which says nothing about whether it is there. */
+  failStat?: (filePath: string) => boolean;
+  /** Opening a file that is not there for writing is refused. */
+  denyNewFiles?: boolean;
   /** Called before a rename is carried out. */
   onRename?: (from: string, to: string) => Promise<void> | void;
   /** Called when a signed-in client asks for the SFTP subsystem, which is then not started: refused, or left unanswered. */
@@ -180,6 +184,7 @@ class Server implements Omit<TestSftpServer, 'options' | 'connections' | 'dropCl
     const truncates = (flags & OPEN_MODE['TRUNC']!) !== 0;
     const creates = (flags & OPEN_MODE['CREAT']!) !== 0;
     if (creates && this.rules.denyDotfiles && path.posix.basename(filePath).startsWith('.')) { stream.status(id, DENIED); return; }
+    if (!exists && creates && this.rules.denyNewFiles) { stream.status(id, DENIED); return; }
     if (!exists && !creates) { stream.status(id, NO_SUCH_FILE); return; }
     if (!exists || truncates) this.put(filePath, '', Date.now());
     stream.handle(id, this.handleFor({ filePath, isDir: false, append: (flags & OPEN_MODE['APPEND']!) !== 0, reads: !creates, listed: false }));
@@ -225,7 +230,8 @@ class Server implements Omit<TestSftpServer, 'options' | 'connections' | 'dropCl
 
   private stat(stream: SftpStream, id: number, filePath: string): void {
     const file = this.files.get(filePath);
-    if (file) stream.attrs(id, this.fileAttrs(file));
+    if (this.rules.failStat?.(filePath) === true) stream.status(id, FAILURE);
+    else if (file) stream.attrs(id, this.fileAttrs(file));
     else if (this.dirs.has(filePath)) stream.attrs(id, this.dirAttrs());
     else stream.status(id, NO_SUCH_FILE);
   }
