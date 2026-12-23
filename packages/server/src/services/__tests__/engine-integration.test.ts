@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { DestScriptRunner, ScriptRunner } from '@galvanigraph/connectors';
 import { bundleOf } from '../../../test/deployment-bundle.js';
 import { UNIT_WAIT } from '../../../../test-limits.js';
 
@@ -70,6 +71,8 @@ vi.mock('@galvanigraph/engine', async (importOriginal) => ({
   }),
   ScriptRunLog: vi.fn().mockImplementation(function () { return { run: () => null }; }),
   diffMap: (await importOriginal<typeof import('@galvanigraph/engine')>()).diffMap,
+  runWithSharedMaps: (await importOriginal<typeof import('@galvanigraph/engine')>()).runWithSharedMaps,
+  isRefusedCall: (await importOriginal<typeof import('@galvanigraph/engine')>()).isRefusedCall,
   reportUnsaved: async (writes: readonly Promise<unknown>[]) => { await Promise.all(writes); },
   compileScript: mockCompileScript,
   globalsNamed: mockGlobalsNamed,
@@ -555,6 +558,27 @@ describe('EngineManager', () => {
       expect(mockSandboxExecute).toHaveBeenCalledOnce();
       expect(result.ok).toBe(true);
       expect(result.value).toBe('test-result');
+    });
+
+    it('does not start the script of a JavaScript connector that was halted while it waited for its turn', async () => {
+      const channel = makeChannel({
+        sourceConnectorType: 'JAVASCRIPT',
+        sourceConnectorProperties: { script: 'return "hello";', pollingIntervalMs: 1000 },
+        destinations: [{
+          id: 'dest-1', metaDataId: 1, name: 'JS Dest', enabled: true, connectorType: 'JAVASCRIPT',
+          properties: { script: 'return msg;' },
+          queueMode: 'NEVER', retryCount: 0, retryIntervalMs: 5000, rotateQueue: false, queueThreadCount: 1, waitForPrevious: false,
+        }],
+      });
+      await new EngineManager('test-server').deploy(bundleOf(channel as never));
+      const poll = mockSetScriptRunner.mock.calls[0]![0] as ScriptRunner;
+      const send = mockSetDestScriptRunner.mock.calls[0]![0] as DestScriptRunner;
+      const message = { channelId: 'ch', messageId: 7, metaDataId: 1, dataType: 'RAW', maps: { channelMap: {}, connectorMap: {}, responseMap: {} } };
+
+      const ran = [await poll('', AbortSignal.abort()), await send('', 'hello', message as never, AbortSignal.abort())];
+
+      expect(ran.map((r) => r.error?.message)).toEqual(Array(2).fill('The channel was halted before the script ran'));
+      expect(mockSandboxExecute).not.toHaveBeenCalled();
     });
 
     it('refuses to deploy when the source script does not compile', async () => {

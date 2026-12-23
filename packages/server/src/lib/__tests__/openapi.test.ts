@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
+import { messageExportQuerySchema, messageSearchQuerySchema } from '@galvanigraph/core-models';
 import { generateOpenAPISpec } from '../openapi.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { version: string };
@@ -69,6 +70,15 @@ describe('generateOpenAPISpec', () => {
   it('contains expected message endpoints', () => {
     expect(spec.paths['/channels/{id}/messages']).toBeDefined();
     expect(spec.paths['/channels/{id}/messages/{msgId}']).toBeDefined();
+  });
+
+  it.each([
+    ['/channels/{id}/messages', messageSearchQuerySchema],
+    ['/channels/{id}/messages/export', messageExportQuerySchema],
+  ])('names every query parameter that %s reads, and no other', (path, schema) => {
+    const { parameters } = spec.paths[path]!['get'] as { readonly parameters: ReadonlyArray<{ readonly name: string; readonly in: string }> };
+    const documented = parameters.filter((p) => p.in === 'query').map((p) => p.name);
+    expect(documented.sort()).toEqual(Object.keys(schema.shape).sort());
   });
 
   it('contains expected user endpoints', () => {

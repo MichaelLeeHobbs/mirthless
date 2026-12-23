@@ -11,9 +11,10 @@ export interface JavaScriptReceiverConfig {
 
 /**
  * Callback provided by the engine to execute a user script in the sandbox.
- * Returns the script's return value.
+ * Returns the script's return value. `halted` keeps a script that still waits for its turn from
+ * starting; what one that has started returns is kept for the next start (D-371).
  */
-export type ScriptRunner = (script: string) => Promise<Result<unknown>>;
+export type ScriptRunner = (script: string, halted: AbortSignal) => Promise<Result<unknown>>;
 
 export class JavaScriptReceiver implements SourceConnectorRuntime {
   private readonly config: JavaScriptReceiverConfig;
@@ -155,7 +156,7 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
       return this.executeScriptFallback();
     }
 
-    const result = await this.scriptRunner(this.config.script);
+    const result = await this.scriptRunner(this.config.script, halted);
     if (!result.ok) {
       // The caller logs only thrown errors; unlogged, this leaves a silently dead channel.
       this.logger.error(errorInfo(result.error), 'JavaScript source script returned an error');

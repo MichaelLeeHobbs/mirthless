@@ -47,6 +47,7 @@ export { SourceHealth } from './runtime/source-health.js';
 export type { QueueConsumerConfig } from './runtime/queue-consumer.js';
 export { GlobalChannelMap } from './runtime/global-channel-map.js';
 export { GlobalMapProxy } from './runtime/global-map-proxy.js';
+export { runWithSharedMaps } from './runtime/shared-maps.js';
 export type { GlobalMapStore, GlobalMapRow } from './runtime/global-map-proxy.js';
 export { DestinationRedispatcher, type RedispatchConfig, type RedispatchOutcome } from './runtime/destination-redispatcher.js';
 export { RecoveryManager } from './runtime/recovery-manager.js';

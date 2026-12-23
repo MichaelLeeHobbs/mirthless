@@ -3,6 +3,7 @@ import {
   ChannelRuntime,
   readyConnectors,
   VmSandboxExecutor,
+  runWithSharedMaps,
   MessageProcessor,
   DEFAULT_EXECUTION_OPTIONS,
   GlobalChannelMap,
@@ -301,6 +302,7 @@ interface ChannelScriptInput {
   /** The message as `msg`; the raw text when absent. */
   readonly msg?: unknown;
   readonly maps?: DestinationMaps;
+  readonly halted?: AbortSignal;
 }
 
 const NO_MAPS: DestinationMaps = { channelMap: {}, connectorMap: {}, responseMap: {} };
@@ -1959,8 +1961,8 @@ export class EngineManager {
     const jsReceiver = source as JavaScriptReceiver;
     const sourceScript = (channel.sourceConnectorProperties as { script: string }).script;
     const cachedScript = await this.compileWithTemplates(sourceScript, 'sourceReceiver', templates, `${channel.name}/js-source.js`);
-    jsReceiver.setScriptRunner(async (_script) => {
-      const execResult = await this.runChannelScript(cachedScript, channel, maps, { content: '' }, {}, serverScriptLog({ channelId: channel.id, script: 'JavaScript source' }));
+    jsReceiver.setScriptRunner(async (_script, halted) => {
+      const execResult = await this.runChannelScript(cachedScript, channel, maps, { content: '', halted }, {}, serverScriptLog({ channelId: channel.id, script: 'JavaScript source' }));
       if (!execResult.ok) return execResult;
       return { ok: true as const, value: execResult.value.returnValue, error: null };
     });
@@ -1985,7 +1987,7 @@ export class EngineManager {
       );
       const reads = await globalsNamed(cachedScript, VARIABLE_GLOBALS);
       if (!reads.ok) throw reads.error;
-      jsDispatcher.setScriptRunner(async (_script, content, connectorMessage) => {
+      jsDispatcher.setScriptRunner(async (_script, content, connectorMessage, halted) => {
         // The script sees the message as every other stage does: parsed for its
         // data type, with what earlier stages put in the maps.
         const { maps: kept, ...shown } = connectorMessage;
@@ -2000,6 +2002,7 @@ export class EngineManager {
           content,
           msg: parsedOrRaw(content, connectorMessage.dataType, sentAs.get(metaDataId)?.options),
           maps: own,
+          halted,
         }, { connectorMessage: shown }, log);
         const run = log.run();
         if (run !== null && store.storeScriptLog) {
@@ -2043,21 +2046,17 @@ export class EngineManager {
     extras: Readonly<Record<string, unknown>>,
     log: ScriptLogSink,
   ): Promise<Result<ExecutionResult>> {
-    const gcmBefore = maps.gcm.toRecord();
-    const globalBefore = maps.globalMap.toRecord();
     const msg = input.msg ?? input.content;
     const context = {
       msg, tmp: msg, rawData: input.content,
       sourceMap: {}, ...(input.maps ?? NO_MAPS),
-      globalChannelMap: gcmBefore, globalMap: globalBefore, configMap: maps.configMap,
+      configMap: maps.configMap,
       extras: { channelId: channel.id, channelName: channel.name, ...extras },
     };
-    const result = await this.sandbox.execute(script, context, { timeout: channel.scriptTimeoutSeconds * 1_000, channelId: channel.id, log });
-    if (result.ok) {
-      maps.gcm.applyChanges(gcmBefore, result.value.mapUpdates.globalChannelMap);
-      maps.globalMap.applyChanges(globalBefore, result.value.mapUpdates.globalMap);
-    }
-    return result;
+    return runWithSharedMaps(
+      this.sandbox, script, context, { timeout: channel.scriptTimeoutSeconds * 1_000, channelId: channel.id, log },
+      { globalChannelMap: maps.gcm, globalMap: maps.globalMap, halted: input.halted },
+    );
   }
 
   private async runDeployScript(script: CompiledScript, channel: ChannelDetail, maps: ChannelMaps, { name, errorType, raiseAlert }: DeployScriptRun): Promise<void> {
