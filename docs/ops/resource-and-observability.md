@@ -114,7 +114,7 @@ An alert on a queue, a failure rate or a silence can also send when it is over: 
 
 A silence is over when the channel receives a message, not when it starts. A failure rate is over only when messages came and few enough of them failed, also when they are too few for an alert. After a start or a deploy that is known only once a whole window has passed.
 
-When the trouble comes back before the service took the message that it is over, that message is not sent. When it comes back later, the service hears of it with the next alert: after the re-alert interval, and never once the most alerts were sent. So leave **Max Alerts** empty for an alert that closes incidents.
+When the trouble comes back before the service took the message that it is over, that message is not sent. When it comes back later, the service hears of it with the next alert, once the re-alert interval since the last one has passed. **Max Alerts** counts from the start again each time such an alert is over, so it limits the alerts of one incident and never keeps the next one quiet.
 
 To check who sent a request, enter a signing secret: `whsec_` and then the output of `openssl rand -base64 32`. Each request then has `webhook-id`, `webhook-timestamp` and `webhook-signature` by the [Standard Webhooks](https://www.standardwebhooks.com/) scheme, for which there are libraries in most languages. Check the raw body, refuse an old timestamp, and leave out an id you have seen.
 

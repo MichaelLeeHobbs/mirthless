@@ -97,6 +97,60 @@ describe('an alert that is over (D-529)', () => {
     expect(over()).toHaveLength(1);
   });
 
+  const alertsSent = (): number => sent.filter(({ action, cleared }) => action.id === 'told' && !cleared).length;
+
+  it('has its most alerts counted from the start again once that was told, but keeps its interval', () => {
+    deploy(alertOn(QUEUE, { maxAlerts: 2, reAlertIntervalMs: 20 * MIN }));
+    for (let at = 0; at <= 60; at += 10) queues(at, lis(6));
+    expect(alertsSent()).toBe(2);
+    queues(61, lis(0));
+    for (let at = 62; at <= 120; at++) queues(at, lis(6));
+
+    expect(alertsSent()).toBe(4);
+  });
+
+  it('sends the next alert no sooner than its interval allows', () => {
+    deploy(alertOn(QUEUE, { maxAlerts: 1, reAlertIntervalMs: 60 * MIN }));
+    queues(0, lis(6));
+    queues(10, lis(6));
+    queues(11, lis(0));
+    queues(12, lis(6));
+    queues(69, lis(6));
+    expect(alertsSent()).toBe(1);
+    queues(70, lis(6));
+
+    expect(alertsSent()).toBe(2);
+  });
+
+  it('is counted from the start again for a failure rate and a silence too', () => {
+    deploy(alertOn(RATE, { maxAlerts: 1 }), alertOn(SILENCE, { id: 'a2', maxAlerts: 1 }));
+    manager.checkErrorRate(CH, 0);
+    for (const at of [0, 20]) {
+      manager.countOutcome({ messages: 4, failed: 4 }, (at + 1) * MIN);
+      manager.checkErrorRate(CH, (at + 2) * MIN);
+      manager.countOutcome({ messages: 1, failed: 0 }, (at + 9) * MIN);
+      manager.checkErrorRate(CH, (at + 12) * MIN);
+    }
+    expect(alertsSent()).toBe(2);
+
+    for (const at of [40, 60]) {
+      manager.checkSilence(CH, at * MIN, (at + 10) * MIN);
+      manager.endSilence(CH, (at + 11) * MIN);
+    }
+    expect(alertsSent()).toBe(4);
+  });
+
+  it('keeps its count when no webhook asks to be told that it is over', () => {
+    const alert = alertOn(QUEUE, { maxAlerts: 1 });
+    deploy({ ...alert, actions: [{ ...alert.actions[1]!, properties: { whenCleared: false } }] });
+    queues(0, lis(6));
+    queues(10, lis(6));
+    queues(11, lis(0));
+    for (let at = 12; at <= 60; at++) queues(at, lis(6));
+
+    expect(alertsSent()).toBe(1);
+  });
+
   it('is not told for a queue that is still too long or too old after a restart of the channel', () => {
     deploy(alertOn(QUEUE));
     queues(0, lis(6, 40));

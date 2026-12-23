@@ -124,7 +124,7 @@ export function TemplatesSection({ values, onChange }: TemplatesSectionProps): R
             }}
             fullWidth
             size="small"
-            helperText="Maximum number of alerts to send (leave empty for no limit)"
+            helperText="Maximum number of alerts to send (leave empty for no limit). An alert that also sends when it is over counts from the start again each time it is."
           />
         </Grid>
       </Grid>
