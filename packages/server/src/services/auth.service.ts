@@ -4,7 +4,7 @@ import { hashToken } from '../lib/token-hash.js';
 import { tryCatch, type Result } from 'stderr-lib';
 import { ServiceError } from '../lib/service-error.js';
 import { db, type DbTransaction } from '../lib/db.js';
-import { users, sessions } from '../db/schema/index.js';
+import { users, sessions, userIdentities } from '../db/schema/index.js';
 import { queryUserStanding, roleLabel } from '../lib/principal.js';
 import { changedSince, lockedOutError, FAILED_ATTEMPT_REASON, recordFailedAttempt, stillAsChecked, type ChangedSince } from '../lib/account-lock.js';
 import { and, eq, or } from 'drizzle-orm';
@@ -106,6 +106,32 @@ async function openSession(
   const response = await currentUserResponse(tx, user.id);
   if (!response) throw new ServiceError('INTERNAL', 'The user could not be read');
   return { user: response, ...(await createTokens(tx, user.id, metadata, now)) };
+}
+
+export interface Identity {
+  readonly issuer: string;
+  readonly subject: string;
+}
+
+export type LinkedSignIn = LoginResult | { readonly refused: 'unknown_identity' | 'account_disabled'; readonly userId: string | null };
+
+/** The link is read again under the user's row: whoever removes one takes that row first, and then ends the sessions. */
+async function openLinkedSession(tx: DbTransaction, { issuer, subject }: Identity, checkedAt: Date | null, metadata: SessionMetadata | undefined): Promise<LinkedSignIn> {
+  const isTheirs = and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject));
+  const [linked] = await tx.select({ userId: userIdentities.userId }).from(userIdentities).where(isTheirs);
+  if (!linked) return { refused: 'unknown_identity', userId: null };
+  const [user] = await tx.select({ id: users.id, enabled: users.enabled }).from(users)
+    .where(and(eq(users.id, linked.userId), eq(users.kind, USER_KIND.PERSON))).for('no key update');
+  const [still] = await tx.select({ id: userIdentities.id }).from(userIdentities).where(and(isTheirs, eq(userIdentities.userId, linked.userId)));
+  if (!user || !still) return { refused: 'unknown_identity', userId: null };
+  if (!user.enabled) return { refused: 'account_disabled', userId: user.id };
+
+  const now = new Date();
+  // The count of wrong passwords and the lock stay: they are about the password.
+  await tx.update(users).set({ lastLoginAt: now, updatedAt: now }).where(eq(users.id, user.id));
+  const response = await currentUserResponse(tx, user.id);
+  if (!response) throw new ServiceError('INTERNAL', 'The user could not be read');
+  return { user: response, ...(await createTokens(tx, user.id, metadata, checkedAt !== null && checkedAt > now ? now : checkedAt)) };
 }
 
 const REFUSED_SINCE: Readonly<Record<ChangedSince, () => ServiceError>> = {
@@ -220,6 +246,11 @@ export class AuthService {
 
       return signedIn;
     });
+  }
+
+  /** For an identity that the provider verified, never for anything a browser says. `checkedAt`: when the provider asked the person, if it said so. */
+  static async signInLinked(identity: Identity, checkedAt: Date | null, metadata: SessionMetadata): Promise<Result<LinkedSignIn>> {
+    return tryCatch(() => db.transaction((tx) => openLinkedSession(tx, identity, checkedAt, metadata)));
   }
 
   /**
