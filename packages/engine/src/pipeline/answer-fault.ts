@@ -2,20 +2,28 @@ import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { charsetFlag, type Result } from '@galvanigraph/core-util';
 import type { DestinationResponse, MessageStore } from './message-processor.js';
 
-/** For the report of a {@link recordAnswerFault} that failed. */
-export const ANSWER_FAULT = 'whether the response of a destination could be read as it was sent';
+/** For the report of a {@link replaceEarlierAnswer} that failed. */
+export const EARLIER_ANSWER = 'the flag of a response and the removal of what an earlier one left';
 
 /** What `responseMap` holds for a destination that delivered. */
 export function answerEntry(response: DestinationResponse): Pick<DestinationResponse, 'status' | 'content' | 'charsetError'> {
   return { status: response.status, content: response.content, ...charsetFlag(response) };
 }
 
-/** Beside the stored response, so that one of an earlier answer goes when this answer could be read (D-514). */
-export async function recordAnswerFault(
+/**
+ * What is stored beside the new response of a later delivery: its flag (D-514), and nothing that an
+ * earlier answer left, whether or not the destination still has a response transformer (Resend).
+ */
+export async function replaceEarlierAnswer(
   store: MessageStore,
   { channelId, messageId, metaDataId }: { readonly channelId: string; readonly messageId: number; readonly metaDataId: number },
   charsetError: string | undefined,
 ): Promise<Result<void>> {
-  if (charsetError !== undefined) return store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE_ERROR, charsetError, 'TEXT');
-  return store.removeContent?.(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE_ERROR) ?? { ok: true, value: undefined, error: null } as Result<void>;
+  const flagged = charsetError === undefined
+    ? undefined
+    : await store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE_ERROR, charsetError, 'TEXT');
+  const left = [CONTENT_TYPE.RESPONSE_TRANSFORMED, CONTENT_TYPE.PROCESSING_ERROR, ...(flagged ? [] : [CONTENT_TYPE.RESPONSE_ERROR])];
+  const removed = await store.removeContent?.(channelId, messageId, metaDataId, ...left);
+  if (flagged && !flagged.ok) return flagged;
+  return removed ?? { ok: true, value: undefined, error: null } as Result<void>;
 }

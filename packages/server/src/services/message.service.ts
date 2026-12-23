@@ -203,14 +203,14 @@ export class MessageService {
     channelId: string,
     messageId: number,
     metaDataId: number,
-    contentType: ContentType,
+    ...contentTypes: readonly ContentType[]
   ): Promise<Result<void>> {
     return tryCatch(async () => {
       await db.delete(messageContent).where(and(
         eq(messageContent.channelId, channelId),
         eq(messageContent.messageId, messageId),
         eq(messageContent.metaDataId, metaDataId),
-        eq(messageContent.contentType, contentType),
+        inArray(messageContent.contentType, contentTypes),
       ));
     });
   }

@@ -649,8 +649,8 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
       MessageService.release(channelId, messageId, metaDataId, newStatus as Parameters<typeof MessageService.release>[3]),
     storeAttachment: (channelId, messageId, attachmentId, mimeType, content, size) =>
       MessageService.storeAttachment(channelId, messageId, attachmentId, mimeType, content, size),
-    removeContent: (channelId, messageId, metaDataId, contentType) =>
-      MessageService.removeContent(channelId, messageId, metaDataId, contentType as Parameters<typeof MessageService.removeContent>[3]),
+    removeContent: (channelId, messageId, metaDataId, ...contentTypes) =>
+      MessageService.removeContent(channelId, messageId, metaDataId, ...(contentTypes as readonly ContentType[])),
     storeCustomMetadata: (channelId, messageId, metaDataId, metadata) =>
       MessageService.storeCustomMetadata(channelId, messageId, metaDataId, metadata),
     initializeMessage: (channelId, serverId, connectorName, contentRows, correlationId, handOff) => {

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach, type Mock } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
-import { ANSWER_FAULT } from '../../pipeline/answer-fault.js';
+import { EARLIER_ANSWER } from '../../pipeline/answer-fault.js';
 import { QueueConsumer } from '../queue-consumer.js';
 import type { QueueConsumerConfig } from '../queue-consumer.js';
 import type { MessageStore, SendToDestination, DestinationResponse } from '../../pipeline/message-processor.js';
@@ -291,7 +291,7 @@ describe('QueueConsumer', () => {
         ['a flag that was not saved', 'storeContent', 'Bytes could not be read'],
         ['an older flag that was not removed', 'removeContent', undefined],
       ] as const)('alerts on %s, because the message then says something wrong of its answer', async (_name, write, charsetError) => {
-        const fails = vi.fn().mockImplementation((...args: readonly unknown[]) => Promise.resolve(args[3] === CONTENT_TYPE.RESPONSE_ERROR ? fail('db down') : ok(undefined)));
+        const fails = vi.fn().mockImplementation((...args: readonly unknown[]) => Promise.resolve(args.slice(3).includes(CONTENT_TYPE.RESPONSE_ERROR) ? fail('db down') : ok(undefined)));
         const store: MessageStore = { ...makeStore(), removeContent: vi.fn().mockResolvedValue(ok(undefined)), [write]: fails };
         const onError = vi.fn().mockResolvedValue(undefined);
         queue(store, 0);
@@ -300,9 +300,9 @@ describe('QueueConsumer', () => {
         await consumer.poll();
 
         expect(store.release).toHaveBeenCalledExactlyOnceWith(CH, 12, 1, 'SENT');
-        expect(reported()).toEqual([failure(ANSWER_FAULT)]);
+        expect(reported()).toEqual([failure(EARLIER_ANSWER)]);
         expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-          errorMessage: 'Queued destination 1 delivered message 12, but whether its response could be read as it was sent could not be saved: db down. The Response Error the message shows, or its absence, may be wrong.',
+          errorMessage: 'Queued destination 1 delivered message 12, but what is kept beside its response could not be updated: db down. A Transformed Response, Response Error or Processing Error it shows may be from an earlier attempt, and a new Response Error may be missing.',
         }));
       });
 
@@ -317,7 +317,7 @@ describe('QueueConsumer', () => {
 
         expect(reported()).toEqual([
           failure('the response of a delivered destination'),
-          failure(ANSWER_FAULT),
+          failure(EARLIER_ANSWER),
           failure('the removal of why an earlier attempt failed'),
           failure('the SENT status of a delivered destination'),
         ]);
@@ -391,7 +391,7 @@ describe('QueueConsumer', () => {
       });
 
       it.each([
-        ['removeContent', [ANSWER_FAULT, 'the removal of why an earlier attempt failed']],
+        ['removeContent', [EARLIER_ANSWER, 'the removal of why an earlier attempt failed']],
         ['removeContentIfDelivered', ['the removal of the content of a completed message']],
       ] as const)('reports a %s that failed', async (removal, whats) => {
         const store: MessageStore = { ...makeStore(), [removal]: vi.fn().mockResolvedValue(fail('db down')) };

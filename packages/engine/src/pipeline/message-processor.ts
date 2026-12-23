@@ -14,7 +14,7 @@ import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, seriali
 import { parseFailureReason } from './parse-failure.js';
 import { mergeVariables, renderDestinationTemplate } from './destination-template.js';
 import { parseStoredMaps, parseStoredVariables, type DestinationMaps } from './stored-variables.js';
-import { answerEntry, recordAnswerFault } from './answer-fault.js';
+import { answerEntry } from './answer-fault.js';
 import { reportUnsaved } from './report-unsaved.js';
 import { sendFailureReason } from './send-failure.js';
 
@@ -136,8 +136,8 @@ export interface MessageStore {
   release(channelId: string, messageId: number, metaDataId: number, newStatus: string): Promise<Result<void>>;
   incrementStats(channelId: string, metaDataId: number, serverId: string, field: 'received' | 'filtered' | 'sent' | 'errored'): Promise<Result<void>>;
   storeAttachment?(channelId: string, messageId: number, attachmentId: string, mimeType: string, content: string, size: number): Promise<Result<void>>;
-  /** Drops an earlier failure reason once delivered. */
-  removeContent?(channelId: string, messageId: number, metaDataId: number, contentType: number): Promise<Result<void>>;
+  /** Drops what an earlier attempt or answer left. */
+  removeContent?(channelId: string, messageId: number, metaDataId: number, ...contentTypes: readonly number[]): Promise<Result<void>>;
   storeCustomMetadata?(channelId: string, messageId: number, metaDataId: number, metadata: Readonly<Record<string, unknown>>): Promise<Result<void>>;
   /** Adds to what the connector's scripts logged before. */
   storeScriptLog?(channelId: string, messageId: number, metaDataId: number, run: ScriptLogRun): Promise<Result<void>>;
@@ -876,17 +876,13 @@ export class MessageProcessor {
     });
   }
 
-  /** For a delivery from the queue, or after a server stop. What the script puts in the message's maps ends with it. */
+  /**
+   * For a delivery from the queue, or after a server stop, once `replaceEarlierAnswer` has run.
+   * What the script puts in the message's maps ends with it.
+   */
   readonly transformLaterResponse: TransformResponse = async (messageId, metaDataId, delivered, signal) => {
     const dest = this.config.destinations.find((d) => d.metaDataId === metaDataId);
     if (!dest?.scripts.responseTransformer) return;
-    // Of an earlier delivery of the same message (Resend).
-    if (this.store.removeContent) {
-      await this.saved(messageId, metaDataId, 'the removal of what the response transformer left at an earlier delivery', [
-        this.store.removeContent(this.config.channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE_TRANSFORMED),
-        this.store.removeContent(this.config.channelId, messageId, metaDataId, CONTENT_TYPE.PROCESSING_ERROR),
-      ]);
-    }
     const stored = await tryCatch(() => this.storedForResponse(messageId, dest));
     if (!stored.ok) return this.responseTransformerFailed(messageId, metaDataId, stored.error.message, 'The responseTransformer did not run');
     const { input, maps } = stored.value;
@@ -976,9 +972,9 @@ export class MessageProcessor {
     ]);
   }
 
-  /** The first send of the destination, so there is none of an earlier answer to remove. */
+  /** The first send of the destination, so there is no earlier answer to replace. */
   private storeAnswerFault(messageId: number, metaDataId: number, { charsetError }: DestinationResponse): ReadonlyArray<Promise<Result<void>>> {
-    return charsetError === undefined ? [] : [recordAnswerFault(this.store, { channelId: this.config.channelId, messageId, metaDataId }, charsetError)];
+    return charsetError === undefined ? [] : [this.store.storeContent(this.config.channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE_ERROR, charsetError, 'TEXT')];
   }
 
   /** Null when the message may be sent now. */

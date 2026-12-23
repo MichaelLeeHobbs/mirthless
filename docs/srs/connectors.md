@@ -65,6 +65,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DST-15 | An HTTP or FHIR destination shall store no part of an answer that is larger than a limit, 50 MiB unless set otherwise, as received or once decompressed, or that is not valid HTTP, or whose compressed data is damaged or ends too early; it shall then record the message as an error that gives the status of the answer and the reason, and that no queue sends again when that status is a success. | P1 | Test | Proposed |
 | CONN-DST-16 | When a message's value is filled into the URL of an HTTP or FHIR destination after its start, the system shall keep the value inside the part of the URL it was put in: percent-encoded in the path or query, and otherwise refused, as CONN-DST-05 says, when it would end or move that part. | P1 | Test | Proposed |
 | CONN-DST-17 | When a TCP/MLLP, HTTP or FHIR destination gets an answer that it cannot read as it was sent, the system shall classify it as any other answer, show with the message that it could not be read and why, tell that to the scripts and the channels it hands the answer to, and log a warning that holds none of the answer. | P1 | Test | Proposed |
+| CONN-DST-18 | When a message that was sent to a destination before gets a new answer from it, the system shall show with the message nothing that it kept of the earlier answer: not what a response transformer made of it, not why one failed on it, and not that it could not be read. | P1 | Test | Proposed |
 
 - CONN-DST-01: source: docs/user/connector-reference.md "what it does" of each type; D-136, D-227, D-231, D-266. From reading `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`, the DICOM Sender does not read the C-STORE status (CONN-DCM-04).
 - CONN-DST-02: source: D-212 (a five-minute limit behind each connector's own); docs/user/connector-reference.md `responseTimeout`, `timeout`, "A send that takes over 30 seconds is an ERROR"; docs/standards/CodingStandard.md as summarised in AGENTS.md "All async operations need timeouts". A file write and a send to another channel have no limit of their own. Reworded 2026-12-22 (D-492): the developer decided that a limit set above 5 minutes decides.
@@ -83,6 +84,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DST-15: source: D-474, #561, #577. A message refused with such an answer is retried as any refused one.
 - CONN-DST-16: source: #512, D-482. A value that starts the URL is a script's choice of the whole address and goes in as it is.
 - CONN-DST-17: source: #722, D-514. It is the developer's decision of 2026-12-22 on what a source receives (D-483), applied to answers. CONN-DST-13 says what is stored of an HTTP or FHIR answer.
+- CONN-DST-18: source: #759, D-556. The new answer replaces the earlier one itself. Until there is a new answer, what was kept of the earlier one stays.
 
 ## Configuration and Test Connection (CFG)
 
