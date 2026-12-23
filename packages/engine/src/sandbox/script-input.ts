@@ -28,8 +28,8 @@ export interface ScriptInput {
 export interface ScriptOutput {
   /** Made in the sandbox, of what the script returned, its message and its maps. */
   readonly json: string;
-  /** The text of each parsed message that `json` names. */
-  readonly messages: Readonly<Record<number, string>>;
+  /** The text of each parsed message that `json` names. A map, because a script can write any name into `json`. */
+  readonly messages: ReadonlyMap<number, string>;
 }
 
 function scriptValue(value: unknown): ScriptValue {
@@ -50,6 +50,8 @@ export function readScriptText({ content, dataType, options }: TypedText): unkno
 }
 
 export function scriptInput(script: CompiledScript, context: SandboxContext): ScriptInput {
+  // It goes into the sandbox as it is, where anything but a primitive would be a way out.
+  if (typeof context.rawData !== 'string') throw new Error('A script takes the received message as text');
   const extras = Object.fromEntries(Object.entries(context.extras ?? {}).filter(([name]) => name !== 'destinationSet'));
   const { msg, tmp, rawData } = context;
   return {
@@ -88,13 +90,10 @@ export function readScriptOutput({ json, messages }: ScriptOutput): ExecutionRes
     if (!isPlainObject(parsed.maps[name])) throw new Error(`The script replaced ${name} with a value that is not an object`);
   }
   // One object for each message, so that a caller can tell that a script returned its own.
-  const made = new Map<number, unknown>();
+  const made = new Map([...messages].map(([handle, text]) => [handle, { toString: () => text }]));
   const value = ({ k, v }: Collected): unknown => {
-    if (k !== 'm') return k === 'u' ? undefined : v;
-    const handle = v as number;
-    const text = messages[handle];
-    if (text !== undefined && !made.has(handle)) made.set(handle, { toString: () => text });
-    return made.get(handle);
+    if (k === 'm') return made.get(v as number);
+    return k === 'u' ? undefined : v;
   };
   const { data, maps } = parsed;
   return { returnValue: value(data.r), msg: value(data.m), mapUpdates: maps };

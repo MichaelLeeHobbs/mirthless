@@ -246,4 +246,24 @@ describe('results (host from script)', () => {
     expect(String(value.returnValue)).toBe(HL7.replace('PID|1', 'PID|2'));
     expect(value.msg).toBe(value.returnValue);
   });
+
+  it('hands the message back as one object when the script returns it by its other name', async () => {
+    const value = await run("tmp.set('PID.1', '2'); return tmp;");
+
+    expect(String(value.returnValue)).toBe(HL7.replace('PID|1', 'PID|2'));
+    expect(value.msg).toBe(value.returnValue);
+  });
+
+  it.each([
+    ['whose handle is another one at each look', "var looks = 0; return { __hl7Proxy: true, get __handle() { looks += 1; return looks < 3 ? 1 : 'constructor'; } };"],
+    ['written as the result is made', "Object.prototype.toJSON = function () { return this.k === 'm' ? { k: 'm', v: 'constructor' } : this; }; return msg;"],
+    ['named by a list', "Object.prototype.toJSON = function () { return this.k === 'm' ? { k: 'm', v: ['constructor'] } : this; }; return msg;"],
+  ])('takes no message of the host for a made-up one %s', async (_, code) => {
+    expect((await run(code)).returnValue).toBeUndefined();
+  });
+
+  it('gives a script the received text only as text', async () => {
+    const result = await new VmSandboxExecutor().execute({ code: 'return typeof rawData;' }, createSandboxContext('', Object as never), { timeout: 10_000 });
+    expect(result.ok ? result.value.returnValue : result.error.message).toBe('A script takes the received message as text');
+  });
 });

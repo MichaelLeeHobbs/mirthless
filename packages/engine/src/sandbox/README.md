@@ -27,7 +27,8 @@ host-`globalThis`):
 
 1. **Data** (`msg`, `tmp`, all maps, `sourceMap`, `configMap`) is injected by
    `JSON.stringify` on the host and `JSON.parse` **inside** the context. Plain data
-   crosses as a string; the objects are rebuilt in-realm.
+   crosses as a string; the objects are rebuilt in-realm. `rawData` is set as a string of its own, so that a large
+   one is not read as JSON; `scriptInput` refuses anything else there.
 2. **Bridge functions** (`logger`, `parseHL7`, `createACK`, `$`, `$c`, `$co`, `$r`, `$g`, `$gc`, `$s`, `$cfg`,
    `httpFetch`/`dbQuery`/`routeMessage`/`getResource`, `destinationSet`, and the HL7
    message proxy) are re-implemented as sandbox-realm functions by a bootstrap
@@ -53,7 +54,7 @@ host-`globalThis`):
    any argument that is not a primitive ("Bridge arguments must be primitive values").
 6. **Results leave as JSON text.** The script's return value and its maps are
    serialized inside the sandbox (`__collect`) and parsed on the host, so the host
-   never touches a sandbox object, getter or Proxy. A result JSON cannot hold is a
+   never touches a sandbox object, getter or Proxy. A parsed message is named there by its handle, which a script can forge: the host looks it up in a `Map` of the messages of this run, never as a property of an object. A result JSON cannot hold is a
    script error. A thrown value is reduced in the sandbox to its message string and whether it is the error of a call the host refused for good (D-468);
    the host reads nothing from it but an own `message` data property.
 7. **An error a script made is read without running its code.** Node writes `code` on the timeout error it makes in the sandbox realm, after the watchdog has stopped, so a setter for `code` on the error's prototype chain would run with nothing to stop it, and one that throws aborts the process, from a worker thread too. The bootstrap defines `Error.prototype.code` as a writable, non-configurable data property before any user code, so the write ends there. Timed calls pass `displayErrors: false`, because Node otherwise reads and writes `stack` on any other error that leaves the context. The host never uses `instanceof` on what it catches (a Proxy's `getPrototypeOf` trap). The server's unhandled-rejection handler reads only an own `message` of a reason that is not the host's (`isHostValue`, `thrownText` in `sandbox-value.ts`), and the Test run's worker reports what a script left unhandled as that text and ends. Covered by `__tests__/hostile-error-properties.test.ts`, which runs the scripts in child processes (D-329).

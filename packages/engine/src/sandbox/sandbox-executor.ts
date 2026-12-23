@@ -1,5 +1,6 @@
 // Security model (./README.md): no host-realm object or function ever reaches user code, and
-// host code never touches a sandbox object. Data enters as JSON parsed inside the context;
+// host code never touches a sandbox object. Data enters as JSON parsed inside the context, and the
+// received text as a string;
 // bridges are sandbox-realm wrappers around one host dispatch that takes and returns only
 // primitives; results leave as one JSON string made inside the sandbox, under the timeout.
 
@@ -266,10 +267,9 @@ function member(name: string, json: string | undefined): string {
 /** The payload as JSON, and `rawData` beside it: as a string of its own, a large one is not escaped and read again. */
 function buildPayload(state: HostBridgeState, input: ScriptInput, builds: 'msg' | 'tmp', errToken: string): { readonly json: string; readonly rawData: string } {
   const read = (value: ScriptValue): Given => ('text' in value ? given(state, readScriptText(value.text)) : { kind: 'data', json: value.json });
-  const parsed = 'text' in input.msg ? readScriptText(input.msg.text) : undefined;
-  const msg = 'text' in input.msg ? given(state, parsed) : read(input.msg);
+  const msg = read(input.msg);
   // One parsed message under both names, so a change of either is one of both. Data is given twice.
-  const tmp = input.tmp ? read(input.tmp) : msg.kind === 'data' ? msg : given(state, parsed);
+  const tmp = input.tmp ? read(input.tmp) : msg;
   const head: SandboxPayload = {
     errToken,
     msgKind: msg.kind,
@@ -841,7 +841,7 @@ function collect(contextObj: vm.Context, options: ExecutionOptions, state: HostB
   const json = runTimed('__collect()', contextObj, limitFromNow(options));
   if (typeof json !== 'string') throw new Error('Script result could not be read');
   const text = (handle: number): string => (state.x12Handles.get(handle) ?? getHl7(state, handle)).toString();
-  return { json, messages: Object.fromEntries([...state.named].map((handle) => [handle, text(handle)])) };
+  return { json, messages: new Map([...state.named].map((handle) => [handle, text(handle)])) };
 }
 
 /**
