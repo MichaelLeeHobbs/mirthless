@@ -55,7 +55,8 @@ export interface MapperStep {
   readonly replacements?: ReadonlyArray<readonly [string, string]>;
   readonly scope?: 'CONNECTOR' | 'CHANNEL' | 'GLOBAL_CHANNEL' | 'GLOBAL' | 'RESPONSE';
 }
-export type Step = ScriptStep | MapperStep;
+export interface MessageBuilderStep extends Omit<MapperStep, 'variable' | 'scope'> { readonly segment: string }
+export type Step = ScriptStep | MapperStep | MessageBuilderStep;
 export interface Rule { readonly name: string; readonly script: string; readonly operator?: 'NONE' | 'AND' | 'OR' }
 
 function step(s: Step, i: number): string {
@@ -63,7 +64,9 @@ function step(s: Step, i: number): string {
   if ('script' in s) return `<com.mirth.connect.plugins.javascriptstep.JavaScriptStep version="${V}">${head}<script>${esc(s.script)}</script></com.mirth.connect.plugins.javascriptstep.JavaScriptStep>`;
   const pair = 'org.apache.commons.lang3.tuple.ImmutablePair';
   const replacements = (s.replacements ?? []).map(([from, to]) => `<${pair}><left>${esc(from)}</left><right>${esc(to)}</right></${pair}>`).join('');
-  return `<com.mirth.connect.plugins.mapper.MapperStep version="${V}">${head}<variable>${esc(s.variable)}</variable><mapping>${esc(s.mapping)}</mapping><defaultValue>${esc(s.defaultValue ?? '')}</defaultValue><replacements>${replacements}</replacements><scope>${s.scope ?? 'CHANNEL'}</scope></com.mirth.connect.plugins.mapper.MapperStep>`;
+  const value = `<mapping>${esc(s.mapping)}</mapping><defaultValue>${esc(s.defaultValue ?? '')}</defaultValue><replacements>${replacements}</replacements>`;
+  if ('segment' in s) return `<com.mirth.connect.plugins.messagebuilder.MessageBuilderStep version="${V}">${head}<messageSegment>${esc(s.segment)}</messageSegment>${value}</com.mirth.connect.plugins.messagebuilder.MessageBuilderStep>`;
+  return `<com.mirth.connect.plugins.mapper.MapperStep version="${V}">${head}<variable>${esc(s.variable)}</variable>${value}<scope>${s.scope ?? 'CHANNEL'}</scope></com.mirth.connect.plugins.mapper.MapperStep>`;
 }
 
 function steps(list: readonly Step[]): string {
