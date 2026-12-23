@@ -160,4 +160,9 @@ describe('prepare', () => {
     expect(result.sql).toBe('UPDATE t SET a = ?, b = ? WHERE a <> ? AND c = ?');
     expect(result.params).toEqual([1, 2, 1, null]);
   });
+
+  it('writes @p1 in named style, with one number for a repeated name', () => {
+    const result = prepare('UPDATE t SET a = ${x}, b = ${y} WHERE a <> ${x}', { x: 1, y: 2 }, 'named');
+    expect(result).toEqual({ sql: 'UPDATE t SET a = @p1, b = @p2 WHERE a <> @p1', params: [1, 2] });
+  });
 });

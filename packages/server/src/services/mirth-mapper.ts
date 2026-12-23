@@ -27,7 +27,7 @@ function hl7View(transformer: Record<string, unknown>, side: Side): MessageView 
   const settings = getNestedRecord(getNestedRecord(transformer, `${side}Properties`) ?? {}, 'serializationProperties') ?? {};
   if (getBoolean(settings, 'useStrictParser', false)) return { kind: 'unreadable', why: 'reads an HL7 message that Mirth\'s strict parser gives other names' };
   if (!getBoolean(settings, 'handleRepetitions', true)) return { kind: 'unreadable', why: 'reads an HL7 message whose repetitions Mirth leaves in one value' };
-  return { kind: 'hl7' };
+  return { kind: 'hl7', hasSubcomponents: getBoolean(settings, 'handleSubcomponents', true) };
 }
 
 function messageView(transformer: Record<string, unknown>, mirthType: string, reading: StepReading): MessageView {

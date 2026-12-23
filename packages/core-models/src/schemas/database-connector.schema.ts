@@ -12,7 +12,7 @@ import {
 } from './connector-property-fields.js';
 
 /** MariaDB uses `mysql`. */
-export const DATABASE_VENDORS = ['postgresql', 'mysql'] as const;
+export const DATABASE_VENDORS = ['postgresql', 'mysql', 'sqlserver'] as const;
 export type DatabaseVendor = (typeof DATABASE_VENDORS)[number];
 
 /** When the source runs its update query: never, after every row, after each row the pipeline recorded, or once after a poll that recorded every row. */
@@ -21,16 +21,18 @@ export const DATABASE_UPDATE_MODES = ['NEVER', 'ALWAYS', 'ON_SUCCESS', 'ONCE'] a
 export const DATABASE_ROW_FORMATS = ['JSON'] as const;
 
 export function defaultDatabasePort(vendor: string | undefined): number {
+  if (vendor === 'sqlserver') return 1433;
   return vendor === 'mysql' ? 3306 : 5432;
 }
 
-/** A Mirth channel on another database (sqlserver, oracle) keeps its vendor and refuses here, saying which. */
+/** A Mirth channel on another database (oracle) keeps its vendor and refuses here, saying which. */
 const vendor = z.enum(DATABASE_VENDORS, {
-  error: (issue) => `database "${String(issue.input)}" is not supported (PostgreSQL and MySQL are)`,
+  error: (issue) => `database "${String(issue.input)}" is not supported (PostgreSQL, MySQL and SQL Server are)`,
 }).optional();
 
 const connection = {
   vendor,
+  /** For SQL Server also `server\INSTANCE`, whose port the server is asked for. */
   host: trimmedTextSchema,
   port: connectorPortSchema.optional(),
   database: trimmedTextSchema,

@@ -14,9 +14,7 @@ export class SentRows {
 
   /** Whether an earlier poll sent this row. */
   take(key: string): boolean {
-    const left = this.left.get(key) ?? 0;
-    if (left === 0) return false;
-    this.left.set(key, left - 1);
+    if (!takeOne(this.left, key)) return false;
     count(this.seen, key);
     return true;
   }
@@ -36,6 +34,13 @@ export class SentRows {
   }
 }
 
-function count(rows: Map<string, number>, key: string): void {
+export function count(rows: Map<string, number>, key: string): void {
   rows.set(key, (rows.get(key) ?? 0) + 1);
+}
+
+/** Whether there was one. */
+export function takeOne(rows: Map<string, number>, key: string): boolean {
+  const left = rows.get(key) ?? 0;
+  if (left > 0) rows.set(key, left - 1);
+  return left > 0;
 }
