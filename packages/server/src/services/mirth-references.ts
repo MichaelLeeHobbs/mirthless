@@ -33,15 +33,15 @@ const MIRTH_BUILT_INS: ReadonlySet<string> = new Set([
 ]);
 
 /** Filled by their own rule, which the deploy checks, or code, where `${...}` is a template literal. */
-const CHECKED_ELSEWHERE: ReadonlySet<string> = new Set(['script', 'outputPattern', 'fileNameTemplate']);
+const CHECKED_ELSEWHERE: ReadonlySet<string> = new Set(['script', 'outputPattern', 'fileNameTemplate', 'updateQuery']);
 
 // Neither brace inside, so a text of many `${` is read once, not once for each.
 const REFERENCE = /\$(!?)\{([^{}]*)\}/g;
 /** The texts Mirth's template engine also reads `$name` and `#if(...)` in. Not SQL, nor settings that can hold a password. */
 const TEMPLATE_TEXTS: ReadonlySet<string> = new Set(['template', 'subject', 'bodyTemplate', 'attachments']);
 const BARE_OR_DIRECTIVE = /\$!?[A-Za-z_]\w*|#(?:if|elseif|else|end|set|foreach|parse|include|macro|stop|break)\b/g;
-/** A name a script can have put in a map. */
-const VARIABLE = /^[A-Za-z_]\w*$/;
+/** A name a script can have put in a map. Mirth's template engine is set to allow a hyphen in one. */
+const VARIABLE = /^[A-Za-z_][\w-]*$/;
 
 interface Reference {
   readonly text: string;
@@ -75,18 +75,22 @@ export interface ImportedConnector {
 
 /** The built-in names of a setting filled for each message; null for one read once, at deploy. */
 function perMessageValues(connector: ImportedConnector, key: string): readonly string[] | null {
-  if (connector.direction === 'source') return connector.type === 'DATABASE' && key === 'updateQuery' ? [] : null;
+  if (connector.direction === 'source') return null;
   if (key === 'template') return TEMPLATE_VALUES;
   return PER_MESSAGE[connector.type]?.[key] ?? null;
 }
 
 function fillable(reference: Reference, builtIns: readonly string[]): boolean {
   if (reference.quiet) return false;
-  if (builtIns.includes(reference.name)) return true;
-  return VARIABLE.test(reference.name) && !MIRTH_BUILT_INS.has(reference.name);
+  return builtIns.includes(reference.name) || isVariableName(reference.name);
 }
 
-/** SQL is never filled from the configuration map, and only `updateQuery` and a writer's `query` bind parameters. */
+/** A name that Mirth takes from a map, and not from its template engine. */
+export function isVariableName(name: string): boolean {
+  return VARIABLE.test(name) && !MIRTH_BUILT_INS.has(name);
+}
+
+/** SQL is never filled from the configuration map, and only a reader's `updateQuery` and a writer's `query` bind parameters. */
 function isFixedSql(connector: ImportedConnector, key: string): boolean {
   return connector.type === 'DATABASE' && key === 'selectQuery';
 }
@@ -117,7 +121,6 @@ export function referenceWarnings(connector: ImportedConnector, channelName: str
   const unfilled = new Map<string, Set<string>>();
   const refused = new Map<string, Set<string>>();
   const atDeploy = new Map<string, Set<string>>();
-  const noColumn = new Map<string, Set<string>>();
   for (const [key, value] of Object.entries(connector.properties)) {
     if (CHECKED_ELSEWHERE.has(key)) continue;
     for (const text of neverFilled(connector, key, value)) add(unfilled, text, key);
@@ -125,7 +128,6 @@ export function referenceWarnings(connector: ImportedConnector, channelName: str
     for (const reference of references(value)) {
       if (builtIns === null && !isFixedSql(connector, key) && !reference.quiet) add(atDeploy, reference.text, key);
       else if (builtIns !== null && fillable(reference, builtIns)) continue;
-      else if (key === 'updateQuery') add(noColumn, reference.text, key);
       else add(!reference.quiet && REFUSED_UNFILLED[connector.type]?.includes(key) === true ? refused : unfilled, reference.text, key);
     }
   }
@@ -138,9 +140,6 @@ export function referenceWarnings(connector: ImportedConnector, channelName: str
     // SQL is never filled from the configuration map.
     const filled = connector.type === 'DATABASE' ? 'cannot fill, so every send is an error' : 'fills only when it names a configuration map entry, and otherwise every send is an error';
     warnings.push(`${prefix} ${named(refused)}, which GalvaniGraph ${filled}; where Mirth filled it, set a map variable in a script and write it \${name}`);
-  }
-  if (noColumn.size > 0) {
-    warnings.push(`${prefix} ${named(noColumn)}, which is no column of the row, so no row is marked as read; name a column that the query returns`);
   }
   if (connector.type === 'HTTP' && connector.direction === 'destination' && fillsPartOfUrl(connector.properties['url'])) {
     warnings.push(`${prefix} \${...} after the start of its URL, where Mirth puts a value in as it is. GalvaniGraph percent-encodes one from a message in the path or query, and makes the send an error when one in the host holds a /, ? or @: take out encoding that a script does itself, and give a value that holds a host and a path, or several path parts or parameters, a \${...} for each`);

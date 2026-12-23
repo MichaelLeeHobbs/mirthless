@@ -56,10 +56,10 @@ function sender(changed: Changes = {}, options: SenderOptions = {}): MirthConver
   });
 }
 
-function databaseReader(changed: Changes = {}, poll: Changes = {}): MirthConvertResult {
+function databaseReader(changed: Changes = {}, poll: Changes = {}, answer = 'None'): MirthConvertResult {
   return convertChannel({
     transport: 'Database Reader', className: 'jdbc.DatabaseReceiverProperties', transformer: transformer('JSON'),
-    properties: `<pollConnectorProperties version="4.5.0">${xml({ ...POLL, ...poll })}</pollConnectorProperties>${xml({ ...READER, ...changed })}`,
+    properties: `<pollConnectorProperties version="4.5.0">${xml({ ...POLL, ...poll })}</pollConnectorProperties><sourceConnectorProperties version="4.5.0"><responseVariable>${answer}</responseVariable></sourceConnectorProperties>${xml({ ...READER, ...changed })}`,
   });
 }
 
@@ -239,6 +239,53 @@ describe('a Database Reader', () => {
     expectWarned(databaseReader({}, { pollOnStart: 'true' }), 'polls as soon as it starts');
     expectWarned(databaseReader({}, { pollingType: 'interval', pollOnStart: null }), 'polls as soon as it starts');
     expect(databaseReader({}, { pollOnStart: null }).warnings).toEqual([]);
+  });
+
+  describe('that marks its rows (#725)', () => {
+    const marking = (select: string, update: string, answer?: string): readonly string[] =>
+      databaseReader({ select, update, updateMode: '3' }, {}, answer).warnings;
+    const MARK = 'UPDATE t SET done = 1 WHERE id = ${id}';
+    const NOTE = 'UPDATE t SET note = ${note} WHERE id = ${ID}';
+
+    it.each([
+      ['a column', 'SELECT id FROM t', MARK],
+      ['a column in another case', 'SELECT o.ID, name FROM t o', MARK],
+      ['what may be a column', 'SELECT * FROM t', NOTE],
+      ['a name with a hyphen', 'SELECT * FROM t', 'UPDATE t SET done = 1 WHERE id = ${patient-id}'],
+      ['a column that has the name of a Mirth value', 'SELECT id, created AS date FROM t', 'UPDATE t SET seen = ${date} WHERE id = ${id}'],
+    ])('by %s imports without a warning', (_what, select, update) => {
+      expect(marking(select, update)).toEqual([]);
+    });
+
+    it('by a name that is no column names it, and says what the row needs to be marked', () => {
+      expect(marking('SELECT id, name FROM t WHERE note IS NULL', NOTE)).toEqual([
+        expect.stringMatching(/Database Reader names \$\{note\} in its update statement, which its query does not return.*maps that scripts set.*configuration map.*a filtered one too/),
+      ]);
+    });
+
+    it('says that no variable can be bound when the channel answers before it processes', () => {
+      expect(marking('SELECT id FROM t', NOTE, 'Auto-generate (Before processing)')).toEqual([
+        expect.stringMatching(/\$\{note\}.*answers on receipt.*no row is marked as read/),
+      ]);
+    });
+
+    it('says to choose another response too, before a script variable can take the place of a name only Mirth fills', () => {
+      expect(marking('SELECT * FROM t', 'UPDATE t SET seen = ${SYSTIME} WHERE id = ${id}', 'Auto-generate (Before processing)')).toEqual([
+        expect.stringMatching(/names \$\{SYSTIME\}.*answers on receipt.*choose another response, then set a map variable/),
+      ]);
+    });
+
+    it.each(['${message.rawData}', "${date.get('yyyy')}", '${SYSTIME}'])('by %s, which only Mirth fills, says that no row is marked', (reference) => {
+      for (const select of ['SELECT id FROM t', 'SELECT * FROM t']) {
+        const warnings = marking(select, `UPDATE t SET note = ${reference} WHERE id = \${id}`);
+        expect(warnings).toEqual([expect.stringContaining(`names ${reference} in its update statement, which GalvaniGraph cannot fill`)]);
+        expect(warnings[0]).toContain('no row is marked as read');
+      }
+    });
+
+    it('says nothing of a statement that never runs', () => {
+      expect(databaseReader({ select: 'SELECT id FROM t', update: NOTE, updateMode: '1' }).warnings).toEqual([]);
+    });
   });
 });
 

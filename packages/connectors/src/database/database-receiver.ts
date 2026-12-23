@@ -1,11 +1,12 @@
 import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
-import { dispatchFailure } from '../base.js';
+import { dispatchFailure, variableNames } from '../base.js';
 import { toPoolConfig, type DatabasePool, type TxQuery } from './connection-pool.js';
 import { appendLockClause, unheldRowsReason, withSkippedRows } from './lock-clause.js';
 import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
+import { namesNotInRow, updateValues, type RowVariables } from './update-values.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { PollBackoff } from '../retry-wait.js';
 
@@ -73,6 +74,12 @@ interface PolledRow {
   readonly content: string;
 }
 
+interface DispatchedRow {
+  /** The pipeline has the message. */
+  readonly recorded: boolean;
+  readonly variables: RowVariables;
+}
+
 export class DatabaseReceiver implements SourceConnectorRuntime {
   private readonly config: DatabaseReceiverConfig;
   private readonly openPool: () => DatabasePool;
@@ -86,12 +93,15 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private cycle: { readonly session: Session; readonly ended: Promise<void> } | null = null;
   private readonly unmarked = new UnmarkedRows();
   private readonly claimQuery: string;
+  /** What marking a row needs, from the row or its message. */
+  private readonly updateNames: readonly string[];
 
   constructor(config: DatabaseReceiverConfig, pool?: DatabasePool, logger?: ConnectorLogger) {
     this.config = config;
     this.backoff = new PollBackoff(config.pollingIntervalMs);
     this.openPool = (): DatabasePool => pool ?? createPool(this.vendor);
     this.claimQuery = appendLockClause(config.selectQuery, this.vendor);
+    this.updateNames = config.updateMode === UPDATE_MODE.NEVER ? [] : variableNames([config.updateQuery]);
     this.logger = logger ?? createConnectorLogger('DATABASE');
   }
 
@@ -318,11 +328,10 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       if (!session.live) return;
       const content = JSON.stringify(row);
       const key = rowKey(content);
-      const left = unmarked.get(key) ?? 0;
-      const known = left > 0;
-      if (known) unmarked.set(key, left - 1);
-      const recorded = known || await this.dispatchRow(session, { row, content });
-      const entry: TakenRow = { row, key, recorded, known, marked: false };
+      const earlier = unmarked.get(key) ?? [];
+      const known = earlier.length > 0;
+      const dispatched = known ? { recorded: true, variables: earlier.shift() } : await this.dispatchRow(session, { row, content });
+      const entry: TakenRow = { row, key, ...dispatched, known, marked: false };
       taken.push(entry);
       entry.marked = await this.ackRow(tx, entry);
     }
@@ -343,13 +352,14 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   }
 
   /**
-   * Whether the pipeline RECORDED the message, which decides the ack. One recorded with an ERROR
-   * status can be reprocessed from the store; leaving its row unacked would deliver it again to
-   * every healthy destination on every poll.
+   * `recorded` decides the ack. A message recorded with an ERROR status can be reprocessed from the
+   * store; leaving its row unacked would deliver it again to every healthy destination on every poll.
    */
-  private async dispatchRow(session: Session, { row, content }: PolledRow): Promise<boolean> {
+  private async dispatchRow(session: Session, { row, content }: PolledRow): Promise<DispatchedRow> {
+    const wanted = namesNotInRow(row, this.updateNames);
     const raw: RawMessage = {
       content,
+      ...(wanted.length === 0 ? {} : { variablesWanted: wanted }),
       sourceMap: {
         database: this.config.database,
         host: this.config.host,
@@ -363,19 +373,19 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     if (failure !== null) {
       this.logger.error(errorInfo(failure), 'Database row dispatch failed');
     }
-    return result.ok;
+    return { recorded: result.ok, variables: result.ok ? result.value.variables : {} };
   }
 
   /** Whether the row is marked processed. */
-  private async ackRow(tx: TxQuery, { row, recorded }: TakenRow): Promise<boolean> {
+  private async ackRow(tx: TxQuery, { row, recorded, variables }: TakenRow): Promise<boolean> {
     if (this.config.updateMode === UPDATE_MODE.ON_SUCCESS && !recorded) return false;
 
     // A failed statement aborts a PostgreSQL transaction, and COMMIT then rolls back the acks
     // of rows already dispatched. The savepoint confines the failure to this row.
     await tx.query('SAVEPOINT ack_row', []);
     try {
-      const missing = (name: string): Error => new Error(`The row has no column "${name}", which updateQuery names`);
-      const { sql, params } = prepare(this.config.updateQuery, row, missing, placeholderStyle(this.vendor));
+      const missing = (name: string): Error => new Error(`updateQuery names "${name}", which can be no column`);
+      const { sql, params } = prepare(this.config.updateQuery, updateValues(this.updateNames, row, variables), missing, placeholderStyle(this.vendor));
       await tx.query(sql, params);
       await tx.query('RELEASE SAVEPOINT ack_row', []);
       return true;
