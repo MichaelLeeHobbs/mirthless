@@ -10,6 +10,7 @@ describeIntegration('MSG-EXP-01: an export holds the messages that the message l
   let MessageQueryService: typeof import('../../src/services/message-query.service.js').MessageQueryService;
   let MessageExportService: typeof import('../../src/services/message-export.service.js').MessageExportService;
   const channelId = randomUUID();
+  const otherId = randomUUID();
 
   beforeAll(async () => {
     mods = await loadServerModules();
@@ -17,7 +18,9 @@ describeIntegration('MSG-EXP-01: an export holds the messages that the message l
     ({ MessageExportService } = await import('../../src/services/message-export.service.js'));
     const { db, schema } = mods;
     await db.insert(schema.messages).values([1, 2, 3].map((id) => ({ id, channelId, serverId: 'itest', receivedAt: new Date(at(id)) })));
+    await db.insert(schema.messages).values({ id: 1, channelId: otherId, serverId: 'itest', receivedAt: new Date(at(1)) });
     await db.insert(schema.connectorMessages).values([
+      { channelId: otherId, messageId: 1, metaDataId: 1, connectorName: 'To lab', status: 'ERROR' },
       { channelId, messageId: 1, metaDataId: 0, connectorName: 'Source', status: 'TRANSFORMED' },
       { channelId, messageId: 2, metaDataId: 0, connectorName: 'Source', status: 'TRANSFORMED' },
       { channelId, messageId: 2, metaDataId: 1, connectorName: 'To lab', status: 'SENT' },
@@ -27,12 +30,14 @@ describeIntegration('MSG-EXP-01: an export holds the messages that the message l
     await db.insert(schema.messageContent).values(['ALPHA', 'BETA', 'BETA'].map((content, i) => ({
       channelId, messageId: i + 1, metaDataId: 0, contentType: CONTENT_TYPE.RAW, content, dataType: 'RAW',
     })));
+    await db.insert(schema.messageContent).values({ channelId: otherId, messageId: 1, metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'BETA', dataType: 'RAW' });
+    unwrap(await mods.MessageService.storeCustomMetadata(otherId, 3, 0, { MRN: '42' }));
     unwrap(await mods.MessageService.storeCustomMetadata(channelId, 1, 0, { MRN: '42' }));
     unwrap(await mods.MessageService.storeCustomMetadata(channelId, 2, 0, { MRN: '43' }));
   });
 
   afterAll(async () => {
-    if (mods) await deleteTestChannel(mods, channelId);
+    if (mods) for (const id of [channelId, otherId]) await deleteTestChannel(mods, id);
     await mods?.pool.end();
   });
 

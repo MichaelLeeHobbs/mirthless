@@ -1,4 +1,7 @@
-import { MAX_ASSIGNMENTS_PER_USER, SET_CHANNEL_GROUPS_MAX } from '@galvanigraph/core-models';
+import {
+  MAX_ASSIGNMENTS_PER_USER, MESSAGE_EXPORT_MAX, MESSAGE_FILTER_TEXT_MAX, MESSAGE_PAGE_DEFAULT, MESSAGE_PAGE_MAX,
+  METADATA_COLUMN_NAME_MAX, SET_CHANNEL_GROUPS_MAX,
+} from '@galvanigraph/core-models';
 
 interface OpenAPISpec {
   readonly openapi: string;
@@ -62,9 +65,9 @@ const messageFilterParameters = [
   { name: 'receivedTo', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'Received at or before' },
   { name: 'metaDataId', in: 'query', schema: { type: 'integer' }, description: 'The connector: 0 is the source' },
   { name: 'messageId', in: 'query', schema: { type: 'integer' }, description: 'Message ID' },
-  { name: 'contentSearch', in: 'query', schema: { type: 'string', maxLength: 500 }, description: 'A text in the stored content' },
-  { name: 'metaDataColumn', in: 'query', schema: { type: 'string', maxLength: 255 }, description: 'A custom metadata column that the message has' },
-  { name: 'metaDataValue', in: 'query', schema: { type: 'string', maxLength: 500 }, description: 'The value of metaDataColumn' },
+  { name: 'contentSearch', in: 'query', schema: { type: 'string', maxLength: MESSAGE_FILTER_TEXT_MAX }, description: 'A text in the stored content' },
+  { name: 'metaDataColumn', in: 'query', schema: { type: 'string', maxLength: METADATA_COLUMN_NAME_MAX }, description: 'A custom metadata column that the message has' },
+  { name: 'metaDataValue', in: 'query', schema: { type: 'string', maxLength: MESSAGE_FILTER_TEXT_MAX }, description: 'The value of metaDataColumn' },
 ];
 
 export function generateOpenAPISpec(): OpenAPISpec {
@@ -538,8 +541,10 @@ export function generateOpenAPISpec(): OpenAPISpec {
           parameters: [
             { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
             ...messageFilterParameters,
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 25, maximum: 100 }, description: 'Page size' },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: MESSAGE_PAGE_DEFAULT, maximum: MESSAGE_PAGE_MAX }, description: 'Page size' },
             { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 }, description: 'Page offset' },
+            { name: 'sort', in: 'query', schema: { type: 'string', enum: ['receivedAt', 'messageId'], default: 'receivedAt' }, description: 'What the list is ordered by' },
+            { name: 'sortDir', in: 'query', schema: { type: 'string', enum: ['asc', 'desc'], default: 'desc' }, description: 'The direction of the order' },
           ],
           responses: {
             '200': successResponse('Message search results', {
@@ -549,6 +554,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
                 total: { type: 'integer' },
               },
             }),
+            '400': openApiErrorResponse('A filter is not valid, or a metaDataValue has no metaDataColumn'),
             '401': openApiErrorResponse('Not authenticated'),
             '404': openApiErrorResponse('Channel not found'),
           },
@@ -566,7 +572,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             { name: 'format', in: 'query', schema: { type: 'string', enum: ['csv', 'json'], default: 'csv' } },
             ...messageFilterParameters,
             { name: 'includeContent', in: 'query', schema: { type: 'boolean', default: false }, description: 'Add the received content' },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 10000, maximum: 10000 }, description: 'The newest so many messages' },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: MESSAGE_EXPORT_MAX, maximum: MESSAGE_EXPORT_MAX }, description: 'The newest so many messages' },
           ],
           responses: {
             '200': { description: 'The file' },
