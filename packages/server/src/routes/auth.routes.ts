@@ -12,6 +12,8 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
+const reauthenticateSchema = z.object({ password: z.string().min(1, 'Password is required') });
+
 const router: IRouter = Router();
 
 // Login reads its body only after the limiter.
@@ -19,6 +21,9 @@ router.post('/login', authRateLimiter, authJsonBody, validate({ body: loginSchem
 
 // Refresh reads a cookie, so it has no body to validate.
 router.post('/refresh', refreshRateLimiter, AuthController.refresh);
+
+// No limiter: a wrong password counts towards the account's lock, as in POST /users/me/password.
+router.post('/reauthenticate', authenticate, authJsonBody, validate({ body: reauthenticateSchema }), AuthController.reauthenticate);
 
 router.post('/logout', authenticate, AuthController.logout);
 

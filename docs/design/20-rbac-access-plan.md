@@ -482,7 +482,6 @@ Deferred:
 | Group-owned system objects and scoping the engine bridges | A site needs channel writers kept out of other departments' data through code |
 | A per-key activity tab | A site runs more than 20 keys |
 | Splitting `messages:export` | The privacy officer asks to grant viewing without bulk export |
-| Re-authentication for grant changes | #140 lands |
 | A reprocess fan-out warning | An incident report names a reprocess that reached a channel the user couldn't see |
 | The two-person write/deploy claim | #225 lands |
 | A per-writer test-run slot | A report of one scoped writer blocking test runs for others |
