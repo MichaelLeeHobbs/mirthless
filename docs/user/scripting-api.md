@@ -98,10 +98,27 @@ The spaces around a field's text are left out, except in JSON and in an XML attr
 | Global | Type | Description |
 |---|---|---|
 | `msg` | object/string | The inbound message. HL7v2 is auto-parsed to an HL7 message object (see below); otherwise the parsed/raw value. Mutations persist to later stages. |
-| `tmp` | object/string | The outbound message being built. Defaults to `msg`. |
+| `tmp` | object/string | In a filter or transformer with an [outbound template](#outbound-templates), the message made from it. Everywhere else it is `msg`. |
 | `rawData` | string | The original raw content string. |
 
 A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
+
+### Outbound templates
+
+A source or destination transformer that builds another message, instead of changing the one it got, has an **Outbound Template**: the text of the message to make, and its **Outbound Data Type**. For each message `tmp` starts as that template, parsed in that data type, and the steps fill it from `msg`:
+
+```js
+tmp.set('MSH.10', msg.get('MSH.10'));
+tmp.set('PID.3', msg.getRaw('PID.3'));
+```
+
+- What goes out is `tmp` as the steps leave it, also when no step touches it or there is no step at all, and also after a `return` without a value. Returning a string or an object replaces it. Changes to `msg` do not go out.
+- It is written in the outbound data type, so an HL7 template gets `\r` between its segments.
+- What a source transformer makes is what every destination gets as `msg`, in the outbound data type, and the postprocessor too. What a destination transformer makes is what that destination sends. A response transformer reads the answer in the channel's inbound data type, as without a template.
+- A filter sees `tmp` too, but the transformer starts from the template again.
+- A template that is not valid in its data type stops the channel from deploying, with the reason.
+
+Without a template, or with a blank one, `tmp` is `msg`, the changed `msg` goes out in the type it came in, and the outbound data type is not used: GalvaniGraph does not convert a message to another type by itself.
 
 ### When a response transformer runs
 

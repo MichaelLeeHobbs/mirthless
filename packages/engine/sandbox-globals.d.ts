@@ -36,7 +36,7 @@ interface SandboxLogger {
 
 /** Current message being processed. Type depends on inbound data type. */
 declare var msg: unknown;
-/** The outbound message being built. Type depends on the data type. */
+/** The message made from the transformer's outbound template, or `msg` when it has none. */
 declare var tmp: unknown;
 /** Destinations this message goes to. Source filter and transformer only. */
 declare var destinationSet: {
