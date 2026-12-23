@@ -1,42 +1,16 @@
 // Mirth filter rules and transformer steps, response transformers included.
 
 import { builtDataType, type ChannelExportEntry } from '@galvanigraph/core-models';
-import { isPlainObject, type Result } from '@galvanigraph/core-util';
+import type { Result } from '@galvanigraph/core-util';
 import { compileTransformerStepsToScript } from '@galvanigraph/engine';
-import { convertMapper, messageViews, settingsText, type StepFields, type StepReading } from './mirth-mapper.js';
-import { convertMessageBuilder } from './mirth-message-builder.js';
+import { failingScript, ruleType, scriptElements, stepType, type ScriptElement } from './mirth-elements.js';
+import { TYPE_NAMES, iteratorRuleScript, iteratorSettingsText, iteratorStepScript, ownScripts } from './mirth-iterator.js';
+import { convertMapper, messageViews, noFields, settingsText, type StepFields, type StepReading } from './mirth-mapper.js';
+import { convertMessageBuilder, type BuilderContext } from './mirth-message-builder.js';
 import { dataTypes, hasOutboundTemplate, responseTemplate, templateText } from './mirth-outbound.js';
-import { getBoolean, getNestedRecord, getNumber, getString, toRecordList } from './mirth-xml.js';
+import { getBoolean, getNestedRecord, getString } from './mirth-xml.js';
 
 type TransformerStep = ChannelExportEntry['transformers'][number]['steps'][number];
-
-interface ScriptElement {
-  /** Mirth 3.4+ element class without its package (`JavaScriptStep`); null for the 3.x `<step>` form. */
-  readonly className: string | null;
-  readonly node: Record<string, unknown>;
-}
-
-/**
- * Filter rules and transformer steps. Mirth 3.4+ lists them under `<elements>`,
- * one child per element named by its class
- * (`com.mirth.connect.plugins.javascriptstep.JavaScriptStep`). Earlier versions
- * use `<steps><step>` and `<rules><rule>` with a `<type>` child.
- */
-export function scriptElements(container: Record<string, unknown>, legacyKey: 'steps' | 'rules', legacyChild: 'step' | 'rule'): readonly ScriptElement[] {
-  const elements = container['elements'];
-  if (isPlainObject(elements)) {
-    const result: ScriptElement[] = [];
-    for (const [key, value] of Object.entries(elements)) {
-      if (key.startsWith('@_')) continue;
-      const className = key.slice(key.lastIndexOf('.') + 1);
-      for (const node of toRecordList(value)) result.push({ className, node });
-    }
-    return result.sort((a, b) => getNumber(a.node, 'sequenceNumber', 0) - getNumber(b.node, 'sequenceNumber', 0));
-  }
-  const legacy = container[legacyKey] ?? container[legacyChild];
-  const list = isPlainObject(legacy) ? toRecordList(legacy[legacyChild]) : toRecordList(legacy);
-  return list.map((node) => ({ className: null, node }));
-}
 
 /** Mirth 3.x/4.x: <filter> is a sibling of <transformer>. Older exports nest it. */
 export function filterOf(connector: Record<string, unknown>): Record<string, unknown> | null {
@@ -50,21 +24,12 @@ export function transforms(destination: Record<string, unknown>): boolean {
   return inbound !== outbound || hasOutboundTemplate(destination) || scriptElements(transformer, 'steps', 'step').some(({ node }) => getBoolean(node, 'enabled', true));
 }
 
-function mapTransformerStepType(type: string | null): string {
-  if (!type) return 'JAVASCRIPT';
-  const upper = type.toUpperCase().replace(/\s+/g, '_');
-  if (upper.includes('JAVASCRIPT') || upper === 'STEP_BUILDER') return 'JAVASCRIPT';
-  if (upper.includes('MAPPER') || upper === 'MAPPER') return 'MAPPER';
-  if (upper.includes('MESSAGE_BUILDER') || upper === 'MESSAGEBUILDERSTEP') return 'MESSAGE_BUILDER';
-  return upper;
-}
-
-function plainStep({ className, node }: ScriptElement): TransformerStep {
-  const type = mapTransformerStepType(className ?? getString(node, 'type'));
+function plainStep(element: ScriptElement): TransformerStep {
+  const { node } = element;
   return {
     enabled: getBoolean(node, 'enabled', true),
     name: getString(node, 'name'),
-    type,
+    type: stepType(element),
     script: getString(node, 'script'),
     sourceField: null,
     targetField: null,
@@ -74,52 +39,71 @@ function plainStep({ className, node }: ScriptElement): TransformerStep {
   };
 }
 
-/** In the place of a step with no equivalent, so that it fails on every message instead of being skipped (D-207). `settings` is what someone needs to rewrite it. */
-function failing(step: TransformerStep, what: string, settings = ''): TransformerStep {
-  const comment = settings === '' ? '' : `\n// In Mirth:\n${settings.split(/\r\n|[\n\r\u2028\u2029]/).map((line) => `//   ${line}`).join('\n')}`;
-  return { ...step, type: 'JAVASCRIPT', script: `throw new Error(${JSON.stringify(`Not imported from Mirth: ${what}. Rewrite it here.`)});${comment}` };
+function failing(step: TransformerStep, what: string, settings?: string): TransformerStep {
+  return { ...step, type: 'JAVASCRIPT', script: failingScript(what, settings) };
 }
 
 export interface ConvertedSteps {
   readonly steps: readonly TransformerStep[];
   /** The enabled ones with no equivalent, and why: `the step "Id" (Mapper), which ...`. */
   readonly refused: ReadonlyMap<TransformerStep, string>;
-  /** Those whose script the import wrote. */
-  readonly generated: ReadonlySet<TransformerStep>;
+  /** Those whose script the import wrote, each with what in it someone wrote. */
+  readonly generated: ReadonlyMap<TransformerStep, string>;
 }
 
-const FIELD_STEPS = { MAPPER: 'Mapper', MESSAGE_BUILDER: 'Message Builder' } as const;
+type ConvertedType = 'MAPPER' | 'MESSAGE_BUILDER' | 'ITERATOR';
 
-function isFieldStep(type: string): type is keyof typeof FIELD_STEPS {
-  return Object.hasOwn(FIELD_STEPS, type);
+function isConverted(type: string): type is ConvertedType {
+  return type === 'MAPPER' || type === 'MESSAGE_BUILDER' || type === 'ITERATOR';
+}
+
+function cannotRun(kind: 'step' | 'rule', name: string, type: ConvertedType, why: string): string {
+  return `the ${kind} "${name}" (${TYPE_NAMES[type] ?? type}), which GalvaniGraph cannot run: ${why}`;
+}
+
+function iteratorStep(node: Record<string, unknown>, context: BuilderContext): StepFields | string {
+  const made = iteratorStepScript(node, context);
+  return typeof made === 'string' ? made : { ...noFields, type: 'JAVASCRIPT', script: made.script };
 }
 
 export function transformerSteps(transformer: Record<string, unknown>, reading: StepReading): ConvertedSteps {
   const views = messageViews(transformer, reading);
   const asScript = reading.of === 'response';
-  const convert = (type: keyof typeof FIELD_STEPS, node: Record<string, unknown>, name: string): StepFields | string => (type === 'MAPPER'
-    ? convertMapper(node, views, asScript)
-    : convertMessageBuilder(node, { transformer, views, dataType: reading.dataType, name, asScript }));
+  const convert = (type: ConvertedType, node: Record<string, unknown>, name: string): StepFields | string => {
+    if (type === 'MAPPER') return convertMapper(node, views, asScript);
+    return (type === 'ITERATOR' ? iteratorStep : convertMessageBuilder)(node, { transformer, views, dataType: reading.dataType, name, asScript });
+  };
   const refused = new Map<TransformerStep, string>();
-  const generated = new Set<TransformerStep>();
+  const generated = new Map<TransformerStep, string>();
   const steps = scriptElements(transformer, 'steps', 'step').map((element) => {
     const step = plainStep(element);
     const { type } = step;
-    if (!isFieldStep(type)) return step;
+    if (!isConverted(type)) return step;
     const name = step.name ?? '';
+    const own = type === 'ITERATOR' ? ownScripts(element.node) : '';
     const converted = convert(type, element.node, name);
     if (typeof converted !== 'string') {
       const made = { ...step, ...converted };
-      generated.add(made);
+      generated.set(made, own);
       return made;
     }
-    const what = `the step "${name}" (${FIELD_STEPS[type]}), which GalvaniGraph cannot run: ${converted}`;
-    const replaced = failing(step, what, settingsText(element.node, type));
-    generated.add(replaced);
+    const what = cannotRun('step', name, type, converted);
+    const replaced = failing(step, what, type === 'ITERATOR' ? iteratorSettingsText(element.node, stepType) : settingsText(element.node, type));
+    generated.set(replaced, own);
     if (step.enabled) refused.set(replaced, what);
     return replaced;
   });
   return { steps, refused, generated };
+}
+
+/** The script of an Iterator rule, and `own` what in it someone wrote; with `refused`, why it only fails. The filter is of the connector whose `transformer` it is. */
+export function iteratorRule(node: Record<string, unknown>, transformer: Record<string, unknown>, reading: StepReading): { readonly script: string; readonly own: string; readonly refused: string | null } {
+  const { msg } = messageViews(transformer, reading);
+  const own = ownScripts(node);
+  const made = iteratorRuleScript(node, { msg, tmp: { kind: 'unreadable', why: 'reads tmp, which a filter does not have here' } });
+  if (typeof made !== 'string') return { script: made.script, own, refused: null };
+  const refused = cannotRun('rule', getString(node, 'name') ?? '', 'ITERATOR', made);
+  return { script: failingScript(refused, iteratorSettingsText(node, ruleType)), own, refused };
 }
 
 function runnable(step: TransformerStep, dataType: string, builtType: string | null = null): boolean {
@@ -135,6 +119,8 @@ export function unrunnableStepWarnings(transformer: ChannelExportEntry['transfor
 
 export interface ResponseTransformer {
   readonly script: string | null;
+  /** What in it someone wrote. */
+  readonly own: string;
   /** Why the channel may not run until someone decides. */
   readonly holds: readonly string[];
   readonly disabledSteps: readonly string[];
@@ -144,7 +130,7 @@ export interface ResponseTransformer {
   readonly hasSample: boolean;
 }
 
-const NO_RESPONSE_TRANSFORMER: ResponseTransformer = { script: null, holds: [], disabledSteps: [], dataTypes: [], hasSample: false };
+const NO_RESPONSE_TRANSFORMER: ResponseTransformer = { script: null, own: '', holds: [], disabledSteps: [], dataTypes: [], hasSample: false };
 
 /** What a Mirth response transformer makes an answer an error, or a delivery, with. */
 const DECIDES_DELIVERY = ['responseStatus', 'throw'] as const;
@@ -161,7 +147,7 @@ function filling(expression: string, steps: readonly TransformerStep[], dataType
 }
 
 /** The enabled steps, each that GalvaniGraph cannot run replaced by one that fails, and why. */
-function answerSteps(converted: ConvertedSteps, dataType: string, of: string): { readonly parts: readonly TransformerStep[]; readonly holds: readonly string[] } {
+function answerSteps(converted: ConvertedSteps, dataType: string, of: string): { readonly parts: readonly TransformerStep[]; readonly own: string; readonly holds: readonly string[] } {
   const enabled = converted.steps.filter((s) => s.enabled);
   const holds = [...converted.refused.values()].map((what) => `${of} has ${what}`);
   const parts = enabled.map((step) => {
@@ -170,9 +156,10 @@ function answerSteps(converted: ConvertedSteps, dataType: string, of: string): {
     holds.push(`${of} has ${what}, which GalvaniGraph cannot run`);
     return failing(step, what);
   });
-  const decides = DECIDES_DELIVERY.filter((word) => enabled.some((step) => !converted.generated.has(step) && new RegExp(`\\b${word}\\b`).test(step.script ?? '')));
+  const own = enabled.map((step) => converted.generated.get(step) ?? step.script ?? '').join('\n');
+  const decides = DECIDES_DELIVERY.filter((word) => new RegExp(`\\b${word}\\b`).test(own));
   if (decides.length > 0) holds.push(`${of} uses ${decides.join(' and ')}, which decides in Mirth whether the message was delivered and cannot here`);
-  return { parts, holds };
+  return { parts, own, holds };
 }
 
 /** `why` is why the template cannot be filled; the steps are carried all the same. */
@@ -188,12 +175,13 @@ export function responseTransformer(destination: Record<string, unknown>, dataTy
   if (!node) return NO_RESPONSE_TRANSFORMER;
   const of = `the response transformer of "${getString(destination, 'name') ?? ''}"`;
   const converted = transformerSteps(node, { dataType, rows: false, of: 'response' });
-  const { parts, holds } = answerSteps(converted, dataType, of);
+  const { parts, own, holds } = answerSteps(converted, dataType, of);
   const text = templateText(node, 'outboundTemplate');
   if (parts.length === 0 && text === null) return NO_RESPONSE_TRANSFORMER;
   const { compiled, why } = answerScript(node, text, parts, dataType);
   return {
     script: compiled.ok ? compiled.value : null,
+    own,
     holds: [...(why === null ? [] : [`${of} makes its answer from an outbound template ${why}`]), ...holds],
     disabledSteps: converted.steps.filter((s) => !s.enabled).map((s) => s.name ?? ''),
     dataTypes: dataTypes(node),

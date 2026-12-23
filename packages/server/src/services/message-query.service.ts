@@ -4,7 +4,7 @@ import { CONTENT_TYPE, type ContentType, type MessageSearchQuery } from '@galvan
 import { db } from '../lib/db.js';
 import { ServiceError } from '../lib/service-error.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
-import { containsPattern } from '../lib/like.js';
+import { messageConditions } from '../lib/message-filter.js';
 import {
   messages,
   connectorMessages,
@@ -91,50 +91,7 @@ export class MessageQueryService {
     filters: MessageSearchQuery,
   ): Promise<Result<MessageSearchResult>> {
     return tryCatch(async () => {
-      const conditions = [eq(messages.channelId, channelId)];
-
-      if (filters.messageId !== undefined) {
-        conditions.push(eq(messages.id, filters.messageId));
-      }
-      if (filters.receivedFrom !== undefined) {
-        conditions.push(sql`${messages.receivedAt} >= ${filters.receivedFrom.toISOString()}`);
-      }
-      if (filters.receivedTo !== undefined) {
-        conditions.push(sql`${messages.receivedAt} <= ${filters.receivedTo.toISOString()}`);
-      }
-
-      const hasConnectorFilter = (filters.status !== undefined && filters.status.length > 0) || filters.metaDataId !== undefined;
-      const hasContentSearch = filters.contentSearch !== undefined && filters.contentSearch.length > 0;
-
-      if (hasConnectorFilter) {
-        const cmConditions = [sql`cm.channel_id = ${channelId}`];
-        if (filters.status !== undefined && filters.status.length > 0) {
-          cmConditions.push(sql`cm.status IN (${sql.join(filters.status.map(s => sql`${s}`), sql`, `)})`);
-        }
-        if (filters.metaDataId !== undefined) {
-          cmConditions.push(sql`cm.meta_data_id = ${filters.metaDataId}`);
-        }
-        const cmWhere = sql.join(cmConditions, sql` AND `);
-        conditions.push(sql`${messages.id} IN (SELECT DISTINCT cm.message_id FROM connector_messages cm WHERE ${cmWhere})`);
-      }
-
-      if (hasContentSearch) {
-        const searchTerm = containsPattern(filters.contentSearch!);
-        conditions.push(
-          sql`${messages.id} IN (SELECT DISTINCT mc.message_id FROM message_content mc WHERE mc.channel_id = ${channelId} AND mc.content_type NOT IN (${CONTENT_TYPE.SCRIPT_LOG}, ${CONTENT_TYPE.HAND_OFF}) AND mc.content ILIKE ${searchTerm})`
-        );
-      }
-
-      if (filters.metaDataColumn !== undefined) {
-        const match = filters.metaDataValue === undefined
-          ? sql`mcm.metadata ? ${filters.metaDataColumn}`
-          : sql`mcm.metadata ->> ${filters.metaDataColumn} = ${filters.metaDataValue}`;
-        conditions.push(
-          sql`${messages.id} IN (SELECT mcm.message_id FROM message_custom_metadata mcm WHERE mcm.channel_id = ${channelId} AND mcm.meta_data_id = 0 AND ${match})`,
-        );
-      }
-
-      const whereClause = and(...conditions);
+      const whereClause = messageConditions(channelId, filters);
 
       const countResult = await db.execute<{ count: string; channel_deleted: boolean }>(sql`
         SELECT COUNT(*) as count, NOT EXISTS (SELECT 1 FROM channels WHERE id = ${channelId} AND deleted_at IS NULL) AS channel_deleted

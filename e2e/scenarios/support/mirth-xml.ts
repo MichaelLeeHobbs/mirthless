@@ -56,17 +56,34 @@ export interface MapperStep {
   readonly scope?: 'CONNECTOR' | 'CHANNEL' | 'GLOBAL_CHANNEL' | 'GLOBAL' | 'RESPONSE';
 }
 export interface MessageBuilderStep extends Omit<MapperStep, 'variable' | 'scope'> { readonly segment: string }
-export type Step = ScriptStep | MapperStep | MessageBuilderStep;
-export interface Rule { readonly name: string; readonly script: string; readonly operator?: 'NONE' | 'AND' | 'OR' }
+type PlainStep = ScriptStep | MapperStep | MessageBuilderStep;
+interface Iterates { readonly name: string; readonly target: string; readonly indexVariable: string }
+export interface IteratorStep extends Iterates { readonly children: readonly PlainStep[] }
+export type Step = PlainStep | IteratorStep;
+interface Operates { readonly operator?: 'NONE' | 'AND' | 'OR' }
+export interface ScriptRule extends Operates { readonly name: string; readonly script: string }
+export interface RuleBuilderRule extends Operates { readonly name: string; readonly field: string; readonly condition: string; readonly values: readonly string[] }
+export interface IteratorRule extends Operates, Iterates { readonly intersectIterations: boolean; readonly children: ReadonlyArray<ScriptRule | RuleBuilderRule> }
+export type Rule = ScriptRule | RuleBuilderRule | IteratorRule;
 
-function step(s: Step, i: number): string {
-  const head = `<name>${esc(s.name)}</name><sequenceNumber>${String(i)}</sequenceNumber><enabled>true</enabled>`;
+function iterated({ target, indexVariable }: Iterates, children: string, more = ''): string {
+  return `<properties version="${V}"><target>${esc(target)}</target><indexVariable>${indexVariable}</indexVariable><prefixSubstitutions><string>${esc(target)}</string></prefixSubstitutions><children>${children}</children>${more}</properties>`;
+}
+
+function plainStep(s: PlainStep, position: string): string {
+  const head = `<name>${esc(s.name)}</name><sequenceNumber>${position}</sequenceNumber><enabled>true</enabled>`;
   if ('script' in s) return `<com.mirth.connect.plugins.javascriptstep.JavaScriptStep version="${V}">${head}<script>${esc(s.script)}</script></com.mirth.connect.plugins.javascriptstep.JavaScriptStep>`;
   const pair = 'org.apache.commons.lang3.tuple.ImmutablePair';
   const replacements = (s.replacements ?? []).map(([from, to]) => `<${pair}><left>${esc(from)}</left><right>${esc(to)}</right></${pair}>`).join('');
   const value = `<mapping>${esc(s.mapping)}</mapping><defaultValue>${esc(s.defaultValue ?? '')}</defaultValue><replacements>${replacements}</replacements>`;
   if ('segment' in s) return `<com.mirth.connect.plugins.messagebuilder.MessageBuilderStep version="${V}">${head}<messageSegment>${esc(s.segment)}</messageSegment>${value}</com.mirth.connect.plugins.messagebuilder.MessageBuilderStep>`;
   return `<com.mirth.connect.plugins.mapper.MapperStep version="${V}">${head}<variable>${esc(s.variable)}</variable>${value}<scope>${s.scope ?? 'CHANNEL'}</scope></com.mirth.connect.plugins.mapper.MapperStep>`;
+}
+
+function step(s: Step, i: number): string {
+  if (!('children' in s)) return plainStep(s, String(i));
+  const children = s.children.map((child, at) => plainStep(child, `${String(i)}-${String(at)}`)).join('');
+  return `<com.mirth.connect.model.IteratorStep version="${V}"><name>${esc(s.name)}</name><sequenceNumber>${String(i)}</sequenceNumber><enabled>true</enabled>${iterated(s, children)}</com.mirth.connect.model.IteratorStep>`;
 }
 
 function steps(list: readonly Step[]): string {
@@ -76,10 +93,28 @@ function steps(list: readonly Step[]): string {
 </elements>`;
 }
 
+function ruleHead(r: Rule, i: number, above = ''): string {
+  return `<name>${esc(r.name)}</name><sequenceNumber>${above}${String(i)}</sequenceNumber><enabled>true</enabled><operator>${r.operator ?? (i === 0 ? 'NONE' : 'AND')}</operator>`;
+}
+
+function plainRule(r: ScriptRule | RuleBuilderRule, i: number, above = ''): string {
+  const head = ruleHead(r, i, above);
+  if ('script' in r) return `<com.mirth.connect.plugins.javascriptrule.JavaScriptRule version="${V}">${head}<script>${esc(r.script)}</script></com.mirth.connect.plugins.javascriptrule.JavaScriptRule>`;
+  const values = r.values.map((value) => `<string>${esc(value)}</string>`).join('');
+  return `<com.mirth.connect.plugins.rulebuilder.RuleBuilderRule version="${V}">${head}<field>${esc(r.field)}</field><condition>${r.condition}</condition><values>${values}</values></com.mirth.connect.plugins.rulebuilder.RuleBuilderRule>`;
+}
+
+function rule(r: Rule, i: number): string {
+  if (!('children' in r)) return plainRule(r, i);
+  const children = r.children.map((child, at) => plainRule(child, at, `${String(i)}-`)).join('');
+  const more = `<intersectIterations>${String(r.intersectIterations)}</intersectIterations><breakEarly>true</breakEarly>`;
+  return `<com.mirth.connect.model.IteratorRule version="${V}">${ruleHead(r, i)}${iterated(r, children, more)}</com.mirth.connect.model.IteratorRule>`;
+}
+
 function rules(list: readonly Rule[]): string {
   if (list.length === 0) return '<elements/>';
   return `<elements>${list.map((r, i) => `
-  <com.mirth.connect.plugins.javascriptrule.JavaScriptRule version="${V}"><name>${esc(r.name)}</name><sequenceNumber>${String(i)}</sequenceNumber><enabled>true</enabled><operator>${r.operator ?? (i === 0 ? 'NONE' : 'AND')}</operator><script>${esc(r.script)}</script></com.mirth.connect.plugins.javascriptrule.JavaScriptRule>`).join('')}
+  ${rule(r, i)}`).join('')}
 </elements>`;
 }
 

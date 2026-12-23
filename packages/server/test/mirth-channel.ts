@@ -15,6 +15,8 @@ interface MirthConnector {
   /** Its settings, as elements. */
   readonly properties: string;
   readonly transformer?: string;
+  /** The elements of its filter. */
+  readonly rules?: string;
   readonly responseTransformer?: string;
   readonly enabled?: boolean;
 }
@@ -34,9 +36,9 @@ export const QUEUE = NO_QUEUE.replace('<queueEnabled>false', '<queueEnabled>true
 
 export const CHANNEL_READER: MirthConnector = { transport: 'Channel Reader', className: 'vm.VmReceiverProperties', properties: '' };
 
-function connector({ transport, className, properties, transformer: steps, responseTransformer, enabled = true }: MirthConnector): string {
+function connector({ transport, className, properties, transformer: steps, rules = '', responseTransformer, enabled = true }: MirthConnector): string {
   return `<properties class="com.mirth.connect.connectors.${className}" version="4.5.0">${properties}</properties>`
-    + `<transformer version="4.5.0">${steps ?? transformer('RAW')}</transformer><filter version="4.5.0"><elements/></filter>`
+    + `<transformer version="4.5.0">${steps ?? transformer('RAW')}</transformer><filter version="4.5.0"><elements>${rules}</elements></filter>`
     + (responseTransformer === undefined ? '' : `<responseTransformer version="4.5.0">${responseTransformer}</responseTransformer>`)
     + `<transportName>${transport}</transportName><enabled>${String(enabled)}</enabled>`;
 }
