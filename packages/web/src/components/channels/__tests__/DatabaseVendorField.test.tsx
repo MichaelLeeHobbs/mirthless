@@ -56,6 +56,20 @@ describe('Update Mode of the Database Reader', () => {
   });
 });
 
+describe('Columns to Compare of the Database Reader', () => {
+  it('says what can go wrong without them, and takes them where each row is marked', () => {
+    renderForm({ host: 'db', database: 'd', selectQuery: 'SELECT 1', updateMode: 'ON_SUCCESS' }, true);
+    expect(screen.getByText(/Left empty.*sent twice.*marked as sent without being sent/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Columns to Compare'), { target: { value: 'id, version' } });
+    expect(lastProps).toMatchObject({ compareColumns: 'id, version' });
+  });
+
+  it.each(['NEVER', 'ONCE'])('cannot be set with %s, which does not use them', (updateMode) => {
+    renderForm({ host: 'db', database: 'd', selectQuery: 'SELECT 1', updateMode }, true);
+    expect(screen.getByLabelText<HTMLInputElement>('Columns to Compare').disabled).toBe(true);
+  });
+});
+
 describe('Database type field', () => {
   it('shows PostgreSQL for a connector saved without a vendor, and saves MySQL with its port', () => {
     renderForm({ host: 'db', port: 5432, database: 'd', query: 'INSERT 1' });

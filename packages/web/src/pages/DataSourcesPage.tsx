@@ -37,7 +37,8 @@ import {
   useTestDataSource,
   type DataSourceSummary,
 } from '../hooks/use-datasources.js';
-import { DATABASE_VENDOR_OPTIONS, databaseHostHelp } from '../components/channels/common/DatabaseVendorField.js';
+import { DATABASE_VENDOR_OPTIONS, databaseHostHelp, MysqlServerKeyField } from '../components/channels/common/DatabaseVendorField.js';
+import { getStr } from '../components/channels/common/connector-properties.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { EmptyState } from '../components/common/states/EmptyState.js';
@@ -57,6 +58,7 @@ interface FormState {
   password: string;
   readOnly: boolean;
   tls: boolean;
+  serverPublicKey: string;
   maxConnections: string;
   statementTimeoutMs: string;
   maxRows: string;
@@ -64,7 +66,7 @@ interface FormState {
 
 const EMPTY_FORM: FormState = {
   name: '', description: '', driver: DB_DRIVER.POSTGRES, host: '', port: '5432', database: '', user: '', password: '',
-  readOnly: true, tls: false, maxConnections: '5', statementTimeoutMs: '30000', maxRows: '10000',
+  readOnly: true, tls: false, serverPublicKey: '', maxConnections: '5', statementTimeoutMs: '30000', maxRows: '10000',
 };
 
 const driverLabel = (driver: DbDriver): string => DATABASE_VENDOR_OPTIONS.find(({ value }) => value === DRIVER_VENDOR[driver])?.label ?? driver;
@@ -76,10 +78,13 @@ function withDriver(form: FormState, driver: DbDriver): FormState {
   return { ...form, driver, ...(form.port === defaultPort(form.driver) ? { port: defaultPort(driver) } : {}) };
 }
 
+/** A key that the form does not show is not sent. */
+const sentKey = ({ driver, tls, serverPublicKey }: FormState): string => (driver === DB_DRIVER.MYSQL && !tls ? serverPublicKey : '');
+
 /** The server refuses such an update without a password. */
 function changesConnection(form: FormState, stored: DataSourceSummary): boolean {
   const { driver, host, database, user, tls } = form;
-  return changedLoginFields(stored, { driver, host, port: Number(form.port), database, user, tls }).length > 0;
+  return changedLoginFields(stored, { driver, host, port: Number(form.port), database, user, tls, serverPublicKey: sentKey(form) }).length > 0;
 }
 
 export function DataSourcesPage(): ReactNode {
@@ -117,7 +122,7 @@ export function DataSourcesPage(): ReactNode {
     setEditing(s);
     setForm({
       name: s.name, description: s.description, driver: s.driver, host: s.host, port: String(s.port),
-      database: s.database, user: s.user, password: '', readOnly: s.readOnly, tls: s.tls,
+      database: s.database, user: s.user, password: '', readOnly: s.readOnly, tls: s.tls, serverPublicKey: s.serverPublicKey,
       maxConnections: String(s.maxConnections), statementTimeoutMs: String(s.statementTimeoutMs), maxRows: String(s.maxRows),
     });
     setDialogError(null);
@@ -134,7 +139,7 @@ export function DataSourcesPage(): ReactNode {
   const handleTest = (): void => {
     setTestResult(null);
     testSource.mutate(
-      { driver: form.driver, host: form.host, port: Number(form.port), database: form.database, user: form.user, password: form.password, tls: form.tls },
+      { driver: form.driver, host: form.host, port: Number(form.port), database: form.database, user: form.user, password: form.password, tls: form.tls, serverPublicKey: sentKey(form) },
       {
         onSuccess: (r) => { setTestResult({ ok: r.connected, message: r.connected ? 'Connected successfully.' : (r.error ?? 'Connection failed.') }); },
         onError: (e) => { setTestResult({ ok: false, message: e.message }); },
@@ -151,7 +156,7 @@ export function DataSourcesPage(): ReactNode {
       // Omit password when left blank so the stored credential is kept.
       const input = {
         name: form.name, description: form.description, driver: form.driver, host: form.host, port: Number(form.port),
-        database: form.database, user: form.user, readOnly: form.readOnly, tls: form.tls,
+        database: form.database, user: form.user, readOnly: form.readOnly, tls: form.tls, serverPublicKey: sentKey(form),
         maxConnections: Number(form.maxConnections), statementTimeoutMs: Number(form.statementTimeoutMs), maxRows: Number(form.maxRows),
         ...(form.password ? { password: form.password } : {}),
       };
@@ -159,7 +164,7 @@ export function DataSourcesPage(): ReactNode {
     } else {
       createSource.mutate({
         name: form.name, description: form.description, driver: form.driver, host: form.host, port: Number(form.port),
-        database: form.database, user: form.user, password: form.password, readOnly: form.readOnly, tls: form.tls,
+        database: form.database, user: form.user, password: form.password, readOnly: form.readOnly, tls: form.tls, serverPublicKey: sentKey(form),
         maxConnections: Number(form.maxConnections), statementTimeoutMs: Number(form.statementTimeoutMs), maxRows: Number(form.maxRows),
       }, { onSuccess, onError });
     }
@@ -305,6 +310,12 @@ export function DataSourcesPage(): ReactNode {
             label="Encrypt the connection (TLS)"
             sx={{ mt: 1 }}
           />
+          <Box sx={{ mt: 1 }}>
+            <MysqlServerKeyField
+              properties={{ vendor: DRIVER_VENDOR[form.driver], tls: form.tls, serverPublicKey: form.serverPublicKey }}
+              onChange={(changed) => { setField('serverPublicKey', getStr(changed, 'serverPublicKey', '')); }}
+            />
+          </Box>
           <Stack direction="row" spacing={1}>
             <TextField margin="dense" label="Max connections" type="number" fullWidth value={form.maxConnections} onChange={(e) => { setField('maxConnections', e.target.value); }} />
             <TextField margin="dense" label="Statement timeout (ms)" type="number" fullWidth value={form.statementTimeoutMs} onChange={(e) => { setField('statementTimeoutMs', e.target.value); }} />

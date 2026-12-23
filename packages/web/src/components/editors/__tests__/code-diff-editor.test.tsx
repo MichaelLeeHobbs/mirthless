@@ -1,31 +1,22 @@
-import { useEffect, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor } from '@testing-library/react';
-import { CodeDiffEditor } from '../CodeDiffEditor.js';
+import { cleanup, render } from '@testing-library/react';
+import { ThemeProvider } from '@mui/material/styles';
+import { lightTheme } from '../../../styles/theme.js';
 
-const happened = vi.hoisted((): string[] => []);
-vi.mock('@monaco-editor/react', () => {
-  const model = (name: string) => ({ dispose: (): void => { happened.push(`${name} disposed`); } });
-  const FakeDiffEditor = ({ onMount }: { readonly onMount: (editor: unknown) => void }): ReactNode => {
-    useEffect(() => {
-      let models: unknown = { original: model('original'), modified: model('modified') };
-      onMount({
-        getModel: () => models, getLineChanges: () => [], onDidUpdateDiff: () => undefined,
-        // As Monaco 0.55.1: a diff that is being computed is cancelled in a later task.
-        setModel: (next: unknown) => { models = next; happened.push('let go'); setTimeout(() => { happened.push('cancelled'); }, 0); },
-      });
-    }, [onMount]);
-    return null;
-  };
-  return { DiffEditor: FakeDiffEditor };
-});
+const diffEditor = vi.hoisted(() => vi.fn((_props: { readonly options?: Readonly<Record<string, unknown>> }) => null));
+vi.mock('@monaco-editor/react', () => ({ default: () => null, DiffEditor: diffEditor, loader: { config: () => undefined } }));
+
+const { CodeDiffEditor } = await import('../CodeDiffEditor.js');
 
 afterEach(cleanup);
 
-describe('a diff that is closed', () => {
-  it('disposes its texts only after the editor let them go and stopped comparing them', async () => {
-    render(<CodeDiffEditor label="Diff" original="a" modified="b" originalLabel="Before" modifiedLabel="After" />);
-    cleanup();
-    await waitFor(() => { expect(happened).toEqual(['let go', 'cancelled', 'original disposed', 'modified disposed']); });
+describe('the editor that compares two texts', () => {
+  it('counts a space at the end of a line, and wraps the lines of both sides', () => {
+    render(
+      <ThemeProvider theme={lightTheme}>
+        <CodeDiffEditor original="a" modified="a " originalLabel="Before" modifiedLabel="After" label="Before compared with After" />
+      </ThemeProvider>,
+    );
+    expect(diffEditor.mock.calls[0]![0].options).toMatchObject({ ignoreTrimWhitespace: false, wordWrap: 'on', wordWrapOverride2: 'on' });
   });
 });

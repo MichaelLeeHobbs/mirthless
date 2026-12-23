@@ -27,5 +27,5 @@ const STANDARD: Savepoint = { set: 'SAVEPOINT ack_row', release: 'RELEASE SAVEPO
 export const SAVEPOINT: Readonly<Record<DatabaseVendor, Savepoint>> = {
   [DATABASE_VENDOR.POSTGRESQL]: STANDARD,
   [DATABASE_VENDOR.MYSQL]: STANDARD,
-  [DATABASE_VENDOR.SQLSERVER]: { set: 'SAVE TRANSACTION ack_row', release: null, undo: 'ROLLBACK TRANSACTION ack_row' },
+  [DATABASE_VENDOR.SQLSERVER]: { set: 'SET NOCOUNT OFF; SAVE TRANSACTION ack_row', release: null, undo: 'ROLLBACK TRANSACTION ack_row' },
 };

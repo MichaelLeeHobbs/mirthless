@@ -181,21 +181,42 @@ function checkImportColumnNames(channel: z.infer<typeof channelExportEntrySchema
   });
 }
 
-export const channelImportSchema = z.object({
+/** Strict, or a misspelt `dryRun` would import. */
+export const channelImportSchema = z.strictObject({
   version: z.literal(1),
   exportedAt: z.string(),
   channels: z.array(channelExportEntrySchema.superRefine(checkImportConnectorTypes).superRefine(checkImportColumnNames)),
   collisionMode: z.enum(['SKIP', 'OVERWRITE', 'CREATE_NEW']),
   /** The group new channels join; see GrantService.placeNewChannel (D-310). */
   groupId: idSchema.optional(),
+  /** Tells what the import would do, and writes nothing. */
+  dryRun: z.boolean().default(false),
 });
 
 export type ChannelImportInput = z.infer<typeof channelImportSchema>;
 
 /** For files (D-622), whose archive is the body of the request. */
-export const channelFilesImportQuerySchema = channelImportSchema.pick({ collisionMode: true, groupId: true });
+export const channelFilesImportQuerySchema = z.strictObject({
+  ...channelImportSchema.pick({ collisionMode: true, groupId: true }).shape,
+  dryRun: z.stringbool().default(false),
+});
 
 export type ChannelFilesImportQuery = z.infer<typeof channelFilesImportQuerySchema>;
+
+/** A file of an export for Git (D-622) that an import would change. Null: there is none on that side. */
+export interface ChangedFile {
+  /** In the folder of the channel or the library. */
+  readonly path: string;
+  readonly before: string | null;
+  readonly after: string | null;
+}
+
+export interface ImportPreview {
+  /** What was to be created or replaced, and would be different afterwards. */
+  readonly changes: ReadonlyArray<{ readonly id: string; readonly name: string; readonly files: readonly ChangedFile[] }>;
+  /** What is here and not in the file. An import leaves it alone. */
+  readonly onlyHere: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+}
 
 export interface ImportResult {
   readonly created: number;
@@ -204,4 +225,6 @@ export interface ImportResult {
   readonly errors: readonly string[];
   /** What the importer has to know of channels that were imported, and each test case that was left out. A channel can have several. */
   readonly notices: readonly string[];
+  /** Of a dry run only: nothing of what the rest of the result says was done. */
+  readonly preview?: ImportPreview;
 }

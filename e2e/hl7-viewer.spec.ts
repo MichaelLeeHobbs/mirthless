@@ -19,7 +19,13 @@ let channelId = '';
 test.beforeAll(async () => {
   api = await adminApi();
   await removeChannelsNamed(api, CHANNEL_NAME);
-  channelId = await createMllpChannel(api, { name: CHANNEL_NAME, port: MLLP_PORT });
+  channelId = await createMllpChannel(api, {
+    name: CHANNEL_NAME, port: MLLP_PORT,
+    transformers: [{
+      connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2',
+      steps: [{ enabled: true, name: 'Something to compare', type: 'JAVASCRIPT', language: 'JAVASCRIPT', script: "msg.set('MSH.6', 'WARD'); msg.set('OBX[1].6', 'g/dL '); msg.insertSegment('NTE|1||added by the channel');" }],
+    }],
+  });
   await deployAndStart(api, channelId);
   expect(await sendMllpMessage(MLLP_PORT, ORU)).toContain('MSA|AA|VIEW001');
 });
@@ -27,6 +33,22 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (channelId) await removeChannel(api, channelId);
   await api?.dispose();
+});
+
+test('MSG-SRCH-12: what a transformer changed is a list of paths, and the two texts are one click away', async ({ page }) => {
+  await login(page);
+  await page.goto(`/channels/${channelId}/messages`);
+  await page.locator('table tbody tr').first().click();
+  await page.getByRole('combobox', { name: 'Compare with' }).click();
+  await page.getByRole('option', { name: 'Source: Transformed' }).click();
+
+  const changes = page.getByRole('table', { name: / compared with / });
+  await expect(changes.locator('tbody').getByRole('row')).toHaveCount(3);
+  await expect(changes.getByRole('row', { name: /^MSH\.6/ })).toContainText('WARD');
+  await expect(changes.getByRole('row', { name: /^NTE/ })).toContainText('NTE|1||added by the channel');
+
+  await page.getByRole('button', { name: 'Text', exact: true }).click();
+  await expect(page.getByRole('group', { name: / compared with / })).toContainText('3 changes');
 });
 
 test('MSG-SRCH-09: a field is found by path or name, its path and value are copied, and the stored text is one click away', async ({ page, context }) => {
