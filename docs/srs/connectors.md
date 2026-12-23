@@ -61,6 +61,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DST-11 | A halt shall end, within 10 seconds and whether or not the partner answers, every connection attempt, wait and send of the channel's connectors, except a database statement, file write, DICOM send, script or send to another channel already begun; PIPE-LIF-02 says what becomes of the message. | P1 | Test | Proposed |
 | CONN-DST-12 | Every destination shall have a send time limit, 30 seconds unless set otherwise and at most 5 minutes, enforced as PIPE-RTE-05 says. | P1 | Test | Proposed |
 | CONN-DST-13 | An HTTP or FHIR destination shall store a gzip, deflate or br answer decompressed, and an answer it cannot decompress or read shall not change whether the message counts as sent: it shall be stored as far as it could be read, with a warning in the log. | P1 | Test | Proposed |
+| CONN-DST-14 | An HTTP or FHIR destination shall record a message as an error, whatever the status of the answer, when the connection ends before the end of an answer whose length or chunks say where it ends. | P1 | Test | Proposed |
 
 - CONN-DST-01: source: docs/user/connector-reference.md "what it does" of each type; D-136, D-227, D-231, D-266. From reading `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`, the DICOM Sender does not read the C-STORE status (CONN-DCM-04).
 - CONN-DST-02: source: D-212 (a five-minute limit behind each connector's own); docs/user/connector-reference.md `responseTimeout`, `timeout`, "A send that takes over 30 seconds is an ERROR"; docs/standards/CodingStandard.md as summarised in AGENTS.md "All async operations need timeouts". A file write and a send to another channel have no limit of their own.
@@ -75,6 +76,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DST-11: source: srs-debate 2026-11-24, finding C8 (Tester 3; Contractor 7, Domain 7, Scope 2 on PIPE-LIF-02). Replaces CONN-DST-07: when this row is accepted, that row becomes Superseded by CONN-DST-11.
 - CONN-DST-12: source: srs-debate 2026-11-24, finding C18 (Scope 3). Replaces CONN-DST-02: when this row is accepted, that row becomes Superseded by CONN-DST-12.
 - CONN-DST-13: source: D-358, D-422, D-425, #441, #562. Not met by a send through `fetch` when the compressed data ends too early: part of the answer is stored without a warning (#577).
+- CONN-DST-14: source: #562, D-473. PIPE-QUE-09 says that a queue then sends the message again, which the partner can get twice. An answer with neither a length nor chunks cannot be told from one cut short.
 
 ## Configuration and Test Connection (CFG)
 
@@ -277,7 +279,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DCM-07: source: docs/user/connector-reference.md "DICOM security"; #350 step 2. An AE title is not authentication, and the issue wants the docs to say so.
 - CONN-DCM-08: source: #350 step 3; docs/design/18-voice-of-the-user.md CON12; D-088 (other services deferred). Query and retrieve and storage commitment (steps 4 and 5) have no row yet.
 - CONN-DCM-09: source: #321 (undecided: keep UIDs out, or accept them); docs/srs/security.md SEC-LOG-02.
-- CONN-DCM-10: source: srs-debate 2026-11-24, finding C9 (Contractor 8; Customer and Domain want a limit; Scope: the number has no source). Decision D-C3. Built with 2 GB, about the largest file the DICOM destination can send on (D-407); the owner has still to confirm the number.
+- CONN-DCM-10: source: srs-debate 2026-11-24, finding C9 (Contractor 8; Customer and Domain want a limit; Scope: the number has no source). Decision D-C3. Built with 2 GB, about the largest file the DICOM destination can send on (D-407), which the developer confirmed as the default on 2026-12-22.
 - CONN-DCM-11: source: srs-debate 2026-11-24, finding C32 (Customer 10, reduced by Scope; reading tags is DATA-OTH-03). Decision D-C9 asks whether DATA-OTH-03 becomes P1.
 - CONN-DCM-12: source: srs-debate 2026-11-24, finding C33 (Tester 7; Contractor, Customer and Scope agree). Replaces CONN-DCM-02: when this row is accepted, that row becomes Superseded by CONN-DCM-12.
 - CONN-DCM-13: source: D-423, #482; DICOM PS3.5 9.1. Characters a UID may not hold are not counted yet (#565). CONN-DST-06 is the same rule for text.

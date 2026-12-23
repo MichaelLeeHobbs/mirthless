@@ -64,7 +64,7 @@ const CODE = { runsCode: true } as const;
 const PHI = { readsPhi: true } as const;
 
 export const PERMISSION_CATALOG: Readonly<Record<Permission, PermissionInfo>> = {
-  'channels:read': info('Channels', 'Read channels', 'See channels, their settings and their statistics.', CHANNEL),
+  'channels:read': info('Channels', 'Read channels', 'See channels, their settings, statistics and tags.', CHANNEL),
   'channels:write': info('Channels', 'Change channels', 'Create, edit and clone channels, including their scripts and connector credentials.', CHANNEL, CODE),
   'channels:deploy': info('Channels', 'Deploy channels', 'Deploy, start, stop and send test messages; deployed code runs on the server.', CHANNEL, CODE),
   'channels:delete': info('Channels', 'Delete channels', 'Delete channels. Their messages are kept.', CHANNEL),
@@ -80,7 +80,7 @@ export const PERMISSION_CATALOG: Readonly<Record<Permission, PermissionInfo>> = 
   'users:read': info('Users', 'Read users', "See users and the access they hold.", IDENTITY),
   'users:write': info('Users', 'Change users', 'Create and edit users, reset passwords and unlock accounts.', IDENTITY, { adminEquivalent: true }),
   'users:delete': info('Users', 'Delete users', 'Delete users.', IDENTITY),
-  'settings:read': info('Settings', 'Read settings', 'See server settings, certificates, tags and extensions. Secrets are masked.', SYSTEM_READ),
+  'settings:read': info('Settings', 'Read settings', 'See server settings, certificates and extensions. Secrets are masked.', SYSTEM_READ),
   'settings:write': info('Settings', 'Change settings', 'Change server settings, certificates and tags, run and schedule the pruner, which deletes old messages and expired collection records, remove all messages of a deleted channel, and purge events.', TRUST),
   'events:read': info('Events', 'Read events', 'See and export the events table: configuration changes and engine events.', CHANNEL),
   'resources:read': info('Resources', 'Read resources', 'See resources, which every channel\'s scripts read by name.', SYSTEM_READ),

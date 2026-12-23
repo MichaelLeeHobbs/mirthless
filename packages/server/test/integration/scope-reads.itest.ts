@@ -20,8 +20,10 @@ describeIntegration('system reads and Test Connection under a scope (real Postgr
   const CA_ONLY_CERT = randomUUID();
   let lab: string;
   let scoped: TestUser;
+  let viewer: TestUser;
   let alertId: string;
   let tagId: string;
+  let tagName: string;
 
   async function customRole(permissions: readonly string[]): Promise<string> {
     const name = `itest-role-${randomUUID().slice(0, 8)}`;
@@ -49,13 +51,15 @@ describeIntegration('system reads and Test Connection under a scope (real Postgr
     const alert = await mods.pool.query<{ id: string }>(`INSERT INTO alerts (name, trigger_type) VALUES ($1, 'ERROR') RETURNING id`, [`itest-alert-${randomUUID().slice(0, 8)}`]);
     alertId = alert.rows[0]!.id;
     await mods.pool.query('INSERT INTO alert_channels (alert_id, channel_id) VALUES ($1, $2), ($1, $3)', [alertId, LAB_CHANNEL, RAD_CHANNEL]);
-    const tag = await mods.pool.query<{ id: string }>('INSERT INTO channel_tags (name) VALUES ($1) RETURNING id', [`itest-${randomUUID().slice(0, 8)}`]);
+    tagName = `itest-${randomUUID().slice(0, 8)}`;
+    const tag = await mods.pool.query<{ id: string }>(`INSERT INTO channel_tags (name, color) VALUES ($1, '#336699') RETURNING id`, [tagName]);
     tagId = tag.rows[0]!.id;
     await mods.pool.query('INSERT INTO channel_tag_assignments (tag_id, channel_id) VALUES ($1, $2), ($1, $3)', [tagId, LAB_CHANNEL, RAD_CHANNEL]);
 
     const role = await customRole(['alerts:read', 'settings:read', 'channels:read', 'channels:write', 'channels:deploy']);
     scoped = await userWithRole(mods.pool, role, [lab]);
-    users.push(scoped.id);
+    viewer = await userWithRole(mods.pool, 'channel-viewer', [lab]);
+    users.push(scoped.id, viewer.id);
     const app = (await import('../../src/app.js')).default;
     ({ server, base } = await listen(app));
   });
@@ -99,6 +103,15 @@ describeIntegration('system reads and Test Connection under a scope (real Postgr
     expect(saved.status, JSON.stringify(saved.json.error)).toBe(200);
     const { rows } = await mods.pool.query<{ channel_id: string }>('SELECT channel_id FROM alert_channels WHERE alert_id = $1', [alertId]);
     expect(rows.map((r) => r.channel_id).sort()).toEqual([LAB_CHANNEL, RAD_CHANNEL].sort());
+  });
+
+  it('CHAN-ORG-03: shows a reader of some channels the name and colour of a tag, counts only those channels, and lets the reader change none (#637)', async () => {
+    const tags = await apiCall<Array<{ id: string }>>(base, viewer.token, 'GET', '/tags');
+    expect(tags.status).toBe(200);
+    expect(tags.json.data!.find((t) => t.id === tagId)).toEqual({ id: tagId, name: tagName, color: '#336699', assignmentCount: 1 });
+
+    expect((await apiCall(base, viewer.token, 'PUT', `/tags/${tagId}`, { name: 'renamed' })).status).toBe(403);
+    expect((await apiCall(base, viewer.token, 'POST', `/tags/${tagId}/channels`, { channelId: LAB_CHANNEL })).status).toBe(403);
   });
 
   it('counts only in-scope channels for a tag, and lists only in-scope pruner and channel statistics', async () => {

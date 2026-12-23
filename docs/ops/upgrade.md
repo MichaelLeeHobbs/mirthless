@@ -1063,6 +1063,10 @@ When a connection to GalvaniGraph's own database broke during a transaction, as 
 
 A message that cannot be recorded in Events as deleted or resent is now not deleted or resent: the request is answered 500 (D-466, #691).
 
+## The tags are shown to everyone who can read channels (D-472, #637)
+
+`GET /api/v1/tags` takes `channels:read` instead of `settings:read`. The dashboard now shows each channel's tags, and the tag filter, to every built-in role, and no longer records a denied attempt for each visit. Someone with access to some channel groups sees the name of every tag, those used only on other channels too, so rename a tag whose name should not be read by everyone. A role you made, or an API key, that holds `settings:read` without `channels:read` can no longer list the tags: give it `channels:read`. Changing and assigning tags still takes `settings:write`.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

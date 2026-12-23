@@ -248,13 +248,12 @@ it.each(['/tags', '/tags/assignments'])('the dashboard says that it could not re
   expect(screen.queryByPlaceholderText('Filter by tags...')).toBeNull();
 });
 
-it('the dashboard does not report the tags as failed to a reader who may not list them', async () => {
+it('the dashboard also tells a reader without settings:read that the tags could not be read (#637)', async () => {
   denied = 'settings:read';
   failing = '/tags';
   show({ list: '', reads: '', says: '', element: <DashboardPage /> });
   await row();
-  await act(async () => { await client.refetchQueries({ type: 'active' }); });
-  expect(screen.queryByText('The server failed.')).toBeNull();
+  expect(await screen.findByText('The server failed.')).toBeTruthy();
 });
 
 it('the server log does not say that it is empty before it was read', () => {
