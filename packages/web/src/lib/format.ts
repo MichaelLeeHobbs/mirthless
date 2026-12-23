@@ -36,7 +36,10 @@ export function formatClockTime(iso: string | null | undefined): string {
   return formatTimestampWith(iso, clockTime);
 }
 
+export function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function humanize(value: string): string {
-  const words = value.trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return capitalize(value.trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').toLowerCase());
 }

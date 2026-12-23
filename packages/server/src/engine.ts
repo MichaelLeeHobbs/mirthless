@@ -90,6 +90,7 @@ import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { outboundTemplatesOf } from './lib/outbound-template.js';
 import { batchRefusal } from './lib/batch-source.js';
+import { draftRefusal } from './lib/mirth-drafts.js';
 import { replyRefusal } from './lib/reply-refusal.js';
 import { isReadOnlyContent, shouldStoreContent, shownNul, storageRefusal } from './lib/storage-mode.js';
 import { deleteCall, findCall, storeCall, updateCall } from './lib/collection-calls.js';
@@ -189,6 +190,8 @@ function refuseUndeployable(channel: ChannelDetail): void {
   // anything else refuses to deploy rather than treat a whole batch as one message or record none of it.
   const unbatchable = batchRefusal(channel);
   if (unbatchable !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unbatchable}`);
+  const unaccepted = draftRefusal(channel);
+  if (unaccepted !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unaccepted}`);
   const unanswerable = replyRefusal(channel);
   if (unanswerable !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unanswerable}`);
   outboundTemplatesOf(channel);

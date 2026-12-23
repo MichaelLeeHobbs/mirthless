@@ -698,7 +698,7 @@ The script runs inside the server. Whatever it reaches through the script bridge
 
 ### JAVASCRIPT limits
 
-- No Rhino, E4X or Java API emulation: Mirth scripts that call Java classes need rewriting.
+- No Rhino, E4X or Java API emulation: what a Mirth script does with Java classes has to be [written anew](mirth-scripts.md#what-is-marked).
 
 ## CHANNEL
 
