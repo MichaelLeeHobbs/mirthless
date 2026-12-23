@@ -484,3 +484,10 @@ When creating diagrams, use **Mermaid** format with dark-mode-friendly colors.
 
 - CLI on Michael's Windows machine: `"/c/Program Files/GitHub CLI/gh.exe"`. Elsewhere use `gh` from the PATH, or the GitHub tools the session provides.
 - Account: MichaelLeeHobbs
+
+## Factory profile
+
+```
+tracker: github-issues
+host: github MichaelLeeHobbs/mirthless
+```
