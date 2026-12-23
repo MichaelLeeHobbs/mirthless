@@ -230,7 +230,7 @@ describe('A response transformer', () => {
     expect(store.status.get(LAB)).toBe('SENT');
   });
 
-  it('gets an empty source map where the storage mode keeps none, and no raw message is an error', async () => {
+  it('gets an empty source map where none was stored, and no raw message is an error', async () => {
     const { store, deliver } = await routed('from the queue', lab('return Object.keys(sourceMap).length + rawData;'));
     store.drop(0, CONTENT_TYPE.SOURCE_MAP);
     await deliver();

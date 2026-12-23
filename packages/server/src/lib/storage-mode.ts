@@ -6,24 +6,24 @@ export const ERROR_CONTENT_TYPES: ReadonlySet<number> = new Set([
 
 /**
  * PRODUCTION stores everything needed to deliver, view, recover, and reprocess a
- * message — RAW (reprocess), SENT (queued delivery + crash recovery), the
+ * message — RAW and SOURCE_MAP (reprocess), SENT (queued delivery + crash recovery), the
  * transformed/encoded/response bodies (message browser), and all errors. It omits
- * only the debug-only PROCESSED copy and the source map snapshot (Mirth's
- * "Production" semantics). RAW must be present or crash recovery and reprocess
- * break; SENT and a queued destination's variables (CHANNEL_MAP) must be present
+ * only the debug-only PROCESSED copy. RAW must be present or crash recovery and reprocess
+ * break; SOURCE_MAP or they filter and route the message differently from the first time (D-566);
+ * SENT and a queued destination's variables (CHANNEL_MAP) must be present
  * or the queue cannot deliver what was routed; DESTINATION_MAPS must be present
  * or the response transformer of such a delivery fails, and the script of a JavaScript destination.
  */
 const PRODUCTION_CONTENT_TYPES: ReadonlySet<number> = new Set([
-  CONTENT_TYPE.RAW, CONTENT_TYPE.TRANSFORMED, CONTENT_TYPE.ENCODED,
+  CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP, CONTENT_TYPE.TRANSFORMED, CONTENT_TYPE.ENCODED,
   CONTENT_TYPE.SENT, CONTENT_TYPE.RESPONSE, CONTENT_TYPE.RESPONSE_TRANSFORMED,
   CONTENT_TYPE.RESPONSE_SENT, CONTENT_TYPE.CHANNEL_MAP, CONTENT_TYPE.SCRIPT_LOG,
   CONTENT_TYPE.DESTINATION_MAPS, ...ERROR_CONTENT_TYPES,
 ]);
 
-/** RAW mode keeps only the raw inbound content (enough to reprocess), plus errors and what scripts logged. */
+/** RAW mode keeps only the raw inbound content and its source map (enough to reprocess), plus errors and what scripts logged. */
 const RAW_CONTENT_TYPES: ReadonlySet<number> = new Set([
-  CONTENT_TYPE.RAW, CONTENT_TYPE.SCRIPT_LOG, ...ERROR_CONTENT_TYPES,
+  CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP, CONTENT_TYPE.SCRIPT_LOG, ...ERROR_CONTENT_TYPES,
 ]);
 
 export function shouldStoreContent(mode: MessageStorageMode, contentType: number): boolean {

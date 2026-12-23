@@ -62,7 +62,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 - PIPE-RSP-01: source: docs/design/02-engine.md "Pipeline Flow" (response mode table) and "Source Queue"; docs/user/capabilities.md "Response transformers and response modes" (Yes). "When the message has been recorded" is applied since D-501 (#718): the channel answers and then processes its messages one at a time, in order. "When the source transformer has ended" changes what the sender is told but not when: that answer waits for the whole pipeline. "Never" is applied since D-493: nothing over MLLP, and a status without a body over HTTP, which cannot leave a request without an answer. A channel or script that hands a message on is told of no failure (D-480).
 - PIPE-RSP-02: source: D-211; D-231 (a filtered message is accepted); e2e/scenarios/s26-respond-before-processing.
 - PIPE-RSP-03: source: D-239; docs/user/capabilities.md Mirth migration "Respond from a destination or the postprocessor"; the deploy refusal is in code.
-- PIPE-RSP-04: source: docs/user/capabilities.md "Response transformers and response modes" (Yes); docs/design/02-engine.md "Pipeline Flow" and "Recovery" (a PENDING message is sent again, and the response transformer runs on the new answer). Since D-494 (#416) each delivery runs it. The source map is there where the storage mode keeps it.
+- PIPE-RSP-04: source: docs/user/capabilities.md "Response transformers and response modes" (Yes); docs/design/02-engine.md "Pipeline Flow" and "Recovery" (a PENDING message is sent again, and the response transformer runs on the new answer). Since D-494 (#416) each delivery runs it. The source map is there as it was stored (D-566).
 
 ## Queues (QUE)
 

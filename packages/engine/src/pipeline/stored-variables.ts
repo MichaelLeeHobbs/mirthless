@@ -1,6 +1,6 @@
 import { isPlainObject } from '@galvanigraph/core-util';
 
-/** The variables stored for a destination (`CONTENT_TYPE.CHANNEL_MAP`). Undefined when none were. */
+/** The variables stored for a destination (`CONTENT_TYPE.CHANNEL_MAP`), or a source map. Undefined when none were. */
 export function parseStoredVariables(stored: string | null): Readonly<Record<string, unknown>> | undefined | 'INVALID' {
   if (stored === null) return undefined;
   const value = parsed(stored);

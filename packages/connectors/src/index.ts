@@ -114,7 +114,6 @@ export {
   ChannelDispatcher,
   resolveTarget,
   hopRefusal,
-  hopsIn,
   onNextHop,
   isHandedOn,
   SCRIPT_HAND_OFF,

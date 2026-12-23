@@ -2,6 +2,7 @@ import { tryCatch, type Result } from 'stderr-lib';
 import { eq, and, inArray, sql } from 'drizzle-orm';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
+import { parseStoredVariables } from '@galvanigraph/engine';
 import { errorResponse } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 import { ServiceError } from '../lib/service-error.js';
@@ -74,6 +75,18 @@ async function deleteUnused(channelId: string, messageIds: readonly number[], re
   throw new ServiceError('CONFLICT', `${what} still being processed or sent. Try again once that has ended. If it does not end, stop the channel first.`);
 }
 
+/** As it was stored, so that filters and scripts do what they did the first time (D-566). Never the hops: a loop that is gone is over (D-433). */
+function sourceMapAgain(messageId: number, stored: string | null): Readonly<Record<string, unknown>> {
+  const decrypted = decryptIfEncrypted(stored);
+  if (!decrypted.ok) throw decrypted.error;
+  const sourceMap = parseStoredVariables(decrypted.value);
+  if (sourceMap === 'INVALID') {
+    throw new ServiceError('CONFLICT', `The source map stored for message ${String(messageId)} cannot be read. Without it a filter or a script could send the message somewhere else, so it was not reprocessed.`);
+  }
+  const { channelHops: _hops, ...rest } = sourceMap ?? {};
+  return rest;
+}
+
 function refuseMissing(destination: string, missing: string | null): void {
   if (missing === null) return;
   throw new ServiceError('CONFLICT', `"${destination}" needs ${missing}, which is gone or out of reach. Put it back where the message says, while the channel that received it runs, and try again.`);
@@ -121,25 +134,28 @@ export class MessageReprocessService {
     context?: AuditContext,
   ): Promise<Result<ReprocessResult>> {
     return tryCatch(async () => {
-      const [row] = await db
-        .select({ content: messageContent.content })
+      const stored = await db
+        .select({ contentType: messageContent.contentType, content: messageContent.content })
         .from(messageContent)
         .where(
           and(
             eq(messageContent.channelId, channelId),
             eq(messageContent.messageId, messageId),
             eq(messageContent.metaDataId, 0),
-            eq(messageContent.contentType, CONTENT_TYPE.RAW),
+            inArray(messageContent.contentType, [CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]),
           ),
         );
+      const contentOf = (type: number): string | null => stored.find(({ contentType }) => contentType === type)?.content ?? null;
+      const raw = contentOf(CONTENT_TYPE.RAW);
 
-      if (!row?.content) {
+      if (!raw) {
         throw new ServiceError('NOT_FOUND', `Raw content not found for message ${String(messageId)}. Reprocess requires stored raw content (DEVELOPMENT, PRODUCTION or RAW storage mode).`);
       }
 
-      const decrypted = decryptIfEncrypted(row.content);
+      const decrypted = decryptIfEncrypted(raw);
       if (!decrypted.ok) throw decrypted.error;
       const rawContent = decrypted.value ?? '';
+      const sourceMap = sourceMapAgain(messageId, contentOf(CONTENT_TYPE.SOURCE_MAP));
 
       const deployed = getEngine().getRuntime(channelId);
       if (!deployed) {
@@ -157,7 +173,7 @@ export class MessageReprocessService {
 
       // The id of the original, by which a source keeps an input that both of them name (#753).
       const { correlationId, originalMessageId } = original.value;
-      const injected = await deployed.processMessage(rawContent, { reprocessedFrom: messageId, correlationId }, originalMessageId);
+      const injected = await deployed.processMessage(rawContent, { ...sourceMap, reprocessedFrom: messageId, correlationId }, originalMessageId);
       if (!injected.ok) {
         logger.error({ ...errorInfo(injected.error), channelId, messageId }, 'Failed to store a reprocessed message');
         throw new ServiceError('INTERNAL', 'The server failed while storing the new message. Look for it in the channel before you reprocess this one again.');
