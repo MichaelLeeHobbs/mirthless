@@ -76,6 +76,8 @@ export function runWarnings(mirthChannel: Record<string, unknown>, destinations:
   ].map((what) => `Channel "${channelName}": ${what}`);
 }
 
+export const RESPONDS_ON_RECEIPT = 'Auto-generate (Before processing)';
+
 /** The sources whose sender waits until its message is processed. A DICOM one waits only until it is stored. */
 const ANSWERS: ReadonlySet<string> = new Set(['TCP_MLLP', 'HTTP', 'CHANNEL']);
 
@@ -93,12 +95,16 @@ function sourceRunWarnings(source: Record<string, unknown>): string[] {
   const settings = sourceGroup(propsNode) ?? {};
   const answers = ANSWERS.has(connectorType(source) ?? '');
   const threads = getNumber(settings, 'processingThreads', 1);
+  const queued = !getBoolean(settings, 'respondAfterProcessing', true);
+  const onReceipt = getString(settings, 'responseVariable') === RESPONDS_ON_RECEIPT;
   return [
-    ...(answers && !getBoolean(settings, 'respondAfterProcessing', true)
+    ...(answers && queued && !onReceipt
       ? ['its source answers before it processes a message in Mirth; here the sender waits for the destinations, so give a slow one a queue'] : []),
+    ...(answers && !queued && onReceipt
+      ? ['its sender waits in Mirth until the message is processed, and is told of no failure; here it is answered as soon as the message is stored, so it can send faster than the channel works'] : []),
     ...(threads > 1
-      ? [`its source processes up to ${String(threads)} messages at once in Mirth; here it takes one at a time from each connection, sender or poll`] : []),
-    ...(answers && splitsBatches(propsNode) && getBoolean(settings, 'firstResponse', batchOfMirth30(propsNode))
+      ? [`its source processes up to ${String(threads)} messages at once in Mirth; here it ${onReceipt ? 'works on one at a time' : 'takes one at a time from each connection, sender or poll'}`] : []),
+    ...(answers && !onReceipt && splitsBatches(propsNode) && getBoolean(settings, 'firstResponse', batchOfMirth30(propsNode))
       ? ['its source answers a batch as its first message in Mirth; here a failure of any message in it decides the answer, and otherwise the last one'] : []),
   ];
 }

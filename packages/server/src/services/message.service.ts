@@ -1,12 +1,12 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { eq, and, sql, getTableColumns, gt, inArray, lte, asc, max, not, type SQL } from 'drizzle-orm';
+import { eq, and, sql, getTableColumns, gt, inArray, lte, asc, max, not, notInArray, type SQL } from 'drizzle-orm';
 import { CONTENT_TYPE, SOCKET_EVENT, type ContentType, type MessageStatus } from '@galvanigraph/core-models';
-import { db } from '../lib/db.js';
+import { db, type DbTransaction } from '../lib/db.js';
 import { emitToRoomCoalesced } from '../lib/socket.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { ServiceError } from '../lib/service-error.js';
 import type { MessageRun } from '../lib/runs-under-way.js';
-import type { MessageOrigin } from '@galvanigraph/engine';
+import type { ContentRow, MessageOrigin, NewMessage } from '@galvanigraph/engine';
 import {
   messages,
   connectorMessages,
@@ -45,10 +45,21 @@ export interface WaitingMessages {
   readonly notKnown: number;
 }
 
+interface Received extends NewMessage {
+  readonly channelId: string;
+  readonly serverId: string;
+  readonly connectorName: string;
+  readonly encrypted: boolean;
+  readonly interruptedRuns: number;
+}
+
 type StatField = 'received' | 'filtered' | 'sent' | 'errored';
 
 // Both events are coalesced per room (D-306): listeners only refetch, so the payload
 // carries only what stays true for every event a window collapses.
+
+/** Of a message that waits: its first run makes it 0, which is what a message that is run as it comes in has. */
+const NEVER_RUN = -1;
 
 function emitMessageNew(channelId: string): void {
   emitToRoomCoalesced(`channel:${channelId}`, SOCKET_EVENT.MESSAGE_NEW, { channelId });
@@ -526,6 +537,23 @@ export class MessageService {
     });
   }
 
+  /** The first messages that are not finished, in the order they came in. */
+  static async unfinishedIds(channelId: string, except: readonly number[], limit: number): Promise<Result<readonly number[]>> {
+    return tryCatch(async () => {
+      const rows = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(
+          eq(messages.channelId, channelId),
+          eq(messages.processed, false),
+          except.length > 0 ? notInArray(messages.id, [...except]) : undefined,
+        ))
+        .orderBy(asc(messages.id))
+        .limit(limit);
+      return rows.map((row) => row.id);
+    });
+  }
+
   /** One more run of the message, or of a destination's script; how many there are now. */
   static async countRun({ channelId, messageId, metaDataId }: MessageRun): Promise<Result<number>> {
     return tryCatch(async () => {
@@ -747,7 +775,7 @@ export class MessageService {
   /** The first VALUES row carries explicit casts to fix the column types of the VALUES construct. */
   private static buildContentInsert(
     channelId: string,
-    contentRows: ReadonlyArray<{ metaDataId: number; contentType: number; content: string; dataType: string }>,
+    contentRows: readonly ContentRow[],
     encrypted: boolean,
   ): ReturnType<typeof sql> {
     const valuesRows = contentRows.map((row, i) =>
@@ -776,60 +804,87 @@ export class MessageService {
     channelId: string,
     serverId: string,
     connectorName: string,
-    contentRows: ReadonlyArray<{ metaDataId: number; contentType: number; content: string; dataType: string }>,
+    contentRows: readonly ContentRow[],
     correlationId?: string,
-    { encrypted = false, handOff, originalMessageId }: MessageOrigin & { readonly encrypted?: boolean } = {},
-  ): Promise<Result<{ messageId: number; correlationId: string }>> {
+    { encrypted = false, ...origin }: MessageOrigin & { readonly encrypted?: boolean } = {},
+  ): Promise<Result<CreateMessageResult>> {
     return tryCatch(async () => {
-      const correlationInsert = correlationId
-        ? sql`INSERT INTO messages (channel_id, server_id, original_message_id, correlation_id) VALUES (${channelId}, ${serverId}, ${originalMessageId ?? null}, ${correlationId})`
-        : sql`INSERT INTO messages (channel_id, server_id, original_message_id) VALUES (${channelId}, ${serverId}, ${originalMessageId ?? null})`;
-
-      // Content is inserted via a CTE that binds message_id to THIS message's id
-      // (new_msg.id) rather than currval() — currval on a pooled connection can
-      // read a previous message's id and misattribute PHI content.
-      const contentCte = contentRows.length > 0
-        ? sql`, new_content AS (${MessageService.buildContentInsert(channelId, contentRows, encrypted)})`
-        : sql``;
-      // A row an earlier send left is replaced: that send never returned, and this message is the one the next one asks about.
-      const handOffCte = handOff
-        ? sql`, hand_off AS (
-            INSERT INTO message_content (channel_id, message_id, meta_data_id, content_type, content, data_type, is_encrypted)
-            SELECT ${handOff.channelId}, ${handOff.messageId}, ${handOff.metaDataId}, ${CONTENT_TYPE.HAND_OFF},
-              json_build_object('channelId', ${channelId}::text, 'messageId', new_msg.id)::text, 'JSON', false
-            FROM new_msg
-            ON CONFLICT (channel_id, message_id, meta_data_id, content_type) DO UPDATE SET content = EXCLUDED.content
-          )`
-        : sql``;
-
-      const result = await db.execute<{ message_id: string; correlation_id: string }>(sql`
-        WITH new_msg AS (
-          ${correlationInsert}
-          RETURNING id, correlation_id
-        ),
-        new_connector AS (
-          INSERT INTO connector_messages (channel_id, message_id, meta_data_id, connector_name, status)
-          SELECT ${channelId}, id, 0, ${connectorName}, 'RECEIVED' FROM new_msg
-        ),
-        new_stats AS (
-          INSERT INTO message_statistics (channel_id, meta_data_id, server_id, received, received_lifetime)
-          VALUES (${channelId}, 0, ${serverId}, 1, 1)
-          ON CONFLICT (channel_id, meta_data_id, server_id)
-          DO UPDATE SET
-            received = message_statistics.received + 1,
-            received_lifetime = message_statistics.received_lifetime + 1
-        )${contentCte}${handOffCte}
-        SELECT id AS message_id, correlation_id FROM new_msg
-      `);
-
-      const messageId = Number(result.rows[0]!.message_id);
-      const resolvedCorrelationId = result.rows[0]!.correlation_id;
-
+      const message = await MessageService.insertReceived(db, {
+        channelId, serverId, connectorName, contentRows, correlationId, origin, encrypted, interruptedRuns: 0,
+      });
       emitMessageNew(channelId);
       emitStatsUpdate();
-
-      return { messageId, correlationId: resolvedCorrelationId };
+      return message;
     });
+  }
+
+  /** All of them or none, in their order, to be run later. As for `initializeMessage`, their rows are `encrypted` already. */
+  static async receiveMessages(
+    channelId: string,
+    serverId: string,
+    received: readonly NewMessage[],
+    encrypted: boolean,
+  ): Promise<Result<readonly CreateMessageResult[]>> {
+    return tryCatch(async () => {
+      const stored = await db.transaction(async (tx) => {
+        const ids: CreateMessageResult[] = [];
+        for (const message of received) {
+          ids.push(await MessageService.insertReceived(tx, { ...message, channelId, serverId, connectorName: 'Source', encrypted, interruptedRuns: NEVER_RUN }));
+        }
+        return ids;
+      });
+      emitMessageNew(channelId);
+      emitStatsUpdate();
+      return stored;
+    });
+  }
+
+  private static async insertReceived(executor: typeof db | DbTransaction, received: Received): Promise<CreateMessageResult> {
+    const { channelId, serverId, connectorName, contentRows, correlationId, origin, encrypted, interruptedRuns } = received;
+    const { handOff, originalMessageId = null } = origin ?? {};
+    const correlationInsert = correlationId
+      ? sql`INSERT INTO messages (channel_id, server_id, original_message_id, correlation_id) VALUES (${channelId}, ${serverId}, ${originalMessageId}, ${correlationId})`
+      : sql`INSERT INTO messages (channel_id, server_id, original_message_id) VALUES (${channelId}, ${serverId}, ${originalMessageId})`;
+
+    // Content is inserted via a CTE that binds message_id to THIS message's id
+    // (new_msg.id) rather than currval() — currval on a pooled connection can
+    // read a previous message's id and misattribute PHI content.
+    const contentCte = contentRows.length > 0
+      ? sql`, new_content AS (${MessageService.buildContentInsert(channelId, contentRows, encrypted)})`
+      : sql``;
+    // A row an earlier send left is replaced: that send never returned, and this message is the one the next one asks about.
+    const handOffCte = handOff
+      ? sql`, hand_off AS (
+          INSERT INTO message_content (channel_id, message_id, meta_data_id, content_type, content, data_type, is_encrypted)
+          SELECT ${handOff.channelId}, ${handOff.messageId}, ${handOff.metaDataId}, ${CONTENT_TYPE.HAND_OFF},
+            json_build_object('channelId', ${channelId}::text, 'messageId', new_msg.id)::text, 'JSON', false
+          FROM new_msg
+          ON CONFLICT (channel_id, message_id, meta_data_id, content_type) DO UPDATE SET content = EXCLUDED.content
+        )`
+      : sql``;
+
+    const result = await executor.execute<{ message_id: string; correlation_id: string }>(sql`
+      WITH new_msg AS (
+        ${correlationInsert}
+        RETURNING id, correlation_id
+      ),
+      new_connector AS (
+        INSERT INTO connector_messages (channel_id, message_id, meta_data_id, connector_name, status, interrupted_runs)
+        SELECT ${channelId}, id, 0, ${connectorName}, 'RECEIVED', ${interruptedRuns}::int FROM new_msg
+      ),
+      new_stats AS (
+        INSERT INTO message_statistics (channel_id, meta_data_id, server_id, received, received_lifetime)
+        VALUES (${channelId}, 0, ${serverId}, 1, 1)
+        ON CONFLICT (channel_id, meta_data_id, server_id)
+        DO UPDATE SET
+          received = message_statistics.received + 1,
+          received_lifetime = message_statistics.received_lifetime + 1
+      )${contentCte}${handOffCte}
+      SELECT id AS message_id, correlation_id FROM new_msg
+    `);
+
+    const messageId = Number(result.rows[0]!.message_id);
+    return { messageId, correlationId: result.rows[0]!.correlation_id };
   }
 
   static async finalizeMessage(

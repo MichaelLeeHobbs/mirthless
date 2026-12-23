@@ -408,7 +408,7 @@ describe('HL7 acknowledgement settings', () => {
     const filter = jsRule('return false;');
     expect(warningsWith(withAck({}, { filter }), 'filtered message', 'AR', 'AA')).toHaveLength(1);
     expect(withAck({ rejectedACKCode: 'AA' }, { filter }).warnings.filter((w) => w.includes('filtered message'))).toEqual([]);
-    expect(withAck({}, { filter, responseVariable: 'Auto-generate (Before processing)' }).warnings).toEqual([]);
+    expect(withAck({}, { filter, responseVariable: 'Auto-generate (Before processing)' }).warnings.filter((w) => w.includes('filtered message'))).toEqual([]);
   });
 
   it('reads the source filter where older exports keep it', () => {

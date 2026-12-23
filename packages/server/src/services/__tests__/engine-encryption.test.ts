@@ -173,7 +173,7 @@ describe('message store adapter — encryptData enabled', () => {
       await production(encrypted).initializeMessage!('ch1', 'srv', 'Source', rows, undefined, { handOff });
 
       expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
-      expect(mockInitializeMessage.mock.calls[0]![5]).toEqual(encrypted ? { encrypted: true, handOff } : { handOff });
+      expect(mockInitializeMessage.mock.calls[0]![5]).toEqual({ encrypted, handOff });
     });
 
     it('keeps the source map of a message whose send is not recorded, for the hops in it (#512)', async () => {

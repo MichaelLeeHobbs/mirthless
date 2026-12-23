@@ -93,11 +93,11 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
   }
 
   /** The channel under test, and a send of one image to it. */
-  async function listener(destination: Readonly<Record<string, unknown>>, transformer?: string): Promise<Channel & { readonly store: () => Promise<void> }> {
+  async function listener(destination: Readonly<Record<string, unknown>>, settings: Readonly<Record<string, unknown>> = {}): Promise<Channel & { readonly store: () => Promise<void> }> {
     const port = await openPort();
     const made = await channel({
       sourceConnectorType: 'DICOM', sourceConnectorProperties: { port, storageDir, postAction: 'DELETE' },
-      transformers: transformer === undefined ? [] : [{ inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: transformer }] }],
+      ...settings,
     }, destination);
     return {
       ...made,
@@ -146,6 +146,21 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
     await store();
     const { rows } = await mods.pool.query<{ content: string }>('SELECT content FROM message_content WHERE channel_id = $1 AND meta_data_id = 0 AND content_type = $2', [id, CONTENT_TYPE.SOURCE_MAP]);
     expect(rows.map(({ content }) => JSON.parse(content) as unknown)).toEqual([expect.objectContaining({ callingAE: 'SCANNER', SOPInstanceUID: expect.any(String), correlationId: expect.any(String) })]);
+  });
+
+  it('keeps the image of a message that was answered on receipt until it has run and is delivered', async () => {
+    answer = 503;
+    const { id, store } = await listener(toPartner('ALWAYS'), { responseMode: 'AUTO_BEFORE' });
+    await store();
+    await expect.poll(() => statuses(id)).toEqual(['QUEUED']);
+    await restart({ id, name: '' });
+    await lookedTwice();
+    expect(await images()).toHaveLength(1);
+
+    answer = 200;
+    await expect.poll(() => statuses(id)).toEqual(['SENT']);
+    await restart({ id, name: '' });
+    await isGone();
   });
 
   it('keeps the image while another channel has its path on a queue, and deletes it after that', async () => {

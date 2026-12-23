@@ -168,7 +168,7 @@ interface ConnectorBase {
 // How the source connector constructs its response to the sender
 const RESPONSE_MODE = {
   NONE: 'NONE',                             // No response
-  AUTO_BEFORE: 'AUTO_BEFORE',               // Auto-generate immediately (before processing)
+  AUTO_BEFORE: 'AUTO_BEFORE',               // Auto-generate once stored (before processing)
   AUTO_AFTER_TRANSFORMER: 'AUTO_AFTER_TRANSFORMER', // Auto-generate after source transformer
   AUTO_AFTER_DESTINATIONS: 'AUTO_AFTER_DESTINATIONS', // Auto-generate after all destinations complete
   POSTPROCESSOR: 'POSTPROCESSOR',           // Use postprocessor return value as response
