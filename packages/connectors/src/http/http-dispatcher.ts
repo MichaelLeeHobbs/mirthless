@@ -1,12 +1,8 @@
-// Global fetch cannot apply per-request TLS options without an undici Agent (not a
-// dependency), so HTTPS with custom TLS material goes through node:https.
-
-import type { IncomingMessage } from 'node:http';
-import * as https from 'node:https';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
-import { answerText, fetchedAnswer } from '../answer.js';
+import { answerText } from '../answer.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
+import { askPartner } from '../partner-request.js';
 import { redirectMessage } from '../redirect.js';
 import { refuseQuotedCredentials } from '../request-credentials.js';
 import type { TlsClientOptions } from '../tls.js';
@@ -20,7 +16,7 @@ export interface HttpDispatcherConfig {
   /** Values, the URL and header values may hold `${name}` message variables. */
   readonly parameters?: Readonly<Record<string, string>> | undefined;
   readonly basicAuth?: { readonly username: string; readonly password: string } | undefined;
-  /** 'HTTPS' always takes the node:https path so the TLS options apply; absent, the URL decides. */
+  /** 'HTTPS' always takes the TLS options; absent, the URL decides. */
   readonly scheme?: string | undefined;
   /** Applied only to HTTPS. Verification defaults to on. */
   readonly tls?: TlsClientOptions | undefined;
@@ -93,101 +89,34 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
         throw new Error('Send aborted');
       }
 
-      const timeoutSignal = AbortSignal.timeout(this.config.responseTimeout);
-      const combinedSignal = AbortSignal.any([signal, timeoutSignal]);
-
       // fetch() throws a TypeError for a body with GET/HEAD.
       const methodUpper = this.config.method.toUpperCase();
       const bodyAllowed = methodUpper !== 'GET' && methodUpper !== 'HEAD';
 
-      // With no scheme, an https URL takes node:https only when it has custom TLS material.
       const request = this.requestFor(message);
-      const schemeHttps = this.config.scheme === 'HTTPS';
-      const isHttps = schemeHttps || request.url.protocol === 'https:';
-      if (isHttps && (schemeHttps || hasActiveTlsOptions(this.config.tls))) {
-        return this.sendViaHttps(message, request, combinedSignal, bodyAllowed);
-      }
-      refuseQuotedCredentials(request.url, request.headers);
+      const tls = this.tlsFor(request.url);
+      if (tls === undefined) refuseQuotedCredentials(request.url, request.headers);
 
-      const response = await fetch(request.url, {
+      const answer = await askPartner({
+        ...request,
         method: this.config.method,
-        headers: request.headers,
-        ...(bodyAllowed ? { body: message.content } : {}),
-        signal: combinedSignal,
-        // Never follow a redirect: fetch re-sends a POST as a body-less GET, the landing
-        // page (often a login form) answers 200, and a message that went nowhere reads as SENT.
-        redirect: 'manual',
-      });
-
-      const responseBody = await answerText(await fetchedAnswer(response), message, this.logger);
-
-      if (response.status >= 300 && response.status < 400) {
-        return {
-          status: 'ERROR' as const,
-          content: responseBody,
-          errorMessage: redirectMessage(response.status, response.headers.get('location')),
-        };
-      }
-      if (response.ok) {
-        return { status: 'SENT' as const, content: responseBody };
-      }
-      return {
-        status: 'ERROR' as const,
-        content: responseBody,
-        errorMessage: `HTTP ${String(response.status)}`,
-      };
+        body: bodyAllowed ? message.content : undefined,
+        timeoutMs: this.config.responseTimeout,
+        tls,
+      }, signal);
+      const { status } = answer;
+      const content = await answerText(answer, message, this.logger);
+      if (status >= 200 && status < 300) return { status: 'SENT' as const, content };
+      const isRedirect = status >= 300 && status < 400;
+      return { status: 'ERROR' as const, content, errorMessage: isRedirect ? redirectMessage(status, answer.location) : `HTTP ${String(status)}` };
     });
   }
 
-  /** Must match the fetch path: same headers, body rule, abort and result shape. */
-  private sendViaHttps(
-    message: ConnectorMessage,
-    request: OutboundRequest,
-    signal: AbortSignal,
-    bodyAllowed: boolean,
-  ): Promise<ConnectorResponse> {
-    const tls = this.config.tls;
-    return new Promise<ConnectorResponse>((resolve, reject) => {
-      const req = https.request(
-        request.url,
-        {
-          method: this.config.method,
-          headers: request.headers,
-          signal,
-          rejectUnauthorized: tls?.rejectUnauthorized !== false,
-          ...(tls?.ca ? { ca: tls.ca } : {}),
-          ...(tls?.cert ? { cert: tls.cert } : {}),
-          ...(tls?.key ? { key: tls.key } : {}),
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on('data', (chunk: Buffer) => { chunks.push(chunk); });
-          res.on('end', () => { this.httpsResponse(res, Buffer.concat(chunks), message).then(resolve, reject); });
-          res.on('error', reject);
-        },
-      );
-
-      // TLS verification failures, connection resets, and aborts all surface here
-      // and reject the promise, so a failed send never masquerades as SENT.
-      req.on('error', reject);
-      if (bodyAllowed) {
-        req.write(message.content);
-      }
-      req.end();
-    });
-  }
-
-  private async httpsResponse(res: IncomingMessage, bytes: Buffer, message: ConnectorMessage): Promise<ConnectorResponse> {
-    const status = res.statusCode ?? 0;
-    const content = await answerText({
-      status,
-      contentType: res.headers['content-type'] ?? null,
-      contentEncoding: res.headers['content-encoding'],
-      bytes,
-    }, message, this.logger);
-    if (status >= 200 && status < 300) return { status: 'SENT', content };
-    const isRedirect = status >= 300 && status < 400;
-    return { status: 'ERROR', content, errorMessage: isRedirect ? redirectMessage(status, res.headers.location ?? null) : `HTTP ${String(status)}` };
+  /** With no scheme, an https URL takes them only when the settings hold custom TLS material. */
+  private tlsFor(url: URL): TlsClientOptions | undefined {
+    const { scheme, tls } = this.config;
+    if (scheme === 'HTTPS') return tls ?? {};
+    return url.protocol === 'https:' && hasActiveTlsOptions(tls) ? tls : undefined;
   }
 
   async onStop(): Promise<Result<void>> {

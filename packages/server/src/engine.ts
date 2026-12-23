@@ -82,7 +82,7 @@ import { AlertService, type AlertDetail } from './services/alert.service.js';
 import { EmailService } from './services/email.service.js';
 import { DESTINATION_TLS_RESOLVERS, SOURCE_TLS_RESOLVERS } from './services/connector-tls-resolver.js';
 import { ServiceError } from './lib/service-error.js';
-import { SEND_BACKSTOP_MS } from './lib/send-backstop.js';
+import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { dataTypeOptionsFrom } from './lib/data-type-options.js';
 import { batchRefusal } from './lib/batch-source.js';
 import { whyNotTaking } from './lib/taking-messages.js';
@@ -986,6 +986,7 @@ export class EngineManager {
         : undefined,
     };
 
+    const connectorTypes = new Map(channel.destinations.map((d) => [d.metaDataId, d.connectorType]));
     const channelTargets = new Map(channel.destinations.flatMap((d) =>
       d.connectorType === 'CHANNEL' ? [[d.metaDataId, String(d.properties['targetChannelId'] ?? '')] as const] : []));
     const runsScript = new Set(channel.destinations.flatMap((d) => (d.connectorType === 'JAVASCRIPT' ? [d.metaDataId] : [])));
@@ -997,12 +998,10 @@ export class EngineManager {
       }
       // As the pipeline sends them: an empty set, which the queue and recovery read from the store, is none.
       const sent = variables && Object.keys(variables).length > 0 ? variables : undefined;
-      // Connectors apply their own configured timeouts; this is the backstop
-      // that keeps a send from hanging forever if one does not.
-      const backstop = (): AbortSignal => AbortSignal.any([signal, AbortSignal.timeout(SEND_BACKSTOP_MS)]);
+      const ending = (): AbortSignal => sendSignal(connectorTypes.get(metaDataId) ?? '', signal);
       // From when it begins: a Channel Writer may first have waited for the target.
       const send = async (): Promise<Result<DestinationResponse>> => {
-        const called = await tryCatch(() => connector.send({ ...messageFor(metaDataId, messageId, content), correlationId, variables: sent }, backstop()));
+        const called = await tryCatch(() => connector.send({ ...messageFor(metaDataId, messageId, content), correlationId, variables: sent }, ending()));
         // One that throws fails this send, not the whole message with its other destinations.
         return called.ok ? called.value : called;
       };
@@ -1018,7 +1017,7 @@ export class EngineManager {
       const target = channelTargets.get(metaDataId);
       if (target === undefined) return firstSend || !runsScript.has(metaDataId) ? send() : countingOn(send);
       const once = (to: string | null): Promise<Result<DestinationResponse>> =>
-        sendOnce({ key, target: to, halt: signal, waitUntil: backstop(), send }, this.handOffStore);
+        sendOnce({ key, target: to, halt: signal, waitUntil: ending(), send }, this.handOffStore);
       if (firstSend) return once(null);
       const resolved = resolveTarget(target, sent);
       return countingOn(() => once(resolved.includes('${') ? null : resolved));

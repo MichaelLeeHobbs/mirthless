@@ -71,7 +71,7 @@ A message that holds half of a character is not sent: a script leaves one when i
 
 A message the server stopped on before it was routed to its destinations is run again as the same message, from its stored raw content. The source's scripts run again, and what they do outside the message (a database write, a message routed to another channel) happens again too. The source map is kept only in Development storage, so in Production and Raw storage those scripts see it empty, unless the source is a CHANNEL. A message whose raw content is not stored (Metadata and Disabled storage) ends in ERROR, with an alert and an error in the log; no destination was sent to, but its scripts may have run. One whose raw content cannot be read stays RECEIVED, with an error in the log at each deploy.
 
-A send may take as long as the destination's own timeout, and 5 minutes at most, whether the message has just come in, waits on the queue or is sent again after a server stop. A longer timeout in the settings is accepted and does not make it longer. At 5 minutes the send is told to end; a destination that cannot cancel what it is doing ends by its own limits. A stop ends the source first, which waits for the messages in hand while the queues go on sending, and then waits for the queued send in flight. From its beginning, as from that of a halt, the channel takes no message from its source, the API, Reprocess, another channel or an alert, although it shows started until it has ended; a send of crash recovery it waits 10 seconds for. A halt ends a queued send and puts the message back on the queue without counting an attempt; the partner may have taken it all the same. A server that stops takes nothing more from any queue, gives queued sends 20 seconds from the signal and then does what a halt does. It has 30 seconds in all, so its container needs a longer grace period than that.
+A send may take as long as the timeout set on its destination, however long that is, whether the message has just come in, waits on the queue or is sent again after a server stop. A destination with a queue sends nothing else meanwhile. A send to a destination without a timeout setting is told to end after 5 minutes; one that cannot cancel what it is doing ends by its own limits (D-492). A stop ends the source first, which waits for the messages in hand while the queues go on sending, and then waits for the queued send in flight. From its beginning, as from that of a halt, the channel takes no message from its source, the API, Reprocess, another channel or an alert, although it shows started until it has ended; a send of crash recovery it waits 10 seconds for. A halt ends a queued send and puts the message back on the queue without counting an attempt; the partner may have taken it all the same. A server that stops takes nothing more from any queue, gives queued sends 20 seconds from the signal and then does what a halt does. It has 30 seconds in all, so its container needs a longer grace period than that.
 
 A destination that shows RECEIVED cannot be resent while its message is open: the pipeline or crash recovery is sending it, or is about to. One that shows PENDING cannot be resent either, because its queue is sending it or is about to. If that does not end, redeploy the channel.
 
@@ -137,8 +137,8 @@ On the destination, any `tls` object turns TLS on, even an empty one, and the pa
 | `host` | Yes | Partner host name or address. |
 | `port` | Yes | Partner port. |
 | `maxConnections` | No | Size of the connection pool. |
-| `responseTimeout` | No | Milliseconds to wait for the acknowledgement before the send is an ERROR. |
-| `acquireTimeoutMs` | No | Milliseconds a message waits for a connection, a free pooled one or a new one. While the partner refuses connections, each connection in the pool is tried again after a second (or a quarter of this, if that is shorter), and the outage is logged once. A stop waits for the messages that wait; a halt ends their sends at once. |
+| `responseTimeout` | No | Milliseconds to wait for the acknowledgement before the send is an ERROR, from 1 to 2147483647; `30000` by default. |
+| `acquireTimeoutMs` | No | Milliseconds a message waits for a connection, a free pooled one or a new one, from 1 to 2147483647; `30000` by default. It comes before `responseTimeout`, so a send can take both. While the partner refuses connections, each connection in the pool is tried again after a second (or a quarter of this, if that is shorter), and the outage is logged once. A stop waits for the messages that wait; a halt ends their sends at once. |
 | `charset` | No | As for the source: `utf-8` (default), `latin1`, `ascii` or `utf16le`, used to write the message and read the acknowledgement. A message with a character the charset does not have is an ERROR that names the character, and nothing is sent. A queued destination retries it like any failed send, with the message as it is stored: a new charset helps it, a changed transformer does not. |
 | `frameStart` | No | Start bytes in hex. API or Mirth import only. |
 | `frameEnd` | No | End bytes in hex. API or Mirth import only. |
@@ -215,7 +215,7 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `parameters` | No | Query parameters added to the URL; values may use `${name}`. API or Mirth import only. |
 | `basicAuth` | No | Object with `username` and `password`; sent only when the username is set. API or Mirth import only. |
 | `contentType` | No | Content-Type of the request body. |
-| `responseTimeout` | No | Milliseconds before the send is an ERROR, at least 1; `30000` by default. |
+| `responseTimeout` | No | Milliseconds before the send is an ERROR, from 1 to 2147483647; `30000` by default. |
 | `scheme` | No | `HTTPS` always uses TLS with the certificates below, whatever the URL says. |
 | `tls.caCertId` | No | CA used to verify the server. The Node trust store when empty. |
 | `tls.clientCertId` | No | Client certificate with a private key, for mutual TLS. |
@@ -539,7 +539,7 @@ The hash has no key, so a UID can be checked against the log, and one that can b
 | `callingAETitle` | No | This sender's AE title, at most 16 characters, `GALVANIGRAPH` by default. |
 | `maxRetries` | No | Retries of a failed send, 3 by default. A refusal is retried like a lost connection. |
 | `retryDelayMs` | No | Milliseconds between retries. |
-| `timeoutMs` | No | Milliseconds before the send fails. |
+| `timeoutMs` | No | Milliseconds that each wait may take: for the connection, for the association and for the answer to the image; `30000` by default. Each retry waits anew. |
 
 ### DICOM limits
 

@@ -97,7 +97,7 @@ export function DicomDestinationForm({ properties, onChange }: DestConnectorForm
           type="number"
           value={getNum(properties, 'timeoutMs', 30000)}
           onChange={handleNumber('timeoutMs')}
-          helperText="Per-send timeout"
+          helperText="For each wait: the connection, the association, the answer"
           fullWidth
           sx={{ mb: 2 }}
           slotProps={{ htmlInput: { min: 1000 } }}
