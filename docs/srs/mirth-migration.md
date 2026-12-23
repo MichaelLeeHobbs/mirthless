@@ -87,7 +87,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 
 - MIG-SET-01: source: docs/user/capabilities.md rows for data types and "Process Batch on an HL7 v2 source"; D-254; D-257; D-258; scenarios S03, S19, S20, S21. Acknowledgement codes and texts are added under MIG-SAFE-01; docs/design/01-core-models.md lists HL7 v2 data type properties.
 - MIG-SET-02: source: docs/user/capabilities.md "JavaScript filter rules and transformer steps"; D-241; scenarios S03, S13. The response transformer is added under MIG-SAFE-01: docs/user/capabilities.md has the feature ("Response transformers and response modes") but no migration row for it.
-- MIG-SET-03: source: D-524; #832; docs/user/capabilities.md "Rule Builder filter rules"; D-301; scenario S34.
+- MIG-SET-03: source: D-524; #832; docs/user/capabilities.md "Rule Builder filter rules"; D-301; scenario S35.
 - MIG-SET-04: source: the importer's tests (destinations keyed by the number in the export); D-239 ("Respond from" names one); D-241.
 - MIG-SET-05: source: docs/user/capabilities.md "Destination queue settings" and "Multiple threads per destination queue" (No); D-230 (a retry count of 0 retries until delivered); D-421 (threads and what a try runs again); scenario S06. Conflict: in Mirth's source the retry count limits only the attempts made before a message is queued, and its queue then retries without a limit, while D-230 makes the count end the queue, so carrying the number as it is gives a queued message up sooner; Mirth's outcome kept.
 - MIG-SET-06: source: docs/user/capabilities.md "Respond from a destination or the postprocessor"; D-239; D-255; scenarios S01, S26.
