@@ -43,8 +43,8 @@ export async function deleteExpiredRecords(): Promise<Result<ExpiredRecords>> {
       const batch = await deleteBatch(now);
       deleted += batch.length;
       for (const id of batch) byCollection[id] = (byCollection[id] ?? 0) + 1;
-      // As it goes: a server that is stopped meanwhile does not get to the event.
-      if (batch.length > 0) logger.info({ deleted, byCollection }, 'Deleted expired collection records');
+      // As it goes, and at WARN, which production may be cut down to: a server that is stopped meanwhile does not get to the event.
+      if (batch.length > 0) logger.warn({ deleted, byCollection }, 'Deleted expired collection records');
       if (batch.length < BATCH_ROWS) return { deleted, byCollection };
     }
   });
