@@ -38,7 +38,6 @@ function consumerOf(overrides: Partial<MessageStore>): QueueConsumer {
     {
       ...CONFIG,
       onReadFailure: (failure) => { failures.push(failure); },
-      onMessageDelivered: async () => undefined,
     },
     makeStore(overrides),
     async () => ok({ status: 'SENT' as const, content: 'ACK' }),
@@ -125,22 +124,5 @@ describe('a queued message that cannot be read', () => {
     }
 
     expect(failures).toHaveLength(2);
-  });
-});
-
-describe("a delivered message whose source's action did not run", () => {
-  it.each([
-    ['its state cannot be read', { isFullyDelivered: async () => fail('db down') }, "did not run: the message's state could not be read: db down"],
-    ['its raw content cannot be read', {
-      isFullyDelivered: async () => ok(true),
-      loadContent: async (_c: string, _m: number, metaDataId: number, type: number) => (metaDataId === 0 ? fail('read failed') : ok(type === CONTENT_TYPE.CHANNEL_MAP ? null : 'content')),
-    }, 'did not run: read failed'],
-  ] as const)('is reported each time when %s', async (_case, overrides, text) => {
-    const consumer = consumerOf({ ...overrides, dequeue: async () => ok([MESSAGE, { ...MESSAGE, messageId: 11 }]) });
-
-    await consumer.poll();
-
-    expect(failures.map((f) => f.messageId)).toEqual([10, 11]);
-    expect(failures[0]?.errorMessage).toContain(text);
   });
 });

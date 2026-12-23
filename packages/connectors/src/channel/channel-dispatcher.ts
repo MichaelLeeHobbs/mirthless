@@ -76,14 +76,14 @@ export class ChannelDispatcher implements DestinationConnectorRuntime {
         };
       }
 
-      const result = await onNextHop((channelHops) => dispatcher({
+      const result = await onNextHop((from) => dispatcher({
         content: message.content,
         sourceMap: {
           connectorType: 'CHANNEL',
           sourceChannelId: message.channelId,
           sourceMessageId: message.messageId,
           sourceMetaDataId: message.metaDataId,
-          channelHops,
+          ...from,
           ...(message.correlationId ? { correlationId: message.correlationId } : {}),
         },
       }));

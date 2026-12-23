@@ -16,6 +16,7 @@ vi.mock('@galvanigraph/connectors', () => {
     createDestinationConnector: (_type: string, properties: { readonly broken?: boolean }) => ({
       ...lifecycle(), variablesUsed: () => [], send: properties.broken === true ? send.broken : send.healthy,
     }),
+    withCorrelationId: (_id: unknown, run: () => unknown) => run(),
     JavaScriptReceiver: vi.fn(),
     JavaScriptDispatcher: vi.fn(),
     isHandedOn: () => false,
