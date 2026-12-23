@@ -154,21 +154,21 @@ function $gc(key: string, value: unknown): void;      // Put into globalChannelM
 
 ### Destination Routing Control
 
-Available only in the **source transformer** context. Allows scripts to programmatically control which destinations receive the current message.
+Available only in the **source filter** and **source transformer** contexts. Allows scripts to programmatically control which destinations receive the current message.
 
 ```typescript
-// Available as a global in source transformer scripts only
+type Target = string | number | ReadonlyArray<string | number>; // name, metaDataId, or a list of either
 const destinationSet: {
   removeAll(): void;                              // Remove all destinations
-  remove(connectorName: string): void;            // Remove a specific destination by name
-  removeAllExcept(connectorName: string): void;   // Keep only the named destination
-  add(connectorName: string): void;               // Re-add a previously removed destination
-  contains(connectorName: string): boolean;       // Check if destination is in set
+  remove(target: Target): void;                   // Remove these destinations
+  removeAllExcept(target: Target): void;          // Keep only these destinations
+  add(target: Target): void;                      // Re-add previously removed destinations
+  contains(target: Target): boolean;              // Check if all of these are in the set
   getConnectorNames(): ReadonlyArray<string>;     // List current destinations
 };
 ```
 
-Initialized with all enabled destinations. After the source transformer completes, only destinations still in the set are processed. If `destinationSet` is empty, the message is still marked as TRANSFORMED but no destinations execute.
+Initialized with all enabled destinations. After the source transformer completes, only destinations still in the set are processed. If `destinationSet` is empty, the message is still marked as TRANSFORMED but no destinations execute. A target without a value is a script error, as is `removeAllExcept` with only unknown targets; any other unknown target is ignored with a warning in the script log (D-549).
 
 ```typescript
 // Example: Route ADT messages only to the ADT destination

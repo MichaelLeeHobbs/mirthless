@@ -21,7 +21,9 @@ export const scriptTestRunSchema = z.object({
   templateContext: codeTemplateContextSchema.optional(),
   /** True for source filters and transformers, which see destinationSet. */
   destinationSet: z.boolean().default(false),
-  /** The channel being edited: scopes templates, names destinations and sets the timeout. */
+  /** As the editor has them, so that a script can route to one that is not saved, which has no number yet. The stored ones when left out. */
+  destinations: z.array(z.object({ name: z.string(), metaDataId: z.number().int().nullable(), enabled: z.boolean() })).optional(),
+  /** The channel being edited: scopes templates and sets the timeout. */
   channelId: idSchema.optional(),
   /** The source transformer's inbound properties as the editor has them, read for the data type as deploy reads them. */
   dataTypeProperties: z.record(z.string(), z.unknown()).optional(),

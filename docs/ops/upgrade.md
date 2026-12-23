@@ -1128,6 +1128,17 @@ What the script changes in the maps was lost when it ended. It now reaches the d
 
 A message that waits on the queue of such a destination during the upgrade was stored without the three maps apart. When the script uses a map, that message ends in ERROR with "they were not kept when the message was routed", and a resend of it is refused. So let these queues empty before you upgrade, or reprocess those messages afterwards.
 
+## A target that names no destination is an error or a warning (D-549, #746)
+
+`destinationSet` ignored a target that the channel does not have. So `removeAllExcept` with a misspelled name, or with a lookup that found nothing, sent the message to no destination, and it counted as done. Now, in a source filter or transformer:
+
+- A target that is `undefined`, `null`, `NaN` or an infinite number is a script error in `remove`, `removeAllExcept` and `add`, and the message ends in ERROR.
+- `removeAllExcept` with only destinations that the channel does not have is a script error too. `removeAll()` and an empty list still send to none.
+- Any other target that the channel does not have writes a warning in the message's script log.
+- `contains` with a list is false when the channel does not have one of them. It left that one out before, so `contains(['Lab', 'Labb'])` was true when the message goes to Lab.
+
+Look for channels that route by a value of the message, such as `removeAllExcept([$s('contextPath')])`, and that get values no destination is named for. Those messages end in ERROR now, and an HTTP client gets an error answer. To send them nowhere on purpose, ask `destinationSet.contains(...)` first and call `removeAll()`: see [Choosing destinations](../user/scripting-api.md#choosing-destinations).
+
 ## A partner's answer that could not be read is marked (D-514, #722)
 
 The answer to a TCP_MLLP, HTTP or FHIR destination that could not be read as it was sent is stored as before, with U+FFFD for what could not be read. The message browser now shows the reason under Response Error, and a response transformer, the postprocessor, a CHANNEL destination with `waitForResponse` and a script's `routeMessage` get it as `charsetError`. Whether a message counts as sent has not changed. Answers stored before the upgrade have no mark.

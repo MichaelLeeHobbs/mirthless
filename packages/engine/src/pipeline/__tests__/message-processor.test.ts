@@ -1281,6 +1281,25 @@ describe('MessageProcessor', () => {
     expect(sendFn).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['a name no destination has', "destinationSet.removeAllExcept('Dest 9');", 'ERROR'],
+    ['a destination that is switched off', "destinationSet.removeAllExcept('Off');", 'SENT'],
+  ])('PIPE-RTE-10: sends nothing when a script keeps only %s, and says so unless that was a choice', async (_what, script, status) => {
+    const store = makeStore();
+    const sendFn = makeSendFn();
+    const processor = new MessageProcessor(sandbox, store, sendFn, makeConfig({
+      scripts: { sourceTransformer: { code: `${script} return rawData;` } },
+      destinations: [
+        { metaDataId: 1, name: 'Dest 1', enabled: true, scripts: {}, queueMode: 'NEVER' },
+        { metaDataId: 2, name: 'Off', enabled: false, scripts: {}, queueMode: 'NEVER' },
+      ],
+    }), DEFAULT_EXECUTION_OPTIONS);
+
+    expect(await processor.processMessage(makeInput(), noDeadline())).toMatchObject({ ok: true, value: { status, destinationResults: [] } });
+
+    expect(sendFn).not.toHaveBeenCalled();
+  });
+
   it('destinationSet removeAll sends to no destinations', async () => {
     const store = makeStore();
     const sendFn = makeSendFn();

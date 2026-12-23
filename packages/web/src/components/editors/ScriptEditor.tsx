@@ -126,6 +126,7 @@ export function ScriptEditor({
       dataType: surface.dataType as ScriptTestRunRequest['dataType'],
       templateContext: surface.templateContext as ScriptTestRunRequest['templateContext'],
       destinationSet: surface.destinationSet === true,
+      ...(surface.destinationSet === true ? { destinations: testSample.destinations } : {}),
       channelId: testSample.channelId,
       dataTypeProperties: testSample.dataTypeProperties,
     });
