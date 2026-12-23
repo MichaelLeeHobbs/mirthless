@@ -20,6 +20,8 @@ export class MessageExportController {
     }
 
     const data = result.value;
+    // Before the record: a file that cannot be built was not exported.
+    const body = query.format === 'json' ? MessageExportService.toJson(data, query.includeContent) : MessageExportService.toCsv(data, query.includeContent);
 
     // An export is a PHI read: recorded, with its reason and every exported id,
     // before the file goes out, and never deduped (D-312). The file's header
@@ -47,12 +49,12 @@ export class MessageExportController {
     if (query.format === 'json') {
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Content-Disposition', `attachment; filename="messages-${channelId}-${timestamp}.json"`);
-      res.status(200).send(wrapJsonExport(header, 'messages', MessageExportService.toJson(data, query.includeContent)));
+      res.status(200).send(wrapJsonExport(header, 'messages', body));
       return;
     }
 
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="messages-${channelId}-${timestamp}.csv"`);
-    res.status(200).send(csvHeaderLines(header) + MessageExportService.toCsv(data, query.includeContent));
+    res.status(200).send(csvHeaderLines(header) + body);
   }
 }
