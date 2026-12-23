@@ -26,7 +26,7 @@ describe('httpSourcePropertiesSchema', () => {
   it('accepts every key the connector reads', () => {
     const all = {
       host: '127.0.0.1', port: '8080', path: '/api', matchSubpaths: true, method: 'PUT',
-      responseContentType: 'application/json', responseStatusCode: 202, errorStatusCode: 503, maxBodyBytes: 1024, bodyCharset: 'base64', binaryContentTypes: 'image/.*', responseBinary: true,
+      responseContentType: 'application/json', responseStatusCode: 202, errorStatusCode: 503, maxBodyBytes: 1024, bodyCharset: 'base64', binaryContentTypes: 'image/.*', responseBinary: true, readForms: true,
       auth: { type: 'BASIC', username: 'u', password: 'p' }, scheme: 'HTTPS',
       tls: { serverCertId: 'srv', caCertId: 'ca', requireClientCert: true }, processBatch: true,
       responseHeaders: { Location: '/orders/${orderId}', ETag: '"1"' }, responseHeadersVariable: 'replyHeaders',
@@ -60,6 +60,7 @@ describe('httpSourcePropertiesSchema', () => {
     ['responseStatusCode', '${}'],
     ['binaryContentTypes', 'image/('],
     ['responseBinary', 'yes'],
+    ['readForms', 'yes'],
     ['responseHeaders', { 'X Y': 'a' }],
     ['responseHeaders', { 'X-A': 'a\r\nX-B: b' }],
     ['responseHeaders', { 'X-A': '\u2192' }],

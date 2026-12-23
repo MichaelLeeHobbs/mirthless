@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { countAttachments, MAX_DELIMITER_LINES, MAX_HEADER_BYTES, MAX_PARTS } from '../attachments.js';
+import { MAX_MIME_HEADER_BYTES, MAX_MIME_PARTS } from '../../mime-header.js';
+import { countAttachments, MAX_DELIMITER_LINES } from '../attachments.js';
 
 const CRLF = '\r\n';
 const email = (...lines: readonly string[]): Buffer => Buffer.from(lines.join(CRLF), 'latin1');
@@ -119,11 +120,11 @@ describe('the attachments of an email', () => {
     const separators = (count: number): Buffer => email(header, '', '--b', ...part([], lines('-- ', count)), '--b', ...PDF, '--b--');
 
     it.each<readonly [string, Buffer, number | null]>([
-      ['as many parts as are counted', parts(MAX_PARTS), MAX_PARTS],
-      ['one part more', parts(MAX_PARTS + 1), null],
+      ['as many parts as are counted', parts(MAX_MIME_PARTS), MAX_MIME_PARTS],
+      ['one part more', parts(MAX_MIME_PARTS + 1), null],
       ['very many parts', parts(300_000), null],
-      ['a header within the limit', withHeader(MAX_HEADER_BYTES - 1_000), 1],
-      ['a header over it', withHeader(MAX_HEADER_BYTES), null],
+      ['a header within the limit', withHeader(MAX_MIME_HEADER_BYTES - 1_000), 1],
+      ['a header over it', withHeader(MAX_MIME_HEADER_BYTES), null],
       ['headers over it together', email(header, '', lines(`--b${CRLF}X: ${'y'.repeat(2_000)}${CRLF}`, 600), '--b--'), null],
       ['as many lines that begin as a boundary as are looked at', separators(MAX_DELIMITER_LINES - 3), 1],
       ['one more', separators(MAX_DELIMITER_LINES - 2), null],
@@ -141,7 +142,7 @@ describe('the attachments of an email', () => {
     ['a header of many lines', () => email(lines('X: y', 80_000), 'Content-Type: multipart/mixed; boundary=b', lines(' ;', 80_000), '', '--b', ...PDF, '--b--'), 1],
     ['a body of many lines that could be a boundary, each very long', () => email(...multipart('mixed', 'b', part([], lines(`--${' '.repeat(100_000)}x`, 50)), PDF)), 1],
     ['a body of very many lines that could not', () => email(...multipart('mixed', 'b', part([], lines('-', 5_000_000)), PDF)), 1],
-    ['inner multiparts whose boundary never comes', () => email('Content-Type: multipart/mixed; boundary=b', '', lines(`--b${CRLF}Content-Type: multipart/mixed; boundary=c${CRLF}`, MAX_PARTS), lines('x', 5_000_000)), 0],
+    ['inner multiparts whose boundary never comes', () => email('Content-Type: multipart/mixed; boundary=b', '', lines(`--b${CRLF}Content-Type: multipart/mixed; boundary=c${CRLF}`, MAX_MIME_PARTS), lines('x', 5_000_000)), 0],
   ])('are counted in a time in step with the size of the email: %s', (_what, make, count) => {
     expect(countAttachments(make())).toBe(count);
   }, 5_000);

@@ -142,6 +142,12 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
           onChange={handleText('binaryContentTypes')}
           effect="A body of such a type reaches the channel as base64, and any other as text."
         />
+
+        <FormControlLabel
+          control={<Switch checked={getBool(properties, 'readForms', false)} onChange={handleBool('readForms')} />}
+          label="Read multipart forms into a JSON message of their parts"
+          sx={{ mb: 2 }}
+        />
       </Grid>
 
       <Grid

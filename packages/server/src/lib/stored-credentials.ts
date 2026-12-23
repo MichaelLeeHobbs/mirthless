@@ -50,7 +50,7 @@ const SOURCE_KEYS: Readonly<Record<SourceConnectorType, ConnectorKeys>> = {
     deciding: ['host', 'port', 'path', 'matchSubpaths', 'auth', 'scheme', 'tls'],
     free: [
       'method', 'responseContentType', 'responseStatusCode', 'responseHeaders', 'responseHeadersVariable', 'errorStatusCode', 'maxBodyBytes', 'bodyCharset',
-      'binaryContentTypes', 'responseBinary',
+      'binaryContentTypes', 'readForms', 'responseBinary',
       ...SOURCE_COMMON,
     ],
     credentials: [],

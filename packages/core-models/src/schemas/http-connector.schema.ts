@@ -128,6 +128,8 @@ export const httpSourceObjectSchema = z.strictObject({
   bodyCharset: queueCharsetSchema,
   /** Their bodies are kept as base64, and any other is read as text. */
   binaryContentTypes: contentTypePattern.optional(),
+  /** A multipart form is one JSON message of its parts (D-649). */
+  readForms: z.boolean().optional(),
   /** The response is base64, and the caller gets its bytes. */
   responseBinary: z.boolean().optional(),
   /** Every credential is required: a missing one would let a request with an empty one in (#207). */

@@ -2,7 +2,7 @@
 // runs while the engine waits: it is linear in the bytes, and gives up on what no real email is made of.
 
 import { trimEndOf } from '@galvanigraph/core-util';
-import { lineEnd, readFields } from './email-header.js';
+import { lineEnd, MAX_MIME_HEADER_BYTES, MAX_MIME_PARTS, parseField, readFields, type Field } from '../mime-header.js';
 
 /** A multipart whose parts are being read. */
 interface OpenMultipart {
@@ -10,12 +10,6 @@ interface OpenMultipart {
   readonly delimiter: string;
   /** Of a part that names none. */
   readonly partType: string;
-}
-
-interface Field {
-  /** In lower case. Empty when there is none, or it is none. */
-  readonly value: string;
-  readonly parameters: ReadonlyMap<string, string>;
 }
 
 interface PartHeader {
@@ -33,74 +27,17 @@ interface Email {
   delimiterLines: number;
 }
 
-export const MAX_PARTS = 1_000;
-/** Of all parts together. */
-export const MAX_HEADER_BYTES = 1_048_576;
 /** Lines that begin as a delimiter does. */
 export const MAX_DELIMITER_LINES = 100_000;
 /** A multipart nested deeper counts as one attachment. */
 const MAX_DEPTH = 20;
 /** RFC 5322 allows a line 998 characters. */
 const MAX_DELIMITER_LENGTH = 1_000;
-const MAX_VALUE_LENGTH = 200;
 const HYPHEN = 0x2d;
 const DELIMITER_AHEAD = Buffer.from('\n--');
 const CONTENT_TYPE = 'content-type';
 const DISPOSITION = 'content-disposition';
 const PART_FIELDS: ReadonlySet<string> = new Set([CONTENT_TYPE, DISPOSITION]);
-
-function isBlank(character: string | undefined): boolean {
-  return character === ' ' || character === '\t' || character === '\r';
-}
-
-/** The value of a parameter at `at`, quoted or not, and where it ends. */
-function parameterValue(text: string, at: number): { readonly value: string; readonly end: number } {
-  if (text[at] !== '"') {
-    const semicolon = text.indexOf(';', at);
-    const end = semicolon === -1 ? text.length : semicolon;
-    return { value: text.slice(at, end).trim(), end };
-  }
-  let value = '';
-  let from = at + 1;
-  let i = from;
-  for (; i < text.length && text[i] !== '"'; i += 1) {
-    if (text[i] === '\\') {
-      value += text.slice(from, i);
-      i += 1;
-      from = i;
-    }
-  }
-  return { value: value + text.slice(from, i), end: i + 1 };
-}
-
-/** The first of its name counts. `name*0` and `name*1` are its pieces, and `name*` is in a charset it names first (RFC 2231). */
-function addParameter(parameters: Map<string, string>, name: string, value: string): void {
-  const [base = '', piece = ''] = name.split('*');
-  const text = name.endsWith('*') ? value.replace(/^[^']{0,40}'[^']{0,40}'/, '') : value;
-  if (Number(piece) > 0) parameters.set(base, (parameters.get(base) ?? '') + text);
-  else if (text !== '' && !parameters.has(base)) parameters.set(base, text);
-}
-
-function parseField(text: string): Field {
-  const parameters = new Map<string, string>();
-  let at = text.indexOf(';');
-  // A comment may be within it, and white space around its slash.
-  const value = (at === -1 ? text : text.slice(0, at)).slice(0, MAX_VALUE_LENGTH).replace(/\([^)]*\)/g, ' ').trim().toLowerCase();
-  while (at !== -1) {
-    let equals = at + 1;
-    while (equals < text.length && text[equals] !== '=' && text[equals] !== ';') equals += 1;
-    if (text[equals] !== '=') {
-      at = equals < text.length ? equals : -1;
-      continue;
-    }
-    let start = equals + 1;
-    while (isBlank(text[start])) start += 1;
-    const parameter = parameterValue(text, start);
-    addParameter(parameters, text.slice(at + 1, equals).trim().toLowerCase(), parameter.value);
-    at = text.indexOf(';', parameter.end);
-  }
-  return { value, parameters };
-}
 
 function findDelimiter(line: string, open: readonly OpenMultipart[]): { readonly level: number; readonly closes: boolean } | null {
   if (!line.startsWith('--') || line.length > MAX_DELIMITER_LENGTH) return null;
@@ -162,12 +99,12 @@ function isBodyText(type: string, { contentType, disposition }: PartHeader): boo
  * Null for an email that is made of too much to count.
  */
 export function countAttachments(source: Buffer): number | null {
-  const email: Email = { source, open: [], headerBytes: MAX_HEADER_BYTES, delimiterLines: MAX_DELIMITER_LINES };
+  const email: Email = { source, open: [], headerBytes: MAX_MIME_HEADER_BYTES, delimiterLines: MAX_DELIMITER_LINES };
   const { open } = email;
   let attachments = 0;
   let at: number | 'none' | null = 0;
   for (let parts = 0; typeof at === 'number'; parts += 1) {
-    const header = parts > MAX_PARTS ? null : readHeader(email, at);
+    const header = parts > MAX_MIME_PARTS ? null : readHeader(email, at);
     if (header === null) return null;
     const type = typeOf(header, open);
     const boundary = header.contentType.parameters.get('boundary');

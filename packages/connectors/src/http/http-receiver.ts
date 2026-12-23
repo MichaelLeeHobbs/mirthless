@@ -54,6 +54,8 @@ export interface HttpReceiverConfig extends ReplyConfig {
   readonly bodyCharset: QueueCharset;
   /** A pattern for the content types whose body is kept as base64, whatever `bodyCharset` says. */
   readonly binaryContentTypes?: string | undefined;
+  /** A multipart form is one JSON message of its parts. */
+  readonly readForms?: boolean | undefined;
   readonly auth?: HttpAuthConfig | undefined;
   readonly tls?: TlsServerOptions | undefined;
 }

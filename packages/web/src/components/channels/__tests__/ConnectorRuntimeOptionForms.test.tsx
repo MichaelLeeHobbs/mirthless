@@ -151,6 +151,14 @@ describe('CONN-HTTP-11 and 12: the binary settings of HTTP', () => {
 });
 
 describe('HttpSourceForm — error/body-size options', () => {
+  it('CONN-HTTP-13: leaves forms as they are until reading them is turned on', () => {
+    renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP' });
+    const toggle = screen.getByLabelText('Read multipart forms into a JSON message of their parts');
+    expect(toggle).toHaveProperty('checked', false);
+    fireEvent.click(toggle);
+    expect(lastProps).toMatchObject({ readForms: true });
+  });
+
   it('renders the error status and max-body controls', () => {
     renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {}, errorStatusCode: 500, maxBodyBytes: 52428800 });
     expect(screen.getByLabelText('Error Status Code')).toBeTruthy();

@@ -207,7 +207,7 @@ The source keeps a body whole or refuses it, and a refused body is never stored 
 - A body with `Content-Encoding` `gzip` (or `x-gzip`), `deflate` (the zlib format) or `br` is decompressed. Any other coding, or two codings, gets 415. A body that does not decompress, or has bytes after the compressed data, gets 400. A `Transfer-Encoding` other than `chunked` gets 501.
 - A few bytes can decompress to a large body, so the source decompresses at most two at once, the rest waiting in order. When the decompressed bytes of the requests not answered yet reach four times `maxBodyBytes`, or 64 MiB if that is more, a compressed body gets 503 with `Retry-After: 1`. Uncompressed bodies are not affected, and there is no setting for either limit.
 - Text is read in the charset the Content-Type declares, or in `bodyCharset` when it declares none. A body that is not valid in that charset, and a declared charset the server cannot decode, get 415. The response names the charset, and the server logs a warning with the sender's address and Content-Type, never the body. ISO-8859-1 and Windows-1252 have a character for every byte, so a body read in them is never refused for its charset. A charset is read the same on every Node version, or gets 415 on one that does not know it (`ISO-8859-16` on early versions of Node 24). As in browsers, a body that declares ISO-8859-1 or US-ASCII is read as Windows-1252, which differs from ISO-8859-1 only in the bytes 0x80 to 0x9F; `bodyCharset` `latin1` reads those as control characters.
-- A binary body (a PDF, an image, a form with a file in it) is not valid UTF-8, so it gets 415. PostgreSQL cannot store text that holds U+0000 in plain either, so a channel that stores its content without encryption answers `errorStatusCode` to such text in any charset, and the sender may send it again. To keep binary bodies, name their types in `binaryContentTypes`, or set `bodyCharset` to `base64` for every body: see [binary bodies](#binary-bodies).
+- A binary body (a PDF, an image, a form with a file in it while `readForms` is off) is not valid UTF-8, so it gets 415. PostgreSQL cannot store text that holds U+0000 in plain either, so a channel that stores its content without encryption answers `errorStatusCode` to such text in any charset, and the sender may send it again. To keep binary bodies, name their types in `binaryContentTypes`, or set `bodyCharset` to `base64` for every body: see [binary bodies](#binary-bodies).
 - A body over `maxBodyBytes` gets its 413 at its end, or after 10 more seconds if it is still arriving, and the connection is then closed.
 - A sender that closes its connection before its compressed body is handled is not dispatched: it got no answer, so it sends the message again.
 - Requests pipelined on one connection behind a compressed one may be handled first.
@@ -268,6 +268,25 @@ A message is text, so a PDF or an image travels through a channel as base64, and
 - `maxBodyBytes` and `maxResponseBytes` count the bytes, not the base64, which is a third longer.
 - With `processBatch`, a body kept as base64 is an error to its sender: a batch is split as text.
 
+#### Multipart forms
+
+With `readForms` on, the source makes one JSON message of a `multipart/form-data` body, which is what a web page or `curl -F` sends files as (D-649):
+
+```json
+{ "parts": [
+  { "name": "mrn", "content": "12345" },
+  { "name": "report", "filename": "a.pdf", "contentType": "application/pdf", "base64": true, "content": "JVBERi0x" }
+] }
+```
+
+- The parts are in the order they came, and a name can come more than once. `filename` and `contentType` are as the sender wrote them, and a part without one has no such key.
+- **A part with `base64` holds its bytes in base64**, any other is text. It goes by the part's type: `binaryContentTypes` where you set it, for a part without a type as for `text/plain`. Where you did not, a part is text when it has no type, or `text/*`, a JSON, XML or HL7 v2 type or `application/x-www-form-urlencoded`. A file of a type its sender does not know comes as `application/octet-stream`, so as base64.
+- Text is read in the charset the part declares, or in `bodyCharset`, and one that is not valid in it gets 415. With `bodyCharset` `base64` every part is base64.
+- To send the file on, return the `content` of its part from a transformer, and turn on `binary` on the destination.
+- A form that is cut short or names no boundary gets 400. One with more than 1,000 parts, or more than 1 MiB of part headers, gets 413, as one over `maxBodyBytes` does. The answer and the log name a part by its number and hold nothing of it.
+- Any other body is read as without the setting. `sourceMap.contentType` tells them apart.
+- A file name comes from the sender. Do not use it as a path without checking it.
+
 ### HTTP security
 
 Set `scheme` to `HTTPS` and pick certificates from the certificate store. At deploy the server replaces the certificate IDs with PEM.
@@ -294,6 +313,7 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `maxBodyBytes` | No | Largest request body, both as received and once decompressed; a larger one gets 413. |
 | `bodyCharset` | No | How a body is read when its Content-Type declares no charset: `utf-8` (default), `latin1` (ISO-8859-1) or `windows-1252`. A declared charset wins over these. `base64` keeps the bytes of every body, text included, whatever its Content-Type says. The `charset` key older editors saved is still ignored. |
 | `binaryContentTypes` | No | A regular expression for the content types whose body is kept as base64: see [binary bodies](#binary-bodies). None by default. |
+| `readForms` | No | `true` makes one JSON message of the parts of a `multipart/form-data` body: see [multipart forms](#multipart-forms). Off by default. |
 | `auth.type` | No | `BASIC` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. API only. |
 | `auth.username` | No | Expected Basic username. Required with `BASIC`: a guard without it refuses to deploy. |
 | `auth.password` | No | Expected Basic password. Required with `BASIC`: a guard without it refuses to deploy. |
@@ -327,7 +347,7 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 
 - Redirects are not followed; set the final URL.
 - The source's `auth`, and the destination's `parameters` and `basicAuth` have no editor control.
-- `multipart/form-data` is neither taken apart nor sent (#861).
+- The destination cannot send `multipart/form-data`, and no other `multipart` type is taken apart (#861).
 
 ## FILE
 
