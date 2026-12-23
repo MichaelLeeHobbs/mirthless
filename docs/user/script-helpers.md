@@ -170,6 +170,6 @@ Each of these is an error, because the script would go on with less than it aske
 | `msg['PID']['PID.3'][1]['PID.3.1'].toString()` | `msg.get('PID.3[2].1')` |
 | `for each (id in msg['PID']['PID.3'])` | `for (const id of msg.repetitions('PID.3'))` |
 | `msg['OBX'].length()` | `msg.segments('OBX').length` |
-| `createSegment('ZPI', msg)` | `msg.insertSegment('ZPI')` |
+| `createSegment('ZPI', msg)` | `msg.insertSegment('ZPI')`. When the message has a `ZPI`, Mirth's call empties the first one and `insertSegment` adds another |
 | `createSegmentAfter('NTE', msg['OBX'][0])` | `msg.insertSegment('NTE', { after: msg.segments('OBX')[0] })` |
 | `delete msg['NTE'][0]` | `msg.segments('NTE')[0].remove()` |
