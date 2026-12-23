@@ -34,10 +34,10 @@ export class UnmarkedRows {
     return new Map([...this.entries].map(([key, rows]) => [key, [...rows]]));
   }
 
-  /** How many of them are among these rows. */
-  countIn(rows: readonly Row[]): ReadonlyMap<string, number> {
-    const found = new Map<string, number>();
-    let missing = [...this.entries.values()].flat().length;
+  /** How many of them are among these rows, and among those counted before. */
+  countIn(rows: readonly Row[], before: ReadonlyMap<string, number> = new Map()): ReadonlyMap<string, number> {
+    const found = new Map(before);
+    let missing = [...this.entries].reduce((sum, [key, kept]) => sum + kept.length - (found.get(key) ?? 0), 0);
     for (const row of rows) {
       if (missing === 0) break;
       const key = rowKey(JSON.stringify(row));

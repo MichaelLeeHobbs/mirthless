@@ -242,6 +242,95 @@ describeMysql('DATABASE on a real MySQL', () => {
     expect(second.rows.map((row) => row['id'])).toEqual([2]);
   });
 
+  describe('whose query returns more than one poll sends (#780)', () => {
+    const waiting = `SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id`;
+
+    beforeEach(async () => {
+      await sql(`DELETE FROM ${TABLE}`);
+      await sql(`INSERT INTO ${TABLE} (id) WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 900) SELECT id FROM n`);
+      await sql(`INSERT INTO ${TABLE} (id) SELECT id + 900 FROM ${TABLE} WHERE id <= 600`);
+    });
+
+    it('reads and locks only the rows it sends', async () => {
+      const first = gate();
+      const source = await start({ selectQuery: waiting, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}` }, () => first.opened);
+      await expect.poll(() => source.rows.length).toBe(1);
+
+      const free = await sql(`SELECT id FROM ${TABLE} FORCE INDEX (PRIMARY) WHERE done = 0 ORDER BY id FOR UPDATE SKIP LOCKED`);
+      expect(free.map((row) => row['id'])).toEqual(Array.from({ length: 500 }, (_, i) => i + 1001));
+
+      const stopped = source.receiver.onStop();
+      first.open();
+      await stopped;
+      expect(await doneIds()).toEqual([1]);
+      expect(source.log.errors).toEqual([]);
+    });
+
+    it('is told by the database when a query locks or a view in it writes, before it does', async () => {
+      expect(await limited.firstReadOnly(waiting, 10)).toMatchObject({ ok: true, value: Array.from({ length: 10 }, (_, i) => ({ id: i + 1 })) });
+      expect(await limited.firstReadOnly(`${waiting} FOR UPDATE`, 10)).toMatchObject({ ok: false, error: { code: 'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION' } });
+
+      // With a binary log only root may create a function that writes.
+      const { host, port, database } = requireMysql();
+      const root = await mysql.createConnection({ host, port, database, user: 'root', password: mysqlRootPassword, allowPublicKeyRetrieval: true });
+      try {
+        await root.query(`DROP FUNCTION IF EXISTS ${TABLE}_mark`);
+        await root.query(`CREATE FUNCTION ${TABLE}_mark(n INT) RETURNS INT DETERMINISTIC MODIFIES SQL DATA BEGIN INSERT INTO ${TABLE} (id) VALUES (n + 5000); RETURN n; END`);
+        await sql(`CREATE OR REPLACE VIEW ${TABLE}_view AS SELECT ${TABLE}_mark(id) AS id FROM ${TABLE} WHERE id <= 3`);
+        expect(await limited.firstReadOnly(`SELECT * FROM ${TABLE}_view`, 10)).toMatchObject({ ok: false, error: { code: 'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION' } });
+        expect(await sql(`SELECT id FROM ${TABLE} WHERE id > 5000`)).toEqual([]);
+      } finally {
+        await root.query(`DROP VIEW IF EXISTS ${TABLE}_view`);
+        await root.query(`DROP FUNCTION IF EXISTS ${TABLE}_mark`);
+        await root.end();
+      }
+    });
+
+    it('gives the connection back without the limit', async () => {
+      const both = await limited.transaction(async (tx) => {
+        const first = await tx.first(waiting, 10);
+        return [first.length, (await tx.query(waiting, [])).rows.length];
+      });
+      expect(both).toMatchObject({ ok: true, value: [10, 1500] });
+    });
+  });
+
+  it.each([
+    ['one result', `SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id;`, '', [{ id: 1 }, { id: 2 }, { id: 3 }]],
+    ['two results', `SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id;`, "SELECT 'x' AS other;", [{ id: 1 }, { id: 2 }, { id: 3 }]],
+    ['no result', '', '', []],
+  ])('sends a message for each row of a procedure with %s, and none when it returns no row (#789)', async (_what, first, second, rows) => {
+    const name = 'itest_db_take';
+    await sql(`DROP PROCEDURE IF EXISTS ${name}`);
+    await sql(`CREATE PROCEDURE ${name}() BEGIN ${first} UPDATE ${TABLE} SET done = 1; ${second} INSERT INTO ${TABLE} (id) SELECT MAX(id) + 1 FROM ${TABLE}; UPDATE ${TABLE} SET done = 1; END`);
+    try {
+      const source = await start({ selectQuery: `CALL ${name}()` });
+      // Each run of the procedure adds a row: two more polls have ended.
+      await expect.poll(async () => (await sql(`SELECT id FROM ${TABLE}`)).length).toBeGreaterThan(6);
+      expect(source.rows).toEqual(rows);
+      expect(source.log.errors).toEqual([]);
+    } finally {
+      for (const source of sources) await stopSource(source);
+      await sql(`DROP PROCEDURE ${name}`);
+    }
+  });
+
+  it('marks the rows of a procedure with the statement that runs once per poll (#789)', async () => {
+    const name = 'itest_db_waiting';
+    await sql(`DROP PROCEDURE IF EXISTS ${name}`);
+    await sql(`CREATE PROCEDURE ${name}() BEGIN SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id; INSERT INTO ${TABLE} (id, done) SELECT MAX(id) + 1, 1 FROM ${TABLE}; END`);
+    try {
+      const source = await start({ selectQuery: `CALL ${name}()`, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE done = 0`, updateMode: 'ONCE' });
+      // Each run of the procedure adds a row: two more polls have ended.
+      await expect.poll(async () => (await sql(`SELECT id FROM ${TABLE}`)).length).toBeGreaterThan(6);
+      expect(source.rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+      expect(source.log.errors).toEqual([]);
+    } finally {
+      for (const source of sources) await stopSource(source);
+      await sql(`DROP PROCEDURE ${name}`);
+    }
+  });
+
   it('sends all rows before the statement that marks them once per poll, and marks none after a stop in mid-poll (#775)', async () => {
     await sql(`DELETE FROM ${TABLE}`);
     await sql(`INSERT INTO ${TABLE} (id) WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 900) SELECT id FROM n`);
