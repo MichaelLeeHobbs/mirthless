@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
 
-vi.mock('../../lib/db.js', () => ({ db: {} }));
+vi.mock('../../lib/db.js', () => ({ db: { select: () => ({ from: () => ({ where: async () => [] }) }) } }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
 import { MirthImportService, type MirthConvertResult } from '../mirth-import.service.js';

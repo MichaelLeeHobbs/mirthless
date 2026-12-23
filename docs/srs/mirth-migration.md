@@ -20,7 +20,7 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 - MIG-IMP-04: source: docs/design/01-core-models.md "Channel Export/Import Format" (skip, overwrite, or create as new); D-242 (libraries matched by name, replaced only on overwrite).
 - MIG-IMP-05: source: docs/user/capabilities.md "A disabled channel"; D-328 (an import keeps deploy control out of its hands); scenario S24 in e2e/scenarios/manifest.json.
 - MIG-IMP-06: source: the import's tests ("leaves code templates untouched when a channel in the backup fails to import"); docs/user/access-control.md `code_templates:write`. Code behaviour proposed as a rule.
-- MIG-IMP-07: source: docs/design/01-core-models.md "Mirth XML import" and "the import dialog offers"; README "Migration engineer". #848; docs/user/capabilities.md "Mirth migration" introduction; `e2e/mirth-import.spec.ts`.
+- MIG-IMP-07: source: docs/design/01-core-models.md "Mirth XML import" and "the import dialog offers"; README "Migration engineer". #848, where the preview marks the channels that are here already; docs/user/capabilities.md "Mirth migration" introduction; `e2e/mirth-import.spec.ts`.
 
 ## Safety rules (SAFE)
 

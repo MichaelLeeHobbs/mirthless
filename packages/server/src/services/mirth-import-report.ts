@@ -10,7 +10,12 @@ interface ConvertedChannel {
 
 /** `warnings` are the channel's own, in the words of the import, which name it and give each hold a second time. */
 export function channelReport({ channel: { id, name }, holds, disabledInMirth }: ConvertedChannel, warnings: readonly string[]): MirthChannelReport {
-  return { id, name, disabledInMirth, holds, warnings: withoutName(name, warnings.filter((warning) => !holds.some((hold) => warning.includes(hold)))), drafts: [], outcome: null };
+  return { id, name, isHere: null, disabledInMirth, holds, warnings: withoutName(name, warnings.filter((warning) => !holds.some((hold) => tells(warning, hold)))), drafts: [], outcome: null };
+}
+
+/** A hold of a connector has all its reasons in one text, "its HTTP Listener ...; it ...", and a warning has one of them. */
+function tells(warning: string, hold: string): boolean {
+  return warning.includes(hold) || hold.replace(/^its /, '').split('; it ').some((reason) => warning.endsWith(reason));
 }
 
 /** A warning about the channel without the name, for a list that is under the name. */

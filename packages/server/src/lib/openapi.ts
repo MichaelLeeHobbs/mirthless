@@ -30,24 +30,30 @@ const STRINGS = { type: 'array', items: { type: 'string' } } as const;
 
 const IMPORT_COUNTS = { created: { type: 'integer' }, updated: { type: 'integer' }, skipped: { type: 'integer' } } as const;
 
-/** Of core-models' MirthImportReport. */
+/** Of the importer's MirthConvertResult. */
 const MIRTH_REPORT = {
   type: 'object',
-  required: ['reports', 'general'],
+  required: ['reports', 'general', 'channels', 'codeTemplateLibraries', 'warnings', 'holds', 'isBackup'],
   properties: {
+    channels: { type: 'array', items: { type: 'object' }, description: 'The channels as they are imported, with the credentials that are in the file' },
+    codeTemplateLibraries: { type: 'array', items: { type: 'object' } },
+    warnings: { ...STRINGS, description: 'All there are, each naming its channel' },
+    holds: { type: 'object', additionalProperties: STRINGS, description: 'Those of `reports`, by channel id' },
+    isBackup: { type: 'boolean', description: 'Whether the file is a backup of a whole server' },
     general: { ...STRINGS, description: 'What belongs to no channel' },
     reports: {
       type: 'array',
       description: 'One for each channel of the file, in its order',
       items: {
         type: 'object',
-        required: ['id', 'name', 'disabledInMirth', 'holds', 'warnings', 'drafts', 'outcome'],
+        required: ['id', 'name', 'isHere', 'disabledInMirth', 'holds', 'warnings', 'drafts', 'outcome'],
         properties: {
-          id: { type: 'string', format: 'uuid', description: 'Its id here' },
+          id: { type: 'string', format: 'uuid', description: 'Its id here. In a preview, a copy has the id of the original' },
           name: { type: 'string' },
+          isHere: { type: ['boolean', 'null'], description: 'Whether a channel with the file\'s id was here before; a deleted one is not. Null from the preview route, which looks at the file alone' },
           disabledInMirth: { type: 'boolean' },
           holds: { ...STRINGS, description: 'Why it is disabled until someone decides' },
-          warnings: { ...STRINGS, description: 'What differs from Mirth besides' },
+          warnings: { ...STRINGS, description: 'What differs from Mirth besides, without the name of the channel' },
           drafts: { type: 'array', items: { type: 'object', required: ['name', 'left'], properties: { name: { type: 'string' }, left: { type: 'integer', description: 'Pieces the import could not convert' } } } },
           outcome: { enum: ['created', 'updated', 'skipped', 'failed', null], description: 'Null in a preview' },
         },
@@ -431,7 +437,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
         post: {
           tags: ['Channels'],
           summary: 'Preview an import from Mirth Connect XML',
-          description: 'As the import with dryRun, for a caller who may read channels but not write them. The choices are not used.',
+          description: 'For a caller who may read channels but not write them. It looks at the file alone: unlike the import with dryRun, it does not use the choices or say which channels are here.',
           operationId: 'channelPreviewMirth',
           security: bearerSecurity,
           requestBody: MIRTH_IMPORT_BODY,

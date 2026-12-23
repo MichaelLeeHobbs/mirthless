@@ -147,9 +147,13 @@ export class MirthImportService {
       const convertResult = MirthImportService.convertXml(xml);
       if (!convertResult.ok) throw new ServiceError('INVALID_INPUT', convertResult.error.message, undefined, { cause: convertResult.error });
 
+      const here = await ChannelImportService.idsHere(convertResult.value.channels);
+      const read = { ...convertResult.value, reports: convertResult.value.reports.map((report) => ({ ...report, isHere: here.has(report.id) })) };
+      const converted = collisionMode === 'RENAME' ? await asCopies(read) : read;
       if (dryRun) {
         return {
-          convertResult: convertResult.value,
+          // The ids of these copies are not those an import gives them.
+          convertResult: { ...converted, reports: converted.reports.map((report, i) => ({ ...report, id: read.reports[i]?.id ?? report.id })) },
           importResult: {
             created: 0,
             updated: 0,
@@ -161,7 +165,6 @@ export class MirthImportService {
         };
       }
 
-      const converted = collisionMode === 'RENAME' ? await asCopies(convertResult.value) : convertResult.value;
       const { warnings, outcomes, ...result } = await importConverted(converted, options, context);
 
       logger.info(
@@ -174,7 +177,7 @@ export class MirthImportService {
           ...converted,
           warnings: [...converted.warnings, ...warnings],
           general: [...converted.general, ...warnings],
-          reports: converted.reports.map((report, i) => ({ ...report, outcome: outcomes[i] ?? null })),
+          reports: converted.reports.map((report, i) => ({ ...report, ...outcomes[i] })),
         },
         ...result,
       };
@@ -210,7 +213,7 @@ function copiedNameWarnings(channel: ChannelExportEntry, copied: readonly string
 interface ImportedFile extends Pick<MirthImportResult, 'importResult' | 'codeTemplates'> {
   readonly warnings: readonly string[];
   /** One for each channel. */
-  readonly outcomes: readonly ChannelImportOutcome[];
+  readonly outcomes: ReadonlyArray<{ readonly id: string; readonly outcome: ChannelImportOutcome }>;
 }
 
 /**
@@ -224,12 +227,12 @@ async function importConverted(
   { collisionMode, groupId }: Pick<MirthImportInput, 'collisionMode' | 'groupId'>,
   context: AuditContext | undefined,
 ): Promise<ImportedFile> {
-  const outcomes: ChannelImportOutcome[] = [];
+  const outcomes: Array<ImportedFile['outcomes'][number]> = [];
   const imported = await ChannelImportService.importChannels(
     converted.channels,
     collisionMode === 'RENAME' ? 'CREATE_NEW' : collisionMode,
     context,
-    { ...(groupId === undefined ? {} : { groupId }), holds: converted.holds, onOutcome: (outcome) => { outcomes.push(outcome); } },
+    { ...(groupId === undefined ? {} : { groupId }), holds: converted.holds, onOutcome: (outcome, id) => { outcomes.push({ id, outcome }); } },
   );
   if (!imported.ok) throw imported.error;
 

@@ -56,12 +56,12 @@ import {
  * `holds`: why a channel may not run until someone decides, by its id in the file (D-301).
  * An overwrite leaves the stored enabled flag alone (D-328), so one over an enabled channel is refused.
  *
- * `onOutcome` is called for each entry, in their order.
+ * `onOutcome` is called for each entry, in their order, with the id its channel has here.
  */
 export type ImportPlacement = {
   readonly groupId?: string;
   readonly holds?: Readonly<Record<string, readonly string[]>>;
-  readonly onOutcome?: (outcome: ChannelImportOutcome) => void;
+  readonly onOutcome?: (outcome: ChannelImportOutcome, id: string) => void;
 } | 'restore';
 
 export class ChannelImportService {
@@ -88,12 +88,12 @@ export class ChannelImportService {
 
       const channelEntries = collisionMode === 'CREATE_NEW' ? withCopies(entries, await ChannelImportService.copyIds(entries)) : entries;
       for (const entry of channelEntries) {
-        const result = await importSingleChannel(entry, collisionMode, { context, placement, notices });
+        const { id, result } = await importSingleChannel(entry, collisionMode, { context, placement, notices });
         if (result === 'created') created++;
         else if (result === 'updated') updated++;
         else if (result === 'skipped') skipped++;
         else errors.push(result);
-        if (placement !== 'restore') placement.onOutcome?.(isDone(result) ? result : 'failed');
+        if (placement !== 'restore') placement.onOutcome?.(isDone(result) ? result : 'failed', id);
       }
 
       emitEvent({
@@ -109,11 +109,18 @@ export class ChannelImportService {
 
   /** New ids for the entries whose id a channel here has, a deleted one too, by the id in the file, in lower case. */
   static async copyIds(entries: readonly ChannelExportEntry[]): Promise<ReadonlyMap<string, string>> {
-    const ids = entries.flatMap((e) => idSchema.safeParse(e.id).data ?? []);
-    if (ids.length === 0) return new Map();
-    const existing = await db.select({ id: channels.id }).from(channels).where(inArray(channels.id, ids));
-    return new Map(existing.map((c) => [c.id, randomUUID()]));
+    return new Map((await channelsOf(entries)).map((c) => [c.id, randomUUID()]));
   }
+
+  /** The ids of the entries whose channel is here and not deleted. */
+  static async idsHere(entries: readonly ChannelExportEntry[]): Promise<ReadonlySet<string>> {
+    return new Set((await channelsOf(entries)).filter((c) => c.deletedAt === null).map((c) => c.id));
+  }
+}
+
+async function channelsOf(entries: readonly ChannelExportEntry[]): Promise<ReadonlyArray<{ readonly id: string; readonly deletedAt: Date | null }>> {
+  const ids = entries.flatMap((e) => idSchema.safeParse(e.id).data ?? []);
+  return ids.length === 0 ? [] : db.select({ id: channels.id, deletedAt: channels.deletedAt }).from(channels).where(inArray(channels.id, ids));
 }
 
 /** Another text is why it failed. */
@@ -157,9 +164,10 @@ async function importSingleChannel(
   entry: ChannelExportEntry,
   mode: CollisionMode,
   run: ImportRun,
-): Promise<ImportOutcome> {
+): Promise<{ readonly id: string; readonly result: ImportOutcome }> {
+  const { id } = entry;
   const unusable = connectorDirectionError(entry) ?? numberError(entry) ?? columnNameError(entry);
-  if (unusable) return unusable;
+  if (unusable) return { id, result: unusable };
   try {
     const [existing] = await db
       .select({ deletedAt: channels.deletedAt })
@@ -168,19 +176,20 @@ async function importSingleChannel(
 
     if (existing && mode !== 'CREATE_NEW') {
       // Skip leaves alone what is here, and a deleted channel is not (D-420).
-      if (existing.deletedAt === null && mode === 'SKIP') return 'skipped';
-      return await replaceChannel(entry, run, existing.deletedAt);
+      if (existing.deletedAt === null && mode === 'SKIP') return { id, result: 'skipped' };
+      return { id, result: await replaceChannel(entry, run, existing.deletedAt) };
     }
     if (existing) {
       // An id the file has twice, or that came to be here since copyIds looked.
-      return await createChannel({ ...entry, id: randomUUID(), destinations: entry.destinations.map(({ id: _id, ...d }) => d) }, run);
+      const newId = randomUUID();
+      return { id: newId, result: await createChannel({ ...entry, id: newId, destinations: entry.destinations.map(({ id: _id, ...d }) => d) }, run) };
     }
 
-    return await createChannel(entry, run);
+    return { id, result: await createChannel(entry, run) };
   } catch (err) {
     const what = `Error importing "${entry.name}"`;
     logEntryFailure(what, err);
-    return `${what}: ${importErrorText(err)}`;
+    return { id, result: `${what}: ${importErrorText(err)}` };
   }
 }
 

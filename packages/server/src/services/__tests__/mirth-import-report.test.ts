@@ -6,7 +6,7 @@ import type { ChannelImportOutcome, MirthChannelReport } from '@galvanigraph/cor
 vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
-import { CHANNEL_READER, transformer } from '../../../test/mirth-channel.js';
+import { CHANNEL_READER, convertChannel, transformer } from '../../../test/mirth-channel.js';
 import { ChannelImportService } from '../channel-import.service.js';
 import { MirthImportService } from '../mirth-import.service.js';
 
@@ -37,9 +37,19 @@ function preview(xml: string): { readonly reports: readonly MirthChannelReport[]
   return result.value;
 }
 
-async function imported(xml: string, collisionMode: 'SKIP' | 'RENAME', outcomes: readonly ChannelImportOutcome[]): Promise<readonly MirthChannelReport[]> {
+function here(...ids: readonly string[]): void {
+  vi.spyOn(ChannelImportService, 'idsHere').mockResolvedValue(new Set(ids));
+}
+
+async function dryRun(xml: string, collisionMode: 'SKIP' | 'RENAME'): Promise<readonly MirthChannelReport[]> {
+  const result = await MirthImportService.importFromXml(xml, { collisionMode, dryRun: true });
+  if (!result.ok) throw result.error;
+  return result.value.convertResult.reports;
+}
+
+async function imported(xml: string, collisionMode: 'SKIP' | 'RENAME', outcomes: ReadonlyArray<readonly [id: string, outcome: ChannelImportOutcome]>): Promise<readonly MirthChannelReport[]> {
   vi.spyOn(ChannelImportService, 'importChannels').mockImplementation(async (_entries, _mode, _context, placement) => {
-    if (placement !== undefined && placement !== 'restore') outcomes.forEach((outcome) => placement.onOutcome?.(outcome));
+    if (placement !== undefined && placement !== 'restore') outcomes.forEach(([id, outcome]) => placement.onOutcome?.(outcome, id));
     return { ok: true, value: { created: 0, updated: 0, skipped: 0, errors: [], notices: [] }, error: null };
   });
   const result = await MirthImportService.importFromXml(xml, { collisionMode, dryRun: false });
@@ -65,6 +75,28 @@ describe('the preview of a Mirth import', () => {
 
   it('gives a channel that is disabled in Mirth the reasons too, for when someone enables it', () => {
     expect(preview(list({ id: A, name: 'Off', time: true, enabled: false })).reports[0]).toMatchObject({ disabledInMirth: true, holds: [expect.stringContaining('schedule')] });
+  });
+
+  it('does not repeat a reason of a connector that has several among what differs', () => {
+    const { reports: [report] } = convertChannel({ transport: 'HTTP Listener', className: 'http.HttpReceiverProperties', properties: '<sourceConnectorProperties version="4.5.0"><responseVariable>Auto-generate (After source transformer)</responseVariable></sourceConnectorProperties><xmlBody>true</xmlBody><responseDataTypeBinary>true</responseDataTypeBinary>' });
+    expect(report?.holds).toEqual([expect.stringMatching(/^its HTTP Listener gives the channel an XML document .*; it decodes its answer from base64/)]);
+    expect(report?.warnings.filter((w) => /XML document|base64/.test(w))).toEqual([]);
+    expect(report?.warnings).toEqual(expect.arrayContaining([expect.stringContaining('takes only POST')]));
+  });
+
+  it('says which channels are here already, unless only the file is looked at', async () => {
+    const file = list({ id: A, name: 'One' }, { id: B, name: 'Two' });
+    here(B);
+    expect((await dryRun(file, 'SKIP')).map((r) => r.isHere)).toEqual([false, true]);
+    expect(preview(file).reports.map((r) => r.isHere)).toEqual([null, null]);
+  });
+
+  it('says of copies what the import will, under the ids of the originals', async () => {
+    here(A);
+    vi.spyOn(ChannelImportService, 'copyIds').mockResolvedValue(new Map([[A, COPY]]));
+    const reports = await dryRun(list({ id: A, name: 'One' }, { id: B, name: 'Two', script: "routeMessage('One', '');" }), 'RENAME');
+    expect(reports.map(({ id, isHere, outcome }) => [id, isHere, outcome])).toEqual([[A, true, null], [B, false, null]]);
+    expect(reports[1]?.warnings).toEqual([expect.stringMatching(/^its scripts may reach the channel "One" by its name/)]);
   });
 
   it('keeps apart what belongs to no channel', () => {
@@ -94,13 +126,15 @@ describe('the files Mirth writes', () => {
 
 describe('the result of a Mirth import', () => {
   it('says what became of each channel', async () => {
-    const reports = await imported(list({ id: A, name: 'One' }, { id: B, name: 'Two' }), 'SKIP', ['skipped', 'failed']);
+    here(A);
+    const reports = await imported(list({ id: A, name: 'One' }, { id: B, name: 'Two' }), 'SKIP', [[A, 'skipped'], [B, 'failed']]);
     expect(reports.map(({ name, outcome }) => [name, outcome])).toEqual([['One', 'skipped'], ['Two', 'failed']]);
   });
 
   it('has the id of a copy, and what its scripts reach by a name', async () => {
+    here(A);
     vi.spyOn(ChannelImportService, 'copyIds').mockResolvedValue(new Map([[A, COPY]]));
-    const reports = await imported(list({ id: A, name: 'One' }, { id: B, name: 'Two', script: "routeMessage('One', '');" }), 'RENAME', ['created', 'created']);
+    const reports = await imported(list({ id: A, name: 'One' }, { id: B, name: 'Two', script: "routeMessage('One', '');" }), 'RENAME', [[COPY, 'created'], [B, 'created']]);
     expect(reports.map(({ id, outcome }) => [id, outcome])).toEqual([[COPY, 'created'], [B, 'created']]);
     expect(reports[1]?.warnings).toEqual([expect.stringMatching(/^its scripts may reach the channel "One" by its name/)]);
   });

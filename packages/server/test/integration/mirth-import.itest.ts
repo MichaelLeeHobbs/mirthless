@@ -114,6 +114,29 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
     expect((await importXml(held, 'OVERWRITE')).errors).toHaveLength(1);
   });
 
+  it('says which channels are here before it imports, and then the id and the outcome of each', async () => {
+    const [kept, held, fresh] = [randomUUID(), randomUUID(), randomUUID()];
+    const range = '<fileSizeMinimum>1000</fileSizeMinimum>';
+    const file = (names: readonly [string, string, string]): string => `<list>${channelXml(kept, names[0], fileReader())}${channelXml(held, names[1], fileReader(range))}${channelXml(fresh, names[2], fileReader())}</list>`;
+    await importXml(channelXml(kept, 'Kept', fileReader()), 'SKIP');
+    await importXml(channelXml(held, 'Held', fileReader()), 'SKIP');
+    const report = async (collisionMode: 'SKIP' | 'OVERWRITE', dryRun: boolean): Promise<readonly unknown[]> =>
+      unwrap(await MirthImportService.importFromXml(file(['Kept', 'Held', 'Fresh']), { collisionMode, dryRun }, actor)).convertResult.reports.map(({ id, isHere, outcome }) => [id, isHere, outcome]);
+
+    expect(await report('OVERWRITE', true)).toEqual([[kept, true, null], [held, true, null], [fresh, false, null]]);
+    expect(await stored('Fresh')).toEqual([]);
+    expect(await report('OVERWRITE', false)).toEqual([[kept, true, 'updated'], [held, true, 'failed'], [fresh, false, 'created']]);
+    expect(await report('SKIP', false)).toEqual([[kept, true, 'skipped'], [held, true, 'skipped'], [fresh, true, 'skipped']]);
+  });
+
+  it('gives each of two channels with one id in the file the id it has here', async () => {
+    const id = randomUUID();
+    const twice = `<list>${channelXml(id, 'First', CHANNEL_READER)}${channelXml(id, 'Second', CHANNEL_READER)}</list>`;
+    const { reports } = unwrap(await MirthImportService.importFromXml(twice, { collisionMode: 'RENAME', dryRun: false }, actor)).convertResult;
+    expect(reports.map((r) => r.id)).toEqual([(await stored('First'))[0]?.id, (await stored('Second'))[0]?.id]);
+    expect(new Set(reports.map((r) => r.id)).size).toBe(2);
+  });
+
   it('overwrites an enabled channel that nothing holds, and leaves it enabled (D-328)', async () => {
     const id = randomUUID();
     await importXml(channelXml(id, 'Plain', fileReader()), 'SKIP');

@@ -23,9 +23,11 @@ export interface MirthDraftReport {
 
 /** What a person has to know of one channel of a Mirth file. */
 export interface MirthChannelReport {
-  /** The channel's id here, which is a new one for a copy. */
+  /** The channel's id here. In a preview, a copy has the id of the original: it gets its own when it is imported. */
   readonly id: string;
   readonly name: string;
+  /** Whether a channel with the file's id was here before; a deleted one is not. Null when only the file was looked at. */
+  readonly isHere: boolean | null;
   readonly disabledInMirth: boolean;
   /** Why it may not run until someone decides (D-301), also for one that is disabled in Mirth. */
   readonly holds: readonly string[];
