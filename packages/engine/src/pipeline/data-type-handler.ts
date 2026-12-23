@@ -1,7 +1,9 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Hl7Message, X12Message, parseDelimited, serializeDelimited, trimEndOf, xmlDecoder, type Hl7Segment, type SegmentPlace } from '@galvanigraph/core-util';
 import { delimitedOptionsSchema, type DelimitedOptions, type Hl7Options } from '@galvanigraph/core-models';
 import { XMLParser } from 'fast-xml-parser';
 import { DOCTYPE_LIMITS, buildXmlInOriginalOrder } from './xml-order.js';
+import { readableXml } from './xml-doctype.js';
 import type { Hl7MessageProxy } from '../sandbox/bridge-functions.js';
 
 const HL7_PROXY_BRAND = '__hl7Proxy';
@@ -211,7 +213,7 @@ export function parseForSandbox(content: string, dataType: string, options?: Dat
       return JSON.parse(content, keepInexactNumbersAsText) as unknown;
     }
     case 'XML': {
-      return xmlParser.parse(content) as unknown;
+      return xmlParser.parse(readableXml(content)) as unknown;
     }
     default:
       return content;
@@ -221,7 +223,7 @@ export function parseForSandbox(content: string, dataType: string, options?: Dat
 function parseXmlOrUndefined(text: string | undefined): unknown {
   if (text === undefined) return undefined;
   try {
-    return xmlParser.parse(text) as unknown;
+    return xmlParser.parse(readableXml(text)) as unknown;
   } catch {
     return undefined;
   }
@@ -240,7 +242,10 @@ export function serializeFromSandbox(value: unknown, dataType: string, original?
     return serializeDelimited(value, options?.delimited ?? DEFAULT_DELIMITED);
   }
   if (dataType === 'XML' && typeof value === 'object') {
-    return buildXmlInOriginalOrder(value, parseXmlOrUndefined(original), original);
+    const before = parseXmlOrUndefined(original);
+    // Not only for speed: a message that could not be written again can still pass unchanged.
+    if (original !== undefined && isDeepStrictEqual(value, before)) return original;
+    return buildXmlInOriginalOrder(value, before, original);
   }
   if (dataType === 'JSON' && typeof value === 'object' && original !== undefined) {
     return stringifyJsonKeepingNumbers(value, original);
@@ -257,7 +262,7 @@ export function serializeFromSandbox(value: unknown, dataType: string, original?
  */
 export function serializeTransformed(value: unknown, original: string, dataType: string, options?: DataTypeOptions): string {
   const serialized = serializeFromSandbox(value, dataType, original, options);
-  if (typeof value === 'string') return serialized;
+  if (typeof value === 'string' || serialized === original) return serialized;
   try {
     const untouched = serializeFromSandbox(parseForSandbox(original, dataType, options), dataType, original, options);
     return untouched === serialized ? original : serialized;

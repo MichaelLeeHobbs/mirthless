@@ -76,7 +76,7 @@ function answer(path: string): unknown {
   const { pathname } = new URL(path, 'http://server.test');
   switch (pathname) {
     case '/collections/k1': return COLLECTION;
-    case '/channels/c1': return { id: 'c1', name: 'ADT in', destinations: [], encryptData: false };
+    case '/channels/c1': return { id: 'c1', name: 'ADT in', destinations: [], metadataColumns: [], encryptData: false };
     case '/messages':
     case '/channels/c1/messages': return { items: rows(MESSAGE), channelDeleted: false, total, limit: 25, offset: 0 };
     case '/events':

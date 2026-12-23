@@ -8,7 +8,7 @@ expiry of certificates and key pairs used to secure connectors.
 - A PEM-encoded X.509 certificate available for import. Generate a throwaway one with:
   `openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 3650 -nodes -subj "/CN=test"`
 
-> **Scope note.** HTTP, Kafka and AMQP connectors pick certificates from this store. TCP/MLLP takes PEM in its `tls` property, which is set through the API and has no fields in the editor (see "TLS on Connectors" below).
+> **Scope note.** HTTP, Kafka and AMQP connectors pick certificates from this store, and SMTP and EMAIL the CA of their mail server. TCP/MLLP takes PEM in its `tls` property, which is set through the API and has no fields in the editor (see "TLS on Connectors" below).
 
 ## Navigation & List
 

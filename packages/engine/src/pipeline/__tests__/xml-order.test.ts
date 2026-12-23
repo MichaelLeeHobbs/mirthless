@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseForSandbox, serializeFromSandbox, serializeTransformed } from '../data-type-handler.js';
+import { DOCTYPE_NOT_FOUND } from '../xml-doctype.js';
+import { STRAY_CLOSING_TAG } from '../xml-order.js';
 
 type Obj = Record<string, unknown>;
 
@@ -117,6 +119,145 @@ describe('XML keeps the original document order when a script edits it', () => {
     });
 
     expect(out).toBe('<r><a>1</a><!--a - -> b- --><![CDATA[<b> & ]]]]><![CDATA[> c]]></r>');
+  });
+
+  describe('DATA-DOC-01: what stands around the root element', () => {
+    const edit = (m: Obj): void => { (m['o'] as Obj)['id'] = '2'; };
+    const BOM = String.fromCharCode(0xfeff);
+
+    it.each([
+      ['a DOCTYPE', '<!DOCTYPE o SYSTEM "http://example.com/o.dtd"><o><id>1</id></o>'],
+      ['a DOCTYPE with both kinds of quotes', `<!DOCTYPE o PUBLIC "a'b>" 'c">[d'><o><id>1</id></o>`],
+      ['a DOCTYPE with declarations', '<!DOCTYPE o [\n  <!ELEMENT o ANY>\n  <!ATTLIST o a CDATA "]">\n  <!ENTITY co "]>">\n  %x;\n] ><o><id>1</id></o>'],
+      ['a DOCTYPE with a comment that looks like its end', `<!DOCTYPE o [<!-- it's ]> <o> -->]><o><id>1</id></o>`],
+      ['the line breaks', '<?xml version="1.0"?>\n<!DOCTYPE o>\n\n<o><id>1</id></o>\n'],
+      ['Windows line breaks', '<?xml version="1.0"?>\r\n<!DOCTYPE o>\r\n<o>\r\n<id>1</id></o>\r\n'],
+      ['comments and processing instructions in their order', '<?xml version="1.0"?>\n<!-- 1 -->\n<?a b="1"?> <!DOCTYPE o>\n<!-- <o> -->\n<?a b="2"?>\n<o><id>1</id></o>\n<!-- 3 -->\n<?c d="3"?>\n'],
+      ['a DOCTYPE with a > in a default, before another declaration', '<!DOCTYPE o [<!ATTLIST o a CDATA "]>" b CDATA \'">\'><!ENTITY co "x"><!-- <!ATTLIST " -->]><o><id>1</id></o>'],
+      ['processing instructions as they are written', `<?xml version='1.0'?><?a free text, "x" = 'y'?><!DOCTYPE o><?a after it?><?a x='&#233;'?><?a go no go?><?a go no?><?f ?><o><?b  c = 'd'  e?><id>1</id><n><?php echo "&#233;<x>"; ?></n></o><?f?>`],
+      ['a byte order mark', `${BOM}<o><id>1</id></o>`],
+      ['a byte order mark before the declaration', `${BOM}<?xml version="1.0"?>\n<o><id>1</id></o>`],
+    ])('keeps %s', (_name, original) => {
+      expect(transform(original, edit)).toBe(original.replace('<id>1</id>', '<id>2</id>'));
+    });
+
+    const original = '<?xml version="1.0"?>\n<!DOCTYPE o SYSTEM "o.dtd">\n<o><id>1</id></o>';
+
+    it('keeps the DOCTYPE when the script changes or removes the declaration', () => {
+      expect(transform(original, (m) => { (m['?xml'] as Obj)['@_encoding'] = 'UTF-8'; }))
+        .toBe('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE o SYSTEM "o.dtd">\n<o><id>1</id></o>');
+      expect(transform(original, (m) => { delete m['?xml']; })).toBe('\n<!DOCTYPE o SYSTEM "o.dtd">\n<o><id>1</id></o>');
+    });
+
+    it('leaves the DOCTYPE out when its element is not the root any more', () => {
+      expect(transform(original, (m) => { delete m['o']; m['p'] = '3'; })).toBe('<?xml version="1.0"?>\n\n<p>3</p>');
+    });
+
+    it('writes a processing instruction that the script changed, and no other', () => {
+      const out = transform(`<o><?a x='1'?><?a x='2'?><?a x='3'?></o>`, (m) => {
+        const all = (m['o'] as Obj)['?a'] as Obj[];
+        all[1]!['@_x'] = 'new';
+        all.pop();
+      });
+
+      expect(out).toBe(`<o><?a x='1'?><?a x="new"?></o>`);
+    });
+
+    it.each<[string, string, (o: Obj) => void, string]>([
+      ['the first of its name', '<o><?a one?><?a two?><?a three?></o>', (o) => { (o['?a'] as Obj[]).shift(); }, '<o><?a two?><?a three?></o>'],
+      ['one with the same words in another order', '<o><?a name date?><?a date name?></o>', (o) => { (o['?a'] as Obj[]).shift(); }, '<o><?a date name?></o>'],
+      ['an element before it', `<o><s><?a one?></s><s><?a two&#233; b='c'?></s></o>`, (o) => { (o['s'] as Obj[]).shift(); }, `<o><s><?a two&#233; b='c'?></s></o>`],
+      ['it, to put it elsewhere', '<o><?a one?><s>1</s></o>', (o) => { o['s'] = { '?a': o['?a'] }; delete o['?a']; }, '<o><s><?a one?></s></o>'],
+    ])('keeps the text of each processing instruction left when the script removes %s', (_name, original, remove, expected) => {
+      expect(transform(original, (m) => { remove(m['o'] as Obj); })).toBe(expected);
+    });
+
+    it('writes the order that a script gives a declaration', () => {
+      expect(transform(`<?xml encoding='UTF-8' version='1.0'?><o/>`, (m) => {
+        m['?xml'] = { '@_version': '1.0', '@_encoding': 'UTF-8' };
+        m['o'] = '2';
+      })).toBe('<?xml version="1.0" encoding="UTF-8"?><o>2</o>');
+    });
+
+    it('puts a declaration that the script adds first', () => {
+      expect(transform('<!DOCTYPE o><o/>', (m) => { m['?xml'] = { '@_version': '1.0' }; })).toBe('<?xml version="1.0"?><!DOCTYPE o><o></o>');
+    });
+
+    it('reads what it wrote as the same message', () => {
+      const out = transform('<!DOCTYPE o [<!ENTITY co "x">]><o><id>1</id></o>', (m) => { (m['o'] as Obj)['id'] = '&co;'; });
+
+      expect(out).toBe('<!DOCTYPE o [<!ENTITY co "x">]><o><id>&amp;co;</id></o>');
+      expect(parseForSandbox(out, 'XML')).toEqual({ o: { id: '&co;' } });
+    });
+
+    it('keeps the byte order mark first when the script adds a declaration', () => {
+      expect(transform(`${BOM}\n<o/>`, (m) => { m['?xml'] = { '@_version': '1.0' }; })).toBe(`${BOM}<?xml version="1.0"?>\n<o></o>`);
+    });
+
+    it.each([
+      ['a <!-- 1 --> b <!-- 2 --> c <o><id>1</id></o> d <!-- 3 --> e\n', 'a <!-- 1 --> b <!-- 2 --> c <o><id>2</id></o> d <!-- 3 --> e\n'],
+      ['<o><id>1</id></o>&#160;', '<o><id>2</id></o>&#160;'],
+      ['<o><id>1</id> never closed', '<o><id>2</id> never closed</o>'],
+    ])('keeps text that has no place there: %s', (original, changed) => {
+      expect(transform(original, edit)).toBe(changed);
+    });
+
+    it.each([
+      '<o><id>1</id></o></x> text <p>2</p>',
+      '<o><id>1</id></o></x> text',
+    ])('refuses to change a message when it would lose what follows a stray closing tag: %s', (original) => {
+      expect(() => transform(original, edit)).toThrow(STRAY_CLOSING_TAG);
+      expect(transform(original, () => undefined)).toBe(original);
+    });
+
+    it('keeps the DOCTYPE of a message that had no root element', () => {
+      expect(transform('<!DOCTYPE o>\n', (m) => { m['o'] = '1'; })).toBe('<!DOCTYPE o>\n<o>1</o>');
+    });
+
+    it('lets a script that only reads pass every malformed message, a response too', () => {
+      const malformed = '<o><id>1</id></o><!DOCTYPE o>';
+
+      expect(serializeFromSandbox(parseForSandbox(malformed, 'XML'), 'XML', malformed)).toBe(malformed);
+    });
+
+    it('writes no byte order mark of an original that is not XML', () => {
+      expect(serializeFromSandbox({ o: '1' }, 'XML', `${BOM}<a`)).toBe('<o>1</o>');
+    });
+
+    it.each([
+      ['whose brackets never close', '<!DOCTYPE o [ <!ELEMENT o ANY> >\n<o><id>1</id></o>'],
+      ['whose brackets seem to close in the content', '<!DOCTYPE o [ <!ELEMENT o ANY> >\n<o><id>1</id><t>PATIENT]> x</t></o>'],
+      ['with a quote that never closes', `<!DOCTYPE o [<!ELEMENT o ANY '> ]><o><id>1</id></o>`],
+      ['after the root element', '<o><id>1</id></o><!DOCTYPE o>'],
+      ['inside the root element', '<o><!DOCTYPE o><id>1</id></o>'],
+      ['after text', 'a<!DOCTYPE o><o><id>1</id></o>'],
+      ['after a processing instruction with a quote', `<?a it's?><!DOCTYPE o><b t="x' ?><o><id>1</id></o>`],
+      ['with a comment outside its brackets', '<!DOCTYPE o <!-- > <a " --> ><o><id>1</id></o>'],
+    ])('refuses to change a message with a DOCTYPE %s, and passes it on unchanged', (_name, malformed) => {
+      expect(() => transform(malformed, edit)).toThrow(new Error(DOCTYPE_NOT_FOUND));
+      expect(transform(malformed, () => undefined)).toBe(malformed);
+    });
+
+    it.each([
+      ['comments in a DOCTYPE that never closes', `<!DOCTYPE o [${'<!-- c -->'.repeat(50_000)}<!ELEMENT o ANY '> ]><o><id>1</id></o>`],
+      ['comments in a DOCTYPE', `<!DOCTYPE o [${'<!-- c -->'.repeat(50_000)}]><o><id>1</id></o>`],
+      ['comments before the root element', `${'<!-- c -->'.repeat(50_000)}<!DOCTYPE o><o><id>1</id></o>`],
+      ['white space before the root element', `${' '.repeat(500_000)}<o><id>1</id></o>`],
+    ])('takes time that follows the length of the message: %s', { timeout: 5_000 }, (_name, long) => {
+      const msg = parseForSandbox(long, 'XML') as Obj;
+      edit(msg);
+      const started = performance.now();
+      try { serializeTransformed(msg, long, 'XML'); } catch (e) { expect((e as Error).message).toBe(DOCTYPE_NOT_FOUND); }
+
+      expect(performance.now() - started).toBeLessThan(2_000);
+    });
+  });
+
+  it('writes the deepest document that it reads', () => {
+    const nested = (levels: number): string => `${'<a>'.repeat(levels)}1${'</a>'.repeat(levels)}`;
+
+    expect(transform(nested(101), (m) => { m['b'] = '2'; })).toBe(`${nested(101)}<b>2</b>`);
+    expect(() => parseForSandbox(nested(102), 'XML')).toThrow('Maximum nested tags exceeded');
   });
 
   it('writes an element with very many children', () => {

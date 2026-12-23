@@ -68,13 +68,13 @@ Individual connectors carry their own optional TLS configuration, independent of
 | HTTP destination | `scheme: 'HTTPS'`, or an `https://` URL | Optional certificate store ids in `tls`, used only with `scheme: 'HTTPS'`: `caCertId`, `clientCertId` (mutual TLS, needs a private key), `rejectUnauthorized` (default `true`) |
 | Kafka and AMQP source and destination | `useTls: true` | Optional certificate store ids in `tls`: `caCertId`, `clientCertId`, `rejectUnauthorized` (default `true`) |
 | DATABASE source and destination | `tls: true` | None to set: the server certificate is always verified against the system's trusted CAs, and must be for the `host` |
-| SMTP destination | `secure: true` (TLS from connect, usually port 465) or `requireTLS: true` (STARTTLS required before sending, usually port 587) | The Node runtime's trust store |
+| SMTP destination | `secure: true` (TLS from connect, usually port 465) or `requireTLS: true` (STARTTLS required before sending, usually port 587) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
 | Alert email (system settings, not a connector) | `smtp.secure: true` (TLS from connect) or `smtp.require_tls: true` (STARTTLS required before sending). With `smtp.auth_user` set, STARTTLS is required even with both off | The Node runtime's trust store |
+| EMAIL source | `secure` (default `true`), or `requireTLS: true` (STARTTLS required before the sign-in, usually port 143) | Optional certificate store id in `tls`: `caCertId`; the Node runtime's trust store otherwise |
 | Alert webhook | An `https://` URL | The Node runtime's trust store |
-| EMAIL source | `secure` (default `true`) | The Node runtime's trust store |
 | FHIR destination | An `https://` base URL | The Node runtime's trust store |
 
-The PEM option shapes are defined in `packages/connectors/src/tls.ts`. For HTTP, Kafka and AMQP connectors the channel stores certificate store ids, and the server swaps them for PEM when it deploys the channel (`packages/server/src/services/connector-tls-resolver.ts`); a missing certificate, or one without the private key its role needs, stops the deploy. The Kafka and AMQP property schemas are in `packages/core-models/src/schemas/queue-connector.schema.ts`. The web forms set TLS for HTTP, Kafka, AMQP and DATABASE; TCP/MLLP TLS is set through the API, a channel import or an export file.
+The PEM option shapes are defined in `packages/connectors/src/tls.ts`. For HTTP, Kafka, AMQP, EMAIL and SMTP connectors the channel stores certificate store ids, and the server swaps them for PEM when it deploys the channel (`packages/server/src/services/connector-tls-resolver.ts`); a missing certificate, or one without the private key its role needs, stops the deploy. The Kafka and AMQP property schemas are in `packages/core-models/src/schemas/queue-connector.schema.ts`. The web forms set TLS for HTTP, Kafka, AMQP, EMAIL, SMTP and DATABASE; TCP/MLLP TLS is set through the API, a channel import or an export file.
 
 ### Receivers (server side): `TlsServerOptions`
 
@@ -91,7 +91,7 @@ Both `cert` and `key` are mandatory. A TCP/MLLP source whose `tls` object lacks 
 
 ### Dispatchers (client side): `TlsClientOptions`
 
-Applies to the **TCP/MLLP destination**, and to the HTTP, Kafka and AMQP connectors after the server has resolved their certificate ids. When `tls` is an object on a TCP/MLLP destination, the dispatcher connects over TLS (`tls.connect`); `tls: false` or no `tls` means plaintext. The client certificate is optional, but a `cert` without its `key`, or a `key` without its `cert`, fails the deploy with `TLS configuration is incomplete:` rather than connecting without it.
+Applies to the **TCP/MLLP destination**, and to the HTTP, Kafka and AMQP connectors after the server has resolved their certificate ids. EMAIL and SMTP take only `ca`, resolved the same way. When `tls` is an object on a TCP/MLLP destination, the dispatcher connects over TLS (`tls.connect`); `tls: false` or no `tls` means plaintext. The client certificate is optional, but a `cert` without its `key`, or a `key` without its `cert`, fails the deploy with `TLS configuration is incomplete:` rather than connecting without it.
 
 | Field | Type | Required | Default | Meaning |
 |-------|------|----------|---------|---------|
@@ -100,15 +100,19 @@ Applies to the **TCP/MLLP destination**, and to the HTTP, Kafka and AMQP connect
 | `ca` | string (PEM) | no | Node trust store | CA bundle to verify the server cert |
 | `rejectUnauthorized` | boolean | no | **`true`** | Verify the server cert against trusted CAs |
 
-> `rejectUnauthorized` defaults to **true** (certificate verification on), for TCP_MLLP and for the certificate-store connectors alike. Set it to `false` only for an explicit, audited exception, such as a self-signed test peer. Doing so in production defeats TLS's authentication guarantee.
+> `rejectUnauthorized` defaults to **true** (certificate verification on), for TCP_MLLP, HTTP, Kafka and AMQP alike. EMAIL and SMTP do not have it and refuse to deploy with it: store the CA of such a peer instead. Set it to `false` only for an explicit, audited exception, such as a self-signed test peer. Doing so in production defeats TLS's authentication guarantee.
 
 ### HTTP destination
 
 With `scheme: 'HTTPS'` the HTTP destination applies its resolved `tls` options: a private CA to trust, a client certificate for mutual TLS, and `rejectUnauthorized`. It then refuses to send to a URL that is not `https://`. Without that scheme, an `https://` URL is trusted by the Node runtime's trust store, and of the `tls` options only `rejectUnauthorized` counts.
 
+### EMAIL and SMTP
+
+They take a CA from the certificate store and no client certificate, and have no `rejectUnauthorized`: the check cannot be turned off. The certificate must be for the `host` the connector is set to.
+
 ### Connectors with a TLS switch but no certificate options
 
-DATABASE (`tls: true`) verifies the server certificate against the system's trusted CAs, checks that it is for the `host` the connector is set to, and has no option to add a CA or a client certificate. SMTP, EMAIL and FHIR use the Node runtime's trust store. To trust a private CA for these, give it to the runtime (for example `NODE_EXTRA_CA_CERTS`).
+DATABASE (`tls: true`) verifies the server certificate against the system's trusted CAs, checks that it is for the `host` the connector is set to, and has no option to add a CA or a client certificate. FHIR and alert email use the Node runtime's trust store. To trust a private CA for these, give it to the runtime (for example `NODE_EXTRA_CA_CERTS`).
 
 ### Connectors without TLS options today
 
@@ -142,7 +146,7 @@ After deploying a TCP/MLLP or HTTPS listener with TLS, check from another machin
 
 - [ ] Edge TLS terminated (nginx 443 or upstream LB); port 80 redirects to 443.
 - [ ] `FRONTEND_URL` set to the `https://` origin; `TRUST_PROXY` matches your proxy setup.
-- [ ] Every network interface that carries PHI has TLS on, using the switch the table in section 2 names for its connector (`tls` for TCP/MLLP, `scheme: 'HTTPS'` for HTTP, `useTls` for Kafka and AMQP, `tls: true` for DATABASE, `secure` or `requireTLS` for SMTP).
+- [ ] Every network interface that carries PHI has TLS on, using the switch the table in section 2 names for its connector (`tls` for TCP/MLLP, `scheme: 'HTTPS'` for HTTP, `useTls` for Kafka and AMQP, `tls: true` for DATABASE, `secure` or `requireTLS` for SMTP and EMAIL).
 - [ ] Dispatcher `rejectUnauthorized` left at its `true` default (verify server certs).
 - [ ] Connectors without TLS (DICOM) and file mounts carrying PHI are secured at the network layer.
 - [ ] Certificates are rotated before expiry and stored outside the repo / image.

@@ -5,13 +5,14 @@ import TableCell from '@mui/material/TableCell';
 import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import TableSortLabel from '@mui/material/TableSortLabel';
 import TablePagination from '@mui/material/TablePagination';
 import Paper from '@mui/material/Paper';
 import Checkbox from '@mui/material/Checkbox';
 import { MessageStatusChip } from '../common/StatusChip.js';
 import { EmptyState } from '../common/states/EmptyState.js';
 import InboxIcon from '@mui/icons-material/Inbox';
-import type { MessageSummary } from '../../hooks/use-messages.js';
+import type { MessageSort, MessageSummary } from '../../hooks/use-messages.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 import { HIDE_ON_PHONE } from '../../lib/responsive.js';
 import { messageStatusLevel } from '../../lib/status.js';
@@ -19,6 +20,9 @@ import { formatTimestamp } from '../../lib/format.js';
 
 interface MessageTableProps {
   readonly items: readonly MessageSummary[];
+  readonly metaDataColumns: readonly string[];
+  readonly sort: MessageSort;
+  readonly onSortChange: (sort: MessageSort) => void;
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
@@ -46,8 +50,42 @@ function formatDuration(receivedAt: string, processedAt: string | null): string 
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
+interface SortHeaderProps {
+  readonly by: MessageSort['by'];
+  readonly sort: MessageSort;
+  readonly onSortChange: (sort: MessageSort) => void;
+  readonly children: string;
+}
+
+const sameColumn = (a: MessageSort['by'], b: MessageSort['by']): boolean =>
+  typeof a === 'string' || typeof b === 'string' ? a === b : a.column === b.column;
+
+function SortHeader({ by, sort, onSortChange, children }: SortHeaderProps): ReactNode {
+  const active = sameColumn(by, sort.by);
+  // The newest message first, but the first of a list of names or numbers.
+  const first = typeof by === 'string' ? 'desc' : 'asc';
+  const other = sort.dir === 'asc' ? 'desc' : 'asc';
+  return (
+    <TableCell sortDirection={active ? sort.dir : false} sx={{ whiteSpace: 'nowrap' }}>
+      <TableSortLabel active={active} direction={active ? sort.dir : first} onClick={() => { onSortChange({ by, dir: active ? other : first }); }}>
+        {children}
+      </TableSortLabel>
+    </TableCell>
+  );
+}
+
+function MetaDataCell({ value }: { readonly value: unknown }): ReactNode {
+  const text = value === undefined ? '' : String(value);
+  return (
+    <TableCell title={text} sx={{ maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{text}</TableCell>
+  );
+}
+
 export function MessageTable({
   items,
+  metaDataColumns,
+  sort,
+  onSortChange,
   total,
   limit,
   offset,
@@ -80,9 +118,10 @@ export function MessageTable({
                   }}
                 />
               </TableCell>
-              <TableCell width={80}>Message ID</TableCell>
+              <SortHeader by="messageId" sort={sort} onSortChange={onSortChange}>Message ID</SortHeader>
               <TableCell>Status</TableCell>
-              <TableCell>Received</TableCell>
+              <SortHeader by="receivedAt" sort={sort} onSortChange={onSortChange}>Received</SortHeader>
+              {metaDataColumns.map((column) => <SortHeader key={column} by={{ column }} sort={sort} onSortChange={onSortChange}>{column}</SortHeader>)}
               <TableCell align="right" sx={HIDE_ON_PHONE}>Duration</TableCell>
               <TableCell align="right" sx={HIDE_ON_PHONE}>Connectors</TableCell>
               <TableCell align="right" sx={HIDE_ON_PHONE}>Send Attempts</TableCell>
@@ -91,7 +130,7 @@ export function MessageTable({
           <TableBody>
             {items.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} sx={{ border: 0 }}>
+                <TableCell colSpan={7 + metaDataColumns.length} sx={{ border: 0 }}>
                   <EmptyState
                     dense
                     icon={<InboxIcon />}
@@ -132,6 +171,7 @@ export function MessageTable({
                       <MessageStatusChip status={worstStatus} />
                     </TableCell>
                     <TableCell>{formatTimestamp(msg.receivedAt)}</TableCell>
+                    {metaDataColumns.map((column) => <MetaDataCell key={column} value={msg.metaData[column]} />)}
                     <TableCell align="right" sx={HIDE_ON_PHONE}>{formatDuration(msg.receivedAt, msg.processedAt)}</TableCell>
                     <TableCell align="right" sx={HIDE_ON_PHONE}>{msg.connectors.length}</TableCell>
                     <TableCell align="right" sx={HIDE_ON_PHONE}>{totalAttempts}</TableCell>
