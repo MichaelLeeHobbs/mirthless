@@ -368,6 +368,17 @@ describe('ChannelDispatcher.send', () => {
     }
   });
 
+  it.each([
+    [true, { status: 'SENT', content: 'P\ufffd', charsetError: 'not valid UTF-8' }],
+    [false, { status: 'SENT', content: 'messageId=1' }],
+  ])('CONN-DST-17: says that a partner\'s answer could not be read only when it is the response (waitForResponse %s)', async (waitForResponse, expected) => {
+    registerChannel('target-ch-001', async () => ({ ok: true as const, value: { messageId: 1, response: 'P\ufffd', charsetError: 'not valid UTF-8' }, error: null }));
+    const dispatcher = new ChannelDispatcher(makeConfig({ waitForResponse }));
+    await dispatcher.onStart();
+
+    expect((await dispatcher.send(makeMessage(), makeSignal())).value).toEqual(expected);
+  });
+
   it('returns messageId when waitForResponse is false even if response exists', async () => {
     registerChannel('target-ch-001', async () => ({
       ok: true as const,

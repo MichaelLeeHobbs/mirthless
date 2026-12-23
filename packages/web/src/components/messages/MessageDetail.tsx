@@ -36,6 +36,7 @@ const CONTENT_TABS = [
   { key: 'encoded', label: 'Encoded' },
   { key: 'sent', label: 'Sent' },
   { key: 'response', label: 'Response' },
+  { key: 'responseError', label: 'Response Error' },
   { key: 'error', label: 'Error' },
   { key: 'processingError', label: 'Processing Error' },
   { key: 'scriptLog', label: 'Script Log' },

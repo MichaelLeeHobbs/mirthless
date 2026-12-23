@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach, type Mock } from 'vitest';
+import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
+import { ANSWER_FAULT } from '../../pipeline/answer-fault.js';
 import { QueueConsumer } from '../queue-consumer.js';
 import type { QueueConsumerConfig } from '../queue-consumer.js';
 import type { MessageStore, SendToDestination, DestinationResponse } from '../../pipeline/message-processor.js';
@@ -285,6 +287,25 @@ describe('QueueConsumer', () => {
         }));
       });
 
+      it.each([
+        ['a flag that was not saved', 'storeContent', 'Bytes could not be read'],
+        ['an older flag that was not removed', 'removeContent', undefined],
+      ] as const)('alerts on %s, because the message then says something wrong of its answer', async (_name, write, charsetError) => {
+        const fails = vi.fn().mockImplementation((...args: readonly unknown[]) => Promise.resolve(args[3] === CONTENT_TYPE.RESPONSE_ERROR ? fail('db down') : ok(undefined)));
+        const store: MessageStore = { ...makeStore(), removeContent: vi.fn().mockResolvedValue(ok(undefined)), [write]: fails };
+        const onError = vi.fn().mockResolvedValue(undefined);
+        queue(store, 0);
+
+        consumer = new QueueConsumer(makeConfig({ onError, onStoreFailure }), store, makeSendFn({ status: 'SENT', content: 'ACK', ...(charsetError === undefined ? {} : { charsetError }) }));
+        await consumer.poll();
+
+        expect(store.release).toHaveBeenCalledExactlyOnceWith(CH, 12, 1, 'SENT');
+        expect(reported()).toEqual([failure(ANSWER_FAULT)]);
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          errorMessage: 'Queued destination 1 delivered message 12, but whether its response could be read as it was sent could not be saved: db down. The Response Error the message shows, or its absence, may be wrong.',
+        }));
+      });
+
       it('alerts only that the message is sent again when nothing about a delivery was saved, and reports each', async () => {
         const store: MessageStore = { ...refuse('storeContent'), removeContent: vi.fn().mockResolvedValue(fail('db down')) };
         (store.release as ReturnType<typeof vi.fn>).mockResolvedValue(fail('db down'));
@@ -296,6 +317,7 @@ describe('QueueConsumer', () => {
 
         expect(reported()).toEqual([
           failure('the response of a delivered destination'),
+          failure(ANSWER_FAULT),
           failure('the removal of why an earlier attempt failed'),
           failure('the SENT status of a delivered destination'),
         ]);
@@ -366,16 +388,16 @@ describe('QueueConsumer', () => {
       });
 
       it.each([
-        ['removeContent', 'the removal of why an earlier attempt failed'],
-        ['removeContentIfDelivered', 'the removal of the content of a completed message'],
-      ] as const)('reports a %s that failed', async (removal, what) => {
+        ['removeContent', [ANSWER_FAULT, 'the removal of why an earlier attempt failed']],
+        ['removeContentIfDelivered', ['the removal of the content of a completed message']],
+      ] as const)('reports a %s that failed', async (removal, whats) => {
         const store: MessageStore = { ...makeStore(), [removal]: vi.fn().mockResolvedValue(fail('db down')) };
         queue(store, 0);
 
         consumer = new QueueConsumer(makeConfig({ onStoreFailure }), store, makeSendFn());
         await consumer.poll();
 
-        expect(reported()).toEqual([failure(what)]);
+        expect(reported()).toEqual(whats.map(failure));
       });
 
       it('alerts when a retry could not be re-queued', async () => {

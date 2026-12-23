@@ -3,7 +3,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
-import { MessageProcessor, type DestinationConfig, type MessageMapChanges, type MessageStore, type PipelineConfig, type StoreReadFailure } from '../message-processor.js';
+import { MessageProcessor, type DestinationConfig, type DestinationResponse, type MessageMapChanges, type MessageStore, type PipelineConfig, type ProcessedMessage, type StoreReadFailure } from '../message-processor.js';
 import { QueueConsumer } from '../../runtime/queue-consumer.js';
 import { DestinationRedispatcher } from '../../runtime/destination-redispatcher.js';
 import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor } from '../../sandbox/sandbox-executor.js';
@@ -87,6 +87,8 @@ interface Run {
   readonly unread: StoreReadFailure[];
   readonly send: ReturnType<typeof vi.fn>;
   readonly halt: () => Promise<void>;
+  readonly queue: QueueConsumer;
+  readonly recovery: DestinationRedispatcher;
   readonly deliver: () => Promise<void>;
 }
 
@@ -116,7 +118,7 @@ async function routed(delivery: Delivery, destination: DestinationConfig, overri
     if (delivery === 'from the queue') await queue.poll();
     if (delivery === 'after a server stop') expect(await recovery.redispatch({ messageId: MESSAGE, metaDataId: LAB, status: 'RECEIVED' })).toMatchObject({ ok: true, value: 'SENT' });
   };
-  return { store, alerts, unread, send, halt: () => queue.halt(), deliver };
+  return { store, alerts, unread, send, halt: () => queue.halt(), queue, recovery, deliver };
 }
 
 const LATER = ['from the queue', 'after a server stop'] as const;
@@ -265,5 +267,83 @@ describe('A response transformer', () => {
 
     expect(send).not.toHaveBeenCalled();
     expect(store.status.get(LAB)).toBe('ERROR');
+  });
+});
+
+describe('CONN-DST-17: an answer that could not be read as it was sent (#722)', () => {
+  const FAULT = 'Payload is not valid UTF-8';
+  const answered = (charsetError?: string, refused?: { readonly final?: true }): Result<DestinationResponse> => ok({
+    status: refused ? 'ERROR' : 'SENT', content: 'P\ufffd', ...(refused ? { errorMessage: 'refused', ...refused } : {}), ...(charsetError === undefined ? {} : { charsetError }),
+  });
+
+  /** After a server stop, the first call is the one that the stop interrupts. */
+  function answer(send: Run['send'], delivery: Delivery, result: Result<DestinationResponse>): void {
+    if (delivery === 'after a server stop') send.mockResolvedValue(result);
+    else send.mockReset().mockResolvedValue(result);
+  }
+
+  it.each(LATER)('is flagged with the message and for its response transformer: %s', async (delivery) => {
+    const { store, send, deliver } = await routed(delivery, lab("return responseMap.Lab.charsetError ?? 'readable';"));
+    answer(send, delivery, answered(FAULT));
+    await deliver();
+
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('P\ufffd');
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_ERROR)).toBe(FAULT);
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe(FAULT);
+    expect(store.status.get(LAB)).toBe('SENT');
+  });
+
+  it.each(LATER)('leaves no flag of an earlier answer when this one could be read: %s', async (delivery) => {
+    const { store, deliver } = await routed(delivery, lab("return responseMap.Lab.charsetError ?? 'readable';"));
+    await store.storeContent(CHANNEL, MESSAGE, LAB, CONTENT_TYPE.RESPONSE_ERROR, FAULT, 'TEXT');
+    await deliver();
+
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_ERROR)).toBeUndefined();
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('readable');
+  });
+
+  it.each(LATER)('is flagged when it is a refusal, which stays one: %s', async (delivery) => {
+    const { store, send, queue, recovery } = await routed(delivery, lab('return msg;'));
+    answer(send, delivery, answered(FAULT, { final: true }));
+    if (delivery === 'from the queue') await queue.poll();
+    else await recovery.redispatch({ messageId: MESSAGE, metaDataId: LAB, status: 'RECEIVED' });
+
+    expect(store.status.get(LAB)).toBe('ERROR');
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('P\ufffd');
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_ERROR)).toBe(FAULT);
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBeUndefined();
+  });
+
+  async function direct(result: Result<DestinationResponse>, overrides: Partial<PipelineConfig> = {}): Promise<{ readonly store: Kept; readonly processed: ProcessedMessage }> {
+    const store = memoryStore();
+    const processed = await new MessageProcessor(new VmSandboxExecutor(), store, async () => result, {
+      channelId: CHANNEL, serverId: 's', dataType: 'RAW', scripts: {}, destinations: [lab("return responseMap.Lab.charsetError ?? 'readable';")], ...overrides,
+    }, DEFAULT_EXECUTION_OPTIONS).processMessage({ rawContent: 'the message', sourceMap: {} }, noDeadline());
+    return { store, processed: processed.value! };
+  }
+
+  it('is flagged at a direct send, also for whoever gets the answer as the response', async () => {
+    const { store, processed } = await direct(answered(FAULT));
+
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_ERROR)).toBe(FAULT);
+    expect(processed).toMatchObject({ status: 'SENT', response: FAULT, charsetError: FAULT });
+  });
+
+  it('is flagged at a direct send that is refused', async () => {
+    const { store, processed } = await direct(answered(FAULT, {}));
+
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('P\ufffd');
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_ERROR)).toBe(FAULT);
+    expect(processed.status).toBe('ERROR');
+  });
+
+  it.each([
+    ['the answer could be read', undefined, {}, 'readable'],
+    ['the response is that of the postprocessor', FAULT, { responseSource: { kind: 'POSTPROCESSOR' }, scripts: { postprocessor: { code: "return 'own';" } } }, 'own'],
+  ] as const)('is no flag of the response when %s', async (_when, fault, overrides, response) => {
+    const { processed } = await direct(answered(fault), overrides);
+
+    expect(processed.response).toBe(response);
+    expect(processed).not.toHaveProperty('charsetError');
   });
 });

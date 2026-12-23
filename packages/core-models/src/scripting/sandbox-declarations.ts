@@ -243,6 +243,8 @@ declare function routeMessage(channelName: string, rawData: string): Promise<{
   /** Why \`success\` is false. */
   error?: string;
   response?: string;
+  /** Set when bytes of \`response\` could not be read, as in the \`responseMap\` entry of a destination. */
+  charsetError?: string;
 }>;
 
 /**

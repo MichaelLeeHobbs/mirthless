@@ -55,7 +55,7 @@ import {
   diffMap,
   type DestinationMaps,
 } from '@galvanigraph/engine';
-import { errorInfo, isPlainObject, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
+import { charsetFlag, errorInfo, isPlainObject, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import {
   createSourceConnector,
@@ -170,6 +170,8 @@ export interface SourceDispatchOutcome {
   readonly messageId: number;
   readonly status: DispatchStatus;
   readonly response?: string;
+  /** Of `response` (see `DispatchResult.charsetError`). */
+  readonly charsetError?: string;
   /** A queued destination has not delivered yet (see `DispatchResult.queued`). */
   readonly queued?: true;
   /** A destination failed although status is PROCESSED (see `DispatchResult.destinationFailed`). */
@@ -239,6 +241,7 @@ export function toSourceOutcome(
     readonly status: 'SENT' | 'FILTERED' | 'ERROR';
     readonly errorStage?: 'SOURCE' | 'DESTINATION' | undefined;
     readonly response?: string | undefined;
+    readonly charsetError?: string | undefined;
     readonly queued?: true | undefined;
   },
   responseMode: string,
@@ -249,6 +252,7 @@ export function toSourceOutcome(
     messageId: processed.messageId,
     status,
     ...(processed.response === undefined ? {} : { response: processed.response }),
+    ...charsetFlag(processed),
     ...(processed.queued ? { queued: true as const } : {}),
     ...(hiddenFailure ? { destinationFailed: true as const } : {}),
   };
@@ -888,6 +892,7 @@ export class EngineManager {
         filtered: status === DISPATCH_STATUS.FILTERED,
         ...(failed ? { error: `Channel "${channelName}" recorded message ${String(messageId)} with an ERROR status` } : {}),
         ...(response === undefined ? {} : { response }),
+        ...charsetFlag(result.value),
       };
     });
   }

@@ -101,6 +101,17 @@ In a URL, a value stays in the part you put it in:
 
 A send is also refused, for good, when the URL is not valid once the values are in it. A `${name}` that names a configuration map entry is filled at deploy, before any of this, and goes in as it is.
 
+#### Answers that could not be read as they were sent
+
+A TCP_MLLP, HTTP or FHIR destination reads its partner's answer as text. An answer with bytes that could not be read still decides whether the message is SENT, as any other does, because a partner that took the message must not get it again. It is stored as far as it could be read, with U+FFFD for the rest, and marked, so that nobody takes it for what the partner wrote (D-514):
+
+- The message browser shows the reason under Response Error. A storage mode that keeps no responses keeps it too.
+- The destination's entry in the `responseMap` has the reason as `charsetError`, for a response transformer, the postprocessor and the scripts of a later destination that waits for this one.
+- When the channel answers with that response, a CHANNEL destination with `waitForResponse` marks its own response the same way, and the result of a script's `routeMessage` has `charsetError`. A response that the postprocessor gives has no mark.
+- A warning in the log names the message, and none of the answer.
+
+Only the partner still has the bytes. A TCP_MLLP destination reads the answer in its `charset`, which is also what it sends in. So change that only for a partner that uses the other charset both ways, or it reads your messages wrong; otherwise have it answer in the charset it is sent. An HTTP or FHIR server has to declare the charset and compression it uses. When a later answer to the same message, after a Resend, could be read, the mark goes.
+
 ## TCP_MLLP
 
 ### TCP_MLLP: what it does
@@ -120,6 +131,7 @@ What reads as an accept, so that a partner that took the message is not sent it 
 - The acknowledgement is read as an HL7 message when it has an MSH, and otherwise from the first segment named exactly `MSA` (`MSAX` or `MSA1` is not one).
 - MSA-1 is its first value, read up to a `^`, `~` or `&`, as HL7 tells a receiver to ignore components it does not expect: `AA^1` is AA. Case does not matter: `aa` is AA. Leading or trailing spaces do: ` AA` is an ERROR.
 - An empty MSA-2 is accepted, since some partners leave it out. When the message sent has no MSH-10 (it is not HL7, or its MSH-10 is empty), there is nothing to compare, and any MSA-2 is accepted.
+- Bytes that are not valid in `charset` change nothing about this. The acknowledgement is stored with U+FFFD in their place, and [marked](#answers-that-could-not-be-read-as-they-were-sent).
 
 ### TCP_MLLP security
 
@@ -188,7 +200,7 @@ The source keeps a body whole or refuses it, and a refused body is never stored 
 
 The source map keeps the request headers as sent, so a `content-encoding` there does not mean the message is still compressed.
 
-The destination sends each message as the request body. A 2xx response is SENT. A 3xx is an ERROR because redirects are not followed, and any other status is an ERROR with the status in the message. The response is read in the charset its Content-Type declares (ISO-8859-1 and US-ASCII as Windows-1252, as in browsers), else as UTF-8; a byte order mark wins over both and is left out. A compressed one (gzip, deflate, br or zstd, or several of them) is decompressed first. One that is not valid in its charset or declares one the server does not know changes nothing about the status: it is stored as far as it could be read, with U+FFFD for the rest, and a warning in the log names the message. So is one that is still compressed because its coding is another one.
+The destination sends each message as the request body. A 2xx response is SENT. A 3xx is an ERROR because redirects are not followed, and any other status is an ERROR with the status in the message. The response is read in the charset its Content-Type declares (ISO-8859-1 and US-ASCII as Windows-1252, as in browsers), else as UTF-8; a byte order mark wins over both and is left out. A compressed one (gzip, deflate, br or zstd, or several of them) is decompressed first. One that is not valid in its charset or declares one the server does not know changes nothing about the status: it is stored as far as it could be read, with U+FFFD for the rest, and [marked](#answers-that-could-not-be-read-as-they-were-sent). So is one that is still compressed because its coding is another one.
 
 Part of an answer is never stored as if it were all of it (D-474). An answer larger than `maxResponseBytes`, as it arrives or once it is decompressed, is not read further, and none of it is stored. The same goes for one that is not valid in its `Content-Encoding`: plain text sent as gzip, damaged data, data that ends too early, or data with other bytes after its end. So does one that is not valid HTTP, such as one with more data than its `Content-Length`, which is seen only when the rest comes at once. If a partner's server does that, the header `Accept-Encoding: identity` on the destination asks it not to compress. The message is then an ERROR that gives the status and the reason. After a status of success (2xx) no queue sends it again, because the partner received it: look there to see what became of it, and reprocess it if the partner did not take it. After any other status it is retried as any refused message is. An answer cut short by a dropped connection is an ERROR, whatever its status, because the part that is missing could say that the message was refused; a queue sends the message again, so the partner can get it twice (D-473). An answer that is not compressed and has neither a length nor chunks cannot be told from one cut short: it is stored as far as it came, without a warning.
 
@@ -514,7 +526,7 @@ No network is involved, so there is nothing to encrypt. The message stays inside
 | Property | Required | Notes |
 |---|---|---|
 | `targetChannelId` | Yes | The target channel's ID. May be a `${name}` reference filled per message, so a router can pick the channel; a variable the message lacks is an ERROR. |
-| `waitForResponse` | No | `true` returns the target channel's response instead of its message ID. |
+| `waitForResponse` | No | `true` returns the target channel's response instead of its message ID, [marked](#answers-that-could-not-be-read-as-they-were-sent) when it is a partner's answer that could not be read as it was sent. |
 
 ### CHANNEL limits
 
