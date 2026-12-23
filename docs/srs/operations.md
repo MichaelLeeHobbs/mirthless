@@ -26,13 +26,13 @@ In this file, the reference host is one machine with 4 CPU cores and 16 GB of me
 |---|---|---|---|---|
 | OPS-RUN-01 | When one start step fails (background jobs, the message clean-up schedule, channel redeploy or audit storage), the system shall still carry out every start step that does not need it and shall keep the console and the API reachable. | P1 | Test | Proposed |
 | OPS-RUN-02 | The system shall count a start step other than channel redeploy as failed when it has not finished after 60 seconds, shall let it go on, and shall clear the failure if it then succeeds. | P2 | Test | Proposed |
-| OPS-RUN-03 | When the server process ends for any reason an operator did not ask for, the shipped deployment shall start it again and every channel that was deployed shall come back without an operator, except a channel held because its script hung the server. | P1 | Test | Proposed |
+| OPS-RUN-03 | When the server process ends for any reason an operator did not ask for, the shipped deployment shall start it again and every channel that was deployed shall come back without an operator. | P1 | Test | Proposed |
 | OPS-RUN-04 | A message the system acknowledged positively before it was asked to stop shall, after the next start, be stored and either hold a final status at each of its destinations or still be queued for it. | P1 | Test | Proposed |
 | OPS-RUN-05 | The server shall end by itself within 30 seconds of being asked to stop, reporting failure if it had to abandon a step, and the shipped deployment shall not end it by force before that time is up. | P1 | Test | Proposed |
 
 - OPS-RUN-01: source: D-308; docs/ops/resource-and-observability.md "Startup steps".
 - OPS-RUN-02: source: D-308; docs/ops/resource-and-observability.md "Startup steps". How a failed step or a channel that did not come back is reported is in Monitoring and alerts.
-- OPS-RUN-03: source: docs/ops/resource-and-observability.md "A script that hangs the server" (D-340); docs/ops/deployment.md "Operating it". Which deployed version comes back is a Channels rule (D-328).
+- OPS-RUN-03: source: docs/ops/deployment.md "Operating it". Which deployed version comes back is a Channels rule (D-328).
 - OPS-RUN-04: source: docs/user/capabilities.md "Shut down without losing messages" (Partial: in-flight messages have no automated test); doc 05 "Graceful Shutdown". Written as the rule that must hold.
 - OPS-RUN-05: source: doc 05 "Graceful Shutdown" (30 seconds, then force exit). That the deployment must wait as long is a drafter's inference: the shipped container files set no stop wait, so the container runtime's default of 10 seconds applies.
 
