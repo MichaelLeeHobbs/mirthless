@@ -138,6 +138,48 @@ describe.each([['EmailSourceForm', EmailSourceForm], ['SmtpDestinationForm', Smt
   });
 });
 
+describe('EmailSourceForm, the protocol (#172)', () => {
+  const imap = { host: 'mail', port: 993, secure: true, protocol: 'IMAP', folder: 'Results', postAction: 'MOVE', moveToFolder: 'Done' };
+  const disabled = (label: string): boolean => {
+    const field = screen.getByLabelText(label);
+    return field.getAttribute('aria-disabled') === 'true' || field.matches(':disabled');
+  };
+
+  it('sets what POP3 can do, and says that emails are deleted', () => {
+    renderForm(EmailSourceForm as unknown as FormLike, imap);
+    expect(screen.queryByText(/each one is deleted from the server/)).toBeNull();
+    selectOption('Protocol', 'POP3');
+    expect(lastProps).toEqual({ ...imap, protocol: 'POP3', port: 995, folder: 'INBOX', postAction: 'DELETE', moveToFolder: '' });
+    expect(screen.getByText(/each one is deleted from the server/)).toBeTruthy();
+    expect([disabled('Folder'), disabled('Post Action')]).toEqual([true, true]);
+  });
+
+  it('deletes no email after a change back to IMAP', () => {
+    renderForm(EmailSourceForm as unknown as FormLike, { ...imap, protocol: 'POP3', port: 995, folder: 'INBOX', postAction: 'DELETE' });
+    selectOption('Protocol', 'IMAP');
+    expect(lastProps).toMatchObject({ protocol: 'IMAP', port: 993, postAction: 'MARK_READ' });
+    expect([disabled('Folder'), disabled('Post Action')]).toEqual([false, false]);
+  });
+
+  it.each([[143, 110], [1995, 1995]])('makes port %i, when it is a usual one, that of POP3: %i', (port, after) => {
+    renderForm(EmailSourceForm as unknown as FormLike, { ...imap, port });
+    selectOption('Protocol', 'POP3');
+    expect(lastProps['port']).toBe(after);
+  });
+
+  it('shows the port a POP3 source without one uses', () => {
+    renderForm(EmailSourceForm as unknown as FormLike, { host: 'mail', protocol: 'POP3', postAction: 'DELETE' });
+    expect((screen.getByLabelText('Port') as HTMLInputElement).value).toBe('995');
+  });
+
+  it('lets a stored POP3 source that cannot be deployed be corrected', () => {
+    renderForm(EmailSourceForm as unknown as FormLike, { ...imap, protocol: 'POP3', postAction: 'MARK_READ' });
+    expect([disabled('Folder'), disabled('Post Action')]).toEqual([false, false]);
+    selectOption('Post Action', 'Delete');
+    expect(lastProps['postAction']).toBe('DELETE');
+  });
+});
+
 describe('HttpSourceForm — HTTPS mode', () => {
   it('hides certificate pickers in HTTP mode', () => {
     renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {} });

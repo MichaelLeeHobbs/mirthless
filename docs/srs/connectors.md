@@ -112,6 +112,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-TCP-10 | The TCP/MLLP source shall close a connection that has been idle for a time set on the channel, and never for idleness when none is set. | P1 | Test | Proposed |
 | CONN-TCP-11 | The TCP/MLLP source shall close, within 10 minutes, a connection whose partner vanished without closing it. | P1 | Test | Proposed |
 | CONN-TCP-12 | The TCP/MLLP source and destination shall be able to run over TLS, and to require and present a certificate on both sides. | P1 | Test | Proposed |
+| CONN-TCP-13 | The TCP/MLLP connector shall send no message, and pass no response through, of which a receiver would take only a part because it holds the bytes that end its frame, and shall record such a message with an error. | P1 | Test | Proposed |
 
 - CONN-TCP-01: source: docs/user/connector-reference.md "TCP_MLLP: what it does"; D-024; docs/design/12-connector-parity-gap-analysis.md "Split-packet / multi-msg-per-chunk resync".
 - CONN-TCP-02: source: docs/user/connector-reference.md "TCP_MLLP: what it does"; D-134, D-231. conflict: D-135 answers `AR` for a filtered message, D-231 `AA`; the later decision kept. What the acknowledgement contains is DATA-ACK-01 and DATA-ACK-02.
@@ -125,6 +126,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-TCP-10: source: srs-debate 2026-11-24, finding C21 (Customer 7; Domain and Scope agree). Mirth's default is never. Replaces CONN-TCP-07: when this row is accepted, that row becomes Superseded by CONN-TCP-10.
 - CONN-TCP-11: source: srs-debate 2026-11-24, finding C21 (Customer 7; Scope keeps). The other half of CONN-TCP-07.
 - CONN-TCP-12: source: srs-debate 2026-11-24, finding C22 (Customer 10; Scope keeps).
+- CONN-TCP-13: source: D-690, found while working on #189.
 
 ## HTTP (HTTP)
 
@@ -367,7 +369,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-NEW-07 | The system shall receive and send SOAP 1.1 and 1.2 messages from a service's WSDL, and shall record a SOAP fault as an error with its code and text. | P2 | Test | Proposed |
 | CONN-NEW-08 | The system shall have a destination that writes a message as a PDF or RTF document from a template, with a page size and, for PDF, a password when set. | P2 | Test | Proposed |
 | CONN-NEW-09 | The system shall send and receive messages over JMS. | P3 | Test | Proposed |
-| CONN-NEW-10 | The Email source shall read a mailbox over POP3. | P3 | Test | Proposed |
+| CONN-NEW-10 | The Email source shall read a mailbox over POP3, and shall remove an email from the server only after its message is recorded without an error. | P3 | Test | Proposed |
 
 - CONN-NEW-01: source: docs/user/capabilities.md "Read and write files over FTP or FTPS" (No); ROADMAP connector gap 2; docs/design/12-connector-parity-gap-analysis.md rank 2; D-182.
 - CONN-NEW-02: source: docs/user/capabilities.md "Read and write files on SMB shares" (No); ROADMAP connector gap 2; docs/design/03-connectors.md "Resolved Decisions" 2 (no OS mount needed). The SMB versions are assumed; Mirth offers SMB 1 as well.
@@ -378,7 +380,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-NEW-07: source: docs/user/capabilities.md "Web Service (SOAP) listener and sender" (No); ROADMAP connector gap 6; docs/design/12-connector-parity-gap-analysis.md section 2.8. conflict: docs/design/09-feature-comparison-and-vision.md 1.4 skips SOAP; doc 12 and the ROADMAP are later and plan it, kept.
 - CONN-NEW-08: source: docs/user/capabilities.md "Write PDF or RTF documents" (No, no workaround); ROADMAP connector gap 7; docs/design/12-connector-parity-gap-analysis.md section 2.8. conflict: docs/design/09-feature-comparison-and-vision.md 1.4 skips it; the later sources plan it, kept.
 - CONN-NEW-09: source: docs/user/capabilities.md "Send and receive JMS messages" (No); ROADMAP connector gap 11; D-182 (deferred until a customer needs it). conflict: D-261 says "JMS stays out", as does docs/design/09-feature-comparison-and-vision.md 1.4; the later D-261 is the intent, and the row exists for the owner to refuse or defer.
-- CONN-NEW-10: source: docs/user/capabilities.md "Read email over POP3" (No); #172 ("deciding not to build it is a fair answer").
+- CONN-NEW-10: source: docs/user/capabilities.md "Read email over POP3"; #172; D-615.
 
 ## Who may connect (INB)
 

@@ -60,7 +60,7 @@ The deploy scripts of the server and of the channel run first, because channels 
 
 ## What a test does not show
 
-- **The connectors do not run,** and their settings are not checked. `SENT` means that the content was handed to the connector. A wrong address, a refused login or a character the connector's charset does not have shows only when the channel is deployed. The script of a JavaScript destination does run; that of a JavaScript source does not.
+- **The connectors do not run,** and their settings are not checked. `SENT` means that the content was handed to the connector. A wrong address, a refused login, a character the connector's charset does not have or the end bytes of an MLLP frame in the text shows only when the channel is deployed. The script of a JavaScript destination does run; that of a JavaScript source does not.
 - **Some of what is missing is not named.** A value of `sourceMap`, `global` or `globalChannel` that the case leaves out reads as missing in the script, as on a server that has just started, and the result does not say so. Nor does it name a configuration entry whose name a script puts together.
 - **A queue sends once.** A destination that queues is sent once after the sender's answer. One whose partner fails stays `QUEUED`.
 - **Limits.** A test ends after 15 seconds, and a script in it after 5 seconds, or sooner when the channel's own limit is shorter. A test that takes too much memory, makes more than 1,000 calls or gives a result of more than 10 MB is `NOT_RUN`. The server runs one test at a time; others wait up to 30 seconds and are then refused with 409.

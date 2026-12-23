@@ -1,9 +1,12 @@
+import * as http from 'node:http';
 import * as net from 'node:net';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import {
   ChannelReceiver,
   ChannelDispatcher,
+  createDestinationConnector,
+  createSourceConnector,
   MllpParser,
   wrapMllp,
   clearChannelRegistry,
@@ -125,6 +128,53 @@ describe('an MLLP source that passes a destination\'s answer through (#414)', ()
     // Built by the source, not the refusing partner's own answer.
     expect(answer).not.toContain('|LAE|');
     expect(captureServer.received).toHaveLength(1);
+  });
+});
+
+describe('a text that holds the end bytes of an MLLP frame before its end (D-690)', () => {
+  const CUT = `${HL7_ADT}\rNTE|1||one\x1c\rtwo`;
+
+  it('received over HTTP, is an ERROR at the MLLP destination, which sends nothing of it', async () => {
+    captureServer = await startMllpCaptureServer((message) => `MSH|^~\\&|LAB|B|A|C|20260101||ACK|L1|P|2.5\rMSA|AA|${message.split('|')[9] ?? ''}`);
+    const port = await freePort();
+    const channel = await deployChannel({
+      channelId: '00000000-0000-0000-0000-endbytes0001',
+      dataType: 'HL7V2',
+      source: createSourceConnector('HTTP', { host: '127.0.0.1', port, path: '/in' }),
+      destinations: [{ metaDataId: 1, name: 'Lab', connector: mllpDestination(captureServer.port, { responseTimeout: 5_000 }) }],
+    });
+    deployed.push(channel);
+    const post = (body: string): Promise<Response> => fetch(`http://127.0.0.1:${String(port)}/in`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body });
+
+    await post(CUT);
+    await post(HL7_ADT);
+
+    expect(captureServer.received).toEqual([HL7_ADT]);
+    expect(channel.store.contentOf(1, 0, CONTENT_TYPE.RAW)).toBe(CUT);
+    expect(channel.store.connectorMessages.filter((m) => m.metaDataId === 1).map((m) => m.status)).toEqual(['ERROR', 'SENT']);
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toContain('holds the bytes that end a frame (1C 0D) before its end');
+  });
+
+  it('answered by a partner, does not reach the sender: the MLLP source answers with its own ACK', async () => {
+    const partner = http.createServer((_req, res) => { res.end('MSH|^~\\&|PARTNER\rMSA|AA|12345|one\x1c\rtwo'); });
+    await new Promise<void>((resolve) => { partner.listen(0, '127.0.0.1', resolve); });
+    try {
+      const port = await freePort();
+      deployed.push(await deployChannel({
+        channelId: '00000000-0000-0000-0000-endbytes0002',
+        dataType: 'HL7V2',
+        source: mllpSource(port, { responseMode: 'PASSTHROUGH' }),
+        responseFrom: 'Partner',
+        destinations: [{ metaDataId: 1, name: 'Partner', connector: createDestinationConnector('HTTP', { url: `http://127.0.0.1:${String((partner.address() as net.AddressInfo).port)}/`, method: 'POST' }) }],
+      }));
+
+      const answer = await sendMllp(port, HL7_ADT);
+
+      expect(answer).toContain('MSA|AA|12345');
+      expect(answer).not.toContain('PARTNER');
+    } finally {
+      partner.close();
+    }
   });
 });
 

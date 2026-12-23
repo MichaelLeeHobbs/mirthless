@@ -141,6 +141,26 @@ describe('TcpMllpDispatcher', () => {
     expect(connections).toBe(1);
   });
 
+  it('sends nothing of a message that holds the end bytes of a frame before its end, and no queue tries it again', async () => {
+    const taken: string[] = [];
+    mockServer = createMockServer(DEST_PORT, (message) => { taken.push(message); return 'MSA|AA|12345'; });
+    await new Promise<void>((resolve) => {
+      mockServer!.server.once('listening', resolve);
+    });
+    dispatcher = new TcpMllpDispatcher(makeConfig());
+    await dispatcher.onStart();
+
+    const cut = await dispatcher.send(makeMessage({ content: 'MSH|^~\\&|A\rOBX|1|TX|X||one\x1c\rtwo' }), AbortSignal.timeout(5_000));
+
+    expect(cut).toEqual({
+      ok: true, error: null,
+      value: { status: 'ERROR', content: '', final: true, errorMessage: 'The message holds the bytes that end a frame (1C 0D) before its end, so its receiver would take only a part of it; it was not sent' },
+    });
+    const whole = await dispatcher.send(makeMessage({ content: 'MSH|^~\\&|A\rOBX|1|TX|X||one\x1ctwo' }), AbortSignal.timeout(5_000));
+    expect(whole.value?.status).toBe('SENT');
+    expect(taken).toEqual(['MSH|^~\\&|A\rOBX|1|TX|X||one\x1ctwo']);
+  });
+
   it('sends custom content and gets custom response', async () => {
     mockServer = createMockServer(DEST_PORT, (msg) => `ACK:${msg}`);
     await new Promise<void>((resolve) => {

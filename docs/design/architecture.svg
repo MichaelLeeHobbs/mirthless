@@ -87,7 +87,7 @@
 <rect x="948" y="534" width="51" height="26" rx="13" fill="#2a2210" stroke="#fbbf24" stroke-width="1" class="box"/>
 <text x="973.5" y="551" font-size="12" fill="#e2e8f0" text-anchor="middle">SMTP</text>
 <rect x="1007" y="534" width="108" height="26" rx="13" fill="#2a2210" stroke="#fbbf24" stroke-width="1" class="box"/>
-<text x="1061" y="551" font-size="12" fill="#e2e8f0" text-anchor="middle">Email (IMAP)</text>
+<text x="1061" y="551" font-size="12" fill="#e2e8f0" text-anchor="middle">Email</text>
 <rect x="1123" y="534" width="94" height="26" rx="13" fill="#2a2210" stroke="#fbbf24" stroke-width="1" class="box"/>
 <text x="1170" y="551" font-size="12" fill="#e2e8f0" text-anchor="middle">JavaScript</text>
 <rect x="470" y="568" width="72" height="26" rx="13" fill="#2a2210" stroke="#fbbf24" stroke-width="1" class="box"/>
@@ -158,7 +158,7 @@
 <rect x="32" y="695" width="172" height="28" rx="6" fill="#24180c" stroke="#fb923c" stroke-width="1" class="box"/>
 <text x="44" y="714" font-size="12" fill="#e2e8f0">SFTP, files, databases</text>
 <rect x="32" y="730" width="172" height="28" rx="6" fill="#24180c" stroke="#fb923c" stroke-width="1" class="box"/>
-<text x="44" y="749" font-size="12" fill="#e2e8f0">Mail (SMTP, IMAP)</text>
+<text x="44" y="749" font-size="12" fill="#e2e8f0">Mail (SMTP, IMAP, POP3)</text>
 <line x1="220" y1="566" x2="296" y2="566" stroke="#fb923c" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#h-flow)" marker-start="url(#h-flow)"/>
 <text x="258" y="556" font-size="11" fill="#fb923c" text-anchor="middle">in / out</text>
 <line x1="1230" y1="644" x2="1230" y2="686" stroke="#fb923c" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#h-flow)" marker-start="url(#h-flow)"/>
