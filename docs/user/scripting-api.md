@@ -109,6 +109,7 @@ a JavaScript destination, only changes to the two global maps are carried
 - **To take a value away**, delete it (`delete channelMap.x`) or set it to `undefined`
   (`$c('x', undefined)`). It is then gone for every later script and destination, also from
   the queue and after a restart. `null` is different: the entry stays, and its value is null.
+  Only that map changes: `$('x')` and a destination's `${x}` still find an `x` in another map.
 - **`NaN`, `Infinity` and a date that is not valid** are text for the next script and in what
   a destination sends: `parseFloat('')` in a map is sent as `NaN`, not as an empty value or as
   NULL. `isNaN($c('dose'))` still works, but text is never false, so `$c('dose') || 0` gives
