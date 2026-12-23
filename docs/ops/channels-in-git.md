@@ -2,7 +2,7 @@
 
 GalvaniGraph exports channels and code template libraries as files that Git can compare: a folder for each channel, with a file for each script. Nothing in them changes unless the channel does, so a commit shows what somebody changed and nothing else. The one exception is a script that saves channels over the API and leaves out the `key` of a rule or step: each such save gives it a new one.
 
-An export is made over the REST API with an [API key](api-automation.md#get-a-token). There is no import of these files yet: keep the [JSON export](api-automation.md#export-a-channel) as well if you need to put a channel back. GalvaniGraph does not talk to a Git server itself; a scheduled job outside it does what is below.
+An export is made over the REST API with an [API key](api-automation.md#get-a-token). The files can be [imported](#import-from-a-repository) again. GalvaniGraph does not talk to a Git server itself; a scheduled job outside it does what is below.
 
 ## Export into a repository
 
@@ -57,6 +57,52 @@ libraries/
 - **Each script file ends with one line end more than the script has,** so that an editor which adds one at the end changes nothing.
 
 Groups, tags, dependencies, alerts, global scripts and the configuration map are not in these files. A [server backup](backup-restore.md) has them.
+
+## Import from a repository
+
+The key needs `channels:write`. This sends what is committed, and not what is in the working folder:
+
+```bash
+git archive --format=tar HEAD channels | \
+  curl -sS --fail-with-body "$GALVANIGRAPH_URL/api/v1/channels/import/files?collisionMode=OVERWRITE" \
+    -H "Authorization: Bearer $GALVANIGRAPH_TOKEN" \
+    -H 'Content-Type: application/x-tar' --data-binary @-
+```
+
+For one channel, name its folder: `git archive --format=tar HEAD channels/adt-inbound-3f2a9c1e`. A tar that you make yourself works too, not compressed and up to 50 MB.
+
+`collisionMode`, `groupId`, what happens to stored credentials and the answer are those of the [JSON import](api-automation.md#import-it-on-another-server). An import does not deploy a channel, does not change whether it is enabled, and does not delete a channel that the archive lacks.
+
+### Code template libraries
+
+They have an import of their own, for a key with `code_templates:write` on every channel that they link to:
+
+```bash
+git archive --format=tar HEAD libraries | \
+  curl -sS --fail-with-body "$GALVANIGRAPH_URL/api/v1/code-templates/import/files?collisionMode=OVERWRITE" \
+    -H "Authorization: Bearer $GALVANIGRAPH_TOKEN" \
+    -H 'Content-Type: application/x-tar' --data-binary @-
+```
+
+- All libraries of the archive are written, or none.
+- `SKIP` leaves alone a library whose ID or name is here already. `OVERWRITE` makes it as the files say, its links to channels too. A library with the same name and another ID is replaced, and gets the ID of the file.
+- A template that a library's files no longer have is removed, and named in `notices`. That needs `code_templates:delete`.
+- A function that does not compile refuses the import.
+- Running channels use the new templates from their next deploy.
+
+### When an import is refused
+
+The server reads the whole archive before it writes anything. It refuses it, and names the file, when the result would not be what the files say:
+
+| It says | What to do |
+|---|---|
+| A file is named in the JSON, and is not in the archive | Bring the file back, or correct its path in `channel.json` |
+| Nothing names a file | A new script also needs its rule or step in `channel.json`. Remove a file that is left over |
+| Two folders have the same channel or library id | After a rename, delete the old folder. For a copy, give it a new id, and a new one to each destination or template |
+| A field that this server does not know | Correct its name, or update the server |
+| The marks of a merge conflict | Finish the merge |
+
+To add a rule or step by hand, write it in `channel.json` like the others, without its `key`: the server gives it one. A script can also stay in the JSON as text. `.md` files are ignored, so notes can lie beside a channel.
 
 ## Before you push
 
