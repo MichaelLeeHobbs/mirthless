@@ -251,7 +251,7 @@ function answerSteps(converted: ConvertedSteps, dataType: string, of: string): {
   });
   const own = enabled.map((step) => converted.generated.get(step) ?? mirthScript(step)).join('\n');
   const decides = DECIDES_DELIVERY.filter((word) => new RegExp(`\\b${word}\\b`).test(own));
-  if (decides.length > 0) holds.push(`${of} uses ${decides.join(' and ')}, which decides in Mirth whether the message was delivered and cannot here`);
+  if (decides.length > 0) holds.push(`${of} uses ${decides.join(' and ')}, which decides in Mirth whether the message was delivered and cannot here (an HTTP destination's acceptedStatusCodes names 4xx and 5xx statuses that count as delivered)`);
   return { parts, holds };
 }
 

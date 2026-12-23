@@ -5,22 +5,53 @@ import type {
   UpdateCodeTemplateLibraryInput,
   CreateCodeTemplateInput,
   UpdateCodeTemplateInput,
+  CodeTemplateFilesImportQuery,
   CodeTemplateListQuery,
 } from '@galvanigraph/core-models';
 import { ALL_CHANNELS } from '@galvanigraph/core-models';
+import { CodeTemplateExportService } from '../services/code-template-export.service.js';
+import { CodeTemplateImportService } from '../services/code-template-import.service.js';
 import { CodeTemplateService } from '../services/code-template.service.js';
-import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
+import { mapErrorToStatus, errorResponse, sendTar } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
-import { channelScopeOf } from '../lib/channel-scope.js';
+import { channelScopeOf, type ChannelScope } from '../lib/channel-scope.js';
+import { archiveOf } from '../middleware/body-limit.middleware.js';
+
+/**
+ * The editor saves the links back, so someone who may change them on a channel outside
+ * what they read must be sent that link, or their save drops it (#609).
+ */
+async function linkScope(req: Request): Promise<ChannelScope> {
+  const read = await channelScopeOf(req, 'code_templates:read');
+  const write = await channelScopeOf(req, 'code_templates:write');
+  return read === ALL_CHANNELS || write === ALL_CHANNELS ? ALL_CHANNELS : [...read, ...write];
+}
 
 export class CodeTemplateController {
+  static async exportFiles(req: Request, res: Response): Promise<void> {
+    const result = await CodeTemplateExportService.exportFiles(await linkScope(req));
+    if (!result.ok) {
+      logger.error(errorInfo(result.error), 'Failed to export code templates as files');
+      res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
+      return;
+    }
+    sendTar(res, 'libraries', result.value);
+  }
+
+  static async importFiles(req: Request, res: Response): Promise<void> {
+    const { collisionMode } = req.query as unknown as CodeTemplateFilesImportQuery;
+    const result = await CodeTemplateImportService.importFiles(archiveOf(req), collisionMode, { userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
+    if (!result.ok) {
+      logger.error(errorInfo(result.error), 'Failed to import code templates from files');
+      res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
+      return;
+    }
+    logger.info({ result: result.value }, 'Code templates imported from files');
+    res.json({ success: true, data: result.value });
+  }
+
   static async listLibraries(req: Request, res: Response): Promise<void> {
-    // The editor saves the links back, so someone who may change them on a channel outside
-    // what they read must be sent that link, or their save drops it (#609).
-    const read = await channelScopeOf(req, 'code_templates:read');
-    const write = await channelScopeOf(req, 'code_templates:write');
-    const scope = read === ALL_CHANNELS || write === ALL_CHANNELS ? ALL_CHANNELS : [...read, ...write];
-    const result = await CodeTemplateService.listLibraries(scope);
+    const result = await CodeTemplateService.listLibraries(await linkScope(req));
 
     if (!result.ok) {
       logger.error(errorInfo(result.error), 'Failed to list libraries');

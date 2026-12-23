@@ -4,7 +4,11 @@ import { scriptLanguageSchema } from './script-language.schema.js';
 export const FILTER_RULE_TYPES = ['JAVASCRIPT', 'RULE_BUILDER'] as const;
 export const FILTER_OPERATORS = ['AND', 'OR'] as const;
 
+/** Which rule or step it is, wherever its channel goes (D-621). A save that leaves it out gives it a new one. */
+export const partKeySchema = z.string().regex(/^[a-z0-9]{1,8}$/, { error: 'A key is 1 to 8 lower-case letters and digits' });
+
 export const filterRuleInputSchema = z.object({
+  key: partKeySchema.optional(),
   enabled: z.boolean().default(true),
   name: z.string().max(255).nullish(),
   operator: z.enum(FILTER_OPERATORS).default('AND'),

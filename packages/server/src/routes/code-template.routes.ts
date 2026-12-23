@@ -4,14 +4,30 @@ import {
   updateCodeTemplateLibrarySchema,
   createCodeTemplateSchema,
   updateCodeTemplateSchema,
+  codeTemplateFilesImportQuerySchema,
   codeTemplateListQuerySchema,
   codeTemplateUuidParamSchema,
 } from '@galvanigraph/core-models';
 import { CodeTemplateController } from '../controllers/code-template.controller.js';
+import { archiveBody } from '../middleware/body-limit.middleware.js';
 import { requirePermission } from '../middleware/permission.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 
 const router: IRouter = Router();
+
+router.get(
+  '/export/files',
+  requirePermission('code_templates:read'),
+  CodeTemplateController.exportFiles,
+);
+
+router.post(
+  '/import/files',
+  requirePermission('code_templates:write'),
+  validate({ query: codeTemplateFilesImportQuerySchema }),
+  archiveBody,
+  CodeTemplateController.importFiles,
+);
 
 router.get(
   '/libraries',

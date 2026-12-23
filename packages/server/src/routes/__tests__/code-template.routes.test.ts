@@ -23,6 +23,8 @@ const ok = (_req: express.Request, res: express.Response): void => { res.status(
 
 vi.mock('../../controllers/code-template.controller.js', () => ({
   CodeTemplateController: {
+    exportFiles: vi.fn(),
+    importFiles: vi.fn(),
     listLibraries: ok,
     createLibrary: ok,
     updateLibrary: ok,

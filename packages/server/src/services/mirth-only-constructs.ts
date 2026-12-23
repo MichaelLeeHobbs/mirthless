@@ -2,6 +2,9 @@
 // keeps code templates as written and lists these so the operator knows what to rewrite. `message` is
 // not one of them: it is a common parameter name in a template's function.
 
+export const HTTP_ANSWER = "the status and headers of an HTTP answer in the connector map: use $r('<destination>').statusCode and .headers, whose names are in lower case";
+export const HTTP_REQUEST = "the headers and parameters of an HTTP request as Mirth's objects: use sourceMap.headers['x-name'], in lower case, and sourceMap.queryString.name; one that came more than once is a list, and the fields of a posted form are in the message";
+
 const MIRTH_ONLY_CONSTRUCTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(?:msg|tmp)\s*\[\s*['"]/, "E4X field access (msg['PID']...): use msg.get('PID.5.1') / msg.set, where [n] counts from 1, so Mirth's msg['OBX'][1]['OBX.5'] is msg.get('OBX[2].5')"],
   [/\bfor\s+each\s*\(/, "Rhino 'for each': use for...of"],
@@ -12,6 +15,10 @@ const MIRTH_ONLY_CONSTRUCTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(?:channelMap|connectorMap|responseMap|globalMap|globalChannelMap|sourceMap|configurationMap)\.(?:put|get|containsKey|remove)\s*\(/, 'Java map methods (channelMap.put): use $c(key, value) or channelMap[key]'],
   [/\bconnectorMessage\.get\w+\s*\(/, 'connectorMessage.getRawData(): use rawData'],
   [/\b(?:ResponseFactory|DateUtil|FileUtil|SerializerFactory|ACKGenerator|ChannelUtil|AttachmentUtil|stringUtils|router)\./, 'Mirth user API objects: use the GalvaniGraph scripting API'],
+  // Not $c('responseHeaders', ...): that is a channel's own map, as for an HTTP Listener's headers.
+  [/\bresponseStatusLine\b|(?:\$(?:co)?\s*\(|\bconnectorMap\s*(?:\.\s*get\s*\(|\[))\s*['"]responseHeaders['"]/, HTTP_ANSWER],
+  // The answer of an HTTP Sender has the same methods in Mirth, and the hint above.
+  [/(?:\$s?\s*\(|\bsourceMap\s*(?:\.\s*get\s*\(|\[))\s*['"](?:parameters['"]|headers['"]\s*[\])]\s*\.\s*(?:get|contains|getKeys)\s*\()|(?<!['"]responseHeaders['"]\s*[\])]\s*)\.\s*get(?:Header|Parameter)(?:List)?\s*\(/, HTTP_REQUEST],
   // Bounded, so that a script of many calls is not read to its end from each.
   [/\bvalidate\s*\([^;]{0,1000}?\bnew\s+Array\s*\(/, "Mirth's validate(value, default, replacements): use value || default, and String.replace for each replacement"],
 ];

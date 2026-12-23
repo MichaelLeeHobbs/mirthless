@@ -26,7 +26,7 @@ How message content in each format is read, shown to scripts, changed, written, 
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| DATA-HL7-01 | The system shall read an HL7 v2 message by the delimiters its own MSH-1 and MSH-2 declare (3, 4 or 5 distinct MSH-2 characters), and shall write it back with them; a message whose MSH-2 is anything else cannot be read (DATA-GEN-03). | P1 | Test | Proposed |
+| DATA-HL7-01 | The system shall read an HL7 v2 message by the delimiters its own MSH-1 and MSH-2 declare (3, 4 or 5 distinct MSH-2 characters), and shall write it back with them; after a field separator of a vertical bar, it shall read an MSH-2 of `^~&`, which lacks the escape character, as `^~\&`, and write it back so; a message whose MSH-2 is anything else cannot be read (DATA-GEN-03). | P1 | Test | Proposed |
 | DATA-HL7-02 | The system shall end an HL7 v2 segment at a carriage return, at a carriage return and line feed, or at a line feed before a line that starts as a segment or is blank, and shall keep any other line feed as part of its field. | P1 | Test | Proposed |
 | DATA-HL7-03 | The system shall let a script read, replace and delete any segment occurrence, field, repetition, component and subcomponent of an HL7 v2 message, Z-segments included, by a path whose numbers all count from 1 as in the HL7 standard. | P1 | Test | Proposed |
 | DATA-HL7-04 | When a script changes one part of an HL7 v2 message, the system shall leave every other field, repetition and component exactly as received, empty and trailing ones included; segment endings, written as carriage returns, are the only other difference. | P1 | Test | Proposed |
@@ -40,10 +40,10 @@ How message content in each format is read, shown to scripts, changed, written, 
 | DATA-HL7-12 | When the bytes of a hexadecimal escape, or of escapes beside each other, are not valid UTF-8 in a message whose escapes DATA-HL7-11 reads in UTF-8, the system shall read those bytes one per character in Windows-1252, losing no byte. | P1 | Test | Accepted |
 | DATA-HL7-13 | The setting of DATA-HL7-09 shall apply to the message as the system gives it to the channel's scripts, at every stage, and not to a destination's response. | P2 | Test | Accepted |
 
-- DATA-HL7-01: source: D-292 (three-character MSH-2); docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes). The 3 to 5 distinct characters limit is in the parser code.
+- DATA-HL7-01: source: D-292 (three-character MSH-2); D-617 (the missing escape character); docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes). The 3 to 5 distinct characters limit is in the parser code.
 - DATA-HL7-02: source: the parser and its tests (#187 is cited there); D-254 batch splitting uses the same rule. #192 says any later reader must keep it.
 - DATA-HL7-03: source: docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes); docs/user/scripting-api.md "HL7 helpers"; D-032; D-224.
-- DATA-HL7-04: source: #344 properties 2 and 3; D-224; #415 (D-483: trailing empty parts are kept). #344 also sets the corpus that proves it: each common message type, versions 2.1 to 2.8, non-default delimiters, every escape, malformed input real senders produce.
+- DATA-HL7-04: source: #344 properties 2 and 3; D-224; #415 (D-483: trailing empty parts are kept); D-657 (which later line is a header, and the corpus and random messages that prove it): each common message type, versions 2.1 to 2.8, non-default delimiters, every escape, malformed input real senders produce.
 - DATA-HL7-05: source: D-218; #194, decided 2026-11-25 (D-392), which narrowed the hex escapes from "the character set MSH-18 names" to the rows it cites; #191 (`\.br\`, open); docs/user/scripting-api.md "HL7 helpers".
 - DATA-HL7-06: source: #190; docs/progress/ROADMAP.md V10.
 - DATA-HL7-07: source: #189; docs/progress/ROADMAP.md V10. An alert when a feed starts producing warnings (#189) belongs to the Monitoring area.
@@ -82,12 +82,12 @@ How message content in each format is read, shown to scripts, changed, written, 
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| DATA-DOC-01 | When a script changes part of an XML or JSON message, the system shall write the rest as it arrived: in XML the element order, comments, CDATA sections, namespace prefixes, XML declaration, DOCTYPE (while its root element is still the root), whitespace and the spelling of every text and attribute the script left alone, its references included; in JSON the key order and the spelling of every number the script left alone. | P1 | Test | Proposed |
+| DATA-DOC-01 | When a script changes part of an XML or JSON message, the system shall write the rest as it arrived: in XML the element order, comments, CDATA sections, processing instructions, namespace prefixes, XML declaration, DOCTYPE (while its root element is still the root), whitespace and the spelling of every text and attribute the script left alone, its references included; in JSON the key order and the spelling of every number the script left alone. | P1 | Test | Proposed |
 | DATA-DOC-02 | The system shall read no external entity or document that an XML message names, shall expand no entity that its DOCTYPE declares, and shall refuse (DATA-GEN-03) an XML message that has a DOCTYPE and uses an entity other than `amp`, `lt`, `gt`, `quot` and `apos`. | P1 | Test | Proposed |
 | DATA-DOC-03 | The system shall give a script each numeric character reference (decimal or hexadecimal) and each of the entities `amp`, `lt`, `gt`, `quot` and `apos` in the text and attributes of an XML message as the character it names, shall leave what is in a CDATA section as it is and keep white space between elements from the script, and shall refuse (DATA-GEN-03) a message with a reference to a character that XML does not allow. | P1 | Test | Proposed |
 
-- DATA-DOC-01: source: D-225; D-570; D-599; docs/user/scripting-api.md "How a changed message is written back"; docs/user/capabilities.md "XML messages" and "JSON messages". One exception today is #851, a processing instruction whose data is not a list of attributes. A DOCTYPE that cannot be kept makes the changed message an ERROR. Attributes are written in double quotes, an empty element with both its tags, and line ends as line feeds when the message mixes them.
-- DATA-DOC-02: source: D-571, which replaces the limits on expansion that this row had; the importer's rule, MIG-IMP-03, is stricter and refuses every DOCTYPE.
+- DATA-DOC-01: source: D-225; D-570; D-599; D-601; D-656 (where a processing instruction ends); D-657 (random documents prove it in each run); docs/user/scripting-api.md "How a changed message is written back"; docs/user/capabilities.md "XML messages" and "JSON messages". A DOCTYPE that cannot be kept makes the changed message an ERROR. The attributes of an element are written in double quotes, an empty element with both its tags, and line ends as line feeds when the message mixes them.
+- DATA-DOC-02: source: D-602 (where a DOCTYPE ends); D-571, which replaces the limits on expansion that this row had; the importer's rule, MIG-IMP-03, is stricter and refuses every DOCTYPE.
 - DATA-DOC-03: source: #812; D-570.
 
 ## Delimited and fixed-width text (TAB)
@@ -136,4 +136,4 @@ How message content in each format is read, shown to scripts, changed, written, 
 
 - DATA-CHR-01: source: #391, #427 (D-484); docs/user/connector-reference.md `charset` and `bodyCharset` rows; D-219 (a character set that cannot be decoded refuses to deploy).
 - DATA-CHR-02: source: D-334 (HTTP refuses), D-270 and D-483 (Kafka, AMQP, TCP/MLLP, File and SFTP flag), D-514 (so do the answers of TCP/MLLP, HTTP and FHIR partners), #369; AGENTS.md "Messages must never be silently lost, duplicated, or corrupted". The outgoing half: D-358, D-419. Conflict: D-334 refuses and D-270 stores with a flag; both kept, as each decision gives its reason.
-- DATA-CHR-03: source: docs/user/capabilities.md "Binary messages over TCP and HTTP" (Partial); docs/progress/ROADMAP.md 10; #342 item 4. Which connectors accept and write binary belongs to the Connectors area.
+- DATA-CHR-03: source: docs/user/capabilities.md "Binary messages over TCP and HTTP" (Partial); docs/progress/ROADMAP.md 10; D-585 for HTTP. Which connectors accept and write binary belongs to the Connectors area.

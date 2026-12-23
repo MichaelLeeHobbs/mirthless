@@ -210,6 +210,25 @@ describe('a script that nobody can read', () => {
   });
 });
 
+describe('what an HTTP connector of Mirth puts in a map (#342)', () => {
+  it.each([
+    ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", "$r('<destination>').statusCode"],
+    ["channelMap.where = connectorMap.get('responseHeaders').get('Location').get(0);", "$r('<destination>').statusCode"],
+    ["var where = $co('responseHeaders').get('Location');", "$r('<destination>').statusCode"],
+    ["var known = connectorMap.containsKey('responseStatusLine');", 'the names in this map are others here'],
+    ["var ids = $s('parameters').getParameterList('id');", 'sourceMap.queryString'],
+    ["var key = sourceMap.get('headers').getHeader('X-Key');", 'sourceMap.queryString'],
+    ["var host = $('headers').get('Host');", 'sourceMap.queryString'],
+  ])('is marked with where it is here: %s', (script, says) => {
+    expect(converted('transformer', script)).toMatch(/notConverted\(/);
+    expect(converted('transformer', script)).toContain(says);
+  });
+
+  it('is not what a script put in a map of its own under such a name', () => {
+    expect(convert('transformer', "$c('responseHeaders', 'a'); var own = $c('responseHeaders');").marks).toBe(0);
+  });
+});
+
 describe('a part of a component', () => {
   const script = "$c('a', msg['PID']['PID.3']['PID.3.4']['PID.3.4.1'].toString());";
 

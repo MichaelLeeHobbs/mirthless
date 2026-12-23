@@ -3,6 +3,7 @@
 import { formatDate } from '@galvanigraph/core-util';
 import { tryCatch } from 'stderr-lib';
 import { isMirthSource, MAP_OBJECTS, MAP_SHORTCUTS } from '../mirth-expression.js';
+import { HTTP_ANSWER, HTTP_REQUEST } from '../mirth-only-constructs.js';
 import { singleQuoted } from '../mirth-expression-tokens.js';
 import { boundValue } from './binding.js';
 import type { Conversion } from './conversion.js';
@@ -20,11 +21,19 @@ function call(name: string, parts: readonly Value[], more: Omit<Value, 'text' | 
 const RESULT = "what a Mirth response is: $r(name) has { status, content } here, which is another object";
 const CATEGORY = 'the configuration map: a key has its category before it here, as in $cfg("category.key")';
 
+/** Why a name that Mirth's connectors put in a map finds nothing here, or something else; null for any other name. */
+function setElsewhere(shortcut: string, name: string): string | null {
+  if (['$', '$co'].includes(shortcut) && ['responseStatusLine', 'responseHeaders'].includes(name)) return HTTP_ANSWER;
+  if (!isMirthSource(shortcut, name)) return null;
+  return ['headers', 'parameters'].includes(name) ? HTTP_REQUEST : `${name} of the source map: GalvaniGraph's connectors do not set it under this name`;
+}
+
 function mapRead(shortcut: string, key: Value, node: Node, c: Conversion): Value {
   const name = key.literal;
   if (shortcut === '$r') return mirths(RESULT);
   if (shortcut === '$cfg' && name?.includes('.') !== true) return c.mark(node, CATEGORY);
-  if (name !== undefined && isMirthSource(shortcut, name)) return c.mark(node, `${name} of the source map: GalvaniGraph's connectors do not set it under this name`);
+  const elsewhere = name === undefined ? null : setElsewhere(shortcut, name);
+  if (elsewhere !== null) return c.mark(node, elsewhere);
   const bare = `${shortcut}(${key.text})`;
   const missing = shortcut === '$' ? "''" : 'null';
   return { kind: 'java', text: `(${bare} ?? ${missing})`, bare, missing, notes: key.notes };
@@ -52,7 +61,7 @@ function mapMethod(node: Node, shortcut: string, method: string, args: readonly 
   if (method === 'get' && args.length === 1 || method === 'put' && args.length === 2) return mapCall(node, shortcut, args, c);
   if (method !== 'containsKey' || args.length !== 1) return c.mark(node, `${method} of a map: a map is an object here, read and written with ${shortcut}(key) and ${shortcut}(key, value)`);
   const key = c.use(args[0]!, 'text');
-  return shortcut === '$cfg' || (key.literal !== undefined && isMirthSource(shortcut, key.literal))
+  return shortcut === '$cfg' || (key.literal !== undefined && setElsewhere(shortcut, key.literal) !== null)
     ? c.mark(node, 'the names in this map are others here') : { kind: 'boolean', text: `(${shortcut}(${key.text}) !== undefined)`, notes: key.notes };
 }
 

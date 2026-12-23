@@ -41,6 +41,7 @@ describe('MSG-SRCH-09: the path shown for a value is the one a script reads it b
     ['delimiters of its own', 'MSH#:*!@#LAB#NORTH\rPID#1##4711:::NORTH@1.2.3*99##DOE:JANE'],
     ['a fifth encoding character', 'MSH|^~\\&#|LAB\rPID|1||4711^^^NORTH'],
     ['no subcomponent separator', 'MSH|^~\\|LAB\rPID|1||4711^A&B'],
+    ['no escape character', 'MSH|^~&|LAB\rPID|1||4711^A&B'],
     ['two headers', 'MSH|^~\\&|A\rPID|1\rMSH|^~\\&|B\rPID|2'],
   ])('with %s', (_name, text) => {
     expectPathsToRead(text);
@@ -84,6 +85,20 @@ describe('a message that is not as it should be', () => {
     const outline = outlineHl7('BHS|^~\\&\rPID|1\rMSH|^~\\&|A');
     expect(outline.messages).toEqual([expect.objectContaining({ encoding: null, problem: expect.stringContaining('before its first MSH') as string })]);
   });
+});
+
+it('takes a line that only starts as a header for no header (#344)', () => {
+  const [message] = outlineHl7('MSH|^~\\&|LAB\rMSHX|1\rMSH#^~\\&#LAB').messages;
+
+  expect(message?.segments.map(({ name, path }) => [name, path])).toEqual([['MSH', 'MSH'], ['MSHX', null], ['MSH#^~\\&#LAB', null]]);
+});
+
+it('gives no value of a header line that has no separator, as a script reads none', () => {
+  const text = 'MSH|^~\\&|LAB\rMSH';
+  const [message] = outlineHl7(text).messages;
+
+  expect(outlineRows(message!.segments[1]!, message!.encoding!)).toEqual([]);
+  expect(Hl7Message.parse(text).getRaw('MSH[2].1')).toBeUndefined();
 });
 
 describe('a batch', () => {

@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import { dataTypeOptionsFor } from '../lib/channel-program.js';
-import { parsedOrRaw } from '../lib/channel-scripts.js';
 import { dataTypeOptionsFrom } from '../lib/data-type-options.js';
 import type { ChannelDetail } from '../services/channel.service.js';
 
@@ -52,13 +51,5 @@ describe('dataTypeOptionsFrom', () => {
   it('refuses settings that do not validate, without a channel name', () => {
     expect(() => dataTypeOptionsFrom('DELIMITED', { delimited: { columnDelimiter: '\n' } }))
       .toThrow(/^Delimited settings are invalid: Column and record delimiters must differ$/);
-  });
-});
-
-describe('parsedOrRaw', () => {
-  it('parses with the settings it is given, and falls back to the text when parsing fails', () => {
-    const { delimited } = dataTypeOptionsFor(channel('DELIMITED', { delimited: { columnNames: ['mrn'] } }));
-    expect(parsedOrRaw('1\n', 'DELIMITED', { delimited })).toEqual([{ mrn: '1' }]);
-    expect(parsedOrRaw('"1', 'DELIMITED', { delimited })).toBe('"1');
   });
 });

@@ -27,6 +27,11 @@ async function loadMaterial(
   return material;
 }
 
+/** The PEM of a stored CA certificate. */
+export async function loadCa(id: string): Promise<string> {
+  return (await loadMaterial(id)).certificatePem;
+}
+
 function readTlsBag(props: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const tls = props['tls'];
   if (tls === undefined || tls === null || tls === false) return {};
@@ -108,7 +113,7 @@ async function resolveClientTls(props: Readonly<Record<string, unknown>>): Promi
   const pemTls: Record<string, unknown> = { rejectUnauthorized: bag['rejectUnauthorized'] !== false };
 
   if (caCertId) {
-    pemTls['ca'] = (await loadMaterial(caCertId)).certificatePem;
+    pemTls['ca'] = await loadCa(caCertId);
   }
   if (clientCertId) {
     const client = await loadMaterial(clientCertId);
@@ -144,7 +149,7 @@ export async function resolveHttpSourceTls(
     };
     const caCertId = optionalId(bag, 'caCertId');
     if (caCertId) {
-      pemTls['ca'] = (await loadMaterial(caCertId)).certificatePem;
+      pemTls['ca'] = await loadCa(caCertId);
     }
     return { ...props, tls: pemTls };
   });

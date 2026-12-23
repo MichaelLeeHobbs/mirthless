@@ -4,9 +4,13 @@ import { stderr } from '@galvanigraph/core-util';
 vi.mock('../channel.service.js', () => ({
   ChannelService: {
     getById: vi.fn(),
+    getImportState: vi.fn().mockResolvedValue({ ok: true, value: { nextMetaDataId: 4, pending: { source: null, destinations: new Map() } }, error: null }),
     list: vi.fn(),
   },
 }));
+
+const snapshot = vi.hoisted(() => ({ tx: {}, transaction: vi.fn((run: (tx: unknown) => unknown) => run(snapshot.tx)) }));
+vi.mock('../../lib/db.js', () => ({ db: { transaction: snapshot.transaction } }));
 
 vi.mock('../../lib/event-emitter.js', () => ({
   emitEvent: vi.fn(),
@@ -89,6 +93,16 @@ describe('ChannelExportService.exportChannel', () => {
     }
   });
 
+  it('reads a channel in one snapshot, or a save meanwhile gives a mixture of two revisions', async () => {
+    mockGetById.mockResolvedValue({ ok: true, value: makeChannelDetail() as never, error: null });
+
+    await ChannelExportService.exportChannel('ch-001');
+
+    expect(snapshot.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    expect(mockGetById.mock.calls[0]?.[1]).toBe(snapshot.tx);
+    expect(vi.mocked(ChannelService.getImportState).mock.calls[0]?.[1]).toBe(snapshot.tx);
+  });
+
   it('exports the script timeout (#334)', async () => {
     mockGetById.mockResolvedValue({ ok: true, value: makeChannelDetail({ scriptTimeoutSeconds: 240 }) as never, error: null });
 
@@ -97,6 +111,15 @@ describe('ChannelExportService.exportChannel', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.channels[0]?.scriptTimeoutSeconds).toBe(240);
+  });
+
+  it.each([[4, 4], [1, 2]])('says which number the next destination gets, also when the stored one, %i, is behind', async (stored, next) => {
+    mockGetById.mockResolvedValue({ ok: true, value: makeChannelDetail() as never, error: null });
+    vi.mocked(ChannelService.getImportState).mockResolvedValueOnce({ ok: true, value: { nextMetaDataId: stored, pending: { source: null, destinations: new Map() } }, error: null });
+
+    const result = await ChannelExportService.exportChannel('ch-001');
+
+    expect(result.ok && result.value.channels[0]?.nextMetaDataId).toBe(next);
   });
 
   it('redacts secret connector properties and audits the export (finding 5c)', async () => {
@@ -271,6 +294,18 @@ describe('ChannelExportService.exportAll', () => {
       error: null,
     });
   }
+
+  it('records an export as files once there is an archive, and none for one that is refused', async () => {
+    listOf(['ch-1', 'ch-2']);
+    const ids = ['3f2a9c1e-0000-4000-8000-000000000001', '3f2a9c1e-0000-4000-8000-000000000002'];
+    mockGetById.mockImplementation(async (id) => ({ ok: true as const, value: makeChannelDetail({ id: id === 'ch-1' ? ids[0] : ids[1] }) as never, error: null }));
+    const refused = await ChannelExportService.exportAllFiles();
+    expect(!refused.ok && isServiceError(refused.error, 'CONFLICT')).toBe(true);
+    expect(mockEmitEvent).not.toHaveBeenCalled();
+
+    expect((await ChannelExportService.exportChannelFiles('ch-1')).ok).toBe(true);
+    expect(mockEmitEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'CHANNEL_EXPORTED', attributes: { scope: 'single', format: 'files' } }));
+  });
 
   it('fails, naming the channel, when one channel cannot be read', async () => {
     listOf(['ch-1', 'ch-2', 'ch-3']);

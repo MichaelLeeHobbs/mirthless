@@ -2,6 +2,8 @@ import { createRequire } from 'node:module';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { UNIT_WAIT } from '../../../../test-limits.js';
+import { CA_PEM } from '../../../../connectors/src/__fixtures__/named-certs.js';
+import { startSmtpServer } from '../../../../connectors/src/__fixtures__/starttls-server.js';
 
 // The database is faked, not SettingsService: a faked getByKey hid that it masks smtp.auth_pass.
 const mockReadSettings = vi.fn<(keys: readonly string[]) => Promise<readonly unknown[]>>();
@@ -16,6 +18,9 @@ vi.mock('../../lib/db.js', () => {
   return { db, default: db };
 });
 
+const mockCertificate = vi.fn<(id: string) => Promise<unknown>>();
+vi.mock('../certificate.service.js', () => ({ CertificateService: { getMaterialById: (id: string) => mockCertificate(id) } }));
+
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
 vi.mock('../../lib/logger.js', () => ({
@@ -27,6 +32,7 @@ vi.mock('../../lib/logger.js', () => ({
 }));
 
 const { isRefused } = await import('@galvanigraph/connectors');
+const { ServiceError } = await import('../../lib/service-error.js');
 const { EmailService, setTransportFactory, resetTransportFactory } = await import('../email.service.js');
 
 const SENT = { messageId: 'test-msg-id', rejected: [] };
@@ -38,6 +44,8 @@ function makeMockTransport(): { sendMail: ReturnType<typeof vi.fn>; close: Retur
 }
 
 const mockTransportFactory = vi.fn().mockReturnValue(makeMockTransport());
+
+const CA_ID = '0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f';
 
 function mockSmtpSettings(overrides?: Partial<Record<string, string | null>>): void {
   const defaults: Record<string, string> = {
@@ -67,7 +75,7 @@ afterEach(() => {
 
 describe('EmailService', () => {
   describe('getSmtpConfig', () => {
-    it('reads all 7 settings in one query, so a host and the password of another host never mix', async () => {
+    it('reads all its settings in one query, so a host and the password of another host never mix', async () => {
       mockSmtpSettings();
 
       const result = await EmailService.getSmtpConfig();
@@ -92,6 +100,27 @@ describe('EmailService', () => {
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.error.message).toContain('SMTP host is not configured');
+    });
+
+    it('has the CA certificate that the setting names (#870)', async () => {
+      mockCertificate.mockResolvedValue({ ok: true, value: { certificatePem: 'CA PEM', privateKeyPem: null }, error: null });
+      mockSmtpSettings({ 'smtp.ca_cert_id': CA_ID });
+
+      expect((await EmailService.getSmtpConfig()).value?.ca).toBe('CA PEM');
+      expect(mockCertificate).toHaveBeenCalledExactlyOnceWith(CA_ID);
+    });
+
+    it.each([
+      ['is gone', CA_ID, `Certificate ${CA_ID} not found`],
+      ['is no certificate id', 'our-ca', 'this is not a certificate id'],
+    ])('fails when the CA certificate %s, instead of trusting the public CAs (#870)', async (_what, id, reason) => {
+      mockCertificate.mockResolvedValue({ ok: false, value: null, error: new ServiceError('NOT_FOUND', 'gone') });
+      mockSmtpSettings({ 'smtp.ca_cert_id': id });
+
+      const result = await EmailService.getSmtpConfig();
+
+      expect(result.error?.message).toContain('The CA certificate in the email settings (smtp.ca_cert_id): ');
+      expect(result.error?.message).toContain(reason);
     });
 
     it('returns error when host setting is missing', async () => {
@@ -251,6 +280,16 @@ describe('EmailService', () => {
       expect(result.error?.message).toBe('These recipients cannot be read as an address: lab at example.com. The other recipients got the email, so it is not sent again');
     });
 
+    it.each(['', 'alerts at example.com', 'a@example.com, b@example.com'])('sends nothing with the sender %j, and is tried again, as the setting may be fixed by then (#869)', async (from) => {
+      mockSmtpSettings({ 'smtp.from': from });
+
+      const result = await EmailService.sendMail(['ops@example.com'], 'Test', 'Body');
+
+      expect(mockSendMail).not.toHaveBeenCalled();
+      expect(isRefused(result.error)).toBe(false);
+      expect(result.error?.message).toBe('SMTP config error: The From address in the email settings (smtp.from) must be one email address');
+    });
+
     it('reads each recipient by itself, so a quote without its end does not take the next one with it (#822)', async () => {
       mockSmtpSettings();
 
@@ -380,6 +419,33 @@ describe('EmailService', () => {
 
       expect(result.ok).toBe(true);
       expect(transportOptions()).toEqual({ host: 'smtp.example.com', port: 587, secure: false, requireTLS: false });
+    });
+  });
+
+  describe('a mail server with a certificate of a private CA (#870)', () => {
+    let server: Awaited<ReturnType<typeof startSmtpServer>>;
+
+    beforeEach(async () => {
+      resetTransportFactory();
+      server = await startSmtpServer({ offersStarttls: true });
+    });
+
+    afterEach(() => server.close());
+
+    const send = async (caCertId: string): ReturnType<typeof EmailService.sendMail> => {
+      mockCertificate.mockResolvedValue({ ok: true, value: { certificatePem: CA_PEM, privateKeyPem: null }, error: null });
+      mockSmtpSettings({ 'smtp.host': '127.0.0.1', 'smtp.port': String(server.port), 'smtp.ca_cert_id': caCertId });
+      return EmailService.sendMail(['admin@example.com'], 'Subj', 'Queue is full');
+    };
+
+    it('gets the email, inside TLS, when the settings name that CA', async () => {
+      expect(await send(CA_ID)).toMatchObject({ ok: true });
+      expect(server.heard).toContainEqual({ line: 'Queue is full', encrypted: true });
+    });
+
+    it('gets neither the password nor the email when they do not', async () => {
+      expect((await send('')).error?.message).toMatch(/certificate/);
+      expect(server.heard.filter(({ line }) => /^(AUTH|MAIL|DATA)/.test(line))).toEqual([]);
     });
   });
 

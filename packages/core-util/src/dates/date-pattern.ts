@@ -26,7 +26,8 @@ interface Reading {
 interface NumberField {
   readonly min: number;
   readonly max: number;
-  readonly store: (reading: Reading, value: number) => void;
+  /** `now` is the instant that a year of two digits is near. */
+  readonly store: (reading: Reading, value: number, now: number) => void;
   readonly write: (wall: WallTime) => number;
 }
 
@@ -39,7 +40,7 @@ const SECOND: NumberField = { min: 0, max: 59, store: (r, v) => { r.second = v; 
 
 const NUMBERS: Readonly<Record<string, NumberField>> = {
   yyyy: { min: 1, max: 9999, store: (r, v) => { r.year = v; }, write: (w) => w.year },
-  yy: { min: 0, max: 99, store: (r, v) => { r.year = centuryOf(v); }, write: (w) => w.year % 100 },
+  yy: { min: 0, max: 99, store: (r, v, now) => { r.year = centuryOf(v, now); }, write: (w) => w.year % 100 },
   MM: MONTH, M: MONTH, dd: DAY, d: DAY, HH: HOUR, H: HOUR, hh: HOUR_12, h: HOUR_12, mm: MINUTE, m: MINUTE, ss: SECOND, s: SECOND,
   SSS: { min: 0, max: 999, store: (r, v) => { r.ms = v; }, write: (w) => w.ms },
 };
@@ -56,11 +57,11 @@ const HINTS: Readonly<Record<string, string>> = {
 };
 
 /** As Java reads two digits: the year from 80 years ago to 20 years ahead. */
-function centuryOf(twoDigits: number): number {
-  const now = new Date().getUTCFullYear();
-  const year = Math.floor(now / 100) * 100 + twoDigits;
-  if (year > now + 20) return year - 100;
-  return year < now - 79 ? year + 100 : year;
+function centuryOf(twoDigits: number, now: number): number {
+  const thisYear = new Date(now).getUTCFullYear();
+  const year = Math.floor(thisYear / 100) * 100 + twoDigits;
+  if (year > thisYear + 20) return year - 100;
+  return year < thisYear - 79 ? year + 100 : year;
 }
 
 function readField(letters: string): Part {
@@ -92,7 +93,7 @@ class Reader {
   at = 0;
   readonly reading: Reading = { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, ms: 0, hour12: undefined, pm: false, offset: undefined };
 
-  constructor(private readonly text: string) {}
+  constructor(private readonly text: string, private readonly now: number) {}
 
   literal(expected: string): void {
     if (!this.text.startsWith(expected, this.at)) throw new Error(`The text does not have the fixed text of the pattern at character ${String(this.at + 1)}`);
@@ -107,7 +108,7 @@ class Reader {
     if (digits.length < (flexible ? 1 : field.length)) throw this.missing(field);
     const value = Number(digits);
     if (value < min || value > max) throw new Error(`The text has a number for ${field}, at character ${String(this.at + 1)}, that is not from ${String(min)} to ${String(max)}`);
-    store(this.reading, value);
+    store(this.reading, value, this.now);
     this.at += digits.length;
   }
 
@@ -165,6 +166,8 @@ export interface ReadOptions {
   readonly zone?: string | undefined;
   /** Leave out what comes after the part the pattern reads, as Mirth's DateUtil does. */
   readonly ignoreRest?: boolean | undefined;
+  /** The instant that a year of two digits is near. The clock's when not given. */
+  readonly now?: number | undefined;
 }
 
 /** The instant in milliseconds. What the pattern does not name is that of 1970-01-01 00:00. */
@@ -172,7 +175,7 @@ export function parseDate(text: string, pattern: string, options: ReadOptions = 
   const parts = readPattern(pattern);
   refuseUnreadable(parts);
   if (text === '') throw new Error('The text to read a date from is empty');
-  const reader = new Reader(text);
+  const reader = new Reader(text, options.now ?? Date.now());
   parts.forEach((part, i) => {
     if ('text' in part) reader.literal(part.text);
     else if (isNumber(part)) reader.number(part.field, isNumber(parts[i - 1]) || isNumber(parts[i + 1]));

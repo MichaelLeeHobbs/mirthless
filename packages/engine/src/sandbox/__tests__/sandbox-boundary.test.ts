@@ -4,8 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { VmSandboxExecutor, type ExecutionResult } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
-import { createHl7Proxy } from '../../pipeline/data-type-handler.js';
-import { Hl7Message } from '@galvanigraph/core-util';
+import { MessageText } from '../script-input.js';
 import type { BridgeDependencies } from '../bridge-functions.js';
 
 const HL7 = 'MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\rPID|1||111^^^MRN||DOE^JOHN';
@@ -17,7 +16,7 @@ const PRELUDE =
 
 async function run(code: string, deps?: BridgeDependencies, timeout = 10_000): Promise<ExecutionResult> {
   const executor = new VmSandboxExecutor(deps);
-  const msg = createHl7Proxy(Hl7Message.parse(HL7));
+  const msg = new MessageText(HL7, 'HL7V2');
   const result = await executor.execute({ code: PRELUDE + code }, createSandboxContext(msg, HL7), { timeout });
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
@@ -241,10 +240,30 @@ describe('results (host from script)', () => {
     expect(value.returnValue).toBeUndefined();
   });
 
-  it('still returns the HL7 message itself as a usable proxy', async () => {
+  it('hands an HL7 message back as its text, one object under both names', async () => {
     const value = await run("msg.set('PID.1', '2'); return msg;");
 
-    expect((value.returnValue as { get(p: string): string }).get('PID.1')).toBe('2');
-    expect((value.msg as { get(p: string): string }).get('PID.1')).toBe('2');
+    expect(String(value.returnValue)).toBe(HL7.replace('PID|1', 'PID|2'));
+    expect(value.msg).toBe(value.returnValue);
+  });
+
+  it('hands the message back as one object when the script returns it by its other name', async () => {
+    const value = await run("tmp.set('PID.1', '2'); return tmp;");
+
+    expect(String(value.returnValue)).toBe(HL7.replace('PID|1', 'PID|2'));
+    expect(value.msg).toBe(value.returnValue);
+  });
+
+  it.each([
+    ['whose handle is another one at each look', "var looks = 0; return { __hl7Proxy: true, get __handle() { looks += 1; return looks < 3 ? 1 : 'constructor'; } };"],
+    ['written as the result is made', "Object.prototype.toJSON = function () { return this.k === 'm' ? { k: 'm', v: 'constructor' } : this; }; return msg;"],
+    ['named by a list', "Object.prototype.toJSON = function () { return this.k === 'm' ? { k: 'm', v: ['constructor'] } : this; }; return msg;"],
+  ])('takes no message of the host for a made-up one %s', async (_, code) => {
+    expect((await run(code)).returnValue).toBeUndefined();
+  });
+
+  it('gives a script the received text only as text', async () => {
+    const result = await new VmSandboxExecutor().execute({ code: 'return typeof rawData;' }, createSandboxContext('', Object as never), { timeout: 10_000 });
+    expect(result.ok ? result.value.returnValue : result.error.message).toBe('A script takes the received message as text');
   });
 });

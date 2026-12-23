@@ -1,4 +1,4 @@
-import { detectEncoding, splitSegments, type Hl7Encoding } from './hl7-encoding.js';
+import { detectEncoding, splitSegments, withMissingEscape, type Hl7Encoding } from './hl7-encoding.js';
 import { batchEnvelope, splitHl7Batch } from './hl7-batch.js';
 
 export interface Hl7OutlineSegment {
@@ -36,9 +36,7 @@ export interface Hl7Row {
 
 const NAMEABLE = /^[A-Z][A-Z0-9]{2}$/;
 
-/** `Hl7Message` reads each line that starts with MSH as a header. */
 function segmentName(line: string, fieldSep: string): string {
-  if (line.startsWith('MSH')) return 'MSH';
   const end = line.indexOf(fieldSep);
   return end < 0 ? line : line.slice(0, end);
 }
@@ -59,9 +57,7 @@ function outlineSegments(text: string, encoding: Hl7Encoding): Hl7OutlineSegment
     const nth = (seen.get(name) ?? 0) + 1;
     seen.set(name, nth);
     const index = totals.get(name) === 1 ? '' : `[${String(nth)}]`;
-    // A second header with a separator of its own has no fields that a path could read.
-    const isSplit = line.length === name.length || line.startsWith(encoding.fieldSep, name.length);
-    return { name, path: isSplit && NAMEABLE.test(name) ? `${name}${index}` : null, text: line };
+    return { name, path: NAMEABLE.test(name) ? `${name}${index}` : null, text: line };
   });
 }
 
@@ -134,13 +130,13 @@ function fieldRows(text: string, place: Place, encoding: Hl7Encoding): Hl7Row[] 
 /** Every field of a segment, each followed by the values it is made of. */
 export function outlineRows(segment: Hl7OutlineSegment, encoding: Hl7Encoding): Hl7Row[] {
   const fields = segment.text.split(encoding.fieldSep).slice(1);
-  const isHeader = segment.name === 'MSH';
+  const isHeader = segment.name === 'MSH' && segment.text !== segment.name;
   // MSH-1 is the separator itself, and MSH-2 names the others, so neither is split by them.
   if (isHeader) fields.unshift(encoding.fieldSep);
   const rows: Hl7Row[] = [];
   fields.forEach((text, i) => {
     const place: Place = { path: below(segment.path, `.${String(i + 1)}`), level: 'field', field: i + 1, component: null, subComponent: null };
-    if (isHeader && i < 2) rows.push({ ...place, value: text, whole: false });
+    if (isHeader && i < 2) rows.push({ ...place, value: i === 1 ? withMissingEscape(encoding.fieldSep, text) : text, whole: false });
     else for (const row of fieldRows(text, place, encoding)) rows.push(row);
   });
   return rows;

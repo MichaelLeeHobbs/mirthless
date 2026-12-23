@@ -12,6 +12,8 @@ import { AttachmentController } from '../../controllers/attachment.controller.js
 import { MessageReprocessController } from '../../controllers/message-reprocess.controller.js';
 import { DeploymentController } from '../../controllers/deployment.controller.js';
 import { ChannelController } from '../../controllers/channel.controller.js';
+import { ChannelExportController } from '../../controllers/channel-export.controller.js';
+import { ChannelTestController } from '../../controllers/channel-test.controller.js';
 import { ChannelGroupController } from '../../controllers/channel-group.controller.js';
 import { UserController } from '../../controllers/user.controller.js';
 import { SettingsController } from '../../controllers/settings.controller.js';
@@ -47,6 +49,7 @@ const ENDPOINTS: readonly Endpoint[] = [
   { method: 'POST', path: `${C}/messages/bulk-reprocess`, permission: 'messages:reprocess', handler: MessageReprocessController.bulkReprocess },
   { method: 'POST', path: `${C}/messages/:msgId/connectors/:metaDataId/resend`, permission: 'messages:reprocess', handler: MessageReprocessController.resend },
   { method: 'POST', path: `${C}/send-message`, permission: 'channels:deploy', handler: DeploymentController.sendMessage },
+  { method: 'POST', path: `${C}/test-cases/run`, permission: 'channels:write', handler: ChannelTestController.run },
   { method: 'POST', path: `${C}/deploy`, permission: 'channels:deploy', handler: DeploymentController.deploy },
   { method: 'GET', path: C, permission: 'channels:read', handler: ChannelController.getById },
   { method: 'PUT', path: C, permission: 'channels:write', handler: ChannelController.update },
@@ -84,6 +87,10 @@ const ENDPOINTS: readonly Endpoint[] = [
   { method: 'GET', path: '/api/v1/system/logs', permission: 'system:info', handler: LogController.getEntries },
   { method: 'GET', path: '/api/v1/collections/:id/records', permission: 'collections:read', handler: CollectionController.listRecords },
   { method: 'DELETE', path: '/api/v1/collections/:id', permission: 'collections:delete', handler: CollectionController.delete },
+  // An import can replace what is here.
+  { method: 'POST', path: '/api/v1/channels/import', permission: 'channels:write', handler: ChannelExportController.importChannels },
+  { method: 'POST', path: '/api/v1/channels/import/files', permission: 'channels:write', handler: ChannelExportController.importChannelFiles },
+  { method: 'POST', path: '/api/v1/code-templates/import/files', permission: 'code_templates:write', handler: CodeTemplateController.importFiles },
   { method: 'PUT', path: '/api/v1/code-templates/:id', permission: 'code_templates:write', handler: CodeTemplateController.updateTemplate },
   { method: 'DELETE', path: '/api/v1/code-templates/:id', permission: 'code_templates:delete', handler: CodeTemplateController.deleteTemplate },
   { method: 'DELETE', path: '/api/v1/code-templates/libraries/:id', permission: 'code_templates:delete', handler: CodeTemplateController.deleteLibrary },

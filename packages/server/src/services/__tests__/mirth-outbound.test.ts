@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { readMirthDraft, type ChannelExportEntry } from '@galvanigraph/core-models';
-import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileScript, createSandboxContext, parseForSandbox } from '@galvanigraph/engine';
+import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileScript, createSandboxContext, MessageText } from '@galvanigraph/engine';
 
 vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
@@ -152,7 +152,7 @@ describe('an outbound template of a response transformer', () => {
   async function answerOf(script: string): Promise<unknown> {
     const compiled = await compileScript(script, { sourcefile: 'response.ts' });
     if (!compiled.ok) throw compiled.error;
-    const msg = parseForSandbox(ACK, 'HL7V2');
+    const msg = new MessageText(ACK, 'HL7V2');
     const result = await new VmSandboxExecutor().execute(compiled.value, createSandboxContext(msg, ACK, msg), DEFAULT_EXECUTION_OPTIONS);
     if (!result.ok) throw result.error;
     return String(result.value.returnValue);

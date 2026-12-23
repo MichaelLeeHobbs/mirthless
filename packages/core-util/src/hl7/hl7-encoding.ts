@@ -1,3 +1,4 @@
+import { escapeRegex } from '../escape-regex.js';
 import { loneSurrogate } from '../lone-surrogate.js';
 import { trimEndOf } from '../trim-end-of.js';
 import { decodeWindows1252 } from '../single-byte.js';
@@ -15,6 +16,11 @@ export interface Hl7Encoding {
   readonly segmentSep: string;
 }
 
+/** Mirth takes the header `MSH|^~&|`, and no other of three characters, for one that lacks the escape character (MIRTH-1544, D-617). */
+export function withMissingEscape(fieldSep: string, encodingChars: string): string {
+  return fieldSep === '|' && encodingChars === '^~&' ? '^~\\&' : encodingChars;
+}
+
 /**
  * MSH-2 holds 4 distinct characters, or 5 from v2.7 (truncation). Legacy
  * senders send 3 with no subcomponent separator, read as Mirth reads it.
@@ -26,7 +32,7 @@ export function detectEncoding(mshSegment: string): Hl7Encoding {
   if (fieldSep === undefined) {
     throw new Error('Invalid MSH segment — cannot detect encoding');
   }
-  const chars = mshSegment.slice(4).split(fieldSep)[0]!.split(/[\r\n]/)[0]!;
+  const chars = withMissingEscape(fieldSep, mshSegment.slice(4).split(fieldSep)[0]!.split(/[\r\n]/)[0]!);
   if (chars.length < 3 || chars.length > 5 || new Set(chars).size !== chars.length) {
     throw new Error('Invalid MSH-2 encoding characters: expected 3 to 5 distinct characters');
   }
@@ -43,10 +49,6 @@ export function detectEncoding(mshSegment: string): Hl7Encoding {
 export function encodingCharsString(enc: Hl7Encoding): string {
   const sub = enc.subComponentSep === enc.fieldSep ? '' : enc.subComponentSep;
   return `${enc.componentSep}${enc.repetitionSep}${enc.escapeChar}${sub}`;
-}
-
-export function escapeRegex(char: string): string {
-  return char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**

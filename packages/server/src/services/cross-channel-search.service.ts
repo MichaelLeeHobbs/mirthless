@@ -1,8 +1,9 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { asc, eq, and, gte, lte, inArray, desc, sql, type SQL } from 'drizzle-orm';
+import { and, gte, lte, inArray, desc, sql, type SQL } from 'drizzle-orm';
 import { db, type DbTransaction } from '../lib/db.js';
 import { messages, connectorMessages, channels } from '../db/schema/index.js';
 import { ALL_CHANNELS } from '@galvanigraph/core-models';
+import { FIND_FIRST_LIMIT, matchedMessages } from '../lib/message-filter.js';
 import { channelIdIn, type ChannelScope } from '../lib/channel-scope.js';
 
 export interface SearchItem {
@@ -100,21 +101,21 @@ export class CrossChannelSearchService {
       // In two statements: in one, Postgres plans every channel's partition of the connectors for each
       // of the two values. In one snapshot, so that a message still has the status it was found by.
       const { rows, shown } = await db.transaction(async (tx) => {
-        const page = await tx
-          .select({
-            messageId: messages.id,
-            channelId: messages.channelId,
-            channelName: sql<string>`coalesce(${channels.name}, 'Unknown')`,
-            channelDeleted: sql<boolean>`${channels.id} is null or ${channels.deletedAt} is not null`,
-            receivedAt: messages.receivedAt,
-            processed: messages.processed,
-          })
-          .from(messages)
-          .leftJoin(channels, eq(channels.id, messages.channelId))
-          .where(whereClause)
-          .orderBy(desc(messages.receivedAt), desc(messages.id), asc(messages.channelId))
-          .limit(filters.limit)
-          .offset(filters.offset);
+        const { rows: found } = await tx.execute<{ id: string; channel_id: string; name: string | null; deleted: boolean; received_at: string; processed: boolean }>(sql`
+          SELECT ${messages.id}, ${messages.channelId}, ${channels.name}, ${channels.id} IS NULL OR ${channels.deletedAt} IS NOT NULL AS deleted, ${messages.receivedAt}, ${messages.processed}
+          FROM ${matchedMessages(whereClause, total, filters.status ? FIND_FIRST_LIMIT : 0)}
+          LEFT JOIN ${channels} ON ${channels.id} = ${messages.channelId}
+          ORDER BY ${messages.receivedAt} DESC, ${messages.id} DESC, ${messages.channelId}
+          LIMIT ${filters.limit} OFFSET ${filters.offset}
+        `);
+        const page = found.map((m) => ({
+          messageId: Number(m.id),
+          channelId: m.channel_id,
+          channelName: m.name ?? 'Unknown',
+          channelDeleted: m.deleted,
+          receivedAt: new Date(m.received_at).toISOString(),
+          processed: m.processed,
+        }));
         return { rows: page, shown: await shownConnectors(tx, page, filters.status ?? 'ERROR') };
       }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 
@@ -122,7 +123,6 @@ export class CrossChannelSearchService {
         const connector = shown.find((c) => c.channelId === row.channelId && c.messageId === row.messageId);
         return {
           ...row,
-          receivedAt: row.receivedAt.toISOString(),
           status: connector?.status ?? null,
           connectorName: connector?.connectorName ?? null,
         };
