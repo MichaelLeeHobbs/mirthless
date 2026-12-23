@@ -223,6 +223,7 @@ async function seedDataSource(db: Db): Promise<void> {
     user: 'galvanigraph',
     password: 'galvanigraph_dev',
     tls: false,
+    serverPublicKey: '',
     readOnly: true,
     maxConnections: 5,
     statementTimeoutMs: 30_000,

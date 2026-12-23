@@ -26,6 +26,7 @@ export interface DataSourceSummary {
   readonly user: string;
   readonly readOnly: boolean;
   readonly tls: boolean;
+  readonly serverPublicKey: string;
   readonly maxConnections: number;
   readonly statementTimeoutMs: number;
   readonly maxRows: number;
@@ -45,6 +46,7 @@ function toSummary(row: typeof dataSources.$inferSelect): DataSourceSummary {
     user: row.dbUser,
     readOnly: row.readOnly,
     tls: row.tls,
+    serverPublicKey: row.serverPublicKey,
     maxConnections: row.maxConnections,
     statementTimeoutMs: row.statementTimeoutMs,
     maxRows: row.maxRows,
@@ -106,6 +108,7 @@ export class DataSourceService {
           passwordEncrypted,
           readOnly: input.readOnly,
           tls: input.tls,
+          serverPublicKey: input.serverPublicKey,
           maxConnections: input.maxConnections,
           statementTimeoutMs: input.statementTimeoutMs,
           maxRows: input.maxRows,
@@ -143,6 +146,7 @@ export class DataSourceService {
         if (input.password !== undefined) updates['passwordEncrypted'] = encryptPassword(input.password);
         if (input.readOnly !== undefined) updates['readOnly'] = input.readOnly;
         if (input.tls !== undefined) updates['tls'] = input.tls;
+        if (input.serverPublicKey !== undefined) updates['serverPublicKey'] = input.serverPublicKey;
         if (input.maxConnections !== undefined) updates['maxConnections'] = input.maxConnections;
         if (input.statementTimeoutMs !== undefined) updates['statementTimeoutMs'] = input.statementTimeoutMs;
         if (input.maxRows !== undefined) updates['maxRows'] = input.maxRows;
@@ -183,6 +187,7 @@ export class DataSourceService {
         password: pw.value,
         readOnly: row.readOnly,
         tls: row.tls,
+        serverPublicKey: row.serverPublicKey,
         maxConnections: row.maxConnections,
         statementTimeoutMs: row.statementTimeoutMs,
         maxRows: row.maxRows,
@@ -202,6 +207,7 @@ export class DataSourceService {
         user: input.user,
         password: input.password,
         tls: input.tls,
+        serverPublicKey: input.serverPublicKey,
         maxConnections: 1,
         idleTimeoutMs: 5_000,
         connectionTimeoutMs: 8_000,

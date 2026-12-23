@@ -52,11 +52,27 @@ export function isReadingSelect(query: string): boolean {
   return /^[\s(]*(?:select|with)\b/i.test(code) && !CAN_CHANGE.test(code);
 }
 
+const MYSQL_QUERY = /^[\s(]*(?:select|with|table|values|show|describe|desc|explain)\b/i;
+/** Looked for in quoted text and comments too: where those end depends on the server's sql_mode. */
+const WRITES_A_FILE = /\b(?:outfile|dumpfile)\b/i;
+
+/** Whether a text for MySQL starts as a query, and hides no other statement and no file to write. */
+export function isMysqlQuery(sql: string): boolean {
+  return MYSQL_QUERY.test(codeOnly(sql, DATABASE_VENDOR.MYSQL)) && !RUN_COMMENT.test(sql) && !WRITES_A_FILE.test(sql);
+}
+
 /** A SELECT that sets variables gives no rows. */
 const QUERY_STATEMENT = /^[\s(]*(?:with|select(?!\s+(?:(?:all|distinct)\s+)?(?:top\s*(?:\([^()]*\)|\d+)\s*(?:percent\s+)?)?@[\w$#@]+\s*[-+*/%&|^]?=))\b/i;
 
 function mayCallAWriter(code: string, vendor: keyof typeof HARMLESS): boolean {
   return [...code.matchAll(BEFORE_PARENTHESIS)].some(([, qualified, word = '']) => qualified !== undefined || !HARMLESS[vendor].has(word.toLowerCase()));
+}
+
+const COLUMN_LIST = /\binto\s+[^\s(]+\s*\(/gi;
+
+/** Whether a statement for MySQL calls a function that may be a stored one. A trigger that a write starts is not seen. */
+export function mayCallStoredFunction(sql: string): boolean {
+  return mayCallAWriter(codeOnly(sql, DATABASE_VENDOR.MYSQL).replace(COLUMN_LIST, ' '), DATABASE_VENDOR.MYSQL);
 }
 
 /** The first word of what is surely no query. Any other first word may be a query that codeOnly garbled. */
