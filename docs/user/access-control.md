@@ -7,7 +7,8 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 | Capability | Supported | Notes |
 |---|---|---|
 | Local accounts | Yes | An admin creates each account. There is no self-registration. Passwords are stored as bcrypt hashes (cost 12); one of 72 bytes or more is reduced to a digest first, because bcrypt reads only 72. |
-| SSO (OIDC, SAML) | No | |
+| Single sign-on by OpenID Connect | Yes | At one provider, such as Microsoft Entra ID, for accounts that an administrator linked. Passwords keep working, and single sign-on cannot be required. See [Single sign-on](#single-sign-on). |
+| Single sign-on by SAML | No | |
 | LDAP or Active Directory | No | |
 | Multi-factor authentication | No | |
 | API keys | Yes | A machine caller sends `Authorization: Bearer gf_<keyId>_<secret>`. Each key holds chosen permissions on every channel or on chosen channel groups, until a required end time, within what its issuer holds; see [API keys](#api-keys). They are issued and managed on the API keys page (Administration), or through `/api/v1/api-keys`. |
@@ -40,13 +41,39 @@ Someone with access to the server's shell can let one administrator back in, by 
 docker compose -f docker/docker-compose.prod.yml exec server node packages/server/dist/commands/recover-admin.js <username>
 ```
 
-It enables and unlocks that account, ends its sessions and prints a one-time password, which the person must change when they sign in. It works while the server runs, refuses a user who does not hold the admin role, and changes no other account. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in; when that cannot be written, nothing is changed. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover <username>`.
+It enables and unlocks that account, removes its [single sign-on links](#single-sign-on), ends its sessions and prints a one-time password, which the person must change when they sign in. It works while the server runs, refuses a user who does not hold the admin role, and changes no other account. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in; when that cannot be written, nothing is changed. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover <username>`.
 
 If the sign-in page then says that there were too many attempts, the new password is still good: the wrong ones typed before count against the network address for up to 15 minutes, and the command cannot clear that count. Wait, or sign in from another address. If the command says that it failed and may have taken effect, run it again.
 
 API keys that the administrator made keep working. If the account was misused, and the password not just forgotten, look at those too.
 
 To be ready for it, a site needs to know beforehand who may open a shell on the server, and the username of an administrator. Write both down where they can be found when nobody can sign in. The seed makes one named `admin`.
+
+## Single sign-on
+
+People can sign in with their account at an OpenID Connect provider, such as Microsoft Entra ID, Okta or Keycloak. A button for it is then on the sign-in page, under the password. Roles and assignments stay here: nothing is read from the provider's groups.
+
+**Setting it up**
+
+1. On the Settings page, under **Single sign-on**, copy the redirect URI. It is made of `FRONTEND_URL`, so set that first to the address people open.
+2. Register an application at the provider: a web application with a client secret and that redirect URI. At Microsoft Entra ID that is **App registrations**, **New registration**, accounts in this organizational directory only, platform **Web**; then **Certificates & secrets**, **New client secret**.
+3. Back on the Settings page, enter the issuer, the client ID and the client secret, and turn it on. For Entra the issuer is `https://login.microsoftonline.com/<tenant ID>/v2.0`, the client ID is the application's, and the secret is its value, not its ID. The server asks the provider before it saves, and refuses an issuer that lets people of any organization in (`common`, `organizations`, `consumers`).
+4. Link the people: edit a user, and enter their ID at the provider under **Single sign-on**. Someone who tries before they are linked is refused, and the sign-in page shows them the ID to give to you. For Entra it is the **Object ID** of the user. For other providers it is the `sub`.
+
+**Who gets in.** Only the enabled account that is linked to the person's ID at that issuer. An email address or a username at the provider never decides it, because some providers let people change those themselves. An ID belongs to one account, and an account has one ID for each issuer. A link is made with `users:write` by someone who may give the account all of its access, never for one's own account, and both making and removing one are in the audit log (`IDENTITY_LINKED`, `IDENTITY_UNLINKED`). So are each sign-in (`USER_LOGIN`, with `method` `oidc`) and each refused one, with the reason.
+
+**Email domains** narrow it further: with some entered, a person is refused whose email address at the provider is of another domain, is missing, or is one that the provider says it has not verified.
+
+**Asking every time.** The provider is told to ask for the sign-in each time, so that on a shared workstation nobody is signed in as the person before them with one click. You can turn that off. It is a convenience and no protection: the person at the browser can leave it out.
+
+**What to know before you rely on it**
+
+- **Someone disabled at the provider keeps the session that is open here**, until it ends or you end it. Disable them here too: that works at once.
+- **A new password does not remove a link.** When someone else may have used an account, look at its links as well. Removing one ends the account's sessions.
+- **The lock after wrong passwords does not stop a single sign-on**, and a single sign-on does not end it.
+- **A client secret expires.** At Entra after 24 months at most. From that day nobody can sign in this way until a new one is entered, so write the date down. The passwords of the accounts still work.
+- **When the issuer changes, everyone needs a new link**, because the old ones are for the old issuer. The client secret has to be entered again too.
+- **The provider must be reachable** from the server and from the browsers. In production it must have an `https://` address with a certificate that Node trusts, and cannot be on the server itself.
 
 ## Confirming who you are
 
@@ -57,12 +84,13 @@ A session can be stolen, or left open on a shared computer. So a change that giv
 - disabling a user while taking over their API keys;
 - creating, editing and deleting a role;
 - issuing, replacing and enabling an API key;
+- linking an account for single sign-on, and changing the settings of single sign-on;
 - putting an existing channel in a group through which someone gets permissions on it;
 - restoring a backup.
 
-Disabling a user or an API key, revoking a key and unlocking an account never ask, so cutting someone off is never held up. An API key is refused the changes above with 403. A new channel (created, cloned or imported) joins its group without a confirmation, also when an API key makes it.
+Disabling a user or an API key, revoking a key, removing a single sign-on link and unlocking an account never ask, so cutting someone off is never held up. An API key is refused the changes above with 403. A new channel (created, cloned or imported) joins its group without a confirmation, also when an API key makes it.
 
-The password goes to `POST /api/v1/auth/reauthenticate`. A wrong one answers 400 and counts towards the [account lockout](#signing-in); while the account is locked the right one is refused too, with 423. A right one does not start the count again. Each is in the audit log, as `REAUTHENTICATED` or `REAUTHENTICATION_FAILED` with the reason. A token refresh is no confirmation: the renewed session keeps the time of the last one.
+The password goes to `POST /api/v1/auth/reauthenticate`. A wrong one answers 400 and counts towards the [account lockout](#signing-in); while the account is locked the right one is refused too, with 423. A right one does not start the count again. Each is in the audit log, as `REAUTHENTICATED` or `REAUTHENTICATION_FAILED` with the reason. A token refresh is no confirmation: the renewed session keeps the time of the last one. A single sign-on is one only when the provider says that it asked the person in the last 5 minutes; otherwise the console asks for the password of the account here.
 
 ## Sessions and tokens
 

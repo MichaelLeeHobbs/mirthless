@@ -275,6 +275,14 @@ const users = [
   lastLoginAt: lastLogin === null ? null : ago(lastLogin), createdAt: ago(200000),
 }));
 
+// Single sign-on (D-633).
+const ISSUER = 'https://login.microsoftonline.com/3f2a7c10-0000-4000-8000-00000000d633/v2.0';
+const singleSignOn = {
+  enabled: true, label: 'Sign in with your hospital account', issuer: ISSUER, clientId: '7d1c5e2a-0000-4000-8000-00000000c1d1',
+  allowedDomains: ['hospital.example'], askEachTime: true, hasClientSecret: true, redirectUri: 'https://galvanigraph.hospital.example/api/v1/auth/oidc/callback',
+};
+const identities = [{ id: 'l1', issuer: ISSUER, subject: '0b9e4d71-0000-4000-8000-0000000000a1', linkedBy: 'admin', createdAt: ago(9000) }];
+
 // A user's access (D-310).
 const assignments = [
   { id: 'a1', roleId: 'r7', roleName: 'viewer', groupIds: null, expiresAt: null, reason: null, live: true, createdAt: ago(90000) },
@@ -481,6 +489,10 @@ export function route(pathname, search) {
   if (p === '/channel-groups') return groups;
   if (p === '/channel-groups/memberships') return [{ channelGroupId: 'g1', channelId: 'c1' }, { channelGroupId: 'g1', channelId: 'c2' }, { channelGroupId: 'g1', channelId: 'c3' }, { channelGroupId: 'g2', channelId: 'c5' }];
   if (p === '/users') return users;
+  if (p === '/auth/methods') return { singleSignOn: { label: singleSignOn.label } };
+  if (p === '/auth/oidc/identity') return { issuer: ISSUER, subject: identities[0].subject };
+  if (p === '/single-sign-on') return singleSignOn;
+  if (/^\/users\/[^/]+\/identities$/.test(p)) return identities;
   if (/^\/users\/[^/]+\/assignments$/.test(p)) return assignments;
   if (/^\/channels\/[^/]+\/access$/.test(p)) return channelAccess;
   if (p === '/roles') return roles;

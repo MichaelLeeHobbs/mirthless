@@ -288,6 +288,13 @@
       "when": 1798056278378,
       "tag": "0040_early_timeslip",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798056860865,
+      "tag": "0041_flat_vampiro",
+      "breakpoints": true
     }
   ]
 }

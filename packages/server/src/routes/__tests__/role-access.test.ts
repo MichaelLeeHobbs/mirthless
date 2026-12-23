@@ -136,12 +136,18 @@ describe('a change of who has access asks for a recent check (D-631)', () => {
   const NEEDS_NONE: ReadonlyArray<ApiRoute & { readonly reason: string }> = [
     { method: 'POST', path: '/api/v1/users/:id/unlock', reason: 'Gives nobody anything: the person still needs their password. Never one\'s own account.' },
     { method: 'POST', path: '/api/v1/api-keys/:id/revoke', reason: 'Takes access away, which never waits.' },
+    { method: 'DELETE', path: '/api/v1/users/:id/identities/:identityId', reason: 'Takes access away, which never waits.' },
   ];
   const handsOutAccess = (r: WalkedRoute): boolean => (permissionsOfGuard(r.handlers[0]) ?? []).some((p) => PERMISSION_CATALOG[p].class === PERMISSION_CLASS.IDENTITY);
 
   it('on every route that writes users, roles, API keys or a whole backup, but for those listed with a reason', () => {
     const without = routes.filter((r) => r.method !== 'GET' && handsOutAccess(r) && !r.handlers.some(isRecentCheck));
     expect(without.map(label).sort()).toEqual(NEEDS_NONE.map(label).sort());
+  });
+
+  it('on the route that says which provider may sign people in', () => {
+    const route = routes.find(same({ method: 'PUT', path: '/api/v1/single-sign-on' }));
+    expect(route?.handlers.some(isRecentCheck)).toBe(true);
   });
 
   it('on the route that puts a channel in groups, which can give someone access to it', () => {

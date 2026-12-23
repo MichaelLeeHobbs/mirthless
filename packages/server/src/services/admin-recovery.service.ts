@@ -11,6 +11,7 @@ import { hashPassword } from '../lib/password.js';
 import { ServiceError } from '../lib/service-error.js';
 import { AuditService } from './audit.service.js';
 import { GrantService } from './grant.service.js';
+import { removeLinks } from './identity.service.js';
 import { revokeSessions } from './user.service.js';
 
 /** It is read off a screen and typed, so no character looks like another. */
@@ -25,8 +26,8 @@ function oneTimePassword(): string {
 }
 
 /**
- * Enables and unlocks one named administrator, ends their sessions and gives them the password it
- * returns, which their next sign-in must change. The change and its audit record are one transaction.
+ * Enables and unlocks one named administrator, removes their single sign-on links, ends their sessions
+ * and gives them the password it returns, which their next sign-in must change. The change and its audit record are one transaction.
  */
 export async function recoverAdmin(username: string): Promise<Result<string>> {
   return tryCatch(async () => {
@@ -43,11 +44,12 @@ export async function recoverAdmin(username: string): Promise<Result<string>> {
       await tx.update(users)
         .set({ passwordHash, mustChangePassword: true, enabled: true, failedLoginAttempts: 0, lockedUntil: null, updatedAt: now })
         .where(eq(users.id, user.id));
+      const linksRemoved = await removeLinks(tx, user.id);
       await revokeSessions(tx, user.id);
       if (!user.enabled) await GrantService.recordEnabledChange(tx, user.id, true, { userId: null }, 'admin recovery on the server');
       await AuditService.recordInTx(tx, {
         action: AUDIT_ACTION.ADMIN_RECOVERED, outcome: 'SUCCESS',
-        attributes: { targetUserId: user.id, username, wasEnabled: user.enabled, wasLocked: user.lockedUntil !== null && user.lockedUntil > now },
+        attributes: { targetUserId: user.id, username, wasEnabled: user.enabled, wasLocked: user.lockedUntil !== null && user.lockedUntil > now, linksRemoved },
       });
     });
     return password;
