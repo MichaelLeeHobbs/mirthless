@@ -108,6 +108,15 @@ describe('MessageExportController.exportMessages', () => {
     expect(res.setHeader).not.toHaveBeenCalled();
   });
 
+  it.each(['csv', 'json'])('records no export when the %s file cannot be built (#902)', async (format) => {
+    mockService.collect.mockResolvedValue({ ok: true, value: okData, error: null });
+    for (const build of [mockService.toCsv, mockService.toJson]) build.mockImplementation(() => { throw new RangeError('Invalid string length'); });
+
+    await expect(MessageExportController.exportMessages(makeReq({ format, includeContent: true }), makeRes())).rejects.toThrow('Invalid string length');
+
+    expect(recordExportOrRefuse).not.toHaveBeenCalled();
+  });
+
   it('returns a CSV body with attachment + truncation headers', async () => {
     mockService.collect.mockResolvedValue({ ok: true, value: okData, error: null });
     const res = makeRes();

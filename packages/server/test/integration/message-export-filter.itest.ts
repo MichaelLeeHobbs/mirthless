@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { CONTENT_TYPE, messageExportQuerySchema, messageSearchQuerySchema } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, MESSAGE_EXPORT_CONTENT_MAX_MB, messageExportQuerySchema, messageSearchQuerySchema } from '@galvanigraph/core-models';
+import { sql } from 'drizzle-orm';
 import { deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
 
 const at = (hour: number): string => new Date(Date.UTC(2026, 0, 2, hour)).toISOString();
@@ -65,5 +66,31 @@ describeIntegration('MSG-EXP-01: an export holds the messages that the message l
     const exported = unwrap(await MessageExportService.collect(channelId, messageExportQuerySchema.parse({ limit: '1', contentSearch: 'beta', reason: 'itest' })));
     expect(exported.rows.map((m) => m.messageId)).toEqual([3]);
     expect(exported).toMatchObject({ total: 2, truncated: true });
+  });
+
+  it('MSG-EXP-04: an export with more content than the limit is refused, and one under it holds all of it (#902)', async () => {
+    const { db, schema } = mods;
+    const largeId = randomUUID();
+    const perMessage = MESSAGE_EXPORT_CONTENT_MAX_MB / 2;
+    const collect = (fields: object): ReturnType<typeof MessageExportService.collect> =>
+      MessageExportService.collect(largeId, messageExportQuerySchema.parse({ reason: 'itest', includeContent: 'true', ...fields }));
+    try {
+      await db.insert(schema.messages).values([1, 2, 3].map((id) => ({ id, channelId: largeId, serverId: 'itest', receivedAt: new Date(at(id)) })));
+      await db.execute(sql`INSERT INTO message_content (channel_id, message_id, meta_data_id, content_type, content, data_type)
+        SELECT ${largeId}, id, 0, ${CONTENT_TYPE.RAW}::int, CASE WHEN id = 3 THEN 'one more' ELSE repeat('x', ${perMessage * 1024 * 1024}::int) END, 'RAW' FROM generate_series(1, 3) id`);
+      // A stage that an export does not hold does not count.
+      await db.execute(sql`INSERT INTO message_content (channel_id, message_id, meta_data_id, content_type, content, data_type)
+        VALUES (${largeId}, 1, 0, ${CONTENT_TYPE.TRANSFORMED}::int, repeat('x', ${perMessage * 1024 * 1024}::int), 'RAW')`);
+
+      expect((await collect({})).error).toMatchObject({ code: 'INVALID_INPUT', message: expect.stringContaining('The content of these 3 messages takes 101 MB, and an export holds at most 100 MB of it.') });
+      expect(unwrap(await collect({ includeContent: 'false' })).rows).toHaveLength(3);
+      const atLimit = unwrap(await collect({ receivedTo: at(2) }));
+      expect(atLimit.rows.map((r) => r.content?.length)).toEqual([perMessage * 1024 * 1024, perMessage * 1024 * 1024]);
+
+      await db.execute(sql`INSERT INTO message_attachments (id, channel_id, message_id, segment_id, attachment_size, content) VALUES ('a1', ${largeId}, 1, 0, 1, 'x')`);
+      expect((await collect({ receivedTo: at(2) })).error).toMatchObject({ code: 'INVALID_INPUT' });
+    } finally {
+      await deleteTestChannel(mods, largeId);
+    }
   });
 });

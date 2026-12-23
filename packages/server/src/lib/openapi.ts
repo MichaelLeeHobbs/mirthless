@@ -1,5 +1,5 @@
 import {
-  MAX_ASSIGNMENTS_PER_USER, MESSAGE_EXPORT_MAX, MESSAGE_FILTER_TEXT_MAX, MESSAGE_PAGE_DEFAULT, MESSAGE_PAGE_MAX,
+  MAX_ASSIGNMENTS_PER_USER, MESSAGE_EXPORT_CONTENT_MAX_MB, MESSAGE_EXPORT_MAX, MESSAGE_FILTER_TEXT_MAX, MESSAGE_PAGE_DEFAULT, MESSAGE_PAGE_MAX,
   METADATA_COLUMN_NAME_MAX, SET_CHANNEL_GROUPS_MAX,
 } from '@galvanigraph/core-models';
 
@@ -572,12 +572,12 @@ export function generateOpenAPISpec(): OpenAPISpec {
             { name: 'reason', in: 'query', required: true, schema: { type: 'string' }, description: 'Recorded in the audit log and in the file' },
             { name: 'format', in: 'query', schema: { type: 'string', enum: ['csv', 'json'], default: 'csv' } },
             ...messageFilterParameters,
-            { name: 'includeContent', in: 'query', schema: { type: 'boolean', default: false }, description: 'Add the received content and the attachments' },
+            { name: 'includeContent', in: 'query', schema: { type: 'boolean', default: false }, description: `Add the received content and the attachments, at most ${String(MESSAGE_EXPORT_CONTENT_MAX_MB)} MB of them` },
             { name: 'limit', in: 'query', schema: { type: 'integer', default: MESSAGE_EXPORT_MAX, maximum: MESSAGE_EXPORT_MAX }, description: 'The newest so many messages' },
           ],
           responses: {
             '200': { description: 'The file. Its header says how many messages matched and how many it holds: X-Export-Matched, X-Export-Count and X-Export-Truncated say the same.' },
-            '400': openApiErrorResponse('A filter is not valid or not known'),
+            '400': openApiErrorResponse('A filter is not valid or not known, or the content is too large'),
             '401': openApiErrorResponse('Not authenticated'),
           },
         },

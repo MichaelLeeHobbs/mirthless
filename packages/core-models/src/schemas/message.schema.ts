@@ -7,6 +7,8 @@ export const MESSAGE_PAGE_DEFAULT = 25;
 export const MESSAGE_PAGE_MAX = 100;
 /** An export is read into memory whole. */
 export const MESSAGE_EXPORT_MAX = 10_000;
+/** Of stored content, twice the largest message that a source takes by default. The file is built from several copies of it. */
+export const MESSAGE_EXPORT_CONTENT_MAX_MB = 100;
 
 /** What the message list and its export are filtered by (#835). */
 const messageFilterSchema = z.object({
