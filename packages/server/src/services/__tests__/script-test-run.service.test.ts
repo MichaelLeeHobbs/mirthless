@@ -34,7 +34,7 @@ function ok<T>(value: T): { ok: true; value: T; error: null } {
 beforeEach(() => {
   vi.clearAllMocks();
   mockChannelService.getById.mockResolvedValue(ok({
-    id: CHANNEL_ID, scriptTimeoutSeconds: 5, destinations: [{ name: 'To EHR', metaDataId: 1 }, { name: 'Archive', metaDataId: 2 }],
+    id: CHANNEL_ID, scriptTimeoutSeconds: 5, destinations: [{ name: 'To EHR', metaDataId: 1, enabled: true }, { name: 'Archive', metaDataId: 2, enabled: true }, { name: 'Old', metaDataId: 3, enabled: false }],
   }));
   mockTemplates.listTemplatesForChannel.mockResolvedValue(ok([
     { type: 'FUNCTION', contexts: ['SOURCE_FILTER_TRANSFORMER'], code: "function family(m: any): string { return m.get('PID.5.1'); }" },

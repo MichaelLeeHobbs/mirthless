@@ -273,13 +273,16 @@ const MESSAGE_TYPES: Readonly<Record<string, { readonly type: string; readonly d
 const TEXT_MESSAGE = { type: 'string', doc: 'The message text.' } as const;
 
 const DESTINATION_SET = `
-/** Choose which destinations receive this message. Names or metadata ids (numbers). */
+/**
+ * Choose which destinations receive this message. Names or metadata ids (numbers).
+ * A target that is undefined, null or NaN is an error. One the channel does not have is ignored, with a warning in the script log.
+ */
 interface DestinationSet {
   /** Send to no destination. */
   removeAll(): void;
   /** Stop sending to these destinations. */
   remove(destinations: string | number | ReadonlyArray<string | number>): void;
-  /** Send only to these destinations. */
+  /** Send only to these destinations. An error when the channel has none of them; an empty list sends to none. */
   removeAllExcept(destinations: string | number | ReadonlyArray<string | number>): void;
   /** Send to these destinations again after removing them. */
   add(destinations: string | number | ReadonlyArray<string | number>): void;

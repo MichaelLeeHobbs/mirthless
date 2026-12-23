@@ -34,7 +34,7 @@ export interface ScriptTestInput {
   readonly templates: readonly TemplateSource[];
   readonly sample: string;
   /** The channel's destinations, for destinationSet in source scripts. */
-  readonly destinations?: ReadonlyArray<{ readonly name: string; readonly metaDataId: number }>;
+  readonly destinations?: ReadonlyArray<{ readonly name: string; readonly metaDataId: number; readonly enabled?: boolean }>;
   readonly timeoutMs: number;
   readonly readers?: ScriptTestReaders;
   /** Called once the sample is parsed and the script compiled, just before it runs. */

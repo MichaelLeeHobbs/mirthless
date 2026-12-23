@@ -21,7 +21,7 @@ export const TEST_RUN_MEMORY_GROWTH_MB = 256;
 
 interface ChannelScope {
   readonly templates: readonly TemplateSource[];
-  readonly destinations: ReadonlyArray<{ readonly name: string; readonly metaDataId: number }>;
+  readonly destinations: ReadonlyArray<{ readonly name: string; readonly metaDataId: number; readonly enabled: boolean }>;
   readonly timeoutMs: number;
 }
 
@@ -39,7 +39,7 @@ async function channelScope(channelId: string | undefined): Promise<ChannelScope
   if (!templates.ok) throw templates.error;
   return {
     templates: templates.value,
-    destinations: channel.value.destinations.map((d) => ({ name: d.name, metaDataId: d.metaDataId })),
+    destinations: channel.value.destinations.map((d) => ({ name: d.name, metaDataId: d.metaDataId, enabled: d.enabled })),
     timeoutMs: Math.min(TEST_RUN_TIMEOUT_MS, channel.value.scriptTimeoutSeconds * 1000),
   };
 }
