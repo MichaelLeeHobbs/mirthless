@@ -120,6 +120,8 @@ In this file, the reference host is one machine with 4 CPU cores and 16 GB of me
 |---|---|---|---|---|
 | OPS-TIM-01 | The system shall record every time it stores so that it names the same moment whatever time zone the server, the database or the reader is in, and so that a change of any of them or of daylight saving time does not change it. | P1 | Test | Proposed |
 | OPS-TIM-02 | The system shall show the time zone a schedule runs in beside that schedule, and run it in that zone. | P2 | Test | Proposed |
+| OPS-TIM-03 | An administrator shall set in one place the time zone of every local date and time that a script reads or writes without naming one; the system shall show the zone in use, and shall not start with a name it does not know. | P1 | Test | Proposed |
 
 - OPS-TIM-01: source: the database schema, where every stored time carries its zone (code is the only source; no document states the rule).
 - OPS-TIM-02: source: the Settings page text for the pruning schedule ("3 AM daily") names no zone, and no document says which one applies (code is the only source); doc 18 theme UI10.
+- OPS-TIM-03: source: D-531; #343; docs/ops/deployment.md "First install".

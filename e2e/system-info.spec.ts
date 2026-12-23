@@ -3,7 +3,7 @@ import { login } from './fixtures/auth.js';
 import { adminApi, getData } from './fixtures/api.js';
 
 interface SystemInfo {
-  readonly server: { readonly version: string; readonly nodeVersion: string; readonly env: string };
+  readonly server: { readonly version: string; readonly nodeVersion: string; readonly env: string; readonly timeZone: string };
   readonly os: { readonly arch: string; readonly cpus: number };
 }
 
@@ -47,6 +47,7 @@ test.describe('System Info', () => {
     await expect(fact('Server', 'Version')).toHaveText(info.server.version);
     await expect(fact('Server', 'Node.js')).toHaveText(info.server.nodeVersion);
     await expect(fact('Server', 'Environment')).toHaveText(info.server.env);
+    await expect(fact('Server', 'Time zone')).toHaveText(info.server.timeZone);
     await expect(fact('Host', 'Architecture')).toHaveText(info.os.arch);
     await expect(fact('Host', 'CPUs')).toHaveText(String(info.os.cpus));
   });

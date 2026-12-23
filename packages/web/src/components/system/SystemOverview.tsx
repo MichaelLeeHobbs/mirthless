@@ -118,6 +118,7 @@ function ServerPanel({ server }: { readonly server: SystemInfo['server'] }): Rea
       <Fact label="Environment">{server.env}</Fact>
       <Fact label="Node.js">{server.nodeVersion}</Fact>
       <Fact label="Hostname">{server.hostname}</Fact>
+      <Fact label="Time zone">{server.timeZone}</Fact>
       <Fact label="PID">{server.pid}</Fact>
       <Fact label="Started">{new Date(server.startedAt).toLocaleString()}</Fact>
       <Fact label="Uptime">{formatUptime(server.uptime)}</Fact>
