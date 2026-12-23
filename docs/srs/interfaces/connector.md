@@ -75,12 +75,16 @@ interface ConnectorLifecycle {
 ## Source guarantees (SRC)
 
 ```ts
-interface RawMessage { readonly content: string; readonly sourceMap: Readonly<Record<string, unknown>>; } // sourceMap: JSON values
+interface RawMessage {
+  readonly content: string; readonly sourceMap: Readonly<Record<string, unknown>>; // JSON values
+  readonly variablesWanted?: readonly string[];           // names, see CPI-SRC-22
+}
 interface DispatchResult {
   readonly messageId: number; readonly response?: string;
   readonly charsetError?: string;                         // of `response`, see CPI-DST-21
   readonly status?: 'PROCESSED' | 'FILTERED' | 'ERROR';   // absent means PROCESSED
   readonly queued?: boolean; readonly destinationFailed?: boolean;
+  readonly variables?: Readonly<Record<string, unknown>>; // see CPI-SRC-22
   readonly metadata?: Readonly<Record<string, unknown>>;  // planned (CPI-DST-17)
 }
 type MessageDispatcher = (raw: RawMessage) => Promise<Result<DispatchResult>>;
@@ -117,6 +121,7 @@ interface SourceConnectorRuntime extends ConnectorLifecycle {
 | CPI-SRC-19 | A source that decodes bytes to text shall, on a byte it cannot decode, refuse the input when it is an HTTP source, unless CONN-SRC-12 applies, and otherwise dispatch it with `sourceMap.charsetError` set to the reason. | P1 | Test | Proposed |
 | CPI-SRC-20 | A source shall give the acceptance CONN-SRC-01 names only after the dispatcher resolved ok, except as CONN-DCM-12 says. | P1 | Test | Proposed |
 | CPI-SRC-21 | A source set to binary shall give `content` as base64 of the exact bytes with `sourceMap.contentEncoding` `base64`, and a destination set to binary shall write the decoded bytes and fail the send on invalid base64. | P2 | Test | Proposed |
+| CPI-SRC-22 | For a source that gives `RawMessage.variablesWanted`, `DispatchResult.variables` shall hold those of the names, and no others, that the message's response, channel or connector map, or else the global channel, global or configuration map, has after the message's last script, also for a filtered message and one with status `ERROR`; it shall be absent when the message has yet to run. | P2 | Test | Proposed |
 
 - CPI-SRC-01: source: `dispatchFailure` in `packages/connectors/src/base.ts` ("Nothing was recorded"), `processMessage` in `message-processor.ts` ("refuse it: the sender gets an error and resends"), D-211. Conflict: `processBatch` in `packages/server/src/engine.ts` (D-254) returns the first part's failure, so `{ ok: false }` can follow parts that were recorded, and the source then offers them again; D-254 accepts that for an MLLP sender, and the row keeps the rule in `base.ts`.
 - CPI-SRC-02: source: `dispatchFailure` in `base.ts`, D-266, D-211. Conflict: D-157 says `updateMode` ALWAYS marks a row "unconditionally", so a DATABASE source marks rows the pipeline did not store (`ackRow` in `database/database-receiver.ts`); the rule that nothing is lost is kept. Today a JAVASCRIPT source logs and drops a message that was not stored.

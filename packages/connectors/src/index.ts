@@ -70,6 +70,7 @@ export {
   ROW_FORMAT,
   DATABASE_VENDOR,
   createPool,
+  resultColumns,
   toPoolConfig,
   type DatabasePool,
   type DatabaseVendor,
