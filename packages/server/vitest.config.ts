@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import { FAKED_TIMERS } from './test/fake-timers.js';
+import { UNIT_LIMIT_MS, UNIT_WAIT_MS } from './test/time-budgets.js';
 
 export default defineConfig({
   test: {
@@ -7,9 +8,8 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
     passWithNoTests: true,
-    // For a test that hangs. None relies on failing sooner; tests about a time limit set their own short budget (D-540).
-    testTimeout: 120_000,
-    expect: { poll: { timeout: 30_000 } },
+    testTimeout: UNIT_LIMIT_MS,
+    expect: { poll: { timeout: UNIT_WAIT_MS } },
     fakeTimers: { toFake: [...FAKED_TIMERS] },
     pool: 'forks',
     setupFiles: ['./test/setup.ts'],

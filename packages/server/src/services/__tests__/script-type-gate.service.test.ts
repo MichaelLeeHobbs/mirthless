@@ -1,7 +1,7 @@
 // The type checker is real (a worker thread), so these also prove the checks
 // match what the engine runs.
 
-import { describe, it, expect, afterAll, vi } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import { stopTypeChecker } from '@galvanigraph/engine';
 import {
   findTypeFailures, formatTypeFailures, typeScriptGlobalScripts, typeScriptScripts, MAX_LISTED_TYPE_ERRORS,
@@ -9,7 +9,6 @@ import {
 import type { ChannelDetail } from '../channel.service.js';
 import type { GlobalScriptsData } from '../global-script.service.js';
 
-vi.setConfig({ testTimeout: 60_000 });
 afterAll(async () => { await stopTypeChecker(); });
 
 function channel(overrides: Partial<ChannelDetail> = {}): ChannelDetail {

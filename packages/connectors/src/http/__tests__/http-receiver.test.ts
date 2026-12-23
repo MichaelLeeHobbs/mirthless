@@ -994,7 +994,7 @@ describe('HttpReceiver bodies over the limit that keep arriving', () => {
 
     expect(await answer).toMatch(/^HTTP\/1\.1 413 [\s\S]*\r\nConnection: close\r\n/i);
     expect(seen).toEqual([]);
-  }, 15_000);
+  });
 
   it('do not hold up a stop, whatever the sender does', async () => {
     const { seen, answer } = await startOverLimit(false);
@@ -1005,7 +1005,7 @@ describe('HttpReceiver bodies over the limit that keep arriving', () => {
     expect((await stopped).ok).toBe(true);
     await answer;
     expect(seen).toEqual([]);
-  }, 15_000);
+  });
 
   it('are not kept while they arrive', async () => {
     v8.setFlagsFromString('--expose-gc');

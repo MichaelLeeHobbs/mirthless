@@ -1,13 +1,16 @@
 // A routing loop through a queue, by Channel Writers (#512) and by scripts (#588). The queue sends each
 // message after the hand-off that made it is over, so only what is stored with it can count the hops.
 
-import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createAlertSchema, createChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, lookedTwice, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 
 const HL7 = 'MSH|^~\\&|LAB|HOSP|EHR|HOSP|20261222080000||ADT^A01|M1|P|2.5\rPID|1||4711';
 const MAX_HOPS = 25;
+
+// Above the wait, which starts again with each step of a message.
+vi.setConfig({ testTimeout: 4 * WAIT.timeout });
 
 /**
  * What a message carries that has made all but `left` of its hops. Each hop is about twenty statements one
@@ -63,15 +66,20 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
   }
 
   /** What is stored of the channels' messages so far, which each step of the pipeline adds to. */
-  async function stored(channels: readonly string[]): Promise<string> {
-    return JSON.stringify((await mods.pool.query(
-      `SELECT (SELECT count(*) FROM message_content WHERE channel_id = ANY($1)) AS contents,
+  async function stored(channels: readonly string[]): Promise<{ readonly messages: number; readonly state: string }> {
+    const { rows } = await mods.pool.query<{ messages: number }>(
+      `SELECT (SELECT count(*)::int FROM messages WHERE channel_id = ANY($1)) AS messages,
+              (SELECT count(*) FROM message_content WHERE channel_id = ANY($1)) AS contents,
               (SELECT array_agg(status::text ORDER BY channel_id, message_id, meta_data_id) FROM connector_messages WHERE channel_id = ANY($1)) AS statuses`, [channels],
-    )).rows);
+    );
+    return { messages: rows[0]!.messages, state: JSON.stringify(rows) };
   }
 
-  /** Waits as long as the messages still move: how long all their steps take together is up to the host (#734). */
-  async function onceSettled(channels: readonly string[], check: () => Promise<void>): Promise<void> {
+  /**
+   * Gives up when nothing has moved for the limit of a wait: how long all the steps take together is up to the
+   * host (#734). Gives up at once with more than `most` messages, as a loop that nothing ends never stops moving.
+   */
+  async function onceSettled(channels: readonly string[], most: number, check: () => Promise<void>): Promise<void> {
     let last = '';
     let movedAt = Date.now();
     for (;;) {
@@ -79,9 +87,9 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
         await check();
         return;
       } catch (err) {
-        const now = await stored(channels);
-        if (now !== last) [last, movedAt] = [now, Date.now()];
-        if (Date.now() - movedAt > WAIT.timeout) throw err;
+        const { messages, state } = await stored(channels);
+        if (state !== last) [last, movedAt] = [state, Date.now()];
+        if (messages > most || Date.now() - movedAt > WAIT.timeout) throw err;
       }
       await new Promise((resolve) => { setTimeout(resolve, WAIT.interval); });
     }
@@ -106,7 +114,7 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     unwrap(await engineMod.getEngine().sendMessage(first, HL7, hopsLeft(2)));
 
     const delivered = { status: 'SENT', error: null };
-    await onceSettled([first, second], async () => {
+    await onceSettled([first, second], 3, async () => {
       expect(await sends([first, second])).toEqual([delivered, delivered, { status: 'ERROR', error: expect.stringContaining('routing loop') }]);
     });
     await lookedTwice();
@@ -144,7 +152,7 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
 
   /** After the message that was sent with `hopsLeft(2)` and the two that came of it. */
   async function endsAtTheLimit(channels: readonly string[]): Promise<void> {
-    await onceSettled(channels, async () => {
+    await onceSettled(channels, 3, async () => {
       expect(await errorsOf(channels)).toEqual([null, null, expect.stringContaining('routing loop')]);
     });
     await lookedTwice();
@@ -215,7 +223,7 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
 
     unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    await onceSettled([id], async () => {
+    await onceSettled([id], 2, async () => {
       expect(await sends([id])).toEqual([{ status: 'ERROR', error: expect.stringContaining('routing loop') }, { status: 'SENT', error: null }]);
     });
   });
@@ -252,7 +260,7 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
 
     for (const id of [second, first]) unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    await onceSettled([first, second], async () => {
+    await onceSettled([first, second], 1, async () => {
       expect(await sends([first, second])).toEqual([{ status: 'ERROR', error: expect.stringContaining('routing loop') }]);
     });
   });
@@ -268,7 +276,7 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
 
     for (const id of [end, alertChannel, first]) unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    await onceSettled([first, alertChannel, end], async () => {
+    await onceSettled([first, alertChannel, end], 3, async () => {
       expect(await sends([alertChannel])).toEqual([{ status: 'SENT', error: null }]);
     });
   });

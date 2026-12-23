@@ -18,7 +18,7 @@ import { freePort } from '../../__fixtures__/free-port.js';
 
 const DEST_PORT = await freePort();
 
-/** For what must come: inside the test's 30 s, so a miss names the wait (#497). */
+/** For what must come: below the limit of a test, so a miss names the wait (#497). */
 const WAIT = { timeout: 20_000, interval: 10 } as const;
 
 function ackFrame(code: string): string {

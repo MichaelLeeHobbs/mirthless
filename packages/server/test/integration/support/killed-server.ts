@@ -3,12 +3,19 @@
 
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { INTEGRATION_LIMIT_MS } from '../../time-budgets.js';
 import { waitForBlocked, type ServerModules } from '../_setup.js';
 
 const CHILD = fileURLToPath(new URL('./starting-server-child.ts', import.meta.url));
 const SERVER = fileURLToPath(new URL('../../..', import.meta.url));
 /** For a child to redeploy and to come to the lock, from when it has loaded the server. */
 export const START_TIMEOUT_MS = 60_000;
+
+/** Its hundreds of modules go through tsx, which took over 60 s on a busy host (#736). */
+const LOAD_TIMEOUT_MS = 180_000;
+
+/** The limit of a test in which a server dies this many times: above all of its waits, so that the one that runs out says which it was. */
+export const withDeaths = (deaths: number): number => deaths * (LOAD_TIMEOUT_MS + START_TIMEOUT_MS) + INTEGRATION_LIMIT_MS;
 
 /** A script that waits while the table is locked. */
 export const WAITS_FOR_THE_LOCK = "try { await getResource('none'); } catch (e) { /* it has none */ }";
@@ -41,8 +48,10 @@ async function dieOnceBlocked(pool: ServerModules['pool'], asked: boolean): Prom
     child.stdout.on('data', () => { if (output.includes(`${line}\n`)) resolve(null); });
   });
   const stopping = says('stopping');
-  // Its hundreds of modules go through tsx, for as long as the host makes that take (#736). One that fails at it ends.
-  const loaded = says('loaded');
+  let slow: NodeJS.Timeout | undefined;
+  const loaded = Promise.race([says('loaded'), new Promise<Error>((resolve) => {
+    slow = setTimeout(() => { resolve(new Error(`The server did not load within ${String(LOAD_TIMEOUT_MS)} ms: ${output}`)); }, LOAD_TIMEOUT_MS);
+  })]);
   let early: Error | null;
   try {
     early = await Promise.race([loaded, ended]);
@@ -54,6 +63,7 @@ async function dieOnceBlocked(pool: ServerModules['pool'], asked: boolean): Prom
   } catch (err) {
     throw new Error(`${String(err)}: ${output}`, { cause: err });
   } finally {
+    clearTimeout(slow);
     child.kill('SIGKILL');
     await ended;
   }
