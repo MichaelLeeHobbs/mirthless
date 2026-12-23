@@ -118,6 +118,22 @@ describe('appendLockClause', () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
+  it.each([
+    ['SELECT id FROM t WHERE a = 1 /*! AND b = 2 */', `SELECT id FROM t WHERE a = 1 /*! AND b = 2 */${LOCK}`],
+    ['SELECT id FROM t WHERE a = 1 /*!80000 AND b = 2 */ /* c */ ; -- /*! d */', `SELECT id FROM t WHERE a = 1 /*!80000 AND b = 2 */${LOCK}`],
+    ['SELECT id FROM t /*M!100100 WHERE format = 2 */ # c', `SELECT id FROM t /*M!100100 WHERE format = 2 */${LOCK}`],
+    ['SELECT id FROM t FOR SHARE /*! */', 'SELECT id FROM t FOR UPDATE /*! */'],
+    ['SELECT id FROM t /*! FOR UPDATE */', `SELECT id FROM t${LOCK}`],
+    ['SELECT id FROM t /*!80000 FOR SHARE SKIP LOCKED */', `SELECT id FROM t${LOCK}`],
+    ['SELECT id FROM t FOR UPDATE /*!80000 SKIP LOCKED */', 'SELECT id FROM t FOR UPDATE'],
+  ])('keeps a comment at the end that MySQL runs, unless it is a lock: %s', (query, sent) => {
+    expect(appendLockClause(query, 'mysql')).toBe(sent);
+  });
+
+  it('cuts such a comment off for PostgreSQL, which does not run it', () => {
+    expect(appendLockClause('SELECT id FROM t WHERE a = 1 /*! AND b = 2 */')).toBe(`SELECT id FROM t WHERE a = 1${LOCK}`);
+  });
+
   it('is quick on a lock in each of many nested parentheses', () => {
     const nested = `SELECT 1 ${long('from (for share ', 15_000)}`;
     expectQuick(() => {

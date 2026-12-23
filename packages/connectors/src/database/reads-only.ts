@@ -1,13 +1,11 @@
 import { DATABASE_VENDOR, type DatabaseVendor } from './database-vendor.js';
-import { SELECTS, codeOnly, wordsOnly } from './lock-clause.js';
+import { RUN_COMMENT, SELECTS, codeOnly, wordsOnly } from './lock-clause.js';
 
 const OWN_LOCK = /\bfor\s+(?:no\s+key\s+)?update\b/gi;
 /** INTO also for SELECT ... INTO. As a column's name such a word is only a doubt. */
 const WRITES = /\b(?:insert|update|delete|merge|into)\b/i;
 /** Quoted text or a comment that codeOnly did not recognise. */
 const UNREAD = /['"`]|\/\*|\*\//;
-/** MySQL and MariaDB run what is in such a comment. */
-const RUN_COMMENT = /\/\*M?!/i;
 const NEXT_STATEMENT = /;\s*[^\s;]/;
 
 /**
