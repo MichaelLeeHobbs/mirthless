@@ -78,6 +78,7 @@ vi.mock('../../lib/principal.js', () => ({
 }));
 
 vi.mock('drizzle-orm', () => ({
+  sql: vi.fn(),
   and: vi.fn((...conds: unknown[]) => ({ type: 'and', conds })),
   eq: vi.fn((_col: unknown, val: unknown) => ({ type: 'eq', val })),
   count: vi.fn(() => 'count_agg'),

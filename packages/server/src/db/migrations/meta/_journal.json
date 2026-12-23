@@ -267,6 +267,20 @@
       "when": 1798043798935,
       "tag": "0037_crazy_bug",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798049455513,
+      "tag": "0038_romantic_shen",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798052823340,
+      "tag": "0039_whole_hitman",
+      "breakpoints": true
     }
   ]
 }

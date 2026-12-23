@@ -19,6 +19,7 @@ export const DENY_REASON = {
   SESSION_REVOKED: 'session_revoked',
   ACCOUNT_DISABLED: 'account_disabled',
   PASSWORD_CHANGE_REQUIRED: 'password_change_required',
+  RECENT_CHECK_REQUIRED: 'recent_check_required',
   NO_PERMISSION: 'no_permission',
   /** Held, but not on this channel's groups. Answered as not found (D-310). */
   OUT_OF_SCOPE: 'out_of_scope',
@@ -33,6 +34,7 @@ const REFUSALS: Readonly<Record<DenyReason, readonly [ServiceErrorCode, string]>
   session_revoked: ['UNAUTHORIZED', 'Session expired or revoked'],
   account_disabled: ['ACCOUNT_DEACTIVATED', 'Account is deactivated'],
   password_change_required: ['PASSWORD_CHANGE_REQUIRED', 'You must change your password before continuing.'],
+  recent_check_required: ['REAUTH_REQUIRED', 'Confirm that it is you before you change who has access.'],
   no_permission: ['FORBIDDEN', 'Forbidden'],
   // The same answer a channel that does not exist gets, so scope never shows
   // which channels exist outside it.

@@ -1,5 +1,5 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { createNodemailerTransport, readRecipients, RefusedError, refusedMail, type SmtpTransport as ConnectorSmtpTransport } from '@galvanigraph/connectors';
+import { createNodemailerTransport, readRecipients, readSender, RefusedError, refusedMail, type SmtpTransport as ConnectorSmtpTransport } from '@galvanigraph/connectors';
 import { SettingsService } from './settings.service.js';
 import logger from '../lib/logger.js';
 
@@ -72,6 +72,8 @@ export class EmailService {
       const read = await readSmtpSettings();
       const host = read('smtp.host');
       if (!host) throw new Error('SMTP host is not configured');
+      const from = readSender(read('smtp.from'));
+      if (from === null) throw new Error('The From address in the email settings (smtp.from) must be one email address');
       const port = read('smtp.port');
 
       return {
@@ -79,7 +81,7 @@ export class EmailService {
         port: port ? Number(port) : 587,
         secure: asSwitch('smtp.secure', read('smtp.secure')),
         requireTls: asSwitch('smtp.require_tls', read('smtp.require_tls')),
-        from: read('smtp.from'),
+        from,
         authUser: read('smtp.auth_user'),
         authPass: read('smtp.auth_pass'),
       };
