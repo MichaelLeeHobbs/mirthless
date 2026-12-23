@@ -24,6 +24,7 @@ function makeStore(calls: string[], overrides: Partial<MessageStore> = {}): Mess
     storeContent: async () => ok(undefined),
     markProcessed: async () => { calls.push('processed'); return ok(undefined); },
     enqueue: async (_c, _m, metaDataId) => { calls.push(`${String(metaDataId)} queued`); return ok(undefined); },
+    enqueueBehind: async () => ok(false),
     loadContent: async () => ok(null),
     incrementStats: async () => ok(undefined),
     dequeue: async () => ok([]),

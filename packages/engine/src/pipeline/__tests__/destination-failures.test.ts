@@ -20,6 +20,7 @@ function makeStore(): MessageStore {
     storeContent: vi.fn().mockResolvedValue(ok(undefined)),
     markProcessed: vi.fn().mockResolvedValue(ok(undefined)),
     enqueue: vi.fn().mockResolvedValue(ok(undefined)),
+    enqueueBehind: vi.fn().mockResolvedValue(ok(false)),
     loadContent: vi.fn().mockResolvedValue(ok(null)),
     incrementStats: vi.fn().mockResolvedValue(ok(undefined)),
     dequeue: vi.fn().mockResolvedValue(ok([])),

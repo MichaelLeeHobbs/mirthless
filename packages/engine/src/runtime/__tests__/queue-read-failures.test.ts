@@ -25,6 +25,7 @@ function makeStore(overrides: Partial<MessageStore>): MessageStore {
     createConnectorMessage: done, updateConnectorMessageStatus: done, storeContent: done,
     markProcessed: done, enqueue: done, incrementStats: done, release: done,
     loadContent: async (_channel, _message, _destination, type) => ok(type === CONTENT_TYPE.CHANNEL_MAP ? null : 'content'),
+    enqueueBehind: async () => ok(false),
     dequeue: async () => ok([MESSAGE]),
     ...overrides,
   };

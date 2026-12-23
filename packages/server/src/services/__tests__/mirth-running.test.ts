@@ -74,18 +74,20 @@ describe('a destination queue', () => {
   });
 });
 
-describe('a destination queue that does not keep the order here', () => {
-  it('because it sends a new message first is told so, and not that all go in order', () => {
-    const result = writer({ sendFirst: 'true', threadCount: '4', threadAssignmentVariable: 'mrn' });
-    expectWarned(result, 'here the new one is sent at once, ahead of them');
-    expectWarned(result, 'one message at a time, so a busy queue');
-    expectWarned(writer({ sendFirst: 'true' }), 'ahead of them');
-    expect(writer({ sendFirst: 'true', queueEnabled: 'false' }).warnings).toEqual([]);
+describe('a destination queue that tries a new message first', () => {
+  it('holds it back while others wait here too, so nothing is said of the order (D-469)', () => {
+    expect(writer({ sendFirst: 'true' }).warnings).toEqual([]);
+    expectWarned(writer({ sendFirst: 'true', threadCount: '4' }), 'one message at a time, all in order');
   });
 
-  it('because it rotates is not told that all go in order', () => {
-    expectWarned(writer({ rotate: 'true', threadCount: '4' }), 'one message at a time, so a busy queue');
+  it('and rotates is told that the new one is sent ahead of them here', () => {
+    expectWarned(writer({ sendFirst: 'true', rotate: 'true' }), 'the new one is sent at once, ahead of them');
+    expect(writer({ sendFirst: 'true', rotate: 'true', queueEnabled: 'false' }).warnings).toEqual([]);
   });
+});
+
+it('a destination queue that rotates is not told that all go in order', () => {
+  expectWarned(writer({ rotate: 'true', threadCount: '4' }), 'one message at a time, so a busy queue');
 });
 
 describe('a Mirth 3.0 export, which names the groups of settings otherwise', () => {

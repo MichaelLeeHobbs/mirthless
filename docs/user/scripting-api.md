@@ -84,7 +84,7 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
 | `tmp` | object/string | The outbound message being built. Defaults to `msg`. |
 | `rawData` | string | The original raw content string. |
 
-A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, an object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
+A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
 
 ## Maps
 
