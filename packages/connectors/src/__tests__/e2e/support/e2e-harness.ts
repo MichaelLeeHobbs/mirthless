@@ -150,6 +150,14 @@ export function createInMemoryStore(): InMemoryStore {
       if (cm) cm.status = 'QUEUED';
       return ok(undefined);
     },
+    // As MessageService.enqueueBehind.
+    enqueueBehind: async (channelId, messageId, metaDataId) => {
+      const waits = connectorMessages.some((m) => m.channelId === channelId && m.metaDataId === metaDataId
+        && m.messageId < messageId && (m.status === 'QUEUED' || m.status === 'PENDING'));
+      const cm = findConnectorMessage(channelId, messageId, metaDataId);
+      if (waits && cm) cm.status = 'QUEUED';
+      return ok(waits);
+    },
     loadContent: async (channelId, messageId, metaDataId, contentType) => {
       const entry = contents.find(
         (c) => c.channelId === channelId && c.messageId === messageId

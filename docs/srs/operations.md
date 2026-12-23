@@ -88,7 +88,7 @@ In this file, the reference host is one machine with 4 CPU cores and 16 GB of me
 - OPS-HA-02: source: docs/user/capabilities.md "Automatic failover to a standby node"; ROADMAP B2 and v3.0 "Leader election", "Message takeover", "Heartbeat monitoring". No source gives a takeover time; 60 seconds is the drafter's number.
 - OPS-HA-03: source: #308 (leases and fencing; only the node that stored the message may acknowledge it). P1 because it binds whatever failover ships; it adds no promise before OPS-HA-02 does.
 - OPS-HA-04: source: docs/user/capabilities.md "Active-active clustering at no cost"; ROADMAP V6 and v3.0 "Horizontal clustering"; #308. Order within a channel and per patient is a Pipeline rule (ROADMAP B3).
-- OPS-HA-05: source: #307 (most engines stop when the database stops); docs/ops/resource-and-observability.md "Health & Readiness Endpoints" (the database being down is not a reason to restart the process). The 60 seconds is the drafter's number.
+- OPS-HA-05: source: #307 (most engines stop when the database stops); D-477 (a network that goes silent without an error: a statement sent into it fails 60 seconds after its own limit); docs/ops/resource-and-observability.md "Health & Readiness Endpoints" (the database being down is not a reason to restart the process). The 60 seconds is the drafter's number.
 - OPS-HA-06: source: #307 (ideas, not a design).
 - OPS-HA-07: source: ROADMAP v3.0 "Multi-tenancy". Conflict: the same roadmap lists multi-tenancy as undecided (Beyond-Mirth "[DECIDE]"), doc 18 keeps it at "consider" and doc 14 calls it a business decision; the v3.0 line is written out so the owner can answer it.
 

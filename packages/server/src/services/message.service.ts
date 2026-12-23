@@ -279,6 +279,38 @@ export class MessageService {
   }
 
   /**
+   * Queues the message if an earlier one waits for the destination, and says whether it did.
+   * One statement sees each row either QUEUED or PENDING, or finished, whatever the queue consumer
+   * is doing. One that finishes meanwhile makes this one wait for the next poll, no more.
+   */
+  static async enqueueBehind(
+    channelId: string,
+    messageId: number,
+    metaDataId: number,
+  ): Promise<Result<boolean>> {
+    return tryCatch(async () => {
+      const earlier = sql`EXISTS (
+        SELECT 1 FROM connector_messages
+        WHERE channel_id = ${channelId} AND meta_data_id = ${metaDataId}
+          AND status IN ('QUEUED', 'PENDING') AND message_id < ${messageId}
+          AND ${isForItsNumber(channelId)})`;
+      const queued = await db
+        .update(connectorMessages)
+        .set({ status: 'QUEUED' })
+        .where(
+          and(
+            eq(connectorMessages.channelId, channelId),
+            eq(connectorMessages.messageId, messageId),
+            eq(connectorMessages.metaDataId, metaDataId),
+            earlier,
+          ),
+        )
+        .returning({ messageId: connectorMessages.messageId });
+      return queued.length > 0;
+    });
+  }
+
+  /**
    * Rows go QUEUED to PENDING in the same statement, so a concurrent poll cannot dequeue an
    * in-flight message and dispatch it twice. One that is not known to be for the destination stays
    * on the queue. SKIP LOCKED lets consumers claim disjoint batches

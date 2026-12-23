@@ -25,7 +25,7 @@ const ENDED = ((): Buffer => {
   return Buffer.concat([Buffer.from('E'), length, fields]);
 })();
 
-type Break = 'before it arrives' | 'after its commit' | 'as Postgres ends it';
+type Break = 'before it arrives' | 'after its commit' | 'as Postgres ends it' | 'by silence';
 
 /** Between the server and Postgres. `breakNext` breaks the connection of the next such statement, once. */
 class BreakingProxy {
@@ -58,6 +58,7 @@ class BreakingProxy {
   private join(client: Socket): void {
     const database = connect(this.target);
     let end: Buffer | null = null;
+    let silent = false;
     const drop = (): void => { client.destroy(); database.destroy(); };
     for (const socket of [client, database]) {
       this.sockets.add(socket);
@@ -65,10 +66,12 @@ class BreakingProxy {
       socket.on('close', () => { this.sockets.delete(socket); drop(); });
     }
     client.on('data', (sent) => {
+      if (silent) return;
       if (this.next !== null && sent.includes(this.next.statement)) {
         const { when } = this.next;
         this.next = null;
         if (when === 'before it arrives') { drop(); return; }
+        if (when === 'by silence') { silent = true; return; }
         // Later than the answer, so that one who takes the connection again at once is sure to lose it.
         if (when === 'as Postgres ends it') { client.write(ENDED); setTimeout(drop, 100); return; }
         end = Buffer.alloc(0);
@@ -221,6 +224,43 @@ describeIntegration('A change that gets no answer from the database (#683, #685,
     await expect(mods.db.transaction(() => Promise.reject(new Error('undone')))).rejects.toThrow('Failed query (57P01)');
 
     expect((await mods.pool.query('SELECT 1 AS served')).rows).toEqual([{ served: 1 }]);
+  });
+
+  it('a transaction whose statement gets no answer fails after the limit, once, and leaves its place in the pool (#704)', async () => {
+    const LIMIT_MS = 1_000;
+    const { default: pg } = await import('pg');
+    const { closeUnanswered } = await import('../../src/lib/unanswered-statement.js');
+    const { drizzle } = await import('drizzle-orm/node-postgres');
+    const { sql } = await import('drizzle-orm');
+    const pool = new pg.Pool({ connectionString: mods.pool.options.connectionString, max: 1 });
+    closeUnanswered(pool, LIMIT_MS);
+    try {
+      proxy.breakNext('by silence', 'into the silence');
+      const from = performance.now();
+
+      await expect(drizzle(pool).transaction((tx) => tx.execute(sql.raw("SELECT 'into the silence'")))).rejects.toThrow('Failed query');
+
+      expect(performance.now() - from).toBeLessThan(3.5 * LIMIT_MS);
+      expect((await pool.query("SELECT 'served' AS served")).rows).toEqual([{ served: 'served' }]);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it('a statement that takes longer than the limit while a script holds up the event loop keeps its answer (#704)', async () => {
+    const { default: pg } = await import('pg');
+    const { closeUnanswered } = await import('../../src/lib/unanswered-statement.js');
+    const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'], max: 1 });
+    closeUnanswered(pool, 300);
+    try {
+      await pool.query('SELECT 1');
+      const answer = pool.query("SELECT pg_sleep(0.05), 'kept' AS kept");
+      setImmediate(() => { const until = performance.now() + 1_500; while (performance.now() < until) { /* a script */ } });
+
+      expect((await answer).rows).toMatchObject([{ kept: 'kept' }]);
+    } finally {
+      await pool.end();
+    }
   });
 
   it('a connection whose transaction was committed or rolled back stays in the pool', async () => {

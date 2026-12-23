@@ -42,7 +42,7 @@ Do NOT build features, abstractions, or flexibility that aren't explicitly requi
   - `escapeCsvField` in `core-util` (CSV field escaping with the formula-injection guard; `server/src/lib/csv.ts` re-exports it), and `saveFile` and `saveBlob` in `web/src/lib/download.ts` (a file made in the page, or a Blob the server sent, downloaded).
   - `isBlockedHostname`/`isBlockedAddress` (script `httpFetch`) and `isReservedHostname`/`isReservedAddress` (Test Connection) in `engine/src/sandbox/ssrf.ts`: both SSRF policies, built from one set of ranges.
   - `hashToken` and `matchesTokenHash` in `server/src/lib/token-hash.ts`: how a refresh token or API key secret is stored (SHA-256) and checked (constant time). `hashPassword` and `verifyPassword` in `server/src/lib/password.ts`: a password's bcrypt hash and its check, off the event loop and at most 2 at once (D-324).
-  - `isHostValue`, `thrownText` and `ownString` in `engine/src/sandbox/sandbox-value.ts` (the first two exported from `@galvanigraph/engine`): whether a thrown value can be read without running a script's getters or Proxy traps, its text when a script may have made it, and its own `message` or `code` (D-329).
+  - `isHostValue`, `thrownText` and `ownString` in `engine/src/sandbox/sandbox-value.ts` (the first two exported from `@galvanigraph/engine`): whether a thrown value can be read without running a script's getters or Proxy traps, its text when a script may have made it, and its own `message` or `code` (D-329). `scriptReturnText` there (exported too): what a script returned, as text, which for a parsed message is its own text and not JSON, or undefined for nothing.
   - `readScriptLog` and `withScriptLogRun` in `core-models/src/scripting/script-log.ts`: what a connector's scripts logged, as it is stored with the message, and that text after another run (D-387). `ScriptRunLog` in `engine/src/sandbox/script-run-log.ts` keeps one run's lines and passes them on; `serverScriptLog` in `server/src/lib/script-log.ts` writes them to the server log while that is on.
   - `isPlainObject` and `errorInfo` in `core-util`. `errorInfo` builds the `{ errMsg, name, stack }` log record for any thrown value, with the `statement` of a failed database statement, which its message leaves out (D-462). So log it whole, never the message alone: lint fails that in a `logger.error` of the server. An error made from the text of another takes it as its `cause`.
   - `restoreFailure` and `logEntryFailure` in `server/src/lib/entry-failure.ts`: the line for one entry that an import or a restore could not write, in an answer that succeeds, and its log line.
@@ -484,3 +484,10 @@ When creating diagrams, use **Mermaid** format with dark-mode-friendly colors.
 
 - CLI on Michael's Windows machine: `"/c/Program Files/GitHub CLI/gh.exe"`. Elsewhere use `gh` from the PATH, or the GitHub tools the session provides.
 - Account: MichaelLeeHobbs
+
+## Factory profile
+
+```
+tracker: github-issues
+host: github MichaelLeeHobbs/mirthless
+```

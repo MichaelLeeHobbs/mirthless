@@ -6,6 +6,7 @@ import { config } from '../config/index.js';
 import * as schema from '../db/schema/index.js';
 import logger from './logger.js';
 import './query-error.js';
+import { closeUnanswered } from './unanswered-statement.js';
 
 /** Verifies the server certificate unless explicitly opted out: the link carries PHI. */
 export function buildDbSslConfig(): false | { rejectUnauthorized: boolean; ca?: string } {
@@ -19,16 +20,21 @@ export function buildDbSslConfig(): false | { rejectUnauthorized: boolean; ca?: 
 /** Finds a connection whose network path went silent while it is idle or waits for an answer: no error comes, and it would keep its place in the pool (#704). */
 export const DB_KEEP_ALIVE = { keepAlive: true, keepAliveInitialDelayMillis: 10_000 } as const;
 
-/**
- * How much longer than Postgres's own limit this side waits. More than a script can hold up the event loop:
- * an answer that came meanwhile would be taken for none.
- */
+/** How much longer than Postgres's own limit this side waits, so that a slow statement fails with Postgres's error. */
 const NO_ANSWER_MARGIN_MS = 60_000;
 
 /**
+ * Postgres keeps the statement timeout, so one on this side ends the wait of a statement that was sent into a
+ * silent network, which no keepalive finds (D-477). Null when statements have no limit.
+ */
+export function answerLimitMs(): number | null {
+  const limit = config.DATABASE_STATEMENT_TIMEOUT_MS;
+  return limit > 0 ? Math.min(limit + NO_ANSWER_MARGIN_MS, MAX_TIMER_DELAY_MS) : null;
+}
+
+/**
  * Without a statement timeout a query stuck behind a lock holds its connection
- * for good, and a pool's worth of those stops the server. Postgres keeps that limit, so one on this side ends
- * the wait of a statement that was sent into a silent network, which no keepalive finds (D-477).
+ * for good, and a pool's worth of those stops the server.
  */
 export function buildPoolConfig(): pg.PoolConfig {
   return {
@@ -41,16 +47,15 @@ export function buildPoolConfig(): pg.PoolConfig {
     // JIT goes by the estimated cost, which grows with the number of channel partitions, and compiling
     // took longer than the statement (D-435).
     options: '-c jit=off',
-    ...(config.DATABASE_STATEMENT_TIMEOUT_MS > 0 ? {
-      statement_timeout: config.DATABASE_STATEMENT_TIMEOUT_MS,
-      query_timeout: Math.min(config.DATABASE_STATEMENT_TIMEOUT_MS + NO_ANSWER_MARGIN_MS, MAX_TIMER_DELAY_MS),
-    } : {}),
+    ...(config.DATABASE_STATEMENT_TIMEOUT_MS > 0 ? { statement_timeout: config.DATABASE_STATEMENT_TIMEOUT_MS } : {}),
   };
 }
 
 const pool = new pg.Pool(buildPoolConfig());
 
 surviveConnectionLoss(pool, logger);
+const answerLimit = answerLimitMs();
+if (answerLimit !== null) closeUnanswered(pool, answerLimit);
 
 export { pool };
 
