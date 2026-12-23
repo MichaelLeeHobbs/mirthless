@@ -1157,7 +1157,7 @@ function databaseWarnings(propsNode: Record<string, unknown>, vendor: unknown, c
 }
 
 /** Mirth's Database Reader update modes: 1 never, 2 once after all rows, 3 after each row. */
-const DB_UPDATE_MODE: Readonly<Record<string, string>> = { '1': 'NEVER', '2': 'ALWAYS', '3': 'ON_SUCCESS' };
+const DB_UPDATE_MODE: Readonly<Record<string, string>> = { '1': 'NEVER', '2': 'ONCE', '3': 'ON_SUCCESS' };
 
 /**
  * The vendor is the URL's scheme (MariaDB speaks MySQL's protocol). One with no driver here

@@ -58,6 +58,7 @@ const PAGES = {
   'source-kafka': { url: '/channels/c8', click: 'Source' },
   'destination-amqp': { url: '/channels/c8', click: 'Destinations' },
   'source-javascript': { url: '/channels/c9', click: 'Source' },
+  'source-database': { url: '/channels/c10', click: 'Source', scrollTo: 'Query' },
   'source-response': { url: '/channels/c4', click: 'Source', scrollTo: 'Response Settings' },
   'source-response-destination': { url: '/channels/c9', click: 'Source', scrollTo: 'Response Settings' },
   // The destination the channel answers from is removed: said there, and at the choice (#711).

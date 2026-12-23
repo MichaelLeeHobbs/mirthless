@@ -15,8 +15,8 @@ import {
 export const DATABASE_VENDORS = ['postgresql', 'mysql'] as const;
 export type DatabaseVendor = (typeof DATABASE_VENDORS)[number];
 
-/** When the source runs its update query: never, after every row, or after each row the pipeline recorded. */
-export const DATABASE_UPDATE_MODES = ['NEVER', 'ALWAYS', 'ON_SUCCESS'] as const;
+/** When the source runs its update query: never, after every row, after each row the pipeline recorded, or once after a poll that recorded every row. */
+export const DATABASE_UPDATE_MODES = ['NEVER', 'ALWAYS', 'ON_SUCCESS', 'ONCE'] as const;
 
 export const DATABASE_ROW_FORMATS = ['JSON'] as const;
 

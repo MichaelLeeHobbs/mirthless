@@ -13,6 +13,13 @@ import { getStr, getNum, propertyUpdaters } from '../common/connector-properties
 import { defaultDatabasePort, DATABASE_UPDATE_MODES, DATABASE_ROW_FORMATS } from '@galvanigraph/core-models';
 import { DatabaseVendorField, MysqlServerKeyField, databaseVendor } from '../common/DatabaseVendorField.js';
 
+const UPDATE_MODE_HELP: Readonly<Record<string, string>> = {
+  NEVER: 'The UPDATE query does not run, so every poll reads the same rows again unless the SELECT leaves them out',
+  ALWAYS: 'Runs after each row, also when its message could not be stored',
+  ON_SUCCESS: 'Runs after each row whose message was stored',
+  ONCE: 'Runs once per poll, after every row was stored. It marks all rows together, so it cannot name a column, and a row it marks that the SELECT did not return is never sent. ON_SUCCESS with the row\'s key is safer',
+} satisfies Record<(typeof DATABASE_UPDATE_MODES)[number], string>;
+
 export function DatabaseSourceForm({ properties, onChange }: SourceConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
 
@@ -144,6 +151,7 @@ export function DatabaseSourceForm({ properties, onChange }: SourceConnectorForm
           label="Update Mode"
           value={getStr(properties, 'updateMode', 'NEVER')}
           onChange={handleText('updateMode')}
+          helperText={UPDATE_MODE_HELP[getStr(properties, 'updateMode', 'NEVER')]}
           select
           fullWidth
           sx={{ mb: 2 }}

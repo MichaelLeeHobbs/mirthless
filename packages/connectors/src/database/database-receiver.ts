@@ -1,10 +1,12 @@
 import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure, variableNames } from '../base.js';
-import { toPoolConfig, type DatabasePool, type TxQuery } from './connection-pool.js';
-import { appendLockClause, unheldRowsReason, withSkippedRows } from './lock-clause.js';
+import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type ReadingTx, type TxQuery } from './connection-pool.js';
+import { appendLockClause, skipsLockedRows, unheldRowsReason, withSkippedRows } from './lock-clause.js';
 import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
+import { isRefusedStatement } from './refused-statement.js';
+import { SentRows } from './sent-rows.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
 import { namesNotInRow, updateValues, type RowVariables } from './update-values.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
@@ -14,6 +16,8 @@ const UPDATE_MODE = {
   NEVER: 'NEVER',
   ALWAYS: 'ALWAYS',
   ON_SUCCESS: 'ON_SUCCESS',
+  /** One statement for all rows, after a poll that sent every row there is: Mirth's "Once" (D-518). */
+  ONCE: 'ONCE',
 } as const;
 type UpdateMode = typeof UPDATE_MODE[keyof typeof UPDATE_MODE];
 
@@ -22,6 +26,7 @@ const ROW_FORMAT = {
 } as const;
 type RowFormat = typeof ROW_FORMAT[keyof typeof ROW_FORMAT];
 
+/** Not for ONCE, which reads on: its statement marks the rows that are left too. */
 export const MAX_ROWS_PER_POLL = 1_000;
 
 export interface DatabaseReceiverConfig {
@@ -51,6 +56,11 @@ function isWriteRefused(error: Error): boolean {
   const { code } = error as { readonly code?: unknown };
   return code === '25006' || code === 'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION';
 }
+
+const CHANGED_AGAIN = 'Rows changed twice while they were sent, so updateQuery marked none, and the next poll sends the changed ones again. If the channel itself writes to these rows, leave the columns it writes out of selectQuery';
+const COMMIT_UNANSWERED = 'The database did not answer the commit after updateQuery, so the rows may be marked or not. The next poll sends those that are not';
+
+const isConflict = (result: Result<void>): boolean => !result.ok && (result.error as { readonly code?: unknown }).code === SNAPSHOT_CONFLICT;
 
 /** For an alert: a database's text can quote a value of a row. */
 function withoutText(error: Error): Error {
@@ -92,6 +102,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   /** The poll cycle in flight, of this session or of one that was halted; there is never a second. */
   private cycle: { readonly session: Session; readonly ended: Promise<void> } | null = null;
   private readonly unmarked = new UnmarkedRows();
+  private readonly sent = new SentRows();
   private readonly claimQuery: string;
   /** What marking a row needs, from the row or its message. */
   private readonly updateNames: readonly string[];
@@ -134,8 +145,20 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       if (this.config.updateMode !== UPDATE_MODE.NEVER && !this.config.updateQuery) {
         throw new Error('Update query is required when updateMode is not NEVER');
       }
+      this.refuseLostRows();
       this.warnIfRowsUnheld();
     });
+  }
+
+  private refuseLostRows(): void {
+    if (this.config.updateMode !== UPDATE_MODE.ONCE) return;
+    if (this.updateNames.length > 0) {
+      const names = this.updateNames.map((name) => `\${${name}}`).join(', ');
+      throw new Error(`updateQuery names ${names}, and with updateMode ONCE it runs once for all rows, so there is no row or message to take a value from. Write the value or a function of the database, or use ON_SUCCESS`);
+    }
+    if (skipsLockedRows(this.config.selectQuery, this.vendor)) {
+      throw new Error('selectQuery has SKIP LOCKED, and with updateMode ONCE updateQuery would mark the rows it skips, which are never sent. Take SKIP LOCKED out, or use ON_SUCCESS');
+    }
   }
 
   /**
@@ -143,7 +166,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
    * such queries. The query is not logged: it can hold values of rows.
    */
   private warnIfRowsUnheld(): void {
-    if (this.config.updateMode === UPDATE_MODE.NEVER) return;
+    if (this.config.updateMode === UPDATE_MODE.NEVER || this.config.updateMode === UPDATE_MODE.ONCE) return;
     let why: string | null;
     try {
       why = unheldRowsReason(this.config.selectQuery, this.vendor);
@@ -227,6 +250,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     await this.connect(session);
     if (!session.live) return;
     if (this.config.updateMode === UPDATE_MODE.NEVER) await this.pollNoAck(session);
+    else if (this.config.updateMode === UPDATE_MODE.ONCE) await this.pollOnce(session);
     else await this.pollWithClaim(session);
   }
 
@@ -269,6 +293,53 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       if (!session.live) return;
       await this.dispatchRow(session, { row, content: JSON.stringify(row) });
     }
+  }
+
+  /** A row that was changed during the poll stops the statement on PostgreSQL. The second try sends only what is new. */
+  private async pollOnce(session: Session): Promise<void> {
+    let result = await this.sendAllThenMark(session);
+    if (isConflict(result)) result = await this.sendAllThenMark(session);
+    if (result.ok) {
+      this.reportHealth(session, null);
+      return;
+    }
+    const failure = isConflict(result) ? new Error(CHANGED_AGAIN, { cause: result.error }) : result.error;
+    this.logger.error({ ...errorInfo(failure), database: this.config.database }, 'Database poll failed before its rows were marked');
+    this.reportHealth(session, failure);
+  }
+
+  private async sendAllThenMark(session: Session): Promise<Result<void>> {
+    this.sent.beginPoll();
+    let committing = false;
+    const result = await session.pool.readingTransaction(async (tx) => {
+      if (!await this.sendAll(session, tx)) return;
+      await tx.query(this.config.updateQuery, []);
+      committing = true;
+    });
+    if (!committing || (!result.ok && isRefusedStatement(result.error, this.vendor))) return result;
+    // Also without an answer to the commit: a marked row that comes back must not count as sent.
+    this.sent.clear();
+    return result.ok ? result : { ok: false, value: null, error: stderr(new Error(COMMIT_UNANSWERED, { cause: result.error })) };
+  }
+
+  /** Whether there are rows to mark: only when the pipeline has every one the query returned. */
+  private async sendAll(session: Session, tx: ReadingTx): Promise<boolean> {
+    let rows = 0;
+    let missed = 0;
+    for await (const batch of tx.batches(this.config.selectQuery)) {
+      for (const row of batch) {
+        if (!session.live) return false;
+        rows += 1;
+        const content = JSON.stringify(row);
+        const key = rowKey(content);
+        if (this.sent.take(key)) continue;
+        if ((await this.dispatchRow(session, { row, content })).recorded) this.sent.add(key);
+        else missed += 1;
+      }
+    }
+    this.sent.readToEnd();
+    if (missed > 0) throw new Error(`${String(missed)} of ${String(rows)} rows could not be recorded, so updateQuery did not run`);
+    return rows > 0;
   }
 
   /**
