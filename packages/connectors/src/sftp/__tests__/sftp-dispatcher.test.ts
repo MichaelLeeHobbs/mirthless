@@ -301,6 +301,15 @@ describe('a send that cannot tell how its last step ended', () => {
     expect(result.value?.errorMessage).toBe('Permission denied; the server refused the temporary file or its rename: turn tempFileEnabled off if it allows none');
   });
 
+  it.each<[string, (client: SftpClient) => SftpClient]>([
+    ['the server refuses the folder', (client) => ({ ...client, mkdir: () => Promise.reject(Object.assign(new Error('Permission denied'), { code: 3 })) })],
+    ['the client says that the connection is lost', (client) => ({ ...client, put: () => Promise.reject(Object.assign(new Error('Connection lost'), { code: 7 })) })],
+  ])('CPI-DST-22: is not an answer to the message when %s (#768)', async (_what, change) => {
+    const d = new SftpDispatcher(makeConfig(), () => change(makeMockSftpClient(new RemoteState())));
+    await d.onStart();
+    expect((await d.send(makeMessage(), makeSignal())).ok).toBe(false);
+  });
+
   it('touches no file when it is given up during the rename of the existing one', async () => {
     vi.useFakeTimers();
     const state = new RemoteState();

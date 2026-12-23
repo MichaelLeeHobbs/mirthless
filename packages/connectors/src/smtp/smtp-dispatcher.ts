@@ -93,16 +93,17 @@ function allRefused(err: unknown): ConnectorResponse | null {
   };
 }
 
-/** Steps of the message itself; a refused greeting or login comes before them. */
-const MESSAGE_COMMANDS: readonly unknown[] = ['MAIL FROM', 'RCPT TO', 'DATA'];
-/** The server is closing (421), or wants a login first (530). */
-const NOT_ABOUT_THE_MESSAGE: readonly number[] = [421, 530];
+/** Steps of the message itself; a refused greeting or login comes before them. {@link allRefused} has the recipients. */
+const MESSAGE_COMMANDS: readonly unknown[] = ['MAIL FROM', 'DATA'];
+/** Below it, a reply says that the server cannot take an email now, as for a full disk, and nothing of this one. */
+const FIRST_PERMANENT_REPLY = 500;
+const LOGIN_REQUIRED = 530;
 
 /** The mail server's answer that it does not take this message, or null for any other failure. */
 function refusedMail(err: unknown): RefusedError | null {
   if (!(err instanceof Error) || !('responseCode' in err) || !('command' in err)) return null;
   const { responseCode, command } = err;
-  if (typeof responseCode !== 'number' || NOT_ABOUT_THE_MESSAGE.includes(responseCode) || !MESSAGE_COMMANDS.includes(command)) return null;
+  if (typeof responseCode !== 'number' || responseCode < FIRST_PERMANENT_REPLY || responseCode === LOGIN_REQUIRED || !MESSAGE_COMMANDS.includes(command)) return null;
   return new RefusedError(err.message, { cause: err });
 }
 

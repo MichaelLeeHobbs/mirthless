@@ -307,7 +307,6 @@ describe('SmtpDispatcher.send', () => {
 
   it.each([
     ['the content', { code: 'EMESSAGE', responseCode: 554, command: 'DATA' }],
-    ['the content for now', { code: 'EMESSAGE', responseCode: 451, command: 'DATA' }],
     ['the sender', { code: 'EENVELOPE', responseCode: 553, command: 'MAIL FROM' }],
   ])('CPI-DST-22: gives a refusal of %s as the answer of the mail server (#768)', async (_what, props) => {
     const result = await failingWith(props);
@@ -317,7 +316,8 @@ describe('SmtpDispatcher.send', () => {
   it.each([
     ['a failed login', { code: 'EAUTH', responseCode: 535, command: 'AUTH PLAIN' }],
     ['a login that the server wants first', { code: 'EENVELOPE', responseCode: 530, command: 'MAIL FROM' }],
-    ['a server that is closing', { code: 'EENVELOPE', responseCode: 421, command: 'MAIL FROM' }],
+    ['a server that is closing', { code: 'ECONNECTION', responseCode: 421, command: 'CONN' }],
+    ['a server whose disk is full', { code: 'EMESSAGE', responseCode: 452, command: 'DATA' }],
     ['a refused greeting', { code: 'EPROTOCOL', responseCode: 554, command: 'CONN' }],
     ['a connection lost during the content', { code: 'ECONNECTION', command: 'DATA' }],
   ])('CPI-DST-22: does not take %s for an answer to the message (#768)', async (_what, props) => {

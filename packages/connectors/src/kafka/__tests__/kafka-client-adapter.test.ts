@@ -21,9 +21,13 @@ const lib = vi.hoisted(() => ({
   adminClosed: 0,
 }));
 
-vi.mock('@platformatic/kafka', async () => {
+vi.mock('@platformatic/kafka', async (importOriginal) => {
   const { EventEmitter } = await import('node:events');
+  const { findErrorBy, MultipleErrors, ProtocolError } = await importOriginal<typeof import('@platformatic/kafka')>();
   return {
+    findErrorBy,
+    MultipleErrors,
+    ProtocolError,
     ProduceAcks: { ALL: -1, NO_RESPONSE: 0, LEADER: 1 },
     // An EventEmitter like the real one: an 'error' nobody listens for throws.
     Consumer: class extends EventEmitter {
@@ -57,6 +61,7 @@ vi.mock('@platformatic/kafka', async () => {
   };
 });
 
+const { MultipleErrors, ProtocolError } = await import('@platformatic/kafka');
 const { subscribeKafka, createKafkaProducer, testKafkaConnection } = await import('../kafka-client.js');
 
 const connection = { brokers: 'k1:9092', clientId: 'galvanigraph', saslMechanism: 'NONE' as const, saslUsername: '', saslPassword: '' };
@@ -184,14 +189,12 @@ describe('createKafkaProducer', () => {
       .rejects.toThrow('Producing messages failed. NOT_ENOUGH_REPLICAS');
   });
 
-  const brokerSays = (apiId: string): Error => Object.assign(new Error('Producing messages failed.'), {
-    errors: [Object.assign(new Error('Request failed.'), { cause: Object.assign(new Error(`${apiId} from the broker`), { apiId }) })],
-  });
+  const brokerSays = (apiId: string): Error => new MultipleErrors('Producing messages failed.', [new MultipleErrors('Request failed.', [new ProtocolError(apiId)])]);
   const sendOne = (): Promise<unknown> => createKafkaProducer(connection).send({ topic: 't', key: undefined, value: Buffer.from('x'), headers: {} });
 
   it.each(['MESSAGE_TOO_LARGE', 'RECORD_LIST_TOO_LARGE', 'INVALID_RECORD', 'INVALID_TIMESTAMP'])('CPI-DST-22: fails a record that the broker does not take (%s) with its refusal (#768)', async (apiId) => {
     lib.sendError = brokerSays(apiId);
-    await expect(sendOne()).rejects.toMatchObject({ isRefused: true, message: expect.stringContaining(`${apiId} from the broker`) as string });
+    await expect(sendOne()).rejects.toMatchObject({ isRefused: true, message: expect.stringMatching(/^Producing messages failed\. ./) as string });
   });
 
   it.each(['NOT_ENOUGH_REPLICAS', 'TOPIC_AUTHORIZATION_FAILED', 'UNKNOWN_TOPIC_OR_PARTITION', 'REQUEST_TIMED_OUT'])('CPI-DST-22: does not take %s for an answer to the record (#768)', async (apiId) => {

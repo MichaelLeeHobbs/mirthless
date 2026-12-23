@@ -64,7 +64,7 @@ describeMysql('DATABASE on a real MySQL', () => {
   });
 
   afterAll(async () => {
-    await sql(`DROP TABLE IF EXISTS ${TABLE}`);
+    await sql(`DROP TABLE IF EXISTS ${TABLE}, ${TABLE}_strict`);
     await sql(`DROP PROCEDURE IF EXISTS ${PROCEDURE}`);
     await admin.destroy();
   });
@@ -89,8 +89,12 @@ describeMysql('DATABASE on a real MySQL', () => {
     ['a duplicate key', `INSERT INTO ${TABLE} (id) VALUES (1)`, 'Duplicate entry'],
     ['a missing table', `INSERT INTO ${TABLE}_missing (id) VALUES (1)`, "doesn't exist"],
     ['a column without a value', `INSERT INTO ${TABLE} (done) VALUES (1)`, "doesn't have a default value"],
+    ['a broken check', `INSERT INTO ${TABLE}_strict (id) VALUES (-1)`, 'Check constraint'],
+    ['a value that is not in the list', `INSERT INTO ${TABLE}_strict (id, sex) VALUES (1, 'X')`, 'Data truncated'],
     ['a syntax error', `INSERT INTI ${TABLE} (id) VALUES (1)`, 'syntax'],
   ])('CPI-DST-22: a destination gives %s as the answer of the database (#768)', async (_what, query, reason) => {
+    await sql(`DROP TABLE IF EXISTS ${TABLE}_strict`);
+    await sql(`CREATE TABLE ${TABLE}_strict (id INT PRIMARY KEY CHECK (id > 0), sex ENUM('F', 'M'))`);
     const { host, port, database, user, password } = requireMysql();
     for (const useTransaction of [false, true]) {
       const dispatcher = new DatabaseDispatcher({ vendor: DATABASE_VENDOR.MYSQL, host, port, database, username: user, password, query, useTransaction, returnGeneratedKeys: false });

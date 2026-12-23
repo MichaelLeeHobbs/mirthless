@@ -432,6 +432,8 @@ describe('DatabaseDispatcher', () => {
       ['a missing table', DATABASE_VENDOR.MYSQL, { code: 'ER_NO_SUCH_TABLE', errno: 1146, sqlState: '42S02' }],
       ['a syntax error', DATABASE_VENDOR.MYSQL, { code: 'ER_PARSE_ERROR', errno: 1064, sqlState: '42000' }],
       ['a column without a value', DATABASE_VENDOR.MYSQL, { code: 'ER_NO_DEFAULT_FOR_FIELD', errno: 1364, sqlState: 'HY000' }],
+      ['a broken check', DATABASE_VENDOR.MYSQL, { code: 'ER_CHECK_CONSTRAINT_VIOLATED', errno: 3819, sqlState: 'HY000' }],
+      ['a value that is not in the list', DATABASE_VENDOR.MYSQL, { code: 'WARN_DATA_TRUNCATED', errno: 1265, sqlState: '01000' }],
       ['a signal of a trigger', DATABASE_VENDOR.MYSQL, { code: 'ER_SIGNAL_EXCEPTION', errno: 1644, sqlState: '45000' }],
     ])('CPI-DST-22: gives %s (%s) as the answer of the database', async (_what, vendor, props) => {
       const answered = { status: 'ERROR', content: '', errorMessage: 'refused', answered: true };
