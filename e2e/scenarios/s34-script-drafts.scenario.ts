@@ -7,16 +7,16 @@ import { channelExport, httpSender, tcpListener, tcpSender } from './support/mir
 import { HttpSink, MllpSink, sendMllp } from './support/net.js';
 import { mirthId, scenario } from './support/scenario.js';
 
-const PORT = 16633;
-const EHR_PORT = 16688;
-const API_PORT = 16689;
+const PORT = 16634;
+const EHR_PORT = 16694;
+const API_PORT = 16695;
 const NAME = 'S34 Result Router';
 
 const message = (trigger: string, control: string): string => [
-  `MSH|^~\\&|LAB|SITE33|HUB|V|20261223120000||ORU^${trigger}|${control}|P|2.5`,
+  `MSH|^~\\&|LAB|SITE34|HUB|V|20261223120000||ORU^${trigger}|${control}|P|2.5`,
   'ZBD|INTERNAL|7',
-  'PID|1||9933^^^MRN||doe^JANE||19800102|F',
-  'OBR|1|ACC-033||CBC',
+  'PID|1||9934^^^MRN||doe^JANE||19800102|F',
+  'OBR|1|ACC-034||CBC',
   'OBX|1|NM|WBC||15.1|10*3/uL||H',
   'OBX|2|NM|HGB||13.5|g/dL||N',
   'OBX|3|NM|PLT||610|10*3/uL||H',
@@ -44,7 +44,7 @@ scenario('S34 Scripts as Mirth has them run once their drafts are accepted, and 
   await portal.listen();
   try {
     const { convertResult } = await api.importMirth(channelExport({
-      id: mirthId(33),
+      id: mirthId(34),
       name: NAME,
       source: {
         name: 'sourceConnector', ...tcpListener(PORT), inbound: 'HL7V2',
@@ -74,14 +74,14 @@ scenario('S34 Scripts as Mirth has them run once their drafts are accepted, and 
 
     await expect.poll(() => [ehr.received.length, portal.requests.length]).toEqual([2, 2]);
     expect(ehr.received.map((text) => text.replace(/\r$/, '').split('\r'))).toEqual(['S34A', 'S34C'].map((control) => [
-      `MSH|^~\\&|LAB|SITE33|HUB|V|20261223120000||ORU^R01|${control}|P|2.5`,
-      'PID|1||9933^^^MRN||DOE^JANE||19800102|F',
-      'OBR|1|ACC-033||CBC',
+      `MSH|^~\\&|LAB|SITE34|HUB|V|20261223120000||ORU^R01|${control}|P|2.5`,
+      'PID|1||9934^^^MRN||DOE^JANE||19800102|F',
+      'OBR|1|ACC-034||CBC',
       'OBX|1|NM|WBC||*15.1|10*3/uL||H',
       'OBX|2|NM|HGB||13.5|g/dL||N',
       'OBX|3|NM|PLT||*610|10*3/uL||H',
     ]));
-    expect(portal.requests.map(({ body }) => body)).toEqual(['9933|01/02/1980|2', '9933|01/02/1980|2']);
+    expect(portal.requests.map(({ body }) => body)).toEqual(['9934|01/02/1980|2', '9934|01/02/1980|2']);
   } finally {
     await ehr.close();
     await portal.close();
