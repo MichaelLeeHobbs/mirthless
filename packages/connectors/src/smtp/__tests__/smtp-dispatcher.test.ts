@@ -170,7 +170,7 @@ describe('SmtpDispatcher references to message variables', () => {
 
     expect(result.ok && result.value.status).toBe('SENT');
     expect(transport.sendMail).toHaveBeenCalledWith(expect.objectContaining({
-      to: 'd@example.com', subject: 'For ${patient}', text: '${patient}: HL7 message content',
+      to: ['d@example.com'], subject: 'For ${patient}', text: '${patient}: HL7 message content',
     }));
   });
 });
@@ -335,7 +335,7 @@ describe('SmtpDispatcher.send', () => {
     expect(sendMail).toHaveBeenCalledTimes(1);
     const opts = sendMail.mock.calls[0]?.[0] as SmtpMailOptions;
     expect(opts.from).toBe('sender@example.com');
-    expect(opts.to).toBe('recipient@example.com');
+    expect(opts.to).toEqual(['recipient@example.com']);
     expect(opts.subject).toBe('Alert: ch-1');
     expect(opts.text).toBe('Message: HL7 message content');
     expect(opts.html).toBeUndefined();
@@ -442,6 +442,50 @@ describe('SmtpDispatcher.send', () => {
     expect(opts.attachments?.[1]?.filename).toBe('extra.txt');
   });
 
+  it.each(['cc', 'bcc'] as const)('names a recipient in %s that cannot be read as an address, and one the server refused (#822)', async (field) => {
+    const transport = makeMockTransport({
+      sendMail: vi.fn(async () => ({ messageId: '<id>', accepted: ['recipient@example.com'], rejected: ['gone@example.com'] })),
+    });
+    const dispatcher = new SmtpDispatcher(makeConfig({ [field]: 'lab at example.com, gone@example.com' }), makeFactory(transport));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), makeSignal());
+
+    expect(transport.sendMail).toHaveBeenCalledWith(expect.objectContaining({ [field]: ['gone@example.com'] }));
+    expect(result.value).toEqual({
+      status: 'ERROR',
+      final: true,
+      content: 'messageId=<id>, accepted=recipient@example.com, rejected=gone@example.com, unread=lab at example.com',
+      errorMessage: '1 of 3 recipients cannot be read as an address, and the mail server refused 1. The others got the email, so it is not sent again; the response names each',
+    });
+  });
+
+  it('is tried again when the server refused every recipient it was given, and names the one nobody could read (#822)', async () => {
+    const refused = Object.assign(new Error('all recipients were rejected'), { code: 'EENVELOPE', rejected: ['gone@example.com'] });
+    const transport = makeMockTransport({ sendMail: vi.fn(async () => { throw refused; }) });
+    const dispatcher = new SmtpDispatcher(makeConfig({ to: 'gone@example.com, lab at example.com' }), makeFactory(transport));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), makeSignal());
+
+    expect(result.value).toEqual({
+      status: 'ERROR',
+      content: 'accepted=, rejected=gone@example.com, unread=lab at example.com',
+      errorMessage: 'The mail server refused all 1 recipients, and 1 more cannot be read as an address; the response names each',
+    });
+  });
+
+  it('sends nothing and does not queue an email whose recipients are filled with nothing (#822)', async () => {
+    const transport = makeMockTransport();
+    const dispatcher = new SmtpDispatcher(makeConfig({ to: '${ward}' }), makeFactory(transport));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage({ variables: { ward: '' } }), makeSignal());
+
+    expect(result.value).toMatchObject({ status: 'ERROR', final: true, errorMessage: 'The email has no recipient, so nothing was sent' });
+    expect(transport.sendMail).not.toHaveBeenCalled();
+  });
+
   it('includes cc and bcc when provided', async () => {
     const transport = makeMockTransport();
     const config = makeConfig({ cc: 'cc@test.com', bcc: 'bcc@test.com' });
@@ -452,8 +496,8 @@ describe('SmtpDispatcher.send', () => {
 
     const sendMail = transport.sendMail as ReturnType<typeof vi.fn>;
     const opts = sendMail.mock.calls[0]?.[0] as SmtpMailOptions;
-    expect(opts.cc).toBe('cc@test.com');
-    expect(opts.bcc).toBe('bcc@test.com');
+    expect(opts.cc).toEqual(['cc@test.com']);
+    expect(opts.bcc).toEqual(['bcc@test.com']);
   });
 
   it('closes transport after send', async () => {

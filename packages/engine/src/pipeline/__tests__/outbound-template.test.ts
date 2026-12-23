@@ -184,7 +184,7 @@ describe('a destination transformer with an outbound template', () => {
   it('gives its filter the template as tmp', async () => {
     const filter = await script("return tmp.order !== undefined && msg.get('PID.3') === '4711';");
     const { status, sent } = await run({ destinations: [destination({ scripts: { filter, transformer: await building() }, outboundTemplate: xml })] });
-    expect([status, sent]).toEqual(['SENT', '<order>\n  <id></id>\n</order>']);
+    expect([status, sent]).toEqual(['SENT', xml.content]);
   });
 });
 

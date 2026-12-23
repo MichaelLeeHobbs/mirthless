@@ -201,8 +201,8 @@ export function fhirDispatcherConfig(props: Record<string, unknown>): FhirDispat
 }
 
 export function smtpDispatcherConfig(props: Record<string, unknown>): SmtpDispatcherConfig {
-  const { authUser, authPass, template: _template, ...config } = parseProps('SMTP', smtpDestinationPropertiesSchema, props);
-  return { ...config, ...(authUser ? { auth: { user: authUser, pass: authPass ?? '' } } : {}) };
+  const { authUser, authPass, template: _template, tls: _tls, ...config } = parseWithoutTls('SMTP', smtpDestinationPropertiesSchema, props);
+  return { ...config, ca: readTlsClientOptions(props)?.ca, ...(authUser ? { auth: { user: authUser, pass: authPass ?? '' } } : {}) };
 }
 
 /** A DICOM Listener: schema-checked props, its directories limited to the server's File roots. */
@@ -218,8 +218,8 @@ function dicomDispatcher(props: Record<string, unknown>, env: ConnectorEnvironme
 }
 
 function emailReceiver(props: Record<string, unknown>): EmailReceiver {
-  const { processBatch: _processBatch, ...config } = parseProps('EMAIL', emailSourcePropertiesSchema, props);
-  return new EmailReceiver(config);
+  const { processBatch: _processBatch, tls: _tls, ...config } = parseWithoutTls('EMAIL', emailSourcePropertiesSchema, props);
+  return new EmailReceiver({ ...config, ca: readTlsClientOptions(props)?.ca });
 }
 
 function sftpReceiver(props: Record<string, unknown>): SftpReceiver {

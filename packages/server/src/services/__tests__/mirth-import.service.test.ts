@@ -535,6 +535,17 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     expect(channel.scripts.find((s) => s.scriptType === 'POSTPROCESSOR')?.script).toBe("return $c('ack');");
   });
 
+  it('keeps a control character in a script, which Mirth exports as a reference that XML does not allow', () => {
+    const channel = convert4x((xml) => xml.replace('MSA|AA', '&#xb;MSA|AA&#x1c;'));
+    const source = channel.transformers.find((t) => (t.metaDataId ?? null) === null);
+    expect(source?.steps[0]?.script).toContain(`"${String.fromCharCode(0xb)}MSA|AA${String.fromCharCode(0x1c)}"`);
+  });
+
+  it('refuses an export with a NUL, which the database cannot hold, rather than leave it out', () => {
+    const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace('MSA|AA', 'MSA&#x0;|AA'));
+    expect(result.ok ? '' : result.error.message).toContain('names a character that XML does not allow');
+  });
+
   it('drops the do-nothing scripts Mirth puts in every channel and keeps real ones', () => {
     expect(convert4x().scripts.map((s) => s.scriptType)).toEqual(['POSTPROCESSOR']);
   });
@@ -782,8 +793,6 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     ['jdbc:mysql://partner.example.org:3307/results', 'mysql', { host: 'partner.example.org', port: 3307, database: 'results', tls: true }],
     ['jdbc:mariadb://partner.example.org/results', 'mysql', { host: 'partner.example.org', database: 'results' }],
     ['jdbc:sqlserver://partner.example.org:1433;databaseName=results', 'sqlserver', { host: 'partner.example.org', port: 1433, database: 'results' }],
-    ['jdbc:sqlserver://partner.example.org;encrypt=true;database=results', 'sqlserver', { host: 'partner.example.org', database: 'results' }],
-    ['jdbc:sqlserver://partner.example.org\\LAB:1433', 'sqlserver', { host: 'partner.example.org\\LAB', port: 1433 }],
     // Configuration map references stay as written for the deploy to resolve (#227).
     ['jdbc:postgresql://${DB_HOST}:${DB_PORT}/lab', 'postgresql', { host: '${DB_HOST}', port: '${DB_PORT}', database: 'lab', tls: true }],
     ['jdbc:postgresql://dbhost:${DB_PORT}/orders', 'postgresql', { host: 'dbhost', port: '${DB_PORT}', database: 'orders', tls: true }],

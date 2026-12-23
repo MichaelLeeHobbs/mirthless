@@ -69,7 +69,7 @@ const SOURCE_KEYS: Readonly<Record<SourceConnectorType, ConnectorKeys>> = {
     'port', 'storageDir', 'aeTitle', 'connectionTimeoutMs', 'maxInstanceBytes', 'dispatchMode', 'postAction', 'moveToDirectory', ...SOURCE_COMMON,
   ),
   EMAIL: {
-    deciding: ['host', 'port', 'secure', 'username', 'protocol'],
+    deciding: ['host', 'port', 'secure', 'requireTLS', 'tls', 'username', 'protocol'],
     free: ['folder', 'pollingIntervalMs', 'postAction', 'moveToFolder', 'subjectFilter', ...SOURCE_COMMON],
     credentials: ['password'],
   },
@@ -100,7 +100,7 @@ const DESTINATION_KEYS: Readonly<Record<DestinationConnectorType, ConnectorKeys>
   DATABASE: { ...DATABASE_LOGIN, free: ['query', 'useTransaction', 'returnGeneratedKeys', ...DESTINATION_COMMON] },
   JAVASCRIPT: withoutCredentials('script', 'scriptLanguage', ...DESTINATION_COMMON),
   SMTP: {
-    deciding: ['host', 'port', 'secure', 'requireTLS', 'authUser'],
+    deciding: ['host', 'port', 'secure', 'requireTLS', 'tls', 'authUser'],
     free: ['from', 'to', 'cc', 'bcc', 'subject', 'bodyTemplate', 'contentType', 'attachContent', 'attachments', ...DESTINATION_COMMON],
     credentials: ['authPass'],
   },

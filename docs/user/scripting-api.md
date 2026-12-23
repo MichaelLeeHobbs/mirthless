@@ -105,6 +105,23 @@ A step that cannot set its field fails the message. It never leaves the field ou
 - **XML** keeps the original document's element order, comments, CDATA sections and
   whitespace. Elements you add are appended to their parent; elements you remove are
   dropped. Values are always text, never converted to numbers.
+- **XML references** reach your script as their characters: `Jos&#233;`, `Jos&#xE9;` and
+  `José` are all `José`, and `&amp;` is `&`. Text and attributes you leave alone go out as
+  they were written, `&#233;` included. Those you change are written as characters, with
+  `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` where XML needs them, so give the text
+  itself and not a reference: `&#233;` in your text is sent as those six characters. A
+  message with a reference to a character that XML does not allow, such as `&#0;` or
+  `&#1;`, cannot be read and is stored as ERROR, as in Mirth. White space between two
+  elements (`<b>5</b> <i>mg</i>`, `&#32;` too) is kept but not shown to your script.
+- **XML with a DOCTYPE** is read, but an entity that the DOCTYPE declares is never
+  expanded: a message that uses one is stored as ERROR. Your script does not see the
+  DOCTYPE, and a message it changes keeps it. It is left out when your script replaces the
+  root element with one of another name, because it describes the old one. A message whose
+  DOCTYPE is not before the root element, or does not end clearly, or that has more after a
+  closing tag without an opening one, passes unchanged, and is an ERROR when your script
+  changes it.
+- **XML element names** `constructor`, `prototype` and `__proto__` are not supported: a
+  message with an element of that name is stored as ERROR. Attributes may have them.
 - **JSON** numbers you leave alone are written exactly as they arrived (`1.50` stays `1.50`).
   A number a double cannot hold exactly, such as an integer above 2^53, reaches your script
   as a string so no digit is lost, and goes back out as a number if you leave it at the same
@@ -302,6 +319,21 @@ The message browser shows a stored HL7 message field by field, each with the pat
 
 Of 33 segments, the viewer shows the names of the fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
 
+### Find messages by a value of their own
+
+A channel can keep values of each message, such as the MRN or the accession number, as columns of the message browser. To set one up:
+
+1. Set a map variable in a source transformer step: `$c('mrn', msg.get('PID.3.1'))`. A Mapper step does the same.
+2. In the channel editor, open **Settings** → **Metadata Columns** and add a column: its name (`MRN`), its type, and the name of the variable (`mrn`, not `${mrn}`).
+3. Save and deploy the channel. Messages received from then on have the value once their source transformer has run. Earlier messages do not get it, and neither does one that the source filter dropped or whose source scripts failed: look for those by their content or status.
+
+The message browser then has the column. Select its heading to sort by it; messages without a value come last. Under **Metadata column**, choose it and type the value to find: the whole value, not a part of it, and text with the same upper and lower case.
+
+- The value is the one that the variable has after the source transformer, in the connector map, the channel map or the source map, the first of them that has it. What a destination sets later does not count.
+- A **Number** that is not a number is left out. **True or false** is true for `true`, in upper or lower case, and false for any other value. A **Timestamp** is kept as the variable has it, so it sorts by time only when its text does, as an ISO time or an HL7 timestamp does. A JavaScript `Date` is kept as its ISO time.
+- A value is stored under the name its column had. After a rename, older messages show nothing in the column and are not found by it.
+- The values are stored as readable text, also when the channel encrypts its content, and in every storage mode. They go when the message is deleted.
+
 ### `createACK(originalRaw, ackCode, textMessage?)`
 Builds an HL7 ACK for the original message. `ackCode` is the acknowledgment code
 (e.g. `AA`, `AE`, `AR`); `textMessage` is optional and goes in MSA-3. The ACK swaps the
@@ -360,8 +392,8 @@ Check the number first, and pass `null` for an empty value. A parameter of `dbQu
 ## Data Sources
 
 `dbQuery(dataSourceName, sql, params?)` runs a parameterized query against a **Data Source** —
-a database connection profile an admin defines under **Data Sources** in the admin UI (host,
-port, database, user, password). Credentials live server-side, encrypted at rest; scripts never
+a database connection profile an admin defines under **Data Sources** in the admin UI (database
+type, host, port, database, user, password). The database is PostgreSQL or Microsoft SQL Server. Credentials live server-side, encrypted at rest; scripts never
 see them and can only reach configured sources.
 
 ```js
@@ -370,13 +402,32 @@ const [order] = await dbQuery('reporting-db',
   [accession]);
 ```
 
-- **Parameterized only** — pass values as `params` (`$1, $2, …`); never build SQL by string
-  concatenation.
+- **Parameterized only** — pass values as `params` (`$1, $2, …` for PostgreSQL, `@p1, @p2, …` for
+  SQL Server); never build SQL by string concatenation.
 - **Read-only by default** — a data source rejects writes unless an admin marks it read-write.
 - Bounded by a per-source statement timeout and a max-rows cap (a larger result set fails loud).
 - Dates, times and large numbers come back as text, as they stand in a DATABASE source's message
   ([connector reference](connector-reference.md#database-what-it-does)).
-- PostgreSQL only in v1.
+
+On SQL Server:
+
+```js
+const [order] = await dbQuery('lis-orders',
+  'SELECT TOP (1) id, status FROM orders WHERE accession = @p1 ORDER BY created_at DESC',
+  [accession]);
+```
+
+- The login is a SQL Server login, not a Windows one. For a named instance, the host is `server\INSTANCE`.
+- A read-only data source takes one `SELECT`, which may start with `WITH`. It refuses a stored procedure, several statements and
+  `DECLARE`, also when they only read, and `NEXT VALUE FOR`, `OPENQUERY`, `OPENROWSET` and `OPENDATASOURCE`, which can change
+  something from inside a `SELECT`: mark the data source read-write for those, and give it a login that may do no more
+  than it needs. `FOR JSON` and `FOR XML` go in a subquery: `SELECT (SELECT id FROM orders FOR JSON PATH) AS orders`.
+- A value arrives as text, but for `true` and `false`, and SQL Server converts it to the type of the column it is
+  compared with. Where it must be a whole number, say so: `TOP (CAST(@p1 AS int))`.
+  Bytes go as hex text: `CONVERT(varbinary(max), @p1, 2)`.
+- A parameter that the SQL does not use is an error, so `'@p1'` in quotes is one too.
+- A read-write data source runs a text of several statements without a transaction, unless the text begins and ends one.
+  It returns the rows of the first result.
 
 ## Collections
 
