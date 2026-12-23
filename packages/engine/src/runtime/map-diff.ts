@@ -1,5 +1,5 @@
-// Only the keys a script changed in a map are written back: writing the whole map would
-// overwrite keys another script changed while this one ran, and keep the ones it took away.
+// Only the keys that changed in a copy of a map are written back: writing the whole copy would
+// overwrite keys that changed in the map meanwhile, and keep the ones the copy no longer has.
 
 export interface MapChanges {
   readonly set: ReadonlyArray<readonly [string, unknown]>;

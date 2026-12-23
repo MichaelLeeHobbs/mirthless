@@ -297,11 +297,15 @@ interface RunFor {
   readonly script: string;
 }
 
-interface PipelineMapState {
-  channelMap: Record<string, unknown>;
-  responseMap: Record<string, unknown>;
+/** What the destinations of a chain share. */
+interface ChainMaps {
+  readonly channelMap: Record<string, unknown>;
+  readonly responseMap: Record<string, unknown>;
+}
+
+interface PipelineMapState extends ChainMaps {
   /** Scoped to one connector: the source, or a single destination. */
-  connectorMap: Record<string, unknown>;
+  readonly connectorMap: Record<string, unknown>;
 }
 
 /**
@@ -698,10 +702,9 @@ export class MessageProcessor {
   ): Promise<readonly DestinationResult[]> {
     const { channelId, serverId, dataType } = this.config;
 
-    const processDestination = async (dest: DestinationConfig): Promise<DestinationResult> => {
+    const processDestination = async (dest: DestinationConfig, chainMaps: ChainMaps): Promise<DestinationResult> => {
       const destMaps: PipelineMapState = {
-        channelMap: mapState.channelMap,
-        responseMap: mapState.responseMap,
+        ...chainMaps,
         connectorMap: {},
       };
       let destContent = content;
@@ -798,7 +801,7 @@ export class MessageProcessor {
           this.store.storeContent(channelId, messageId, dest.metaDataId, CONTENT_TYPE.RESPONSE, response.content, 'TEXT'),
         ]);
 
-        mapState.responseMap[dest.name] = { status: response.status, content: response.content };
+        chainMaps.responseMap[dest.name] = { status: response.status, content: response.content };
 
         const responseContent = await this.transformResponse(messageId, dest, response.content, input, signal, destMaps);
 
@@ -829,17 +832,22 @@ export class MessageProcessor {
 
     // Chains run in parallel; destinations within a chain run in order, so a
     // waitForPrevious destination sees the earlier destination's responseMap entry.
+    // Each chain has maps of its own, or a destination would send what one beside it left there (D-511).
     // All of them are waited for when one throws: the message must not read processed while another is being sent.
+    const routed: ChainMaps = { channelMap: { ...mapState.channelMap }, responseMap: { ...mapState.responseMap } };
     const settled = await Promise.allSettled(groupDestinationChains(active).map(async (chain) => {
-      const chainResults: DestinationResult[] = [];
+      const maps: ChainMaps = { channelMap: { ...routed.channelMap }, responseMap: { ...routed.responseMap } };
+      const results: DestinationResult[] = [];
       for (const dest of chain) {
-        chainResults.push(await processDestination(dest));
+        results.push(await processDestination(dest, maps));
       }
-      return chainResults;
+      return { maps, results };
     }));
     return settled.flatMap((chain) => {
       if (chain.status === 'rejected') throw chain.reason;
-      return chain.value;
+      applyMapChanges(mapState.channelMap, routed.channelMap, chain.value.maps.channelMap);
+      applyMapChanges(mapState.responseMap, routed.responseMap, chain.value.maps.responseMap);
+      return chain.value.results;
     });
   }
 
@@ -1083,9 +1091,9 @@ export class MessageProcessor {
     const base = createSandboxContext(parsedMsg, input.rawContent, parsedMsg);
     const gcm = this.config.globalChannelMap;
     const globalMapProxy = this.config.globalMapProxy;
-    // Snapshots of the maps as the script sees them. Only the keys the script
-    // changes are written back, so a slow script cannot overwrite what another
-    // message, or another destination of this one, stored while it was running.
+    // Snapshots of the shared maps as the script sees them. Only the keys the
+    // script changes are written back, so a slow script cannot overwrite what
+    // another message stored while it was running.
     const gcmBefore = gcm?.toRecord();
     const globalBefore = globalMapProxy?.toRecord();
     const context: SandboxContext = {

@@ -35,6 +35,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 | PIPE-RTE-05 | The system shall end a send that has run longer than its destination's limit (CONN-DST-12) and treat it as a failed attempt at that limit, even where its transport cannot be ended; the limit shall be the same for a direct send, a send from the queue and a send after a server stop. | P1 | Test | Proposed |
 | PIPE-RTE-06 | The system shall let a channel set a longest time for one message across all its stages, and when a message passes it shall end the scripts and sends still running for it and show it as error with that reason. | P2 | Test | Proposed |
 | PIPE-RTE-07 | The system shall refuse to hand a message to another channel when it has already been handed from channel to channel 25 times, counting destinations and scripts together, through queues and server stops, and shall show the hand-off that was refused as error. | P1 | Test | Proposed |
+| PIPE-RTE-08 | A destination that is not set to wait for the previous one shall get the channel and response maps as they were when the message was routed, whatever another destination that does not wait for it puts there or takes away; the postprocessor shall get the changes of every destination. | P1 | Test | Proposed |
 
 - PIPE-RTE-01: source: docs/user/capabilities.md "Filter, transform and route messages through a channel" (Yes); docs/design/04-transformer-sandbox.md "Destination Routing Control"; D-238.
 - PIPE-RTE-02: source: docs/design/02-engine.md "Destination Routing"; D-189; docs/user/capabilities.md "Multiple threads per destination queue" (destinations run as parallel chains).
@@ -43,6 +44,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 - PIPE-RTE-05: source: D-212 (connector timeout with a five-minute backstop), and D-492, which keeps the five minutes only where a destination has no timeout setting. Conflict: the code ends a queued or recovered send after 30 seconds whatever the destination's limit, and connector-reference.md "TCP_MLLP as a destination" says a queued message waits at most 30 seconds for a connection; D-212 kept.
 - PIPE-RTE-06: source: ROADMAP "Remaining for v1.0" (overall deadline, review item L23); D-212 says there is none.
 - PIPE-RTE-07: source: the developer's decision of 2026-12-22 on #588 (one count, 25), D-468; D-433 for queues and server stops. A script that catches the refusal decides itself what its message ends as; one that does not makes a JavaScript destination's send a final error.
+- PIPE-RTE-08: source: #724, D-511; Mirth copies both maps for each destination. Where two destinations change one entry, the one further down the list decides, as in Mirth.
 
 ## Answer to the sender (RSP)
 

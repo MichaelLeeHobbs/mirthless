@@ -101,10 +101,15 @@ A delivery after the message was routed gives it `channelMap`, `connectorMap` an
 ## Maps
 
 All maps are plain objects. What a script that ends without an error did to the read/write
-maps is carried to later pipeline stages. Only the entries it changed are, so a destination
-that runs at the same time as another does not undo what that one did. Of the script of
-a JavaScript destination, only changes to the two global maps are carried
+maps is carried to later pipeline stages. Of the script of a JavaScript destination, only
+changes to the two global maps are carried
 ([#728](https://github.com/MichaelLeeHobbs/mirthless/issues/728)).
+
+Destinations that do not wait for each other run at the same time, so, as in Mirth, each starts
+with the channel and response maps as the source left them and does not see what another puts
+there or takes away. A destination that waits for the previous one gets that one's changes. The
+postprocessor gets the changes of all; where two changed the same entry, the destination further
+down the list decides.
 
 - **To take a value away**, delete it (`delete channelMap.x`) or set it to `undefined`
   (`$c('x', undefined)`). It is then gone for every later script and destination, also from
@@ -112,13 +117,13 @@ a JavaScript destination, only changes to the two global maps are carried
   Only that map changes: `$('x')` and a destination's `${x}` still find an `x` in another map.
 - **`NaN`, `Infinity` and a date that is not valid** are text for the next script and in what
   a destination sends: `parseFloat('')` in a map is sent as `NaN`, not as an empty value or as
-  NULL. `isNaN($c('dose'))` still works, but text is never false, so `$c('dose') || 0` gives
-  `'NaN'`. Check a number before you put it in a map.
+  NULL. `isNaN($c('dose'))` still works, but `Number.isNaN($c('dose'))` is false for a text, and
+  `$c('dose') || 0` gives `'NaN'`. Check a number before you put it in a map.
 
 | Global | Access | Scope |
 |---|---|---|
-| `sourceMap` | read-only (frozen) | Writing throws (strict mode); put a value of your own in `channelMap`. Set by the source connector for this message. For one that a script of another channel sent with `routeMessage`, it is `{ connectorType: 'SCRIPT', channelHops }`, whatever the source of this channel is (but always empty in the script of a JavaScript destination); `channelHops` is how many times the message has gone from channel to channel. |
-| `channelMap` | read/write | Shared across all connectors for this message. |
+| `sourceMap` | read-only (frozen) | Changing an entry or replacing the map throws, `$s(key, value)` too; put a value of your own in `channelMap`. (A change inside an object that an entry holds does not throw, and is gone when the script ends.) Set by the source connector for this message. For one that a script of another channel sent with `routeMessage`, it is `{ connectorType: 'SCRIPT', channelHops }`, whatever the source of this channel is (but always empty in the script of a JavaScript destination); `channelHops` is how many times the message has gone from channel to channel. |
+| `channelMap` | read/write | Per message: from the source to every destination and the postprocessor. |
 | `connectorMap` | read/write | Per-destination scope. |
 | `responseMap` | read/write | Response values (available in the postprocessor). |
 | `globalChannelMap` | read/write | Per-channel, persists across messages within a deployment. |

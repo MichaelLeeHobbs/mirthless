@@ -1094,7 +1094,9 @@ An entry of the channel, connector or response map that a later script deleted o
 
 `NaN`, `Infinity` and a date that is not valid became null when the script ended. They are now the text of their name (`NaN`, `Invalid Date`), in the global maps too, and a destination sends that text. Look for scripts that put the result of `parseFloat`, `Number` or `new Date` in a map: a check such as `$c('dose') || 0` in a later script saw null and used 0, and now gets `'NaN'`. Check the number before you store it.
 
-A script that writes to `sourceMap` now fails with an error; the write was lost before. Use `channelMap`.
+Destinations that do not wait for each other no longer share the channel and response maps while they run (D-511). Each starts with them as the source left them, as in Mirth. A destination that reads what an earlier one put there has to wait for the previous one.
+
+A script that changes an entry of `sourceMap`, also with `$s(key, value)`, now fails with an error, and so does `$cfg(key, value)`; the write was lost before. Use `channelMap`.
 
 ## Text in another charset is marked, and read the same on every Node (D-483, D-484, #415, #427)
 

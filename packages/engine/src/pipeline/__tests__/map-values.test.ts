@@ -70,6 +70,7 @@ describe('SCR-API-09: a value that a script takes out of a map', () => {
   });
 
   it('is gone for the later scripts, the later destination and the postprocessor', async () => {
+    const globalChannelMap = new GlobalChannelMap();
     const ran = await run({
       scripts: {
         sourceFilter: { code: "$c('x', 'OLD'); return true;" },
@@ -77,11 +78,12 @@ describe('SCR-API-09: a value that a script takes out of a map', () => {
         postprocessor: { code: "$gc('after', 'x' in channelMap);" },
       },
       destinations: [destination(1, { scripts: { transformer: { code: "$co('seen', 'x' in channelMap);" } } }), destination(2, { waitForPrevious: true })],
-      globalChannelMap: new GlobalChannelMap(),
+      globalChannelMap,
     });
 
     expect(ran.sent.get(1)).toEqual({ seen: false });
     expect(ran.sent.get(2)).not.toHaveProperty('x');
+    expect(globalChannelMap.get('after')).toBe(false);
   });
 
   it('is gone from the connector map and the response map too', async () => {
@@ -113,21 +115,16 @@ describe('SCR-API-09: a value that a script takes out of a map', () => {
     expect(parseStoredVariables(stored(ran, 1, CONTENT_TYPE.CHANNEL_MAP) ?? null)).toEqual({ kept: 1 });
   });
 
-  it('stays away when a slower destination, which started with it, ends later', async () => {
-    let answer: () => void = () => undefined;
-    const answered = new Promise<void>((resolve) => { answer = resolve; });
-    const executor = new VmSandboxExecutor({ httpFetch: async () => { await answered; return { status: 200, statusText: 'OK', headers: {}, body: '' }; } });
+  it('is not in the maps that a later response transformer gets', async () => {
     const ran = await run({
-      scripts: { sourceTransformer: { code: "$c('x', 'OLD'); $c('y', 'OLD');" } },
-      destinations: [
-        destination(1, { scripts: { transformer: { code: "await httpFetch('https://slow.example.org'); $c('slow', true);" } } }),
-        destination(2, { scripts: { transformer: { code: "delete channelMap.x; $c('y', 'NEW');" } } }),
-      ],
-    }, executor, {}, (metaDataId) => { if (metaDataId === 2) answer(); });
+      scripts: { sourceTransformer: { code: "$c('x', 'OLD'); $c('dose', NaN); $r('note', 'OLD');" } },
+      destinations: [destination(1, {
+        queueMode: 'ALWAYS',
+        scripts: { transformer: { code: "delete channelMap.x; $r('note', undefined);" }, responseTransformer: { code: 'return $("x");' }, responseTransformerReads: ['$'] },
+      })],
+    });
 
-    expect([...ran.sent.keys()]).toEqual([2, 1]);
-    expect(ran.sent.get(1)).toMatchObject({ y: 'NEW', slow: true });
-    expect(ran.sent.get(1)).not.toHaveProperty('x');
+    expect(JSON.parse(stored(ran, 1, CONTENT_TYPE.DESTINATION_MAPS) ?? 'null')).toEqual({ channelMap: { dose: 'NaN' }, connectorMap: {}, responseMap: {} });
   });
 
   it('comes back when the script that took it away fails', async () => {
@@ -140,12 +137,68 @@ describe('SCR-API-09: a value that a script takes out of a map', () => {
     expect(ran.sent.get(2)).toEqual({ x: 'OLD' });
   });
 
-  it('cannot be a value of the source map, which refuses the change', async () => {
-    const ran = await run({ scripts: { sourceTransformer: { code: 'delete sourceMap.from;' } } }, undefined, { from: 'LAB' });
+  it.each([
+    ['delete sourceMap.from', "Cannot delete property 'from'"],
+    ["sourceMap.from = 'B'", "Cannot assign to read only property 'from'"],
+    ["$s('from', 'B')", "Cannot assign to read only property 'from'"],
+    ["$s('other', 'B')", 'Cannot add property other'],
+    ['sourceMap = {}', "Cannot assign to read only property 'sourceMap'"],
+    ["$cfg('host', 'B')", "Cannot assign to read only property 'host'"],
+    ['configMap = {}', "Cannot assign to read only property 'configMap'"],
+  ])('cannot be one of a read-only map: %s is an error', async (code, reason) => {
+    const ran = await run({ scripts: { sourceTransformer: { code: `${code};` } }, configMap: { host: 'A' } }, undefined, { from: 'LAB' });
 
     expect(ran.status).toBe('ERROR');
-    expect(stored(ran, 0, CONTENT_TYPE.PROCESSING_ERROR)).toContain("Cannot delete property 'from'");
+    expect(stored(ran, 0, CONTENT_TYPE.PROCESSING_ERROR)).toContain(reason);
     expect(ran.sent.size).toBe(0);
+  });
+
+  it.each(['function () {}', '[1]', "'text'"])('is not taken away by a map replaced by %s, which is an error', async (value) => {
+    const ran = await run({
+      scripts: { sourceTransformer: { code: "$c('x', 'OLD');" } },
+      destinations: [destination(1, { scripts: { transformer: { code: `channelMap = ${value};` } } })],
+    });
+
+    expect(stored(ran, 1, CONTENT_TYPE.PROCESSING_ERROR)).toBe('Script error in destinationTransformer: The script replaced channelMap with a value that is not an object');
+    expect(ran.sent.size).toBe(0);
+  });
+});
+
+describe('PIPE-RTE-08: destinations that do not wait for each other', () => {
+  const READS = "$co('saw', $c('x'));";
+
+  it.each([
+    [READS, 'delete channelMap.x;', { x: 'A', saw: 'A' }, {}],
+    ['delete channelMap.x;', READS, {}, { x: 'A', saw: 'A' }],
+    ["await httpFetch('https://slow.example.org'); $c('x', 'A');", "$c('x', 'B');", { x: 'A' }, { x: 'B' }],
+    ["$c('x', 'B'); $r('note', 1);", "await httpFetch('https://slow.example.org'); $co('saw', $r('Dest 1') === undefined);", { x: 'B', note: 1 }, { x: 'A', saw: true }],
+  ])('each send with their own changes only: %s beside %s', async (first, second, sentFirst, sentSecond) => {
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const executor = new VmSandboxExecutor({ httpFetch: async () => { await answered; return { status: 200, statusText: 'OK', headers: {}, body: '' }; } });
+    const ran = await run({
+      scripts: { sourceTransformer: { code: "$c('x', 'A');" } },
+      destinations: [destination(1, { scripts: { transformer: { code: first } } }), destination(2, { scripts: { transformer: { code: second } } })],
+    }, executor, {}, () => { answer(); });
+
+    expect(Object.fromEntries(ran.sent)).toEqual({ 1: sentFirst, 2: sentSecond });
+  });
+
+  it('leave the changes of each to the postprocessor, the last destination deciding', async () => {
+    const globalChannelMap = new GlobalChannelMap();
+    await run({
+      scripts: {
+        sourceTransformer: { code: "$c('x', 'A'); $c('both', 'A'); $c('kept', 'A');" },
+        postprocessor: { code: "$gc('channel', channelMap); $gc('answers', Object.keys(responseMap));" },
+      },
+      destinations: [
+        destination(1, { scripts: { transformer: { code: "delete channelMap.x; $c('both', 1);" }, responseTransformer: { code: "$c('answered', msg);" } } }),
+        destination(2, { scripts: { transformer: { code: "$c('both', 2);" } } }),
+      ],
+      globalChannelMap,
+    });
+
+    expect(globalChannelMap.toRecord()).toEqual({ channel: { both: 2, kept: 'A', answered: 'ACK' }, answers: ['Dest 1', 'Dest 2'] });
   });
 });
 
@@ -155,6 +208,8 @@ describe('SCR-API-10: a value that JSON would write as null in a map', () => {
     ['Infinity', 'Infinity'],
     ['-Infinity', '-Infinity'],
     ["new Date('?')", 'Invalid Date'],
+    ['new Number(NaN)', 'NaN'],
+    ['Object(Infinity)', 'Infinity'],
   ] as const;
 
   it.each(NAMED)('%s is sent by its name, from the queue too', async (code, name) => {
@@ -193,9 +248,9 @@ describe('SCR-API-10: a value that JSON would write as null in a map', () => {
 
   it('leaves null, a date that is valid and an object of the script\'s own as they are', async () => {
     const ran = await run({
-      scripts: { sourceTransformer: { code: "$c('a', { none: null, when: new Date(0), own: { toJSON() { return null; } } });" } },
+      scripts: { sourceTransformer: { code: "$c('a', { none: null, when: new Date(0), boxed: new Number(5), own: { toJSON() { return null; } } });" } },
     });
 
-    expect(ran.sent.get(1)).toEqual({ a: { none: null, when: '1970-01-01T00:00:00.000Z', own: null } });
+    expect(ran.sent.get(1)).toEqual({ a: { none: null, when: '1970-01-01T00:00:00.000Z', boxed: 5, own: null } });
   });
 });

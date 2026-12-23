@@ -6,7 +6,7 @@
 import * as vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import type { Result } from '@galvanigraph/core-util';
-import { tryCatch } from '@galvanigraph/core-util';
+import { isPlainObject, tryCatch } from '@galvanigraph/core-util';
 import { MAX_SCRIPT_LOG_LATER_LINE_CHARS, MAX_SCRIPT_LOG_LINES, MAX_SCRIPT_LOG_LINE_CHARS, MAX_SCRIPT_LOG_RUN_CHARS, type ScriptLogLevel } from '@galvanigraph/core-models';
 import type { SandboxContext } from './sandbox-context.js';
 import { createBridgeFunctions, isRefusedCall, RefusedCallError, type BridgeDependencies, type BridgeFunctions, type Hl7MessageProxy, type HttpFetchOptions, type CollectionScalar, type CollectionStoreOptions, type CollectionFindOptions, type CollectionUpdateChanges } from './bridge-functions.js';
@@ -476,9 +476,10 @@ globalThis.__build = function (hostDispatch, payload) {
     }
     return { k: 'j', v: v };
   }
-  // What JSON would write as null in a map goes by its name (D-510). A date has been through its
-  // toJSON here, so it is looked up again.
+  // A number or a date that JSON would write as null goes by its name (D-510). JSON unwraps a
+  // Number object only after this, and a date has been through its toJSON, so it is looked up again.
   function named(key, v) {
+    if (v instanceof N) { v = N(v); }
     if (typeof v === 'number') { return finite(v) ? v : S(v); }
     if (v !== null) { return v; }
     var own = this[key];
@@ -540,8 +541,11 @@ globalThis.__build = function (hostDispatch, payload) {
   globalThis.globalChannelMap = payload.globalChannelMap;
   globalThis.globalMap = payload.globalMap;
   globalThis.responseMap = payload.responseMap;
-  globalThis.sourceMap = Object.freeze(payload.sourceMap);
-  globalThis.configMap = Object.freeze(payload.configMap);
+  function readOnly(name, map) {
+    Object.defineProperty(globalThis, name, { value: Object.freeze(map), writable: false, enumerable: true, configurable: false });
+  }
+  readOnly('sourceMap', payload.sourceMap);
+  readOnly('configMap', payload.configMap);
   globalThis.msg = message(payload.msgKind, payload.msgVal);
   globalThis.tmp = message(payload.tmpKind, payload.tmpVal);
   globalThis.logger = {
@@ -571,6 +575,7 @@ globalThis.__build = function (hostDispatch, payload) {
     if (arguments.length >= 2) { globalMap[key] = value; return undefined; }
     return globalMap[key];
   };
+  // $s and $cfg fail on a second argument, as a write to their frozen maps does.
   // Mirth-compatible shortcuts: $c channelMap, $co connectorMap, $s sourceMap,
   // $gc globalChannelMap, $cfg configMap.
   globalThis.$c = function (key, value) {
@@ -581,12 +586,18 @@ globalThis.__build = function (hostDispatch, payload) {
     if (arguments.length >= 2) { connectorMap[key] = value; return undefined; }
     return connectorMap[key];
   };
-  globalThis.$s = function (key) { return sourceMap[key]; };
+  globalThis.$s = function (key, value) {
+    if (arguments.length >= 2) { sourceMap[key] = value; }
+    return sourceMap[key];
+  };
   globalThis.$gc = function (key, value) {
     if (arguments.length >= 2) { globalChannelMap[key] = value; return undefined; }
     return globalChannelMap[key];
   };
-  globalThis.$cfg = function (key) { return configMap[key]; };
+  globalThis.$cfg = function (key, value) {
+    if (arguments.length >= 2) { configMap[key] = value; }
+    return configMap[key];
+  };
   if (payload.bridges.httpFetch) {
     globalThis.httpFetch = async function (url, options) {
       var r = JSON.parse(await io('httpFetch', text(url), json(options, {})));
@@ -671,6 +682,8 @@ interface CollectedResult {
   readonly data: { readonly r: Collected; readonly m: Collected };
   readonly maps: ExecutionResult['mapUpdates'];
 }
+
+const MAP_NAMES = ['channelMap', 'connectorMap', 'globalChannelMap', 'globalMap', 'responseMap'] as const satisfies ReadonlyArray<keyof ExecutionResult['mapUpdates']>;
 
 function restore(state: HostBridgeState, c: Collected): unknown {
   if (c.k === 'u') return undefined;
@@ -817,6 +830,9 @@ function collect(contextObj: vm.Context, options: ExecutionOptions): CollectedRe
   if (typeof out !== 'string') throw new Error('Script result could not be read');
   const parsed = JSON.parse(out) as CollectedResult;
   if (parsed.err !== undefined) throw new Error(parsed.err);
+  for (const name of MAP_NAMES) {
+    if (!isPlainObject(parsed.maps[name])) throw new Error(`The script replaced ${name} with a value that is not an object`);
+  }
   return parsed;
 }
 
