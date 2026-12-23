@@ -58,8 +58,15 @@ A channel script's time limit does not stop every script. One it does not stop h
 - If the database does not answer within 8 seconds, the server is ended without holding the channel, and the channel comes back with the restart. If the script ends by itself meanwhile, the server runs on and the channel with it.
 - The server must run under something that restarts it: `restart: unless-stopped` (the production compose file), Kubernetes, systemd with `Restart=always`. It is ended with SIGKILL (exit code 137).
 - A process cannot end itself as PID 1. The image runs [tini](https://github.com/krallin/tini) as PID 1; another image needs `docker run --init`. The server logs a warning at start when it is PID 1.
-- A liveness probe that restarts the server sooner than the watchdog does loses the hold, and the same message can hang the server again after each restart. Give it a failure window longer than twice your longest script timeout plus 70 seconds (reading a script's result has a limit of the same length).
+- A liveness probe that restarts the server sooner than the watchdog does loses the hold, and the same message can hang the server again, up to 3 times, before it ends in ERROR. Give it a failure window longer than twice your longest script timeout plus 70 seconds (reading a script's result has a limit of the same length).
 - The watchdog is off from when a debugger port is opened until it is closed or the server restarts: a breakpoint looks like a stuck script. The server logs a warning then, and an ERROR when the watchdog's thread stops, which is started again after 10 seconds.
+
+## A message that is there each time the server dies
+
+Crash recovery runs an interrupted message again. When the process has died 3 times while the same message was run, recovery marks it ERROR instead, raises an alert (`SOURCE_CONNECTOR` when it had not been routed, else `DESTINATION_CONNECTOR`) and logs an ERROR line with its number (D-495). A message on a queue ends in the same way, with an alert and the reason on the message but no line in the log, when its send runs scripts: a JavaScript destination, a Channel Writer, or a response transformer. Find out why the server stops before you reprocess or resend it: look at the log before each stop, and at the memory the message's scripts need.
+
+- A stop with SIGTERM or SIGINT is not counted, also when it has to end by force. An uncaught exception, a kill by the watchdog or for memory, and a power failure are.
+- Crash recovery runs a message that was interrupted before alone, so that the channel's other interrupted messages are not counted with it. One that a queue or another channel was working on at that moment is, so more than one can end in ERROR.
 
 ## A send to another channel that a server stop interrupts
 

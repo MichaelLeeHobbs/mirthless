@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
 import { renderDestinationTemplate } from '../destination-template.js';
 import { MessageProcessor } from '../message-processor.js';
@@ -35,6 +36,23 @@ describe('a destination with a template', () => {
     incrementStats: vi.fn().mockResolvedValue(ok(undefined)),
     dequeue: vi.fn().mockResolvedValue(ok([])),
     release: vi.fn().mockResolvedValue(ok(undefined)),
+  });
+
+  it('sends and stores a null a script set, also over a value of a later map, and nothing for an undefined (#411)', async () => {
+    const s = store();
+    const send = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: '' }));
+    const config: PipelineConfig = {
+      channelId: '00000000-0000-0000-0000-000000000011', serverId: 'server-01', dataType: 'RAW',
+      scripts: { sourceTransformer: { code: '$c("middle", null); $c("suffix", undefined); $c("mrn", "M1");' } },
+      destinations: [{ metaDataId: 1, name: 'Table', enabled: true, scripts: { transformer: { code: 'connectorMap["mrn"] = null;' } }, queueMode: 'ON_FAILURE' }],
+    };
+
+    await new MessageProcessor(new VmSandboxExecutor(), s, send, config, DEFAULT_EXECUTION_OPTIONS).processMessage({ rawContent: 'A', sourceMap: {} }, noDeadline());
+
+    const variables = { middle: null, mrn: null };
+    expect(send.mock.calls[0]?.[5]).toStrictEqual(variables);
+    const stored = vi.mocked(s.storeContent).mock.calls.find(([, , metaDataId, type]) => metaDataId === 1 && type === CONTENT_TYPE.CHANNEL_MAP);
+    expect(JSON.parse(String(stored?.[4]))).toStrictEqual(variables);
   });
 
   it('stores and sends the filled template, not the transformed message', async () => {

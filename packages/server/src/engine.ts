@@ -21,6 +21,8 @@ import {
   type RouteMessageResult,
   type RecoveryStore,
   type RedispatchDestinationFn,
+  type ReprocessSourceFn,
+  type RunCounter,
   type StoreFailure,
   type StoreReadFailure,
   type TransformResponse,
@@ -73,6 +75,7 @@ import {
 } from '@galvanigraph/connectors';
 import { AUDIT_ACTION, EVENT_NAME, MESSAGE_STORAGE_MODE, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, destinationTemplate, withScriptLogRun } from '@galvanigraph/core-models';
 import { MessageService, type StoredSourceState } from './services/message.service.js';
+import { RunsUnderWay, type MessageRun } from './lib/runs-under-way.js';
 import { GlobalMapService } from './services/global-map.service.js';
 import { ConfigMapService } from './services/config-map.service.js';
 import { config } from './config/index.js';
@@ -82,7 +85,7 @@ import { DataSourceService } from './services/data-source.service.js';
 import { AlertService, type AlertDetail } from './services/alert.service.js';
 import { EmailService } from './services/email.service.js';
 import { DESTINATION_TLS_RESOLVERS, SOURCE_TLS_RESOLVERS } from './services/connector-tls-resolver.js';
-import { ServiceError } from './lib/service-error.js';
+import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { dataTypeOptionsFrom } from './lib/data-type-options.js';
 import { batchRefusal } from './lib/batch-source.js';
@@ -291,7 +294,8 @@ function refuseUndeployable(channel: ChannelDetail): DataTypeOptions {
   // Fail loud, never silent: a channel that asks for at-rest encryption must
   // not deploy (and store PHI as plaintext) when no key is configured.
   if (channel.encryptData && !isContentEncryptionConfigured()) {
-    throw new Error(
+    throw new ServiceError(
+      'INVALID_INPUT',
       `Channel ${channel.id} has encryptData enabled but CONTENT_ENCRYPTION_KEY is not configured. ` +
       'Refusing to deploy — message content would be stored in plaintext. ' +
       'Set CONTENT_ENCRYPTION_KEY (64 hex chars) or disable encryptData on the channel.',
@@ -301,7 +305,8 @@ function refuseUndeployable(channel: ChannelDetail): DataTypeOptions {
   // Any other storage mode never writes SENT, so every queued message would error on delivery.
   const storageMode = channel.messageStorageMode as MessageStorageMode;
   if (channel.destinations.some((d) => d.queueMode !== 'NEVER') && !storageModeSupportsQueue(storageMode)) {
-    throw new Error(
+    throw new ServiceError(
+      'INVALID_INPUT',
       `Channel ${channel.id} has a queued destination but message storage mode is ${storageMode}, ` +
       'which does not persist the RAW/SENT content required to deliver and recover queued messages. ' +
       `Use ${Object.values(MESSAGE_STORAGE_MODE).filter(storageModeSupportsQueue).join(' or ')} storage, or set every destination queue mode to NEVER.`,
@@ -334,7 +339,7 @@ async function buildConnectors(channel: ChannelDetail): Promise<BuiltConnectors>
   const sourceProperties = resolveSourceTls
     ? withTls(await resolveSourceTls(channel.sourceConnectorProperties), `Channel ${channel.id} source`)
     : channel.sourceConnectorProperties;
-  const source = createSourceConnector(channel.sourceConnectorType, sourceProperties, { ...connectorEnv, noResponse: channel.responseMode === RESPONSE_MODE.NONE }) as SourceConnectorRuntime;
+  const source = refusingSettings(`Channel ${channel.id} source`, () => createSourceConnector(channel.sourceConnectorType, sourceProperties, { ...connectorEnv, noResponse: channel.responseMode === RESPONSE_MODE.NONE }) as SourceConnectorRuntime);
 
   const destinations = new Map<number, DestinationConnectorRuntime>();
   for (const dest of channel.destinations) {
@@ -342,18 +347,36 @@ async function buildConnectors(channel: ChannelDetail): Promise<BuiltConnectors>
     const destProperties = resolveDestTls
       ? withTls(await resolveDestTls(dest.properties), `Channel ${channel.id} destination ${dest.metaDataId}`)
       : dest.properties;
-    destinations.set(dest.metaDataId, createDestinationConnector(dest.connectorType, destProperties, connectorEnv));
+    destinations.set(dest.metaDataId, refusingSettings(`Channel ${channel.id} destination ${dest.metaDataId}`, () => createDestinationConnector(dest.connectorType, destProperties, connectorEnv)));
   }
   return { source, destinations };
 }
 
-function withTls(resolved: Result<Record<string, unknown>>, connector: string): Record<string, unknown> {
-  if (!resolved.ok) throw new Error(`${connector} TLS resolution failed: ${resolved.error.message}`, { cause: resolved.error });
-  return resolved.value;
+/** Building a connector only reads its settings, so whatever it throws is a refusal of them. */
+function refusingSettings<T>(connector: string, build: () => T): T {
+  try {
+    return build();
+  } catch (err: unknown) {
+    throw new ServiceError('INVALID_INPUT', `${connector}: ${err instanceof Error ? err.message : String(err)}`, undefined, { cause: err });
+  }
 }
 
+/** A certificate that is missing or cannot be used is the operator's to fix. A read of one that failed is not, and stays a server error. */
+function withTls(resolved: Result<Record<string, unknown>>, connector: string): Record<string, unknown> {
+  if (resolved.ok) return resolved.value;
+  const { error } = resolved;
+  const message = `${connector} TLS resolution failed: ${error.message}`;
+  throw isServiceError(error) ? new ServiceError(error.code, message, undefined, { cause: error }) : new Error(message, { cause: error });
+}
+
+/**
+ * A connector's deploy check refuses its settings. But one with a file path also looks up every file root, and a
+ * lookup that failed, as on a share that is down, is no fault of the settings and names a root they do not hold.
+ */
 function runtimeNotDeployed(cause: Error): Error {
-  return new Error(`Failed to deploy channel runtime: ${cause.message}`, { cause });
+  const message = `Failed to deploy channel runtime: ${cause.message}`;
+  const lookupFailed = cause.cause instanceof Error && 'syscall' in cause.cause;
+  return lookupFailed ? new Error(message, { cause }) : new ServiceError('INVALID_INPUT', message, undefined, { cause });
 }
 
 export interface BatchRules {
@@ -539,9 +562,13 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
   const mode = config?.messageStorageMode ?? MESSAGE_STORAGE_MODE.DEVELOPMENT;
   const encrypt = config?.encryptData ?? false;
   // Whatever the mode: the hops are counted on from it (#512, #588), and a run again without it can route
-  // the message another way than the send that is not sent again (D-403).
-  const keepsSourceMap = (sourceMap: string): boolean => shouldStoreContent(mode, CONTENT_TYPE.RAW)
-    && (config?.takesFromChannels === true || hopsIn(JSON.parse(sourceMap) as Record<string, unknown>) > 0);
+  // the message another way than the send that is not sent again (D-403). A `charsetError` in it is all that
+  // tells a stored U+FFFD from one that was sent (D-483).
+  const keepsSourceMap = (stored: string): boolean => {
+    if (!shouldStoreContent(mode, CONTENT_TYPE.RAW)) return false;
+    const sourceMap = JSON.parse(stored) as Record<string, unknown>;
+    return config?.takesFromChannels === true || hopsIn(sourceMap) > 0 || Object.hasOwn(sourceMap, 'charsetError');
+  };
   const removesOnCompletion = Boolean(config?.removeContentOnCompletion) || Boolean(config?.removeAttachmentsOnCompletion);
   const removeContent = async (channelId: string, messageId: number): Promise<Result<void>> => {
     const deletes: Promise<Result<void>>[] = [];
@@ -766,6 +793,10 @@ export class EngineManager {
   private readonly working = new Map<string, Set<Promise<void>>>();
   /** The last claim reset of each channel, whichever deployment of it began that. */
   private readonly claimResets = new Map<string, Promise<boolean>>();
+  private readonly runs = new RunsUnderWay(
+    { countRun: (run) => MessageService.countRun(run), giveBackRuns: (given) => MessageService.giveBackRuns(given) },
+    (given, error) => { logger.error({ runs: given, ...errorInfo(error) }, 'Runs that ended by themselves stay counted as interrupted by a server stop'); },
+  );
   private alertChanges = 0;
   private alertsRefreshed = Promise.resolve();
   private alertsRefreshQueued = false;
@@ -1042,6 +1073,9 @@ export class EngineManager {
       await onStoredHops(store, { channelId: channel.id, messageId, metaDataId }, () => processor.transformLaterResponse(messageId, metaDataId, response, signal));
     };
 
+    // A Channel Writer's send runs the scripts of its target.
+    const mayStopServer = ({ metaDataId, connectorType }: (typeof channel.destinations)[number]): boolean =>
+      connectorType === 'JAVASCRIPT' || connectorType === 'CHANNEL' || transformsResponse.has(metaDataId);
     const queueConsumers: QueueConsumer[] = [];
     for (const dest of channel.destinations) {
       if (whyQueueHeld(dest) !== null) continue;
@@ -1058,6 +1092,7 @@ export class EngineManager {
         onStoreFailure: logStoreFailure,
         onReadFailure: logReadFailure,
         transformResponse,
+        runs: mayStopServer(dest) ? this.runCounter(channel.id, dest.metaDataId) : undefined,
         // A source that keeps its input until every destination delivered (DICOM).
         onMessageDelivered: source.onMessageDelivered
           ? (messageId, rawContent) => source.onMessageDelivered?.(rawContent, messageId) ?? Promise.resolve()
@@ -1076,14 +1111,21 @@ export class EngineManager {
       const correlationId = typeof sourceMap?.['correlationId'] === 'string'
         ? sourceMap['correlationId'] as string
         : undefined;
+      let run: MessageRun | undefined;
+      const onStored = (messageId: number): void => {
+        run = { channelId: channel.id, messageId, metaDataId: 0 };
+        this.runs.first(run);
+        hooks?.onStored?.();
+      };
       const result = await processor.processMessage(
-        { rawContent, sourceMap: sourceMap ?? {}, correlationId, received, onStored: hooks?.onStored, handOff: hooks?.handOff },
+        { rawContent, sourceMap: sourceMap ?? {}, correlationId, received, onStored: received ? undefined : onStored, handOff: hooks?.handOff },
         // Aborted by a halt, which cancels the scripts and sends in progress.
         // There is no deadline for the message as a whole: each script is
         // limited by the channel's script timeout and each send by its
         // connector's timeout.
         hooks?.haltSignal ?? runtime.haltSignal,
       );
+      if (run) await this.runs.end(run, true);
       if (!result.ok) return result;
       messagesProcessedTotal.inc();
       // Surface the pipeline's final status so the source connector can build the
@@ -1463,7 +1505,7 @@ export class EngineManager {
       getUnprocessedMessages: async (channelId, afterId, limit) => {
         const r = await MessageService.getUnprocessedMessages(channelId, { afterId, maxId }, limit);
         if (!r.ok) return r;
-        return { ok: true, value: r.value.map((m) => ({ messageId: m.id, channelId: m.channelId })), error: null };
+        return { ok: true, value: r.value.map((m) => ({ messageId: m.id, channelId: m.channelId, interruptedRuns: m.interruptedRuns })), error: null };
       },
       getConnectorMessages: (channelId, messageId) => MessageService.getConnectorMessages(channelId, messageId),
       markProcessed: (channelId, messageId) => MessageService.markProcessed(channelId, messageId),
@@ -1473,19 +1515,24 @@ export class EngineManager {
         messagesProcessedTotal.inc();
         return store.incrementStats(channelId, 0, this.serverId, status === 'SENT' ? 'sent' : 'errored');
       },
+      runsOf: (channelId) => this.recoveryRuns(channelId),
     };
 
     let toldOfUnstored = false;
-    const reprocessSource = async (channelId: string, messageId: number): Promise<Result<void>> => {
+    const reprocessSource: ReprocessSourceFn = async (channelId, messageId, refusal) => {
       const leave = (error: Error): Result<void> => {
         logger.error({ channelId, messageId, ...errorInfo(error) }, 'Crash recovery could not run a message again and left it as it was');
         return { ok: false, value: null, error } as Result<void>;
       };
+      if (refusal !== undefined) {
+        const given = await this.refuseRerun(recovery, messageId, refusal);
+        return given.ok ? { ok: false, value: null, error: new Error(refusal) } as Result<void> : leave(given.error);
+      }
       const raw = await store.loadContent(channelId, messageId, 0, CONTENT_TYPE.RAW);
       if (!raw.ok) return leave(raw.error);
       if (raw.value === null) {
         if (runSignal.aborted) return INTERRUPTED;
-        const given = await this.giveUpUnstored(recovery, messageId);
+        const given = await this.giveUp(recovery, messageId, RAW_NOT_STORED);
         if (!given.ok) return leave(given.error);
         // One for all of them: an alert is sent at most once a minute.
         if (!toldOfUnstored) {
@@ -1510,8 +1557,8 @@ export class EngineManager {
     };
 
     const redispatcher = this.redispatcherFor(recovery);
-    const redispatchDestination: RedispatchDestinationFn = async (channelId, destination) => {
-      const result = await redispatcher.redispatch(destination);
+    const redispatchDestination: RedispatchDestinationFn = async (channelId, destination, refusal) => {
+      const result = await redispatcher.redispatch(destination, refusal);
       if (!result.ok && !runSignal.aborted) {
         const { messageId, metaDataId } = destination;
         logger.error({ channelId, messageId, metaDataId, ...errorInfo(result.error) }, 'Crash recovery left a destination as it was; the next deployment recovers it');
@@ -1534,16 +1581,50 @@ export class EngineManager {
     return !interrupted;
   }
 
-  private async giveUpUnstored({ channel, store }: ChannelRecovery, messageId: number): Promise<Result<void>> {
+  private runCounter(channelId: string, metaDataId: number): RunCounter {
+    return {
+      count: (messageId) => this.runs.count({ channelId, messageId, metaDataId }),
+      end: (messageId, finished) => this.runs.end({ channelId, messageId, metaDataId }, finished),
+    };
+  }
+
+  private recoveryRuns(channelId: string): RunCounter {
+    const runs = this.runCounter(channelId, 0);
+    return {
+      end: runs.end,
+      count: async (messageId) => {
+        const counted = await runs.count(messageId);
+        if (!counted.ok) logger.error({ channelId, messageId, ...errorInfo(counted.error) }, 'Crash recovery could not count a run of a message and left it as it was; the next deployment recovers it');
+        return counted;
+      },
+    };
+  }
+
+  private async refuseRerun(recovery: ChannelRecovery, messageId: number, refusal: string): Promise<Result<void>> {
+    const given = await this.giveUp(recovery, messageId, refusal);
+    if (!given.ok) return given;
+    await recovery.raiseAlert({
+      channelId: recovery.channel.id, errorType: 'SOURCE_CONNECTOR', timestamp: Date.now(),
+      errorMessage: `Crash recovery marked message ${String(messageId)} ERROR: ${refusal}`,
+    });
+    return OK_VOID;
+  }
+
+  /** `asked`: someone stops it, as opposed to a crash. */
+  serverStops(asked: boolean): Promise<void> {
+    return this.runs.serverStops(asked);
+  }
+
+  private async giveUp({ channel, store }: ChannelRecovery, messageId: number, reason: string): Promise<Result<void>> {
     const channelId = channel.id;
     const failed = await MessageService.failUnrouted(channelId, messageId);
     if (!failed.ok) return failed;
     messagesProcessedTotal.inc();
-    logger.error({ channelId, messageId, reason: RAW_NOT_STORED }, 'Crash recovery could not run a message again and marked it ERROR');
+    logger.error({ channelId, messageId, reason }, 'Crash recovery did not run a message again and marked it ERROR');
     const saved = (what: string, write: Promise<Result<unknown>>): Promise<void> =>
       reportUnsaved([write], { channelId, messageId, metaDataId: 0, what }, logStoreFailure);
     await Promise.all([
-      saved('why a message failed', store.storeContent(channelId, messageId, 0, CONTENT_TYPE.PROCESSING_ERROR, RAW_NOT_STORED, 'TEXT')),
+      saved('why a message failed', store.storeContent(channelId, messageId, 0, CONTENT_TYPE.PROCESSING_ERROR, reason, 'TEXT')),
       saved('the count of a failed message', store.incrementStats(channelId, 0, this.serverId, 'errored')),
     ]);
     return OK_VOID;

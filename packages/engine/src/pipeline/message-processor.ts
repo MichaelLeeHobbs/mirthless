@@ -170,7 +170,7 @@ export interface PipelineInput {
   /** A message in the store to run again, left as it was when it was received, instead of creating one. */
   readonly received?: ReceivedMessage | undefined;
   /** Called once a new message is in the store, before any script or destination runs. */
-  readonly onStored?: (() => void) | undefined;
+  readonly onStored?: ((messageId: number) => void) | undefined;
   /** The Channel Writer send this message comes from (D-403). */
   readonly handOff?: HandOff | undefined;
 }
@@ -394,7 +394,7 @@ export class MessageProcessor {
       // polling source would read the same input again and recovery would retry it
       // on every deploy.
       try {
-      input.onStored?.();
+      input.onStored?.(messageId);
       let content = input.rawContent;
 
       const failSource = async (stage: string, errMsg: string, alertText: string): Promise<ProcessedMessage> => {

@@ -42,6 +42,7 @@ export { GlobalMapProxy } from './runtime/global-map-proxy.js';
 export type { GlobalMapStore, GlobalMapRow } from './runtime/global-map-proxy.js';
 export { DestinationRedispatcher, type RedispatchConfig, type RedispatchOutcome } from './runtime/destination-redispatcher.js';
 export { RecoveryManager } from './runtime/recovery-manager.js';
+export type { RunCounter } from './runtime/run-limit.js';
 export type { RecoveryStore, RecoveryResult, UnprocessedMessage, ConnectorMessageRecord, ReprocessSourceFn, RedispatchDestinationFn } from './runtime/recovery-manager.js';
 export { DestinationSet, createDestinationSetProxy } from './pipeline/destination-set.js';
 export { evaluateAlerts } from './alerts/alert-evaluator.js';

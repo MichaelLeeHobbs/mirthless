@@ -737,9 +737,15 @@ WHERE c.inbound_data_type = 'DELIMITED' AND c.deleted_at IS NULL
   AND coalesce(t.inbound_properties->'delimited'->'columnNames', '[]') <> '[]';
 ```
 
+## A database query that names a variable the message lacks is an error (#411)
+
+A DATABASE destination wrote NULL for a `${name}` that the message did not have, and read SENT. It now sends nothing and ends in ERROR, which names the variable (D-485). A field that a message may lack needs a null from a script: `$c('middleName', msg.get('PID.5.3') || null)`.
+
 ## A refused redeploy keeps the channel running (#480)
 
-A redeploy of a running channel used to check only its scripts before it stopped the running version. A destination setting the deploy refused, a configuration map reference that filled a setting with a value it refused, or Delimited or HL7 v2 settings that did not validate stopped and undeployed the channel, and then the redeploy failed. Now the redeploy checks all of these first, with the certificates from the store and each connector's own deploy check, answers with the refusal, and leaves the running channel as it was (D-397). A deploy script that fails and a port the new version cannot open are still found only after the stop, and leave the channel undeployed until it is deployed again or the server restarts.
+A redeploy of a running channel used to check only its scripts before it stopped the running version. A destination setting the deploy refused, a configuration map reference that filled a setting with a value it refused, or Delimited or HL7 v2 settings that did not validate stopped and undeployed the channel, and then the redeploy failed. Now the redeploy checks all of these first, with the certificates from the store and each connector's own deploy check, answers with the refusal, and leaves the running channel as it was (D-397). A deploy script that fails and a port the new version cannot open are still found only after the stop, and the old version is not brought back (D-487). After a deploy script that failed, the channel is undeployed until someone deploys it again; a restart of the server runs the old version. After a port that could not be opened, it is deployed and stopped, with the new version. The answer says which, also when the old version could not be taken down and is left stopped.
+
+A deploy or redeploy that is refused for something you can fix (a connector setting, a certificate that is not in the store, encryption without `CONTENT_ENCRYPTION_KEY`, a queue on a storage mode that keeps too little) now answers 400 with the reason, where it answered 500 without one.
 
 When several things are wrong, the refusal can now name a different one first: the channel's own settings (encryption, queued destinations and storage, the response destination, batch processing, the data type settings) come before its connectors and scripts.
 
@@ -1070,6 +1076,10 @@ With queue mode On Failure a new message now waits behind those on the queue, so
 
 An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode. An HTTP source sent what the first destination was answered as its body, and now sends the status code alone.
 
+## A message that a server stop interrupts 3 times ends in ERROR (D-495, #401)
+
+Crash recovery ran it again at every start. Reprocess it yourself once you know why the server stopped. Migration `0032_interrupted_runs` adds a column to `connector_messages`.
+
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 
 An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose compressed data is damaged, is not stored, and the message is an ERROR: final after a 2xx, retried after any other status. All HTTP and FHIR destinations now send the same way, so a failed send names its cause (`connect ECONNREFUSED ...`) in place of `fetch failed`. See [HTTP](../user/connector-reference.md#http).
@@ -1077,6 +1087,10 @@ An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose c
 ## A send whose address names a missing variable is refused (D-482, #414, #512)
 
 A `${name}` that the message has no value for, in an HTTP or FHIR URL, a query parameter or an email address, is now an ERROR and nothing is sent. No queue retries it, nor one for a Kafka topic, an AMQP routing key or a target channel. A value filled into the path or query of a URL is percent-encoded: take out encoding that a script does itself. See [the connector reference](../user/connector-reference.md#variables-that-decide-where-a-message-goes).
+
+## Text in another charset is marked, and read the same on every Node (D-483, D-484, #415, #427)
+
+A TCP/MLLP, File or SFTP source marks a message with bytes that are not valid in its `charset` (`charsetError` in the source map, a warning in the log). With `ascii`, a byte above 0x7F was read as another letter and is U+FFFD now. An HL7 v2 message that a script changes keeps its trailing empty fields and components, and `getRaw` and `getSegmentString` return them too. On Node 24.13 and earlier, text in KOI8-U, IBM866, Windows-1253, Windows-1255, windows-874 or GBK was read with some wrong characters; it is now read as later versions do.
 
 ## Standard upgrade (Docker)
 

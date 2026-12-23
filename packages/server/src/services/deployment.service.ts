@@ -1,6 +1,6 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { CHANNEL_STATE, EVENT_NAME, SOCKET_EVENT, type ChannelState } from '@galvanigraph/core-models';
-import { ServiceError } from '../lib/service-error.js';
+import { ServiceError, isServiceError } from '../lib/service-error.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { emitToChannelAudience } from '../lib/socket.js';
 import { ChannelService, type ChannelDetail, type ChannelDeployEntry } from './channel.service.js';
@@ -56,6 +56,36 @@ function notRunning(action: 'deployed' | 'redeployed', channelId: string, cause:
   logger.error({ channelId, ...errorInfo(cause) }, `Channel was ${action} but could not start`);
   emitStateChange(channelId, CHANNEL_STATE.STOPPED);
   return new ServiceError('CONFLICT', `Channel was ${action} but is stopped. ${cause.message}`);
+}
+
+/** A redeploy that fails after it began to take the old version down says where that leaves the channel (D-487). */
+function leftOff(channelId: string, where: string, cause: Error): ServiceError {
+  logger.error({ channelId, ...errorInfo(cause) }, 'A redeploy failed after it began to take the old version down');
+  const [code, reason] = isServiceError(cause) ? [cause.code, cause.message] as const : ['INTERNAL', 'the server log has the cause'] as const;
+  return new ServiceError(
+    code,
+    `${where}: ${reason}`,
+    undefined,
+    { cause },
+  );
+}
+
+/** Stop and undeploy the version that is deployed. */
+async function takeDown(channelId: string, context: AuditContext | undefined): Promise<void> {
+  const { runtime } = getDeployed(channelId);
+  const taken = await tryCatch(async () => {
+    const state = runtime.getState();
+    if (state === 'STARTED' || state === 'PAUSED') {
+      const stopResult = await DeploymentService.stop(channelId, context);
+      if (!stopResult.ok) throw stopResult.error;
+    }
+    await undeployRuntime(channelId, context);
+  });
+  if (taken.ok) return;
+  if (runtime.getState() !== 'STOPPED') throw taken.error;
+  // A stop that fails has no state event of its own.
+  emitStateChange(channelId, CHANNEL_STATE.STOPPED);
+  throw leftOff(channelId, 'The channel was not redeployed. Its old version is stopped and receives nothing until you redeploy or start it. Taking it down failed', taken.error);
 }
 
 /**
@@ -280,15 +310,15 @@ export class DeploymentService {
         await engine.checkDeploy({ ...bundle, channel: checked });
         await typeCheckChannel(bundle);
 
-        if (priorState === 'STARTED' || priorState === 'PAUSED') {
-          const stopResult = await DeploymentService.stop(channelId, context);
-          if (!stopResult.ok) throw stopResult.error;
-        }
-        await undeployRuntime(channelId, context);
+        await takeDown(channelId, context);
       }
 
-      const deployed = await deployBundle(bundle, context, { typeCheck: true, record: true, ...(checked === undefined ? {} : { checked }) });
-      return { channelId, state: await restoreState(channelId, priorState, deployed.state, context) };
+      const deployed = await tryCatch(() => deployBundle(bundle, context, { typeCheck: true, record: true, ...(checked === undefined ? {} : { checked }) }));
+      if (!deployed.ok) {
+        if (!existing || engine.getRuntime(channelId)) throw deployed.error;
+        throw leftOff(channelId, 'The channel is now undeployed and receives nothing until you deploy it again; a restart of the server runs the old version. The new version failed to deploy after the old one was taken down', deployed.error);
+      }
+      return { channelId, state: await restoreState(channelId, priorState, deployed.value.state, context) };
     }));
   }
 

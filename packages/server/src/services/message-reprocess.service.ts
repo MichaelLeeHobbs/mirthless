@@ -254,7 +254,7 @@ export class MessageReprocessService {
       await db.transaction(async (tx) => {
         const requeued = await tx
           .update(connectorMessages)
-          .set({ status: 'QUEUED', sendAttempts: 0 })
+          .set({ status: 'QUEUED', sendAttempts: 0, interruptedRuns: 0 })
           .where(and(
             eq(connectorMessages.channelId, channelId),
             eq(connectorMessages.messageId, messageId),

@@ -13,20 +13,23 @@ export const START_TIMEOUT_MS = 60_000;
 /** A script that waits while the table is locked. */
 export const WAITS_FOR_THE_LOCK = "try { await getResource('none'); } catch (e) { /* it has none */ }";
 
-/** Start a server, which redeploys the recorded deployments, and kill it once a script waits for the lock. */
-export async function startAndDie(pool: ServerModules['pool']): Promise<void> {
+/**
+ * Start a server, which redeploys the recorded deployments, and kill it once a script waits for the lock.
+ * With `asked`, someone had asked it to stop, and it did not end in time.
+ */
+export async function startAndDie(pool: ServerModules['pool'], asked = false): Promise<void> {
   const locker = await pool.connect();
   try {
     await locker.query('BEGIN');
     await locker.query('LOCK TABLE resources IN ACCESS EXCLUSIVE MODE');
-    await dieOnceBlocked(pool);
+    await dieOnceBlocked(pool, asked);
   } finally {
     await locker.query('ROLLBACK');
     locker.release();
   }
 }
 
-async function dieOnceBlocked(pool: ServerModules['pool']): Promise<void> {
+async function dieOnceBlocked(pool: ServerModules['pool'], asked: boolean): Promise<void> {
   const child = spawn(process.execPath, ['--import', 'tsx', CHILD], { cwd: SERVER, stdio: 'pipe' });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk: Buffer) => { output += chunk.toString(); });
@@ -34,9 +37,16 @@ async function dieOnceBlocked(pool: ServerModules['pool']): Promise<void> {
     child.once('error', resolve);
     child.once('close', (code, signal) => { resolve(new Error(`The server ended by itself (${String(code ?? signal)}): ${output}`)); });
   });
+  const stopping = new Promise<void>((resolve) => {
+    child.stdout.on('data', () => { if (output.includes('stopping\n')) resolve(); });
+  });
   let early: Error | null;
   try {
     early = await Promise.race([waitForBlocked(pool, 'select %"resources"', START_TIMEOUT_MS).then(() => null), ended]);
+    if (asked && early === null) {
+      child.stdin.write('stop\n');
+      early = await Promise.race([stopping.then(() => null), ended]);
+    }
   } catch (err) {
     throw new Error(`${String(err)}: ${output}`, { cause: err });
   } finally {

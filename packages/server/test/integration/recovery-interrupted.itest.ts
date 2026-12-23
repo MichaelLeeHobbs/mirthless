@@ -3,8 +3,9 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { START_TIMEOUT_MS, startAndDie, WAITS_FOR_THE_LOCK } from './support/killed-server.js';
 
 describeIntegration('A message interrupted again and again (real Postgres, killed processes)', () => {
@@ -14,6 +15,8 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
   let engineMod: typeof import('../../src/engine.js');
   let shutdown: typeof import('../../src/lib/shutdown.js');
   const created: string[] = [];
+  let partner: Awaited<ReturnType<typeof listen>>;
+  let partnerGot = 0;
   const silent = { error: (): void => {} };
 
   beforeAll(async () => {
@@ -22,6 +25,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     deployment = await import('../../src/services/deployment.service.js');
     engineMod = await import('../../src/engine.js');
     shutdown = await import('../../src/lib/shutdown.js');
+    partner = await listen((req, res) => { partnerGot += 1; req.resume(); res.end('filed'); });
   });
 
   afterEach(async () => {
@@ -30,12 +34,13 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
   });
 
   afterAll(async () => {
+    await closeServer(partner?.server);
     if (engineMod) await engineMod.getEngine().dispose();
     await mods?.pool.end();
   });
 
   /** A deployed channel whose script reads the resources table, with the server stopped. */
-  async function stoppedChannel(properties: Record<string, unknown> = {}): Promise<{ readonly id: string; readonly name: string }> {
+  async function stoppedChannel(properties: Record<string, unknown> = {}, overrides: Record<string, unknown> = {}): Promise<{ readonly id: string; readonly name: string }> {
     const channel = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
       name: `itest-401-${randomUUID()}`, enabled: true, properties: { initialState: 'STARTED', ...properties },
       inboundDataType: 'RAW', outboundDataType: 'RAW',
@@ -43,6 +48,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
       responseMode: 'AUTO_AFTER_DESTINATIONS',
       transformers: [{ inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: `${WAITS_FOR_THE_LOCK} msg = 'ran:' + String(msg);` }] }],
       destinations: [{ name: 'Partner', connectorType: 'JAVASCRIPT', properties: { script: "return 'ok';" } }],
+      ...overrides,
     }), actor));
     created.push(channel.id);
     unwrap(await deployment.DeploymentService.deploy(channel.id, actor));
@@ -75,11 +81,24 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     )).rows;
   }
 
-  it.each([1, 3])('is delivered once, as the same message, after %i more', { timeout: 5 * START_TIMEOUT_MS }, async (more) => {
+  async function interruptedRuns(channelId: string): Promise<unknown[]> {
+    return (await mods.pool.query<{ runs: number }>(
+      'SELECT interrupted_runs AS runs FROM connector_messages WHERE channel_id = $1 ORDER BY message_id, meta_data_id', [channelId],
+    )).rows.map((r) => r.runs);
+  }
+
+  const reasonOf = async (channelId: string, messageId: number, metaDataId: number, contentType: 11 | 13): Promise<string | null> =>
+    unwrap(await mods.MessageService.loadContent(channelId, messageId, metaDataId, contentType));
+
+  it.each([
+    ['once more', 1, false],
+    ['three times more by a stop that someone asked for and that did not end in time', 3, true],
+  ])('is delivered once, as the same message, after it was interrupted %s', { timeout: 5 * START_TIMEOUT_MS }, async (_how, more, asked) => {
     const { id } = await stoppedChannel();
     const messageId = await unfinishedMessage(id);
 
-    for (let i = 0; i < more; i += 1) await startAndDie(mods.pool);
+    for (let i = 0; i < more; i += 1) await startAndDie(mods.pool, asked);
+    expect(await interruptedRuns(id)).toEqual([asked ? 0 : more]);
     expect(await restart()).toBeNull();
 
     await vi.waitFor(async () => { expect(await messagesOf(id)).not.toContainEqual(expect.objectContaining({ processed: false })); }, WAIT);
@@ -89,6 +108,81 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     expect(rows.reduce((sum: Record<string, number>, r: Record<string, number>) => ({
       received: sum['received']! + r['received']!, sent: sum['sent']! + r['sent']!, errored: sum['errored']! + r['errored']!,
     }), { received: 0, sent: 0, errored: 0 })).toEqual({ received: 1, sent: 1, errored: 0 });
+  });
+
+  it('PIPE-REC-04: ends in ERROR when the server stopped 3 times in it, and one that waited behind it is delivered', { timeout: 4 * START_TIMEOUT_MS }, async () => {
+    const { id } = await stoppedChannel();
+    const stopsIt = await unfinishedMessage(id);
+    await startAndDie(mods.pool);
+    const waited = await unfinishedMessage(id);
+    await startAndDie(mods.pool);
+    expect(await interruptedRuns(id)).toEqual([2, 0]);
+
+    expect(await restart()).toBeNull();
+
+    await vi.waitFor(async () => { expect(await messagesOf(id)).toEqual([{ id: stopsIt, processed: true }, { id: waited, processed: true }]); }, WAIT);
+    expect(await connectorsOf(id)).toEqual([
+      { message: stopsIt, connector: 0, status: 'ERROR' },
+      { message: waited, connector: 0, status: 'SENT' }, { message: waited, connector: 1, status: 'SENT' },
+    ]);
+    expect(await reasonOf(id, stopsIt, 0, CONTENT_TYPE.PROCESSING_ERROR)).toContain('stopped 3 times');
+  });
+
+  it.each([
+    ['a JavaScript destination', 0, () => ({ connectorType: 'JAVASCRIPT', properties: { script: `${WAITS_FOR_THE_LOCK} return 'ok';` } })],
+    ['a response transformer', 3, () => ({
+      connectorType: 'HTTP', responseTransformer: `${WAITS_FOR_THE_LOCK} return msg;`, properties: { url: partner.base, method: 'POST' },
+    })],
+  ])('PIPE-REC-04: what its queue runs for %s ends in ERROR too, and runs again when a person resends it', { timeout: 5 * START_TIMEOUT_MS }, async (_what, sends, destination) => {
+    const { MessageService } = mods;
+    const { id } = await stoppedChannel({}, { transformers: [], destinations: [{ name: 'Partner', queueMode: 'ALWAYS', ...destination() }] });
+    const { messageId } = unwrap(await MessageService.initializeMessage(id, 'itest', 'Source', [{ metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'order', dataType: 'RAW' }]));
+    unwrap(await MessageService.createConnectorMessage(id, messageId, 1, 'Partner', 'QUEUED'));
+    unwrap(await MessageService.storeContent(id, messageId, 1, CONTENT_TYPE.SENT, 'order', 'RAW'));
+    unwrap(await MessageService.finalizeMessage(id, messageId, 'itest'));
+    const status = async (): Promise<unknown> => unwrap(await MessageService.getConnectorMessages(id, messageId)).find((c) => c.metaDataId === 1)?.status;
+
+    for (let i = 0; i < 3; i += 1) await startAndDie(mods.pool);
+    expect(await interruptedRuns(id)).toEqual([0, 3]);
+    expect(await restart()).toBeNull();
+
+    await vi.waitFor(async () => { expect(await status()).toBe('ERROR'); }, WAIT);
+    expect(await reasonOf(id, messageId, 1, CONTENT_TYPE.ERROR)).toContain('stopped 3 times');
+    expect(partnerGot).toBe(sends);
+
+    const { MessageReprocessService } = await import('../../src/services/message-reprocess.service.js');
+    unwrap(await MessageReprocessService.resendDestination(id, messageId, 1));
+    await vi.waitFor(async () => { expect(await status()).toBe('SENT'); }, WAIT);
+  });
+
+  it('the guard on the scripting page keeps a script that runs again from routing twice', { timeout: 3 * START_TIMEOUT_MS }, async () => {
+    const { MessageService } = mods;
+    const page = readFileSync(new URL('../../../../docs/user/scripting-api.md', import.meta.url), 'utf8');
+    const guard = /^### Routing once[^]*?```js\r?\n([^]*?)```/m.exec(page)![1]!;
+    const target = await stoppedChannel({}, {
+      sourceConnectorType: 'CHANNEL', sourceConnectorProperties: {}, transformers: [],
+      destinations: [{ name: 'Lab', connectorType: 'JAVASCRIPT', properties: { script: "return 'filed';" } }],
+    });
+    const collection = unwrap(await mods.CollectionService.create({ name: 'routed', description: '', indexedFields: ['message', 'target'], defaultTtlSeconds: 3600 }));
+    try {
+      const { id } = await stoppedChannel({}, {
+        transformers: [],
+        destinations: [{ name: 'Partner', connectorType: 'JAVASCRIPT', queueMode: 'ALWAYS', properties: { script: `${guard.replaceAll('Lab Results', target.name)}\n${WAITS_FOR_THE_LOCK} return result.response;` } }],
+      });
+      const { ChannelDependencyService } = await import('../../src/services/channel-dependency.service.js');
+      unwrap(await ChannelDependencyService.setDependencies(id, { dependsOnChannelIds: [target.id] }));
+      const messageId = await unfinishedMessage(id);
+
+      await startAndDie(mods.pool);
+      expect(await messagesOf(target.id)).toHaveLength(1);
+      expect(await restart()).toBeNull();
+
+      await vi.waitFor(async () => { expect(await connectorsOf(id)).toContainEqual({ message: messageId, connector: 1, status: 'SENT' }); }, WAIT);
+      expect(await messagesOf(target.id)).toHaveLength(1);
+      expect(unwrap(await MessageService.loadContent(id, messageId, 1, CONTENT_TYPE.RESPONSE))).toBe('filed');
+    } finally {
+      unwrap(await mods.CollectionService.delete(collection.id));
+    }
   });
 
   it('ends in ERROR at the next start when its raw content is not stored (#416)', async () => {

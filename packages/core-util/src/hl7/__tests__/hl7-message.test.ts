@@ -313,6 +313,35 @@ describe('field repetitions', () => {
   });
 });
 
+describe('a message written back after a change (#415)', () => {
+  const received = ['MSH|^~\\&|LAB|||HOSP|20240101||ADT^A01^|1|P|2.5.1|||', 'PID|1||123^^^MRN^^|A&B&&^C|DOE^JOHN^^^^|||~|', 'PV1|', 'NTE', 'OBX|1|NM|&&^^||~~|'].join('\r');
+
+  it('is as received when nothing changed', () => {
+    expect(Hl7Message.parse(received).toString()).toBe(received);
+  });
+
+  it.each([
+    ['PID.5.1', 'ROE', 'DOE^JOHN^^^^', 'ROE^JOHN^^^^'],
+    ['PV1.2', 'I', 'PV1|', 'PV1||I'],
+    ['PID.3[1].1', '456', '123^^^MRN^^', '456^^^MRN^^'],
+  ])('keeps every empty and trailing part but the one set: %s', (path, value, before, after) => {
+    const msg = Hl7Message.parse(received);
+    msg.set(path, value);
+    expect(msg.toString()).toBe(received.replace(before, after));
+  });
+
+  it('keeps the empty fields before a deleted last one', () => {
+    const msg = Hl7Message.parse('MSH|^~\\&|A\rPID|1|||9');
+    msg.delete('PID.4');
+    expect(msg.toString()).toBe('MSH|^~\\&|A\rPID|1||');
+  });
+
+  it('still says that an empty field has no value', () => {
+    const msg = Hl7Message.parse(received);
+    expect([msg.get('PID.2'), msg.getRaw('PID.2'), msg.getText('PID.9'), msg.getRaw('PID.9'), msg.getRaw('PID.5')]).toEqual([undefined, undefined, undefined, undefined, 'DOE^JOHN^^^^']);
+  });
+});
+
 describe('delete removes everything at the depth the path names', () => {
   const RAW = [
     'MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5',
@@ -340,7 +369,7 @@ describe('delete removes everything at the depth the path names', () => {
     const msg = Hl7Message.parse(RAW);
     msg.delete('PID.11');
 
-    expect(msg.getSegmentString('PID')).toBe('PID|1||111^^^MRN~222^^^SSN||DOE^JOHN^Q&JR||19800101|M');
+    expect(msg.getSegmentString('PID')).toBe('PID|1||111^^^MRN~222^^^SSN||DOE^JOHN^Q&JR||19800101|M||');
   });
 
   it('removes one repetition and leaves the others', () => {
@@ -370,7 +399,7 @@ describe('delete removes everything at the depth the path names', () => {
     const msg = Hl7Message.parse(RAW);
     msg.delete('PID.3[2].4');
 
-    expect(msg.getSegmentString('PID')).toContain('|111^^^MRN~222|');
+    expect(msg.getSegmentString('PID')).toContain('|111^^^MRN~222^^|');
   });
 
   it.each(['PID.40', 'PID.3[9]', 'PID.5.9', 'PID.5.3.9', 'PID[2].5', 'ZZZ.1.1'])(
