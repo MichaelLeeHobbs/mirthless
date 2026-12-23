@@ -146,6 +146,12 @@ describe('a TCP Sender', () => {
     expectHeld(sender({ serverMode: 'true' }), 'waits for the partner to connect in Mirth');
   });
 
+  it('keeps a wait above 5 minutes', () => {
+    const result = sender({ responseTimeout: '600000' });
+    expect(result.warnings).toEqual([]);
+    expect(destinationSettings(result)).toMatchObject({ responseTimeout: 600000 });
+  });
+
   it('that waits for an answer without a limit is warned about', () => {
     const result = sender({ responseTimeout: '0' });
     expectWarned(result, 'waits for an answer without a limit');

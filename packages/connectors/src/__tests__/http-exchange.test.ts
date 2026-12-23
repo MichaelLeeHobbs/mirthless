@@ -258,33 +258,63 @@ it('closes an idle connection before a server that keeps one for 5 seconds does'
   expect(idleFor).toBeLessThan(4_900);
 }, 10_000);
 
-it('waits for a proxy that takes longer to open a tunnel than an idle connection may last', async () => {
-  partner = await startPartner({ body: 'by tunnel' }, { secure: true });
-  const proxy = http.createServer();
-  proxy.on('connect', (req: http.IncomingMessage, socket: net.Socket) => {
-    setTimeout(() => {
-      const [host, port] = (req.url ?? '').split(':');
-      const onward = net.connect(Number(port), host, () => {
-        socket.write('HTTP/1.1 200 OK\r\n\r\n');
-        onward.pipe(socket).pipe(onward);
+describe('through an HTTPS proxy', () => {
+  let proxy: http.Server;
+  let closed: Promise<void>;
+
+  /** `exchange` as it is when NODE_USE_ENV_PROXY names this proxy, which gets each tunnel asked for. */
+  async function proxiedBy(tunnel: (socket: net.Socket, port: number) => void): Promise<typeof exchange> {
+    proxy = http.createServer();
+    closed = new Promise((resolve) => {
+      proxy.on('connect', (req: http.IncomingMessage, socket: net.Socket) => {
+        socket.on('error', () => undefined);
+        socket.on('end', () => { resolve(); });
+        socket.resume();
+        tunnel(socket, Number((req.url ?? '').split(':')[1]));
       });
-      onward.on('error', () => undefined);
-      socket.on('error', () => undefined);
-    }, 4_500);
+    });
+    await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', resolve); });
+    const { options } = https.globalAgent;
+    https.globalAgent.options = { ...options, proxyEnv: { HTTPS_PROXY: `http://127.0.0.1:${String((proxy.address() as net.AddressInfo).port)}` } };
+    vi.resetModules();
+    return (await import('../http-exchange.js').finally(() => { https.globalAgent.options = options; })).exchange;
+  }
+
+  const sendBy = async (by: typeof exchange, timeoutMs: number): Promise<ConnectorResponse> => {
+    partner = await startPartner({ body: 'by tunnel' }, { secure: true });
+    return by(
+      { url: new URL('/in', partner.url), method: 'POST', headers: {}, body: 'MSH|1', tls: { rejectUnauthorized: false } },
+      { message, logger: makeMockLogger().logger, signal: AbortSignal.timeout(timeoutMs), maxResponseBytes: LIMIT },
+      ({ content }) => ({ status: 'SENT', content }),
+    );
+  };
+
+  afterEach(() => {
+    proxy.close();
+    proxy.closeAllConnections();
   });
-  await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', resolve); });
-  const { options } = https.globalAgent;
-  https.globalAgent.options = { ...options, proxyEnv: { HTTPS_PROXY: `http://127.0.0.1:${String((proxy.address() as net.AddressInfo).port)}` } };
-  vi.resetModules();
-  const proxied = await import('../http-exchange.js').finally(() => { https.globalAgent.options = options; });
 
-  const response = await proxied.exchange(
-    { url: new URL('/in', partner.url), method: 'POST', headers: {}, body: 'MSH|1', tls: { rejectUnauthorized: false } },
-    { message, logger: makeMockLogger().logger, signal: AbortSignal.timeout(10_000), maxResponseBytes: LIMIT },
-    ({ content }) => ({ status: 'SENT', content }),
-  );
-  proxy.close();
-  proxy.closeAllConnections();
+  it('waits for one that takes longer to open a tunnel than an idle connection may last', async () => {
+    const by = await proxiedBy((socket, port) => {
+      setTimeout(() => {
+        const onward = net.connect(port, '127.0.0.1', () => {
+          socket.write('HTTP/1.1 200 OK\r\n\r\n');
+          onward.pipe(socket).pipe(onward);
+        });
+        onward.on('error', () => undefined);
+      }, 4_500);
+    });
 
-  expect(response).toEqual({ status: 'SENT', content: 'by tunnel' });
-}, 15_000);
+    expect(await sendBy(by, 10_000)).toEqual({ status: 'SENT', content: 'by tunnel' });
+  }, 15_000);
+
+  it.each([
+    ['never answers', () => undefined],
+    ['opens a tunnel in which nothing answers', (socket: net.Socket) => { socket.write('HTTP/1.1 200 OK\r\n\r\n'); }],
+  ])('ends a send whose time is up, and its connection, at one that %s', async (_what, tunnel) => {
+    const by = await proxiedBy(tunnel);
+
+    await expect(sendBy(by, 300)).rejects.toThrow(/timeout/);
+    await closed;
+  });
+});

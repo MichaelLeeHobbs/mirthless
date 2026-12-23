@@ -130,7 +130,7 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
     return new Error(text, { cause: error });
   }
 
-  /** The engine's limit on a send can come before a long acquire timeout. */
+  /** A halt can come before the acquire timeout. */
   private abortError(): Error {
     const reason = this.connectFailure;
     return new Error(reason === null ? 'Send aborted' : `Send aborted while ${this.remote} could not be reached: ${reason}`);

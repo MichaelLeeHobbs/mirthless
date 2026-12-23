@@ -116,8 +116,8 @@ describe('an HTTP Sender', () => {
     ['an XML form of the answer and what came with it', { responseXmlBody: 'true', responseIncludeMetadata: 'true' }, 'wraps the answer in XML, with its status and headers, for scripts'],
     ['an XML form of the answer in an export of Mirth 3.0', { includeHeadersInResponse: 'true' }, 'wraps the answer in XML, with its status and headers, for scripts'],
     ['the server\'s default charset', { charset: 'DEFAULT_ENCODING' }, 'default charset'],
-    ['no limit on the wait for an answer', { socketTimeout: '0' }, 'waits for an answer without a limit in Mirth; GalvaniGraph gives up on a send after 5 minutes'],
-    ['a wait longer than any send may take', { socketTimeout: '600000' }, 'waits up to 600000 ms for an answer in Mirth; GalvaniGraph gives up on a send after 5 minutes'],
+    ['no limit on the wait for an answer', { socketTimeout: '0' }, 'waits for an answer without a limit in Mirth; GalvaniGraph gives up after 5 minutes unless responseTimeout is set higher'],
+    ['a wait longer than a timer can run', { socketTimeout: '2147483648' }, 'waits up to 2147483648 ms for an answer in Mirth; GalvaniGraph gives up after 5 minutes'],
     ['a wait written in a way the deploy does not fill', { socketTimeout: '$wait' }, 'waits "$wait" for an answer'],
   ])('with %s warns', (_what, changed, text) => {
     expectWarned(sender(changed), text);
@@ -127,12 +127,11 @@ describe('an HTTP Sender', () => {
     expect(sender({ useProxyServer: 'true', proxyAddress: 'user:secret@proxy' }).warnings.join()).not.toContain('secret');
   });
 
-  it('carries how long it waits for an answer', () => {
-    const result = sender({ socketTimeout: '5000' });
+  it.each([5_000, 600_000, 2_147_483_647])('carries how long it waits for an answer: %i ms', (wait) => {
+    const result = sender({ socketTimeout: String(wait) });
     expect(result.warnings).toEqual([]);
-    expect(sent(result)['responseTimeout']).toBe(5000);
+    expect(sent(result)['responseTimeout']).toBe(wait);
     expect(validateConnectorProperties('HTTP', 'destination', sent(result)).ok).toBe(true);
-    expect(sent(sender({ socketTimeout: '600000' }))['responseTimeout']).toBe(300000);
   });
 
   it('keeps a wait that the configuration map fills', () => {
