@@ -3,11 +3,9 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { START_TIMEOUT_MS, startAndDie, WAITS_FOR_THE_LOCK } from './support/killed-server.js';
 
 describeIntegration('A message interrupted again and again (real Postgres, killed processes)', () => {
@@ -17,7 +15,8 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
   let engineMod: typeof import('../../src/engine.js');
   let shutdown: typeof import('../../src/lib/shutdown.js');
   const created: string[] = [];
-  const outDir = mkdtempSync(join(tmpdir(), 'itest-401-'));
+  let partner: Awaited<ReturnType<typeof listen>>;
+  let partnerGot = 0;
   const silent = { error: (): void => {} };
 
   beforeAll(async () => {
@@ -26,6 +25,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     deployment = await import('../../src/services/deployment.service.js');
     engineMod = await import('../../src/engine.js');
     shutdown = await import('../../src/lib/shutdown.js');
+    partner = await listen((req, res) => { partnerGot += 1; req.resume(); res.end('filed'); });
   });
 
   afterEach(async () => {
@@ -34,7 +34,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
   });
 
   afterAll(async () => {
-    rmSync(outDir, { recursive: true, force: true });
+    await closeServer(partner?.server);
     if (engineMod) await engineMod.getEngine().dispose();
     await mods?.pool.end();
   });
@@ -129,14 +129,13 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
   });
 
   it.each([
-    ['a JavaScript destination', { connectorType: 'JAVASCRIPT', properties: { script: `${WAITS_FOR_THE_LOCK} return 'ok';` } }],
-    ['a response transformer', {
-      connectorType: 'FILE', responseTransformer: `${WAITS_FOR_THE_LOCK} return msg;`,
-      properties: { directory: outDir, outputPattern: 'out.txt' },
-    }],
-  ])('PIPE-REC-04: what its queue runs for %s ends in ERROR too, and runs again when a person resends it', { timeout: 5 * START_TIMEOUT_MS }, async (_what, destination) => {
+    ['a JavaScript destination', 0, () => ({ connectorType: 'JAVASCRIPT', properties: { script: `${WAITS_FOR_THE_LOCK} return 'ok';` } })],
+    ['a response transformer', 3, () => ({
+      connectorType: 'HTTP', responseTransformer: `${WAITS_FOR_THE_LOCK} return msg;`, properties: { url: partner.base, method: 'POST' },
+    })],
+  ])('PIPE-REC-04: what its queue runs for %s ends in ERROR too, and runs again when a person resends it', { timeout: 5 * START_TIMEOUT_MS }, async (_what, sends, destination) => {
     const { MessageService } = mods;
-    const { id } = await stoppedChannel({}, { transformers: [], destinations: [{ name: 'Partner', queueMode: 'ALWAYS', ...destination }] });
+    const { id } = await stoppedChannel({}, { transformers: [], destinations: [{ name: 'Partner', queueMode: 'ALWAYS', ...destination() }] });
     const { messageId } = unwrap(await MessageService.initializeMessage(id, 'itest', 'Source', [{ metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'order', dataType: 'RAW' }]));
     unwrap(await MessageService.createConnectorMessage(id, messageId, 1, 'Partner', 'QUEUED'));
     unwrap(await MessageService.storeContent(id, messageId, 1, CONTENT_TYPE.SENT, 'order', 'RAW'));
@@ -149,6 +148,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
 
     await vi.waitFor(async () => { expect(await status()).toBe('ERROR'); }, WAIT);
     expect(await reasonOf(id, messageId, 1, CONTENT_TYPE.ERROR)).toContain('stopped 3 times');
+    expect(partnerGot).toBe(sends);
 
     const { MessageReprocessService } = await import('../../src/services/message-reprocess.service.js');
     unwrap(await MessageReprocessService.resendDestination(id, messageId, 1));
