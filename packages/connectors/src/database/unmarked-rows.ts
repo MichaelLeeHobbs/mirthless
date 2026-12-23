@@ -16,7 +16,7 @@ export interface TakenRow {
   marked: boolean;
 }
 
-/** Rows are told apart by their whole content, so one that changed is a new row. A hash, because the content is PHI. */
+/** A hash, because the content is PHI. */
 export function rowKey(content: string): string {
   return createHash('sha256').update(content).digest('base64');
 }
@@ -29,6 +29,8 @@ export function rowKey(content: string): string {
 export class UnmarkedRows {
   private readonly entries = new Map<string, readonly RowVariables[]>();
 
+  constructor(private readonly keyOf: (row: Row) => string) {}
+
   /** A copy to take from. */
   remaining(): Map<string, RowVariables[]> {
     return new Map([...this.entries].map(([key, rows]) => [key, [...rows]]));
@@ -40,7 +42,7 @@ export class UnmarkedRows {
     let missing = [...this.entries].reduce((sum, [key, kept]) => sum + kept.length - (found.get(key) ?? 0), 0);
     for (const row of rows) {
       if (missing === 0) break;
-      const key = rowKey(JSON.stringify(row));
+      const key = this.keyOf(row);
       const count = found.get(key) ?? 0;
       if (count >= (this.entries.get(key)?.length ?? 0)) continue;
       found.set(key, count + 1);

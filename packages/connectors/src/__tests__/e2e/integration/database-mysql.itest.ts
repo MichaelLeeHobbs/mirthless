@@ -420,6 +420,52 @@ describeMysql('DATABASE on a real MySQL', () => {
       }
     });
 
+    it('sends each row once when the query returns a new time at each read and compareColumns leave it out (#881)', async () => {
+      await sql(`ALTER TABLE ${TABLE} ADD changed DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)`);
+      const settings = {
+        selectQuery: `SELECT id, changed, NOW(6) AS taken FROM ${TABLE} WHERE done = 0 ORDER BY id`,
+        updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id} AND changed = \${changed}`,
+        compareColumns: 'id, changed',
+      };
+      const { host, port } = requireMysql();
+      const root = await mysql.createConnection({ host, port, user: 'root', password: mysqlRootPassword, allowPublicKeyRetrieval: true });
+      try {
+        const third = gate();
+        const source = await start(settings, async (row) => { if (row['id'] === 3) await third.opened; });
+        await expect.poll(() => source.rows.length).toBe(3);
+        const [holders] = await root.query<mysql.RowDataPacket[]>('SELECT trx_mysql_thread_id AS id FROM information_schema.innodb_trx WHERE trx_rows_locked > 0');
+        expect(holders).toHaveLength(1);
+        await end(holders[0]?.['id']);
+        third.open();
+        await expect.poll(doneIds).toEqual([1, 2, 3]);
+
+        expect(source.rows.map((row) => row['id'])).toEqual([1, 2, 3]);
+        expect(source.log.warnings).toEqual([]);
+      } finally {
+        await root.end();
+      }
+    });
+
+    it('does not mark a row whose text was corrected in its case, its accent or a space at its end, by the comparison in the reference (#881)', async () => {
+      await sql(`ALTER TABLE ${TABLE} ADD note VARCHAR(20)`);
+      await sql(`UPDATE ${TABLE} SET note = CASE id WHEN 1 THEN 'Smith' WHEN 2 THEN 'Muller' ELSE 'Jones' END`);
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (4)`);
+      const exact = (value: string): string => `CAST(CONVERT(${value} USING utf8mb4) AS BINARY)`;
+      const settings = {
+        // Under this name the query locks nothing, so that the row can be corrected while it is sent.
+        selectQuery: `SELECT id, note FROM (SELECT DISTINCT id, note FROM ${TABLE} WHERE done = 0) q ORDER BY id`,
+        updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id} AND ${exact('note')} <=> ${exact('${note}')}`,
+        compareColumns: 'id, note',
+      };
+      const corrected: Record<string, string> = { Smith: 'SMITH', Jones: 'Jones ', Muller: 'M\u00fcller' };
+      const source = await start(settings, async (row) => {
+        const next = corrected[String(row['note'])];
+        if (next !== undefined) await sql(`UPDATE ${TABLE} SET note = '${next}' WHERE id = ${String(row['id'])}`);
+      });
+      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      expect(source.rows.map(({ note }) => note).sort()).toEqual(['Muller', 'M\u00fcller', 'SMITH', 'Smith', 'Jones', 'Jones ', null].sort());
+    });
+
     it('sends a correction that won a deadlock against the poll, and the other row once (#849)', async () => {
       await sql(`ALTER TABLE ${TABLE} ADD note VARCHAR(20)`);
       await sql(`DELETE FROM ${TABLE} WHERE id = 3`);
