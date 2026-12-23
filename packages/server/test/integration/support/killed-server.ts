@@ -3,12 +3,19 @@
 
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { INTEGRATION_LIMIT_MS } from '../../time-budgets.js';
 import { waitForBlocked, type ServerModules } from '../_setup.js';
 
 const CHILD = fileURLToPath(new URL('./starting-server-child.ts', import.meta.url));
 const SERVER = fileURLToPath(new URL('../../..', import.meta.url));
-/** A child loads the whole server through tsx first, as one that gets 60 s in restart-deploys-recorded does. */
+/** For a child to redeploy and to come to the lock, from when it has loaded the server. */
 export const START_TIMEOUT_MS = 60_000;
+
+/** Its hundreds of modules go through tsx, which took over 60 s on a busy host (#736). */
+const LOAD_TIMEOUT_MS = 180_000;
+
+/** The limit of a test in which a server dies this many times: above all of its waits, so that the one that runs out says which it was. */
+export const withDeaths = (deaths: number): number => deaths * (LOAD_TIMEOUT_MS + START_TIMEOUT_MS) + INTEGRATION_LIMIT_MS;
 
 /** A script that waits while the table is locked. */
 export const WAITS_FOR_THE_LOCK = "try { await getResource('none'); } catch (e) { /* it has none */ }";
@@ -37,19 +44,26 @@ async function dieOnceBlocked(pool: ServerModules['pool'], asked: boolean): Prom
     child.once('error', resolve);
     child.once('close', (code, signal) => { resolve(new Error(`The server ended by itself (${String(code ?? signal)}): ${output}`)); });
   });
-  const stopping = new Promise<void>((resolve) => {
-    child.stdout.on('data', () => { if (output.includes('stopping\n')) resolve(); });
+  const says = (line: string): Promise<null> => new Promise((resolve) => {
+    child.stdout.on('data', () => { if (output.includes(`${line}\n`)) resolve(null); });
   });
+  const stopping = says('stopping');
+  let slow: NodeJS.Timeout | undefined;
+  const loaded = Promise.race([says('loaded'), new Promise<Error>((resolve) => {
+    slow = setTimeout(() => { resolve(new Error(`The server did not load within ${String(LOAD_TIMEOUT_MS)} ms: ${output}`)); }, LOAD_TIMEOUT_MS);
+  })]);
   let early: Error | null;
   try {
-    early = await Promise.race([waitForBlocked(pool, 'select %"resources"', START_TIMEOUT_MS).then(() => null), ended]);
+    early = await Promise.race([loaded, ended]);
+    early ??= await Promise.race([waitForBlocked(pool, 'select %"resources"', START_TIMEOUT_MS).then(() => null), ended]);
     if (asked && early === null) {
       child.stdin.write('stop\n');
-      early = await Promise.race([stopping.then(() => null), ended]);
+      early = await Promise.race([stopping, ended]);
     }
   } catch (err) {
     throw new Error(`${String(err)}: ${output}`, { cause: err });
   } finally {
+    clearTimeout(slow);
     child.kill('SIGKILL');
     await ended;
   }

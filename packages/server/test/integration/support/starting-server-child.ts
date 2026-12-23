@@ -8,6 +8,7 @@ process.stdin.on('data', () => {
 });
 
 const { DeploymentService } = await import('../../../src/services/deployment.service.js');
+process.stdout.write('loaded\n');
 
 const deployed = await DeploymentService.autoDeployChannels();
 process.stdout.write(deployed.ok ? 'deployed\n' : `failed: ${deployed.error.message}\n`);
