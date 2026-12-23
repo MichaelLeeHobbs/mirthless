@@ -175,6 +175,16 @@ describe('MysqlPool', () => {
     expect(await p.query('UPDATE t SET a = ?', [1])).toMatchObject({ ok: true, value: { rows: [], rowCount: 3 } });
   });
 
+  it.each([
+    ['its rows', [[{ id: 1 }, { id: 2 }], OK[0]], [{ id: 1 }, { id: 2 }], 2],
+    ['no rows of an empty result', [[], OK[0]], [], 0],
+    ['the first of two results', [[{ id: 1 }], [{ other: 2 }], OK[0]], [{ id: 1 }], 1],
+  ])('gives of a stored procedure %s (#789)', async (_what, answered, rows, rowCount) => {
+    const p = await created();
+    connection.query.mockResolvedValue([answered, []]);
+    expect(await p.query('CALL orders_to_send()', [])).toMatchObject({ ok: true, value: { rows, rowCount } });
+  });
+
   it('sends a statement without parameters as written', async () => {
     const p = await created();
     await p.query('SAVEPOINT ack_row', []);

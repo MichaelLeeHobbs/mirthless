@@ -295,6 +295,42 @@ describeMysql('DATABASE on a real MySQL', () => {
     });
   });
 
+  it.each([
+    ['one result', `SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id;`, '', [{ id: 1 }, { id: 2 }, { id: 3 }]],
+    ['two results', `SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id;`, "SELECT 'x' AS other;", [{ id: 1 }, { id: 2 }, { id: 3 }]],
+    ['no result', '', '', []],
+  ])('sends a message for each row of a procedure with %s, and none when it returns no row (#789)', async (_what, first, second, rows) => {
+    const name = 'itest_db_take';
+    await sql(`DROP PROCEDURE IF EXISTS ${name}`);
+    await sql(`CREATE PROCEDURE ${name}() BEGIN ${first} UPDATE ${TABLE} SET done = 1; ${second} INSERT INTO ${TABLE} (id) SELECT MAX(id) + 1 FROM ${TABLE}; UPDATE ${TABLE} SET done = 1; END`);
+    try {
+      const source = await start({ selectQuery: `CALL ${name}()` });
+      // Each run of the procedure adds a row: two more polls have ended.
+      await expect.poll(async () => (await sql(`SELECT id FROM ${TABLE}`)).length).toBeGreaterThan(6);
+      expect(source.rows).toEqual(rows);
+      expect(source.log.errors).toEqual([]);
+    } finally {
+      for (const source of sources) await stopSource(source);
+      await sql(`DROP PROCEDURE ${name}`);
+    }
+  });
+
+  it('marks the rows of a procedure with the statement that runs once per poll (#789)', async () => {
+    const name = 'itest_db_waiting';
+    await sql(`DROP PROCEDURE IF EXISTS ${name}`);
+    await sql(`CREATE PROCEDURE ${name}() BEGIN SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id; INSERT INTO ${TABLE} (id, done) SELECT MAX(id) + 1, 1 FROM ${TABLE}; END`);
+    try {
+      const source = await start({ selectQuery: `CALL ${name}()`, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE done = 0`, updateMode: 'ONCE' });
+      // Each run of the procedure adds a row: two more polls have ended.
+      await expect.poll(async () => (await sql(`SELECT id FROM ${TABLE}`)).length).toBeGreaterThan(6);
+      expect(source.rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+      expect(source.log.errors).toEqual([]);
+    } finally {
+      for (const source of sources) await stopSource(source);
+      await sql(`DROP PROCEDURE ${name}`);
+    }
+  });
+
   it('sends all rows before the statement that marks them once per poll, and marks none after a stop in mid-poll (#775)', async () => {
     await sql(`DELETE FROM ${TABLE}`);
     await sql(`INSERT INTO ${TABLE} (id) WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 900) SELECT id FROM n`);
