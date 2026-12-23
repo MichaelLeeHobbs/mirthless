@@ -96,9 +96,11 @@ How a channel is made, changed, deployed, compared, moved between servers and te
 |---|---|---|---|---|
 | CHAN-ORG-01 | The system shall let a user put a channel in one or more channel groups and give it tags, and show and filter channels by group and by tag. | P2 | Test | Proposed |
 | CHAN-ORG-02 | The system shall change a channel's groups all at once or not at all, and shall take a channel out of no group that the person saving was not shown. | P1 | Test | Proposed |
+| CHAN-ORG-03 | The system shall show the name and colour of every tag to anyone who may read a channel. | P2 | Test | Proposed |
 
 - CHAN-ORG-01: source: docs/user/capabilities.md "Organize channels in groups and tags" (Yes). Conflict: that row and D-126 say a channel belongs to one group; D-311 and #406 let it be in several, and access follows all of them. D-311, which is later, kept. Groups as an access boundary belong to Access control.
 - CHAN-ORG-02: source: #223 (a failed move could leave a channel in no group); issue #406 (a save removed groups the user never saw).
+- CHAN-ORG-03: source: #637, D-472. Which channels have a tag stays under ACC-SCP-02.
 
 ## Testing (TEST)
 

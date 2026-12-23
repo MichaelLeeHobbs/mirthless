@@ -138,9 +138,7 @@ export function DashboardPage(): ReactNode {
 
   const isLoading = statsQuery.isLoading || deployQuery.isLoading;
   const error = statsQuery.error ?? deployQuery.error;
-  // The list of tags needs settings:read, which most readers of this page do not hold.
-  const mayReadTags = has(PERMISSION.SETTINGS_READ);
-  const tagsError = assignmentsQuery.error ?? (mayReadTags ? tagsQuery.error : null);
+  const tagsError = assignmentsQuery.error ?? tagsQuery.error;
 
   return (
     <Box>
@@ -245,7 +243,7 @@ export function DashboardPage(): ReactNode {
             <ErrorState
               title="Couldn't load the channels' tags"
               error={tagsError}
-              onRetry={() => { void assignmentsQuery.refetch(); if (mayReadTags) void tagsQuery.refetch(); }}
+              onRetry={() => { void assignmentsQuery.refetch(); void tagsQuery.refetch(); }}
               sx={{ mb: 2 }}
             />
           ) : null}

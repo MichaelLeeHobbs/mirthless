@@ -44,5 +44,6 @@
 - [ ] Channels count column shows correct assignment count
 
 ### Permissions
-- [ ] Tags use `settings:read`/`settings:write` permissions
+- [ ] Reading tags requires `channels:read`, changing or assigning them `settings:write`
+- [ ] Viewer role sees the tags and the tag filter on the dashboard
 - [ ] Viewer role cannot create/edit/delete tags

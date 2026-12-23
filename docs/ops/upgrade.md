@@ -1067,6 +1067,10 @@ A message that has gone from channel to channel 25 times is not handed on again,
 - A script of the target channel sees a source map for a message that `routeMessage` sent, where it was empty: `connectorType`, which is `SCRIPT`, and `channelHops`. The script of a JavaScript destination does not: `sourceMap` is always empty there. `${connectorType}` and `${channelHops}` in a destination template, and metadata columns mapped to these names, get a value too. Look for scripts that test whether `sourceMap` is empty, and for `$('connectorType')` and `$('channelHops')`, which look there last.
 - A channel whose storage mode keeps raw content now also stores the source map of messages that came from a `routeMessage`, and one with a CHANNEL source that of every message, also where that mode stores no source maps. It holds the count, and for a message from a CHANNEL destination the ids of the message it came from.
 
+## The tags are shown to everyone who can read channels (D-472, #637)
+
+`GET /api/v1/tags` takes `channels:read` instead of `settings:read`. The dashboard now shows each channel's tags, and the tag filter, to every built-in role, and no longer records a denied attempt for each visit. Someone with access to some channel groups sees the name of every tag, those used only on other channels too, so rename a tag whose name should not be read by everyone. A role you made, or an API key, that holds `settings:read` without `channels:read` can no longer list the tags: give it `channels:read`. Changing and assigning tags still takes `settings:write`.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
