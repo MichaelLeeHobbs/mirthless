@@ -23,6 +23,7 @@ import {
   type RedispatchDestinationFn,
   type StoreFailure,
   type StoreReadFailure,
+  type TransformResponse,
   type VariablesUsed,
   type ChannelRuntimeConfig,
   type PipelineConfig,
@@ -105,6 +106,7 @@ interface ChannelRecovery {
   readonly sendFn: SendToDestination;
   readonly destinations: readonly DestinationConfig[];
   readonly variablesUsed: VariablesUsed;
+  readonly transformResponse: TransformResponse;
   readonly raiseAlert: AlertEventHandler;
   readonly horizon: Result<number>;
   readonly runSignal: AbortSignal;
@@ -168,6 +170,9 @@ export interface SourceDispatchOutcome {
 
 /** What a JavaScript destination's script can read its message's variables by. */
 const VARIABLE_GLOBALS: readonly string[] = ['channelMap', '$c', '$', 'connectorMessage', 'globalThis'];
+
+/** What a script can read the maps of its message by. */
+const MAP_GLOBALS: readonly string[] = ['channelMap', '$c', 'connectorMap', '$co', 'responseMap', '$r', '$', 'globalThis'];
 
 const RESPOND_BEFORE_DESTINATIONS: ReadonlySet<string> = new Set(['AUTO_BEFORE', 'AUTO_AFTER_TRANSFORMER']);
 
@@ -1023,6 +1028,10 @@ export class EngineManager {
       return countingOn(() => once(resolved.includes('${') ? null : resolved));
     };
     const sendFn = sendVia(false);
+    const processor = new MessageProcessor(
+      this.sandbox, store, sendVia(true), pipelineConfig, DEFAULT_EXECUTION_OPTIONS,
+    );
+    const { transformLaterResponse: transformResponse } = processor;
 
     const queueConsumers: QueueConsumer[] = [];
     for (const dest of channel.destinations) {
@@ -1039,6 +1048,7 @@ export class EngineManager {
         onError: raiseAlert,
         onStoreFailure: logStoreFailure,
         onReadFailure: logReadFailure,
+        transformResponse,
         // A source that keeps its input until every destination delivered (DICOM).
         onMessageDelivered: source.onMessageDelivered
           ? (messageId, rawContent) => source.onMessageDelivered?.(rawContent, messageId) ?? Promise.resolve()
@@ -1046,10 +1056,6 @@ export class EngineManager {
       };
       queueConsumers.push(new QueueConsumer(queueConfig, store, sendFn));
     }
-
-    const processor = new MessageProcessor(
-      this.sandbox, store, sendVia(true), pipelineConfig, DEFAULT_EXECUTION_OPTIONS,
-    );
 
     const batched = channel.sourceConnectorProperties['processBatch'] === true;
 
@@ -1143,7 +1149,7 @@ export class EngineManager {
       const run = async (): Promise<void> => {
         if ((recovered && heldReported) || !(await this.earlierWorkEnds(channel.id, earlierWork, { runSignal, raiseAlert }))) return;
         recovered ||= await this.recoverChannel({
-          channel, store, runAgain: (message, raw, sourceMap) => withHopsOf(sourceMap, () => processOne(raw, sourceMap, message)), sendFn, destinations: destConfigs, variablesUsed, raiseAlert, horizon: recoveryHorizon, runSignal, haltSignal,
+          channel, store, runAgain: (message, raw, sourceMap) => withHopsOf(sourceMap, () => processOne(raw, sourceMap, message)), sendFn, destinations: destConfigs, variablesUsed, transformResponse, raiseAlert, horizon: recoveryHorizon, runSignal, haltSignal,
         });
         // Only then: recovery, and what an earlier deployment was sending, may have put some on a queue.
         heldReported ||= recovered && await this.reportHeldQueues(channel, raiseAlert);
@@ -1535,7 +1541,7 @@ export class EngineManager {
   }
 
   private redispatcherFor(recovery: ChannelRecovery): DestinationRedispatcher {
-    const { channel, store, sendFn, destinations, variablesUsed, raiseAlert, runSignal, haltSignal } = recovery;
+    const { channel, store, sendFn, destinations, variablesUsed, transformResponse, raiseAlert, runSignal, haltSignal } = recovery;
     return new DestinationRedispatcher({
       channelId: channel.id,
       serverId: this.serverId,
@@ -1544,6 +1550,7 @@ export class EngineManager {
       destinations,
       isForItsNumber: (messageId, metaDataId) => MessageService.isForItsNumber(channel.id, messageId, metaDataId),
       variablesUsed,
+      transformResponse,
       runSignal,
       haltSignal,
       onError: raiseAlert,
@@ -1660,10 +1667,15 @@ export class EngineManager {
         }
       }
 
+      let responseTransformerReads: readonly string[] = [];
       if (d.responseTransformer && d.responseTransformer.trim().length > 0) {
-        destScripts['responseTransformer'] = await this.compileWithTemplates(
+        const compiled = await this.compileWithTemplates(
           d.responseTransformer, 'destinationResponseTransformer', templates, `${channel.name}/${d.name}/response-transformer.ts`,
         );
+        destScripts['responseTransformer'] = compiled;
+        const reads = await globalsNamed(compiled, MAP_GLOBALS);
+        if (!reads.ok) throw reads.error;
+        responseTransformerReads = reads.value;
       }
 
       const cleanScripts: Record<string, CompiledScript> = {};
@@ -1677,7 +1689,7 @@ export class EngineManager {
         metaDataId: d.metaDataId,
         name: d.name,
         enabled: d.enabled,
-        scripts: cleanScripts as DestinationScripts,
+        scripts: { ...cleanScripts as DestinationScripts, responseTransformerReads },
         queueMode: (d.queueMode ?? 'NEVER') as 'NEVER' | 'ON_FAILURE' | 'ALWAYS',
         rotateQueue: d.rotateQueue === true,
         waitForPrevious: d.waitForPrevious,

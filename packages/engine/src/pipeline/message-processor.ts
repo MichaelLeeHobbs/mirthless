@@ -10,6 +10,7 @@ import { DestinationSet, createDestinationSetProxy } from './destination-set.js'
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, serializeTransformed, type DataTypeOptions } from './data-type-handler.js';
 import { parseFailureReason } from './parse-failure.js';
 import { mergeVariables, renderDestinationTemplate } from './destination-template.js';
+import { parseStoredMaps, parseStoredVariables, type DestinationMaps } from './stored-variables.js';
 import { reportUnsaved } from './report-unsaved.js';
 import { sendFailureReason } from './send-failure.js';
 
@@ -30,6 +31,8 @@ export interface DestinationScripts {
   readonly filter?: CompiledScript;
   readonly transformer?: CompiledScript;
   readonly responseTransformer?: CompiledScript;
+  /** The globals it names that hold the message's maps. Without one, nothing is stored for it. */
+  readonly responseTransformerReads?: readonly string[];
 }
 
 export interface DestinationConfig {
@@ -65,6 +68,9 @@ export function groupDestinationChains(
   }
   return chains;
 }
+
+/** Runs the destination's response transformer, if it has one, on what a delivery after the pipeline was answered. */
+export type TransformResponse = (messageId: number, metaDataId: number, response: string, signal: AbortSignal) => Promise<void>;
 
 /** Limits how long the send may take; the signal is only a halt's. */
 export type SendToDestination = (
@@ -749,7 +755,7 @@ export class MessageProcessor {
       if (half !== null) {
         return this.destErrorOut(messageId, dest, 'sentContent', `the message holds ${halfCharacter(half)}; nothing was sent`);
       }
-      const variablesStored = await this.storeVariables(messageId, dest, variables, destContent);
+      const variablesStored = await this.storeVariables(messageId, dest, variables, destContent, destMaps);
       if (!variablesStored.ok) {
         return this.destUnsaved(messageId, dest, 'storeVariables', 'the variables of a destination', variablesStored.error);
       }
@@ -798,38 +804,7 @@ export class MessageProcessor {
 
         mapState.responseMap[dest.name] = { status: response.status, content: response.content };
 
-        // A response transformer error is surfaced (error content + alert), but the
-        // message was already delivered, so the destination stays SENT with the
-        // untransformed response: ERROR could trigger a duplicate redelivery.
-        let responseContent = response.content;
-        if (dest.scripts.responseTransformer) {
-          const responseOptions = responseDataTypeOptions(this.config.dataTypeOptions);
-          const rtResult = await this.runScript(
-            { messageId, metaDataId: dest.metaDataId, script: 'Response transformer' }, dest.scripts.responseTransformer, response.content, input, signal, destMaps,
-            undefined, responseOptions,
-          );
-          if (rtResult.ok) {
-            const transformed = scriptReplacement(rtResult.value.returnValue, rtResult.value.msg);
-            responseContent = serializeFromSandbox(transformed, dataType, response.content, responseOptions);
-            await this.saved(messageId, dest.metaDataId, 'the transformed response of a delivered destination', [
-              this.store.storeContent(channelId, messageId, dest.metaDataId, CONTENT_TYPE.RESPONSE_TRANSFORMED, responseContent, dataType),
-            ]);
-          } else {
-            await this.saved(messageId, dest.metaDataId, 'why the response transformer of a delivered destination failed', [
-              this.store.storeContent(
-                channelId, messageId, dest.metaDataId, CONTENT_TYPE.PROCESSING_ERROR,
-                `Script error in responseTransformer: ${rtResult.error.message}`, 'TEXT',
-              ),
-            ]);
-            if (this.config.onError) {
-              await this.config.onError({
-                channelId, errorType: 'DESTINATION_CONNECTOR',
-                errorMessage: `Response transformer error in message ${String(messageId)}: ${rtResult.error.message}`,
-                timestamp: Date.now(),
-              });
-            }
-          }
-        }
+        const responseContent = await this.transformResponse(messageId, dest, response.content, input, signal, destMaps);
 
         // The message is delivered and cannot be taken back. If this write
         // fails, a restart would find the destination still RECEIVED and send
@@ -870,6 +845,84 @@ export class MessageProcessor {
       if (chain.status === 'rejected') throw chain.reason;
       return chain.value;
     });
+  }
+
+  /** For a delivery from the queue, or after a server stop. What the script puts in the message's maps ends with it. */
+  readonly transformLaterResponse: TransformResponse = async (messageId, metaDataId, response, signal) => {
+    const dest = this.config.destinations.find((d) => d.metaDataId === metaDataId);
+    if (!dest?.scripts.responseTransformer) return;
+    // Of an earlier delivery of the same message (Resend).
+    if (this.store.removeContent) {
+      await this.saved(messageId, metaDataId, 'the removal of what the response transformer left at an earlier delivery', [
+        this.store.removeContent(this.config.channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE_TRANSFORMED),
+        this.store.removeContent(this.config.channelId, messageId, metaDataId, CONTENT_TYPE.PROCESSING_ERROR),
+      ]);
+    }
+    const stored = await tryCatch(() => this.storedForResponse(messageId, dest));
+    if (!stored.ok) return this.responseTransformerFailed(messageId, metaDataId, stored.error.message);
+    const { input, maps } = stored.value;
+    await this.transformResponse(messageId, dest, response, input, signal, {
+      channelMap: { ...maps.channelMap },
+      connectorMap: { ...maps.connectorMap },
+      responseMap: { ...maps.responseMap, [dest.name]: { status: 'SENT', content: response } },
+    });
+  };
+
+  private async storedForResponse(messageId: number, dest: DestinationConfig): Promise<{ readonly input: PipelineInput; readonly maps: DestinationMaps }> {
+    const load = async (metaDataId: number, contentType: number, what: string): Promise<string | null> => {
+      const loaded = await this.store.loadContent(this.config.channelId, messageId, metaDataId, contentType);
+      if (!loaded.ok) throw new Error(`${what} could not be read: ${loaded.error.message}`, { cause: loaded.error });
+      return loaded.value;
+    };
+    const reads = dest.scripts.responseTransformerReads ?? [];
+    const maps = parseStoredMaps(reads.length === 0 ? null : await load(dest.metaDataId, CONTENT_TYPE.DESTINATION_MAPS, "the message's maps"));
+    if (maps === 'INVALID') throw new Error("the maps stored for it are not the message's maps");
+    if (maps === undefined && reads.length > 0) {
+      throw new Error(`it uses the message's maps (${reads.join(', ')}), and they were not kept: the message was routed before the script used them`);
+    }
+    const rawContent = await load(0, CONTENT_TYPE.RAW, 'the raw message');
+    if (rawContent === null) throw new Error('the raw message is not stored');
+    const sourceMap = parseStoredVariables(await load(0, CONTENT_TYPE.SOURCE_MAP, 'the source map'));
+    if (sourceMap === 'INVALID') throw new Error('the stored source map is not a JSON object');
+    return { input: { rawContent, sourceMap: sourceMap ?? {} }, maps: maps ?? { channelMap: {}, connectorMap: {}, responseMap: {} } };
+  }
+
+  /**
+   * The answer as the script left it, or as it came when there is no script or the script failed. A failure is
+   * kept and raised, but the message is delivered: ERROR could have it sent again.
+   */
+  private async transformResponse(
+    messageId: number, dest: DestinationConfig, response: string, input: PipelineInput, signal: AbortSignal, maps: PipelineMapState,
+  ): Promise<string> {
+    const { metaDataId, scripts: { responseTransformer } } = dest;
+    if (!responseTransformer) return response;
+    const { channelId, dataType } = this.config;
+    const options = responseDataTypeOptions(this.config.dataTypeOptions);
+    const transformed = await tryCatch(async () => {
+      const run = await this.runScript({ messageId, metaDataId, script: 'Response transformer' }, responseTransformer, response, input, signal, maps, undefined, options);
+      if (!run.ok) throw run.error;
+      return serializeFromSandbox(scriptReplacement(run.value.returnValue, run.value.msg), dataType, response, options);
+    });
+    if (!transformed.ok) {
+      await this.responseTransformerFailed(messageId, metaDataId, transformed.error.message);
+      return response;
+    }
+    await this.saved(messageId, metaDataId, 'the transformed response of a delivered destination', [
+      this.store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE_TRANSFORMED, transformed.value, dataType),
+    ]);
+    return transformed.value;
+  }
+
+  private async responseTransformerFailed(messageId: number, metaDataId: number, reason: string): Promise<void> {
+    const { channelId } = this.config;
+    await this.saved(messageId, metaDataId, 'why the response transformer of a delivered destination failed', [
+      this.store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.PROCESSING_ERROR, `Script error in responseTransformer: ${reason}`, 'TEXT'),
+    ]);
+    if (this.config.onError) {
+      await this.config.onError({
+        channelId, errorType: 'DESTINATION_CONNECTOR', errorMessage: `Response transformer error in message ${String(messageId)}: ${reason}`, timestamp: Date.now(),
+      });
+    }
   }
 
   /** Kept so the message browser can say what went wrong whether the destination ends ERROR or waits in the queue. */
@@ -958,12 +1011,23 @@ export class MessageProcessor {
    * later, from the store, when the message's maps are gone. A destination that
    * never queues gets them from memory. An empty set is kept only for one that
    * uses variables, whose later send must tell none from none kept.
+   * For a response transformer the maps are kept apart, as the script reads them,
+   * whatever the queue mode: crash recovery delivers for each (D-494).
    */
-  private storeVariables(messageId: number, dest: DestinationConfig, variables: Readonly<Record<string, unknown>>, content: string): Promise<Result<void>> {
+  private async storeVariables(
+    messageId: number, dest: DestinationConfig, variables: Readonly<Record<string, unknown>>, content: string, maps: DestinationMaps,
+  ): Promise<Result<void>> {
+    const store = (contentType: number, value: object): Promise<Result<void>> =>
+      this.store.storeContent(this.config.channelId, messageId, dest.metaDataId, contentType, JSON.stringify(value), 'JSON');
     const kept = dest.queueMode !== 'NEVER'
       && (Object.keys(variables).length > 0 || (this.config.variablesUsed?.(dest.metaDataId, messageId, content) ?? []).length > 0);
-    if (!kept) return Promise.resolve({ ok: true, value: undefined, error: null } as Result<void>);
-    return this.store.storeContent(this.config.channelId, messageId, dest.metaDataId, CONTENT_TYPE.CHANNEL_MAP, JSON.stringify(variables), 'JSON');
+    const written = await Promise.all([
+      ...(kept ? [store(CONTENT_TYPE.CHANNEL_MAP, variables)] : []),
+      ...((dest.scripts.responseTransformerReads ?? []).length > 0
+        ? [store(CONTENT_TYPE.DESTINATION_MAPS, { channelMap: maps.channelMap, connectorMap: maps.connectorMap, responseMap: maps.responseMap })]
+        : []),
+    ]);
+    return written.find((result) => !result.ok) ?? { ok: true, value: undefined, error: null } as Result<void>;
   }
 
   private storeSourceMetadata(

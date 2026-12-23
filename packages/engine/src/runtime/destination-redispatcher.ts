@@ -7,6 +7,7 @@ import type {
   MessageStore,
   SendToDestination,
   StoreFailure,
+  TransformResponse,
   VariablesUsed,
 } from '../pipeline/message-processor.js';
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
@@ -36,6 +37,7 @@ export interface RedispatchConfig {
   /** Whether a message stored for a number is for the destination that has it now; false when that is not known. */
   readonly isForItsNumber: (messageId: number, metaDataId: number) => Promise<Result<boolean>>;
   readonly variablesUsed: VariablesUsed;
+  readonly transformResponse: TransformResponse;
   /** Nothing is sent or queued once it is aborted. */
   readonly runSignal: AbortSignal;
   readonly haltSignal: AbortSignal;
@@ -117,12 +119,8 @@ export class DestinationRedispatcher {
 
   /** It cannot be taken back, so a write that fails is reported and the message is not sent again. */
   private async recordSent(messageId: number, metaDataId: number, response: string): Promise<RedispatchOutcome> {
-    const { channelId, serverId, store } = this.config;
+    const { channelId, serverId, store, transformResponse, haltSignal } = this.config;
     await Promise.all([
-      this.saved(messageId, metaDataId, 'the SENT status of a delivered destination', [
-        store.updateConnectorMessageStatus(channelId, messageId, metaDataId, 'SENT'),
-        store.incrementStats(channelId, metaDataId, serverId, 'sent'),
-      ]),
       this.saved(messageId, metaDataId, 'the response of a delivered destination', [
         store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, response, 'TEXT'),
       ]),
@@ -130,6 +128,11 @@ export class DestinationRedispatcher {
       ...(store.removeContent ? [this.saved(messageId, metaDataId, 'the removal of why an earlier attempt failed', [
         store.removeContent(channelId, messageId, metaDataId, CONTENT_TYPE.ERROR),
       ])] : []),
+    ]);
+    await transformResponse(messageId, metaDataId, response, haltSignal);
+    await this.saved(messageId, metaDataId, 'the SENT status of a delivered destination', [
+      store.updateConnectorMessageStatus(channelId, messageId, metaDataId, 'SENT'),
+      store.incrementStats(channelId, metaDataId, serverId, 'sent'),
     ]);
     return 'SENT';
   }
