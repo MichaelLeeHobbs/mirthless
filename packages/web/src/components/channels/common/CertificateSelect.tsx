@@ -16,7 +16,11 @@ function noOptionsText(mayRead: boolean, failed: boolean): string {
 }
 
 interface CertificateSelectProps {
+  readonly id?: string;
   readonly label: string;
+  /** The page shows the label itself. */
+  readonly labelElsewhere?: boolean;
+  readonly disabled?: boolean;
   readonly value: string | undefined;
   readonly onChange: (id: string | undefined) => void;
   /** CA, CLIENT, SERVER or KEYPAIR. */
@@ -28,7 +32,10 @@ interface CertificateSelectProps {
 }
 
 export function CertificateSelect({
+  id,
   label,
+  labelElsewhere = false,
+  disabled = false,
   value,
   onChange,
   type,
@@ -55,6 +62,9 @@ export function CertificateSelect({
 
   return (
     <Autocomplete<CertificateSummary>
+      {...(id === undefined ? {} : { id })}
+      fullWidth
+      disabled={disabled}
       value={selected}
       options={[...options]}
       loading={isLoading}
@@ -78,15 +88,15 @@ export function CertificateSelect({
         return (
           <TextField
             {...params}
-            size="medium"
-            label={label}
+            size={labelElsewhere ? 'small' : 'medium'}
+            label={labelElsewhere ? undefined : label}
             required={required}
             error={error || loadErrorText !== null}
             helperText={loadErrorText ?? helperText}
           />
         );
       }}
-      sx={{ mb: 2 }}
+      sx={{ mb: labelElsewhere ? 0 : 2 }}
     />
   );
 }

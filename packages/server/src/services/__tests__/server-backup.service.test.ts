@@ -536,9 +536,9 @@ describe('ServerBackupService', () => {
       expect(settingsSection?.created).toBe(1);
     });
 
-    it('restores the SMTP host before the password, which changing the host would clear', async () => {
+    it('restores the SMTP host and CA before the password, which changing one of them would clear', async () => {
       const item = (key: string, value: string): ServerBackup['settings'][number] => ({ key, value, type: 'string', description: null, category: 'smtp' });
-      const backup = makeMinimalBackup({ settings: [item('smtp.auth_pass', 'P'), item('smtp.from', 'a@example.test'), item('smtp.host', 'mail.example.test')] });
+      const backup = makeMinimalBackup({ settings: [item('smtp.auth_pass', 'P'), item('smtp.from', 'a@example.test'), item('smtp.host', 'mail.example.test'), item('smtp.ca_cert_id', 'ca')] });
       mockSettingsGetByKey.mockImplementation(async (key: string) => okResult({ key, value: 'old' }));
       mockSettingsUpsert.mockResolvedValue(okResult({}));
       mockChannelImportChannels.mockResolvedValue(okResult({ created: 0, updated: 0, skipped: 0, errors: [], notices: [] }));
@@ -546,7 +546,7 @@ describe('ServerBackupService', () => {
 
       await ServerBackupService.restoreBackup(backup, 'OVERWRITE');
 
-      expect(mockSettingsUpsert.mock.calls.map(([input]) => (input as { key: string }).key)).toEqual(['smtp.host', 'smtp.auth_pass', 'smtp.from']);
+      expect(mockSettingsUpsert.mock.calls.map(([input]) => (input as { key: string }).key)).toEqual(['smtp.host', 'smtp.ca_cert_id', 'smtp.auth_pass', 'smtp.from']);
     });
 
     it.each([

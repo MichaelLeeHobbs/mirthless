@@ -18,7 +18,7 @@ import { ErrorState } from '../components/common/states/ErrorState.js';
 import { LoadingBlock } from '../components/common/states/LoadingState.js';
 import type { SettingDetail } from '../api/client.js';
 import { FONT_FAMILY_MONO } from '../styles/tokens.js';
-import { fieldFor, groupSettings, isSecret, settingTypeForSave, validateSetting, PRUNER_KEYS, REDACTED, SMTP_KEYS, type GroupedSection } from '../lib/settings-catalog.js';
+import { fieldFor, groupSettings, isSecret, settingTypeForSave, validateSetting, PRUNER_KEYS, REDACTED, SMTP_PASSWORD_KEY, SMTP_SERVER_KEYS, type GroupedSection } from '../lib/settings-catalog.js';
 
 /** A secret starts empty: its stored value never reaches the browser. */
 function savedValue(s: SettingDetail): string {
@@ -70,6 +70,7 @@ function SettingRow({ setting, value, edited, error, placeholder, canWrite, onCh
           value={value}
           disabled={!canWrite}
           error={error}
+          picksCa={field.picksCa ?? false}
           {...(secret ? { secretStored: setting.value === REDACTED } : {})}
           {...(placeholder === undefined ? {} : { placeholder })}
           onChange={(v) => { onChange(setting.key, v); }}
@@ -118,9 +119,9 @@ export function SettingsPage(): ReactNode {
   const isEdited = (s: SettingDetail): boolean => s.key in edits && edits[s.key] !== savedValue(s);
   const errorOf = (s: SettingDetail): string | null => (isEdited(s) ? validateSetting(s.type, valueOf(s), fieldFor(s.key).check) : null);
 
-  const hostChanges = all.some((s) => s.key === SMTP_KEYS.host && isEdited(s));
+  const mailServerChanges = all.some((s) => SMTP_SERVER_KEYS.includes(s.key) && isEdited(s));
   const placeholderOf = (s: SettingDetail): string | undefined => (
-    s.key === SMTP_KEYS.password && s.value === REDACTED && hostChanges ? 'Cleared when you save. Type it again.' : fieldFor(s.key).placeholder
+    s.key === SMTP_PASSWORD_KEY && s.value === REDACTED && mailServerChanges ? 'Cleared when you save. Type it again.' : fieldFor(s.key).placeholder
   );
 
   const changed = all.filter(isEdited);

@@ -19,6 +19,7 @@ const SETTINGS = [
   setting('general.server_name', 'GalvaniGraph', 'string', 'general'),
   setting('smtp.host', '', 'string', 'smtp'),
   setting('smtp.auth_pass', '__REDACTED__', 'password', 'smtp'),
+  setting('smtp.ca_cert_id', '', 'string', 'smtp'),
   setting('pruner.enabled', 'false', 'boolean', 'pruner'),
   setting('pruner.cron_expression', '0 3 * * *', 'string', 'pruner'),
   setting('custom.retry_limit', '3', 'number', 'custom'),
@@ -35,6 +36,10 @@ vi.mock('../../hooks/use-settings.js', () => ({
 
 vi.mock('../../hooks/use-pruner.js', () => ({
   useUpdatePrunerSchedule: () => ({ mutateAsync: scheduleMutate }),
+}));
+
+vi.mock('../../hooks/use-certificates.js', () => ({
+  useCertificates: (query: unknown) => ({ data: query !== undefined && JSON.stringify(query) === '{"type":"CA"}' ? [{ id: 'ca-1', name: 'Hospital CA', type: 'CA' }] : [], isLoading: false, error: null, refetch: vi.fn() }),
 }));
 
 import { SettingsPage } from '../SettingsPage.js';
@@ -126,6 +131,24 @@ describe('SettingsPage', () => {
     expect(bulkMutate.mock.calls[0]?.[0]).toEqual({
       settings: [{ key: 'smtp.auth_pass', value: 'n3w-secret', type: 'password', description: null, category: 'smtp' }],
     });
+  });
+
+  it('picks the CA of the mail server from the certificate store, and says that the saved password goes (#870)', async () => {
+    renderPage();
+    fireEvent.mouseDown(field('Trust CA'));
+    fireEvent.click(screen.getByRole('option', { name: 'Hospital CA' }));
+    expect(field('Trust CA').value).toBe('Hospital CA');
+    expect(field('Password').placeholder).toBe('Cleared when you save. Type it again.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => { expect(bulkMutate).toHaveBeenCalledTimes(1); });
+    expect(bulkMutate.mock.calls[0]?.[0]).toEqual({
+      settings: [{ key: 'smtp.ca_cert_id', value: 'ca-1', type: 'string', description: null, category: 'smtp' }],
+    });
+  });
+
+  it('shows the CA but does not let a reader change it', () => {
+    renderPage(['settings:read']);
+    expect(field('Trust CA').disabled).toBe(true);
   });
 
   it('says the saved SMTP password goes when the SMTP server changes, until a new one is typed', () => {

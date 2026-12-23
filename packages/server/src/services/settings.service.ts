@@ -41,7 +41,8 @@ function toReadDetail(row: typeof systemSettings.$inferSelect): SettingDetail {
   return { ...detail, value: redactSettingValue(detail.key, detail.type, detail.value) };
 }
 
-const SMTP_HOST = 'smtp.host';
+/** They say which server gets the password: the CA is who may vouch for the host. */
+const SMTP_SERVER: readonly string[] = ['smtp.host', 'smtp.ca_cert_id'];
 const SMTP_PASSWORD = 'smtp.auth_pass';
 
 /**
@@ -49,7 +50,7 @@ const SMTP_PASSWORD = 'smtp.auth_pass';
  * a host saved beside a password being saved would keep it (D-332).
  */
 async function lockSmtp(tx: DbTransaction, keys: readonly string[]): Promise<void> {
-  if (!keys.includes(SMTP_HOST) && !keys.includes(SMTP_PASSWORD)) return;
+  if (!keys.some((key) => key === SMTP_PASSWORD || SMTP_SERVER.includes(key))) return;
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('settings.smtp_password'))`);
 }
 
@@ -62,14 +63,15 @@ async function clearPassword(tx: DbTransaction): Promise<boolean> {
 }
 
 /**
- * The password was typed for the host that was there: kept, a settings writer who never sees it
+ * The password was typed for the server that was there: kept, a settings writer who never sees it
  * could have it sent to a server of theirs (D-332). A save that sets the password too keeps that one.
  */
-async function clearPasswordOfChangedHost(tx: DbTransaction, inputs: readonly UpsertSettingInput[]): Promise<boolean> {
-  const hosts = inputs.filter((i) => i.key === SMTP_HOST);
-  if (hosts.length === 0 || inputs.some((i) => i.key === SMTP_PASSWORD)) return false;
-  const [stored] = await tx.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SMTP_HOST));
-  if (hosts.every((h) => (h.value ?? '') === (stored?.value ?? ''))) return false;
+async function clearPasswordOfChangedServer(tx: DbTransaction, inputs: readonly Pick<UpsertSettingInput, 'key' | 'value'>[]): Promise<boolean> {
+  const server = inputs.filter(({ key }) => SMTP_SERVER.includes(key));
+  if (server.length === 0 || inputs.some((i) => i.key === SMTP_PASSWORD)) return false;
+  const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [...SMTP_SERVER]));
+  const stored = new Map(rows.map((row) => [row.key, row.value]));
+  if (server.every(({ key, value }) => (value ?? '') === (stored.get(key) ?? ''))) return false;
   return clearPassword(tx);
 }
 
@@ -102,7 +104,7 @@ async function saveAll(inputs: readonly UpsertSettingInput[]): Promise<{ readonl
   const keys = inputs.map((i) => i.key);
   const { value, schedule } = await changeSettings(keys, async (tx) => {
     await lockSmtp(tx, keys);
-    const cleared = await clearPasswordOfChangedHost(tx, inputs);
+    const cleared = await clearPasswordOfChangedServer(tx, inputs);
     const detail: SettingDetail[] = [];
     for (const input of inputs) detail.push(await upsertRow(tx, input));
     return { detail, cleared };
@@ -211,7 +213,7 @@ export class SettingsService {
 
       const { value: cleared, schedule } = await changeSettings([key], async (tx) => {
         await lockSmtp(tx, [key]);
-        const clears = key === SMTP_HOST && await clearPassword(tx);
+        const clears = await clearPasswordOfChangedServer(tx, [{ key, value: '' }]);
         await tx.delete(systemSettings).where(eq(systemSettings.key, key));
         return clears;
       });

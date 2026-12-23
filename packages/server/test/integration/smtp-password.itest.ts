@@ -1,11 +1,11 @@
-// #358, D-332: the alert email password is sent only to the server it was typed for.
+// #358, D-332, D-598: the alert email password is sent only to the server it was typed for.
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { UpsertSettingInput } from '@galvanigraph/core-models';
 import { describeIntegration, loadServerModules, WAIT, type ServerModules } from './_setup.js';
 
-const KEYS = ['smtp.host', 'smtp.auth_pass', 'smtp.from', 'smtp.port'] as const;
+const KEYS = ['smtp.host', 'smtp.ca_cert_id', 'smtp.auth_pass', 'smtp.from', 'smtp.port'] as const;
 
 describeIntegration('the stored SMTP password (real Postgres)', () => {
   let mods: ServerModules;
@@ -16,6 +16,7 @@ describeIntegration('the stored SMTP password (real Postgres)', () => {
   const setting = (key: string, value: string | null, type: UpsertSettingInput['type'] = 'string'): UpsertSettingInput =>
     ({ key, value, type, description: null, category: 'smtp' });
   const host = (value: string | null): UpsertSettingInput => setting('smtp.host', value);
+  const ca = (value: string | null): UpsertSettingInput => setting('smtp.ca_cert_id', value);
   const password = (value: string): UpsertSettingInput => setting('smtp.auth_pass', value, 'password');
 
   async function storedPassword(): Promise<string | null | undefined> {
@@ -64,6 +65,8 @@ describeIntegration('the stored SMTP password (real Postgres)', () => {
     ['a bulk save that also sends the old host', () => Settings.bulkUpsert([host('mail.example.test'), host('evil.example.test')])],
     ['emptying it', () => Settings.upsert(host(''))],
     ['deleting it', () => Settings.delete('smtp.host')],
+    ['a save of another CA, which says who that host is,', () => Settings.upsert(ca('0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f'))],
+    ['a bulk save that also sends the same host, and another CA,', () => Settings.bulkUpsert([host('mail.example.test'), ca('0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f')])],
   ] as const)('is cleared when %s changes the host', async (_name, change) => {
     expect((await change()).ok).toBe(true);
 
@@ -80,6 +83,7 @@ describeIntegration('the stored SMTP password (real Postgres)', () => {
 
   it.each([
     ['the same host is saved', () => Settings.upsert(host('mail.example.test'))],
+    ['no CA is saved where there was none', () => Settings.bulkUpsert([ca('')])],
     ['another SMTP setting is saved', () => Settings.bulkUpsert([setting('smtp.port', '587', 'number'), setting('smtp.from', 'a@example.test')])],
   ] as const)('is kept when %s', async (_name, save) => {
     expect((await save()).ok).toBe(true);
