@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { CreateChannelInput, UpdateChannelInput } from '@galvanigraph/core-models';
+import type { CreateChannelInput, TextReplacement, UpdateChannelInput } from '@galvanigraph/core-models';
 import { api } from '../api/client.js';
 import { GROUP_KEYS } from './use-channel-groups.js';
 import { STATS_KEYS } from './use-statistics.js';
@@ -105,7 +105,8 @@ export interface ChannelDetail extends ChannelSummary {
       readonly sourceField: string | null;
       readonly targetField: string | null;
       readonly defaultValue: string | null;
-      readonly mapping: string | null;
+      readonly targetMap: string | null;
+      readonly replacements: readonly TextReplacement[] | null;
     }>;
   }>;
 }

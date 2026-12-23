@@ -422,7 +422,7 @@ describe('compileFilterRulesToScript', () => {
 
 describe('compileTransformerStepsToScript', () => {
   it('returns null for empty steps array', () => {
-    expect(script(compileTransformerStepsToScript([]))).toBeNull();
+    expect(script(compileTransformerStepsToScript([], 'HL7V2'))).toBeNull();
   });
 
   it('returns null when all steps are disabled', () => {
@@ -430,14 +430,14 @@ describe('compileTransformerStepsToScript', () => {
       { enabled: false, type: 'JAVASCRIPT', script: 'tmp.x = 1;' },
       { enabled: false, type: 'MAPPER', script: null },
     ];
-    expect(script(compileTransformerStepsToScript(steps))).toBeNull();
+    expect(script(compileTransformerStepsToScript(steps, 'HL7V2'))).toBeNull();
   });
 
   it('compiles single step into script ending with return msg', () => {
     const steps = [
       { enabled: true, type: 'JAVASCRIPT', script: 'tmp.x = 1;' },
     ];
-    const result = script(compileTransformerStepsToScript(steps));
+    const result = script(compileTransformerStepsToScript(steps, 'HL7V2'));
     expect(result).toContain('tmp.x = 1;');
     expect(result).toContain('return msg;');
   });
@@ -447,7 +447,7 @@ describe('compileTransformerStepsToScript', () => {
       { enabled: true, type: 'JAVASCRIPT', script: 'tmp.a = 1;' },
       { enabled: true, type: 'JAVASCRIPT', script: 'tmp.b = 2;' },
     ];
-    const result = script(compileTransformerStepsToScript(steps));
+    const result = script(compileTransformerStepsToScript(steps, 'HL7V2'));
     expect(result).toContain('tmp.a = 1;');
     expect(result).toContain('tmp.b = 2;');
     expect(result).toContain('return msg;');
@@ -458,36 +458,33 @@ describe('compileTransformerStepsToScript', () => {
       { enabled: true, type: 'JAVASCRIPT', script: 'tmp.a = 1;' },
       { enabled: false, type: 'JAVASCRIPT', script: 'tmp.b = 2;' },
     ];
-    const result = script(compileTransformerStepsToScript(steps));
+    const result = script(compileTransformerStepsToScript(steps, 'HL7V2'));
     expect(result).toContain('tmp.a = 1;');
     expect(result).not.toContain('tmp.b = 2;');
   });
 
-  it('runs a Message Builder step, which is a script', () => {
-    const steps = [{ enabled: true, type: 'MESSAGE_BUILDER', script: 'tmp.built = true;' }];
-    expect(script(compileTransformerStepsToScript(steps))).toContain('tmp.built = true;');
-  });
-
   it('skips an enabled script step with nothing in it', () => {
-    expect(script(compileTransformerStepsToScript([{ enabled: true, type: 'JAVASCRIPT', script: '   ' }]))).toBeNull();
+    expect(script(compileTransformerStepsToScript([{ enabled: true, type: 'JAVASCRIPT', script: '   ' }], 'HL7V2'))).toBeNull();
   });
 
-  // A Message Builder step imported from Mirth before #418 has no script: skipping it sends on
-  // the message without what the step set (D-207).
-  it.each(['MAPPER', 'MESSAGE_BUILDER'])('fails for an enabled %s step with no script to run', (type) => {
+  // Skipping a step sends on the message without what the step set (D-207).
+  it.each([
+    ['ITERATORSTEP', 'Transformer step 2 has type ITERATORSTEP, which this engine cannot run without a script'],
+    ['MESSAGE_BUILDER', 'Transformer step 2 (Message Builder) has no field to set'],
+  ])('fails for an enabled %s step with nothing to run', (type, why) => {
     const steps = [
       { enabled: true, type: 'JAVASCRIPT', script: 'tmp.a = 1;' },
       { enabled: true, type, script: null },
     ];
-    const result = compileTransformerStepsToScript(steps);
+    const result = compileTransformerStepsToScript(steps, 'HL7V2');
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error.message).toBe(`Transformer step 2 has type ${type}, which this engine cannot run without a script`);
+    expect(result.error.message).toBe(why);
   });
 
   it('runs a step of another type when it carries a script', () => {
-    const steps = [{ enabled: true, type: 'MAPPER', script: 'tmp.mapped = msg.a;' }];
-    expect(script(compileTransformerStepsToScript(steps))).toContain('tmp.mapped = msg.a;');
+    const steps = [{ enabled: true, type: 'XSLTSTEP', script: 'tmp.mapped = msg.a;' }];
+    expect(script(compileTransformerStepsToScript(steps, 'HL7V2'))).toContain('tmp.mapped = msg.a;');
   });
 });
 

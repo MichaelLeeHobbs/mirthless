@@ -40,9 +40,10 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
   something other than `true` or `false` (most often a rule with no `return`) stops the
   message with an error that names the rule, so a typo cannot let messages through or
   drop them unseen.
-- **Transformer, preprocessor, response transformer.** Change `msg` (or `tmp`) in place;
+- **Transformer, preprocessor, response transformer.** Change `msg` in place, or `tmp` in a
+  transformer with an [outbound template](#outbound-templates), which sends `tmp` and not `msg`;
   no `return` is needed. If you do return a string or an object, it replaces the message.
-  `return true`, `return false` and a bare `return` keep the message as it is. Transformer
+  `return true`, `return false` and a bare `return` send it as the script left it. Transformer
   steps share one scope, so a `return` in one step skips the steps after it.
 - **Preprocessor.** It also runs on a message that its inbound data type cannot read, and may
   repair it: `msg` is then text, and what you return is checked again. A message that is still
@@ -58,6 +59,33 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
   [Maps](#maps). In a message or another value that a script returns they are null, as
   `JSON.stringify` makes them, and a warning in the [script log](#logging) names the first place,
   such as `msg.dose is NaN`.
+
+### Mapper steps
+
+A Mapper step puts one field of the message in a map without a script, for a template such as `${mrn}` or a later script to use.
+
+| Field | What it does |
+|---|---|
+| Source field | The path of the field: `PID.5.1` or `OBX[2].5.1` in HL7, `patient.id` in JSON, `order.id` or `order.@_code` in XML with the root element first, or `*.id` for any root, `0.column1` in Delimited. Segments and repetitions in HL7 count from 1; rows, JSON lists and XML elements (`*.item.1.id`) from 0. An HL7 or XML field that repeats, with no number, gives the first that has a value. `OBX.5[2].1`, with no number for the segment, is the second value of OBX-5 in the message, in whichever OBX it is. An HL7 component is read whole, with its subcomponents. Without a source field the value is always the default. |
+| Default value | The value when the field is empty or missing. |
+| Variable, Save in | The name, and the map: channel, connector, global channel, global or response. |
+| Replacements | Regular expressions and the text that replaces each of their matches, run in order. They change the default value too. |
+
+The spaces around a field's text are left out, except in JSON and in an XML attribute. A JSON number or list stays what it is, and replacements change only text. An XML element that has other elements in it where the path ends has no text, and fails the message. A step without a variable, with a path the data type does not have, or on a message without fields (Raw) does not deploy.
+
+### Message Builder steps
+
+A Message Builder step puts a value in one field of the message that goes out, without a script. Its source field, default value and replacements are those of a [Mapper step](#mapper-steps). The target field is a path of the same form, in the message made from the [outbound template](#outbound-templates) when the transformer has one, and in the message that came in when it has none.
+
+| The target | What happens |
+|---|---|
+| A segment, field or XML element that is not there | It is made, but not the root of an XML message. In JSON the object or list around the field must be there, and in X12 the segment, or the message fails. |
+| A segment, field or XML element that repeats, where the path goes on below it without a number | The message fails, because the step does not say which one. Write `OBX[2].5.1`, or `*.item.1.id` in XML, or use a script to set each. |
+| A field or XML element that repeats, at the end of the path | One value takes the place of all of them. An XML element also loses its attributes; with its number, as in `order.id.0`, it keeps them. |
+| A name on a JSON list | The message fails, because the value would not be in what is sent. |
+| A segment with a number the message does not have, or an XML element or row with one | The message fails. In HL7, `PID.3[3]` adds the third repetition when there are two. |
+
+A step that cannot set its field fails the message. It never leaves the field out without saying so. A JSON number or list stays what it is in a JSON target, and is text in all others. A step without a target field, with a path the data type does not have, for `MSH.1` or `MSH.2`, or for a message without fields (Raw) does not deploy.
 
 ### How a changed message is written back
 
@@ -96,10 +124,27 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
 | Global | Type | Description |
 |---|---|---|
 | `msg` | object/string | The inbound message. HL7v2 is auto-parsed to an HL7 message object (see below); otherwise the parsed/raw value. Mutations persist to later stages. |
-| `tmp` | object/string | The outbound message being built. Defaults to `msg`. |
+| `tmp` | object/string | In a filter or transformer with an [outbound template](#outbound-templates), the message made from it. Everywhere else it is `msg`. |
 | `rawData` | string | The original raw content string. |
 
 A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
+
+### Outbound templates
+
+A source or destination transformer that builds another message, instead of changing the one it got, has an **Outbound Template**: the text of the message to make, and its **Outbound Data Type**. For each message `tmp` starts as that template, parsed in that data type, and the steps fill it from `msg`:
+
+```js
+tmp.set('MSH.10', msg.get('MSH.10'));
+tmp.set('PID.3', msg.getRaw('PID.3'));
+```
+
+- What goes out is `tmp` as the steps leave it, also when no step touches it or there is no step at all, and also after a `return` without a value. Returning a string or an object replaces it. Changes to `msg` do not go out.
+- It is written in the outbound data type, so an HL7 template gets `\r` between its segments.
+- What a source transformer makes is what every destination gets as `msg`, in the outbound data type, and the postprocessor too. What a destination transformer makes is what that destination sends. A response transformer reads the answer in the channel's inbound data type, as without a template.
+- A filter sees `tmp` too, but the transformer starts from the template again.
+- A template that is not valid in its data type stops the channel from deploying, with the reason. A Raw, FHIR or DICOM template is text and is not checked. That of a disabled destination is not either, until it is enabled.
+
+Without a template, or with a blank one, `tmp` is `msg`, the changed `msg` goes out in the type it came in, and the outbound data type is not used: GalvaniGraph does not convert a message to another type by itself.
 
 ### When a response transformer runs
 
@@ -227,6 +272,7 @@ The returned object exposes:
 | Member | Description |
 |---|---|
 | `get(path)` | Read the first value at a path, e.g. `msg.get('PID.3.1')`. A path that stops above a single value returns the first value below it: `get('PID.5')` on `DOE^JOHN` is `DOE` and `get('MSH.9')` is the message code. Use `get('MSH.9.2')` for the trigger event. |
+| `find(path)` | Read the first value that is not blank among the segments and repetitions the path does not number, as it is encoded: `find('OBX.5.1')` goes on to the second OBX when the first has no result, where `get('OBX.5.1')` reads only the first. A component comes whole, with its subcomponents: `H&P`. A repetition with a number, of a segment without one, is counted over all the segments: `find('OBX.5[2].1')` is in the second OBX when the first has one value. Returns `undefined` when there is none. |
 | `getRaw(path)` | Read everything at a path as it is encoded: `getRaw('PID.5')` is `DOE^JOHN`, `getRaw('PID.3')` includes every repetition (`1^^^MRN~2^^^SSN`), `getRaw('PID.3[2]')` is one repetition. |
 | `getText(path)` | Like `get`, but decodes HL7 escape sequences: `Smith \T\ Sons` is returned as `Smith & Sons`. Use it to read free text. `get` returns the value as it is encoded in the message. |
 | `set(path, value)` | Replace whatever the path names: `set('PID.5', 'SMITH^ANNA')` replaces the whole field with every repetition and component, `set('PID.3[2]', ...)` one repetition, `set('PID.5.2', ...)` one component. Nothing that was there before is left behind, and `set('PID.5', '')` empties the field. `^`, `~` and `&` in the value are kept, so a composite can be set in one call (`msg.set('OBX.3', 'CODE^Text')`). A `|` or a line break is always encoded so it cannot add fields or segments. |
@@ -236,6 +282,7 @@ The returned object exposes:
 | `messageType` | Message type (read-only). Follows edits to `MSH.9`. |
 | `messageControlId` | MSH-10 control ID (read-only). Follows edits to `MSH.10`. |
 | `getSegmentCount(name)` | Number of segments with the given name. |
+| `getRepetitionCount(path)` | Number of repetitions of a field, over every segment the path does not number: `getRepetitionCount('PID.3')`, `getRepetitionCount('OBX[2].5')`. An empty field has one, a field past the end of its segment none. |
 | `getSegmentString(name, index?)` | Raw string of the Nth segment (default first). |
 | `segments(name?)`, `groups(start, { until }?)`, `repetitions(field)`, `insertSegment(segment, place?)` | The segments, groups of segments and repetitions as objects to go through, change, copy and remove. See [Script helpers](script-helpers.md#segments-groups-and-repetitions). |
 

@@ -40,8 +40,8 @@ const RULES = [
   { type: 'RULE_BUILDER', enabled: true, operator: 'OR', name: null, script: null, field: 'id', condition: 'EQUALS', values: ['1'] },
 ];
 const STEPS = [
-  { type: 'MAPPER', enabled: false, name: 'Id', script: null, sourceField: 'id', targetField: 'a', defaultValue: 'none', mapping: 'COPY' },
-  { type: 'JAVASCRIPT', enabled: true, name: null, script: 'msg = msg;', language: 'TYPESCRIPT', sourceField: null, targetField: null, defaultValue: null, mapping: null },
+  { type: 'MAPPER', enabled: false, name: 'Id', script: null, sourceField: 'id', targetField: 'a', defaultValue: 'none', targetMap: 'CONNECTOR', replacements: [{ pattern: '-', replacement: '' }] },
+  { type: 'JAVASCRIPT', enabled: true, name: null, script: 'msg = msg;', language: 'TYPESCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null },
 ];
 const TRANSFORMER = { inboundDataType: 'JSON', outboundDataType: 'XML', inboundProperties: { a: 1 }, outboundProperties: { b: 2 }, inboundTemplate: '{}', outboundTemplate: '<a/>', steps: STEPS };
 /** In the order of their types. */

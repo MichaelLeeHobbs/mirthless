@@ -10,7 +10,7 @@ import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
 import { applyMapChanges, makeChanges, type MapChanges } from '../runtime/map-diff.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
 import { DestinationSet, createDestinationSetProxy } from './destination-set.js';
-import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, serializeTransformed, type DataTypeOptions } from './data-type-handler.js';
+import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, serializeTransformed, type DataTypeOptions, type TypedText } from './data-type-handler.js';
 import { parseFailureReason } from './parse-failure.js';
 import { mergeVariables, renderDestinationTemplate } from './destination-template.js';
 import { parseStoredMaps, parseStoredVariables, type DestinationMaps } from './stored-variables.js';
@@ -56,6 +56,8 @@ export interface DestinationConfig {
   readonly waitForPrevious?: boolean | undefined;
   /** Sent instead of the transformed message, with `${...}` references filled. */
   readonly template?: string | undefined;
+  /** See `PipelineConfig.outboundTemplate`. */
+  readonly outboundTemplate?: TypedText | undefined;
   /** Its connector runs a script, which gets the maps of the message apart, as every other script does (D-544). */
   readonly runsScript?: boolean | undefined;
 }
@@ -283,6 +285,11 @@ export interface PipelineConfig {
   readonly dataType: string;
   readonly dataTypeOptions?: DataTypeOptions | undefined;
   readonly scripts: ChannelScripts;
+  /**
+   * What `tmp` is when the source filter and transformer start. The transformer then sends `tmp`, not `msg`,
+   * and what follows reads the message in the data type of the template. It needs a transformer script (D-521).
+   */
+  readonly outboundTemplate?: TypedText | undefined;
   readonly destinations: readonly DestinationConfig[];
   readonly scriptTimeoutMs?: number | undefined;
   readonly globalChannelMap?: GlobalChannelMap | undefined;
@@ -342,6 +349,12 @@ interface RunFor {
   readonly messageId: number;
   readonly metaDataId: number;
   readonly script: string;
+}
+
+/** What a script gets besides the message and its maps. */
+interface RunWith {
+  readonly extras?: Readonly<Record<string, unknown>> | undefined;
+  readonly outboundTemplate?: TypedText | undefined;
 }
 
 /** Of the stages that run a script; any other is the connector's. */
@@ -476,7 +489,7 @@ export class MessageProcessor {
       // on every deploy.
       try {
       input.onStored?.(messageId);
-      let content = input.rawContent;
+      let message: TypedText = { content: input.rawContent, dataType, options: this.config.dataTypeOptions };
 
       const failSource = async (stage: string, errMsg: string, alertText: string): Promise<ProcessedMessage> => {
         await this.recordSourceError(messageId, errMsg);
@@ -495,37 +508,38 @@ export class MessageProcessor {
       };
 
       // A preprocessor may repair it, so it is refused only if it does not parse after them either.
-      const invalid = this.whyInvalid(content);
+      const invalid = this.whyInvalid(message.content);
       const preprocessorFailed = (stage: string, errMsg: string): Promise<ProcessedMessage> =>
         errorOut(stage, invalid === null ? errMsg : `${errMsg} (as received: ${invalid})`);
 
       if (this.config.scripts.globalPreprocessor) {
         const gpreResult = await this.rewrite(
-          { messageId, metaDataId: 0, script: 'Global preprocessor' }, this.config.scripts.globalPreprocessor, content, input, signal, mapState,
+          { messageId, metaDataId: 0, script: 'Global preprocessor' }, this.config.scripts.globalPreprocessor, message, input, signal, mapState,
         );
         if (!gpreResult.ok) return preprocessorFailed('globalPreprocessor', gpreResult.error.message);
-        content = gpreResult.value ?? content;
+        message = { ...message, content: gpreResult.value ?? message.content };
         mark('globalPreprocessor');
       }
 
       if (this.config.scripts.preprocessor) {
         const preResult = await this.rewrite(
-          { messageId, metaDataId: 0, script: 'Preprocessor' }, this.config.scripts.preprocessor, content, input, signal, mapState,
+          { messageId, metaDataId: 0, script: 'Preprocessor' }, this.config.scripts.preprocessor, message, input, signal, mapState,
         );
         if (!preResult.ok) return preprocessorFailed('preprocessor', preResult.error.message);
-        content = preResult.value ?? content;
+        message = { ...message, content: preResult.value ?? message.content };
         mark('preprocessor');
       }
 
-      const stillInvalid = invalid === null ? null : this.whyInvalid(content);
+      const stillInvalid = invalid === null ? null : this.whyInvalid(message.content);
       if (stillInvalid !== null) return failSource('parseInbound', stillInvalid, stillInvalid);
 
       const destSet = new DestinationSet(this.config.destinations);
-      const destSetExtras = { destinationSet: createDestinationSetProxy(destSet) };
+      const { outboundTemplate } = this.config;
+      const sourceWith: RunWith = { extras: { destinationSet: createDestinationSetProxy(destSet) }, outboundTemplate };
 
       if (this.config.scripts.sourceFilter) {
         const filterResult = await this.runScript(
-          { messageId, metaDataId: 0, script: 'Source filter' }, this.config.scripts.sourceFilter, content, input, signal, mapState, destSetExtras,
+          { messageId, metaDataId: 0, script: 'Source filter' }, this.config.scripts.sourceFilter, message, input, signal, mapState, sourceWith,
         );
         if (!filterResult.ok) return errorOut('sourceFilter', filterResult.error.message);
         mark('sourceFilter');
@@ -543,10 +557,10 @@ export class MessageProcessor {
 
       if (this.config.scripts.sourceTransformer) {
         const txResult = await this.rewrite(
-          { messageId, metaDataId: 0, script: 'Source transformer' }, this.config.scripts.sourceTransformer, content, input, signal, mapState, destSetExtras,
+          { messageId, metaDataId: 0, script: 'Source transformer' }, this.config.scripts.sourceTransformer, message, input, signal, mapState, sourceWith,
         );
         if (!txResult.ok) return errorOut('sourceTransformer', txResult.error.message);
-        content = txResult.value ?? '';
+        message = { ...(outboundTemplate ?? message), content: txResult.value ?? '' };
         mark('sourceTransformer');
       }
 
@@ -561,7 +575,7 @@ export class MessageProcessor {
         // First: it throws on a value it cannot read, and writes begun before it would go on behind the failed message.
         this.storeSourceMetadata(messageId, mapState, input.sourceMap),
         this.config.scripts.sourceTransformer
-          ? this.store.storeContent(channelId, messageId, 0, CONTENT_TYPE.TRANSFORMED, content, dataType)
+          ? this.store.storeContent(channelId, messageId, 0, CONTENT_TYPE.TRANSFORMED, message.content, message.dataType)
           : Promise.resolve({ ok: true as const, value: undefined, error: null }),
         ...activeDests.map((d) => this.store.createConnectorMessage(channelId, messageId, d.metaDataId, d.name, 'RECEIVED')),
       ]);
@@ -572,7 +586,7 @@ export class MessageProcessor {
       mark('storeTransformed');
 
       const destResults = await this.routeToDestinations(
-        messageId, content, input, signal, mapState, activeDests, correlationId,
+        messageId, message, input, signal, mapState, activeDests, correlationId,
       );
       mark('destinations');
 
@@ -584,7 +598,7 @@ export class MessageProcessor {
       let postprocessorResponse: string | undefined;
       if (this.config.scripts.postprocessor) {
         const postResult = await this.runScript(
-          { messageId, metaDataId: 0, script: 'Postprocessor' }, this.config.scripts.postprocessor, content, input, signal, mapState,
+          { messageId, metaDataId: 0, script: 'Postprocessor' }, this.config.scripts.postprocessor, message, input, signal, mapState,
         );
         if (!postResult.ok) {
           postErrors.push(`Script error in postprocessor: ${postResult.error.message}`);
@@ -596,7 +610,7 @@ export class MessageProcessor {
 
       if (this.config.scripts.globalPostprocessor) {
         const gpostResult = await this.runScript(
-          { messageId, metaDataId: 0, script: 'Global postprocessor' }, this.config.scripts.globalPostprocessor, content, input, signal, mapState,
+          { messageId, metaDataId: 0, script: 'Global postprocessor' }, this.config.scripts.globalPostprocessor, message, input, signal, mapState,
         );
         if (!gpostResult.ok) {
           postErrors.push(`Script error in globalPostprocessor: ${gpostResult.error.message}`);
@@ -755,27 +769,28 @@ export class MessageProcessor {
   /** The destinations' connector rows must already exist. */
   private async routeToDestinations(
     messageId: number,
-    content: string,
+    routedMessage: TypedText,
     input: PipelineInput,
     signal: AbortSignal,
     mapState: PipelineMapState,
     active: ReadonlyArray<DestinationConfig>,
     correlationId?: string | undefined,
   ): Promise<readonly DestinationResult[]> {
-    const { channelId, serverId, dataType } = this.config;
+    const { channelId, serverId } = this.config;
 
     const processDestination = async (dest: DestinationConfig, chainMaps: ChainMaps): Promise<DestinationResult> => {
       const destMaps: PipelineMapState = {
         ...chainMaps,
         connectorMap: {},
       };
-      let destContent = content;
+      const { outboundTemplate } = dest;
+      let message = routedMessage;
 
       // A filter script error must fail the destination loudly, never fall through
       // as if the filter passed (which would send unfiltered PHI downstream).
       if (dest.scripts.filter) {
         const filterResult = await this.runScript(
-          { messageId, metaDataId: dest.metaDataId, script: 'Destination filter' }, dest.scripts.filter, destContent, input, signal, destMaps,
+          { messageId, metaDataId: dest.metaDataId, script: 'Destination filter' }, dest.scripts.filter, message, input, signal, destMaps, { outboundTemplate },
         );
         if (!filterResult.ok) {
           return this.destErrorOut(messageId, dest, 'destinationFilter', filterResult.error.message);
@@ -792,13 +807,14 @@ export class MessageProcessor {
       // Never send untransformed content downstream on a transformer failure.
       if (dest.scripts.transformer) {
         const txResult = await this.rewrite(
-          { messageId, metaDataId: dest.metaDataId, script: 'Destination transformer' }, dest.scripts.transformer, destContent, input, signal, destMaps,
+          { messageId, metaDataId: dest.metaDataId, script: 'Destination transformer' }, dest.scripts.transformer, message, input, signal, destMaps, { outboundTemplate },
         );
         if (!txResult.ok) {
           return this.destErrorOut(messageId, dest, 'destinationTransformer', txResult.error.message);
         }
-        destContent = txResult.value ?? '';
+        message = { ...(outboundTemplate ?? message), content: txResult.value ?? '' };
       }
+      let destContent = message.content;
 
       // What scripts put in this message's maps travels with the send (and is
       // stored for a queued one). The source map is already stored with the
@@ -824,7 +840,7 @@ export class MessageProcessor {
       // row, and crash recovery redispatches from it. If the write fails, error now
       // rather than silently lose the message or deliver un-persisted PHI.
       const storeSentResult = await this.store.storeContent(
-        channelId, messageId, dest.metaDataId, CONTENT_TYPE.SENT, destContent, dataType,
+        channelId, messageId, dest.metaDataId, CONTENT_TYPE.SENT, destContent, message.dataType,
       );
       if (!storeSentResult.ok) {
         return this.destUnsaved(messageId, dest, 'storeSentContent', 'what a destination is to send', storeSentResult.error);
@@ -971,7 +987,7 @@ export class MessageProcessor {
     const { channelId, dataType } = this.config;
     const options = responseDataTypeOptions(this.config.dataTypeOptions);
     const transformed = await tryCatch(async () => {
-      const run = await this.runScript({ messageId, metaDataId, script: 'Response transformer' }, responseTransformer, response, input, signal, maps, undefined, options);
+      const run = await this.runScript({ messageId, metaDataId, script: 'Response transformer' }, responseTransformer, { content: response, dataType, options }, input, signal, maps);
       if (!run.ok) throw run.error;
       return serializeFromSandbox(scriptReplacement(run.value.returnValue, run.value.msg), dataType, response, options);
     });
@@ -1140,40 +1156,43 @@ export class MessageProcessor {
   }
 
   /**
-   * The content as the script leaves it, or null when it leaves none. What cannot be written in the
-   * channel's data type is the script's failure too.
+   * The content as the script leaves it, or null when it leaves none. What cannot be written in its
+   * data type is the script's failure too.
    */
   private async rewrite(
-    at: RunFor, script: CompiledScript, content: string, input: PipelineInput, signal: AbortSignal, maps: PipelineMapState,
-    extras?: Readonly<Record<string, unknown>>,
+    at: RunFor, script: CompiledScript, message: TypedText, input: PipelineInput, signal: AbortSignal, maps: PipelineMapState,
+    given: RunWith = {},
   ): Promise<Result<string | null>> {
-    const run = await this.runScript(at, script, content, input, signal, maps, extras);
+    const run = await this.runScript(at, script, message, input, signal, maps, given);
     if (!run.ok) return run;
     return tryCatch(async () => {
       const replacement = scriptReplacement(run.value.returnValue, run.value.msg);
       if (replacement == null) return null;
-      return serializeTransformed(replacement, content, this.config.dataType, this.config.dataTypeOptions);
+      // A template no step changed is written too: as it was entered, an HL7 one can end its segments with a line feed.
+      return given.outboundTemplate
+        ? serializeFromSandbox(replacement, given.outboundTemplate.dataType, given.outboundTemplate.content, given.outboundTemplate.options)
+        : serializeTransformed(replacement, message.content, message.dataType, message.options);
     });
   }
 
   private async runScript(
     at: RunFor,
     script: CompiledScript,
-    content: string,
+    message: TypedText,
     input: PipelineInput,
     signal: AbortSignal,
     mapState: PipelineMapState,
-    extras?: Readonly<Record<string, unknown>> | undefined,
-    options: DataTypeOptions | undefined = this.config.dataTypeOptions,
+    { extras, outboundTemplate }: RunWith = {},
   ): Promise<Result<ExecutionResult>> {
     // Content a transformer turned into another format no longer parses: pass the raw string.
     let parsedMsg: unknown;
     try {
-      parsedMsg = parseForSandbox(content, this.config.dataType, options);
+      parsedMsg = parseForSandbox(message.content, message.dataType, message.options);
     } catch {
-      parsedMsg = content;
+      parsedMsg = message.content;
     }
-    const base = createSandboxContext(parsedMsg, input.rawContent, parsedMsg);
+    const tmp = outboundTemplate ? parseForSandbox(outboundTemplate.content, outboundTemplate.dataType, outboundTemplate.options) : parsedMsg;
+    const base = createSandboxContext(parsedMsg, input.rawContent, tmp);
     const gcm = this.config.globalChannelMap;
     const globalMapProxy = this.config.globalMapProxy;
     // Snapshots of the shared maps as the script sees them. Only the keys the
@@ -1193,7 +1212,7 @@ export class MessageProcessor {
       ...(extras ? { extras } : {}),
     };
     const log = new ScriptRunLog(at.script, this.config.scriptLog?.({ channelId: this.config.channelId, ...at }));
-    const result = await this.sandbox.execute(script, context, { ...this.execOptions, signal, log });
+    const result = await this.sandbox.execute(script, context, { ...this.execOptions, signal, log, builds: outboundTemplate ? 'tmp' : 'msg' });
     // Before anything is waited for: what another message's script reads in that time has these changes.
     if (result.ok) {
       const updates = result.value.mapUpdates;

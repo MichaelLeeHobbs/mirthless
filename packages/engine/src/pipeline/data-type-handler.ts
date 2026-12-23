@@ -40,6 +40,7 @@ export function createHl7Proxy(msg: Hl7Message): Hl7MessageProxy {
   const proxy: Record<string, unknown> = {
     [HL7_PROXY_BRAND]: true,
     get: (path: string): string | undefined => msg.get(path),
+    find: (path: string): string | undefined => msg.find(path),
     getRaw: (path: string): string | undefined => msg.getRaw(path),
     getText: (path: string): string | undefined => msg.getText(path),
     set: (path: string, value: string): void => { msg.set(path, value); },
@@ -49,6 +50,7 @@ export function createHl7Proxy(msg: Hl7Message): Hl7MessageProxy {
     get messageType(): string { return msg.messageType; },
     get messageControlId(): string { return msg.messageControlId; },
     getSegmentCount: (name: string): number => msg.getSegmentCount(name),
+    getRepetitionCount: (path: string): number => msg.getRepetitionCount(path),
     getSegmentString: (name: string, index?: number): string | undefined => msg.getSegmentString(name, index),
     listSegments: (name?: string): readonly Hl7Segment[] => msg.listSegments(name),
     insertSegment: (what: string | Hl7Segment, place?: SegmentPlace): Hl7Segment => msg.insertSegment(what, place),
@@ -175,6 +177,12 @@ function stringifyJsonKeepingNumbers(value: unknown, original: string): string {
 export interface DataTypeOptions {
   readonly delimited?: DelimitedOptions | undefined;
   readonly hl7?: Hl7Options | undefined;
+}
+
+export interface TypedText {
+  readonly content: string;
+  readonly dataType: string;
+  readonly options?: DataTypeOptions | undefined;
 }
 
 const DEFAULT_DELIMITED = delimitedOptionsSchema.parse({});

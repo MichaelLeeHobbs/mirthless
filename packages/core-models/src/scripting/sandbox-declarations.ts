@@ -9,6 +9,8 @@ const SANDBOX_BASE = `
 interface Hl7MessageProxy {
   /** Get the first value at an HL7 path (e.g., "MSH.9.1", "PID.3"). */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the segments and repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Get everything at an HL7 path as encoded: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
   /** Get the decoded text at an HL7 path (escape sequences resolved). */
@@ -27,6 +29,8 @@ interface Hl7MessageProxy {
   readonly messageControlId: string;
   /** Count of repeating segments by name (e.g., "OBX"). */
   getSegmentCount(name: string): number;
+  /** Count of a field's repetitions (e.g., "PID.3"), over every segment the path does not number. An empty field has one. */
+  getRepetitionCount(path: string): number;
   /** Get raw segment string by name and optional repeat index. */
   getSegmentString(name: string, index?: number): string | undefined;
   /** Every segment, or every one with the name, as objects that read and write the message. */
@@ -435,6 +439,8 @@ export interface ScriptSurface {
    * the type of msg and tmp. Omit for scripts with no message (deploy, undeploy).
    */
   readonly dataType?: string | undefined;
+  /** The data type of the outbound template that tmp starts from. Omit without one: tmp is then the message. */
+  readonly outboundDataType?: string | undefined;
   /**
    * False for scripts that run without a message (deploy, undeploy): msg, tmp
    * and rawData are not declared, since the engine passes them empty.
@@ -453,7 +459,7 @@ export interface ScriptSurface {
 
 /** A stable key for a surface, so callers can skip re-registering the same one. */
 export function scriptSurfaceKey(surface: ScriptSurface): string {
-  return `${surface.message === false ? 'nomsg' : surface.dataType ?? '-'}|${surface.destinationSet === true ? 'ds' : '-'}|${surface.connectorMessage === true ? 'cm' : '-'}|${surface.templateContext ?? '-'}`;
+  return `${surface.message === false ? 'nomsg' : surface.dataType ?? '-'}|${surface.outboundDataType ?? '-'}|${surface.destinationSet === true ? 'ds' : '-'}|${surface.connectorMessage === true ? 'cm' : '-'}|${surface.templateContext ?? '-'}`;
 }
 
 export interface TemplateSource {
@@ -511,13 +517,17 @@ export function scriptDeclarations(surface: ScriptSurface): string {
     // made even msg.get('MSH.9') an error, and type errors refuse the save.
     ? { type: 'any', doc: 'Parsed with the data type of the channel the script runs for (an HL7 proxy, X12 proxy, rows, text...): check which before relying on it.' }
     : MESSAGE_TYPES[surface.dataType] ?? TEXT_MESSAGE;
+  const outbound = surface.outboundDataType === undefined ? undefined : MESSAGE_TYPES[surface.outboundDataType] ?? TEXT_MESSAGE;
+  const tmp = outbound === undefined
+    ? { type: message.type, doc: `The same message as msg, as no outbound template is set. ${message.doc}` }
+    : { type: outbound.type, doc: `The message this transformer sends. It starts as the outbound template. ${outbound.doc.replaceAll('msg.', 'tmp.')}` };
   const messageVars = `
 /** Original inbound raw data. */
 declare var rawData: string;
 /** ${message.doc} */
 declare var msg: ${message.type};
-/** The outbound message being built. ${message.doc} */
-declare var tmp: ${message.type};
+/** ${tmp.doc} */
+declare var tmp: ${tmp.type};
 `;
   return SANDBOX_BASE + messageVars
     + (surface.destinationSet === true ? DESTINATION_SET : '')

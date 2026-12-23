@@ -46,13 +46,33 @@ function dataTypeProps(tag: string, type: DataType, delimited?: DelimitedOptions
   }
 }
 
-export interface Step { readonly name: string; readonly script: string }
+export interface ScriptStep { readonly name: string; readonly script: string }
+export interface MapperStep {
+  readonly name: string;
+  readonly variable: string;
+  readonly mapping: string;
+  readonly defaultValue?: string;
+  readonly replacements?: ReadonlyArray<readonly [string, string]>;
+  readonly scope?: 'CONNECTOR' | 'CHANNEL' | 'GLOBAL_CHANNEL' | 'GLOBAL' | 'RESPONSE';
+}
+export interface MessageBuilderStep extends Omit<MapperStep, 'variable' | 'scope'> { readonly segment: string }
+export type Step = ScriptStep | MapperStep | MessageBuilderStep;
 export interface Rule { readonly name: string; readonly script: string; readonly operator?: 'NONE' | 'AND' | 'OR' }
+
+function step(s: Step, i: number): string {
+  const head = `<name>${esc(s.name)}</name><sequenceNumber>${String(i)}</sequenceNumber><enabled>true</enabled>`;
+  if ('script' in s) return `<com.mirth.connect.plugins.javascriptstep.JavaScriptStep version="${V}">${head}<script>${esc(s.script)}</script></com.mirth.connect.plugins.javascriptstep.JavaScriptStep>`;
+  const pair = 'org.apache.commons.lang3.tuple.ImmutablePair';
+  const replacements = (s.replacements ?? []).map(([from, to]) => `<${pair}><left>${esc(from)}</left><right>${esc(to)}</right></${pair}>`).join('');
+  const value = `<mapping>${esc(s.mapping)}</mapping><defaultValue>${esc(s.defaultValue ?? '')}</defaultValue><replacements>${replacements}</replacements>`;
+  if ('segment' in s) return `<com.mirth.connect.plugins.messagebuilder.MessageBuilderStep version="${V}">${head}<messageSegment>${esc(s.segment)}</messageSegment>${value}</com.mirth.connect.plugins.messagebuilder.MessageBuilderStep>`;
+  return `<com.mirth.connect.plugins.mapper.MapperStep version="${V}">${head}<variable>${esc(s.variable)}</variable>${value}<scope>${s.scope ?? 'CHANNEL'}</scope></com.mirth.connect.plugins.mapper.MapperStep>`;
+}
 
 function steps(list: readonly Step[]): string {
   if (list.length === 0) return '<elements/>';
   return `<elements>${list.map((s, i) => `
-  <com.mirth.connect.plugins.javascriptstep.JavaScriptStep version="${V}"><name>${esc(s.name)}</name><sequenceNumber>${String(i)}</sequenceNumber><enabled>true</enabled><script>${esc(s.script)}</script></com.mirth.connect.plugins.javascriptstep.JavaScriptStep>`).join('')}
+  ${step(s, i)}`).join('')}
 </elements>`;
 }
 
@@ -69,6 +89,7 @@ interface TransformerSpec {
   readonly steps?: readonly Step[];
   readonly delimited?: DelimitedOptions;
   readonly batchSplitType?: string;
+  readonly outboundTemplate?: string;
 }
 
 function transformer(tag: string, t: TransformerSpec): string {
@@ -76,7 +97,7 @@ function transformer(tag: string, t: TransformerSpec): string {
   return `<${tag} version="${V}">
 ${steps(t.steps ?? [])}
 <inboundTemplate encoding="base64"></inboundTemplate>
-<outboundTemplate encoding="base64"></outboundTemplate>
+<outboundTemplate encoding="base64">${Buffer.from(t.outboundTemplate ?? '').toString('base64')}</outboundTemplate>
 <inboundDataType>${t.inbound}</inboundDataType>
 <outboundDataType>${t.outbound}</outboundDataType>
 ${inProps}
@@ -130,6 +151,7 @@ export interface Connector {
   readonly responseSteps?: readonly Step[];
   readonly delimited?: DelimitedOptions;
   readonly batchSplitType?: string;
+  readonly outboundTemplate?: string;
   readonly enabled?: boolean;
 }
 
@@ -285,6 +307,7 @@ function connectorXml(c: Connector, metaDataId: number, mode: 'SOURCE' | 'DESTIN
     ...(c.steps ? { steps: c.steps } : {}),
     ...(c.delimited ? { delimited: c.delimited } : {}),
     ...(c.batchSplitType ? { batchSplitType: c.batchSplitType } : {}),
+    ...(c.outboundTemplate ? { outboundTemplate: c.outboundTemplate } : {}),
   };
   const tag = mode === 'SOURCE' ? 'sourceConnector' : 'connector';
   const response = mode === 'DESTINATION'
