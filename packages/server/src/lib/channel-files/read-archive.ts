@@ -20,7 +20,7 @@ interface Entry {
 
 /** Anywhere in the archive, also outside what is read: an archive with such a path was not made by an export or by Git. */
 function pathProblem(path: string): string | null {
-  if (/[\0-\x1f\\]/.test(path)) return 'has a backslash or a control character in its path';
+  if ([...path].some((c) => c === '\\' || c < ' ')) return 'has a backslash or a control character in its path';
   if (path.startsWith('/') || /^[a-z]:/i.test(path)) return 'has an absolute path';
   return path.split('/').includes('..') ? 'has ".." in its path' : null;
 }
