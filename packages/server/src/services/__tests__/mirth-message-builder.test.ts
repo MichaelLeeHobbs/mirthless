@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
 import {
-  DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileScript, compileTransformerStepsToScript, createSandboxContext, parseForSandbox, type DataTypeOptions,
+  DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileScript, compileTransformerStepsToScript, createSandboxContext, MessageText, type DataTypeOptions,
 } from '@galvanigraph/engine';
 
 vi.mock('../../lib/db.js', () => ({ db: {} }));
@@ -78,8 +78,8 @@ async function sent(step: Step, { message = HL7, options, ...spec }: Sample = { 
   if (!generated.ok) throw generated.error;
   const compiled = await compileScript(generated.value ?? '');
   if (!compiled.ok) throw compiled.error;
-  const msg = parseForSandbox(message, inbound, options);
-  const tmp = spec.template === undefined ? msg : parseForSandbox(spec.template, outbound, options);
+  const msg = new MessageText(message, inbound, options);
+  const tmp = spec.template === undefined ? msg : new MessageText(spec.template, outbound, options);
   const run = await new VmSandboxExecutor().execute(compiled.value, createSandboxContext(msg, message, tmp), DEFAULT_EXECUTION_OPTIONS);
   if (!run.ok) throw run.error;
   const { returnValue } = run.value;

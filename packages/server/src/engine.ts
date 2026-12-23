@@ -54,7 +54,7 @@ import {
   type LoadedAlert,
   type ResponseSource,
   isRefusedCall,
-  parseForSandbox,
+  MessageText,
   RefusedCallError,
   reportUnsaved,
   ScriptRunLog,
@@ -304,15 +304,6 @@ interface ChannelScriptInput {
 }
 
 const NO_MAPS: DestinationMaps = { channelMap: {}, connectorMap: {}, responseMap: {} };
-
-/** The raw text when it does not parse, as the pipeline falls back. */
-export function parsedOrRaw(content: string, dataType: string, options?: DataTypeOptions): unknown {
-  try {
-    return parseForSandbox(content, dataType, options);
-  } catch {
-    return content;
-  }
-}
 
 /**
  * Throws a ServiceError on settings that do not validate, so the channel
@@ -1982,7 +1973,7 @@ export class EngineManager {
         const log = new ScriptRunLog(script, serverScriptLog({ channelId: channel.id, messageId, metaDataId, script }));
         const execResult = await this.runChannelScript(cachedScript, channel, maps, {
           content,
-          msg: parsedOrRaw(content, connectorMessage.dataType, sentAs.get(metaDataId)?.options),
+          msg: new MessageText(content, connectorMessage.dataType, sentAs.get(metaDataId)?.options),
           maps: own,
           halted,
         }, { connectorMessage: shown }, log);

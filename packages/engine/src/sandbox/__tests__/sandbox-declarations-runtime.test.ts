@@ -9,7 +9,7 @@ import { scriptDeclarations } from '@galvanigraph/core-models';
 import { VmSandboxExecutor } from '../sandbox-executor.js';
 import { createSandboxContext, type SandboxContext } from '../sandbox-context.js';
 import { compileScript } from '../script-compiler.js';
-import { DestinationSet, createDestinationSetProxy } from '../../pipeline/destination-set.js';
+import { DestinationSet } from '../../pipeline/destination-set.js';
 
 /** Globals every JavaScript realm has; scripts may use them, and they are not ours to declare. */
 const REALM_GLOBALS = new Set(Object.getOwnPropertyNames(globalThis));
@@ -48,7 +48,7 @@ describe('script declarations match the sandbox', () => {
   it('in a pipeline script (filter, transformer, pre- and postprocessor)', async () => {
     const context = createSandboxContext('MSH|^~\\&|', 'MSH|^~\\&|', 'MSH|^~\\&|');
     const ds = new DestinationSet([{ name: 'To EHR', metaDataId: 1 }]);
-    const withDestinations: SandboxContext = { ...context, extras: { destinationSet: createDestinationSetProxy(ds) } };
+    const withDestinations: SandboxContext = { ...context, extras: { destinationSet: ds } };
     const declared = declaredGlobals(scriptDeclarations({ dataType: 'HL7V2', destinationSet: true }));
     expect(drift(declared, await runtimeGlobals(withDestinations))).toEqual({ undeclared: [], missing: [] });
   });

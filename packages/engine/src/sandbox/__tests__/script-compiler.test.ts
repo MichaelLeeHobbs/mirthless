@@ -12,8 +12,7 @@ import {
 import { ESCAPED_IMPORT, withoutDynamicImport } from '../dynamic-import.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
-import { createHl7Proxy } from '../../pipeline/data-type-handler.js';
-import { Hl7Message } from '@galvanigraph/core-util';
+import { MessageText } from '../script-input.js';
 
 beforeEach(() => {
   clearScriptCache();
@@ -228,7 +227,7 @@ async function runFilter(code: string | null, msg: unknown): Promise<unknown> {
   return result.value.returnValue;
 }
 
-const ADT = createHl7Proxy(Hl7Message.parse('MSH|^~\\&|LAB|FAC|EHR|FAC|20260101||ADT^A01|1|P|2.5\rPID|1||000123'));
+const ADT = new MessageText('MSH|^~\\&|LAB|FAC|EHR|FAC|20260101||ADT^A01|1|P|2.5\rPID|1||000123', 'HL7V2');
 
 function builder(condition: string, values: string[], field = 'MSH.9.1'): FilterRuleInput {
   return { enabled: true, operator: 'AND', type: 'RULE_BUILDER', script: null, field, condition, values };
