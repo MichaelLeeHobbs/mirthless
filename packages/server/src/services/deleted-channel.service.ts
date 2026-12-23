@@ -9,6 +9,7 @@ import { channels } from '../db/schema/index.js';
 import { channelIdIn, type ChannelScope } from '../lib/channel-scope.js';
 import { inTurn } from '../lib/channel-turns.js';
 import { db } from '../lib/db.js';
+import { recordPurgedChannel } from '../lib/image-removals.js';
 import type { AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { holdsMessageRows, messageCounts, type MessageCountRow } from '../lib/message-counts.js';
@@ -64,6 +65,7 @@ async function removeAll(tx: AuditTransaction, channelId: string, reason: string
   if (!channel) throw new ServiceError('NOT_FOUND', `Channel not found: ${channelId}`);
   if (channel.deletedAt === null) throw new ServiceError('CONFLICT', 'The channel is not deleted, so its messages are not removed');
   const numbers = await emptyTables(tx, channelId);
+  await recordPurgedChannel(tx, channelId);
   try {
     await AuditService.recordInTx(tx, {
       action: AUDIT_ACTION.MESSAGES_PURGED, outcome: 'SUCCESS', channelId,

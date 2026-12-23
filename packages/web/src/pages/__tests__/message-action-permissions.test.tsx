@@ -16,7 +16,7 @@ const ERRORED = { channelId: 'c1', channelName: 'ADT', messageId: 7, status: 'ER
 vi.mock('../../hooks/use-permissions.js', () => ({
   usePermissions: () => ({ has: (p: string) => granted.includes(p), hasEverywhere: () => true, hasOnGroups: (p: string) => granted.includes(p) }),
 }));
-vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: { name: 'ADT', destinations: [], encryptData: false } }) }));
+vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: { name: 'ADT', destinations: [], encryptData: false } }), useChannels: () => ({ data: [] }) }));
 vi.mock('../../hooks/use-messages.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/use-messages.js')>()),
   useMessageSearch: () => ({ data: { items: [], channelDeleted, total: 0, limit: 25, offset: 0 }, isLoading: false, error: null, refetch: vi.fn() }),

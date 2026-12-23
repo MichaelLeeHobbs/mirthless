@@ -20,6 +20,7 @@ import { PartitionManagerService } from './services/partition-manager.service.js
 import { AlertDeliveryService } from './services/alert-delivery.service.js';
 import { GrantService } from './services/grant.service.js';
 import { deleteExpiredRecords } from './services/expired-records.js';
+import { startImageRemoval, stopImageRemoval } from './services/image-removal.service.js';
 import { tryCatch, type Result } from 'stderr-lib';
 
 const PORT = config.PORT;
@@ -70,6 +71,7 @@ setInterval(() => {
   void rerunStep(startupDeps, STARTUP_STEP.AUDIT_PARTITIONS, ensureAuditPartitions);
   void rerunStep(startupDeps, STARTUP_STEP.EXPIRED_RECORDS, deleteExpired);
 }, DAILY_MS).unref();
+startImageRemoval();
 void warnIfDefaultAdminPassword();
 
 const shutdown = createShutdownHandler({
@@ -100,7 +102,10 @@ const shutdown = createShutdownHandler({
     await Promise.all([...getEngine().getAll().values()].flatMap((c) => c.queueConsumers.map((q) => q.halt())));
   },
   stopSocketIO: shutdownSocketIO,
-  stopPrunerScheduler: async () => { await PrunerSchedulerService.stop(); },
+  stopPrunerScheduler: async () => {
+    await PrunerSchedulerService.stop();
+    await stopImageRemoval();
+  },
   stopQueue,
   stopDataSourcePools: () => dataSourcePoolManager.shutdown(),
   closePool: () => pool.end(),

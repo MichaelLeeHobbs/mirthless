@@ -1,7 +1,7 @@
 import { dispatchFailure, INPUT_STATE, type DispatchResult, type InputLookup, type InputState, type MessageDispatcher, type RawMessage } from '../base.js';
 import type { Result } from '@galvanigraph/core-util';
 
-/** The channel of a listener under test. The first part of it is in the names of its images. */
+/** The channel of a listener under test. Its first and its last part are in the names of its images. */
 export const LISTENER_CHANNEL = 'c0ffee00-1111-4222-8333-444455556666';
 
 /** Answers the same for each id, or that none has a message. */
@@ -24,5 +24,5 @@ export function processedInputs(pipeline: (raw: RawMessage) => Promise<Result<Di
 
 /** `1.2.3.dcm` for a stored file of that UID, so a test can say which image it is. Any other name as it is. */
 export function imageName(fileName: string): string {
-  return fileName.replace(/_[0-9a-f]{8}_[0-9a-f-]{36}_[0-9a-f]{8}(?:_keep)?\.dcm$/, '.dcm');
+  return fileName.replace(/_[0-9a-f]{20}_[0-9a-f-]{36}_[0-9a-f]{8}(?:_keep)?\.dcm$/, '.dcm');
 }

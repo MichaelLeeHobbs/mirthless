@@ -11,7 +11,7 @@ import { useBulkReprocessMessages, useBulkDeleteMessages } from '../../hooks/use
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
 import { missingOnChannel, useChannelPermissions } from '../../hooks/use-channel-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
-import { DELETE_WARNING } from '../../lib/message-delete.js';
+import { useDeleteWarning } from '../../hooks/use-delete-warning.js';
 import { reprocessProblems } from '../../lib/message-reprocess.js';
 import { ReprocessProblemsDialog } from './ReprocessProblemsDialog.js';
 
@@ -27,6 +27,7 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
   const { may } = useChannelPermissions();
   const reprocess = useBulkReprocessMessages();
   const bulkDelete = useBulkDeleteMessages();
+  const deleteWarning = useDeleteWarning(channelId);
   const [confirmReprocess, setConfirmReprocess] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -120,7 +121,7 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
       <ConfirmDialog
         open={confirmDelete}
         title="Delete Messages"
-        message={`Delete ${String(count)} selected message(s)? ${DELETE_WARNING}`}
+        message={`Delete ${String(count)} selected message(s)? ${deleteWarning}`}
         confirmLabel="Delete"
         severity="error"
         isPending={bulkDelete.isPending}
