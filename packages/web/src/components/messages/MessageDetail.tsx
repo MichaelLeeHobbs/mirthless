@@ -16,7 +16,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ReplayIcon from '@mui/icons-material/Replay';
 import { useMessageDetail, useDeleteMessage, type ConnectorDetail } from '../../hooks/use-messages.js';
-import { DELETE_WARNING } from '../../lib/message-delete.js';
+import { useDeleteWarning } from '../../hooks/use-delete-warning.js';
 import { useResendDestination } from '../../hooks/use-message-actions.js';
 import { ContentViewer } from './ContentViewer.js';
 import { ScriptLogView } from './ScriptLogView.js';
@@ -105,6 +105,7 @@ function resendTitle(mayResend: boolean | undefined, channelDeleted: boolean): s
 export function MessageDetailPanel({ channelId, messageId, channelDeleted }: MessageDetailProps): ReactNode {
   const { data: detail, isLoading, error } = useMessageDetail(channelId, messageId);
   const deleteMutation = useDeleteMessage();
+  const deleteWarning = useDeleteWarning(channelId);
   const resendMutation = useResendDestination();
   const [connectorTab, setConnectorTab] = useState(0);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -183,7 +184,7 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted }: Mes
       <ConfirmDialog
         open={confirmDeleteOpen}
         title="Delete Message"
-        message={`Delete message #${String(messageId)}? ${DELETE_WARNING}`}
+        message={`Delete message #${String(messageId)}? ${deleteWarning}`}
         confirmLabel="Delete"
         severity="error"
         isPending={deleteMutation.isPending}

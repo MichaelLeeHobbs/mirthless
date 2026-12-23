@@ -80,7 +80,7 @@ describe('DICOM SCP storage', () => {
 
     expect(await store('1.2.840.113619.2.55.3')).toBe(Status.Success);
 
-    expect(await filesUnder(storageDir)).toEqual([expect.stringMatching(/^1\.2\.840\.113619\.2\.55\.3_c0ffee00_[0-9a-f-]{36}_[0-9a-f]{8}\.dcm$/)]);
+    expect(await filesUnder(storageDir)).toEqual([expect.stringMatching(/^1\.2\.840\.113619\.2\.55\.3_c0ffee00444455556666_[0-9a-f-]{36}_[0-9a-f]{8}\.dcm$/)]);
     expect(received[0]?.filePath).toBe(path.join(storageDir, (await filesUnder(storageDir))[0]!));
   });
 

@@ -10,7 +10,13 @@ import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { getStr, getNum, propertyUpdaters } from '../common/connector-properties.js';
 
 const DISPATCH_MODES = ['PER_FILE', 'PER_ASSOCIATION'] as const;
-const POST_ACTIONS = ['DELETE', 'MOVE', 'NONE'] as const;
+/** What becomes of a stored image. Whatever it is, an image that a message can still need stays. */
+const POST_ACTIONS = [
+  { value: 'DELETE', label: 'Delete', help: 'The image is deleted once every destination has it. After that its message cannot be reprocessed.' },
+  { value: 'MOVE', label: 'Move', help: 'The image is moved once every destination has it, or once its message is deleted. Nothing here removes it after that.' },
+  { value: 'WITH_MESSAGE', label: 'Delete with the message', help: 'The image stays as long as a message about it does, so the message can be reprocessed. It goes when the message is deleted or pruned.' },
+  { value: 'NONE', label: 'None', help: 'The image stays for good, also once its message is deleted. Nothing here removes it.' },
+] as const;
 
 export function DicomSourceForm({ properties, onChange }: SourceConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
@@ -130,12 +136,13 @@ export function DicomSourceForm({ properties, onChange }: SourceConnectorFormPro
           label="Post Action"
           value={postAction}
           onChange={handleText('postAction')}
+          helperText={POST_ACTIONS.find(({ value }) => value === postAction)?.help}
           select
           fullWidth
           sx={{ mb: 2 }}
         >
-          {POST_ACTIONS.map((a) => (
-            <MenuItem key={a} value={a}>{a === 'DELETE' ? 'Delete' : a === 'MOVE' ? 'Move' : 'None'}</MenuItem>
+          {POST_ACTIONS.map(({ value, label }) => (
+            <MenuItem key={value} value={value}>{label}</MenuItem>
           ))}
         </TextField>
 
