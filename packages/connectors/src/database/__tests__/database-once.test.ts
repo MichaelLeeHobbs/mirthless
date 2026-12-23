@@ -23,6 +23,8 @@ function table(rows: Row[], batch = 1_000) {
     statements: [] as { readonly sql: string; readonly marks: number }[],
     selects: 0,
     onStatement: () => {},
+    /** How many batches come before the read fails, when it does. */
+    readFailsAfter: null as number | null,
   };
   const readingTransaction = async <T>(fn: (tx: ReadingTx) => Promise<T>): Promise<unknown> => {
     try {
@@ -30,7 +32,10 @@ function table(rows: Row[], batch = 1_000) {
         async *batches() {
           state.selects += 1;
           const read = [...state.rows];
-          for (let at = 0; at < read.length; at += batch) yield read.slice(at, at + batch) as unknown as Record<string, unknown>[];
+          for (let at = 0; at < read.length; at += batch) {
+            if (state.readFailsAfter === at / batch) throw new Error('Query read timeout');
+            yield read.slice(at, at + batch) as unknown as Record<string, unknown>[];
+          }
         },
         query: async (sql) => {
           state.onStatement();
@@ -139,6 +144,18 @@ describe('A database source that marks once per poll', () => {
     await poll();
     expect(sent).toEqual([1, 2, 3, 4, 5]);
     expect(state.statements).toEqual([{ sql: MARK, marks: 5 }]);
+  });
+
+  it('marks nothing when the read fails or takes too long, says so, and then sends the rows that are left', async () => {
+    const { state, pool } = table(numbered(1, 3), 2);
+    state.readFailsAfter = 1;
+    await start(pool);
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect({ sent, statements: state.statements, health: health.at(-1) }).toEqual({ sent: [1, 2], statements: [], health: 'Query read timeout' });
+
+    state.readFailsAfter = null;
+    await vi.advanceTimersByTimeAsync(3 * POLL_MS);
+    expect({ sent, statements: state.statements, health: health.at(-1) }).toEqual({ sent: [1, 2, 3], statements: [{ sql: MARK, marks: 3 }], health: null });
   });
 
   it('marks the rows when it is stopped during the last one, since all of them are sent', async () => {

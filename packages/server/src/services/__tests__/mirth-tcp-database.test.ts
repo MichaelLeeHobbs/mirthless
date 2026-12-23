@@ -296,6 +296,12 @@ describe('a Database Reader', () => {
         expect(once('UPDATE t SET done = 1', { url: 'jdbc:mysql://localhost/d?useSSL=false' }).warnings).toContainEqual(expect.stringContaining('never sent, and so is one that is added or changed while the poll runs.'));
       });
 
+      it('says that MySQL gives all rows at once, and what to do with very many', () => {
+        const memory = expect.stringMatching(/reads all rows of a poll into memory at once.*work them off.*LIMIT/);
+        expect(once('UPDATE t SET done = 1', { url: 'jdbc:mysql://localhost/d?useSSL=false' }).warnings).toContainEqual(memory);
+        expect(once('UPDATE t SET done = 1').warnings).not.toContainEqual(memory);
+      });
+
       it('says that the deploy refuses a name in it, a column too', () => {
         expect(once('UPDATE t SET note = ${note} WHERE id = ${id}').warnings).toContainEqual(expect.stringMatching(/names \$\{note\}, \$\{id\} in an update statement that runs once.*the deploy refuses it/));
       });

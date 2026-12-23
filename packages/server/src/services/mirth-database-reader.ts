@@ -27,11 +27,13 @@ function vendorOf(propsNode: Record<string, unknown>): DatabaseVendor {
 
 function onceWarnings(propsNode: Record<string, unknown>, prefix: string): string[] {
   const names = [...new Set(referenceNames(getString(propsNode, 'update') ?? ''))];
-  const meanwhile = vendorOf(propsNode) === DATABASE_VENDOR.MYSQL ? ', and so is one that is added or changed while the poll runs' : '';
+  const mysql = vendorOf(propsNode) === DATABASE_VENDOR.MYSQL;
+  const meanwhile = mysql ? ', and so is one that is added or changed while the poll runs' : '';
   return [
     ...(names.length === 0 ? []
       : [`${prefix} names ${named(names)} in an update statement that runs once for all rows of a poll. There is no row or message to take a value from, so the deploy refuses it: write the value or a function of the database in the statement`]),
     `${prefix} marks all rows of a poll with one statement, as in Mirth: a row that the statement marks and the query did not return is never sent${meanwhile}. The safe choice is to mark each row by its key, with update mode ON_SUCCESS and a statement that ends in one like WHERE id = \${id}`,
+    ...(mysql ? [`${prefix} reads all rows of a poll into memory at once, because it marks them with one statement. When very many rows wait, work them off before you start the channel, or mark each row by its key and put a LIMIT in the query`] : []),
   ];
 }
 
