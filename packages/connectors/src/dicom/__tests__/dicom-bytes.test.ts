@@ -10,7 +10,7 @@ import pkg from 'dcmjs-dimse';
 import { createDimseReceiver } from '../dcmjs-dimse-adapter.js';
 import { createDimseSender } from '../dimse-sender.js';
 import { DicomDispatcher } from '../dicom-dispatcher.js';
-import { explicitToImplicit, fileHeader, readDicomFile } from '../dicom-file.js';
+import { explicitToImplicit, fileHeader, imageUids, readDicomFile } from '../dicom-file.js';
 import type { DcmtkFileData, DcmtkReceiver } from '../dicom-receiver.js';
 import { startFakeScp, type FakeScp } from '../../__fixtures__/fake-scp.js';
 import { freePort } from '../../__fixtures__/free-port.js';
@@ -332,6 +332,73 @@ describe('an image whose UID is longer than DICOM allows', () => {
     const result = await dispatcher.send({ channelId: 'ch', messageId: 1, metaDataId: 1, content: path.join(dir, 'missing.dcm'), dataType: 'DICOM' }, new AbortController().signal);
 
     expect(result.value).toEqual({ status: 'ERROR', content: '', errorMessage: expect.stringContaining('cannot be read: open failed: ENOENT') as string });
+  });
+});
+
+// The library drops a character a UID may not hold when it reads one, so its command would name another image (#565).
+describe('an image whose UID holds other characters than digits and dots', () => {
+  const uids = (sopClass: string, sopInstance: string): readonly Element[] => [
+    { tag: [0x0008, 0x0016], vr: 'UI', value: sopClass },
+    { tag: [0x0008, 0x0018], vr: 'UI', value: sopInstance },
+  ];
+  const explicit = (sopClass: string, sopInstance: string): Buffer => encode(uids(sopClass, sopInstance), true);
+  const CASES = [
+    ['a letter in the SOP Instance UID', 'SOP Instance UID', SOP_CLASS, '1.2.3a4.5B'],
+    ['a sign in the SOP Instance UID', 'SOP Instance UID', SOP_CLASS, '1.2.840_9.7'],
+    ['a space inside the SOP Instance UID', 'SOP Instance UID', SOP_CLASS, '1.2. 3'],
+    ['two values in the SOP Instance UID', 'SOP Instance UID', SOP_CLASS, '1.2\\1.3'],
+    ['65 characters in it, one a letter', 'SOP Instance UID', SOP_CLASS, `1.2.x${'3'.repeat(60)}`],
+    ['a letter in the SOP Class UID', 'SOP Class UID', `${SOP_CLASS}x`, SOP_INSTANCE],
+  ] as const;
+
+  it.each(CASES)('is not sent, for %s, and the error does not quote it', async (_what, name, sopClass, sopInstance) => {
+    const outcome = await send(explicit(sopClass, sopInstance), EXPLICIT, null);
+
+    expect(outcome).toContain(`The image's ${name} holds other characters than digits and dots; the image was not sent`);
+    expect(outcome).not.toContain('1.2');
+    expect(scp?.stores()).toBe(0);
+  });
+
+  it.each(CASES)('is refused by the listener, for %s, and not stored', async (_what, _name, sopClass, sopInstance) => {
+    await startListener();
+
+    expect(await store([[EXPLICIT, explicit(sopClass, sopInstance)]])).toEqual([Status.ProcessingFailure]);
+
+    expect(received).toEqual([]);
+    expect(await fs.readdir(path.join(dir, 'in')).catch(() => [])).toEqual([]);
+  });
+
+  it.each([['a null', '1.2.840.99\0'], ['a space', '1.2.840.99 '], ['several of both', '1.2.840.99 \0\0\0']])('is not one whose UID is padded with %s', async (_what, sopInstance) => {
+    expect(await send(explicit(`${SOP_CLASS} `, sopInstance), EXPLICIT, null)).toBe('sent');
+    await startListener();
+    expect(await store([[EXPLICIT, explicit(`${SOP_CLASS} `, sopInstance)]])).toEqual([Status.Success]);
+    expect(await fs.readdir(path.join(dir, 'in'))).toEqual(['1.2.840.99.dcm']);
+  });
+
+  it('is found in every way a dataset is written', () => {
+    const [sopClass, sopInstance] = ['1.2.x', '1.2.y'];
+    expect(imageUids(explicit(sopClass, sopInstance), JPEG_BASELINE)).toEqual({ sopClass, sopInstance });
+    expect(imageUids(encode(uids(sopClass, sopInstance), false), IMPLICIT)).toEqual({ sopClass, sopInstance });
+    expect(imageUids(encodeBig([[0x0008, 0x0016, 'UI', sopClass], [0x0008, 0x0018, 'UI', sopInstance]]), BIG_ENDIAN)).toEqual({ sopClass, sopInstance });
+  });
+
+  it.each(['defined', 'undefined'] as const)('is told from an image named in a sequence of %s length before its own UIDs', (length) => {
+    const nested: Element = { tag: [0x0008, 0x0006], vr: 'SQ', length, value: [{ tag: [0x0008, 0x0015], vr: 'SQ', length, value: uids('1.x', '1.y') }] };
+    const elements = [nested, ...uids(SOP_CLASS, SOP_INSTANCE)];
+    expect(imageUids(encode(elements, true), EXPLICIT)).toEqual({ sopClass: SOP_CLASS, sopInstance: SOP_INSTANCE });
+    expect(imageUids(encode(elements, false), IMPLICIT)).toEqual({ sopClass: SOP_CLASS, sopInstance: SOP_INSTANCE });
+  });
+
+  it('is told from an image named in a sequence of unknown VR, whose content is implicit VR', () => {
+    const inner = Buffer.concat([header(ITEM, null, UNDEFINED), encode(uids('1.x', '1.y'), false), header(ITEM_END, null, 0), header(SEQUENCE_END, null, 0)]);
+    const bytes = Buffer.concat([header([0x0008, 0x0006], 'UN', UNDEFINED), inner, explicit(SOP_CLASS, SOP_INSTANCE)]);
+    expect(imageUids(bytes, EXPLICIT)).toEqual({ sopClass: SOP_CLASS, sopInstance: SOP_INSTANCE });
+  });
+
+  it('is an error when the dataset ends within its UID, or has none', () => {
+    const whole = explicit(SOP_CLASS, SOP_INSTANCE);
+    expect(() => imageUids(whole.subarray(0, -1), EXPLICIT)).toThrow('The dataset is cut short');
+    expect(() => imageUids(explicit(SOP_CLASS, ' '), EXPLICIT)).toThrow('no SOP Class UID or no SOP Instance UID');
   });
 });
 

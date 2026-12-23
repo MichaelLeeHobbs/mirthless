@@ -19,7 +19,7 @@ import pkg from 'dcmjs-dimse';
 import { resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
 import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData } from './dicom-receiver.js';
 import { DatasetStream } from './dataset-stream.js';
-import { fileHeader, MAX_UID_LENGTH, readableDataset, startsWithFileMeta } from './dicom-file.js';
+import { fileHeader, imageUids, MAX_UID_LENGTH, readableDataset, startsWithFileMeta } from './dicom-file.js';
 import { makeDirectory, syncDirectory } from './durable-file.js';
 import './quiet-libraries.js';
 
@@ -112,10 +112,10 @@ interface ReceiverOptions {
 /** A DICOM UID (PS3.5 9.1) but for its length: digits and dots. Nothing in it can leave a directory. */
 const DICOM_UID = /^[0-9]+(\.[0-9]+)*$/;
 
-/** The SOP Instance UID names the file, and the sending AE supplies it, so anything but a DICOM UID is refused (#313). */
-function checkedUid(uid: string): string {
+/** The SOP Instance UID names the file, and the sending AE supplies both, so anything but a DICOM UID is refused (#313, #565). */
+function checkedUid(name: string, uid: string): string {
   if (uid.length <= MAX_UID_LENGTH && DICOM_UID.test(uid)) return uid;
-  throw new Error('The SOP Instance UID is not a DICOM UID (digits and dots, at most 64 characters); the instance was not stored');
+  throw new Error(`The ${name} is not a DICOM UID (digits and dots, at most 64 characters); the instance was not stored`);
 }
 
 /** PS3.4 B.2.3. The library's constants stop at the general statuses. */
@@ -139,12 +139,7 @@ class ReceivedDataset extends Dataset {
     // In the file it would be read as more of the header, and change what the file says it is.
     if (startsWithFileMeta(readable)) throw new Error('The dataset starts with file meta information');
     super(readable, transferSyntax);
-    const { SOPClassUID, SOPInstanceUID } = this.getElements();
-    if (typeof SOPClassUID !== 'string' || typeof SOPInstanceUID !== 'string' || SOPClassUID === '' || SOPInstanceUID === '') {
-      throw new Error('The dataset has no SOP Class UID or no SOP Instance UID');
-    }
-    this.sopClass = SOPClassUID;
-    this.sopInstance = SOPInstanceUID;
+    ({ sopClass: this.sopClass, sopInstance: this.sopInstance } = imageUids(readable, transferSyntax));
   }
 }
 
@@ -219,7 +214,8 @@ class DimseReceiver implements DcmtkReceiver {
   private async handleInstance(dataset: ReceivedDataset, association: Association, files: string[]): Promise<void> {
     let filePath: string | undefined;
     try {
-      const sopInstanceUid = checkedUid(dataset.sopInstance);
+      checkedUid('SOP Class UID', dataset.sopClass);
+      const sopInstanceUid = checkedUid('SOP Instance UID', dataset.sopInstance);
       const dir = await resolveWithinRoots(this.options.storageDir, this.options.roots);
       await makeDirectory(dir);
       filePath = await claimFileName(dir, sopInstanceUid);

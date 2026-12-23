@@ -270,7 +270,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DCM-10 | The DICOM source shall refuse an instance larger than its limit, 2 GB unless set otherwise, and shall keep nothing of it. | P1 | Test | Proposed |
 | CONN-DCM-11 | The DICOM source shall give scripts each instance's calling and called AE titles. | P1 | Test | Proposed |
 | CONN-DCM-12 | The DICOM source shall answer a C-STORE with success only after the instance is flushed to storage so that it survives a power loss, and shall record one message for every instance so answered, also when the channel stops or the server process is killed in between. | P1 | Test | Proposed |
-| CONN-DCM-13 | The DICOM destination shall refuse an image whose SOP Instance UID or SOP Class UID is longer than 64 characters: it shall send nothing, record an error that says which UID is too long and does not quote it, and not send the message again unless a person resends it. | P2 | Test | Proposed |
+| CONN-DCM-13 | The DICOM destination shall refuse an image whose SOP Instance UID or SOP Class UID is longer than 64 characters or holds, before the padding at its end, any other character than digits and dots: it shall send nothing, record an error that says which UID is wrong and does not quote it, and not send the message again unless a person resends it. | P2 | Test | Proposed |
 
 - CONN-DCM-01: source: D-088, D-181; docs/user/connector-reference.md "DICOM: what it does". The list of transfer syntaxes is from `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`.
 - CONN-DCM-02: source: docs/user/connector-reference.md "DICOM: what it does"; D-211, D-325; interfaces/connector.md CPI-SRC-04. From code: success follows the file write, the message is recorded after it, and a file whose message was not recorded stays on disk with a log line and is not taken up again.
@@ -284,7 +284,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DCM-10: source: srs-debate 2026-11-24, finding C9 (Contractor 8; Customer and Domain want a limit; Scope: the number has no source). Decision D-C3. Built with 2 GB, about the largest file the DICOM destination can send on (D-407), which the developer confirmed as the default on 2026-12-22.
 - CONN-DCM-11: source: srs-debate 2026-11-24, finding C32 (Customer 10, reduced by Scope; reading tags is DATA-OTH-03). Decision D-C9 asks whether DATA-OTH-03 becomes P1.
 - CONN-DCM-12: source: srs-debate 2026-11-24, finding C33 (Tester 7; Contractor, Customer and Scope agree). Replaces CONN-DCM-02: when this row is accepted, that row becomes Superseded by CONN-DCM-12.
-- CONN-DCM-13: source: D-423, #482; DICOM PS3.5 9.1. Characters a UID may not hold are not counted yet (#565). CONN-DST-06 is the same rule for text.
+- CONN-DCM-13: source: D-423, #482, D-475, #565; DICOM PS3.5 9.1. The source refuses such an image too (D-326, D-475), which no row says. CONN-DST-06 is the same rule for text.
 
 ## Kafka (KFK)
 
