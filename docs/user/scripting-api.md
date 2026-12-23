@@ -84,7 +84,7 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
 | `tmp` | object/string | The outbound message being built. Defaults to `msg`. |
 | `rawData` | string | The original raw content string. |
 
-A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, an object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
+A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
 
 ### When a response transformer runs
 
@@ -193,8 +193,8 @@ system, either use a destination connector or have the server administrator list
 Listed hosts are reachable although their address is private; redirects are still not
 followed and the size cap still applies. `body` is the answer's text in the charset its
 Content-Type declares, else UTF-8 (a byte order mark wins over both and is left out). What could
-not be read is U+FFFD, and a warning in the log then names the host. A gzip, deflate (in the
-zlib format) or br answer is decompressed, and its `content-encoding` stays in `headers`; one of more than 10 MB decompressed is refused like any other of that size, and
+not be read is U+FFFD, and a warning in the log then names the host. A gzip, deflate, br
+or zstd answer is decompressed, and its `content-encoding` stays in `headers`; one of more than 10 MB decompressed is refused like any other of that size, and
 one in another coding is not decompressed, with the same warning.
 
 | Function | Signature | Description |

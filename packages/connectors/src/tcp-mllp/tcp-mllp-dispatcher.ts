@@ -5,7 +5,7 @@ import * as genericPool from 'generic-pool';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
 import { MllpParser, wrapMllp, type Framing } from '../transmission/mllp-mode.js';
-import { nestedErrorMessages } from '../nested-errors.js';
+import { connectFailureText } from '../nested-errors.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
 import { classifyAckResponse, controlIdOf, type SentControlId } from './ack-builder.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
@@ -24,12 +24,6 @@ interface OutgoingFrame {
 
 /** Longest wait after a failed connect, so a remote that is down is not hammered. */
 const MAX_CONNECT_PAUSE_MS = 1_000;
-
-/** A host with several addresses fails with an AggregateError, whose own message is empty. */
-function connectFailureText(err: unknown): string {
-  if (!(err instanceof Error)) return String(err);
-  return err.message || nestedErrorMessages(err).join('; ');
-}
 
 export interface TcpMllpDispatcherConfig {
   readonly host: string;

@@ -23,6 +23,7 @@ export const HTTP_DEST_DEFAULTS: Readonly<Record<string, unknown>> = {
   headers: {},
   contentType: 'text/plain',
   responseTimeout: 30000,
+  maxResponseBytes: 52428800,
   // TLS by certificate id; the server resolves ids to PEM at deploy. No raw PEM is stored here.
   scheme: 'HTTP',
   tls: { caCertId: '', clientCertId: '', rejectUnauthorized: true },
@@ -90,6 +91,7 @@ export const FHIR_DEST_DEFAULTS: Readonly<Record<string, unknown>> = {
   authApiKey: '',
   format: 'json',
   timeout: 30000,
+  maxResponseBytes: 52428800,
   headers: {},
 };
 

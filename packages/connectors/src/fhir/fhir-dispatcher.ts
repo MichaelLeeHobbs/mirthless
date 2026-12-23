@@ -1,11 +1,9 @@
 import { STATUS_CODES } from 'node:http';
 import { isPlainObject, tryCatch, type Result } from '@galvanigraph/core-util';
 import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
-import { answerText } from '../answer.js';
+import { exchange, type Answer } from '../http-exchange.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
-import { askPartner } from '../partner-request.js';
 import { redirectMessage } from '../redirect.js';
-import { refuseQuotedCredentials } from '../request-credentials.js';
 
 const FHIR_AUTH_TYPE = {
   NONE: 'NONE',
@@ -34,6 +32,7 @@ export interface FhirDispatcherConfig {
   readonly authConfig: FhirAuthConfig;
   readonly format: 'json' | 'xml';
   readonly timeout: number;
+  readonly maxResponseBytes: number;
   readonly headers: Readonly<Record<string, string>>;
 }
 
@@ -77,34 +76,31 @@ export class FhirDispatcher implements DestinationConnectorRuntime {
       const refused = refusedContent(message.content, resourceId, this.config);
       if (refused !== null) return { status: 'ERROR' as const, content: '', errorMessage: `${refused}, so nothing was sent`, final: true as const };
 
-      const answer = await askPartner({
-        ...this.request(message, resourceId),
-        method: this.config.method,
-        body: message.content,
-        timeoutMs: this.config.timeout,
-      }, signal);
-      const { status } = answer;
-      const content = await answerText(answer, message, this.logger);
-      if (status >= 200 && status < 300) return { status: 'SENT' as const, content };
-      const isRedirect = status >= 300 && status < 400;
-      return {
-        status: 'ERROR' as const,
-        content,
-        errorMessage: isRedirect
-          ? redirectMessage(status, withoutId(answer.location, extractResourceId(message.content, this.config.format)))
-          : statusMessage(status),
-      };
+      return exchange({ ...this.request(message, resourceId), method: this.config.method, body: message.content }, {
+        message,
+        logger: this.logger,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(this.config.timeout)]),
+        maxResponseBytes: this.config.maxResponseBytes,
+      }, (answer) => this.outcomeOf(answer, message));
     });
   }
 
-  /** Throws for a request that cannot be made: a URL or header that would quote a credential. */
+  private outcomeOf({ status, location, content }: Answer, message: ConnectorMessage): ConnectorResponse {
+    if (status >= 200 && status < 300) return { status: 'SENT', content };
+    if (status < 300 || status >= 400) return { status: 'ERROR', content, errorMessage: statusMessage(status) };
+    const target = withoutId(location, extractResourceId(message.content, this.config.format));
+    return { status: 'ERROR', content, errorMessage: redirectMessage(status, target) };
+  }
+
   private request(message: ConnectorMessage, resourceId: string | undefined): { readonly url: URL; readonly headers: Record<string, string> } {
     const url = new URL(buildFhirUrl(fillVariables(this.config.baseUrl, message), this.config.resourceType, resourceId));
+    if (url.username !== '' || url.password !== '') {
+      throw new Error('The base URL holds a user name or password. Take them out of it and use the destination\'s authentication settings.');
+    }
     const headers = buildHeaders({
       ...this.config,
       headers: Object.fromEntries(Object.entries(this.config.headers).map(([name, value]) => [name, fillVariables(value, message)])),
     });
-    refuseQuotedCredentials(url, headers);
     return { url, headers };
   }
 
