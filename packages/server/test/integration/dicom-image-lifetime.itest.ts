@@ -93,7 +93,7 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
   }
 
   /** The channel under test, and a send of one image to it. */
-  async function listener(destination: Readonly<Record<string, unknown>>, settings: Readonly<Record<string, unknown>> = {}): Promise<Channel & { readonly store: () => Promise<void> }> {
+  async function listener(destination: Readonly<Record<string, unknown>>, settings: Readonly<Record<string, unknown>> = {}): Promise<Channel & { readonly port: number; readonly store: () => Promise<void> }> {
     const port = await openPort();
     const made = await channel({
       sourceConnectorType: 'DICOM', sourceConnectorProperties: { port, storageDir, postAction: 'DELETE' },
@@ -101,6 +101,7 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
     }, destination);
     return {
       ...made,
+      port,
       store: async () => {
         const sender = new DicomDispatcher({
           host: '127.0.0.1', port, calledAETitle: 'GALVANIGRAPH', callingAETitle: 'SCANNER', maxRetries: 0, retryDelayMs: 0, timeoutMs: WAIT.timeout, roots: { allowed: [path.dirname(SAMPLE)], denied: [] },
@@ -226,5 +227,67 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
     await expect.poll(() => statuses(first.id)).toEqual(['SENT']);
     await restart(first);
     await isGone();
+  });
+
+  const toPacs = (port: number, queueMode: 'NEVER' | 'ALWAYS'): Record<string, unknown> => ({
+    name: 'PACS', connectorType: 'DICOM', queueMode, retryIntervalMs: 100, retryCount: 0, properties: { host: '127.0.0.1', port, maxRetries: 0 },
+  });
+
+  /** The seed has a global preprocessor outside production, which could change any path. */
+  async function withoutGlobalPreprocessor<T>(work: () => Promise<T>): Promise<T> {
+    const { rows } = await mods.pool.query<{ script: string }>("SELECT script FROM global_scripts WHERE script_type = 'PREPROCESSOR'");
+    await mods.pool.query("UPDATE global_scripts SET script = '' WHERE script_type = 'PREPROCESSOR'");
+    try {
+      return await work();
+    } finally {
+      if (rows[0]) await mods.pool.query("UPDATE global_scripts SET script = $1 WHERE script_type = 'PREPROCESSOR'", [rows[0].script]);
+    }
+  }
+
+  it('refuses to reprocess a message whose image is gone when only its raw content is stored and no script can change it', async () => {
+    const pacs = await listener(toPartner('NEVER'));
+    const router = await withoutGlobalPreprocessor(() => listener(toPacs(pacs.port, 'NEVER'), { properties: { initialState: 'STARTED', messageStorageMode: 'RAW' } }));
+    await router.store();
+    await expect.poll(() => statuses(router.id)).toEqual(['SENT']);
+    await restart(router);
+    await isGone();
+
+    expect(await reprocess.reprocessMessage(router.id, await firstMessage(router.id))).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
+    expect(await statuses(router.id)).toEqual(['SENT']);
+  });
+
+  it('reprocesses a message that failed with a wrong path, once the script gives the right one', async () => {
+    const pacs = await listener(toPartner('NEVER'));
+    const router = await listener(toPacs(pacs.port, 'NEVER'), {
+      transformers: [{ inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{
+        type: 'JAVASCRIPT', script: `if (!$gc('corrected')) msg = ${JSON.stringify(path.join(storageDir, 'typo', 'image.dcm'))}; $gc('corrected', true);`,
+      }] }],
+    });
+    await router.store();
+    await expect.poll(() => statuses(router.id)).toEqual(['ERROR']);
+
+    unwrap(await reprocess.reprocessMessage(router.id, await firstMessage(router.id)));
+    await expect.poll(() => statuses(router.id)).toEqual(['ERROR', 'SENT']);
+  });
+
+  it('sends a message whose image is gone again only once someone has put the image back', async () => {
+    const pacs = await listener(toPartner('NEVER'));
+    const router = await listener(toPacs(pacs.port, 'ALWAYS'));
+    await router.store();
+    await expect.poll(() => statuses(router.id)).toEqual(['SENT']);
+    await restart(router);
+    await isGone();
+    const messageId = await firstMessage(router.id);
+
+    const gone = expect.stringMatching(/"PACS" needs DICOM file [0-9a-f]{12}, which is gone or out of reach/) as string;
+    expect(await reprocess.reprocessMessage(router.id, messageId)).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: gone } });
+    expect(await reprocess.resendDestination(router.id, messageId, 1)).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: gone } });
+    expect(await statuses(router.id)).toEqual(['SENT']);
+
+    const { rows } = await mods.pool.query<{ content: string }>('SELECT content FROM message_content WHERE channel_id = $1 AND meta_data_id = 0 AND content_type = $2', [router.id, CONTENT_TYPE.RAW]);
+    await fs.copyFile(SAMPLE, rows[0]!.content);
+    unwrap(await reprocess.reprocessMessage(router.id, messageId));
+    await expect.poll(() => statuses(router.id)).toEqual(['SENT', 'SENT']);
+    await expect.poll(() => statuses(pacs.id)).toEqual(['SENT', 'SENT']);
   });
 });
