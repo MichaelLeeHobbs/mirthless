@@ -383,15 +383,8 @@ describe('DicomReceiver post-action', () => {
     expect(await exists(files[0]!)).toBe(false);
   });
 
-  describe('that it moves (#741)', () => {
+  describe('that it moves', () => {
     let moveTo: string;
-
-    /** Stores an image under the name, and finishes its message. */
-    async function moveImage(name: string, content: string, messageId: number, target = moveTo): Promise<void> {
-      const filePath = path.join(dir, name);
-      await fs.writeFile(filePath, content);
-      await new DicomReceiver(makeConfig({ storageDir: dir, postAction: 'MOVE', moveToDirectory: target })).onMessageDelivered(filePath, messageId);
-    }
 
     async function moved(): Promise<Record<string, string>> {
       const names = (await fs.readdir(moveTo)).sort();
@@ -400,45 +393,7 @@ describe('DicomReceiver post-action', () => {
 
     beforeEach(() => { moveTo = path.join(dir, 'done'); });
 
-    it('keeps every copy of an image that is sent again', async () => {
-      await moveImage('1.2.3.dcm', 'first', 1);
-      await moveImage('1.2.3.dcm', 'second', 2);
-      await moveImage('1.2.3.dcm', 'third', 3);
-
-      expect(await moved()).toEqual({ '1.2.3.dcm': 'first', '1.2.3_2.dcm': 'second', '1.2.3_3.dcm': 'third' });
-      expect(await fs.readdir(dir)).toEqual(['done']);
-    });
-
-    it('counts on from the number that a copy has in the storage directory', async () => {
-      await moveImage('1.2.3_2.dcm', 'first', 1);
-      await moveImage('1.2.3_2.dcm', 'second', 2);
-
-      expect(await moved()).toEqual({ '1.2.3_2.dcm': 'first', '1.2.3_3.dcm': 'second' });
-    });
-
-    it('counts on from a number of two digits', async () => {
-      await moveImage('1.2.3_10.dcm', 'first', 1);
-      await moveImage('1.2.3_10.dcm', 'second', 2);
-
-      expect(await moved()).toEqual({ '1.2.3_10.dcm': 'first', '1.2.3_11.dcm': 'second' });
-    });
-
-    it('keeps every copy when two are moved at the same time', async () => {
-      const other = await fs.mkdtemp(path.join(os.tmpdir(), 'dicom-other-'));
-      try {
-        await fs.writeFile(path.join(other, '1.2.3.dcm'), 'of the other listener');
-        const second = new DicomReceiver(makeConfig({ storageDir: other, postAction: 'MOVE', moveToDirectory: moveTo, channelId: 'channel-2' }));
-
-        await Promise.all([moveImage('1.2.3.dcm', 'of this one', 1), second.onMessageDelivered(path.join(other, '1.2.3.dcm'), 1)]);
-
-        expect(Object.keys(await moved())).toEqual(['1.2.3.dcm', '1.2.3_2.dcm']);
-        expect(Object.values(await moved()).sort()).toEqual(['of the other listener', 'of this one']);
-      } finally {
-        await fs.rm(other, { recursive: true, force: true });
-      }
-    });
-
-    it('finishes a move that was cut off, and makes no second copy of it', async () => {
+    it('finishes a move that was cut off', async () => {
       await fs.mkdir(moveTo);
       await fs.writeFile(path.join(dir, '1.2.3.dcm'), 'first');
       await fs.link(path.join(dir, '1.2.3.dcm'), path.join(moveTo, '1.2.3.dcm'));
@@ -450,7 +405,9 @@ describe('DicomReceiver post-action', () => {
     });
 
     it('leaves an image where it is when the storage directory is also the target', async () => {
-      await moveImage('1.2.3.dcm', 'first', 1, dir);
+      const filePath = await storedFile('1.2.3.dcm');
+
+      await new DicomReceiver(makeConfig({ storageDir: dir, postAction: 'MOVE', moveToDirectory: dir })).onMessageDelivered(filePath, 1);
 
       expect(await fs.readdir(dir)).toEqual(['1.2.3.dcm']);
     });

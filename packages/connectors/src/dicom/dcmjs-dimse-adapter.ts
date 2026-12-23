@@ -9,7 +9,7 @@
 // abstract syntax (SOP class) and a transfer syntax it supports, otherwise the
 // association is rejected ("Source: Service User"). It accepts every standard storage SOP class (D-355).
 
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Socket } from 'node:net';
@@ -22,7 +22,6 @@ import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData
 import { DatasetStream } from './dataset-stream.js';
 import { fileHeader, imageUids, MAX_UID_LENGTH, readableDataset, startsWithFileMeta } from './dicom-file.js';
 import { makeDirectory, syncDirectory } from './durable-file.js';
-import { copyName } from './image-copy.js';
 import './library-setup.js';
 
 const { Server, Scp, Dataset, Implementation, constants, responses } = pkg;
@@ -170,27 +169,15 @@ const ANSWERS_END_MS = 5_000;
 /** What the source map of a message from this SCP names as its source. */
 export const DIMSE_SOURCE = 'dcmjs-dimse';
 
-/** Copies of one instance that may wait in the storage directory at once. */
-const MAX_COPIES = 100;
-
 /**
- * Claim a file name for an instance: `<uid>.dcm`, or `<uid>_<n>.dcm` while an
- * earlier copy is still there. A file now waits until every destination,
- * queued ones included, has sent it (D-325), so a modality that re-sends an
- * instance must not overwrite the copy an earlier message still needs. The
- * name is created exclusively, so two associations cannot claim the same one.
+ * A name that no other file gets, not even once this one is gone: a message names its image by the
+ * path alone, and can be sent and finished again long after (#748). A UID holds no underscore, so
+ * what is before it is the UID.
  */
 async function claimFileName(dir: string, uid: string): Promise<string> {
-  for (let n = 1; n <= MAX_COPIES; n++) {
-    const filePath = path.join(dir, copyName(`${uid}.dcm`, n));
-    try {
-      await (await fs.open(filePath, 'wx')).close();
-      return filePath;
-    } catch (err) {
-      if (!(err instanceof Error && 'code' in err && err.code === 'EEXIST')) throw err;
-    }
-  }
-  throw new Error(`${String(MAX_COPIES)} copies of this instance are already waiting in the storage directory; the instance was not stored`);
+  const filePath = path.join(dir, `${uid}_${randomBytes(8).toString('hex')}.dcm`);
+  await (await fs.open(filePath, 'wx')).close();
+  return filePath;
 }
 
 class DimseReceiver implements DcmtkReceiver {

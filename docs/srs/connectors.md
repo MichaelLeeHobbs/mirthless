@@ -276,7 +276,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DCM-12 | The DICOM source shall answer a C-STORE with success only after the instance is flushed to storage so that it survives a power loss, and shall record one message for every instance so answered, also when the channel stops or the server process is killed in between. | P1 | Test | Proposed |
 | CONN-DCM-13 | The DICOM destination shall refuse an image whose SOP Instance UID or SOP Class UID is longer than 64 characters or holds, before the padding at its end, any other character than digits and dots: it shall send nothing, record an error that says which UID is wrong and does not quote it, and not send the message again unless a person resends it. | P2 | Test | Proposed |
 | CONN-DCM-14 | The DICOM source shall answer with a failure, and store nothing of, an instance whose SOP Instance UID or SOP Class UID is longer than 64 characters or is not, but for the padding at its end, groups of digits with single dots between them. | P1 | Test | Proposed |
-| CONN-DCM-15 | The DICOM source shall never replace a file when it moves an image, shall give the image the next free name when an earlier copy has its own, and shall log the message ID and the number of the copy. | P1 | Test | Proposed |
+| CONN-DCM-15 | The DICOM source shall store each image under a name that starts with its SOP Instance UID and that no other image gets, also after the file is deleted or moved, shall keep that name when it moves the image, and shall never replace a file there. | P1 | Test | Proposed |
 
 - CONN-DCM-01: source: D-088, D-181; docs/user/connector-reference.md "DICOM: what it does". The list of transfer syntaxes is from `packages/connectors/src/dicom/dcmjs-dimse-adapter.ts`.
 - CONN-DCM-02: source: docs/user/connector-reference.md "DICOM: what it does"; D-211, D-325; interfaces/connector.md CPI-SRC-04. From code: success follows the file write, the message is recorded after it, and a file whose message was not recorded stays on disk with a log line and is not taken up again.
@@ -292,7 +292,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DCM-12: source: srs-debate 2026-11-24, finding C33 (Tester 7; Contractor, Customer and Scope agree). Replaces CONN-DCM-02: when this row is accepted, that row becomes Superseded by CONN-DCM-12.
 - CONN-DCM-13: source: D-423, #482, D-475, #565; DICOM PS3.5 9.1. The source's own row is CONN-DCM-14. CONN-DST-06 is the same rule for text.
 - CONN-DCM-14: source: D-326, D-475, #565; DICOM PS3.5 9.1. The UID names the stored file.
-- CONN-DCM-15: source: D-546, #741. CONN-DCM-03 is the same for the storage directory.
+- CONN-DCM-15: source: D-546, #741; D-547, #748. The path is all that a message has of its image.
 
 ## Kafka (KFK)
 

@@ -11,6 +11,7 @@ import { stderr, type Result } from '@galvanigraph/core-util';
 import type { DispatchResult, MessageDispatcher, RawMessage } from '../../base.js';
 import { DicomReceiver, type DicomReceiverConfig } from '../dicom-receiver.js';
 import { freePort } from '../../__fixtures__/free-port.js';
+import { imageName } from '../../__fixtures__/stored-image.js';
 
 /** What fails, as a full disk or a locked file makes it fail. */
 const broken = vi.hoisted(() => ({ sync: false, remove: false }));
@@ -116,7 +117,7 @@ function store(uids: readonly string[], ending: Ending = 'release'): Promise<num
 
 /** The received images, by name. */
 async function images(): Promise<string[]> {
-  return (await fs.readdir(storageDir)).filter((name) => name.endsWith('.dcm')).sort();
+  return (await fs.readdir(storageDir)).filter((name) => name.endsWith('.dcm')).map(imageName).sort();
 }
 
 function pendingDir(channelId = CHANNEL): string {
@@ -134,7 +135,7 @@ async function restarted(): Promise<typeof DicomReceiver> {
 }
 
 function filesOf(raw: RawMessage): string[] {
-  return (JSON.parse(raw.content) as string[]).map((file) => path.basename(file));
+  return (JSON.parse(raw.content) as string[]).map((file) => imageName(path.basename(file)));
 }
 
 describe('PER_FILE', () => {
@@ -150,7 +151,7 @@ describe('PER_FILE', () => {
 
     expect(await store(['1.2.3'])).toEqual([Status.Success]);
 
-    expect(seen.map((raw) => raw.content)).toEqual([path.join(storageDir, '1.2.3.dcm')]);
+    expect(seen.map((raw) => raw.content)).toEqual([path.join(storageDir, (await fs.readdir(storageDir)).find((name) => imageName(name) === '1.2.3.dcm')!)]);
     expect(await images()).toEqual(['1.2.3.dcm']);
     end();
   });
@@ -208,6 +209,37 @@ describe('PER_FILE', () => {
 
     await new Promise((resolve) => { setTimeout(resolve, 50); });
     expect(await images()).toEqual(['1.2.3.dcm']);
+  });
+});
+
+describe('an image that is sent again (#748)', () => {
+  const again = async (listener: DicomReceiver, raw: RawMessage): Promise<void> => listener.onMessageDelivered(raw.content, 1);
+
+  it('is not deleted when a message of the copy before it is finished again', async () => {
+    const seen: RawMessage[] = [];
+    const results: Result<DispatchResult>[] = [PROCESSED, { ok: true, value: { messageId: 2, status: 'PROCESSED', queued: true }, error: null }];
+    const listener = await listen(async (raw) => { seen.push(raw); return results.shift() ?? PROCESSED; }, { postAction: 'DELETE' });
+    await store(['1.2.3']);
+    await waitFor(async () => { expect(await images()).toEqual([]); });
+    await store(['1.2.3']);
+
+    // As a queue does for the first message, reprocessed.
+    await again(listener, seen[0]!);
+
+    expect(await images()).toEqual(['1.2.3.dcm']);
+    expect(await fs.readFile(seen[1]!.content)).not.toHaveLength(0);
+  });
+
+  it('is moved under the name that its message has, beside the copy before it', async () => {
+    const seen: RawMessage[] = [];
+    const moved = path.join(storageDir, 'moved');
+    await listen(async (raw) => { seen.push(raw); return PROCESSED; }, { postAction: 'MOVE', moveToDirectory: moved });
+    await store(['1.2.3']);
+    await waitFor(async () => { expect(await fs.readdir(moved)).toHaveLength(1); });
+    await store(['1.2.3']);
+    await waitFor(async () => { expect(await fs.readdir(moved)).toHaveLength(2); });
+
+    expect((await fs.readdir(moved)).sort()).toEqual(seen.map((raw) => path.basename(raw.content)).sort());
   });
 });
 
@@ -269,7 +301,7 @@ describe('PER_ASSOCIATION', () => {
       client.send('127.0.0.1', port, 'SCANNER', 'LISTENER', { connectTimeout: 10_000, associationTimeout: 10_000, pduTimeout: 10_000, associationLingerTimeout: 500 });
     });
 
-    expect(answered.map((line) => JSON.parse(line) as unknown)).toEqual([{ file: '1.2.3.dcm', callingAE: 'SCANNER', calledAE: 'LISTENER' }]);
+    expect(answered.map((line) => JSON.parse(line) as unknown)).toEqual([{ file: expect.stringMatching(/^1\.2\.3_[0-9a-f]{16}\.dcm$/) as string, callingAE: 'SCANNER', calledAE: 'LISTENER' }]);
   });
 
   it('makes the message later when the store was down, once', async () => {
@@ -346,9 +378,8 @@ describe('PER_ASSOCIATION', () => {
   });
 
   describe('an image refused because the list could not be synced', () => {
-    // The line may be on the list all the same, and a list's files are its message's: a name that
-    // went to the image sent again would be deleted by whichever message is done first.
-    it('keeps its file, so the image sent again gets another', async () => {
+    // The line may be on the list all the same, and a list's files are its message's.
+    it('keeps its file, and the image sent again gets another', async () => {
       const seen: RawMessage[] = [];
       await listen(async (raw) => { seen.push(raw); raw.onStored?.(RECOVERABLE); return PROCESSED; }, PER_ASSOCIATION);
 
@@ -358,8 +389,8 @@ describe('PER_ASSOCIATION', () => {
       expect(await store(['1.2.1'])).toEqual([Status.Success]);
 
       await waitFor(() => { expect(seen).toHaveLength(1); });
-      expect(filesOf(seen[0]!)).toEqual(['1.2.1_2.dcm']);
-      expect(await images()).toEqual(['1.2.1.dcm', '1.2.1_2.dcm']);
+      expect(filesOf(seen[0]!)).toEqual(['1.2.1.dcm']);
+      expect(await images()).toEqual(['1.2.1.dcm', '1.2.1.dcm']);
     });
 
     it('leaves no list when nothing else was stored, so a restart makes no message of it', async () => {
