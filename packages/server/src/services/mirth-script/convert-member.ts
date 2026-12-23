@@ -5,7 +5,7 @@ import type { Node } from './e4x-parser.js';
 import { isSameHere, whyNotHere } from './mirth-names.js';
 import { isOnlyName, nameOf, nodeAt } from './tree.js';
 import { MAP_OBJECTS } from '../mirth-expression.js';
-import type { Reference, Step, Value } from './values.js';
+import { valuePart, type Reference, type Step, type Value } from './values.js';
 import type { Variable } from './variables.js';
 
 export function plain(kind: Value['kind'], text: string, notes: Value['notes'] = []): Value {
@@ -18,13 +18,13 @@ export function mirths(why: string): Value {
 
 const RAW_ROLES: ReadonlySet<string> = new Set(['preprocessor']);
 
-function variableValue({ name, kind, alias, root, emptyWhenMissing }: Variable): Value {
+function variableValue(variable: Variable): Value {
+  const { name, kind, alias, root } = variable;
   switch (kind) {
     case 'xml': return { kind, text: name, notes: [], reference: alias! };
     case 'segment': return { kind, text: name, notes: [], root: root ?? [] };
-    case 'java': return { kind, text: name, notes: [], ...(emptyWhenMissing ? { missing: "''" as const } : {}) };
     case 'mirth': return mirths(`${name} holds different kinds of segments or fields: give each a variable of its own`);
-    default: return plain(kind, name);
+    default: return { ...valuePart(variable), text: name, notes: [] };
   }
 }
 
@@ -44,7 +44,6 @@ function freeName(name: string, c: Conversion): Value {
   if (name === 'connectorMessage') return mirths(MESSAGE_WHY);
   if (name === 'undefined') return plain('null', name);
   if (Object.hasOwn(MAP_OBJECTS, name)) return mirths(`a map of Mirth's used in a way that GalvaniGraph's has not: use ${MAP_OBJECTS[name]!}(key)`);
-  if (c.context.counters?.has(name)) return plain('number', name);
   const elsewhere = c.context.elsewhere.get(name) ?? whyNotHere(name);
   if (elsewhere !== null) return mirths(elsewhere);
   return isSameHere(name) ? plain('js', name) : { ...plain('js', name), notes: [{ id: 'template', about: name }] };
@@ -65,6 +64,7 @@ export function identifierValue(node: Node, c: Conversion): Value {
   const parent = c.parent(node);
   if (isOnlyName(node, parent) || isLoopVariable(node, parent)) return plain('js', name);
   const variable = c.variables.find(node);
+  if (variable?.isUndeclared !== false && c.context.counters?.has(name) === true) return plain('number', name);
   return variable === undefined || isMirthsOwn(variable, c) ? freeName(name, c) : variableValue(variable);
 }
 
@@ -104,8 +104,10 @@ export function memberValue(node: Node, c: Conversion): Value {
   switch (object.kind) {
     case 'xml': case 'segment': return fieldValue(node, object, c);
     case 'mirth': return mirths(object.why ?? '');
-    case 'read': return mirths(name === 'length' ? LENGTH : 'a part of a field that a variable holds: read it with msg.find');
+    case 'read': case 'eitherField': return mirths(name === 'length' ? LENGTH : 'a part of a field that a variable holds: read it with msg.find');
     case 'java': return name === 'length' ? mirths(LENGTH) : rebuilt;
+    case 'either': return name === 'length' ? mirths(LENGTH) : { ...rebuilt, kind: node['computed'] === true ? 'either' : 'js' };
+    case 'javas': return { ...rebuilt, kind: node['computed'] === true ? 'java' : name === 'length' ? 'number' : 'js' };
     case 'text': return { ...rebuilt, kind: name === 'length' ? 'number' : node['computed'] === true ? 'text' : 'js' };
     default: return { ...rebuilt, kind: object.kind === 'marked' ? 'marked' : name === 'length' ? 'number' : 'js' };
   }

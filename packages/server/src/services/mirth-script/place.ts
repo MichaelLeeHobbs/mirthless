@@ -88,11 +88,24 @@ function isAnyField({ levels: [segment, field], held }: Place): boolean {
   return held < 2 && field?.index === null && segment!.name !== 'MSH';
 }
 
+/** The depth and number of an element, by which Mirth puts it in its place when it writes the message. */
+export function positionOf({ levels, shown }: Place): string {
+  return `${String(levels.length)}:${shown.slice(shown.lastIndexOf('.') + 1)}`;
+}
+
+/** What differs where a component has no subcomponents. */
+function subcomponentNotes({ levels, shown }: Place, several: 'several' | 'severalWrite'): readonly Note[] {
+  if (levels.length !== 4) return [];
+  if (several === 'severalWrite') return [{ id: 'subcomponentWrite', about: shown }];
+  return shown.endsWith('.1') ? [{ id: 'subcomponent', about: shown }] : [];
+}
+
 export function placeNotes(place: Place, several: 'several' | 'severalWrite'): readonly Note[] {
   const counted = place.levels.some(({ index }, depth) => typeof index === 'number' && depth >= place.held);
   return [
     ...(isAnySegment(place) || isAnyField(place) ? [{ id: several, about: place.shown }] : []),
     ...(counted ? [{ id: 'absent' as const, about: place.path }] : []),
+    ...subcomponentNotes(place, several),
   ];
 }
 

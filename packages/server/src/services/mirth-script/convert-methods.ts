@@ -71,7 +71,7 @@ function javaPattern({ node, object, method, args }: MethodCall, text: string, v
   if (method === 'split' && args.length === 1) {
     const separator = literalOfPattern(c.of(args[0]!).literal ?? '');
     if (separator === null) return c.mark(node, 'Java splits at a regular expression: write it as a JavaScript one');
-    return { kind: 'js', text: `${text}.split(${JSON.stringify(separator)})`, notes: [...value.notes, { id: 'javaSplit', about: c.slice(node) }] };
+    return { kind: 'javas', text: `${text}.split(${JSON.stringify(separator)})`, notes: [...value.notes, { id: 'javaSplit', about: c.slice(node) }] };
   }
   if (method === 'replace' && args.length === 2) {
     const [from, to] = args.map((arg) => c.of(arg));
@@ -83,6 +83,34 @@ function javaPattern({ node, object, method, args }: MethodCall, text: string, v
   return typeof replaced === 'string' ? { kind: 'java', text: `${text}${replaced}`, notes: value.notes } : c.mark(object === node ? object : node, replaced.why);
 }
 
+/** Java stops at a place that the text does not have. */
+const OF_PLACES: ReadonlySet<string> = new Set(['substring', 'charAt']);
+
+function sameInJava({ node, method, args }: MethodCall, text: string, kind: Kind, notes: readonly Note[], c: Conversion): Value {
+  const more: readonly Note[] = OF_PLACES.has(method!) ? [{ id: 'javaPart', about: c.slice(node) }] : [];
+  return applied(text, method!, args.map((arg) => c.use(arg, 'text')), kind, [...notes, ...more]);
+}
+
+function eitherMethod(call: MethodCall, value: Value, c: Conversion): Value {
+  const { node, method } = call;
+  const isField = value.kind === 'eitherField';
+  const known = isField ? null : comparison(call, value.text, value.notes, c);
+  if (known !== null) return known;
+  if (method === null || !Object.hasOwn(SAME_IN_JAVA, method) || (isField && method !== 'toString' && !FIELD_METHODS.has(method))) {
+    return c.mark(node, `${method ?? 'this'} of what is a value of a map or something else, which do not have the same functions in Mirth: write it with String(...) and JavaScript's`);
+  }
+  const kind = SAME_IN_JAVA[method]!;
+  return sameInJava(call, value.text, kind === 'java' ? 'either' : kind, value.notes, c);
+}
+
+const OF_JAVA_TEXTS: Readonly<Record<string, Kind>> = { join: 'text' as const, pop: 'java', shift: 'java', slice: 'javas' };
+
+function listMethod(call: MethodCall, c: Conversion): Value {
+  const { node, method } = call;
+  if (method === null || !Object.hasOwn(OF_JAVA_TEXTS, method)) return c.mark(node, `${method ?? 'this'} of a list of Java text, whose parts are no JavaScript text in Mirth: write it as a loop`);
+  return rebuilt(call, c, 'text', OF_JAVA_TEXTS[method]!);
+}
+
 function javaMethod(call: MethodCall, value: Value, c: Conversion): Value {
   const { node, method, args } = call;
   // A value that is not there has no methods in Mirth either, so the script stops in both.
@@ -92,7 +120,7 @@ function javaMethod(call: MethodCall, value: Value, c: Conversion): Value {
   if (method === 'length' && args.length === 0) return { kind: 'number', text: `${text}.length`, notes: value.notes };
   if (method === 'isEmpty' && args.length === 0) return { kind: 'boolean', text: `(${text}.length === 0)`, notes: value.notes };
   if (method === 'contains' && args.length === 1) return applied(text, 'includes', [c.use(args[0]!, 'text')], 'boolean', value.notes);
-  if (method !== null && Object.hasOwn(SAME_IN_JAVA, method)) return applied(text, method, args.map((arg) => c.use(arg, 'text')), SAME_IN_JAVA[method]!, value.notes);
+  if (method !== null && Object.hasOwn(SAME_IN_JAVA, method)) return sameInJava(call, text, SAME_IN_JAVA[method]!, value.notes, c);
   if (method !== null && OF_LISTS.has(method)) return applied(text, method, args.map((arg) => c.use(arg, 'keep')), method === 'join' ? 'text' : 'js', value.notes);
   return c.mark(node, `${method ?? 'this'} of a Java object: a value of a map is text, a number or an object here`);
 }
@@ -122,6 +150,8 @@ export function methodValue(call: MethodCall, c: Conversion): Value {
     case 'mirth': return mirths(value.why ?? '');
     case 'xml': case 'read': case 'segment': return fieldMethod(call, value, c);
     case 'java': return javaMethod(call, value, c);
+    case 'either': case 'eitherField': return eitherMethod(call, value, c);
+    case 'javas': return listMethod(call, c);
     case 'date': return dateMethod(call, c);
     case 'text': return textMethod(call, value, c);
     case 'marked': return rebuilt(call, c, 'text', 'marked');

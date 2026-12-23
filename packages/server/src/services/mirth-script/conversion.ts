@@ -3,9 +3,9 @@
 import { fieldRead, type MessageView, type Part } from '../mirth-fields.js';
 import type { MessageViews } from '../mirth-expression.js';
 import type { Node } from './e4x-parser.js';
-import { countNotes, isAnySegment, objectAt, placeNotes, placeOf, type Place } from './place.js';
+import { countNotes, isAnySegment, objectAt, placeNotes, placeOf, positionOf, type Place } from './place.js';
 import { childNodes, type Tree } from './tree.js';
-import { markedAs, type Note, type Reference, type Value } from './values.js';
+import { markedAs, NO_POSITION, type Note, type Reference, type Value } from './values.js';
 import type { Variables } from './variables.js';
 
 /** Which of Mirth's scripts it is, which decides what is in it and what its result means. */
@@ -16,7 +16,7 @@ export interface ScriptContext {
   readonly views: MessageViews;
   /** Names that another script of the connector sets, and why this one does not see them. */
   readonly elsewhere: ReadonlyMap<string, string>;
-  /** Names of the numbers that Mirth's Iterators around the scripts count with. */
+  /** Names of the numbers that Mirth's Iterators around the script count with. */
   readonly counters?: ReadonlySet<string>;
 }
 
@@ -27,6 +27,7 @@ export interface ScriptContext {
 export type Use = 'text' | 'test' | 'value' | 'keep';
 
 const ALWAYS_TRUE = 'a field is always true in Mirth, also when it is missing or empty: test its text, as in msg.find(path) !== undefined';
+const EITHER_TEST = 'this is a value of a map or something else, and Mirth takes a value of a map as true whenever it is there, also empty text, 0 and false: write out what you mean, as in value != null, or value !== ""';
 const WHOLE = 'a whole segment or field is XML in Mirth: name the component, or use getRaw for its HL7 text';
 const WHOLE_MESSAGE = 'the message is XML as text in Mirth, and HL7 here: msg.toString() is its HL7 text';
 const DATE_TEXT = 'the text of a date looks different here: use Dates.format(date, pattern)';
@@ -86,6 +87,8 @@ export class Conversion {
       case 'xml': return this.useField(node, value.reference!, use);
       case 'read': return use === 'test' ? this.mark(node, ALWAYS_TRUE) : { ...value, notes: use === 'keep' ? [...value.notes, { id: 'xmlText', about: this.slice(node) }] : value.notes };
       case 'java': return useJava(value, use, this.slice(node));
+      case 'either': case 'eitherField': return use === 'test' ? this.mark(node, EITHER_TEST) : useEither(value, use, this.slice(node));
+      case 'javas': return use === 'keep' ? useEither(value, use, this.slice(node)) : value;
       case 'date': return use === 'text' ? this.mark(node, DATE_TEXT) : value;
       default: return value;
     }
@@ -113,7 +116,7 @@ export class Conversion {
     // An empty field has one repetition in Mirth, whose text is empty, and none here.
     const isCounted = place.held === 2 && reference.root.length < 2;
     return {
-      kind: 'read', text: `(${place.object}${isCounted ? '?.' : '.'}find('${place.path}') ?? '').trim()`,
+      kind: 'read', position: positionOf(place), text: `(${place.object}${isCounted ? '?.' : '.'}find('${place.path}') ?? '').trim()`,
       notes: [...placeNotes(place, 'several'), ...(isCounted ? [{ id: 'absent' as const, about: place.shown }] : [])],
     };
   }
@@ -123,7 +126,7 @@ export class Conversion {
     if (parts === null) return this.mark(node, 'a field that the script counts is read in another way in a message of this type');
     const read = fieldRead(base, view, parts, this.slice(node));
     if (typeof read === 'string' || read.script === null) return this.mark(node, typeof read === 'string' ? read : 'a field of this message has another name in a script here');
-    return { kind: 'read', text: read.script, notes: (read.requires ?? []).length > 0 ? [{ id: 'absent', about: this.slice(node) }] : [] };
+    return { kind: 'read', position: NO_POSITION, text: read.script, notes: (read.requires ?? []).length > 0 ? [{ id: 'absent', about: this.slice(node) }] : [] };
   }
 
   /** Null for steps that count with anything but an Iterator's number. */
@@ -158,9 +161,24 @@ export class Conversion {
   }
 }
 
+function useEither(value: Value, use: Use, about: string): Value {
+  const id = value.kind === 'eitherField' ? 'xmlText' : 'javaText';
+  return use === 'keep' ? { ...value, notes: [...value.notes, { id, about }] } : value;
+}
+
+/** Whether a converted piece can be written twice. */
+export function isName(text: string): boolean {
+  return /^[\w$]+$/.test(text);
+}
+
+function javaTest({ text, bare, missing }: Value): string {
+  if (bare !== undefined) return `(${bare} != null)`;
+  if (missing !== "''") return `(${text} != null)`;
+  return isName(text) ? `(${text} != null && ${text} !== '')` : `!['', null, undefined].includes(${text})`;
+}
+
 function useJava(value: Value, use: Use, about: string): Value {
-  if (use !== 'test') return use === 'keep' ? { ...value, notes: [...value.notes, { id: 'javaText', about }] } : value;
-  const notes: readonly Note[] = [...value.notes, { id: 'javaTest', about }];
-  if (value.bare !== undefined) return { kind: 'boolean', text: `(${value.bare} != null)`, notes };
-  return { kind: 'boolean', text: value.missing === "''" ? `(${value.text} !== '')` : `(${value.text} != null)`, notes };
+  if (use !== 'test') return useEither(value, use, about);
+  const id = value.bare === undefined && value.missing === "''" ? 'emptyTest' : 'javaTest';
+  return { kind: 'boolean', text: javaTest(value), notes: [...value.notes, { id, about }] };
 }

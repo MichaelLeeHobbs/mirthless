@@ -1666,9 +1666,6 @@ function withDelimitedOptions(props: Record<string, unknown>, dataType: string):
   return { ...props, delimited };
 }
 
-/** Mirth's XML view of a Delimited message: `msg['row']` or `msg.row`. */
-
-/** `written` is what someone wrote in its scripts. */
 function delimitedWarnings(entry: ChannelExportEntry): string[] {
   const channelName = entry.name;
   const transformer = entry.transformers.find((t) => (t.metaDataId ?? null) === null);

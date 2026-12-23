@@ -62,15 +62,21 @@ function elementXml({ className, body, name = '', enabled = true, operator, chil
   return `<${tag} version="4.5.0"><name>${esc(name)}</name><sequenceNumber>${position}</sequenceNumber><enabled>${String(enabled)}</enabled>${operator === undefined ? '' : `<operator>${operator}</operator>`}${inside}</${tag}>`;
 }
 
+type Elements = Element | readonly Element[];
+
+function elementsXml(elements: Elements = []): string {
+  return [elements].flat().map((element, at) => elementXml(element, String(at))).join('');
+}
+
 interface Spec {
-  readonly step?: Element;
-  readonly rule?: Element;
+  readonly step?: Elements;
+  readonly rule?: Elements;
   readonly type?: string;
   readonly template?: string | undefined;
 }
 
 function transformer({ step, type = 'HL7V2', template = '' }: Spec): string {
-  return `<elements>${step ? elementXml(step, '0') : ''}</elements><outboundTemplate encoding="base64">${Buffer.from(template).toString('base64')}</outboundTemplate><inboundDataType>${type}</inboundDataType><outboundDataType>${type}</outboundDataType>`;
+  return `<elements>${elementsXml(step)}</elements><outboundTemplate encoding="base64">${Buffer.from(template).toString('base64')}</outboundTemplate><inboundDataType>${type}</inboundDataType><outboundDataType>${type}</outboundDataType>`;
 }
 
 interface Destination extends Spec {
@@ -80,11 +86,11 @@ interface Destination extends Spec {
 
 function convert(source: Spec, { enabled = true, response, ...destination }: Destination = {}): MirthConvertResult {
   return convertChannel(
-    { transport: 'Channel Reader', className: 'vm.VmReceiverProperties', properties: '', transformer: transformer(source), rules: source.rule ? elementXml(source.rule, '0') : '' },
+    { transport: 'Channel Reader', className: 'vm.VmReceiverProperties', properties: '', transformer: transformer(source), rules: elementsXml(source.rule) },
     {
       transport: 'Channel Writer', className: 'vm.VmDispatcherProperties', enabled,
       properties: '<channelId>5c000801-0000-4000-8000-000000000009</channelId><channelTemplate>${message.encodedData}</channelTemplate>',
-      transformer: transformer({ type: source.type ?? 'HL7V2', ...destination }), rules: destination.rule ? elementXml(destination.rule, '0') : '',
+      transformer: transformer({ type: source.type ?? 'HL7V2', ...destination }), rules: elementsXml(destination.rule),
       ...(response ? { responseTransformer: transformer({ step: response }) } : {}),
     },
   );
@@ -114,21 +120,21 @@ interface Sample {
   readonly template?: string;
 }
 
-async function ran(step: Element, { message = HL7, type = 'HL7V2', template }: Sample = {}): Promise<ExecutionResult> {
+async function ran(step: Elements, { message = HL7, type = 'HL7V2', template }: Sample = {}): Promise<ExecutionResult> {
   const result = convert({ step, type, template });
   expect(reasons(result)).toEqual([]);
   const { steps: imported } = channelOf(result).transformers.find((t) => (t.metaDataId ?? null) === null)!;
   return run(compileTransformerStepsToScript(imported, type, template === undefined ? undefined : { dataType: type }), message, type, template);
 }
 
-const mapped = async (step: Element, sample?: Sample): Promise<unknown> => (await ran(step, sample)).mapUpdates.channelMap;
+const mapped = async (step: Elements, sample?: Sample): Promise<unknown> => (await ran(step, sample)).mapUpdates.channelMap;
 
 async function sent(step: Element, sample: Sample = { template: TEMPLATE }): Promise<unknown> {
   const { returnValue } = await ran(step, sample);
   return (sample.type ?? 'HL7V2') === 'HL7V2' ? String(returnValue) : returnValue;
 }
 
-async function accepts(element: Element, { message = HL7, type = 'HL7V2' }: Sample = {}): Promise<unknown> {
+async function accepts(element: Elements, { message = HL7, type = 'HL7V2' }: Sample = {}): Promise<unknown> {
   const result = convert({ rule: element, type });
   expect(reasons(result)).toEqual([]);
   return (await run(compileFilterRulesToScript(channelOf(result).filters[0]!.rules), message, type)).returnValue;
@@ -372,6 +378,23 @@ describe('the script of a Mirth Iterator', () => {
     const draft = scriptsOf(result).find((text) => text !== '') ?? '';
     expect(draft).toContain("var a = (msg.find('PID.3.1') ?? '').trim();");
     expect(draft).toMatch(/^\/\/ MIRTH DRAFT[^]*\n\/\/\| Goes through: msg\['(?:OBX|ERR)'\]\n\/\/\| Index variable: i\n[^]*\n\/\/\| +var a = msg\['PID'\]\['PID.3'\]\['PID.3.1'\].toString\(\);/m);
+  });
+});
+
+describe('a script of Mirth beside an Iterator that counts with the same name', () => {
+  const counting = "for (i = 0; i < 2; i++) { $c('n' + i, 'x'); }";
+
+  it('has a variable of its own when the Iterator is off', async () => {
+    const off = { ...steps("msg['OBX']", 'i', script("$c('at', i);")), enabled: false };
+    expect(await mapped([off, script(counting)])).toEqual({ n0: 'x', n1: 'x' });
+  });
+
+  it('counts on where the Iterator stopped, as in Mirth', async () => {
+    expect(await mapped([steps("msg['OBX']", 'i', script("$c('at', i);")), script("$c('after', i);")])).toEqual({ at: 2, after: 3 });
+  });
+
+  it('has a variable of its own in another rule of the filter', async () => {
+    expect(await accepts([rules("msg['OBX']", 'i', {}, scriptRule('return i == 1;')), { ...scriptRule(`${counting} return true;`), operator: 'AND' }])).toBe(true);
   });
 });
 

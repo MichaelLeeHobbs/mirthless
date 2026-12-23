@@ -105,13 +105,14 @@ function ending(program: Node, { role }: ScriptContext): string {
 }
 
 interface Script {
+  readonly counters: ReadonlySet<string>;
   readonly source: string;
   readonly program: Node;
   readonly tree: Tree;
 }
 
-function convertOnce({ source, program, tree }: Script, variables: Variables, context: ScriptContext): Value {
-  const c = new Conversion(source, tree, variables, context);
+function convertOnce({ source, program, tree, counters }: Script, variables: Variables, context: ScriptContext): Value {
+  const c = new Conversion(source, tree, variables, { ...context, counters });
   for (const node of tree.order) c.set(node, valueOf(node, c));
   const { text, notes } = c.of(program);
   // The program begins at its first token, and a comment before it is no part of it.
@@ -152,27 +153,32 @@ function draftOf(source: string, script: string | null, notes: readonly Note[]):
   return { script: draft, isDraft: true, marks: notConvertedCount(draft) };
 }
 
-function parsed(source: string): Script | null {
+const NO_COUNTERS: ReadonlySet<string> = new Set();
+
+function parsed(source: string, counters = NO_COUNTERS): Script | null {
   const read = tryCatch(() => parseMirthScript(source));
-  return read.ok ? { source, program: read.value, tree: treeOf(read.value) } : null;
+  return read.ok ? { counters, source, program: read.value, tree: treeOf(read.value) } : null;
 }
 
 /** Those of the undeclared variables that this script is the first to have. */
-function firstNamed({ tree }: Script, names: ReadonlySet<string>): readonly string[] {
-  return [...new Set(tree.order.filter((node) => node.type === 'Identifier').map((node) => String(node['name'])))].filter((name) => names.has(name));
+function firstNamed({ tree, counters }: Script, names: ReadonlySet<string>): readonly string[] {
+  return [...new Set(tree.order.filter((node) => node.type === 'Identifier').map((node) => String(node['name'])))].filter((name) => names.has(name) && !counters.has(name));
 }
 
 const NEVER_DECLARED: ReadonlySet<string> = new Set(['msg', 'tmp', 'message']);
 
-/** Converts scripts that Mirth runs one after the other with the same variables, as the steps of a transformer. */
-export function convertScripts(sources: readonly string[], given: ScriptContext): readonly ConvertedScript[] {
-  const scripts = sources.map(parsed);
+/**
+ * Converts scripts that Mirth runs one after the other with the same variables, as the steps of a transformer.
+ * `counters`: for each, the names that the Iterator it is in counts with.
+ */
+export function convertScripts(sources: readonly string[], given: Omit<ScriptContext, 'counters'>, counters: ReadonlyArray<ReadonlySet<string> | undefined> = []): readonly ConvertedScript[] {
+  const scripts = sources.map((source, at) => parsed(source, counters[at]));
   const readable = scripts.filter((script) => script !== null);
   const trees = readable.map(({ tree }) => tree);
   const variables = new Variables(trees);
   const context = { ...given, elsewhere: new Map([...given.elsewhere].filter(([name]) => readsBeforeSetting(name, trees, variables))) };
   const converted = convertAll(readable, variables, context);
-  const open = new Set(variables.undeclared.filter((name) => !NEVER_DECLARED.has(name) && context.counters?.has(name) !== true && !context.elsewhere.has(name) && whyNotHere(name) === null));
+  const open = new Set(variables.undeclared.filter((name) => !NEVER_DECLARED.has(name) && !context.elsewhere.has(name) && whyNotHere(name) === null));
   return sources.map((source, at) => {
     const script = scripts[at];
     const value = script && converted?.[readable.indexOf(script)];

@@ -8,6 +8,8 @@ interface Scripted {
   readonly enabled: boolean;
   readonly type: string;
   readonly script: string | null;
+  /** The names that the Iterator it is in counts with. */
+  readonly counters?: ReadonlySet<string>;
 }
 
 /** Names that Mirth's other scripts of the connector give a value, and why a script here does not see them. */
@@ -31,19 +33,17 @@ export function namesFromFilter(rules: readonly Scripted[]): NamesElsewhere {
   return namesOf(rules, (name) => `the filter sets ${name}, and a transformer here does not see the variables of the filter: put the value into $co there and read it here`);
 }
 
-/** Each rule is a function of its own, in Mirth too. `counters`: the names that the Iterators of the filter count with. */
-export function convertedRules<T extends Scripted>(rules: readonly T[], views: MessageViews, counters: ReadonlySet<string>): ReadonlyMap<T, string> {
+/** Each rule is a function of its own, in Mirth too. */
+export function convertedRules<T extends Scripted>(rules: readonly T[], views: MessageViews): ReadonlyMap<T, string> {
   return new Map(rules.filter(isScript).map((rule) => {
     const elsewhere = namesOf(rules.filter((other) => other !== rule), (name) => `another rule of the filter sets ${name}, and a rule here sees only its own variables: work it out in this rule`);
-    return [rule, convertScripts([rule.script ?? ''], { role: 'filter', views: { ...views, tmp: NOT_THERE }, elsewhere, counters })[0]!.script];
+    return [rule, convertScripts([rule.script ?? ''], { role: 'filter', views: { ...views, tmp: NOT_THERE }, elsewhere }, [rule.counters])[0]!.script];
   }));
 }
 
 export interface StepContext {
   readonly role: 'transformer' | 'response';
   readonly views: MessageViews;
-  /** The names that the Iterators of the transformer count with. */
-  readonly counters: ReadonlySet<string>;
   readonly elsewhere?: NamesElsewhere;
 }
 
@@ -52,7 +52,7 @@ export function convertedSteps<T extends Scripted>(steps: readonly T[], { elsewh
   const all = steps.filter(isScript);
   const enabled = all.filter((step) => step.enabled);
   const converted = (these: readonly T[]): ReadonlyArray<readonly [T, string]> => {
-    const scripts = convertScripts(these.map(({ script }) => script ?? ''), { ...context, elsewhere });
+    const scripts = convertScripts(these.map(({ script }) => script ?? ''), { ...context, elsewhere }, these.map(({ counters }) => counters));
     return these.map((step, at) => [step, scripts[at]!.script] as const);
   };
   return new Map([...(enabled.length === all.length ? [] : converted(all)), ...converted(enabled)]);

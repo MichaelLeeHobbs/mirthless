@@ -5,9 +5,9 @@ import type { Conversion } from './conversion.js';
 import { mirths, plain } from './convert-member.js';
 import type { Node } from './e4x-parser.js';
 import { whyNotHere } from './mirth-names.js';
-import { countNotes, isAnySegment, listAt, objectAt, placeNotes, type Place } from './place.js';
+import { countNotes, isAnySegment, listAt, objectAt, placeNotes, positionOf, type Place } from './place.js';
 import { nameOf, nodeAt, nodesAt } from './tree.js';
-import type { Note, Value } from './values.js';
+import { MAY_BE_JAVA, MAY_BE_READ, type Kind, type Note, type Value } from './values.js';
 import type { Variable } from './variables.js';
 
 const WRITTEN_OUT = 'written out where it is used';
@@ -44,6 +44,14 @@ function isStatement(node: Node, c: Conversion): boolean {
 
 const FILTER_WRITES = 'a filter only accepts or rejects in GalvaniGraph, and what it changes in the message is lost: do this in the transformer';
 
+function moved(node: Node, from: string, c: Conversion): Value {
+  return c.mark(node, `Mirth puts the XML of the field itself there, which keeps its own name and number${from}: add .toString() to it if only its text is meant`);
+}
+
+function isField(kind: Kind): boolean {
+  return kind === 'xml' || MAY_BE_READ.has(kind);
+}
+
 /** What is written to a field: text, as Mirth makes it. */
 function writtenText(node: Node, place: Place, c: Conversion): Value {
   const raw = c.of(node);
@@ -51,12 +59,19 @@ function writtenText(node: Node, place: Place, c: Conversion): Value {
   if (raw.kind === 'xml') {
     const from = c.place(raw.reference!);
     const isCopy = typeof from !== 'string' && place.levels.length === 2 && from.levels.length === 2 && !from.isText;
+    if (isCopy && positionOf(from) !== positionOf(place)) return moved(node, `, ${from.shown}`, c);
     if (isCopy) return plain('text', `${from.object}.getRaw('${from.path}') ?? ''`, [...placeNotes(from, 'several'), { id: 'copy', about: from.shown }]);
   }
   const value = c.use(node, 'text');
-  if (value.kind === 'java') return { ...value, text: value.missing === 'null' ? value.bare ?? value.text : value.text, notes: value.missing === undefined ? value.notes : [...value.notes, { id: 'nullWrite', about }] };
+  if (value.kind !== 'marked' && isField(raw.kind) && value.position !== positionOf(place)) return moved(node, '', c);
+  if (MAY_BE_JAVA.has(value.kind)) {
+    const isNeverNull = value.missing === undefined || (value.bare !== undefined && value.missing === "''");
+    return { ...value, text: value.missing === 'null' ? value.bare ?? value.text : value.text, notes: isNeverNull ? value.notes : [...value.notes, { id: 'nullWrite', about }] };
+  }
   return value.kind === 'boolean' ? { ...value, text: `String(${value.text})` } : value;
 }
+
+const XML_LIST = 'Mirth adds the XML of two fields up to a list and not to a text';
 
 /** `msg['PID']['PID.5']['PID.5.1'] = value`, also with `+=`. */
 function fieldWrite(node: Node, left: Node, right: Node, c: Conversion): Value {
@@ -66,9 +81,10 @@ function fieldWrite(node: Node, left: Node, right: Node, c: Conversion): Value {
   const place = c.place(reference);
   if (typeof place === 'string') return c.mark(node, place);
   if (place.levels.length === 1 || place.levels.length === place.held) return c.mark(node, 'a whole segment is replaced: use segment.remove() and msg.insertSegment');
-  const value = writtenText(right, place, c);
   const operator = String(node['operator']);
   if (operator !== '=' && operator !== '+=') return c.mark(node, 'this changes a field by calculating with it: read it, calculate, and write it');
+  if (operator === '+=' && isField(c.of(right).kind)) return c.mark(node, XML_LIST);
+  const value = writtenText(right, place, c);
   const before = operator === '+=' ? c.use(left, 'text') : null;
   if (before?.kind === 'marked') return c.mark(node, 'a whole field is XML in Mirth: name the component');
   c.variables.changeField(place.shown);
@@ -82,7 +98,7 @@ function messageWrite(node: Node, right: Node, c: Conversion): Value {
   if (c.context.role === 'filter') return c.mark(node, FILTER_WRITES);
   const { kind } = c.view(name);
   const value = c.use(right, 'keep');
-  const isSame = kind === 'object' ? value.kind !== 'java' && value.kind !== 'read' : kind === 'text' && ['text', 'js'].includes(value.kind);
+  const isSame = kind === 'object' ? !MAY_BE_JAVA.has(value.kind) && value.kind !== 'read' : kind === 'text' && ['text', 'js'].includes(value.kind);
   const hasMessage = c.context.role === 'transformer' || c.context.role === 'response';
   if (!isSame || !hasMessage || node['operator'] !== '=') return c.mark(node, `the whole of ${name} is replaced: return the new text at the end of the script, or change ${name}`);
   return { ...value, text: c.source.slice(node.start, right.start) + value.text };
@@ -102,9 +118,9 @@ function variableWrite(node: Node, left: Node, right: Node, c: Conversion): Valu
     return isStatement(node, c) ? plain('js', `/* ${inComment(c.slice(node))}, ${WRITTEN_OUT} */`) : c.mark(node, 'an assignment inside of an expression');
   }
   const [before, added] = [c.of(left), c.use(right, 'text')];
-  if (before.kind === 'read' && c.of(right).kind === 'xml') return c.mark(node, 'Mirth adds the XML of two fields up to a list and not to a text');
+  if (isField(before.kind) && isField(c.of(right).kind)) return c.mark(node, XML_LIST);
   const isNumber = before.kind === 'number' && added.kind === 'number' || node['operator'] !== '+=';
-  const isText = [before, added].some(({ kind }) => kind === 'text' || kind === 'read');
+  const isText = [before, added].some(({ kind }) => kind === 'text' || isField(kind));
   const kind = isNumber ? 'number' : isText ? 'text' : 'js';
   c.variables.learn(variable, { kind });
   return { kind, text: start + added.text, notes: added.notes };
@@ -165,6 +181,8 @@ interface LoopList {
   readonly notes: readonly Note[];
 }
 
+const ITEMS: Readonly<Partial<Record<Kind, Kind>>> = { javas: 'java', either: 'either', eitherField: 'either' };
+
 /** What a loop goes through: `msg['OBX']`, or a list of the script's own. */
 function loopList(right: Node, isEach: boolean, c: Conversion): LoopList {
   const value = c.of(right);
@@ -175,8 +193,11 @@ function loopList(right: Node, isEach: boolean, c: Conversion): LoopList {
     return { text: c.mark(right, typeof place === 'string' ? place : 'what this goes through: use msg.segments(name) or msg.repetitions(field)').text, item: { kind: 'marked' }, notes: [] };
   }
   const list = c.use(right, 'value');
-  const item = list.kind === 'marked' ? 'marked' : isEach ? 'js' : 'index';
-  return { text: isEach && list.kind !== 'marked' ? `Object.values(${list.text})` : list.text, item: { kind: item }, notes: list.notes };
+  if (list.kind === 'marked') return { text: list.text, item: { kind: 'marked' }, notes: list.notes };
+  if (!isEach) return { text: list.text, item: { kind: 'index' }, notes: list.notes };
+  // Mirth goes through nothing where the map has no such value.
+  const values = MAY_BE_JAVA.has(list.kind) ? `${list.bare ?? list.text} ?? {}` : list.text;
+  return { text: `Object.values(${values})`, item: { kind: ITEMS[list.kind] ?? 'js' }, notes: list.notes };
 }
 
 export function forInValue(node: Node, c: Conversion): Value {
@@ -218,24 +239,31 @@ export function returnValue(node: Node, c: Conversion): Value {
     const owner = c.variables.ownerOf(node);
     if (argument === null) return c.rebuild(node, 'keep');
     const value = owner ? c.use(argument, 'value') : c.use(argument, 'keep');
-    if (owner) c.variables.learnReturn(owner, value.kind);
+    if (owner) c.variables.learnReturn(owner, value);
     return plain('js', c.source.slice(node.start, argument.start) + value.text + c.source.slice(argument.end, node.end), value.notes);
   }
   if (argument === null) return c.context.role === 'filter' ? plain('js', 'return false;') : plain('js', c.slice(node));
   return resultOf(node, argument, c);
 }
 
-/** A line that begins with a parenthesis or bracket goes on from the line above when that has no semicolon. */
+/**
+ * A line that begins with a parenthesis or bracket goes on from the line above when that has no semicolon,
+ * and a comment alone is no statement for the `if` before it.
+ */
 export function statementValue(node: Node, c: Conversion): Value {
   const rebuilt = c.rebuild(node, 'value');
+  if (/^\/\*[^]*\*\/$/.test(rebuilt.text)) return { ...rebuilt, text: `${rebuilt.text};` };
   return /^[([]/.test(rebuilt.text) && !/^[([]/.test(c.slice(node)) ? { ...rebuilt, text: `;${rebuilt.text}` } : rebuilt;
 }
 
 const CHOICE = 'a field or a value from a map is never the same as a case in Mirth: use String(...) if you want to compare the text';
 
+const NOT_THE_SAME: ReadonlySet<Kind> = new Set(['xml', 'read', 'java', 'either', 'eitherField']);
+
 export function switchValue(node: Node, c: Conversion): Value {
   const choice = nodeAt(node, 'discriminant')!;
-  if (!['xml', 'read', 'java'].includes(c.of(choice).kind)) return c.rebuild(node, 'value');
+  if (!NOT_THE_SAME.has(c.of(choice).kind)) return c.rebuild(node, 'value');
   const cases = c.rebuild({ ...node, discriminant: null }, 'value');
-  return { ...cases, text: cases.text.replace(c.slice(choice), () => c.mark(choice, CHOICE).text) };
+  const [from, to] = [choice.start - node.start, choice.end - node.start];
+  return { ...cases, text: cases.text.slice(0, from) + c.mark(choice, CHOICE).text + cases.text.slice(to) };
 }

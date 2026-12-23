@@ -3,7 +3,7 @@
 
 import type { Node } from './e4x-parser.js';
 import { boundNames, isFunction, nameOf, nodeAt, nodesAt, type Tree } from './tree.js';
-import { eitherKind, type Kind, type Reference, type Value } from './values.js';
+import { eitherOf, heldOf, type Held, type Kind, type Missing, type Reference, type Value } from './values.js';
 
 export interface Variable {
   readonly name: string;
@@ -17,10 +17,10 @@ export interface Variable {
   root?: readonly string[];
   /** Of `xml`: the place it stands for, written out where it is used. */
   alias?: Reference;
-  /** Of `java`: whether Mirth has empty text where there is no value. */
-  emptyWhenMissing: boolean;
+  missing?: Missing | undefined;
+  position?: string | undefined;
   /** What a function of the script gives. */
-  returns: Kind;
+  returns: Held;
   /** The function of the script it names. */
   declaration?: Node;
 }
@@ -68,20 +68,19 @@ export class Variables {
     return this.scopes.get(null)!.get(name);
   }
 
-  learn(variable: Variable, value: Pick<Value, 'kind' | 'root' | 'missing' | 'reference'>): void {
-    const kind = this.joined(variable, value);
-    const emptyWhenMissing = variable.emptyWhenMissing || value.missing === "''";
-    if (kind === variable.kind && emptyWhenMissing === variable.emptyWhenMissing) return;
-    variable.kind = kind;
-    variable.emptyWhenMissing = emptyWhenMissing;
+  learn(variable: Variable, value: Pick<Value, 'kind' | 'root' | 'missing' | 'position' | 'literal' | 'reference'>): void {
+    const { kind, missing, position } = this.joined(variable, value);
+    if (kind === variable.kind && missing === variable.missing && position === variable.position) return;
+    Object.assign(variable, { kind, missing, position });
     if (kind === 'segment' && value.root) variable.root = value.root;
     if (kind === 'xml' && value.reference) variable.alias = value.reference;
     this.learned++;
   }
 
-  learnReturn(variable: Variable, kind: Kind): void {
-    const joined = eitherKind(variable.returns, kind);
-    if (joined === variable.returns) return;
+  learnReturn(variable: Variable, value: Value): void {
+    const before = variable.returns;
+    const joined = eitherOf(before, heldOf(value));
+    if (joined.kind === before.kind && joined.missing === before.missing && joined.position === before.position) return;
     variable.returns = joined;
     this.learned++;
   }
@@ -107,13 +106,14 @@ export class Variables {
     this.functions.set(declaration, this.declare(id, scope, { kind: 'js', declaration }));
   }
 
-  private joined(variable: Variable, { kind, root }: Pick<Value, 'kind' | 'root'>): Kind {
-    const before = variable.kind;
-    if (before !== 'segment' && kind !== 'segment') return eitherKind(before, kind);
-    if (before === 'none' || before === 'null') return kind;
-    if (kind === 'none' || kind === 'null') return before;
+  private joined(variable: Variable, value: Pick<Value, 'kind' | 'root' | 'missing' | 'position' | 'literal'>): Held {
+    const { kind: before } = variable;
+    const { kind, root } = value;
+    if (before !== 'segment' && kind !== 'segment') return eitherOf(variable, heldOf(value));
+    if (before === 'none' || before === 'null') return { kind };
+    if (kind === 'none' || kind === 'null') return { kind: before };
     // One name for two kinds of segment has no fields of its own.
-    return before === kind && variable.root?.join() === root?.join() ? kind : 'mirth';
+    return { kind: before === kind && variable.root?.join() === root?.join() ? kind : 'mirth' };
   }
 
   private declare(name: Node, scope: Node | null, more: Partial<Variable> = {}): Variable {
@@ -122,7 +122,7 @@ export class Variables {
     const text = nameOf(name) ?? '';
     const found = names.get(text);
     if (found) return Object.assign(found, more.declaration ? { declaration: more.declaration, kind: 'js' } : {});
-    const variable: Variable = { name: text, isUndeclared: false, isConst: false, writes: 0, kind: 'none', emptyWhenMissing: false, returns: 'none', ...more };
+    const variable: Variable = { name: text, isUndeclared: false, isConst: false, writes: 0, kind: 'none', returns: { kind: 'none' }, ...more };
     names.set(text, variable);
     return variable;
   }

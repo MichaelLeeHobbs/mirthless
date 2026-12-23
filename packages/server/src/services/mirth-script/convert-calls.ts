@@ -11,7 +11,7 @@ import type { Node } from './e4x-parser.js';
 import { methodValue } from './convert-methods.js';
 import { convertedReplacements } from './java-text.js';
 import { nameOf, nodeAt, nodesAt } from './tree.js';
-import type { Note, Value } from './values.js';
+import { MAY_BE_JAVA, MAY_BE_READ, valuePart, type Note, type Value } from './values.js';
 
 function call(name: string, parts: readonly Value[], more: Omit<Value, 'text' | 'notes'>, notes: readonly Note[] = []): Value {
   return { ...more, text: `${name}(${parts.map(({ text }) => text).join(', ')})`, notes: [...parts.flatMap((part) => part.notes), ...notes] };
@@ -35,7 +35,7 @@ function mapWrite(shortcut: string, key: Value, node: Node, c: Conversion): Valu
   const value = c.use(node, 'value');
   const about = `${shortcut}(${key.text})`;
   const notes: Note[] = [];
-  if (value.kind === 'read') notes.push({ id: 'xmlText', about });
+  if (MAY_BE_READ.has(value.kind)) notes.push({ id: 'xmlText', about });
   if (value.kind === 'number') notes.push({ id: 'number', about });
   return call(shortcut, [key, value], { kind: 'js' }, notes);
 }
@@ -100,7 +100,7 @@ function validateCall(node: Node, args: readonly Node[], c: Conversion): Value {
   const replacements = list === undefined ? [] : convertedReplacements(list, c);
   if (typeof replacements === 'string') return c.mark(node, replacements === '' ? NO_VALIDATE : `it ${replacements}`);
   const [text, other] = [c.use(value, 'text'), fallback === undefined ? null : c.use(fallback, 'text')];
-  const read = c.of(value).kind === 'java' ? `String(${text.text} ?? '')` : text.text;
+  const read = MAY_BE_JAVA.has(c.of(value).kind) ? `String(${text.text} ?? '')` : text.text;
   const chosen = other === null || other.literal === '' ? read : `(${read} || ${other.text})`;
   return { kind: 'java', text: chosen + replacements.join(''), notes: [...text.notes, ...(other?.notes ?? [])] };
 }
@@ -110,8 +110,8 @@ const CONVERSIONS: Readonly<Record<string, Value['kind']>> = {
   encodeURIComponent: 'text', decodeURIComponent: 'text', encodeURI: 'text', decodeURI: 'text', escape: 'text', unescape: 'text',
 };
 
-function argumentsText(node: Node, callee: string, args: readonly Value[], kind: Value['kind']): Value {
-  return node['optional'] === true ? plain('js', callee) : call(callee, args, { kind });
+function argumentsText(node: Node, callee: string, args: readonly Value[], more: Omit<Value, 'text' | 'notes'>): Value {
+  return node['optional'] === true ? plain('js', callee) : call(callee, args, more);
 }
 
 /** A function of the script gets to know what its parameters hold. */
@@ -126,7 +126,7 @@ function ownFunction(node: Node, name: string, args: readonly Node[], c: Convers
     c.variables.learn(parameter, value);
     return value;
   });
-  return argumentsText(node, name, values, variable.declaration ? variable.returns : 'js');
+  return argumentsText(node, name, values, variable.declaration ? valuePart(variable.returns) : { kind: 'js' });
 }
 
 function namedCall(node: Node, name: string, args: readonly Node[], c: Conversion): Value {
@@ -136,9 +136,9 @@ function namedCall(node: Node, name: string, args: readonly Node[], c: Conversio
   if (name === 'validate') return validateCall(node, args, c);
   const callee = c.of(nodeAt(node, 'callee')!);
   if (callee.kind === 'mirth') return mirths(callee.why ?? '');
-  if (name === 'Boolean' && args.length === 1) return argumentsText(node, name, [c.use(args[0]!, 'test')], 'boolean');
-  if (Object.hasOwn(CONVERSIONS, name)) return argumentsText(node, name, args.map((arg) => c.use(arg, 'text')), CONVERSIONS[name]!);
-  const result = argumentsText(node, name, args.map((arg) => c.use(arg, 'keep')), 'js');
+  if (name === 'Boolean' && args.length === 1) return argumentsText(node, name, [c.use(args[0]!, 'test')], { kind: 'boolean' });
+  if (Object.hasOwn(CONVERSIONS, name)) return argumentsText(node, name, args.map((arg) => c.use(arg, 'text')), { kind: CONVERSIONS[name]! });
+  const result = argumentsText(node, name, args.map((arg) => c.use(arg, 'keep')), { kind: 'js' });
   return { ...result, notes: [...callee.notes, ...result.notes] };
 }
 

@@ -1,12 +1,12 @@
 // Operators, whose result in Mirth depends on whether a side is XML or a Java object.
 
-import type { Conversion } from './conversion.js';
+import { isName, type Conversion } from './conversion.js';
 import { plain } from './convert-member.js';
 import type { Node } from './e4x-parser.js';
-import { nodeAt } from './tree.js';
-import { eitherKind, type Kind, type Value } from './values.js';
+import { nameOf, nodeAt } from './tree.js';
+import { eitherOf, heldOf, MAY_BE_JAVA, NOT_JAVASCRIPTS, valuePart, type Kind, type Value } from './values.js';
 
-const IS_FIELD: ReadonlySet<Kind> = new Set(['xml', 'read']);
+const IS_FIELD: ReadonlySet<Kind> = new Set(['xml', 'read', 'eitherField']);
 
 function sides(node: Node, c: Conversion): readonly [Node, Node, Value, Value] {
   const [left, right] = [nodeAt(node, 'left')!, nodeAt(node, 'right')!];
@@ -59,10 +59,18 @@ function equality(node: Node, c: Conversion): Value {
   return { ...joined(node, equalSide(left, b, c), equalSide(right, a, c), c), kind: 'boolean' };
 }
 
+const WHOLE_TEXT = 'the message is a String object in Mirth, which is never === to a text: use ==';
+
+function isMessageText(node: Node, { kind }: Value): boolean {
+  return kind === 'text' && nameOf(node) === 'msg';
+}
+
 function identity(node: Node, c: Conversion): Value {
   const [left, right, a, b] = sides(node, c);
-  const isEither = (kind: Kind): boolean => a.kind === kind || b.kind === kind;
-  if (isEither('xml') || isEither('read') || (isEither('java') && !isEither('null'))) return c.mark(node, IDENTICAL);
+  const isNull = a.kind === 'null' || b.kind === 'null';
+  if (IS_FIELD.has(a.kind) || IS_FIELD.has(b.kind)) return c.mark(node, IDENTICAL);
+  if (!isNull && (MAY_BE_JAVA.has(a.kind) || MAY_BE_JAVA.has(b.kind))) return c.mark(node, IDENTICAL);
+  if (!isNull && (isMessageText(left, a) || isMessageText(right, b))) return c.mark(node, WHOLE_TEXT);
   return { ...joined(node, c.use(left, 'value'), c.use(right, 'value'), c), kind: 'boolean' };
 }
 
@@ -90,7 +98,7 @@ export function binaryValue(node: Node, c: Conversion): Value {
   if (operator === '+') return sum(node, c);
   const [left, right, a, b] = sides(node, c);
   if (operator === 'in' || operator === 'instanceof') {
-    const isMirths = [a, b].some(({ kind }) => ['xml', 'read', 'java', 'segment', 'mirth'].includes(kind));
+    const isMirths = NOT_JAVASCRIPTS.has(a.kind) || NOT_JAVASCRIPTS.has(b.kind);
     return isMirths ? c.mark(node, `${operator} asks for something else in Mirth than here`) : { ...joined(node, a, b, c), kind: 'boolean' };
   }
   const side = (at: Node): Value => c.use(at, c.of(at).kind === 'date' ? 'value' : 'text');
@@ -108,33 +116,34 @@ export function isTest(node: Node, c: Conversion): boolean {
   return false;
 }
 
+const NO_NAME = 'whether this has a value is asked and the value used: put it in a variable first';
+
 /** `a || b` and `a && b` of a value from a map, which is true in Mirth whenever it is there. */
 function javaChoice(node: Node, c: Conversion): Value {
   const [left, right, a] = sides(node, c);
-  const [first, second] = [c.use(left, 'value'), c.use(right, 'value')];
-  const notes = [...first.notes, ...second.notes, { id: 'javaTest' as const, about: c.slice(left) }];
-  const kind = eitherKind('java', second.kind);
-  const missing = a.missing === undefined ? {} : { missing: a.missing };
+  const [isThere, second] = [c.use(left, 'test'), c.use(right, 'value')];
+  const notes = [...isThere.notes, ...second.notes];
+  const canBeEmpty = a.bare === undefined && a.missing === "''";
+  if (canBeEmpty && !isName(a.text)) return c.mark(node, NO_NAME);
   if (node['operator'] === '||') {
-    const operator = a.bare === undefined && a.missing === "''" ? '||' : '??';
-    return { kind, text: `(${a.bare ?? a.text} ${operator} ${second.text})`, notes };
+    const text = canBeEmpty ? `(${isThere.text} ? ${a.text} : ${second.text})` : `(${a.bare ?? a.text} ?? ${second.text})`;
+    return { ...valuePart(eitherOf({ kind: 'java' }, heldOf(second))), text, notes };
   }
-  const isThere = c.use(left, 'test').text;
-  return { kind, text: `(${isThere} ? ${second.text} : ${a.missing ?? 'null'})`, notes, ...missing };
+  const absent = a.missing === undefined ? heldOf(second) : heldOf({ kind: a.missing === 'null' ? 'null' : 'text', literal: '' });
+  return { ...valuePart(eitherOf(absent, heldOf(second))), text: `(${isThere.text} ? ${second.text} : ${canBeEmpty ? a.text : a.missing ?? 'null'})`, notes };
 }
 
 export function logicalValue(node: Node, c: Conversion): Value {
   const [left, right, a] = sides(node, c);
   if (isTest(node, c)) return { ...joined(node, c.use(left, 'test'), c.use(right, 'test'), c), kind: 'boolean' };
   if (a.kind === 'java') return javaChoice(node, c);
-  const [first, second] = [IS_FIELD.has(a.kind) ? c.use(left, 'test') : c.use(left, 'value'), c.use(right, 'value')];
-  return { ...joined(node, first, second, c), kind: eitherKind(first.kind, second.kind) };
+  const [first, second] = [IS_FIELD.has(a.kind) || a.kind === 'either' ? c.use(left, 'test') : c.use(left, 'value'), c.use(right, 'value')];
+  return { ...joined(node, first, second, c), ...valuePart(eitherOf(heldOf(first), heldOf(second))) };
 }
 
 export function conditionalValue(node: Node, c: Conversion): Value {
   const [then, otherwise] = [c.use(nodeAt(node, 'consequent')!, 'value'), c.use(nodeAt(node, 'alternate')!, 'value')];
-  const missing = then.missing ?? otherwise.missing;
-  return { ...c.rebuild(node, (child) => (child === node['test'] ? 'test' : 'value')), kind: eitherKind(then.kind, otherwise.kind), ...(missing === undefined ? {} : { missing }) };
+  return { ...c.rebuild(node, (child) => (child === node['test'] ? 'test' : 'value')), ...valuePart(eitherOf(heldOf(then), heldOf(otherwise))) };
 }
 
 export function unaryValue(node: Node, c: Conversion): Value {
@@ -142,8 +151,7 @@ export function unaryValue(node: Node, c: Conversion): Value {
   const { kind } = c.of(argument);
   const operator = String(node['operator']);
   if (operator === 'typeof') {
-    const differs = ['xml', 'read', 'java', 'segment', 'mirth'].includes(kind);
-    return differs ? c.mark(node, 'the type of this is xml or object in Mirth, and another here') : { ...plainOperand(node, argument, c), kind: 'text' };
+    return NOT_JAVASCRIPTS.has(kind) ? c.mark(node, 'the type of this is xml or object in Mirth, and another here') : { ...plainOperand(node, argument, c), kind: 'text' };
   }
   if (operator === '!') return { ...c.rebuild(node, 'test'), kind: 'boolean' };
   if (operator === 'void') return { ...c.rebuild(node, 'keep'), kind: 'null' };

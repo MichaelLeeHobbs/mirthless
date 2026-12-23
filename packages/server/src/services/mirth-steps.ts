@@ -54,6 +54,7 @@ export interface ConvertedSteps {
 }
 
 interface ScriptAt extends OwnScript {
+  readonly counters?: ReadonlySet<string>;
   readonly enabled: boolean;
   readonly type: string;
 }
@@ -64,13 +65,12 @@ function scriptsAt(elements: readonly ScriptElement[], typeOf: (element: ScriptE
     const { node } = element;
     const enabled = getBoolean(node, 'enabled', true);
     const type = typeOf(element);
-    if (type === 'ITERATOR') return ownScripts(node).map((own) => ({ ...own, enabled, type: 'JAVASCRIPT' }));
+    if (type === 'ITERATOR') {
+      const counters = new Set(indexVariables(node));
+      return ownScripts(node).map((own) => ({ ...own, enabled, type: 'JAVASCRIPT', counters }));
+    }
     return [{ node, script: getString(node, 'script') ?? '', enabled, type }];
   });
-}
-
-function countersOf(elements: readonly ScriptElement[], typeOf: (element: ScriptElement) => string): ReadonlySet<string> {
-  return new Set(elements.filter((element) => typeOf(element) === 'ITERATOR').flatMap(({ node }) => indexVariables(node)));
 }
 
 /** What a filter leaves behind in Mirth for the transformer after it. */
@@ -108,7 +108,7 @@ export function transformerSteps(transformer: Record<string, unknown>, reading: 
   const asScript = reading.of === 'response';
   const elements = scriptElements(transformer, 'steps', 'step');
   const scripts = new Map<unknown, string>([...convertedSteps(scriptsAt(elements, stepType), {
-    role: asScript ? 'response' : 'transformer', views, counters: countersOf(elements, stepType), ...(elsewhere === undefined ? {} : { elsewhere }),
+    role: asScript ? 'response' : 'transformer', views, ...(elsewhere === undefined ? {} : { elsewhere }),
   })].map(([{ node }, script]) => [node, script]));
   const convert = (type: ConvertedType, node: Record<string, unknown>, name: string): StepFields | string => {
     if (type === 'MAPPER') return convertMapper(node, views, asScript);
@@ -162,7 +162,7 @@ export function filterRules(
   const elements = scriptElements(filter, 'rules', 'rule');
   const made = elements.map((element) => ({ element, rule: plain(element) }));
   const written = made.flatMap(({ element, rule }) => (rule.type === 'ITERATOR' ? scriptsAt([element], ruleType) : [{ node: element.node, script: rule.script ?? '', enabled: rule.enabled, type: rule.type }]));
-  const converted = new Map<unknown, string>([...convertedRules(written, views, countersOf(elements, ruleType))].map(([{ node }, script]) => [node, script]));
+  const converted = new Map<unknown, string>([...convertedRules(written, views)].map(([{ node }, script]) => [node, script]));
   const refused: string[] = [];
   const rules = made.map(({ element: { node }, rule }) => {
     if (rule.type !== 'ITERATOR') return { ...rule, script: converted.get(node) ?? rule.script };
