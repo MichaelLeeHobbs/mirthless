@@ -143,7 +143,7 @@ interface SourceConnectorRuntime extends ConnectorLifecycle {
 
 ```ts
 const QUARANTINE_LEDGER_NAME = '.galvanigraph-quarantine.json'; // a JSON array of `name:mtime` keys
-interface QuarantineLedger { load(paths: readonly string[]): Promise<void>; has(key: string): boolean; add(key: string): Promise<void>; }
+interface QuarantineLedger { load(paths: readonly string[], listed?: ReadonlySet<string>): Promise<boolean>; has(key: string): boolean; add(key: string): Promise<void>; }
 ```
 
 | ID | Requirement | Pri | Verify | Status |
@@ -151,10 +151,12 @@ interface QuarantineLedger { load(paths: readonly string[]): Promise<void>; has(
 | CPI-POL-01 | A polling source shall begin no poll while one is unsettled, and neither a hung server (each remote operation ends within 30 seconds) nor a failing input shall keep it from the next input or the next poll. | P1 | Test | Proposed |
 | CPI-POL-02 | A polling source shall not dispatch again an input that was recorded with status `ERROR` or whose after-processing action failed after an ok dispatch, also after a restart and for as long as the input is unchanged; when it cannot save that fact it shall raise an alert naming the input. | P1 | Test | Proposed |
 | CPI-POL-03 | A polling source shall not stop itself because an input was not recorded; it shall offer it again at each later poll. | P1 | Test | Proposed |
+| CPI-POL-04 | A polling source that cannot tell which inputs CPI-POL-02 keeps it from dispatching again, because its record of them cannot be found out about, read or parsed, shall dispatch no input, shall report the failure with the name of that record, and shall try again at each later poll. | P1 | Test | Proposed |
 
 - CPI-POL-01: source: the `polling` flag in every polling receiver; `client-lifecycle.ts` ("a hung server cannot wedge a poll loop"), `SFTP_OP_TIMEOUT_MS` and `IMAP_OP_TIMEOUT_MS`, `STATEMENT_TIMEOUT_MS` in the DATABASE receiver. An interval is 100 to 2147483647 ms, at least 1000 for EMAIL (D-274).
 - CPI-POL-02: source: D-158, D-168, `quarantine-ledger.ts`, `DISPATCHED_KEYWORD` in `email/imap-client.ts`. Conflict: the code only logs a ledger it could not write and D-158 accepts a loud log; the alert follows AGENTS.md "Fail safe, not silent".
 - CPI-POL-03: source: srs-debate 2026-11-24, finding C3 (Contractor 2).
+- CPI-POL-04: source: D-500, #739, for the ledger of FILE and SFTP. EMAIL keeps its mark on each email, which comes with the listing.
 
 ## Destination guarantees (DST)
 

@@ -335,20 +335,37 @@ describe('durable quarantine', () => {
     expect(seen).not.toContain('X');
   });
 
-  it('logs a ledger that exists but cannot be downloaded, and still starts', async () => {
+  it.each([
+    ['cannot be looked at', { statOf: '.galvanigraph-quarantine.json' }, {}],
+    ['under an earlier name cannot be looked at', { statOf: '.mirthless-quarantine.json' }, {}],
+    ['cannot be downloaded', { get: true }, {}],
+    ['cannot be parsed', {}, { ledger: '["a.hl7:' }],
+  ])('takes no file while a ledger %s, says so at each poll, and goes on once it can be read', async (_what, broken, content) => {
     const state = new RemoteState();
-    state.ledger = '["a.hl7:1"]';
-    const { logger, errors } = makeMockLogger();
+    const mtime = Date.now() - 10_000;
+    const whole = JSON.stringify([`a.hl7:${String(mtime)}`]);
+    state.addFile('a.hl7', 'X', mtime);
+    state.addFile('b.hl7', 'Y', mtime);
+    Object.assign(state, { ledger: whole, ...content });
+    const failures: MockFailures = { ...broken };
+    const seen: string[] = [];
+    const health: Array<string | null> = [];
+    receiver = new SftpReceiver(makeConfig(), factoryFor(state, failures), makeMockLogger().logger);
+    receiver.setHealthHandler((failure) => { health.push(failure?.message ?? null); });
+    receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw.content); return { messageId: seen.length }; }));
+    expect((await receiver.onStart()).ok).toBe(true);
+    await vi.advanceTimersByTimeAsync(600_000);
 
-    receiver = new SftpReceiver(makeConfig(), factoryFor(state, { get: true }), logger);
-    receiver.setDispatcher(makeDispatcher());
-    const started = await receiver.onStart();
-    await vi.advanceTimersByTimeAsync(10_000);
+    expect(seen).toEqual([]);
+    expect(health.length).toBeGreaterThan(3);
+    for (const failure of health) expect(failure).toContain('quarantine.json');
 
-    expect(started.ok).toBe(true);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]!.msg).toBe('Failed to read quarantine ledger; ignoring it (files may be re-dispatched)');
-    expect(errors[0]!.obj['file']).toBe('/inbound/.galvanigraph-quarantine.json');
+    state.ledger = whole;
+    Object.assign(failures, { statOf: undefined, get: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(seen).toEqual(['Y']);
+    expect(health.at(-1)).toBeNull();
   });
 
   it('logs a ledger that cannot be written and still skips the file this session', async () => {
@@ -369,20 +386,21 @@ describe('durable quarantine', () => {
     expect(persistErrors[0]!.obj['file']).toBe('/inbound/.galvanigraph-quarantine.json');
   });
 
-  it('treats a corrupt ledger as empty (does not crash) and logs it', async () => {
+  it('looks for the ledger until the folder shows a file: storage that is not there yet looks empty', async () => {
     const state = new RemoteState();
-    state.ledger = '[not valid json';
-    state.addFile('a.hl7', 'X', Date.now() - 10_000);
-    const { logger, errors } = makeMockLogger();
-
-    let dispatchCount = 0;
-    receiver = new SftpReceiver(makeConfig({ afterProcessing: SFTP_POST_ACTION.NONE }), factoryFor(state), logger);
-    receiver.setDispatcher(makeDispatcher(() => { dispatchCount++; return { messageId: 1 }; }));
+    const seen: string[] = [];
+    receiver = new SftpReceiver(makeConfig(), factoryFor(state));
+    receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw.content); return { messageId: seen.length }; }));
     await receiver.onStart();
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(10_000);
 
-    expect(dispatchCount).toBe(1);
-    expect(errors.some((e) => e.msg.includes('corrupt'))).toBe(true);
+    const mtime = Date.now() - 10_000;
+    state.addFile('a.hl7', 'X', mtime);
+    state.addFile('b.hl7', 'Y', mtime);
+    state.ledger = JSON.stringify([`a.hl7:${String(mtime)}`]);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(seen).toEqual(['Y']);
   });
 
   it.each(LEGACY_LEDGER_NAMES)('honours the pre-rename ledger %s: a key quarantined there is not re-dispatched', async (legacy) => {
@@ -650,7 +668,7 @@ describe('robustness', () => {
       return {
         ...client,
         stat: async (remotePath) => {
-          if (++looks === 2) await new Promise<void>((resolve) => { checkAgain = resolve; });
+          if (remotePath.endsWith('.hl7') && ++looks === 2) await new Promise<void>((resolve) => { checkAgain = resolve; });
           return client.stat(remotePath);
         },
       };
