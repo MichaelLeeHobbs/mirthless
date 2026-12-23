@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readRecipients } from '../recipients.js';
+import { readRecipients, readSender } from '../recipients.js';
 
 describe('readRecipients (#822)', () => {
   it.each([
@@ -70,5 +70,15 @@ describe('readRecipients (#822)', () => {
     expect(recipients.unread).toEqual([unread]);
     expect(recipients.readable).toHaveLength(1);
     expect(recipients.readable[0]).toContain('good@x.com');
+  });
+});
+
+describe('readSender (#869)', () => {
+  it.each(['lab@x.com', 'The Lab <lab@x.com>', '"Lab, night" <lab@x.com>'])('reads %s', (from) => {
+    expect(readSender(` ${from} `)).toBe(from);
+  });
+
+  it.each(['', '<>', 'lab at x.com', 'lab@x.com, icu@x.com', 'lab@x.com, icu', 'lab@x.com icu@x.com', 'nobody:;', 'nobody:;, lab@x.com'])('reads no sender in %j', (from) => {
+    expect(readSender(from)).toBeNull();
   });
 });

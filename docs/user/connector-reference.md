@@ -792,6 +792,8 @@ The send is SENT only when the mail server accepted every recipient. When it ref
 
 Commas or semicolons part the recipients in `to`, `cc` and `bcc`. One that cannot be read as an address, such as `lab at example.com`, counts as refused: the others get the email, the send is an ERROR that is never sent again, the error says how many could not be read, and the response names them as `unread`. When none can be read, or a variable leaves no recipient at all, nothing is sent and the send is an ERROR that is not retried. A place left empty between two commas names nobody and is passed over. Put a name that has a comma in it in quotes, `"Doe, Jane" <jane@example.com>`: without them `Doe` is read as a recipient of its own. A place between two commas that may hold more than one recipient, such as two addresses on a line each, or `jane@example.com Bob <bob@example.com>`, also counts as one that cannot be read, and none of it gets the email. So a name with an `@` in it needs quotes too, unless it is the address itself.
 
+`from` must hold exactly one address, with or without a name, after its `${...}` values are filled. Otherwise nothing is sent, the send is an ERROR that is not retried, and the response has the text that could not be read (D-597).
+
 ### SMTP security
 
 `secure` connects with implicit TLS, usually on port 465. `requireTLS` makes the connection upgrade with STARTTLS, usually on port 587, and fails if the server cannot. Both are off by default, and with both off the email can travel in plaintext if the server offers no encryption. For PHI, turn one of them on.
@@ -806,7 +808,7 @@ Commas or semicolons part the recipients in `to`, `cc` and `bcc`. One that canno
 | `requireTLS` | No | `true` to require STARTTLS. Off by default. |
 | `authUser` | No | Username; with none set, the server is used as an anonymous relay. |
 | `authPass` | No | Password for `authUser`. |
-| `from` | Yes | Sender address; may use `${name}`. |
+| `from` | Yes | Sender, one address, with or without a name; may use `${name}`. |
 | `to` | Yes | Recipients; may use `${name}`. |
 | `cc` | No | Copy recipients; may use `${name}`. |
 | `bcc` | No | Blind copy recipients; may use `${name}`. |

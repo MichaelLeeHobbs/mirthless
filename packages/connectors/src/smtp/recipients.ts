@@ -107,3 +107,9 @@ export function readRecipients(list: string): Recipients {
   const of = (kind: keyof Recipients): readonly string[] => read.filter((entry) => entry.kind === kind).map(({ text }) => text);
   return { readable: of('readable'), unread: of('unread'), nobody: of('nobody') };
 }
+
+/** A sender that nodemailer mails as written, or null: without one it sends as `MAIL FROM:<>`, a bounce (#869). */
+export function readSender(from: string): string | null {
+  const { readable, unread, nobody } = readRecipients(from);
+  return unread.length + nobody.length === 0 && readable.length === 1 ? readable[0] ?? null : null;
+}

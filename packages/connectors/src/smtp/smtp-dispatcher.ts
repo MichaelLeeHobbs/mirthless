@@ -3,7 +3,7 @@ import { fillAddress } from '../address.js';
 import { attemptSend, RefusedError, UnsendableError, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { createRequire } from 'node:module';
 import { withTimeoutSignal } from '../timeout.js';
-import { readRecipients, type Recipients } from './recipients.js';
+import { readRecipients, readSender, type Recipients } from './recipients.js';
 
 // The package is ESM, so a bare `require` is undefined at runtime (vitest
 // injects one, which hid this). Load the CJS client library through createRequire.
@@ -148,6 +148,15 @@ function nobodyToSendTo(unread: readonly string[]): ConnectorResponse {
   };
 }
 
+function nobodyToSendAs(from: string): ConnectorResponse {
+  return {
+    status: 'ERROR',
+    content: `from=${from}`,
+    errorMessage: 'The sender cannot be read as one address, so nothing was sent; the response names it',
+    final: true,
+  };
+}
+
 function builtInValues(content: string, message: ConnectorMessage): Readonly<Record<string, string>> {
   return {
     msg: content,
@@ -210,13 +219,16 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
       const body = substituteTemplate(this.config.bodyTemplate, message.content, message);
       const attachments = this.buildAttachments(message);
 
+      const from = fillAddress(this.config.from, message);
+      const sender = readSender(from);
+      if (sender === null) return nobodyToSendAs(from);
       const read = (list: string): Recipients => readRecipients(fillAddress(list, message));
       const [to, cc, bcc] = [read(this.config.to), read(this.config.cc), read(this.config.bcc)] as const;
       const unread = [to, cc, bcc].flatMap((list) => list.unread);
       if ([to, cc, bcc].every((list) => list.readable.length === 0)) return nobodyToSendTo(unread);
 
       const mailOptions: SmtpMailOptions = {
-        from: fillAddress(this.config.from, message),
+        from: sender,
         to: addressed(to),
         ...(addressed(cc).length > 0 ? { cc: addressed(cc) } : {}),
         ...(addressed(bcc).length > 0 ? { bcc: addressed(bcc) } : {}),
