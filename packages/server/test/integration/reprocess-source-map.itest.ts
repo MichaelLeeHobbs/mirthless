@@ -33,7 +33,7 @@ describeIntegration('The source map of a reprocessed message (real Postgres)', (
     await mods?.pool.end();
   });
 
-  const ANSWERS = { name: 'Partner', connectorType: 'JAVASCRIPT', queueMode: 'NEVER', properties: { script: "return [msg, sourceMap.file, sourceMap.reprocessedFrom].join(' ');" } };
+  const ANSWERS = { name: 'Partner', connectorType: 'JAVASCRIPT', queueMode: 'NEVER', properties: { script: 'return msg;' } };
 
   /** Takes only a message of the file a.txt. */
   async function channel(properties: Readonly<Record<string, unknown>>, destination: Readonly<Record<string, unknown>> = ANSWERS): Promise<string> {
@@ -42,6 +42,7 @@ describeIntegration('The source map of a reprocessed message (real Postgres)', (
       properties: { initialState: 'STARTED', ...properties },
       sourceConnectorType: 'CHANNEL', sourceConnectorProperties: {},
       filters: [{ rules: [{ type: 'JAVASCRIPT', script: "return sourceMap.file === 'a.txt';" }] }],
+      transformers: [{ inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: "msg = [msg, sourceMap.file, sourceMap.reprocessedFrom].join(' ');" }] }],
       destinations: [destination],
     }), actor));
     created.push(id);
