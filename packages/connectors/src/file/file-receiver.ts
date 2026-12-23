@@ -20,6 +20,7 @@ import { PollBackoff } from '../retry-wait.js';
 import { moveWithoutReplacing } from './file-move.js';
 import { resolveWithinRoots, type FileRoots } from './file-roots.js';
 import { versionOf } from './file-version.js';
+import { folderWithinRoots, writeWithinRoots } from './file-write.js';
 
 const FILE_SORT_BY = {
   NAME: 'NAME',
@@ -36,21 +37,21 @@ const FILE_POST_ACTION = {
 type FilePostAction = typeof FILE_POST_ACTION[keyof typeof FILE_POST_ACTION];
 
 /** `halted` ends the wait for a file in use, so that the ledger is written before a redeploy after the halt reads it. */
-const localLedgerStorage = (halted: () => AbortSignal): LedgerStorage => ({
+const localLedgerStorage = (halted: () => AbortSignal, roots: FileRoots): LedgerStorage => ({
   async read(ledgerPath: string): Promise<string | null> {
     try {
-      return await fs.readFile(ledgerPath, { encoding: 'utf8' });
+      return await fs.readFile(await resolveWithinRoots(ledgerPath, roots), { encoding: 'utf8' });
     } catch (err) {
       if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return null;
       throw err;
     }
   },
   async write(ledgerPath: string, text: string): Promise<void> {
-    await fs.writeFile(ledgerPath, text, { encoding: 'utf8' });
+    await writeWithinRoots(ledgerPath, text, 'replace', roots);
   },
   async writeNew(filePath: string, text: string): Promise<boolean> {
     try {
-      await fs.writeFile(filePath, text, { encoding: 'utf8' });
+      await writeWithinRoots(filePath, text, 'new', roots);
       return true;
     } catch (err) {
       if (err instanceof Error && 'syscall' in err && err.syscall === 'open') return false;
@@ -163,7 +164,7 @@ export class FileReceiver implements SourceConnectorRuntime {
     this.logger = logger ?? createConnectorLogger('FILE');
     this.backoff = new PollBackoff(config.pollingIntervalMs);
     this.quarantine = new QuarantineLedger(
-      localLedgerStorage(() => this.halting.signal), path.join(config.directory, QUARANTINE_LEDGER_NAME), this.logger,
+      localLedgerStorage(() => this.halting.signal, config.roots), path.join(config.directory, QUARANTINE_LEDGER_NAME), this.logger,
     );
   }
 
@@ -423,8 +424,7 @@ export class FileReceiver implements SourceConnectorRuntime {
         await fs.unlink(entry.fullPath);
         break;
       case FILE_POST_ACTION.MOVE: {
-        const target = await resolveWithinRoots(this.config.moveToDirectory, this.config.roots);
-        await fs.mkdir(target, { recursive: true });
+        const target = await folderWithinRoots(this.config.moveToDirectory, this.config.roots);
         await moveWithoutReplacing(entry.fullPath, path.join(target, entry.name));
         break;
       }
