@@ -41,6 +41,17 @@ Measured on GitHub's runners on 2026-11-16, after #177 (job selection) and #181 
 
 e2e is the longest job whenever it runs. Since #182 every spec checks its result instead of sleeping, so the Playwright step takes about 2m24s rather than 1m59s ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43798945084/job/133074235512)). Of 480 s of summed test time, about 200 s is each test logging in through the UI.
 
+## When a browser test fails
+
+The `e2e` job uploads `test-results/` as the artifact `e2e-test-results`, kept for 14 days. For each failed test it has `error-context.md`, what was on the page at the end, and `trace.zip`, every step with the page, the console and the requests. A failed test is not run again (`retries: 0`), so this is all there is to read (#773):
+
+```bash
+gh run download <run id> -n e2e-test-results -D tmp/e2e
+pnpm exec playwright show-trace tmp/e2e/<test folder>/trace.zip
+```
+
+The repository is public, and so is the artifact. A trace holds what the specs type and what the server answers, passwords and tokens included. All of it is made by the job itself on a database that goes with it, so a spec must never use a real secret.
+
 ## The required check
 
 `ci-ok` needs every other job and runs even when they fail. It passes when each job passed or was skipped and fails when any failed or was cancelled. A skipped job never reports a status, so branch protection on `main` requires `ci-ok` alone, not the individual jobs. The check must come from the GitHub Actions app. A branch need not be up to date with `main` to merge; the full run on every push to `main` catches what two green pull requests break together. Force pushes to `main` and deleting it are blocked. Admins can still merge past a red `ci-ok`, for an emergency.
