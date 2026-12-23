@@ -181,13 +181,59 @@ describe('sendOnce', () => {
       expect(store.pause).not.toHaveBeenCalled();
     });
 
-    it("sends once the send's time is up", async () => {
+    it('is not sent again when the time to wait is up: an ERROR that a queue tries again names it, and what the target recorded stays (#716)', async () => {
       const waitUntil = new AbortController();
       const store = storeWith(ok(RECORDED), [open, open], { pause: vi.fn(async () => { waitUntil.abort(); }) });
       const send = channelSend({ waitUntil: waitUntil.signal });
 
-      expect(await sendOnce(send, store)).toEqual(SENT_NOW);
+      expect(await sendOnce(send, store)).toEqual(ok({
+        status: 'ERROR', content: '',
+        errorMessage: `Target channel ${TARGET} has not finished message 40, which an earlier send of this message made there. It is not sent again, because that would make a second one`,
+      }));
       expect(store.pause).toHaveBeenCalledOnce();
+      expect(send.send).not.toHaveBeenCalled();
+      expect(store.forget).not.toHaveBeenCalled();
+      expect(store.onRepeat).not.toHaveBeenCalled();
+    });
+
+    it('is read as delivered when the target finished it as the time ran out', async () => {
+      const waitUntil = new AbortController();
+      const store = storeWith(ok(RECORDED), [open, ok({ processed: true, status: 'SENT' })], { pause: vi.fn(async () => { waitUntil.abort(); }) });
+
+      expect(await sendOnce(channelSend({ waitUntil: waitUntil.signal }), store)).toEqual(ok({ status: 'SENT', content: 'messageId=40' }));
+    });
+
+    it('is sent again when its channel stopped by the time the wait is over', async () => {
+      const waitUntil = new AbortController();
+      const isStarted = vi.fn(() => true);
+      const store = storeWith(ok(RECORDED), [open, open], { isStarted, pause: vi.fn(async () => { waitUntil.abort(); isStarted.mockReturnValue(false); }) });
+
+      expect(await sendOnce(channelSend({ waitUntil: waitUntil.signal }), store)).toEqual(SENT_NOW);
+    });
+
+    it('ends in an ERROR on both sides when two channels wait for each other', async () => {
+      const waitUntil = new AbortController();
+      const ended = new Set<string>();
+      // Each message is finished only once the send of its own channel ends.
+      const side = (self: string, other: string): { readonly send: ReturnType<typeof channelSend>; readonly store: HandOffStore } => ({
+        send: channelSend({ key: { ...KEY, channelId: self }, target: other, waitUntil: waitUntil.signal }),
+        store: storeWith(ok(JSON.stringify({ channelId: other, messageId: 40 })), [], {
+          reported: vi.fn(async () => (ended.has(other) ? ok<State>({ processed: true, status: 'SENT' }) : open)),
+          pause: async (signal) => { if (!signal.aborted) await new Promise((resolve) => { signal.addEventListener('abort', resolve, { once: true }); }); },
+        }),
+      });
+      const sides = [side(SENDER, TARGET), side(TARGET, SENDER)];
+
+      const results = Promise.all(sides.map(async ({ send, store }) => {
+        const result = await sendOnce(send, store);
+        // Its channel records the outcome after both have looked for the last time.
+        setImmediate(() => { ended.add(send.key.channelId); });
+        return result;
+      }));
+      setImmediate(() => { waitUntil.abort(); });
+
+      expect(await results).toEqual([TARGET, SENDER].map((other) => ok(expect.objectContaining({ status: 'ERROR', errorMessage: expect.stringContaining(`Target channel ${other} has not finished message 40`) }))));
+      for (const { send } of sides) expect(send.send).not.toHaveBeenCalled();
     });
 
     it('neither sends nor removes what the target recorded when the channel is halted', async () => {
