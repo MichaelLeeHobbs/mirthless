@@ -9,11 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { format, inspect } from 'node:util';
 import pkg from 'dcmjs-dimse';
 import { stderr, type Result } from '@galvanigraph/core-util';
-import type { ConnectorResponse, DispatchResult, MessageDispatcher, RawMessage } from '../../base.js';
+import type { ConnectorResponse, DispatchResult, RawMessage } from '../../base.js';
 import { DicomDispatcher } from '../dicom-dispatcher.js';
 import { DicomReceiver, type DicomReceiverConfig } from '../dicom-receiver.js';
 import { fileHeader } from '../dicom-file.js';
 import { freePort } from '../../__fixtures__/free-port.js';
+import { everyInput, LISTENER_CHANNEL, processedInputs } from '../../__fixtures__/stored-image.js';
 import { startFakeScp, type FakeScp, type ScpBehaviour } from '../../__fixtures__/fake-scp.js';
 
 type Failing = 'open' | 'rm' | 'unlink' | 'link' | 'rename' | 'mkdir' | 'realpath' | 'appendFile' | 'readFile' | 'readdir' | 'access';
@@ -39,7 +40,8 @@ vi.mock('node:fs/promises', async (importActual) => {
 });
 
 /** So that the name of a stored file, and its hash, are known. */
-vi.mock('node:crypto', async (importActual) => ({ ...await importActual<typeof import('node:crypto')>(), randomBytes: (size: number) => Buffer.alloc(size) }));
+const ID = vi.hoisted(() => '0a0b0c0d-0000-4000-8000-000000000001');
+vi.mock('node:crypto', async (importActual) => ({ ...await importActual<typeof import('node:crypto')>(), randomBytes: (size: number) => Buffer.alloc(size), randomUUID: () => ID }));
 
 /** What the DICOM libraries print. They take console's methods when they load. */
 const printed = vi.hoisted((): unknown[][] => {
@@ -66,9 +68,12 @@ type CStoreResponseType = InstanceType<typeof pkg.responses.CStoreResponse>;
 /** Every UID of the instance starts with it. */
 const ROOT = '1.2.840.99999.7';
 const SOP = `${ROOT}.1`;
-const NAME = `${SOP}_0000000000000000.dcm`;
-/** printf %s 1.2.840.99999.7.1_0000000000000000.dcm | sha256sum | cut -c1-12 */
-const HASH = '024fa1e9654e';
+const NAME = `${SOP}_c0ffee00_${ID}_00000000.dcm`;
+/** printf %s 1.2.840.99999.7.1_c0ffee00_0a0b0c0d-0000-4000-8000-000000000001_00000000.dcm | sha256sum | cut -c1-12 */
+const HASH = '2981c8aab2fd';
+/** The same, of a channel that keeps its images. */
+const KEPT = `${SOP}_c0ffee00_${ID}_00000000_keep.dcm`;
+const KEPT_HASH = '3be25b928c55';
 const CT = StorageClass.CtImageStorage;
 const SAMPLE_DCM = fileURLToPath(new URL('../../__tests__/e2e/fixtures/sample.dcm', import.meta.url));
 const SWEEP_MS = 100;
@@ -115,12 +120,13 @@ async function line(msg: RegExp): Promise<Record<string, unknown>> {
 
 type Pipeline = (raw: RawMessage) => Promise<Result<DispatchResult>>;
 
-async function listen(pipeline: Pipeline, overrides: Partial<DicomReceiverConfig> = {}): Promise<DicomReceiver> {
+async function listen(pipeline: Pipeline, overrides: Partial<DicomReceiverConfig> = {}, inputs = processedInputs(pipeline)): Promise<DicomReceiver> {
   const receiver = new DicomReceiver({
     port, storageDir: dir, aeTitle: 'LISTENER', connectionTimeoutMs: 10_000, maxInstanceBytes: 1_000_000, dispatchMode: 'PER_FILE',
-    postAction: 'NONE', moveToDirectory: '', channelId: 'channel-1', roots: { allowed: [dir], denied: [] }, ...overrides,
+    postAction: 'NONE', moveToDirectory: '', channelId: LISTENER_CHANNEL, roots: { allowed: [dir], denied: [] }, ...overrides,
   }, undefined, SWEEP_MS);
-  receiver.setDispatcher(pipeline as MessageDispatcher);
+  receiver.setDispatcher(inputs.dispatcher);
+  receiver.setInputLookup(inputs.lookup);
   // What an alert of the source's health says.
   receiver.setHealthHandler((failure) => { if (failure !== null) logged.push({ msg: 'health', health: failure.message }); });
   const started = await receiver.onStart();
@@ -187,9 +193,9 @@ async function storedFile(): Promise<string> {
 describe('the Listener, while it takes an image', () => {
   it.each<[string, Failing, Pipeline, object]>([
     ['the file cannot be made', 'open', async () => PROCESSED, {}],
-    ['the file of a message that was not stored cannot be removed', 'rm', async () => STORE_DOWN, { file: HASH }],
+    ['the file of a message that was not stored cannot be removed', 'rm', async () => STORE_DOWN, { file: KEPT_HASH }],
   ])('%s', async (_case, operation, pipeline, named) => {
-    failing.on.set(operation, NAME);
+    failing.on.set(operation, KEPT);
     await listen(pipeline);
 
     expect(await store()).toBe(Status.ProcessingFailure);
@@ -212,13 +218,13 @@ describe('the Listener, while it takes an image', () => {
   });
 
   it('its file cannot be written, which is not kept', async () => {
-    failing.on.set('open', NAME);
+    failing.on.set('open', KEPT);
     failing.flag = 'w';
     await listen(async () => PROCESSED);
 
     expect(await store()).toBe(Status.ProcessingFailure);
 
-    expect(await line(/^DICOM receiver error$/)).toMatchObject({ errMsg: 'open failed: EBUSY', file: HASH });
+    expect(await line(/^DICOM receiver error$/)).toMatchObject({ errMsg: 'open failed: EBUSY', file: KEPT_HASH });
     expect(await fs.readdir(dir)).toEqual([]);
   });
 
@@ -277,7 +283,7 @@ describe('the Listener, while it takes an image', () => {
 
     expect(await store()).toBe(Status.Success);
 
-    expect(await line(/^DICOM message failed/)).toMatchObject({ directory: dir, associationId: expect.stringMatching(/^assoc-/) as string, file: HASH, messageId: 41 });
+    expect(await line(/^DICOM message failed/)).toMatchObject({ directory: dir, associationId: expect.stringMatching(/^assoc-/) as string, file: KEPT_HASH, messageId: 41 });
   });
 
   it('a destination fails', async () => {
@@ -285,19 +291,19 @@ describe('the Listener, while it takes an image', () => {
 
     await store();
 
-    expect(await line(/had a destination fail/)).toMatchObject({ directory: dir, messageId: 41, file: HASH });
+    expect(await line(/had a destination fail/)).toMatchObject({ directory: dir, messageId: 41, file: KEPT_HASH });
   });
 
   it.each<[string, Failing, () => string]>([
     ['its line cannot be written to the list of its association', 'appendFile', () => 'appendFile failed: EBUSY'],
-    ['the directory of the lists cannot be made, which the line names', 'mkdir', () => `mkdir failed: EBUSY ${path.join(dir, '.galvanigraph-pending', 'channel-1')}`],
+    ['the directory of the lists cannot be made, which the line names', 'mkdir', () => `mkdir failed: EBUSY ${path.join(dir, '.galvanigraph-pending', LISTENER_CHANNEL)}`],
   ])('%s', async (_case, operation, errMsg) => {
     failing.on.set(operation, '.galvanigraph-pending');
     await listen(async () => PROCESSED, { dispatchMode: 'PER_ASSOCIATION' });
 
     expect(await store()).toBe(Status.ProcessingFailure);
 
-    expect(await line(/^DICOM receiver error$/)).toMatchObject({ errMsg: errMsg(), directory: dir, file: HASH });
+    expect(await line(/^DICOM receiver error$/)).toMatchObject({ errMsg: errMsg(), directory: dir, file: KEPT_HASH });
   });
 
   it('the message of an association cannot be stored', async () => {
@@ -319,7 +325,7 @@ describe('the Listener, while it takes an image', () => {
   it('its file is gone when its association is recovered', async () => {
     let gone = false;
     await listen(async (raw) => {
-      if (!gone) await fs.rm(path.join(dir, NAME));
+      if (!gone) await fs.rm(path.join(dir, KEPT));
       gone = true;
       expect(raw.content).toContain(SOP);
       return STORE_DOWN;
@@ -334,13 +340,13 @@ describe('the Listener, while it takes an image', () => {
     failing.on.set('readdir', '.galvanigraph-pending');
     await listen(async () => PROCESSED);
 
-    expect(await line(/^health$/)).toMatchObject({ health: `Associations waiting for their message could not be listed (readdir failed: EBUSY ${path.join(dir, '.galvanigraph-pending', 'channel-1')})` });
-    expect(await line(/could not be listed/)).toMatchObject({ errMsg: `readdir failed: EBUSY ${path.join(dir, '.galvanigraph-pending', 'channel-1')}`, directory: dir });
+    expect(await line(/^health$/)).toMatchObject({ health: `Associations waiting for their message could not be listed (readdir failed: EBUSY ${path.join(dir, '.galvanigraph-pending', LISTENER_CHANNEL)})` });
+    expect(await line(/could not be listed/)).toMatchObject({ errMsg: `readdir failed: EBUSY ${path.join(dir, '.galvanigraph-pending', LISTENER_CHANNEL)}`, directory: dir });
   });
 
   it.each<[string, Failing, string]>([
     ['the list cannot be read', 'readFile', '.jsonl'],
-    ['the file on the list cannot be looked up', 'access', NAME],
+    ['the file on the list cannot be looked up', 'access', KEPT],
   ])('%s', async (_case, operation, text) => {
     failing.on.set(operation, text);
     await listen(async () => STORE_DOWN, { dispatchMode: 'PER_ASSOCIATION' });
@@ -366,18 +372,19 @@ describe('the Listener, when it acts on a file after its message', () => {
 
     expect(await store()).toBe(Status.Success);
 
-    expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: errMsg.replace('<moved>', path.join(dir, 'moved')), directory: dir, file: HASH, messageId: 41, associationId: expect.stringMatching(/^assoc-/) as string, ...config() });
+    const failure = errMsg.replace('<moved>', path.join(dir, 'moved'));
+    expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: failure, directory: dir, file: HASH, correlationId: ID, ...config() });
+    expect(await line(/^health$/)).toMatchObject({ health: `DICOM post-action failed for 1 file(s), left in place: ${HASH} (${failure})` });
   });
 
   it('its name is taken in the directory it is moved to, whose file stays', async () => {
     const filePath = await storedFile();
     await fs.mkdir(path.join(dir, 'moved'));
     await fs.writeFile(path.join(dir, 'moved', NAME), 'put there by hand');
-    const receiver = await listen(async () => PROCESSED, MOVE());
 
-    await expect(receiver.onMessageDelivered(filePath, 41)).rejects.toThrow(`${HASH} (move failed: EEXIST)`);
+    await listen(async () => PROCESSED, MOVE(), { ...processedInputs(async () => PROCESSED), lookup: everyInput() });
 
-    expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: 'move failed: EEXIST', directory: dir, file: HASH, messageId: 41 });
+    expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: 'move failed: EEXIST', directory: dir, file: HASH });
     expect(await fs.readFile(path.join(dir, 'moved', NAME), 'utf8')).toBe('put there by hand');
     expect(await fs.readFile(filePath, 'utf8')).toBe('DICM');
   });
@@ -389,32 +396,27 @@ describe('the Listener, when it acts on a file after its message', () => {
 
     await store();
 
-    expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: 'rename failed: EBUSY', directory: dir, file: HASH, messageId: 41 });
+    expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: 'rename failed: EBUSY', directory: dir, file: HASH });
     expect(await fs.readdir(path.join(dir, 'moved'))).toEqual([]);
   });
 
-  it('its directory cannot be made, after its queues have delivered: the alert names it', async () => {
-    const filePath = await storedFile();
-    failing.on.set('mkdir', 'moved');
-    const receiver = await listen(async () => PROCESSED, MOVE());
+  // The names in the directory are all it goes by, and one of them can be a link.
+  it.each<[string, () => Promise<string>, string]>([
+    ['it is a link out of the roots', () => fs.mkdtemp(path.join(os.tmpdir(), 'dicom-outside-')), `The path of DICOM file ${HASH} is outside FILE_CONNECTOR_ROOTS`],
+    ['it is a link out of the storage directory', () => fs.mkdir(path.join(dir, 'below')).then(() => fs.mkdtemp(path.join(dir, 'below', 'elsewhere-'))), `DICOM file ${HASH} is not a file in the DICOM storage directory`],
+  ])('%s, whose target stays', async (_case, makeTarget, text) => {
+    const target = await makeTarget();
+    await fs.writeFile(path.join(target, 'keep.txt'), 'keep');
+    await fs.symlink(target, path.join(dir, NAME), 'junction');
+    try {
+      await listen(async () => PROCESSED, { postAction: 'DELETE' }, { ...processedInputs(async () => PROCESSED), lookup: everyInput() });
 
-    await expect(receiver.onMessageDelivered(filePath, 41)).rejects.toThrow(`${HASH} (mkdir failed: EBUSY ${path.join(dir, 'moved')})`);
-  });
-
-  it.each<[string, Failing | null, () => Promise<string>, string]>([
-    ['it cannot be deleted', 'unlink', storedFile, 'unlink failed: EBUSY'],
-    ['it is outside the roots', null, async () => path.join(os.homedir(), ROOT, NAME), `The path of DICOM file ${HASH} is outside FILE_CONNECTOR_ROOTS`],
-    ['its path is not absolute', null, async () => NAME, `The path of DICOM file ${HASH} must be absolute`],
-    ['it is not in the storage directory', null, async () => path.join(dir, ROOT, NAME), `DICOM file ${HASH} is not a file in the DICOM storage directory`],
-  ])('%s, after its queues have delivered: the alert and the log', async (_case, operation, file, text) => {
-    const filePath = await file();
-    if (operation !== null) failing.on.set(operation, NAME);
-    const receiver = await listen(async () => PROCESSED, { postAction: 'DELETE' });
-
-    const alert = await receiver.onMessageDelivered(filePath, 41).then(() => null, (err: unknown) => (err as Error).message);
-
-    expect(alert).toBe(`DICOM post-action failed for 1 file(s), left in place: ${HASH} (${text})`);
-    expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: text, directory: dir, file: HASH, messageId: 41 });
+      expect(await line(/^health$/)).toMatchObject({ health: `DICOM post-action failed for 1 file(s), left in place: ${HASH} (${text})` });
+      expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: text, directory: dir, file: HASH });
+      expect(await fs.readdir(target)).toEqual(['keep.txt']);
+    } finally {
+      await fs.rm(target, { recursive: true, force: true });
+    }
   });
 });
 

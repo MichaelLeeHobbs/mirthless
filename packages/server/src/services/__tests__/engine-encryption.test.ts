@@ -151,7 +151,7 @@ describe('message store adapter — encryptData enabled', () => {
     expect(mockInitializeMessage).toHaveBeenCalledTimes(1);
     const call = mockInitializeMessage.mock.calls[0]!;
     const rows = call[3] as { content: string }[];
-    expect(call[5]).toEqual({ encrypted: true, handOff: undefined });
+    expect(call[5]).toEqual({ encrypted: true });
     expect(isEncryptedEnvelope(rows[0]!.content)).toBe(true);
     expect(rows[0]!.content).not.toContain('Jane Doe');
     const dec = decryptContent(rows[0]!.content);
@@ -164,13 +164,13 @@ describe('message store adapter — encryptData enabled', () => {
       { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: PHI, dataType: 'HL7V2' },
       { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: '{"connectorType":"CHANNEL"}', dataType: 'JSON' },
     ];
-    const production = (encryptData: boolean, takesFromChannels = true): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
-      messageStorageMode: 'PRODUCTION', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData, takesFromChannels,
+    const production = (encryptData: boolean, needsSourceMap = true): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
+      messageStorageMode: 'PRODUCTION', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData, needsSourceMap,
     });
     const storedTypes = (): unknown => (mockInitializeMessage.mock.calls[0]![3] as { contentType: number }[]).map((r) => r.contentType);
 
     it.each([false, true])('keeps its source map, which the storage mode would leave out, and records the send (encrypted: %s)', async (encrypted) => {
-      await production(encrypted).initializeMessage!('ch1', 'srv', 'Source', rows, undefined, handOff);
+      await production(encrypted).initializeMessage!('ch1', 'srv', 'Source', rows, undefined, { handOff });
 
       expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
       expect(mockInitializeMessage.mock.calls[0]![5]).toEqual({ encrypted, handOff });
@@ -205,7 +205,7 @@ describe('message store adapter — encryptData enabled', () => {
 
     it('leaves the source map out where the storage mode keeps no raw content either', async () => {
       const store = createMessageStoreAdapter({
-        messageStorageMode: 'METADATA', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false, takesFromChannels: true,
+        messageStorageMode: 'METADATA', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false, needsSourceMap: true,
       });
       await store.initializeMessage!('ch1', 'srv', 'Source', rows);
 

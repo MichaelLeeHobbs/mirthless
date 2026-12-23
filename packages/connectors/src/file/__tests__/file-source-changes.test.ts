@@ -262,8 +262,9 @@ describe('a File source that moves what it read (#412)', () => {
     await drop('b.hl7', 'B');
     const { log } = await start({ postAction: FILE_POST_ACTION.MOVE });
 
-    await soon(async () => { expect(await exists(path.join(archive, 'b.hl7'))).toBe(true); });
-    expect(await exists(path.join(inbound, 'b.hl7'))).toBe(false);
+    // An empty file has the name in the target folder before the move is done.
+    await soon(async () => { expect(await exists(path.join(inbound, 'b.hl7'))).toBe(false); });
+    expect(await fs.readFile(path.join(archive, 'b.hl7'), 'utf8')).toBe('B');
     await expectKeptBoth();
     expect(log.errors.some((e) => e.msg.includes('quarantining'))).toBe(true);
   });
