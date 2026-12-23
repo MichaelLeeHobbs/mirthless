@@ -132,7 +132,7 @@ describe('every route is guarded first', () => {
 
 describe('a change of who has access asks for a recent check (D-631)', () => {
   const NEEDS_NONE: ReadonlyArray<ApiRoute & { readonly reason: string }> = [
-    { method: 'POST', path: '/api/v1/users/:id/unlock', reason: 'Gives nobody anything: the person still needs their password.' },
+    { method: 'POST', path: '/api/v1/users/:id/unlock', reason: 'Gives nobody anything: the person still needs their password. Never one\'s own account.' },
     { method: 'POST', path: '/api/v1/api-keys/:id/revoke', reason: 'Takes access away, which never waits.' },
   ];
   const handsOutAccess = (r: WalkedRoute): boolean => (permissionsOfGuard(r.handlers[0]) ?? []).some((p) => PERMISSION_CATALOG[p].class === PERMISSION_CLASS.IDENTITY);

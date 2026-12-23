@@ -47,11 +47,12 @@ describeIntegration('the recent check (real Postgres)', () => {
     return rows[0]!.checked_at;
   }
 
-  async function audited(who: TestUser, prefix: string): Promise<ReadonlyArray<{ action: string; reason: string | null }>> {
+  /** The records are written after the answer. */
+  async function audited(who: TestUser, prefix: string, atLeast = 1): Promise<ReadonlyArray<{ action: string; reason: string | null }>> {
     const read = async (): Promise<Array<{ action: string; reason: string | null }>> => (await mods.pool.query<{ action: string; reason: string | null }>(
       `SELECT action, attributes->>'reason' AS reason FROM audit_log WHERE user_id = $1 AND action LIKE $2 ORDER BY id`, [who.id, `${prefix}%`],
     )).rows;
-    await expect.poll(async () => (await read()).length).toBeGreaterThan(0);
+    await expect.poll(async () => (await read()).length).toBeGreaterThanOrEqual(atLeast);
     return read();
   }
 
@@ -175,8 +176,36 @@ describeIntegration('the recent check (real Postgres)', () => {
     const locked = await confirm(admin);
     expect(locked.status).toBe(423);
     expect(await checkedAt(admin)).toBeNull();
-    expect((await audited(admin, 'REAUTHENTICAT')).map((r) => r.action)).toEqual(Array.from({ length: 6 }, () => 'REAUTHENTICATION_FAILED'));
-    expect((await audited(admin, 'REAUTHENTICAT')).at(-1)?.reason).toBe('account_locked');
+    const records = await audited(admin, 'REAUTHENTICAT', 6);
+    expect(records.map((r) => r.action)).toEqual(Array.from({ length: 6 }, () => 'REAUTHENTICATION_FAILED'));
+    expect(records.filter((r) => r.reason === 'account_locked')).toHaveLength(1);
+  });
+
+  it('refuses to unlock one\'s own account, and lets someone else do it', async () => {
+    const admin = await person('admin');
+    const colleague = await person('admin');
+    for (let n = 1; n <= 5; n += 1) await confirm(admin, 'wrong-password');
+
+    expect((await call(admin, 'POST', `/users/${admin.id}/unlock`)).status).toBe(400);
+    expect((await confirm(admin)).status).toBe(423);
+
+    expect((await call(colleague, 'POST', `/users/${admin.id}/unlock`)).status).toBe(204);
+    expect((await confirm(admin)).status).toBe(204);
+  });
+
+  it('asks before a leaver\'s API keys are taken over, and changes nothing until then', async () => {
+    const admin = await person('admin');
+    const leaver = await person('admin');
+    const { key } = await issueKey(base, leaver, ['channels:read']);
+    await checkedAgo(admin, null);
+
+    const refused = await call(admin, 'DELETE', `/users/${leaver.id}?takeOwnership=${key.id}`);
+
+    expect(refused.json.error?.code).toBe('REAUTH_REQUIRED');
+    const { rows } = await mods.pool.query<{ enabled: boolean }>('SELECT enabled FROM users WHERE id = $1', [leaver.id]);
+    expect(rows).toEqual([{ enabled: true }]);
+    expect((await confirm(admin)).status).toBe(204);
+    expect((await call(admin, 'DELETE', `/users/${leaver.id}?takeOwnership=${key.id}`)).status).toBe(200);
   });
 
   it('refuses a password that was reset while it was being checked', async () => {
@@ -194,7 +223,7 @@ describeIntegration('the recent check (real Postgres)', () => {
     expect(await audited(admin, 'REAUTHENTICAT')).toEqual([{ action: 'REAUTHENTICATION_FAILED', reason: 'password_changed' }]);
   });
 
-  it('answers that the session has ended when a refresh replaced it meanwhile', async () => {
+  it('checks only a session of the person whose password it is', async () => {
     const admin = await person('admin');
     const other = await person('admin');
     const { rows } = await mods.pool.query<{ id: string }>('SELECT id FROM sessions WHERE user_id = $1', [other.id]);

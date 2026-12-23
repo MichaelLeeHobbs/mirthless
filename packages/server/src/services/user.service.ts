@@ -469,6 +469,9 @@ export class UserService {
 
   static async unlockUser(id: string, actorId: string): Promise<Result<void>> {
     return tryCatch(async () => {
+      if (id === actorId) {
+        throw new ServiceError('SELF_ACTION', 'Cannot unlock your own account. Another administrator can, or it ends by itself after 15 minutes');
+      }
       await GrantService.assertCanManage(db, actorId, id);
       const [user] = await db
         .select({ id: users.id })

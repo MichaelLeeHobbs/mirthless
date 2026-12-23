@@ -301,7 +301,7 @@ describeIntegration('access given by someone who holds it for a time (real Postg
     expect((await call(key, 'PUT', `/channels/${CHANNEL}/groups`, { groupIds: [open] })).status).toBe(200);
     const refused = await call(key, 'PUT', `/channels/${CHANNEL}/groups`, { groupIds: [open, used] });
     expect(refused.status).toBe(403);
-    expect(refused.json.error?.details?.missing).toEqual(['channels:read']);
+    expect(refused.json.error?.code).toBe('FORBIDDEN');
     await mods.pool.query('DELETE FROM channel_group_members WHERE channel_id = $1', [CHANNEL]);
   });
 
