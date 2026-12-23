@@ -1128,6 +1128,10 @@ What the script changes in the maps was lost when it ended. It now reaches the d
 
 A message that waits on the queue of such a destination during the upgrade was stored without the three maps apart. When the script uses a map, that message ends in ERROR with "they were not kept when the message was routed", and a resend of it is refused. So let these queues empty before you upgrade, or reprocess those messages afterwards.
 
+## A partner's answer that could not be read is marked (D-514, #722)
+
+The answer to a TCP_MLLP, HTTP or FHIR destination that could not be read as it was sent is stored as before, with U+FFFD for what could not be read. The message browser now shows the reason under Response Error, and a response transformer, the postprocessor, a CHANNEL destination with `waitForResponse` and a script's `routeMessage` get it as `charsetError`. Whether a message counts as sent has not changed. Answers stored before the upgrade have no mark.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.
