@@ -37,6 +37,13 @@ export interface ExecutionOptions {
   readonly log?: ScriptLogSink | undefined;
   /** Which variable `ExecutionResult.msg` is read from: `msg` when left out, `tmp` for a script that fills an outbound template. */
   readonly builds?: 'msg' | 'tmp' | undefined;
+  /**
+   * Called once when the script can start, for what of its context must be from then: a script may first wait
+   * for a process. When it fails, so does the run.
+   */
+  readonly atStart?: (() => Promise<Partial<SandboxContext>>) | undefined;
+  /** Ends the wait of a script that has not begun, and not one that has. */
+  readonly waitSignal?: AbortSignal | undefined;
   /** The script has made a call it can wait for. Every executor must say so, or that call may wait for ever (D-573). Must not throw. */
   readonly onIo?: (() => void) | undefined;
 }
@@ -737,7 +744,10 @@ class AsyncRun {
   /** Set by `start`; no IO can complete before the script has started. */
   private limit: TimeLimit = { deadline: 0, ms: 0, channelId: undefined };
 
-  constructor(private readonly contextObj: vm.Context, private readonly state: HostBridgeState, private readonly onIo: (() => void) | undefined) {}
+  constructor(
+    private readonly contextObj: vm.Context, private readonly state: HostBridgeState,
+    private readonly onIo: (() => void) | undefined, private readonly onWait: (() => void) | undefined,
+  ) {}
 
   start(limit: TimeLimit): void {
     this.limit = limit;
@@ -773,6 +783,11 @@ class AsyncRun {
     if (ok) this.resolveDone(); else this.rejectDone(error);
   }
 
+  /** The code that could run has run. */
+  paused(): void {
+    if (!this.finished) this.onWait?.();
+  }
+
   private settle(ticket: number, json: string): void {
     if (this.finished) return;
     this.ioResults.push([ticket, json]);
@@ -789,6 +804,7 @@ class AsyncRun {
     } catch (e) {
       this.finish(e, false);
     }
+    this.paused();
   }
 }
 
@@ -844,6 +860,8 @@ export interface SandboxHost {
   readonly calls: ScriptCalls;
   /** Its methods are called by name. */
   readonly destinationSet: object | undefined;
+  /** The script has nothing to do until a call is answered or its time is up. */
+  readonly onWait?: (() => void) | undefined;
 }
 
 /** Runs a script in this process: hardened node:vm, not isolated-vm (D-018). Throws what the script fails with. */
@@ -874,7 +892,7 @@ export async function runInSandbox(input: ScriptInput, host: SandboxHost, option
 
   const hasAsyncBridges = host.calls.offers.length > 0;
   const contextObj = createSandboxGlobal();
-  const run = new AsyncRun(contextObj, state, options.onIo);
+  const run = new AsyncRun(contextObj, state, options.onIo, host.onWait);
   contextObj['__dispatch'] = makeNonThrowingDispatch(run.wrap(dispatch), errToken);
   contextObj['__payloadJson'] = payload.json;
   contextObj['__rawData'] = payload.rawData;
@@ -901,6 +919,7 @@ export async function runInSandbox(input: ScriptInput, host: SandboxHost, option
       runTimed(wrappedCode, contextObj, limit);
       if (state.failure !== undefined) throw new Error(state.failure);
       if (hasAsyncBridges) {
+        run.paused();
         await awaitWithSignal(run.done, signal, () => (expiry.aborted ? timedOut(limit) : new Error('Script execution timed out')));
       }
     } finally {
@@ -924,7 +943,8 @@ export class VmSandboxExecutor implements SandboxExecutor {
   async execute(script: CompiledScript, context: SandboxContext, options: ExecutionOptions): Promise<Result<ExecutionResult>> {
     return tryCatch(async () => {
       const host = { calls: this.calls, destinationSet: context.extras?.['destinationSet'] as object | undefined };
-      return readScriptOutput(await runInSandbox(scriptInput(script, context), host, options));
+      const current = { ...context, ...await options.atStart?.() };
+      return readScriptOutput(await runInSandbox(scriptInput(script, current), host, options));
     });
   }
 

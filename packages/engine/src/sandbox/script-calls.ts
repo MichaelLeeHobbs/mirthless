@@ -74,6 +74,10 @@ const CALLS: ReadonlyMap<string, Call> = new Map<string, Call>([
     [op, async (b, args) => collectionCall(op, offered(b.collections), args)]),
 ]);
 
+export function isServerCall(op: string): boolean {
+  return CALLS.has(op);
+}
+
 /** JSON-encoded so no host object, not even an Error, crosses the boundary. */
 async function answered(call: () => Promise<unknown>): Promise<CallAnswer> {
   try {
