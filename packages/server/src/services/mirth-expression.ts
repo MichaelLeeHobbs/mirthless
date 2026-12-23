@@ -1,18 +1,29 @@
-// The JavaScript expressions of Mirth's Mapper and Message Builder steps, in GalvaniGraph's API. An expression is read
+// The JavaScript expressions of Mirth's steps and rules, in GalvaniGraph's API. An expression is read
 // token by token and refused, with the reason, at the first thing whose meaning here is not certain.
 
 import { tokenize, type Token } from './mirth-expression-tokens.js';
-import { fieldRead, fieldTarget, type FieldRead, type FieldTarget, type MessageView, type Part, type ValueKind } from './mirth-fields.js';
+import {
+  fieldRead, fieldTarget, isLoopIndex, listRead, type FieldRead, type FieldTarget, type MessageView, type Part, type ValueKind,
+} from './mirth-fields.js';
+
+/** An Iterator around the expression. */
+export interface Loop {
+  readonly variable: string;
+  readonly message: 'msg' | 'tmp';
+  /** What it goes through, with its variable, as the `part` of a `Requirement` has it: that is always there. Null when nothing needs to know. */
+  readonly part: string | null;
+}
 
 export interface MessageViews {
   readonly msg: MessageView;
   readonly tmp: MessageView;
+  readonly loops?: readonly Loop[];
 }
 
 export type ConvertedExpression =
   | { readonly kind: 'text'; readonly text: string }
-  /** The whole expression is one field of `msg`. `script` is null for XML, which only a step with fields reads. */
-  | { readonly kind: 'field'; readonly path: string; readonly script: string | null }
+  /** The whole expression is one field of `msg`. */
+  | { readonly kind: 'field'; readonly path: string; readonly script: string; readonly canThrow: boolean }
   | { readonly kind: 'script'; readonly script: string; readonly canThrow: boolean }
   | { readonly kind: 'refused'; readonly why: string };
 
@@ -21,6 +32,17 @@ export type OnMissing = 'empty' | 'throw';
 
 export interface MessageTarget extends FieldTarget {
   readonly message: 'msg' | 'tmp';
+  /** The names and numbers it has inside an Iterator, which makes what is not there; else null. */
+  readonly loopParts: readonly Part[] | null;
+}
+
+export interface IteratedList {
+  readonly loop: Loop;
+  /** JavaScript of how many times. */
+  readonly count: string;
+  /** JavaScript of when Mirth fails before the first time, and the statement that does. */
+  readonly failsWhen: readonly string[];
+  readonly error: string;
 }
 
 const TEXT_METHODS: Readonly<Record<string, ValueKind>> = {
@@ -46,6 +68,8 @@ const PREFIXES: ReadonlySet<string> = new Set(['!', '-', '+']);
 /** A Java string is never `===` to text in Rhino, and always true, the empty one too. */
 const WRONG_FOR_JAVA: ReadonlySet<string> = new Set(['===', '!==', '&&', '||', '?', '!']);
 const CONDITIONAL: ReadonlySet<string> = new Set(['&&', '||', '?']);
+/** Whose fields a loop can number. */
+const NUMBERED: ReadonlySet<MessageView['kind']> = new Set(['hl7', 'xml', 'object', 'rows']);
 
 const MAP_SHORTCUTS: Readonly<Record<string, string>> = {
   $: '$', $c: '$c', $co: '$co', $g: '$g', $gc: '$gc', $r: '$r', $s: '$s', $cfg: '$cfg',
@@ -63,6 +87,11 @@ const MIRTH_SOURCE_NAMES: ReadonlySet<string> = new Set([
 
 function isLookup(name: string): boolean {
   return Object.hasOwn(MAP_SHORTCUTS, name) || Object.hasOwn(MAP_OBJECTS, name);
+}
+
+/** Whether an expression has a meaning of its own for the name. */
+export function isKnownName(name: string): boolean {
+  return isLookup(name) || Object.hasOwn(FUNCTIONS, name) || CONSTANTS.has(name);
 }
 
 function isMirthSource(shortcut: string, variable: string): boolean {
@@ -104,14 +133,33 @@ class ExpressionReader {
     private readonly onMissing: OnMissing,
   ) {}
 
+  private get loops(): readonly Loop[] {
+    return this.views.loops ?? [];
+  }
+
   /** The field that the whole expression is, to be set. */
   target(): MessageTarget | string {
     const message = this.tokens[0]?.text;
     if (message !== 'msg' && message !== 'tmp') return `is ${this.source}, which is no field of msg or tmp`;
     const { parts, length } = this.namedField();
     if (length !== this.tokens.length) return `is ${this.source}, which is not only a field`;
-    const target = fieldTarget(this.views[message], parts, this.source);
-    return typeof target === 'string' ? target : { message, ...target };
+    const view = this.views[message];
+    // Inside an Iterator, Mirth makes the objects above a field of JSON too.
+    if (NUMBERED.has(view.kind) && (parts.some(isLoopIndex) || (this.loops.length > 0 && view.kind === 'object'))) return { message, path: null, isOnlyRow: false, loopParts: parts };
+    const target = fieldTarget(view, parts, this.source);
+    return typeof target === 'string' ? target : { message, loopParts: null, ...target };
+  }
+
+  /** What an Iterator goes through, which is the whole expression, with the Iterator's `variable`. */
+  list(variable: string): IteratedList | string {
+    const message = this.tokens[0]?.text;
+    if (message !== 'msg' && message !== 'tmp') return `is ${this.source}, which is no part of msg or tmp`;
+    const { parts, length } = this.namedField();
+    if (length !== this.tokens.length) return `is ${this.source}, which is not only a part of the message`;
+    const list = listRead(message, this.views[message], parts, variable, this.source);
+    if (typeof list === 'string') return list;
+    this.require(message, list);
+    return { loop: { variable, message, part: list.part }, count: list.count, failsWhen: [...this.failsWhen], error: this.missingError() };
   }
 
   read(): ConvertedExpression {
@@ -126,13 +174,17 @@ class ExpressionReader {
 
   private result(): ConvertedExpression {
     const script = this.guarded(this.out.join('').trim());
-    if (this.field !== null) return { kind: 'field', path: this.field, script: script === '' ? null : script };
+    if (this.field !== null) return { kind: 'field', path: this.field, script, canThrow: this.canThrow };
     return { kind: 'script', script, canThrow: this.canThrow };
+  }
+
+  private missingError(): string {
+    return `throw new Error(${JSON.stringify(`The message has not all that ${this.source} names`)});`;
   }
 
   private guarded(script: string): string {
     if (this.failsWhen.size === 0) return script;
-    const missing = this.onMissing === 'empty' ? "''" : `(() => { throw new Error(${JSON.stringify(`The message has not all that ${this.source} names`)}); })()`;
+    const missing = this.onMissing === 'empty' ? "''" : `(() => { ${this.missingError()} })()`;
     return `${[...this.failsWhen].join(' || ')} ? ${missing} : ${script}`;
   }
 
@@ -191,6 +243,7 @@ class ExpressionReader {
     if (name === 'msg' || name === 'tmp') { this.message(name); return; }
     if (isLookup(name)) { this.lookup(name); return; }
     if (CONSTANTS.has(name)) { this.emit(1); this.wantsValue = false; return; }
+    if (this.isLoopVariable(name)) { this.emit(1); this.after('number'); return; }
     if (Object.hasOwn(FUNCTIONS, name) && this.is(1, '(')) {
       this.frames.push({ call: true, result: FUNCTIONS[name]! });
       this.emit(2);
@@ -236,15 +289,22 @@ class ExpressionReader {
   private emitField(name: 'msg' | 'tmp', read: FieldRead, { source, count }: { readonly source: string; readonly count: number }): void {
     const whole = this.at === 0 && count === this.tokens.length;
     if (whole && name === 'msg') this.field = read.path;
-    if (read.script === null && this.field === null) { this.why = `reads ${source} of an XML message inside a larger expression`; return; }
+    // An element with elements in it has no text, and here the whole expression would be empty then and say nothing.
+    if (!whole && this.onMissing === 'empty' && this.views[name].kind === 'xml') { this.why = `reads ${source} of an XML message inside a larger expression`; return; }
     // A field that is the whole expression is only empty when what it names is not there, unless that fails.
-    if (!whole || this.onMissing === 'throw') this.require(read);
-    this.emit(count, read.script ?? '');
+    if (!whole || this.onMissing === 'throw') this.require(name, read);
+    this.emit(count, read.script);
     this.after(read.kind);
   }
 
-  private require({ requires = [] }: FieldRead): void {
-    for (const missing of requires) this.failsWhen.add(missing);
+  private isLoopVariable(name: string): boolean {
+    return this.loops.some(({ variable }) => variable === name);
+  }
+
+  private require(name: 'msg' | 'tmp', { requires = [] }: Pick<FieldRead, 'requires'>): void {
+    for (const { part, missing } of requires) {
+      if (!this.loops.some((loop) => loop.message === name && loop.part === part)) this.failsWhen.add(missing);
+    }
   }
 
   private namedField(): NamedField {
@@ -262,9 +322,14 @@ class ExpressionReader {
     const next = this.tokens[this.at + offset + 1];
     if (next === undefined) return null;
     if (this.is(offset, '.')) return this.isMember(offset, next) ? { value: next.text, tokens: 2 } : null;
-    if (!this.is(offset, '[') || !this.is(offset + 2, ']')) return null;
-    if (next.type === 'string') return { value: next.value ?? '', tokens: 3 };
-    return next.type === 'number' && /^\d+$/.test(next.text) ? { value: Number(next.text), tokens: 3 } : null;
+    const value = this.is(offset, '[') && this.is(offset + 2, ']') ? this.partInBrackets(next) : null;
+    return value === null ? null : { value, tokens: 3 };
+  }
+
+  private partInBrackets({ type, text, value }: Token): Part | null {
+    if (type === 'string') return value ?? '';
+    if (type === 'name') return this.isLoopVariable(text) ? { variable: text } : null;
+    return type === 'number' && /^\d+$/.test(text) ? Number(text) : null;
   }
 
   /** A name that is called is a method, and no field. */
@@ -347,6 +412,27 @@ export function convertTarget(expression: string, views: MessageViews): MessageT
   const source = withoutSemicolon(expression);
   const tokens = tokenize(source);
   return typeof tokens === 'string' ? tokens : new ExpressionReader(tokens, source, views, 'throw').target();
+}
+
+/** What an Iterator with that variable goes through, or why GalvaniGraph cannot. */
+export function convertList(expression: string, variable: string, views: MessageViews): IteratedList | string {
+  const source = withoutSemicolon(expression);
+  const tokens = tokenize(source);
+  return typeof tokens === 'string' ? tokens : new ExpressionReader(tokens, source, views, 'throw').list(variable);
+}
+
+/** Whether an expression has an `&&`, `||` or `?` outside of parentheses, which groups with what is written beside it. */
+export function isConditional(expression: string): boolean {
+  const tokens = tokenize(expression);
+  if (typeof tokens === 'string') return false;
+  let depth = 0;
+  for (const { type, text } of tokens) {
+    if (type !== 'punctuation') continue;
+    if (text === '(' || text === '[') depth += 1;
+    if (text === ')' || text === ']') depth -= 1;
+    if (depth === 0 && CONDITIONAL.has(text)) return true;
+  }
+  return false;
 }
 
 export function convertExpression(expression: string, views: MessageViews, onMissing: OnMissing = 'empty'): ConvertedExpression {

@@ -1,7 +1,8 @@
 // The data type settings of a Mirth transformer that GalvaniGraph has nothing for (D-421). Mirth applies
 // the namespace, separator and strict parser settings with no transformer step as well.
 
-import { filterOf, scriptElements, transforms } from './mirth-steps.js';
+import { scriptElements } from './mirth-elements.js';
+import { filterOf, transforms } from './mirth-steps.js';
 import { getBoolean, getNestedRecord, getString } from './mirth-xml.js';
 
 /** The settings of one side, when its data type is `type`. */
