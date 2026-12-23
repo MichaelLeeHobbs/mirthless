@@ -1,3 +1,4 @@
+import { expect, vi } from 'vitest';
 import { stderr } from '@galvanigraph/core-util';
 import { DatabaseReceiver, type DatabasePool, type DatabaseReceiverConfig, type PoolConfig, type RawMessage } from '../../../index.js';
 import { makeMockLogger, type MockLogger } from '../../../__fixtures__/mock-logger.js';
@@ -61,6 +62,15 @@ export function losingOneAnswer<T extends DatabasePool>(pool: T): T {
     return { ok: false, value: null, error: stderr(new Error('Connection terminated unexpectedly')) };
   };
   return pool;
+}
+
+/**
+ * Resolves once the poll after the one at once has ended. For a query that skips locked rows and writes, only that one
+ * forgets the rows that are gone: the transaction that was lost can still hold them during the poll at once.
+ */
+export function pollAfterLoss(pool: DatabasePool): () => Promise<void> {
+  const polls = vi.spyOn(pool, 'transaction');
+  return async () => { await expect.poll(() => polls.mock.calls.length).toBeGreaterThan(3); };
 }
 
 const gates = new Set<() => void>();

@@ -2,7 +2,7 @@ import * as tls from 'node:tls';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { DatabaseDispatcher, DATABASE_VENDOR, SqlServerPool, type DatabaseDispatcherConfig, type PoolConfig } from '../../../index.js';
 import { appendLockClause, unheldRowsReason, withoutLocks } from '../../../database/lock-clause.js';
-import { gate, losingOneAnswer, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
+import { gate, losingOneAnswer, openGates, pollAfterLoss, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeSqlServer, requireSqlServer } from './gates.js';
 
 const DATABASE = 'itest_db_connector';
@@ -464,14 +464,14 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
 
     it('sends a row again that was put back after a commit whose answer was lost, for a statement with READPAST that writes (#849)', async () => {
       const selectQuery = 'UPDATE TOP (100) q WITH (ROWLOCK, READPAST) SET note = NULL OUTPUT inserted.id WHERE done = 0';
-      const source = await start({ selectQuery, updateQuery: mark }, undefined, losingOneAnswer(new SqlServerPool()));
-      await expect.poll(doneIds).toEqual([1, 2, 3]);
-      await sql('INSERT q (id) VALUES (4)');
-      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      const pool = losingOneAnswer(new SqlServerPool());
+      const nextPoll = pollAfterLoss(pool);
+      const source = await start({ selectQuery, updateQuery: mark }, undefined, pool);
+      await nextPoll();
       await sql('UPDATE q SET done = 0 WHERE id = 1');
-      await expect.poll(doneIds).toEqual([1, 2, 3, 4]);
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
 
-      expect(ids(source)).toEqual([1, 2, 3, 4, 1]);
+      expect(ids(source)).toEqual([1, 2, 3, 1]);
       expect(source.log.errors.map(({ msg }) => msg)).toEqual(['Database poll transaction failed']);
     });
 
