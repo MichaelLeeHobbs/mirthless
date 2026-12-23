@@ -11,7 +11,7 @@ const PER_MESSAGE: Readonly<Record<string, Readonly<Record<string, readonly stri
   HTTP: { url: [], headers: [], parameters: [] },
   SMTP: { subject: SMTP_VALUES, bodyTemplate: SMTP_VALUES, attachments: SMTP_VALUES, from: [], to: [], cc: [], bcc: [] },
   CHANNEL: { targetChannelId: [] },
-  DATABASE: { query: [] },
+  DATABASE: { query: ['messageId', 'channelId', 'metaDataId', 'dataType', 'content'] },
 };
 
 /** Of those, the ones a send is refused for when its message cannot fill one: where the message goes (D-482), and SQL (D-485). */
@@ -40,7 +40,7 @@ const REFERENCE = /\$(!?)\{([^{}]*)\}/g;
 /** The texts Mirth's template engine also reads `$name` and `#if(...)` in. Not SQL, nor settings that can hold a password. */
 const TEMPLATE_TEXTS: ReadonlySet<string> = new Set(['template', 'subject', 'bodyTemplate', 'attachments']);
 const BARE_OR_DIRECTIVE = /\$!?[A-Za-z_]\w*|#(?:if|elseif|else|end|set|foreach|parse|include|macro|stop|break)\b/g;
-/** A name a script can have put in a map, and the only form a SQL parameter has. */
+/** A name a script can have put in a map. */
 const VARIABLE = /^[A-Za-z_]\w*$/;
 
 interface Reference {
@@ -117,6 +117,7 @@ export function referenceWarnings(connector: ImportedConnector, channelName: str
   const unfilled = new Map<string, Set<string>>();
   const refused = new Map<string, Set<string>>();
   const atDeploy = new Map<string, Set<string>>();
+  const noColumn = new Map<string, Set<string>>();
   for (const [key, value] of Object.entries(connector.properties)) {
     if (CHECKED_ELSEWHERE.has(key)) continue;
     for (const text of neverFilled(connector, key, value)) add(unfilled, text, key);
@@ -124,6 +125,7 @@ export function referenceWarnings(connector: ImportedConnector, channelName: str
     for (const reference of references(value)) {
       if (builtIns === null && !isFixedSql(connector, key) && !reference.quiet) add(atDeploy, reference.text, key);
       else if (builtIns !== null && fillable(reference, builtIns)) continue;
+      else if (key === 'updateQuery') add(noColumn, reference.text, key);
       else add(!reference.quiet && REFUSED_UNFILLED[connector.type]?.includes(key) === true ? refused : unfilled, reference.text, key);
     }
   }
@@ -136,6 +138,9 @@ export function referenceWarnings(connector: ImportedConnector, channelName: str
     // SQL is never filled from the configuration map.
     const filled = connector.type === 'DATABASE' ? 'cannot fill, so every send is an error' : 'fills only when it names a configuration map entry, and otherwise every send is an error';
     warnings.push(`${prefix} ${named(refused)}, which GalvaniGraph ${filled}; where Mirth filled it, set a map variable in a script and write it \${name}`);
+  }
+  if (noColumn.size > 0) {
+    warnings.push(`${prefix} ${named(noColumn)}, which is no column of the row, so no row is marked as read; name a column that the query returns`);
   }
   if (connector.type === 'HTTP' && connector.direction === 'destination' && fillsPartOfUrl(connector.properties['url'])) {
     warnings.push(`${prefix} \${...} after the start of its URL, where Mirth puts a value in as it is. GalvaniGraph percent-encodes one from a message in the path or query, and makes the send an error when one in the host holds a /, ? or @: take out encoding that a script does itself, and give a value that holds a host and a path, or several path parts or parameters, a \${...} for each`);
