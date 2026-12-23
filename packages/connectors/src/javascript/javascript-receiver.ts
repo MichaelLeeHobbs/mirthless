@@ -1,7 +1,7 @@
 import { settleUnlessAborted, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure } from '../base.js';
-import { isMessageObject, scriptText } from './script-text.js';
+import { isMessageObject, scriptReturnText } from '@galvanigraph/engine';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 
 export interface JavaScriptReceiverConfig {
@@ -203,5 +203,5 @@ function itemCount(value: unknown): number {
 /** '' when the item holds no message. */
 function messageText(item: unknown): string {
   const isEmpty = typeof item === 'object' && item !== null && !isMessageObject(item) && Object.keys(item).length === 0;
-  return isEmpty ? '' : scriptText(item);
+  return isEmpty ? '' : (scriptReturnText(item) ?? '');
 }

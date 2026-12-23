@@ -16,6 +16,7 @@ vi.mock('@galvanigraph/connectors', () => {
     onUndeploy: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
   };
   return {
+    isHandedOn: () => false,
     createSourceConnector: vi.fn().mockReturnValue({ ...lifecycle, setScriptRunner: vi.fn(), setDispatcher: source.setDispatcher }),
     createDestinationConnector: vi.fn(),
     DISPATCH_STATUS: { PROCESSED: 'PROCESSED', FILTERED: 'FILTERED', ERROR: 'ERROR' },

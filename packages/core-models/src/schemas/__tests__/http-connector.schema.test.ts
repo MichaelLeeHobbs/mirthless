@@ -112,13 +112,14 @@ describe('httpDestinationPropertiesSchema', () => {
       headers: {},
       contentType: 'text/plain',
       responseTimeout: 30_000,
+      maxResponseBytes: 52_428_800,
     });
   });
 
   it('accepts every key the connector reads', () => {
     const all = {
       url: 'https://lis/${accession}', method: 'PATCH', headers: { 'X-Site': '${site}' }, parameters: { a: 'b' },
-      basicAuth: { username: 'u', password: 'p' }, contentType: 'application/json', responseTimeout: 5000,
+      basicAuth: { username: 'u', password: 'p' }, contentType: 'application/json', responseTimeout: 5000, maxResponseBytes: 268_435_456,
       scheme: 'HTTPS', tls: { caCertId: 'ca', clientCertId: 'client', rejectUnauthorized: false }, template: '${message.encodedData}',
     };
     expect(httpDestinationPropertiesSchema.parse(all)).toEqual(all);
@@ -132,6 +133,8 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', parameters: 'a=b' }],
     [{ url: 'http://lis', basicAuth: { username: 'u' } }],
     [{ url: 'http://lis', responseTimeout: 0 }],
+    [{ url: 'http://lis', maxResponseBytes: 0 }],
+    [{ url: 'http://lis', maxResponseBytes: 268_435_457 }],
     [{ url: 'http://lis', scheme: 'FTP' }],
     [{ url: 'http://lis', tls: { caCertId: 'ca', serverCertId: 'srv' } }],
     [{ url: 'http://lis', tls: { ca: '-----BEGIN CERTIFICATE-----' } }],

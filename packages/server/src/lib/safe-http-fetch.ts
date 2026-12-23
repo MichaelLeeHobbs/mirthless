@@ -64,8 +64,8 @@ function readCapped(res: http.IncomingMessage): Promise<Buffer> {
 
 async function bodyText(bytes: Buffer, res: http.IncomingMessage, host: string): Promise<string> {
   const contentType = res.headers['content-type'] ?? null;
-  const { text, problem, tooLarge: isTooLarge } = await readAnswer(bytes, { contentType, contentEncoding: res.headers['content-encoding'] }, MAX_RESPONSE_BYTES);
-  if (isTooLarge) throw tooLarge();
+  const { text, problem, lost } = await readAnswer(bytes, { contentType, contentEncoding: res.headers['content-encoding'] }, MAX_RESPONSE_BYTES);
+  if (lost === 'tooLarge') throw tooLarge();
   if (problem !== null) {
     logger.warn(
       { host, status: res.statusCode ?? 0, contentType, problem },
