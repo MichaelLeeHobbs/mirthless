@@ -35,7 +35,7 @@
 | 5.12 | Storage mode persists            | Change to PRODUCTION, Save                                      | PRODUCTION selected on reload                    |        |       |
 | 5.13 | Encrypt/remove flags persist     | Toggle all 3 switches on, Save                                  | All 3 on after reload                            |        |       |
 | 5.14 | Pruning settings persist         | Enable pruning, set 30 days, enable archive, Save               | Pruning settings visible after reload            |        |       |
-| 5.15 | Metadata columns persist         | Add 2 columns (PatientId STRING, OrderDate TIMESTAMP), Save     | Both columns visible after reload                |        |       |
+| 5.15 | Metadata columns persist         | Add 2 columns (PatientId Text, OrderDate Timestamp), Save     | Both columns visible after reload                |        |       |
 
 ## Build Verification
 

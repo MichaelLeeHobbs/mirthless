@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { EventExportQuery } from '@galvanigraph/core-models';
 
 let queryRows: readonly Record<string, unknown>[] = [];
+let matching = 0;
 
 const mockLimit = vi.fn().mockImplementation(() => queryRows);
 const mockOrderBy = vi.fn().mockReturnValue({ limit: mockLimit });
@@ -14,9 +15,9 @@ const mockSelectFrom = vi.fn().mockImplementation(() => ({
 
 const mockSelect = vi.fn().mockReturnValue({ from: mockSelectFrom });
 
-const mockDb = {
-  select: mockSelect,
-};
+const tx = { select: mockSelect, $count: vi.fn(() => Promise.resolve(matching)) };
+const mockTransaction = vi.fn((run: (t: typeof tx) => unknown, _options: unknown) => run(tx));
+const mockDb = { transaction: mockTransaction };
 
 vi.mock('../../lib/db.js', () => ({
   db: mockDb,
@@ -63,10 +64,18 @@ function baseQuery(overrides?: Partial<EventExportQuery>): EventExportQuery {
 
 beforeEach(() => {
   queryRows = [];
+  matching = 0;
   vi.clearAllMocks();
 });
 
 describe('EventExportService', () => {
+  it.each(['exportAsCsv', 'exportAsJson'] as const)('%s counts the events that matched and those in the file, in one snapshot', async (method) => {
+    queryRows = [makeRow(), makeRow({ id: 2 })];
+    matching = 7;
+    expect(await EventExportService[method](baseQuery())).toMatchObject({ value: { matched: 7, exported: 2 } });
+    expect(mockTransaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
   describe('exportAsCsv', () => {
     it('returns CSV with header and data rows', async () => {
       queryRows = [makeRow()];
@@ -75,7 +84,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const lines = result.value.split('\r\n');
+      const lines = result.value.text.split('\r\n');
       expect(lines[0]).toBe('id,name,level,outcome,userId,ipAddress,attributes,createdAt');
       expect(lines[1]).toContain('USER_LOGIN');
       expect(lines[1]).toContain('INFO');
@@ -89,7 +98,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.value).toBe('id,name,level,outcome,userId,ipAddress,attributes,createdAt\r\n');
+      expect(result.value.text).toBe('id,name,level,outcome,userId,ipAddress,attributes,createdAt\r\n');
     });
 
     it('exports multiple rows', async () => {
@@ -103,7 +112,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const lines = result.value.split('\r\n').filter((l) => l.length > 0);
+      const lines = result.value.text.split('\r\n').filter((l) => l.length > 0);
       expect(lines).toHaveLength(4); // 1 header + 3 data
     });
 
@@ -114,7 +123,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.value).toContain('"{""key"":""val');
+      expect(result.value.text).toContain('"{""key"":""val');
     });
 
     it('escapes fields containing double quotes per RFC 4180', async () => {
@@ -124,8 +133,8 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.value).toContain('""note""');
-      expect(result.value).toContain('hello');
+      expect(result.value.text).toContain('""note""');
+      expect(result.value.text).toContain('hello');
     });
 
     it('escapes fields containing newlines per RFC 4180', async () => {
@@ -135,7 +144,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.value).toContain('"');
+      expect(result.value.text).toContain('"');
     });
 
     it('handles null userId and ipAddress as empty fields', async () => {
@@ -145,7 +154,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const dataLine = result.value.split('\r\n')[1]!;
+      const dataLine = result.value.text.split('\r\n')[1]!;
       // Empty userId and ipAddress
       expect(dataLine).toContain('SUCCESS,,,');
     });
@@ -157,7 +166,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const dataLine = result.value.split('\r\n')[1]!;
+      const dataLine = result.value.text.split('\r\n')[1]!;
       // Empty attributes between ipAddress and createdAt
       expect(dataLine).toContain('192.168.1.1,,');
     });
@@ -169,8 +178,8 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.value).toContain('\r\n');
-      const withoutCrlf = result.value.replace(/\r\n/g, '');
+      expect(result.value.text).toContain('\r\n');
+      const withoutCrlf = result.value.text.replace(/\r\n/g, '');
       expect(withoutCrlf).not.toContain('\n');
     });
 
@@ -181,7 +190,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.value).toContain('2026-03-01T14:00:00.000Z');
+      expect(result.value.text).toContain('2026-03-01T14:00:00.000Z');
     });
   });
 
@@ -193,7 +202,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const parsed: unknown[] = JSON.parse(result.value) as unknown[];
+      const parsed: unknown[] = JSON.parse(result.value.text) as unknown[];
       expect(parsed).toHaveLength(1);
       const first = parsed[0] as Record<string, unknown>;
       expect(first['name']).toBe('USER_LOGIN');
@@ -208,7 +217,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const parsed: unknown[] = JSON.parse(result.value) as unknown[];
+      const parsed: unknown[] = JSON.parse(result.value.text) as unknown[];
       expect(parsed).toHaveLength(0);
     });
 
@@ -219,7 +228,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const parsed: unknown[] = JSON.parse(result.value) as unknown[];
+      const parsed: unknown[] = JSON.parse(result.value.text) as unknown[];
       const first = parsed[0] as Record<string, unknown>;
       expect(first['userId']).toBeNull();
     });
@@ -231,7 +240,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const parsed: unknown[] = JSON.parse(result.value) as unknown[];
+      const parsed: unknown[] = JSON.parse(result.value.text) as unknown[];
       const first = parsed[0] as Record<string, unknown>;
       expect(first['createdAt']).toBe('2026-02-20T08:00:00.000Z');
     });
@@ -243,7 +252,7 @@ describe('EventExportService', () => {
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      const parsed: unknown[] = JSON.parse(result.value) as unknown[];
+      const parsed: unknown[] = JSON.parse(result.value.text) as unknown[];
       const first = parsed[0] as Record<string, unknown>;
       const attrs = first['attributes'] as Record<string, unknown>;
       expect(attrs['action']).toBe('password_change');

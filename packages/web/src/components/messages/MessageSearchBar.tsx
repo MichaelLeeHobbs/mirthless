@@ -26,12 +26,17 @@ interface MessageSearchBarProps {
   readonly contentSearch: string;
   readonly contentEncrypted?: boolean;
   readonly connectors?: readonly { readonly metaDataId: number; readonly name: string }[];
+  readonly metaDataColumns?: readonly string[];
+  readonly metaDataColumn?: string;
+  readonly metaDataValue?: string;
   readonly onReceivedFromChange: (value: string) => void;
   readonly onReceivedToChange: (value: string) => void;
   readonly onStatusesChange: (value: readonly string[]) => void;
   readonly onMetaDataIdChange: (value: string) => void;
   readonly onMessageIdChange: (value: string) => void;
   readonly onContentSearchChange: (value: string) => void;
+  readonly onMetaDataColumnChange?: (value: string) => void;
+  readonly onMetaDataValueChange?: (value: string) => void;
 }
 
 export function MessageSearchBar({
@@ -43,12 +48,17 @@ export function MessageSearchBar({
   contentSearch,
   contentEncrypted = false,
   connectors,
+  metaDataColumns = [],
+  metaDataColumn = '',
+  metaDataValue = '',
   onReceivedFromChange,
   onReceivedToChange,
   onStatusesChange,
   onMetaDataIdChange,
   onMessageIdChange,
   onContentSearchChange,
+  onMetaDataColumnChange,
+  onMetaDataValueChange,
 }: MessageSearchBarProps): ReactNode {
   const isPhone = useMediaQuery(useTheme().breakpoints.down('sm'));
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -58,7 +68,7 @@ export function MessageSearchBar({
   };
 
   const errorsOnly = statuses.length === 1 && statuses[0] === 'ERROR';
-  const advancedCount = [receivedFrom, receivedTo, metaDataId, messageId].filter((v) => v !== '').length
+  const advancedCount = [receivedFrom, receivedTo, metaDataId, messageId, metaDataColumn].filter((v) => v !== '').length
     + (statuses.length > 0 && !errorsOnly ? 1 : 0);
   const showAdvanced = !isPhone || filtersOpen;
 
@@ -147,6 +157,32 @@ export function MessageSearchBar({
         slotProps={{ htmlInput: { min: 1, 'aria-label': 'Search by message ID' } }}
         sx={{ width: 140 }}
       />
+      {metaDataColumns.length > 0 ? (
+        <>
+          <FormControl size="small" sx={{ width: 180 }}>
+            <InputLabel id="message-search-column-label">Metadata column</InputLabel>
+            <Select labelId="message-search-column-label"
+              value={metaDataColumn}
+              onChange={(e) => { onMetaDataColumnChange?.(e.target.value); }}
+              label="Metadata column"
+            >
+              <MenuItem value=""><em>None</em></MenuItem>
+              {metaDataColumns.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
+            </Select>
+          </FormControl>
+          {metaDataColumn !== '' ? (
+            <TextField
+              label={`${metaDataColumn} is`}
+              size="small"
+              value={metaDataValue}
+              placeholder="Any value"
+              onChange={(e) => { onMetaDataValueChange?.(e.target.value); }}
+              slotProps={{ inputLabel: { shrink: true } }}
+              sx={{ width: { xs: '100%', sm: 180 } }}
+            />
+          ) : null}
+        </>
+      ) : null}
         </>
       ) : null}
     </Box>

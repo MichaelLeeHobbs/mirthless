@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { dataTypeOptionsFor, parsedOrRaw } from '../engine.js';
+import { dataTypeOptionsFor } from '../lib/channel-program.js';
+import { parsedOrRaw } from '../lib/channel-scripts.js';
 import { dataTypeOptionsFrom } from '../lib/data-type-options.js';
 import type { ChannelDetail } from '../services/channel.service.js';
 

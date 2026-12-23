@@ -77,7 +77,7 @@ export function EventsPage(): ReactNode {
   const canReadAudit = has(PERMISSION.AUDIT_READ);
   const [tab, setTab] = useState(0);
   const onEvents = tab === 0 || !canReadAudit;
-  const { isExporting, error: exportError, exportEvents } = useEventExport();
+  const { isExporting, error: exportError, exportEvents, cut, clearCut } = useEventExport();
 
   const handleToggleExpand = (event: EventSummary): void => {
     setExpandedId(expandedId === event.id ? null : event.id);
@@ -152,6 +152,7 @@ export function EventsPage(): ReactNode {
         <ErrorState title="Couldn't load events" error={error} onRetry={() => void refetch()} sx={{ mb: 2 }} />
       )}
       {exportError && <Alert severity="error" sx={{ mb: 2 }}>{exportError}</Alert>}
+      {cut !== null ? <Alert severity="warning" onClose={clearCut} sx={{ mb: 2 }}>{cut}</Alert> : null}
 
       <TableContainer component={Paper}>
         <Table size="small">

@@ -10,15 +10,11 @@ function resetSelectState(): void {
   selectResponses = [];
 }
 
-function pushResponse(value: unknown, opts?: { orderable?: boolean }): void {
-  const orderable = opts?.orderable ?? false;
+function pushResponse(value: unknown): void {
   selectResponses.push(() => {
-    if (orderable) {
-      return Object.assign(Promise.resolve(value), {
-        orderBy: vi.fn().mockResolvedValue(value),
-      });
-    }
-    return value;
+    return Object.assign(Promise.resolve(value), {
+      orderBy: vi.fn().mockResolvedValue(value),
+    });
   });
 }
 
@@ -212,7 +208,7 @@ function setupGetByIdMocks(
 ): void {
   pushResponse([channel]);                                                    // findChannel
   pushResponse(relations?.scripts ?? DEFAULT_SCRIPTS);                        // scripts
-  pushResponse(relations?.destinations ?? [], { orderable: true });           // destinations
+  pushResponse(relations?.destinations ?? []);                                // destinations
   pushResponse(relations?.metadataColumns ?? []);                             // metadataColumns
   pushResponse([]);                                                           // tags
   pushResponse(relations?.filters ?? []);                                     // filters
@@ -226,7 +222,7 @@ function setupCreateMocks(channel: Record<string, unknown>): void {
   pushResponse([]);
   // fetchChannelRelations after create
   pushResponse(DEFAULT_SCRIPTS);
-  pushResponse([], { orderable: true });
+  pushResponse([]);
   pushResponse([]);
   pushResponse([]);
   pushResponse([]);

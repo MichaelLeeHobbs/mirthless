@@ -100,8 +100,15 @@ export class MessageQueryService {
       const total = Number(countResult.rows[0]?.count ?? 0);
       const channelDeleted = countResult.rows[0]?.channel_deleted === true;
 
-      const sortCol = filters.sort === 'messageId' ? 'id' : 'received_at';
-      const sortDirection = filters.sortDir === 'asc' ? sql`ASC` : sql`DESC`;
+      const direction = filters.sortDir === 'asc' ? sql`ASC` : sql`DESC`;
+      const byColumn = filters.sortMetaDataColumn;
+      // NULLS LAST on the others would keep their index from giving the order.
+      const order = byColumn === undefined
+        ? sql`${filters.sort === 'messageId' ? messages.id : messages.receivedAt} ${direction}`
+        : sql`sorted.metadata -> ${byColumn} ${direction} NULLS LAST`;
+      const sortedMetadata = byColumn === undefined ? sql`` : sql`
+        LEFT JOIN message_custom_metadata sorted
+          ON sorted.channel_id = ${messages.channelId} AND sorted.message_id = ${messages.id} AND sorted.meta_data_id = 0`;
 
       const messageRows = await db.execute<{
         id: number;
@@ -111,9 +118,9 @@ export class MessageQueryService {
         processed_at: string | null;
       }>(sql`
         SELECT id, correlation_id, received_at, processed, processed_at
-        FROM messages
+        FROM messages ${sortedMetadata}
         WHERE ${whereClause}
-        ORDER BY ${sql.raw(sortCol)} ${sortDirection}, id ${sortDirection}
+        ORDER BY ${order}, ${messages.id} ${direction}
         LIMIT ${filters.limit}
         OFFSET ${filters.offset}
       `);

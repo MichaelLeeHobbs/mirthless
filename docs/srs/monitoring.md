@@ -118,7 +118,7 @@ Seeing what every channel is doing, being told when one is wrong, and giving oth
 | MON-EVT-02 | The system shall let a person find events by date range, level, kind, outcome, user and channel, and export what they found as CSV or JSON, saying in the file when a row limit left some out. | P2 | Test | Proposed |
 
 - MON-EVT-01: source: docs/user/capabilities.md "Event log of user and system actions" (Yes); D-271 (`CHANNEL_STOPPED` with its reason), D-308, D-328, D-340. What is recorded about people and PHI belongs to Audit.
-- MON-EVT-02: source: docs/user/capabilities.md "Event log of user and system actions" (Yes); docs/testing/16-events.md. An export holds at most 50,000 rows, from code only; saying that rows were left out is the drafter's.
+- MON-EVT-02: source: docs/user/capabilities.md "Event log of user and system actions" (Yes); docs/testing/16-events.md. An export holds 10,000 rows, or at most 50,000 on request, from code only; saying that rows were left out is the drafter's, and built (#842). Not built: a filter by date, user or channel on the page.
 
 ## Logs (LOG)
 

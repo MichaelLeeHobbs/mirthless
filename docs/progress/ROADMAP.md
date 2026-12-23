@@ -30,11 +30,11 @@ What is built, in this order:
 3. Script helpers (#343), then the draft conversion of Mirth scripts.
 4. Whole-channel tests and replay (#345).
 5. Alerts (#338, #336).
-6. SQL Server.
+6. SQL Server (#833): done 2026-12-23.
 7. HTTP (#342).
 8. Channels in Git (#337, #346).
 9. Hospital sign-in (#140, #148, #142).
-10. The HL7 viewer (#351) and metadata columns.
+10. The HL7 viewer (#351) and metadata columns (#831): both done 2026-12-23.
 
 ---
 
@@ -52,14 +52,14 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **S19** Delimited data is an array of row objects keyed by column name (D-257). Not yet: fixed-width columns, Process Batch per row. The source transformer edits the settings (2026-11-14).
 - [x] **S20** X12 data type on the HL7 path API (D-258). Not yet: envelope validation, 999/TA1 acknowledgements, X12 batch splitting.
 - [x] S08, S09, S11, S12, S14, S16, S17, S18, S21, S26 pass since 2026-11-13 (D-250 to D-255).
-- [ ] Editor controls for what the engine now supports: custom metadata columns (N5), the HTTP listener's `matchSubpaths`, a destination `template`, HTTP Sender parameters and Basic credentials, TCP frame bytes.
+- [ ] Editor controls for what the engine now supports: the HTTP listener's `matchSubpaths`, a destination `template`, HTTP Sender parameters and Basic credentials, TCP frame bytes.
 
 ### Connector Parity Gaps vs Mirth/OIE 4.6.0
 
 > Full analysis + fix specs + migration matrix: [`docs/design/12-connector-parity-gap-analysis.md`](../design/12-connector-parity-gap-analysis.md).
 > The connectors above exist but several are **partial** — these gaps block whole classes of channel migration. Ranked by channels unblocked, not effort.
 
-- [ ] **[1] Multi-vendor Database connector** — Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259), SQL Server 2026-12-23 (D-588, #833; the options of its JDBC URL are still open there), also for `dbQuery` (D-591); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
+- [ ] **[1] Multi-vendor Database connector** — Oracle (`oracledb`) behind the pool interface, + JS mode. 🔴 Oracle DB channels **cannot migrate** (they refuse to deploy and say so). PostgreSQL and MySQL/MariaDB done 2026-11-13 (D-259), SQL Server 2026-12-23 (D-588, D-592, #833), also for `dbQuery` (D-591); the Database Reader and Writer forms pick the database type, and Test Connection uses the connector's own driver (2026-11-14).
 - [ ] **[2] File scheme abstraction** — FTP/FTPS, SMB, S3; fold standalone SFTP in as a scheme. 🔴 Local-disk-only today.
 - [x] **[3] Configurable TCP framing + Basic mode** — `frameStart`/`frameEnd` hex bytes on TCP listeners and senders, imported from Mirth (2026-11-13, D-253). No form field yet.
 - [x] **[4] Surface hidden runtime options in forms** — surfaced TCP responseMode/charset/maxFrameBytes/acquireTimeoutMs, HTTP-source errorStatusCode/maxBodyBytes, SMTP requireTLS (2026-07-15). TCP TLS deferred to the rank-8 cert-resolver work (not surfacing-only); HTTP inbound auth folded into rank 5. 🟡 cheapest wins.
@@ -80,8 +80,8 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[N1] NCPDP serializer** (+ enum entry) — 🔴 blocks pharmacy channels. X12 done 2026-11-13 (D-258).
 - [ ] **[N2] Finish declared-but-pass-through datatypes** — HL7v3, DICOM→XML. 🔴 `msg` mapping impossible on them today. Delimited done 2026-11-13 (D-257).
 - [x] **[N3] Fix `$gc` map-shortcut collision** (means configMap; Mirth = globalChannelMap) + add `$cfg`/`$c`/`$co`/`$s` — 🔴 silent-wrong-map footgun for ported scripts.
-- [ ] **[N4] Message search operators** — regex, error, send-attempt filters. 🔴 daily-use triage gap. Metadata-column equality search is in the API (`metaDataColumn`/`metaDataValue`, 2026-11-12); the message browser has no control for it yet.
-- [ ] **[N5] Custom metadata columns: editor and message browser UI** — the engine fills the columns from map variables after the source transformer and the message list API filters on them and returns `metaData` (2026-11-12, D-240). Still missing: defining columns in the channel editor (removed by D-189) and showing/filtering them in the message browser.
+- [ ] **[N4] Message search operators** — regex, error, send-attempt filters. 🔴 daily-use triage gap. Metadata-column equality search is in the API (2026-11-12) and in the message browser (2026-12-23).
+- [x] **[N5] Custom metadata columns: editor and message browser UI** — defined in the channel editor, shown, sorted by and searched by in the message browser (2026-12-23, #831, D-579). The engine and the API had them since 2026-11-12 (D-240).
 - [x] **[N6] Dependency-ordered deploy** (topological sort in `autoDeployChannels`) — 🔴 graph stored/validated but not applied; channel can start before its dependency.
 - [ ] **[N7] Destination-queue threading** (threadCount/groupBy/rotate) — 🔴 throughput/ordering at volume. Thread count and rotate controls removed from the UI until built; `waitForPrevious` chains now work (D-189).
 - [ ] **[N8] Pruner archiver + content/metadata-day split** — 🟡 `pruningArchiveEnabled` flag has no archiver (half-built); HIPAA retention.
@@ -278,7 +278,6 @@ Ideas that may become relevant. Not committed to any timeline.
 - `pino-http` error logging shows generic "failed with status code 500" — actual error in service layer
 - Channel group is single-select but schema is many-to-many — consider schema migration
 - Extension system is static catalog — no runtime plugin loading yet
-- A changed XML message loses its DOCTYPE and the line break after its `<?xml ...?>` declaration (the document is otherwise written as it arrived)
 - A queued delivery that finishes before the pipeline finalizes its message keeps its content until the pruner, even with "remove content on completion" on (safe side of a race)
 - `POST /scripts/validate` compiles every script as an async function body, but deploy embeds filter rules in a synchronous function, so a filter rule using `await` validates and then fails to deploy ("await can only be used inside an async function"). No web caller uses the endpoint today; fix it (validate takes the script's kind and compiles a filter rule the way deploy does) before anything does. Found in the PR #101 review.
 

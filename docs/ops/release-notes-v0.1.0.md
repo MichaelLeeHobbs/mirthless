@@ -46,7 +46,7 @@ Read [deployment.md](deployment.md). In particular:
 
 - Single node only; there is no clustering or failover.
 - DICOM has no TLS.
-- Not built yet: attachment extraction, custom metadata columns, multi-threaded destination
+- Not built yet: attachment extraction, multi-threaded destination
   queues, FTP/SMB/S3/WebDAV transports, and batch splitting.
 - Security gaps still open: no MFA, no idle timeout, the access token is kept in browser
   storage, and audit writes are best-effort. The full ranked list is in
