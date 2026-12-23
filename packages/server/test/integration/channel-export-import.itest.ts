@@ -301,7 +301,7 @@ describeIntegration('Channel export and import (real Postgres)', () => {
     }).returning();
     await db.insert(s.transformerSteps).values(['first', 'second'].map((step, sequenceNumber) => ({
       transformerId: transformer!.id, sequenceNumber, enabled: false, name: step, type: 'MAPPER', script: 'msg = msg;',
-      language: 'TYPESCRIPT', sourceField: 'PID.3', targetField: 'mrn', defaultValue: 'none', mapping: 'TRIM',
+      language: 'TYPESCRIPT', sourceField: 'PID.3', targetField: 'mrn', defaultValue: 'none', targetMap: 'CONNECTOR', replacements: [{ pattern: '-', replacement: '' }],
     })));
     return id;
   }

@@ -27,7 +27,7 @@
 | 12 | Outbound data type | Change outbound data type dropdown | Dropdown updates | |
 | 13 | Add transformer step | Click Add Step button | New step row appears with defaults | |
 | 14 | Step type — JavaScript | Select JAVASCRIPT from type dropdown | Monaco editor appears for script | |
-| 15 | Step type — Mapper | Select MAPPER from type dropdown | Source field and target field inputs appear | |
+| 15 | Step type — Mapper | Select Mapper from type dropdown | Source field, default value, variable, map and replacements appear | |
 | 16 | Step type — Message Builder | Select MESSAGE_BUILDER from type dropdown | Monaco editor appears | |
 | 17 | Remove step | Click remove/delete button on a step | Step removed from list | |
 | 18 | Reorder steps | Click up/down arrows on a step | Step moves position in list | |

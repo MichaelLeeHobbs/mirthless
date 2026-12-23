@@ -19,6 +19,7 @@ import {
   AlertManager,
   DestinationRedispatcher,
   type RedispatchConfig,
+  type TransformerStepInput,
   RecoveryManager,
   type AlertEventHandler,
   type ContentRow,
@@ -1861,7 +1862,7 @@ export class EngineManager {
       );
     }
 
-    const sourceTransformerScript = unwrapGenerated(compileTransformerStepsToScript(ftData.sourceTransformerSteps), `${channel.name} source transformer`);
+    const sourceTransformerScript = unwrapGenerated(compileTransformerStepsToScript(ftData.sourceTransformerSteps, channel.inboundDataType), `${channel.name} source transformer`);
     if (sourceTransformerScript) {
       scripts['sourceTransformer'] = await this.compileWithTemplates(
         sourceTransformerScript, 'sourceTransformer', templates, `${channel.name}/sourceTransformer.ts`,
@@ -1918,7 +1919,7 @@ export class EngineManager {
 
       const destTransformerSteps = ftData.destinationTransformerSteps.get(d.id);
       if (destTransformerSteps) {
-        const txScript = unwrapGenerated(compileTransformerStepsToScript(destTransformerSteps), `${channel.name}/${d.name} transformer`);
+        const txScript = unwrapGenerated(compileTransformerStepsToScript(destTransformerSteps, channel.inboundDataType), `${channel.name}/${d.name} transformer`);
         if (txScript) {
           destScripts['transformer'] = await this.compileWithTemplates(
             txScript, 'destinationTransformer', templates, `${channel.name}/${d.name}/transformer.ts`,
@@ -2230,11 +2231,8 @@ function unwrapGenerated(result: Result<string | null>, where: string): string |
   return result.value;
 }
 
-interface TransformerStepRow {
-  readonly enabled: boolean;
-  readonly type: string;
-  readonly script: string | null;
-}
+// Every field is required, so that one the engine gains cannot be left out here unseen.
+type TransformerStepRow = Required<TransformerStepInput>;
 
 interface FilterTransformerData {
   readonly sourceFilterRules: ReadonlyArray<FilterRuleRow>;
@@ -2264,7 +2262,10 @@ export function filterTransformerDataOf(channel: ChannelDetail): FilterTransform
   for (const transformer of channel.transformers) {
     const steps = transformer.connectorId === null ? sourceTransformerSteps : getOrAdd(destinationTransformerSteps, transformer.connectorId);
     for (const s of [...transformer.steps].sort(bySequence)) {
-      steps.push({ enabled: s.enabled, type: s.type, script: s.script });
+      steps.push({
+        enabled: s.enabled, type: s.type, script: s.script,
+        sourceField: s.sourceField, targetField: s.targetField, targetMap: s.targetMap, defaultValue: s.defaultValue, replacements: s.replacements,
+      });
     }
   }
   return { sourceFilterRules, destinationFilterRules, sourceTransformerSteps, destinationTransformerSteps };

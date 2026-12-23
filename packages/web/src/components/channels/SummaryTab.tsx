@@ -130,7 +130,8 @@ export function SummaryTab({ control, errors, isEditMode, channelId, revision, a
                 {...field}
                 label="Description"
                 multiline
-                rows={3}
+                minRows={3}
+                maxRows={14}
                 fullWidth
                 sx={{ mb: 2 }}
               />

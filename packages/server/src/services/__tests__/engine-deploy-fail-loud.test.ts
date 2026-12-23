@@ -126,7 +126,7 @@ function rule(fields: Record<string, unknown>, index = 0): Record<string, unknow
 function step(fields: Record<string, unknown>, index = 0): Record<string, unknown> {
   return {
     id: `s${String(index)}`, sequenceNumber: index, enabled: true, name: null, type: 'JAVASCRIPT', script: null,
-    language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, mapping: null,
+    language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
     ...fields,
   };
 }
@@ -244,10 +244,10 @@ describe('EngineManager.deploy refuses to start a channel it cannot run as confi
     expect(await deployError(bundle)).toContain('failed to compile (it includes the code templates for sourceFilter)');
   });
 
-  it('fails when an enabled Mapper step has nothing the engine can run', async () => {
+  it('fails when an enabled Mapper step is incomplete', async () => {
     const channel = makeChannel(sourceTransformer(step({ script: 'msg.delete("PID.19");' }), step({ type: 'MAPPER' }, 1)));
 
-    expect(await deployError(bundleOf(channel))).toBe('Labs source transformer: Transformer step 2 has type MAPPER, which this engine cannot run without a script');
+    expect(await deployError(bundleOf(channel))).toBe('Labs source transformer: Transformer step 2 (Mapper) has no variable to set');
   });
 
   it('fails when a Rule Builder rule is incomplete', async () => {

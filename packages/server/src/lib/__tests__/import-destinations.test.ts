@@ -21,7 +21,7 @@ function entry(destinations: readonly FileDestination[], sourceScript = ''): Cha
     name: 'Labs', destinations: [...destinations], scripts: [], filters: [], sourceConnectorProperties: {},
     transformers: sourceScript === '' ? [] : [{
       connectorId: null, inboundDataType: 'RAW', outboundDataType: 'RAW', inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null,
-      steps: [{ enabled: true, name: null, type: 'JAVASCRIPT', script: sourceScript, sourceField: null, targetField: null, defaultValue: null, mapping: null }],
+      steps: [{ enabled: true, name: null, type: 'JAVASCRIPT', script: sourceScript, sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null }],
     }],
   } as unknown as ChannelExportEntry;
 }

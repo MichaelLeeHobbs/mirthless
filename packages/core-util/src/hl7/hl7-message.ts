@@ -2,10 +2,10 @@ import {
   type Hl7Encoding, detectEncoding, encodingCharsString, splitSegments, escapeValue, unescapeValue, escapeStructural,
   hexEscapeCharset,
 } from './hl7-encoding.js';
-import { type Hl7Path, parsePath } from './hl7-path.js';
+import { type Hl7Path, numbered, parsePath } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
 import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
-import { type SegmentData, deleteAt, parseSegment, readFirst, readRaw, serializeSegment, writeAt } from './hl7-segment-data.js';
+import { type SegmentData, deleteAt, findValue, parseSegment, readFirst, readRaw, serializeSegment, writeAt } from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
   /** The sender writes a hex escape of 4, 8, 12… digits as Unicode code points (a channel's HL7 v2 setting, D-392). */
@@ -79,6 +79,23 @@ export class Hl7Message {
     const segment = this.findSegment(p.segment, p.segmentIndex);
     if (!segment) return undefined;
     return readFirst(segment, p);
+  }
+
+  /**
+   * The first value that is not blank in the segments and repetitions the path does not number, as
+   * encoded: `OBX.5.1` goes through every OBX, `OBX[2].5.1` through one. A component is whole,
+   * with its subcomponents.
+   */
+  find(path: string): string | undefined {
+    const p = parsePath(path, false);
+    const only = numbered(path);
+    if (p.field === undefined) return undefined;
+    const segments = this.segments.filter((segment) => segment['0'] === p.segment);
+    for (const segment of only.segment ? segments.slice(p.segmentIndex - 1, p.segmentIndex) : segments) {
+      const value = findValue(segment, p, only.repetition, this._encoding);
+      if (value !== undefined) return value;
+    }
+    return undefined;
   }
 
   /** Hex escapes (`\\X..\\`) decode in the charset MSH-18 names at the time of the call. */

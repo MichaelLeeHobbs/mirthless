@@ -48,6 +48,7 @@ export function createHl7Proxy(msg: Hl7Message): Hl7MessageProxy {
   const proxy: Record<string, unknown> = {
     [HL7_PROXY_BRAND]: true,
     get: (path: string): string | undefined => msg.get(path),
+    find: (path: string): string | undefined => msg.find(path),
     getRaw: (path: string): string | undefined => msg.getRaw(path),
     getText: (path: string): string | undefined => msg.getText(path),
     set: (path: string, value: string): void => { msg.set(path, value); },

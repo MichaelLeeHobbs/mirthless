@@ -24,6 +24,19 @@ export function readFirst(segment: SegmentData, p: Hl7Path): string | undefined 
   return asString(value);
 }
 
+/** The first value that is not blank among the repetitions of a field, or in the one the path names; a component is whole, with its subcomponents. */
+export function findValue(segment: SegmentData, p: Hl7Path, oneRepetition: boolean, enc: Hl7Encoding): string | undefined {
+  const repetitions = segment[String(p.field)] as Record<string, Record<string, Record<string, string>>> | undefined;
+  if (!repetitions) return undefined;
+  if (p.segment === 'MSH' && (p.field ?? 0) <= 2) return asString(repetitions);
+  for (const key of oneRepetition ? [p.fieldRepetition ?? 1] : numericKeys(repetitions)) {
+    const component = repetitions[String(key)]?.[String(p.component ?? 1)];
+    const value = component && (p.subComponent === undefined ? serializeSubComponents(component, enc) : component[String(p.subComponent)]);
+    if (value !== undefined && value.trim() !== '') return value;
+  }
+  return undefined;
+}
+
 /** Everything at the depth the path names, as encoded. */
 export function readRaw(segment: SegmentData, p: Hl7Path, enc: Hl7Encoding): string | undefined {
   if (p.field === undefined) return serializeSegment(segment, enc);

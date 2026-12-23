@@ -1,8 +1,18 @@
 import { z } from 'zod/v4';
+import { MAPPER_TARGET_MAP } from '../constants.js';
+import { regexError } from '../regex-error.js';
 import { connectorRefFields } from './filter.schema.js';
 import { scriptLanguageSchema } from './script-language.schema.js';
 
 export const TRANSFORMER_STEP_TYPES = ['JAVASCRIPT', 'MAPPER', 'MESSAGE_BUILDER'] as const;
+
+/** Every match of `pattern`, a regular expression, becomes `replacement`, where `$1` is what its first group matched. */
+export const textReplacementSchema = z.object({
+  pattern: z.string().refine((pattern) => regexError(pattern) === null, { error: 'This is not a valid regular expression' }),
+  replacement: z.string(),
+});
+
+export type TextReplacement = z.infer<typeof textReplacementSchema>;
 
 export const transformerStepInputSchema = z.object({
   enabled: z.boolean().default(true),
@@ -12,10 +22,13 @@ export const transformerStepInputSchema = z.object({
   /** Create stores JavaScript when it is left out; update requires it with a script (D-294). */
   language: scriptLanguageSchema.optional(),
   // MAPPER only; null for other types.
+  /** A path into `msg`, as a Rule Builder rule has it: `PID.5.1`, or `patient.id` of an object. */
   sourceField: z.string().max(500).nullable().default(null),
   targetField: z.string().max(500).nullable().default(null),
+  /** Null is the channel map. */
+  targetMap: z.enum(MAPPER_TARGET_MAP).nullable().default(null),
   defaultValue: z.string().nullable().default(null),
-  mapping: z.string().max(30).nullable().default(null),
+  replacements: z.array(textReplacementSchema).nullable().default(null),
 });
 
 export type TransformerStepInput = z.infer<typeof transformerStepInputSchema>;

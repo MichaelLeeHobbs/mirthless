@@ -687,6 +687,24 @@ describe('set replaces everything at the depth the path names', () => {
   });
 });
 
+describe('find', () => {
+  const message = Hl7Message.parse('MSH|^~\\&|LAB\rPID|1||~ ^^^A~99^^^B&C\rOBX|1|TX|N||\rOBX|2|TX|N||""\rOBX|3|TX|N||last');
+
+  it.each([
+    ['PID.3.1', '99'], ['PID.3', '99'], ['PID.3.4', 'A'], ['PID.3[3].4', 'B&C'], ['PID.3[3].4.2', 'C'], ['OBX.5.1', '""'], ['OBX[3].5.1', 'last'], ['MSH.1', '|'], ['MSH.2', '^~\\&'], ['MSH.3', 'LAB'],
+  ])('%s is the first value that is not blank: %s', (path, value) => {
+    expect(message.find(path)).toBe(value);
+  });
+
+  it.each(['PID.3[1].1', 'PID.3[2].1', 'PID.3[9].1', 'OBX[1].5.1', 'OBX[4].5.1', 'PID.3.9', 'PID.30.1', 'NK1.2.1', 'PID'])('%s has none', (path) => {
+    expect(message.find(path)).toBeUndefined();
+  });
+
+  it('refuses what is no path', () => {
+    expect(() => message.find('nope')).toThrow('Invalid HL7 path');
+  });
+});
+
 describe('getRaw', () => {
   const RAW = 'MSH|^~\\&|APP^1.2.3^ISO|B|C|D|20260101||ADT^A01|1|P|2.5\rPID|1||111^^^MRN~222^^^SSN||DOE^JOHN^Q&X';
 

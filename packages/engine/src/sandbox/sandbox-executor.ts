@@ -129,6 +129,7 @@ function hl7Op(state: HostBridgeState, op: string, args: readonly unknown[]): un
   const proxy = getHl7(state, args[0]);
   switch (op) {
     case 'hl7.get': return proxy.get(str(args[1]));
+    case 'hl7.find': return proxy.find(str(args[1]));
     case 'hl7.getRaw': return proxy.getRaw(str(args[1]));
     case 'hl7.getText': return proxy.getText(str(args[1]));
     case 'hl7.set': proxy.set(str(args[1]), str(args[2])); return undefined;
@@ -570,6 +571,7 @@ ${SCRIPT_HELPERS_SRC}
       __hl7Proxy: true,
       __handle: handle,
       get: function (p) { return dispatch('hl7.get', handle, text(p)); },
+      find: function (p) { return dispatch('hl7.find', handle, text(p)); },
       getRaw: function (p) { return dispatch('hl7.getRaw', handle, text(p)); },
       getText: function (p) { return dispatch('hl7.getText', handle, text(p)); },
       set: function (p, v) { dispatch('hl7.set', handle, text(p), text(v)); },

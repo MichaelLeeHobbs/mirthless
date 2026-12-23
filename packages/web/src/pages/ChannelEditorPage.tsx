@@ -20,7 +20,7 @@ import Tooltip from '@mui/material/Tooltip';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SaveIcon from '@mui/icons-material/Save';
 import HistoryIcon from '@mui/icons-material/History';
-import { type CreateChannelInput, type ScriptLanguageCode, type UpdateChannelInput } from '@galvanigraph/core-models';
+import { type CreateChannelInput, type MapperTargetMap, type ScriptLanguageCode, type TextReplacement, type UpdateChannelInput } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { useChannel, useCreateChannel, useUpdateChannel, type ChannelDetail } from '../hooks/use-channels.js';
 import { useNewChannelGroups } from '../hooks/use-new-channel-groups.js';
@@ -107,7 +107,8 @@ function stepFromApi(s: ApiTransformerStep): TransformerStepFormValues {
     sourceField: s.sourceField ?? '',
     targetField: s.targetField ?? '',
     defaultValue: s.defaultValue ?? '',
-    mapping: s.mapping ?? '',
+    targetMap: (s.targetMap as MapperTargetMap | null) ?? 'CHANNEL',
+    replacements: s.replacements ?? [],
   };
 }
 
@@ -446,7 +447,8 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     sourceField: string | null;
     targetField: string | null;
     defaultValue: string | null;
-    mapping: string | null;
+    targetMap: MapperTargetMap | null;
+    replacements: readonly TextReplacement[] | null;
   }> => {
     return steps.map((s) => ({
       enabled: s.enabled,
@@ -457,7 +459,8 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
       sourceField: s.sourceField || null,
       targetField: s.targetField || null,
       defaultValue: s.defaultValue || null,
-      mapping: s.mapping || null,
+      targetMap: s.type === 'MAPPER' ? s.targetMap : null,
+      replacements: s.replacements.length > 0 ? s.replacements : null,
     }));
   };
 

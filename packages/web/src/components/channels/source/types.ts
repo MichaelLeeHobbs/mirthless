@@ -1,5 +1,5 @@
 import type { Control, FieldErrors } from 'react-hook-form';
-import type { ScriptLanguageCode } from '@galvanigraph/core-models';
+import type { MapperTargetMap, ScriptLanguageCode, TextReplacement } from '@galvanigraph/core-models';
 import { NEW_SCRIPT_LANGUAGE } from '../../../lib/script-language.js';
 import type { ChannelFormData } from '../../../pages/ChannelEditorPage.js';
 import type { DestinationFormValues } from '../destinations/types.js';
@@ -34,7 +34,8 @@ export interface TransformerStepFormValues {
   readonly sourceField: string;
   readonly targetField: string;
   readonly defaultValue: string;
-  readonly mapping: string;
+  readonly targetMap: MapperTargetMap;
+  readonly replacements: readonly TextReplacement[];
 }
 
 export interface TransformerFormValues {
@@ -83,7 +84,8 @@ export function createDefaultTransformerStep(): TransformerStepFormValues {
     sourceField: '',
     targetField: '',
     defaultValue: '',
-    mapping: '',
+    targetMap: 'CHANNEL',
+    replacements: [],
   };
 }
 

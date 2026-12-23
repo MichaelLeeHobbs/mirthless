@@ -25,7 +25,7 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-KND-03 | The system shall run the preprocessors on the text as received, before it is parsed, so that a preprocessor can repair text that would not parse. | P1 | Test | Proposed |
 | SCR-KND-04 | The system shall run the global and the channel's deploy script at each deploy and undeploy script at each undeploy; a deploy script that fails shall fail the deploy, and an undeploy script that fails shall be logged as an error and shall not stop the undeploy. | P1 | Test | Proposed |
 | SCR-KND-05 | The system shall let a person build a filter rule without code by choosing a field, a condition (equals, does not equal, contains, does not contain, exists, does not exist, starts with, ends with, matches a pattern) and values, and join rules with and or or. | P1 | Test | Proposed |
-| SCR-KND-06 | The system shall run Mapper transformer steps, which copy one field, with an optional default value, into a message field or a map variable without code. | P1 | Test | Proposed |
+| SCR-KND-06 | The system shall run Mapper transformer steps, which put one field of the message, or a default value when it is empty, in a map variable without code, after an ordered list of regular expression replacements. | P1 | Test | Proposed |
 | SCR-KND-07 | The system shall run Message Builder transformer steps, which write a value with an optional default into a field of the message without code. | P1 | Test | Proposed |
 | SCR-KND-08 | The system shall let a filter rule or transformer step be repeated over each occurrence of a repeating segment, element or array without code. | P2 | Test | Proposed |
 | SCR-KND-09 | The system shall run transformer steps that apply an XSLT 1.0 style sheet to an XML message. | P3 | Test | Proposed |
@@ -36,7 +36,7 @@ What people can write inside a channel and what the system promises about it: la
 - SCR-KND-03: source: docs/design/02-engine.md "Pipeline Flow"; docs/design/04-transformer-sandbox.md "Script Execution Contexts" (the preprocessor gets the raw string). Conflict: ROADMAP "Remaining for v1.0" ticks off rejecting malformed messages at the source, and the code refuses text that does not parse before any preprocessor runs; the design intent kept.
 - SCR-KND-04: source: D-229; docs/design/04-transformer-sandbox.md "Script Execution Contexts". A failing undeploy script is logged and the teardown carries on (code).
 - SCR-KND-05: source: docs/user/capabilities.md "Rule Builder filter rules" (Yes); D-207; the condition list is from code.
-- SCR-KND-06: source: docs/user/capabilities.md "Mapper transformer steps" (No); ROADMAP "Remaining for v1.0"; D-207; #172. P1 although planned, because it is migration parity.
+- SCR-KND-06: source: D-520; #800; docs/user/capabilities.md "Mapper transformer steps". Writing to a field of the message is SCR-KND-07, as in Mirth.
 - SCR-KND-07: source: docs/design/13-non-connector-gap-analysis.md section 3 (three step types); the importer maps Mirth's step and the editor offers it (code). Today the editor's step of this name holds a script, an imported one has none and is skipped with no warning, against D-207.
 - SCR-KND-08: source: docs/user/capabilities.md "Iterator, XSLT and External Script steps" (No); ROADMAP N11.
 - SCR-KND-09: source: the same capability row; ROADMAP N11. XSLT 1.0 is the drafter's assumption.

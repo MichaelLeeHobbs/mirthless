@@ -9,6 +9,8 @@ const SANDBOX_BASE = `
 interface Hl7MessageProxy {
   /** Get the first value at an HL7 path (e.g., "MSH.9.1", "PID.3"). */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the segments and repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Get everything at an HL7 path as encoded: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
   /** Get the decoded text at an HL7 path (escape sequences resolved). */
@@ -48,6 +50,8 @@ interface Hl7Segment {
   readonly name: string;
   /** Get the first value at a path, as encoded. */
   get(path: string): string | undefined;
+  /** Get the first value that is not blank among the repetitions the path does not number, a component with its subcomponents. */
+  find(path: string): string | undefined;
   /** Get everything at a path as encoded: the whole field, repetition or component. */
   getRaw(path: string): string | undefined;
   /** Get the decoded text at a path (escape sequences resolved). */
@@ -69,6 +73,7 @@ interface Hl7Segment {
 /** One repetition of a field. Its paths are those of the field: repetition.get("PID.3.5"). */
 interface Hl7Repetition {
   get(path: string): string | undefined;
+  find(path: string): string | undefined;
   getRaw(path: string): string | undefined;
   getText(path: string): string | undefined;
   set(path: string, value: string | number): void;

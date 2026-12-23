@@ -20,7 +20,7 @@ function channel(overrides: Partial<ChannelDetail> = {}): ChannelDetail {
 
 type Step = ChannelDetail['transformers'][number]['steps'][number];
 function step(name: string, script: string, language: 'TYPESCRIPT' | 'JAVASCRIPT' = 'TYPESCRIPT', enabled = true): Step {
-  return { id: name, sequenceNumber: 0, enabled, name, type: 'JAVASCRIPT', script, language, sourceField: null, targetField: null, defaultValue: null, mapping: null } as Step;
+  return { id: name, sequenceNumber: 0, enabled, name, type: 'JAVASCRIPT', script, language, sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null } as Step;
 }
 function sourceTransformer(steps: Step[]): Partial<ChannelDetail> {
   return { transformers: [{ id: 't', connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null, steps }] } as Partial<ChannelDetail>;
