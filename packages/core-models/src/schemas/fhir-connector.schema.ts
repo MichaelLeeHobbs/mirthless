@@ -8,7 +8,7 @@ import {
   MAX_TIMER_DELAY_MS,
   destinationCommonProperties,
 } from './connector-property-fields.js';
-import { headerMapSchema } from './http-connector.schema.js';
+import { headerMapSchema, maxResponseBytesSchema } from './http-connector.schema.js';
 
 export const FHIR_METHODS = ['POST', 'PUT'] as const;
 export const FHIR_AUTH_TYPES = ['NONE', 'BASIC', 'BEARER', 'API_KEY'] as const;
@@ -39,6 +39,7 @@ export const fhirDestinationObjectSchema = z.strictObject({
   format: z.enum(FHIR_FORMATS).default('json'),
   /** Milliseconds; 0 would fail every send at once. */
   timeout: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
+  maxResponseBytes: maxResponseBytesSchema,
   headers: headerMapSchema.default({}),
   ...destinationCommonProperties,
 });

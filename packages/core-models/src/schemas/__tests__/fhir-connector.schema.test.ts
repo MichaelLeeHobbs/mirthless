@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { fhirDestinationPropertiesSchema } from '../fhir-connector.schema.js';
 
-const DEFAULTS = { resourceType: 'Patient', method: 'POST', authType: 'NONE', format: 'json', timeout: 30_000, headers: {} };
+const DEFAULTS = { resourceType: 'Patient', method: 'POST', authType: 'NONE', format: 'json', timeout: 30_000, maxResponseBytes: 52_428_800, headers: {} };
 
 describe('fhirDestinationPropertiesSchema', () => {
   it('needs a base URL and fills the defaults', () => {
@@ -13,13 +13,13 @@ describe('fhirDestinationPropertiesSchema', () => {
     expect(fhirDestinationPropertiesSchema.safeParse({ baseUrl: 'https://${host}:${port}/r4' }).success).toBe(true);
   });
 
-  // FHIR_DEST_DEFAULTS since 349a666 (2026-07-12), a base URL filled.
-  it('accepts what the editor saves', () => {
+  // FHIR_DEST_DEFAULTS from 349a666 (2026-07-12) to D-474, a base URL filled.
+  it('accepts what the editor saved before there was a limit of the answer', () => {
     const saved = {
       baseUrl: 'https://fhir.example/r4', resourceType: 'Patient', method: 'POST', authType: 'NONE', authUsername: '', authPassword: '',
       authToken: '', authHeaderName: '', authApiKey: '', format: 'json', timeout: 30000, headers: {},
     };
-    expect(fhirDestinationPropertiesSchema.parse(saved)).toEqual(saved);
+    expect(fhirDestinationPropertiesSchema.parse(saved)).toEqual({ ...saved, maxResponseBytes: 52_428_800 });
   });
 
   // From 45fad27 (2026-03-01) to 349a666 (2026-07-12) the form saved headers as `Name: value` lines.
@@ -57,6 +57,8 @@ describe('fhirDestinationPropertiesSchema', () => {
     ['method', 'PATCH'],
     ['authType', 'OAUTH'],
     ['format', 'turtle'],
+    ['maxResponseBytes', 0],
+    ['maxResponseBytes', 268_435_457],
     ['timeout', 0],
     ['timeout', 2_147_483_648],
     ['headers', { 'X-A': 1 }],

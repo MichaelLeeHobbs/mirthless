@@ -115,7 +115,7 @@ const scriptedDetail = {
   }],
 };
 
-/** An HTTP source that keeps binary bodies (#335). */
+/** An HTTP source that keeps binary bodies (#335), to an HTTP and a FHIR destination (#561). */
 const httpDetail = {
   ...channelDetail,
   id: 'c4', name: 'FHIR Patient Sync', inboundDataType: 'JSON', outboundDataType: 'FHIR', sourceConnectorType: 'HTTP',
@@ -123,6 +123,12 @@ const httpDetail = {
     host: '0.0.0.0', port: 8080, path: '/fhir/patient', method: 'POST', responseStatusCode: 200, responseContentType: 'application/json',
     errorStatusCode: 500, maxBodyBytes: 52428800, bodyCharset: 'base64', scheme: 'HTTP', tls: { serverCertId: '', caCertId: '', requireClientCert: false },
   },
+  destinations: [
+    { ...channelDetail.destinations[0], name: 'To Partner API', connectorType: 'HTTP',
+      properties: { url: 'http://api.example.test/in', method: 'POST', headers: {}, contentType: 'application/json', responseTimeout: 30000, maxResponseBytes: 52428800, scheme: 'HTTP', tls: { caCertId: '', clientCertId: '', rejectUnauthorized: true } } },
+    { ...channelDetail.destinations[0], id: 'd2', metaDataId: 2, name: 'To FHIR Store', connectorType: 'FHIR',
+      properties: { baseUrl: 'https://fhir.example.test/r4', resourceType: 'Patient', method: 'POST', authType: 'NONE', format: 'json', timeout: 30000, maxResponseBytes: 52428800, headers: {} } },
+  ],
 };
 
 /** A DICOM Listener forwarding to a PACS, for the DICOM connector forms (#154, #313). */
