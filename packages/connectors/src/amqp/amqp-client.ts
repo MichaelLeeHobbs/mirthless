@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 import { checkServerIdentity } from 'node:tls';
 import { connect, type Channel, type ChannelModel, type ConfirmChannel, type ConsumeMessage, type Options, type SocketOptions } from 'amqplib';
 import { isPlainObject, settleWithin } from '@galvanigraph/core-util';
+import { RefusedError } from '../base.js';
 import { STOP_CLOSE_MS } from '../client-lifecycle.js';
 import { TimeoutError } from '../timeout.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
@@ -288,7 +289,7 @@ export const createAmqpPublisher: AmqpPublisherFactory = async (config) => {
             // it gives the reason after that, in the same turn.
             queueMicrotask(() => { reject(closedBy ?? (err instanceof Error ? err : new Error('Broker did not confirm the message (nack)'))); });
           } else if (returned.delete(message.messageId)) {
-            reject(new Error(`No queue is bound to exchange "${message.exchange}" with routing key "${message.routingKey}"; the broker returned the message`));
+            reject(new RefusedError(`No queue is bound to exchange "${message.exchange}" with routing key "${message.routingKey}"; the broker returned the message`));
           } else {
             resolve();
           }

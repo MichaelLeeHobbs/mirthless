@@ -177,6 +177,7 @@ interface ConnectorMessage {
 interface ConnectorResponse {
   readonly status: 'SENT' | 'ERROR'; readonly content: string; readonly errorMessage?: string;
   readonly charsetError?: string;                         // why `content` could not be read as it was sent
+  readonly answered?: true;                               // of an ERROR without content: the partner did answer (CPI-DST-22)
   readonly mapChanges?: MessageMapChanges;                 // what its script changed in the maps
   readonly retryable?: boolean;                           // planned (CPI-DST-14)
   readonly metadata?: Readonly<Record<string, unknown>>;  // planned (CPI-DST-17)
@@ -210,6 +211,7 @@ interface DestinationConnectorRuntime extends ConnectorLifecycle {
 | CPI-DST-19 | No two messages shall have the same `deliveryId`, also after a database restore or on another server. | P2 | Test | Proposed |
 | CPI-DST-20 | `send` shall settle within the CONN-DST-12 limit, and the engine shall not abort it sooner unless the channel is halted, whether the send is direct, from the queue or by crash recovery. | P1 | Test | Proposed |
 | CPI-DST-21 | A destination that decodes an answer to text shall, on an answer it cannot decode as it was sent, set `charsetError` in its response to a reason that holds none of the answer, and otherwise leave it out. | P1 | Test | Proposed |
+| CPI-DST-22 | A destination shall set `answered` in an ERROR response without content when it knows that the partner answered the message, and otherwise leave it out. | P1 | Test | Proposed |
 
 - CPI-DST-01: source: D-266 ("report SENT only when the broker has the message"), `classifyAckResponse` in `tcp-mllp/ack-builder.ts`, `redirect.ts`, docs/user/connector-reference.md "TCP_MLLP: what it does" and "HTTP: what it does", `channel/channel-dispatcher.ts`. Today the DICOM sender never reads the C-STORE response status (#410).
 - CPI-DST-02: source: AGENTS.md "Messages must never be silently lost" and "Fail safe, not silent". Conflict: `smtp/smtp-dispatcher.ts` reports SENT when at least one recipient was accepted, because a retry would mail the accepted ones twice; the no-silent-loss side is kept.
@@ -232,6 +234,7 @@ interface DestinationConnectorRuntime extends ConnectorLifecycle {
 - CPI-DST-19: source: srs-debate 2026-11-24, finding C14 (Domain).
 - CPI-DST-20: source: srs-debate 2026-11-24, finding C18 (Scope 3). Replaces CPI-DST-07: when this row is accepted, that row becomes Superseded by CPI-DST-20.
 - CPI-DST-21: source: #722, D-514; CPI-SRC-19 is the same for a source. What the engine does with it is CONN-DST-17.
+- CPI-DST-22: source: #763, D-557, which lists the connectors that set it and those that never do. What the engine does with it is CONN-DST-18. Not met yet where a library's error is not told from a lost connection: Database, SFTP, Kafka, SMTP and part of AMQP (#768).
 
 ## Configuration (CFG)
 

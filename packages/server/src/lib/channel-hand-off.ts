@@ -86,7 +86,7 @@ function asSent({ to, outcome }: Earlier): DestinationResponse {
     case 'DELIVERED':
       return { status: 'SENT', content: `messageId=${id}` };
     case 'FAILED':
-      return { status: 'ERROR', content: '', errorMessage: `Target channel ${to.channelId} recorded message ${id}, from a send a server stop interrupted, with an ERROR status`, final: true };
+      return { status: 'ERROR', content: '', errorMessage: `Target channel ${to.channelId} recorded message ${id}, from a send a server stop interrupted, with an ERROR status`, final: true, answered: true };
     case 'UNFINISHED':
       return { status: 'ERROR', content: '', errorMessage: `Target channel ${to.channelId} has not finished message ${id}, which an earlier send of this message made there, so it was not sent a second time` };
   }
