@@ -90,7 +90,7 @@ Both `cert` and `key` are mandatory. A TCP/MLLP source whose `tls` object lacks 
 
 ### Dispatchers (client side): `TlsClientOptions`
 
-Applies to the **TCP/MLLP destination**, and to the HTTP, Kafka and AMQP connectors after the server has resolved their certificate ids. When `tls` is an object on a TCP/MLLP destination, the dispatcher connects over TLS (`tls.connect`); `tls: false` or no `tls` means plaintext. The client certificate is optional, but a `cert` without its `key`, or a `key` without its `cert`, fails the deploy with `TLS configuration is incomplete:` rather than connecting without it.
+Applies to the **TCP/MLLP destination**, and to the HTTP, Kafka and AMQP connectors after the server has resolved their certificate ids. EMAIL and SMTP take only `ca`, resolved the same way. When `tls` is an object on a TCP/MLLP destination, the dispatcher connects over TLS (`tls.connect`); `tls: false` or no `tls` means plaintext. The client certificate is optional, but a `cert` without its `key`, or a `key` without its `cert`, fails the deploy with `TLS configuration is incomplete:` rather than connecting without it.
 
 | Field | Type | Required | Default | Meaning |
 |-------|------|----------|---------|---------|
@@ -99,15 +99,19 @@ Applies to the **TCP/MLLP destination**, and to the HTTP, Kafka and AMQP connect
 | `ca` | string (PEM) | no | Node trust store | CA bundle to verify the server cert |
 | `rejectUnauthorized` | boolean | no | **`true`** | Verify the server cert against trusted CAs |
 
-> `rejectUnauthorized` defaults to **true** (certificate verification on), for TCP_MLLP and for the certificate-store connectors alike. Set it to `false` only for an explicit, audited exception, such as a self-signed test peer. Doing so in production defeats TLS's authentication guarantee.
+> `rejectUnauthorized` defaults to **true** (certificate verification on), for TCP_MLLP, HTTP, Kafka and AMQP alike. EMAIL and SMTP do not have it and refuse to deploy with it: store the CA of such a peer instead. Set it to `false` only for an explicit, audited exception, such as a self-signed test peer. Doing so in production defeats TLS's authentication guarantee.
 
 ### HTTP destination
 
 With `scheme: 'HTTPS'` the HTTP destination applies its resolved `tls` options: a private CA to trust, a client certificate for mutual TLS, and `rejectUnauthorized`. It then refuses to send to a URL that is not `https://`. Without that scheme, an `https://` URL is trusted by the Node runtime's trust store, and of the `tls` options only `rejectUnauthorized` counts.
 
+### EMAIL and SMTP
+
+They take a CA from the certificate store and no client certificate, and have no `rejectUnauthorized`: the check cannot be turned off. The certificate must be for the `host` the connector is set to.
+
 ### Connectors with a TLS switch but no certificate options
 
-DATABASE (`tls: true`) verifies the server certificate against the system's trusted CAs, checks that it is for the `host` the connector is set to, and has no option to add a CA or a client certificate. FHIR and alert email use the Node runtime's trust store. To trust a private CA for these, give it to the runtime (for example `NODE_EXTRA_CA_CERTS`). SMTP and EMAIL take a CA from the certificate store and no client certificate, and have no `rejectUnauthorized`: the check cannot be turned off.
+DATABASE (`tls: true`) verifies the server certificate against the system's trusted CAs, checks that it is for the `host` the connector is set to, and has no option to add a CA or a client certificate. FHIR and alert email use the Node runtime's trust store. To trust a private CA for these, give it to the runtime (for example `NODE_EXTRA_CA_CERTS`).
 
 ### Connectors without TLS options today
 

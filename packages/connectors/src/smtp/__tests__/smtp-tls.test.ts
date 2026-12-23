@@ -37,6 +37,13 @@ describe('the connection of an SMTP destination', () => {
     expect(saidIn(false).filter((line) => /AUTH|K\+/.test(line))).toEqual([]);
   });
 
+  it('sends neither the password nor the email when STARTTLS is required and the server does not offer it', async () => {
+    const sent = await send({}, { requireTLS: true });
+
+    expect(sent.error?.message).toMatch(/STARTTLS/);
+    expect((server?.heard ?? []).filter(({ line }) => /AUTH|K\+/.test(line))).toEqual([]);
+  });
+
   it('refuses a certificate of a CA it does not know, and never sends the password', async () => {
     const sent = await send({ offersStarttls: true }, {});
 

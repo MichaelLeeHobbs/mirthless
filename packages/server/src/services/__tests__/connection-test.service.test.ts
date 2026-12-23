@@ -714,7 +714,7 @@ describe('ConnectionTestService', () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.success).toBe(true);
-      expect(result.value.message).toContain('imap.example.com:993');
+      expect(result.value.message).toBe('Connected to imap.example.com:993. TLS and the sign-in are not tested');
     });
 
     it('returns failure when IMAP TCP connection fails', async () => {

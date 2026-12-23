@@ -692,7 +692,7 @@ A stop or a pause waits for the email in hand, marks, deletes or moves it, and t
 
 `secure` is on by default and connects with IMAP over TLS (port 993). With it off, usually on port 143, the connection is upgraded with STARTTLS before the sign-in if the server offers that. If it does not, or someone on the network removes the offer, the mailbox password and the emails travel in plaintext. Turn `requireTLS` on to prevent that: the source then does not sign in without the upgrade, each poll fails, and the log and the `SOURCE_CONNECTOR` alert say why.
 
-In both cases the server's certificate is checked, and there is no setting that turns the check off. A server whose certificate a private CA signed needs that CA in `tls.caCertId`, from the certificate store. For a self-signed certificate, store the certificate itself as a CA and pick that. The CA takes the place of the public ones for this connection. At deploy the server replaces the ID with PEM and refuses to deploy if the certificate is missing.
+In both cases the server's certificate is checked, and there is no setting that turns the check off. A server whose certificate a private CA signed needs that CA in `tls.caCertId`, from the certificate store. For a self-signed certificate, store the certificate itself as a CA and pick that. The certificate must be for the `host` as you set it, or the connection fails. The CA takes the place of the public ones for this connection. At deploy the server replaces the ID with PEM and refuses to deploy if the certificate is missing.
 
 ### EMAIL as a source
 
@@ -733,7 +733,7 @@ The send is SENT only when the mail server accepted every recipient. When it ref
 
 `secure` connects with implicit TLS, usually on port 465. `requireTLS` makes the connection upgrade with STARTTLS, usually on port 587, and fails if the server cannot. Both are off by default, and with both off the email can travel in plaintext if the server offers no encryption. For PHI, turn one of them on.
 
-With both off, STARTTLS is still used when the server offers it. The server's certificate is checked however TLS starts, and there is no setting that turns the check off. A server whose certificate a private CA signed needs that CA in `tls.caCertId`, from the certificate store; for a self-signed one, store the certificate itself as a CA. The CA takes the place of the public ones for this connection. A missing certificate refuses to deploy.
+With both off, STARTTLS is still used when the server offers it. The server's certificate is checked however TLS starts, and there is no setting that turns the check off. A server whose certificate a private CA signed needs that CA in `tls.caCertId`, from the certificate store; for a self-signed one, store the certificate itself as a CA. The certificate must be for the `host` as you set it, or the connection fails. The CA takes the place of the public ones for this connection. A missing certificate refuses to deploy.
 
 ### SMTP as a destination
 

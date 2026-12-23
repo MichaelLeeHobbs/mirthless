@@ -357,6 +357,11 @@ async function testFile(directory: string, access: number): Promise<ConnectionTe
   }
 }
 
+async function testEmail(server: Server): Promise<ConnectionTestResult> {
+  const result = await testTcpConnect(server);
+  return result.success ? { ...result, message: `${result.message}. TLS and the sign-in are not tested` } : result;
+}
+
 async function testDatabase(settings: z.output<typeof SOURCE_SCHEMAS.DATABASE> | z.output<typeof DEST_SCHEMAS.DATABASE>): Promise<ConnectionTestResult> {
   const { host, database } = settings;
   const { vendor, port } = databaseTarget(settings);
@@ -523,7 +528,7 @@ const SOURCE_TESTERS: Readonly<Record<SourceConnectorType, Tester>> = {
   JAVASCRIPT: tester(SOURCE_SCHEMAS.JAVASCRIPT, testJavascript),
   CHANNEL: tester(SOURCE_SCHEMAS.CHANNEL, testChannel),
   DICOM: tester(SOURCE_SCHEMAS.DICOM, testListener),
-  EMAIL: tester(SOURCE_SCHEMAS.EMAIL, testTcpConnect),
+  EMAIL: tester(SOURCE_SCHEMAS.EMAIL, testEmail),
   SFTP: tester(SOURCE_SCHEMAS.SFTP, (s) => testSftp('SOURCE', s)),
   KAFKA: tester(SOURCE_SCHEMAS.KAFKA, testKafka),
   AMQP: tester(SOURCE_SCHEMAS.AMQP, (s, resolved) => testAmqp(s, resolved, { queue: s.queue })),
