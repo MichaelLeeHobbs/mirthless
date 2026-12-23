@@ -22,6 +22,8 @@ interface Hl7MessageProxy {
   readonly messageControlId: string;
   /** Count of repeating segments by name (e.g., "OBX"). */
   getSegmentCount(name: string): number;
+  /** Count of a field's repetitions (e.g., "PID.3"), over every segment the path does not number. An empty field has one. */
+  getRepetitionCount(path: string): number;
   /** Get raw segment string by name and optional repeat index. */
   getSegmentString(name: string, index?: number): string | undefined;
 }

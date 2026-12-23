@@ -90,26 +90,39 @@ export class Hl7Message {
   /**
    * The first value that is not blank in the segments and repetitions the path does not number, as
    * encoded: `OBX.5.1` goes through every OBX, `OBX[2].5.1` through one. A component is whole,
-   * with its subcomponents.
+   * with its subcomponents. A repetition with a number, of a segment without one, is counted over all of them.
    */
   find(path: string): string | undefined {
     const p = parsePath(path, false);
     const only = numbered(path);
     if (p.field === undefined) return undefined;
-    const segments = this.segments.filter((segment) => segment['0'] === p.segment);
-    for (const segment of only.segment ? segments.slice(p.segmentIndex - 1, p.segmentIndex) : segments) {
-      const value = this.valuesOf(segment, p.field, p, only.repetition).find((text) => text !== undefined && text.trim() !== '');
-      if (value !== undefined) return value;
-    }
-    return undefined;
+    const values = this.segmentsAt(p, only.segment).flatMap((segment) => this.valuesOf(segment, p.field!, p));
+    const named = only.repetition ? values.slice(p.fieldRepetition! - 1, p.fieldRepetition) : values;
+    return named.find((text) => text !== undefined && text.trim() !== '');
   }
 
-  private valuesOf(segment: SegmentData, field: number, p: Hl7Path, oneRepetition: boolean): ReadonlyArray<string | undefined> {
-    const repetitions = segment[String(field)] as Record<string, Record<string, Record<string, string>>> | undefined;
-    if (!repetitions) return [];
+  /**
+   * How many repetitions the field has, in every segment the path does not number. A field that is
+   * there but empty has one, and one past the end of its segment none.
+   */
+  getRepetitionCount(path: string): number {
+    const p = parsePath(path, false);
+    if (p.field === undefined) throw new Error(`"${path}" names no field`);
+    return this.segmentsAt(p, numbered(path).segment).reduce((count, segment) => count + this.valuesOf(segment, p.field!, p).length, 0);
+  }
+
+  private segmentsAt(p: Hl7Path, one: boolean): readonly SegmentData[] {
+    const segments = this.segments.filter((segment) => segment['0'] === p.segment);
+    return one ? segments.slice(p.segmentIndex - 1, p.segmentIndex) : segments;
+  }
+
+  /** The value in each repetition of a field. */
+  private valuesOf(segment: SegmentData, field: number, p: Hl7Path): ReadonlyArray<string | undefined> {
+    if (field > numericKeys(segment).reduce((max, key) => Math.max(max, key), 0)) return [];
+    const repetitions = (segment[String(field)] ?? {}) as Record<string, Record<string, Record<string, string>>>;
     if (p.segment === 'MSH' && field <= 2) return [asString(repetitions)];
-    const keys = oneRepetition ? [p.fieldRepetition ?? 1] : numericKeys(repetitions);
-    return keys.map((key) => {
+    const count = numericKeys(repetitions).reduce((max, key) => Math.max(max, key), 1);
+    return Array.from({ length: count }, (_, at) => at + 1).map((key) => {
       const component = repetitions[String(key)]?.[String(p.component ?? 1)];
       if (!component) return undefined;
       return p.subComponent === undefined ? serializeSubComponents(component, this._encoding) : component[String(p.subComponent)];
