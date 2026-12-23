@@ -46,7 +46,7 @@ How message content in each format is read, shown to scripts, changed, written, 
 - DATA-HL7-04: source: #344 properties 2 and 3; D-224; #415 (D-483: trailing empty parts are kept); D-657 (which later line is a header, and the corpus and random messages that prove it): each common message type, versions 2.1 to 2.8, non-default delimiters, every escape, malformed input real senders produce.
 - DATA-HL7-05: source: D-218; #194, decided 2026-11-25 (D-392), which narrowed the hex escapes from "the character set MSH-18 names" to the rows it cites; #191 and D-658 (`\.br\`, and why a line feed is written as `\X0A\`); docs/user/scripting-api.md "HL7 helpers".
 - DATA-HL7-06: source: #190; D-658 (`isNull` and `setNull`); docs/user/scripting-api.md "HL7 helpers".
-- DATA-HL7-07: source: #189; docs/progress/ROADMAP.md V10. An alert when a feed starts producing warnings (#189) belongs to the Monitoring area.
+- DATA-HL7-07: source: #189; D-691 recommends against it: nobody would act on the warnings, and the one case that did harm is an error since D-690; docs/progress/ROADMAP.md V10. An alert when a feed starts producing warnings (#189) belongs to the Monitoring area.
 - DATA-HL7-08: source: docs/user/capabilities.md "Validate HL7 against a conformance profile" (No); docs/progress/ROADMAP.md V10.
 - DATA-HL7-09: source: #194, decided 2026-11-25 (D-392); docs/user/scripting-api.md "HL7 helpers". HL7 leaves what the hex digits mean to sender and receiver, and MSH-18 has no value for code points, so only the channel can say it. Two-digit escapes stay with DATA-HL7-11. Three details came from building it (#490), not from the decision's words: the UTF-8 exception is judged for each escape, any escape made only of `0D` and `0A` stays line breaks (the decision named `\X0D0A\`), and a surrogate pair is joined before the exception, since a quarter of surrogate halves are also valid UTF-8. DATA-CHR-02 still holds with the setting on: no escape is replaced, a run of code-point escapes that would leave half a surrogate pair is kept as written, and the stored message keeps every escape.
 - DATA-HL7-10: source: #194, decided 2026-11-25 (D-392). HAPI and the libraries built from it write a carriage return as `\X000d\`.
@@ -71,12 +71,12 @@ How message content in each format is read, shown to scripts, changed, written, 
 | DATA-BAT-01 | With batch processing on, the system shall turn an HL7 v2 batch into one message per MSH, in file order, dropping only the FHS, BHS, BTS and FTS segments, and shall refuse the whole batch when any other segment comes before the first MSH. | P1 | Test | Proposed |
 | DATA-BAT-02 | The system shall process every message of a batch even when one fails, and shall then report an error, never a success, to the batch's source. | P1 | Test | Proposed |
 | DATA-BAT-03 | With batch processing on, the system shall turn delimited text into one message per row and an X12 interchange into one message per transaction set, each keeping its envelope's identifiers readable; on a data type it cannot split, the channel shall refuse to deploy. | P2 | Test | Proposed |
-| DATA-BAT-04 | The memory the system uses to read an HL7 v2 batch file should depend on the largest message in it and not on the size of the file, while messages keep file order and a failure partway leaves a record of which messages were processed. | P3 | Analysis | Proposed |
+| DATA-BAT-04 | Splitting an HL7 v2 batch whose messages are processed one at a time shall take memory that depends on its largest message and not on the size of the batch, beside the text of the batch itself. | P3 | Test | Proposed |
 
 - DATA-BAT-01: source: docs/user/capabilities.md "Split an HL7 v2 batch into messages" (Yes); D-254. The refusal is in the splitter's tests.
 - DATA-BAT-02: source: D-254. Conflict: docs/design/02-engine.md "Batch response aggregation" answers with the last or first failed message's response, or an HL7 batch acknowledgement; D-254 (later) kept.
 - DATA-BAT-03: source: docs/progress/ROADMAP.md S19 ("Process Batch per row", not yet) and S20 ("X12 batch splitting", not yet); docs/design/17-remaining-migration-gaps.md (option 1, one row one message); D-254 (batch on another data type refuses to deploy). The X12 unit, one transaction set, is assumed.
-- DATA-BAT-04: source: #192 (parked until peak memory is measured and a target set).
+- DATA-BAT-04: source: #192, measured and built in D-659, which also says why the file is still read whole. What a failure partway leaves is PIPE-BAT-03 (#921).
 
 ## XML and JSON (DOC)
 

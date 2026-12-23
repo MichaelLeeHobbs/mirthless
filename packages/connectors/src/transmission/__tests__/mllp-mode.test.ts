@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { UnsendableError } from '../../base.js';
 import { wrapMllp, MllpParser, DEFAULT_MAX_FRAME_BYTES, framingFromHex } from '../mllp-mode.js';
 
 const VT = 0x0B;
@@ -308,5 +309,38 @@ describe('MllpParser chunking', () => {
     parser.parse(Buffer.concat([Buffer.from([VT_B]), Buffer.alloc(60, 0x41)]));
     expect(() => parser.parse(Buffer.alloc(60, 0x41))).toThrow(/maximum size/);
     expect(parser.parse(frame('MSH|ok'))).toEqual(['MSH|ok']);
+  });
+});
+
+describe('wrapMllp of a message that holds the end bytes of a frame', () => {
+  it.each([
+    ['MLLP, inside a field', 'OBX|1|TX|X||one\x1c\rtwo', undefined],
+    ['MLLP, inside and at the end', 'one\x1c\rtwo\x1c\r', undefined],
+    ['bytes of its own', 'one\x03two', framingFromHex('02', '03')],
+    ['bytes that it holds only together with those of the frame', 'one\x1c\r', framingFromHex('0B', '1C0D1C0D')],
+    ['at its end, where no start bytes tell the rest from another message', 'one\x1c\r', framingFromHex('', '1C0D')],
+  ])('refuses it: %s', (_name, message, framing) => {
+    expect(() => wrapMllp(message, 'utf-8', framing)).toThrow(UnsendableError);
+  });
+
+  it.each([
+    ['only at its end, where nothing is lost', 'PID|1\x1c\r'],
+    ['several times, only at its end', 'PID|1\x1c\r\x1c\r'],
+    ['at its end, with the line end of a file after them', 'PID|1\x1c\r\r\n \n'],
+    ['only the first of them', 'one\x1ctwo\x1c'],
+    ['only the start byte', 'one\x0btwo'],
+  ])('frames one that holds them %s', (_name, message) => {
+    expect(wrapMllp(message)).toEqual(Buffer.from(`\x0b${message}\x1c\r`));
+  });
+
+  it('does not take start bytes that hold them for a part of the message', () => {
+    expect(wrapMllp('one', 'utf-8', framingFromHex('1C0D', '1C0D'))).toEqual(Buffer.from('\x1c\rone\x1c\r'));
+  });
+
+  it('reads the bytes that are sent, not the characters', () => {
+    // U+1C0D is 0x0D 0x1C in UTF-16LE, and U+0D1C is 0x1C 0x0D.
+    expect(wrapMllp('a\u1c0db', 'utf16le')).toHaveLength(9);
+    expect(() => wrapMllp('a\u0d1cb', 'utf16le')).toThrow(UnsendableError);
+    expect(() => wrapMllp('ab\u0d1c', 'utf16le')).toThrow(UnsendableError);
   });
 });
