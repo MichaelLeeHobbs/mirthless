@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Navigate, useNavigate } from 'react-router';
+import { Navigate, useNavigate, useSearchParams } from 'react-router';
 import { useForm } from 'react-hook-form';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -12,6 +12,8 @@ import CircularProgress from '@mui/material/CircularProgress';
 import type { LoginInput } from '@galvanigraph/core-models';
 import { api } from '../api/client.js';
 import { useAuthStore } from '../stores/auth.store.js';
+import { SingleSignOnButton } from '../components/account/SingleSignOnButton.js';
+import { SingleSignOnNotice } from '../components/account/SingleSignOnNotice.js';
 
 interface LoginResponseData {
   readonly accessToken: string;
@@ -30,6 +32,7 @@ export function LoginPage(): ReactNode {
   const setAuth = useAuthStore((state) => state.setAuth);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
 
   const {
     register,
@@ -99,7 +102,7 @@ export function LoginPage(): ReactNode {
           </Typography>
         </Box>
 
-        {errorMessage ? <Alert severity="error">{errorMessage}</Alert> : null}
+        {errorMessage ? <Alert severity="error">{errorMessage}</Alert> : <SingleSignOnNotice why={searchParams.get('sso')} />}
 
         <Box
           component="form"
@@ -142,6 +145,8 @@ export function LoginPage(): ReactNode {
             {isSubmitting ? <CircularProgress size={24} color="inherit" /> : 'Sign In'}
           </Button>
         </Box>
+
+        <SingleSignOnButton onError={setErrorMessage} />
       </Paper>
     </Box>
   );

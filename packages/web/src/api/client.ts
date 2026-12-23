@@ -84,6 +84,13 @@ export async function refreshOrSignOut(): Promise<string | null> {
   return null;
 }
 
+/** After a single sign-on, which leaves the browser only the cookie of its new session. */
+export async function completeSignIn(): Promise<'signed-in' | 'refused' | 'unavailable'> {
+  const refreshed = await sharedRefresh();
+  if (typeof refreshed === 'string') return refreshed;
+  return refreshed.user ? 'signed-in' : 'unavailable';
+}
+
 /** The routes that answer 404 outside the caller's access. */
 export function isChannelPath(path: string): boolean {
   return /^\/channels\/[0-9a-f-]{36}(\/|\?|$)/i.test(path);

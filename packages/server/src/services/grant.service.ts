@@ -813,8 +813,8 @@ export class GrantService {
 
   /**
    * The target rule until the target's access ends, `users:write` included: whoever sets a
-   * password, or enables a user whose password they know, can sign in as them for that long
-   * (D-333). The caller holds the access lock.
+   * password, enables a user whose password they know, or links an identity, can sign in as
+   * them for that long (D-333, D-633). The caller holds the access lock.
    */
   static async assertCanManageToTheEnd(tx: AuditTransaction, actorId: string, targetId: string): Promise<void> {
     const ends = new Set((await assignmentsOf(tx, targetId)).filter((a) => a.live).map((a) => a.expiresAt));
@@ -827,7 +827,7 @@ export class GrantService {
     }
     if (missing.size > 0) {
       const names = [...missing].sort();
-      throw new ServiceError('FORBIDDEN', `You can only reset the password of, or enable, a user whose access ends no later than your own. Missing until it does: ${names.join(', ')}`, { missing: names });
+      throw new ServiceError('FORBIDDEN', `You can only reset the password of, enable, or link a single sign-on to a user whose access ends no later than your own. Missing until it does: ${names.join(', ')}`, { missing: names });
     }
   }
 
