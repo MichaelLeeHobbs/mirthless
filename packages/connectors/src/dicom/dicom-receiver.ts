@@ -17,6 +17,7 @@ import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-root
 import { retryUnlessWritten } from '../file/file-version.js';
 import { retryWhileInUse } from '../file-in-use.js';
 import { createDimseReceiver, DIMSE_SOURCE } from './dcmjs-dimse-adapter.js';
+import { moveToFreeName } from './image-copy.js';
 import { fileHash, resolveImage, withoutPath } from './image-path.js';
 import { PendingAssociations, pendingDirectory, type PendingAssociation } from './pending-associations.js';
 
@@ -490,7 +491,13 @@ export class DicomReceiver implements SourceConnectorRuntime {
     const { postAction, moveToDirectory } = this.config;
     if (postAction === DICOM_POST_ACTION.NONE) return null;
     try {
-      await this.deleteOrMove(await this.storedFile(filePath));
+      const copy = await this.deleteOrMove(await this.storedFile(filePath));
+      if (copy !== null) {
+        this.logger.info(
+          { ...context, file: fileHash(filePath), copy, directory: this.config.storageDir, moveToDirectory },
+          'DICOM file moved under the next free name, because an earlier copy of the image has its own',
+        );
+      }
       return null;
     } catch (err) {
       if (isMissing(err)) return null;
@@ -503,15 +510,21 @@ export class DicomReceiver implements SourceConnectorRuntime {
     }
   }
 
-  /** Once an image is gone, a new copy of it gets its name, and has a message of its own. */
-  private async deleteOrMove(file: string): Promise<void> {
+  /**
+   * Once an image is gone, a new copy of it gets its name, and has a message of its own. The number
+   * of the copy that a move made of it, or null when it kept its name.
+   */
+  private async deleteOrMove(file: string): Promise<number | null> {
     if (this.config.postAction === DICOM_POST_ACTION.DELETE) {
       await retryUnlessWritten(file, () => fs.unlink(file));
-      return;
+      return null;
     }
     const target = await resolveWithinRoots(this.config.moveToDirectory, this.config.roots);
     await fs.mkdir(target, { recursive: true });
-    await retryUnlessWritten(file, () => fs.rename(file, path.join(target, path.basename(file))));
+    if (target === path.dirname(file)) return null;
+    let copy: number | null = null;
+    await retryUnlessWritten(file, async () => { copy = await moveToFreeName(file, target); });
+    return copy;
   }
 
   /**

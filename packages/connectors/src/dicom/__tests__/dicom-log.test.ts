@@ -364,7 +364,7 @@ describe('the Listener, when it acts on a file after its message', () => {
 
   it.each<[string, Failing, string, string, () => Partial<DicomReceiverConfig>]>([
     ['it cannot be deleted', 'unlink', NAME, 'unlink failed: EBUSY', () => ({ postAction: 'DELETE' })],
-    ['it cannot be moved', 'rename', NAME, 'rename failed: EBUSY', MOVE],
+    ['it cannot be moved', 'unlink', NAME, 'unlink failed: EBUSY', MOVE],
     ['it cannot be resolved', 'realpath', NAME, `DICOM file ${HASH} could not be checked against FILE_CONNECTOR_ROOTS: realpath failed: EBUSY`, () => ({ postAction: 'DELETE' })],
     ['the directory it is moved to cannot be made, which the line names', 'mkdir', 'moved', 'mkdir failed: EBUSY <moved>', MOVE],
   ])('%s', async (_case, operation, text, errMsg, config) => {
@@ -374,6 +374,16 @@ describe('the Listener, when it acts on a file after its message', () => {
     expect(await store()).toBe(Status.Success);
 
     expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: errMsg.replace('<moved>', path.join(dir, 'moved')), directory: dir, file: HASH, messageId: 41, associationId: expect.stringMatching(/^assoc-/) as string, ...config() });
+  });
+
+  it('it is moved under another name, because an earlier copy has its own: the line says which', async () => {
+    await listen(async () => PROCESSED, MOVE());
+    await store();
+    await vi.waitFor(async () => { expect(await fs.readdir(path.join(dir, 'moved'))).toEqual([NAME]); });
+
+    await store();
+
+    expect(await line(/^DICOM file moved under the next free name/)).toMatchObject({ copy: 2, directory: dir, moveToDirectory: path.join(dir, 'moved'), file: HASH, messageId: 41 });
   });
 
   it('its directory cannot be made, after its queues have delivered: the alert names it', async () => {

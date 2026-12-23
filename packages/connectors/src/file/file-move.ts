@@ -1,8 +1,10 @@
 import * as fs from 'node:fs/promises';
 import { isMissing } from './file-roots.js';
 
-function nameTaken(from: string, to: string): Error {
-  return new Error(`"${to}" already exists, so "${from}" was not moved there`);
+export class NameTakenError extends Error {
+  constructor(from: string, to: string) {
+    super(`"${to}" already exists, so "${from}" was not moved there`);
+  }
 }
 
 /** Two names of one file, as a move that was cut off leaves it. One name reached by two paths (a folder mounted twice) has one link. */
@@ -21,18 +23,18 @@ async function checkThenRename(from: string, to: string): Promise<void> {
     if (isMissing(err)) return false;
     throw err;
   });
-  if (taken) throw nameTaken(from, to);
+  if (taken) throw new NameTakenError(from, to);
   await fs.rename(from, to);
 }
 
-/** Rejects, leaving both files as they are, when `to` exists: a rename would replace it. */
+/** Rejects with a {@link NameTakenError}, leaving both files as they are, when `to` exists: a rename would replace it. */
 export async function moveWithoutReplacing(from: string, to: string): Promise<void> {
   try {
     await fs.link(from, to);
   } catch (err) {
     if (err instanceof Error && 'code' in err && err.code === 'EEXIST') {
       // Unless an earlier move got as far as the link, the name is another file's.
-      if (from === to || !await areLinksOfOneFile(from, to)) throw nameTaken(from, to);
+      if (from === to || !await areLinksOfOneFile(from, to)) throw new NameTakenError(from, to);
     } else {
       await checkThenRename(from, to);
       return;
