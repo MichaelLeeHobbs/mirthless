@@ -283,11 +283,24 @@ With `readForms` on, the source makes one JSON message of a `multipart/form-data
 - A part that came with `Content-Transfer-Encoding: base64`, as mail libraries send files, is decoded first. One in another encoding, such as `quoted-printable`, gets 415.
 - **A part with `base64` holds its bytes in base64**, any other is text. It goes by the part's type: `binaryContentTypes` where you set it, for a part without a type as for `text/plain`. Where you did not, a part is text when it has no type, or `text/*`, a JSON, XML or HL7 v2 type or `application/x-www-form-urlencoded`. A file of a type its sender does not know comes as `application/octet-stream`, so as base64.
 - Text is read in the charset the part declares, or in `bodyCharset`, and one that is not valid in it gets 415. With `bodyCharset` `base64` every part is base64.
-- To send the file on, return the `content` of its part from a transformer, and turn on `binary` on the destination.
+- To send the file on, return the `content` of its part from a transformer, and turn on `binary` on the destination, or `base64` on a part of a form.
 - A form that is empty or cut short gets 400, and so does one with a part that has no header, or no empty line after it. The boundary must be named and have at most 70 characters, as the standard has it. One with more than 1,000 parts, or more than 1 MiB of part headers, gets 413, as one over `maxBodyBytes` does. The answer and the log name a part by its number and hold nothing of it.
 - Any other body is read as without the setting. `sourceMap.contentType` tells them apart. A form is taken apart even when `binaryContentTypes` has `multipart/form-data` in it.
 - With `processBatch`, a form is an error to its sender: a batch is HL7 text.
 - A file name comes from the sender. Do not use it as a path without checking it.
+
+The destination sends a form when `formParts` has any part (D-650):
+
+| Name | Content | File name | Content type | `base64` |
+|---|---|---|---|---|
+| `mrn` | `${mrn}` | | | |
+| `report` | `${msg}` | `report-${messageId}.pdf` | `application/pdf` | on |
+
+- Each text may use `${msg}` for the content, `${messageId}`, `${channelId}`, `${metaDataId}` and message variables. A name the message has no value for is sent as written.
+- With `base64` the partner gets the bytes that the content stands for. Content that is not base64 makes the message an ERROR that no queue retries, and nothing is sent.
+- Text is sent as UTF-8. `contentType` is written as you set it, so a charset in it must be UTF-8. With none, a partner takes the part for plain text.
+- A quote or a line end in a name or a file name is written `%22`, `%0D` or `%0A`, as browsers do. A content type with a line end, or a character that is not ASCII, makes the message an ERROR. So nothing in a message can add a header or a part.
+- The destination names the boundary in the Content-Type itself. So `contentType` of the destination is not used, and a `Content-Type` in `headers`, `binary` or the method `GET` refuses to deploy with a form.
 
 ### HTTP security
 
@@ -339,6 +352,7 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `maxResponseBytes` | No | Largest answer in bytes, as received and once decompressed: from 1 to 268435456 (256 MiB), `52428800` (50 MiB) by default. A larger one is not stored, and the message is an ERROR. |
 | `acceptedStatusCodes` | No | Statuses from 400 to 599 that count as sent, as a list of numbers or as text such as `404, 409`. None by default. |
 | `binary` | No | `true` decodes the content from base64 and sends the bytes: see [binary bodies](#binary-bodies). |
+| `formParts` | No | List of parts, each with `name` and `content` and optional `filename`, `contentType` and `base64`; its texts may use `${name}`. With any, the body is a [multipart form](#multipart-forms) of them. |
 | `responseBinaryContentTypes` | No | A regular expression for the content types whose answer is stored as base64. None by default. |
 | `scheme` | No | `HTTPS` uses the certificates below, and a send to a URL that is not `https://` is an ERROR. Without it the URL decides, and the certificates are not used. |
 | `tls.caCertId` | No | CA used to verify the server. The Node trust store when empty. |
@@ -349,7 +363,8 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 
 - Redirects are not followed; set the final URL.
 - The source's `auth`, and the destination's `parameters` and `basicAuth` have no editor control.
-- The destination cannot send `multipart/form-data`, and no other `multipart` type is taken apart (#861).
+- No `multipart` type but `multipart/form-data` is taken apart or sent, and a multipart answer is stored as its own text.
+- A form has the parts that are set. A script cannot make their number depend on the message.
 
 ## FILE
 

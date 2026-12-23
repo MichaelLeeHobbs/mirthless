@@ -143,6 +143,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-HTTP-11 | The HTTP source shall take a request body of a content type its channel names as binary, and answer with a binary response where the channel says so, each with its bytes unchanged, and shall answer with an error status, never with other bytes, when that response is not one. | P2 | Test | Proposed |
 | CONN-HTTP-12 | The HTTP destination shall send a binary body where the channel says so, and store an answer of a content type the channel names as binary, each with its bytes unchanged, and shall make a message whose content is not such a body an ERROR that it neither sends nor retries. | P2 | Test | Proposed |
 | CONN-HTTP-13 | Where a channel asks for it, the HTTP source shall make one message of all fields and files of a multipart form, each file with its bytes unchanged, and shall refuse with an error status, storing nothing of it, a form that is cut short, has more parts than a stated limit or holds text that is not valid in its character set. | P2 | Test | Proposed |
+| CONN-HTTP-14 | Where a channel asks for it, the HTTP destination shall send a multipart form of the fields and files the channel names, each file with its bytes unchanged, and no value from a message shall add a header or a part to it. | P2 | Test | Proposed |
 
 - CONN-HTTP-01: source: docs/user/connector-reference.md "HTTP: what it does", `matchSubpaths`; D-243, D-583.
 - CONN-HTTP-02: source: D-334, #335; docs/user/connector-reference.md "HTTP: what it does". That page also limits what decompression may use across requests; CONN-SRC-11 holds the size limit.
@@ -157,6 +158,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-HTTP-11: source: #342 step 4, D-585; D-334 refuses a binary body of any other type. The message is base64, as D-270 has it.
 - CONN-HTTP-12: source: #342 step 4, D-585; D-419 for the ERROR that is not retried.
 - CONN-HTTP-13: source: #861, D-649. Files stay in the message; taking them out as attachments is PIPE-BAT-04.
+- CONN-HTTP-14: source: #861, D-650.
 
 ## Files, local and shared rules (FILE)
 

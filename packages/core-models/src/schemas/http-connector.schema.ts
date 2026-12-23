@@ -147,6 +147,16 @@ export const httpSourceObjectSchema = z.strictObject({
   ...sourceCommonProperties,
 });
 
+/** One part of a multipart form. Its texts may use `${name}`. */
+const formPart = z.strictObject({
+  name: z.string().min(1, { error: 'a part of a form needs a name' }),
+  content: z.string(),
+  filename: z.string().optional(),
+  contentType: z.string().optional(),
+  /** The content is base64, and the partner gets its bytes. */
+  base64: z.boolean().optional(),
+});
+
 /** The destination's keys; the docs guard compares them with the connector reference. */
 export const httpDestinationObjectSchema = z.strictObject({
   url: trimmedTextSchema,
@@ -160,6 +170,8 @@ export const httpDestinationObjectSchema = z.strictObject({
   maxResponseBytes: maxResponseBytesSchema,
   /** The content is base64, and the partner gets its bytes. */
   binary: z.boolean().optional(),
+  /** With any, the body is a multipart form of these (D-650). */
+  formParts: z.array(formPart).optional(),
   /** Their answers are stored as base64, and any other is read as text. */
   responseBinaryContentTypes: contentTypePattern.optional(),
   /** Refusals that count as sent, for the response transformer to judge by `statusCode` (D-582). */
@@ -192,5 +204,19 @@ function dropDestinationLegacy(value: unknown): unknown {
 export const httpSourcePropertiesSchema = z.preprocess((value) => withoutKeys(value, SOURCE_LEGACY_KEYS), httpSourceObjectSchema);
 export type HttpSourceProperties = z.infer<typeof httpSourceObjectSchema>;
 
-export const httpDestinationPropertiesSchema = z.preprocess(dropDestinationLegacy, httpDestinationObjectSchema);
+/** Settings that a form leaves no room for, by the key to change. */
+function formConflicts({ method: verb, binary, headers }: z.infer<typeof httpDestinationObjectSchema>): ReadonlyArray<readonly [string, string]> {
+  const conflicts: Array<readonly [string, string]> = [];
+  if (verb === 'GET') conflicts.push(['method', 'a GET sends no body, so it cannot send formParts']);
+  if (binary === true) conflicts.push(['binary', 'cannot be on with formParts: set base64 on the part instead']);
+  if (Object.keys(headers).some((name) => name.trim().toLowerCase() === 'content-type')) {
+    conflicts.push(['headers', 'cannot set Content-Type with formParts: the form names its own']);
+  }
+  return conflicts;
+}
+
+export const httpDestinationPropertiesSchema = z.preprocess(dropDestinationLegacy, httpDestinationObjectSchema.superRefine((props, context) => {
+  if ((props.formParts ?? []).length === 0) return;
+  for (const [key, message] of formConflicts(props)) context.addIssue({ code: 'custom', path: [key], message });
+}));
 export type HttpDestinationProperties = z.infer<typeof httpDestinationObjectSchema>;

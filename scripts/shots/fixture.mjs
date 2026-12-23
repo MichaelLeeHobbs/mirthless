@@ -165,7 +165,7 @@ const httpDetail = {
   },
   destinations: [
     { ...channelDetail.destinations[0], name: 'To Partner API', connectorType: 'HTTP',
-      properties: { url: 'http://api.example.test/in', method: 'POST', headers: {}, contentType: 'application/json', responseTimeout: 30000, maxResponseBytes: 52428800, acceptedStatusCodes: '404, 409', binary: true, responseBinaryContentTypes: 'application/pdf', scheme: 'HTTP', tls: { caCertId: '', clientCertId: '', rejectUnauthorized: true } } },
+      properties: { url: 'http://api.example.test/in', method: 'POST', headers: {}, contentType: 'application/json', responseTimeout: 30000, maxResponseBytes: 52428800, acceptedStatusCodes: '404, 409', binary: false, formParts: [{ name: 'mrn', content: '${mrn}' }, { name: 'report', filename: 'report-${messageId}.pdf', contentType: 'application/pdf', base64: true, content: '${msg}' }], responseBinaryContentTypes: 'application/pdf', scheme: 'HTTP', tls: { caCertId: '', clientCertId: '', rejectUnauthorized: true } } },
     { ...channelDetail.destinations[0], id: 'd2', metaDataId: 2, name: 'To FHIR Store', connectorType: 'FHIR',
       properties: { baseUrl: 'https://fhir.example.test/r4', resourceType: 'Patient', method: 'POST', authType: 'NONE', format: 'json', timeout: 30000, maxResponseBytes: 52428800, headers: {} } },
   ],

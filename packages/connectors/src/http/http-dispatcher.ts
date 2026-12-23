@@ -1,11 +1,11 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { fillAddress, fillUrl } from '../address.js';
-import { attemptSend, fillVariables, UnsendableError, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
-import { decodeBase64 } from '../encoding.js';
+import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { exchange, type Answer, type OutboundRequest } from '../http-exchange.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { redirectMessage } from '../redirect.js';
 import type { TlsClientOptions } from '../tls.js';
+import { bytesOf, formVariables, writeForm, type FormPartConfig } from './form-parts.js';
 
 export interface HttpDispatcherConfig {
   readonly url: string;
@@ -16,6 +16,8 @@ export interface HttpDispatcherConfig {
   readonly maxResponseBytes: number;
   /** The content is base64, and its bytes are the body. */
   readonly binary?: boolean | undefined;
+  /** With any, the body is a multipart form of these parts, and `contentType` is not used. */
+  readonly formParts?: readonly FormPartConfig[] | undefined;
   /** A pattern for the content types whose answer is stored as base64. */
   readonly responseBinaryContentTypes?: string | undefined;
   /** 4xx and 5xx that count as sent. */
@@ -33,15 +35,6 @@ function outcomeOf({ status, location, content }: Answer, accepted: readonly num
   if ((status >= 200 && status < 300) || accepted.includes(status)) return { status: 'SENT', content };
   const isRedirect = status >= 300 && status < 400;
   return { status: 'ERROR', content, errorMessage: isRedirect ? redirectMessage(status, location) : `HTTP ${String(status)}` };
-}
-
-/** The same content is no more base64 on another try. */
-function bytesOf(content: string): Buffer {
-  try {
-    return decodeBase64(content);
-  } catch (cause) {
-    throw new UnsendableError(cause instanceof Error ? cause.message : String(cause), { cause });
-  }
 }
 
 export class HttpDispatcher implements DestinationConnectorRuntime {
@@ -76,7 +69,15 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
   }
 
   variablesUsed(): readonly string[] {
-    return variableNames([this.config.url, ...Object.values(this.config.parameters ?? {}), ...Object.values(this.config.headers)]);
+    const { url, parameters = {}, headers, formParts = [] } = this.config;
+    return [...new Set([...variableNames([url, ...Object.values(parameters), ...Object.values(headers)]), ...formVariables(formParts)])];
+  }
+
+  private bodyFor(message: ConnectorMessage): { readonly contentType: string; readonly body: OutboundRequest['body'] } {
+    const { contentType, binary = false, formParts = [] } = this.config;
+    if (['GET', 'HEAD'].includes(this.config.method.toUpperCase())) return { contentType, body: undefined };
+    if (formParts.length > 0) return writeForm(formParts, message);
+    return { contentType, body: binary ? bytesOf(message.content) : message.content };
   }
 
   /** Holds the credentials: never log it. */
@@ -87,17 +88,16 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
     }
     const isHttps = this.config.scheme === 'HTTPS';
     if (isHttps && url.protocol !== 'https:') throw new Error('The mode is HTTPS, so the URL must start with https://');
-    const headers: Record<string, string> = { 'Content-Type': this.config.contentType };
+    const { contentType, body } = this.bodyFor(message);
+    const headers: Record<string, string> = { 'Content-Type': contentType };
     for (const [name, value] of Object.entries(this.config.headers)) headers[name] = fillVariables(value, message);
     const auth = this.config.basicAuth;
     if (auth) headers['Authorization'] = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`;
-    const method = this.config.method.toUpperCase();
-    const hasBody = method !== 'GET' && method !== 'HEAD';
     return {
       url,
-      method,
+      method: this.config.method.toUpperCase(),
       headers,
-      body: hasBody ? (this.config.binary ? bytesOf(message.content) : message.content) : undefined,
+      body,
       tls: isHttps ? (this.config.tls ?? {}) : this.config.tls,
     };
   }

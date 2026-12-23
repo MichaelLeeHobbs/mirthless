@@ -73,6 +73,16 @@ function sendsBinary(propsNode: Record<string, unknown>): boolean {
   return sendsBody(propsNode) && getBoolean(propsNode, 'dataTypeBinary', false);
 }
 
+/** Mirth builds one for a POST only. */
+function sendsForm(propsNode: Record<string, unknown>): boolean {
+  return senderMethod(propsNode) === 'POST' && getBoolean(propsNode, 'multipart', false);
+}
+
+/** Mirth sends its content as one file, and names it at random for each message. */
+function onlyPart(contentType: string | undefined, isBinary: boolean): Record<string, unknown> {
+  return { name: 'file', filename: 'file', ...(contentType ? { contentType } : {}), ...(isBinary ? { base64: true } : {}), content: '${msg}' };
+}
+
 function senderCharset(propsNode: Record<string, unknown>): string | null {
   if (!sendsBody(propsNode) || getBoolean(propsNode, 'dataTypeBinary', false)) return null;
   const label = CHARSET_LABEL.exec(text(propsNode, 'contentType'))?.[1]?.trim();
@@ -105,11 +115,16 @@ export function httpSenderProperties(propsNode: Record<string, unknown>): Record
     // GalvaniGraph sends one with a DELETE, and with no template that is the message.
     ...(senderMethod(propsNode) === 'DELETE' ? { template: '' } : {}),
   };
-  if (sendsBinary(propsNode)) result['binary'] = true;
   const binaryAnswers = carriedTypes(propsNode, 'responseBinaryMimeTypes');
   if (binaryAnswers !== null) result['responseBinaryContentTypes'] = binaryAnswers;
   const contentType = getString(propsNode, 'contentType');
-  if (contentType) result['contentType'] = getBoolean(propsNode, 'dataTypeBinary', false) ? contentType : labelledUtf8(contentType);
+  const isBinary = getBoolean(propsNode, 'dataTypeBinary', false);
+  const sentType = contentType && !isBinary ? labelledUtf8(contentType) : contentType;
+  if (sendsForm(propsNode)) result['formParts'] = [onlyPart(sentType ?? undefined, isBinary)];
+  else {
+    if (sendsBinary(propsNode)) result['binary'] = true;
+    if (sentType) result['contentType'] = sentType;
+  }
   if (getBoolean(propsNode, 'useAuthentication', false) && getString(propsNode, 'authenticationType') === 'Basic') {
     result['basicAuth'] = { username: getString(propsNode, 'username') ?? '', password: getString(propsNode, 'password') ?? '' };
   }
@@ -119,9 +134,7 @@ export function httpSenderProperties(propsNode: Record<string, unknown>): Record
 function bodyChanges(propsNode: Record<string, unknown>): readonly string[] {
   const changes: string[] = [];
   if (!sendsBody(propsNode)) return changes;
-  if (senderMethod(propsNode) === 'POST' && getBoolean(propsNode, 'multipart', false)) {
-    changes.push('sends its content as a file of a multipart form in Mirth, and GalvaniGraph would send it as the body');
-  } else if (/^application\/x-www-form-urlencoded/i.test(text(propsNode, 'contentType'))) {
+  if (!sendsForm(propsNode) && /^application\/x-www-form-urlencoded/i.test(text(propsNode, 'contentType'))) {
     changes.push('sends its parameters as the body in Mirth, and GalvaniGraph would send them in the URL with its content as the body');
   }
   if (Object.entries(senderHeaders(propsNode)).filter(isHeader('content-encoding')).some(([, value]) => /^\s*(x-)?gzip\s*$/i.test(value))) {

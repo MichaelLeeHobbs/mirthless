@@ -8,6 +8,7 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Switch from '@mui/material/Switch';
 import type { DestConnectorFormProps } from './types.js';
 import { HTTP_DEST_DEFAULTS } from './connector-defaults.js';
+import { FormPartsEditor, readFormParts } from './FormPartsEditor.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { HeadersEditor, coerceHeaders } from '../../common/HeadersEditor.js';
 import { CertificateSelect } from '../common/CertificateSelect.js';
@@ -32,6 +33,9 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
   const scheme = getStr(properties, 'scheme', 'HTTP');
   const isHttps = scheme === 'HTTPS';
   const accepted = properties['acceptedStatusCodes'];
+  const formParts = readFormParts(properties['formParts']);
+  const sendsForm = formParts.length > 0;
+  const isBinary = getBool(properties, 'binary', false);
 
   return (
     <Grid container spacing={3}>
@@ -75,12 +79,13 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           label="Content Type"
           value={getStr(properties, 'contentType', 'text/plain')}
           onChange={handleText('contentType')}
-          helperText="Content-Type header for the request body"
+          helperText={sendsForm ? 'Not used: each part of the form has its own' : 'Content-Type header for the request body'}
+          disabled={sendsForm}
           fullWidth
         />
 
         <FormControlLabel
-          control={<Switch checked={getBool(properties, 'binary', false)} onChange={handleBool('binary')} />}
+          control={<Switch checked={isBinary} onChange={handleBool('binary')} disabled={sendsForm && !isBinary} />}
           label="Binary: decode the content from base64"
           sx={{ mb: 2 }}
         />
@@ -144,6 +149,11 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           onChange={handleText('responseBinaryContentTypes')}
           effect="An answer of such a type is stored as base64, and any other as text."
         />
+      </Grid>
+
+      <Grid size={12}>
+        <Divider sx={{ mb: 2 }} />
+        <FormPartsEditor value={formParts} onChange={(next) => { update('formParts', next); }} />
       </Grid>
 
       <Grid size={12}>

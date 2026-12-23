@@ -82,6 +82,7 @@ const PAGES = {
   'source-file': { url: '/channels/c6', click: 'Source', scrollTo: 'Connector Settings' },
   'source-http': { url: '/channels/c4', click: 'Source', scrollTo: 'Connector Settings' },
   'destination-http': { url: '/channels/c4', click: 'Destinations', scrollTo: 'Connector Settings' },
+  'destination-http-form': { url: '/channels/c4', click: 'Destinations', scrollTo: 'Multipart form' },
   'destination-fhir': { url: '/channels/c4', click: ['Destinations', 'To FHIR Store'], scrollTo: 'Connector Settings' },
   'source-dicom': { url: '/channels/c5', click: 'Source', scrollTo: 'Connector Settings' },
   'source-dicom-with-message': { url: '/channels/c5', click: ['Source', 'Move', 'Delete with the message'], scrollTo: 'Connector Settings' },

@@ -93,7 +93,7 @@ const DESTINATION_KEYS: Readonly<Record<DestinationConnectorType, ConnectorKeys>
   HTTP: {
     // `parameters` is the rest of the URL, and a Host header picks the server behind it.
     deciding: ['url', 'parameters', 'headers', 'basicAuth', 'scheme', 'tls'],
-    free: ['method', 'contentType', 'responseTimeout', 'maxResponseBytes', 'acceptedStatusCodes', 'binary', 'responseBinaryContentTypes', ...DESTINATION_COMMON],
+    free: ['method', 'contentType', 'responseTimeout', 'maxResponseBytes', 'acceptedStatusCodes', 'binary', 'formParts', 'responseBinaryContentTypes', ...DESTINATION_COMMON],
     credentials: [],
   },
   FILE: withoutCredentials('directory', 'outputPattern', 'charset', 'binary', 'tempFileEnabled', 'appendMode', ...DESTINATION_COMMON),

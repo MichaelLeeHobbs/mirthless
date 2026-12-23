@@ -150,6 +150,45 @@ describe('CONN-HTTP-11 and 12: the binary settings of HTTP', () => {
   });
 });
 
+describe('CONN-HTTP-14: the parts of a form of an HTTP destination', () => {
+  const Form = HttpDestinationForm as unknown as FormLike;
+  const type = (label: string, value: string): void => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); };
+
+  it('are none until one is added, and written as typed', () => {
+    renderForm(Form, { url: 'http://lis' });
+    expect(screen.queryByRole('group', { name: 'Part 1' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add part' }));
+    expect(lastProps['formParts']).toEqual([{ name: '', content: '' }]);
+    type('Part Name', 'report');
+    type('File Name', 'a.pdf');
+    type('Part Content Type', 'application/pdf');
+    type('Part Content', '${msg}');
+    fireEvent.click(screen.getByLabelText('Decode this part from base64'));
+    expect(lastProps['formParts']).toEqual([{ name: 'report', filename: 'a.pdf', contentType: 'application/pdf', content: '${msg}', base64: true }]);
+  });
+
+  it('keep the others as they are when one changes or goes', () => {
+    const [mrn, report] = [{ name: 'mrn', content: '1' }, { name: 'report', content: '${msg}', base64: true }];
+    renderForm(Form, { url: 'http://lis', formParts: [mrn, report] });
+    const first = within(screen.getByRole('group', { name: 'Part 1' }));
+    fireEvent.change(first.getByLabelText('Part Content'), { target: { value: '2' } });
+    expect(lastProps['formParts']).toEqual([{ name: 'mrn', content: '2' }, report]);
+    fireEvent.click(first.getByRole('button', { name: 'Remove part' }));
+    expect(lastProps['formParts']).toEqual([report]);
+  });
+
+  it('take the place of the content type and of binary, which can still be turned off', () => {
+    const formParts = [{ name: 'a', content: 'b' }];
+    renderForm(Form, { url: 'http://lis', formParts });
+    expect(screen.getByLabelText('Content Type')).toHaveProperty('disabled', true);
+    expect(screen.getByLabelText('Binary: decode the content from base64')).toHaveProperty('disabled', true);
+    cleanup();
+    renderForm(Form, { url: 'http://lis', formParts, binary: true });
+    fireEvent.click(screen.getByLabelText('Binary: decode the content from base64'));
+    expect(lastProps['binary']).toBe(false);
+  });
+});
+
 describe('HttpSourceForm — error/body-size options', () => {
   it('CONN-HTTP-13: leaves forms as they are until reading them is turned on', () => {
     renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP' });

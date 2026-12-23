@@ -153,6 +153,25 @@ describe('httpDestinationPropertiesSchema', () => {
     expect(httpDestinationPropertiesSchema.parse(all)).toEqual(all);
   });
 
+  it('takes the parts of a form (CONN-HTTP-14)', () => {
+    const form = {
+      url: 'http://lis', method: 'PUT', headers: { 'X-Site': 'east' }, binary: false,
+      formParts: [{ name: 'mrn', content: '${mrn}' }, { name: 'report', filename: 'a.pdf', contentType: 'application/pdf', base64: true, content: '${msg}' }],
+    };
+    expect(httpDestinationPropertiesSchema.parse(form)).toMatchObject(form);
+  });
+
+  it.each([
+    ['a GET', { method: 'get' }, 'method', 'a GET sends no body, so it cannot send formParts'],
+    ['binary', { binary: true }, 'binary', 'cannot be on with formParts: set base64 on the part instead'],
+    ['a Content-Type header', { headers: { 'content-type ': 'multipart/form-data' } }, 'headers', 'cannot set Content-Type with formParts: the form names its own'],
+  ])('refuses the parts of a form with %s, and takes it without them', (_what, settings, key, message) => {
+    const url = 'http://lis';
+    const refused = httpDestinationPropertiesSchema.safeParse({ url, ...settings, formParts: [{ name: 'a', content: 'b' }] });
+    expect(refused.error?.issues.map((issue) => [issue.path, issue.message])).toEqual([[[key], message]]);
+    expect(httpDestinationPropertiesSchema.safeParse({ url, ...settings, formParts: [] }).success).toBe(true);
+  });
+
   it.each([
     [{}],
     [{ url: ' ' }],
@@ -175,6 +194,9 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', acceptedStatusCodes: [600] }],
     [{ url: 'http://lis', acceptedStatusCodes: '404, 4xx' }],
     [{ url: 'http://lis', acceptedStatusCodes: 404 }],
+    [{ url: 'http://lis', formParts: [{ name: '', content: 'a' }] }],
+    [{ url: 'http://lis', formParts: [{ name: 'a' }] }],
+    [{ url: 'http://lis', formParts: [{ name: 'a', content: 'b', mimeType: 'text/plain' }] }],
   ])('rejects %j', (props) => {
     expect(httpDestinationPropertiesSchema.safeParse(props).success).toBe(false);
   });

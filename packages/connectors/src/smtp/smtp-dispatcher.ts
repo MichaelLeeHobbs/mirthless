@@ -1,7 +1,8 @@
-import { fillPlaceholders, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
+import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { fillAddress } from '../address.js';
-import { attemptSend, RefusedError, UnsendableError, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, RefusedError, UnsendableError, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { createRequire } from 'node:module';
+import { substituteTemplate, templateVariables } from '../message-template.js';
 import { withTimeoutSignal } from '../timeout.js';
 import { readRecipients, readSender, type Recipients } from './recipients.js';
 
@@ -159,25 +160,6 @@ function nobodyToSendAs(from: string): ConnectorResponse {
   };
 }
 
-function builtInValues(content: string, message: ConnectorMessage): Readonly<Record<string, string>> {
-  return {
-    msg: content,
-    messageId: String(message.messageId),
-    channelId: message.channelId,
-    metaDataId: String(message.metaDataId),
-  };
-}
-
-export function substituteTemplate(
-  template: string,
-  content: string,
-  message: ConnectorMessage,
-): string {
-  const builtIns = recordLookup(builtInValues(content, message));
-  const variables = recordLookup(message.variables ?? {});
-  return wholeCharacters(fillPlaceholders(template, (name) => builtIns(name) ?? variables(name)));
-}
-
 export class SmtpDispatcher implements DestinationConnectorRuntime {
   private readonly config: SmtpDispatcherConfig;
   private readonly createTransport: TransportFactory;
@@ -205,11 +187,10 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
     });
   }
 
-  variablesUsed(message: ConnectorMessage): readonly string[] {
+  variablesUsed(): readonly string[] {
     const { from, to, cc, bcc, subject, bodyTemplate, attachments = [] } = this.config;
-    const builtIns = builtInValues(message.content, message);
-    const inTemplates = variableNames([subject, bodyTemplate, ...attachments.flatMap((a) => [a.filename, a.content])]);
-    return [...new Set([...variableNames([from, to, cc, bcc]), ...inTemplates.filter((name) => !Object.hasOwn(builtIns, name))])];
+    const inTemplates = templateVariables([subject, bodyTemplate, ...attachments.flatMap((a) => [a.filename, a.content])]);
+    return [...new Set([...variableNames([from, to, cc, bcc]), ...inTemplates])];
   }
 
   async send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>> {

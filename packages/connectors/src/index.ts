@@ -104,7 +104,6 @@ export {
   readRecipients,
   readSender,
   refusedMail,
-  substituteTemplate,
   createNodemailerTransport,
   buildNodemailerOptions,
   type SmtpDispatcherConfig,
