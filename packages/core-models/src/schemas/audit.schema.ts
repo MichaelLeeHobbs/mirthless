@@ -73,6 +73,11 @@ export const AUDIT_ACTION = {
   USER_ENABLED_CHANGED: 'USER_ENABLED_CHANGED',
   /** Someone with the server's shell let a named administrator back in (D-632); nobody was signed in, so it has no user. Written in the change's transaction. */
   ADMIN_RECOVERED: 'ADMIN_RECOVERED',
+  /** The single sign-on settings changed, with what they were and are now, and whether the client secret was replaced: never the secret (D-633). Written in the change's transaction. */
+  SINGLE_SIGN_ON_CHANGED: 'SINGLE_SIGN_ON_CHANGED',
+  /** An identity at the sign-in provider may, or may no longer, sign in as a user (D-633); written in the change's transaction. */
+  IDENTITY_LINKED: 'IDENTITY_LINKED',
+  IDENTITY_UNLINKED: 'IDENTITY_UNLINKED',
   /** A user's email or name changed, with what it was and is now (D-379); written in the change's transaction. */
   USER_DETAILS_CHANGED: 'USER_DETAILS_CHANGED',
   /** Every role, assignment, membership and disabled user, from record_grant_baseline() (migration 0022, the seed): where the access replay starts. */

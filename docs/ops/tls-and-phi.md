@@ -52,7 +52,8 @@ for one on another machine set `WEB_BIND` to the address of the trusted interfac
 set appropriately (`true` behind a single proxy, or a hop count) so rate limiting and
 client-IP logging work.
 
-Either way: set `FRONTEND_URL=https://your-domain.com` so CORS matches the TLS origin.
+Either way: set `FRONTEND_URL=https://your-domain.com` so CORS matches the TLS origin, and so that
+[single sign-on](../user/access-control.md#single-sign-on) comes back to it.
 
 ---
 

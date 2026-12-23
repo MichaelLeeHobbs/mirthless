@@ -32,9 +32,14 @@ const MIRTH_HELD = {
 };
 const MIRTH_FILE = { upload: 'Lab Results.xml', text: '<channelGroup/>' };
 
+// MUI puts a thin space before the asterisk.
+const REQUIRED = (label) => `${label}${String.fromCharCode(0x2009)}*`;
+
 // Add a page when it joins the visual language catalog; shoot() reads each target's fields.
 const PAGES = {
   login: '/login',
+  'login-unknown': '/login?sso=unknown',
+  'login-refused': '/login?sso=failed',
   dashboard: '/',
   // GET /channel-groups/memberships fails: nothing offers to change a group (#459).
   'dashboard-groups-failed': { url: '/', fail: '/channel-groups/memberships' },
@@ -160,6 +165,7 @@ const PAGES = {
   'user-edit-self': { url: '/users', click: 'Edit user' },
   // The last row is a disabled account, whose email is locked.
   'user-edit-disabled': { url: '/users', click: { last: 'Edit user' } },
+  'user-edit-links': { url: '/users', click: 'Edit user', user: { id: 'u9' }, scrollTo: 'Single sign-on' },
   // Enabling an account when the last check of who you are is old (D-631).
   'confirm-identity': { url: '/users', click: 'Enable svc-monitor', refused: { status: 401, code: 'REAUTH_REQUIRED', message: 'Confirm that it is you before you change who has access.' } },
   // A scoped user whose temporary access ends in half an hour: the banner, and My access.
@@ -189,6 +195,9 @@ const PAGES = {
   settings: '/settings',
   'settings-email': { url: '/settings', fill: { 'SMTP server': 'mail.hospital.example' }, scrollTo: 'smtp.port' },
   'settings-alerts': { url: '/settings', scrollTo: 'smtp.auth_pass' },
+  'settings-single-sign-on': { url: '/settings', scrollTo: 'Single sign-on' },
+  'single-sign-on-edit': { url: '/settings', click: 'Edit' },
+  'single-sign-on-issuer': { url: '/settings', click: 'Edit', fill: { [REQUIRED('Issuer')]: 'https://id.hospital.example' } },
   'settings-edited': { url: '/settings', fill: { 'Server name': 'GalvaniGraph (prod)', Port: '70000' } },
   system: '/system',
   'system-logs': '/system/logs',
@@ -302,7 +311,7 @@ async function shoot(browser, name, target, variantName) {
     if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: posts ?? null } });
     return r.fulfill({ json: { success: true, data: route(u.pathname, u.search) ?? [] } });
   });
-  const signedIn = name !== 'login';
+  const signedIn = !url.startsWith('/login');
   await page.addInitScript(([auth, mode]) => {
     localStorage.setItem('galvanigraph_theme', mode);
     if (auth) localStorage.setItem('galvanigraph_auth', JSON.stringify(auth));
