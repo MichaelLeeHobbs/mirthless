@@ -31,7 +31,7 @@ function startOf(text: string): number {
 
 interface Doctype {
   readonly end: number;
-  /** The same text for the library, which takes a `>` in the default of an attribute for the end of its declaration. */
+  /** The same text for the library, which minds a `>` and the start of a comment in the default of an attribute. */
   readonly readable: string;
 }
 
@@ -46,7 +46,7 @@ function readDoctype(text: string, start: number): Doctype {
     if (character === '"' || character === "'") {
       const next = past(text, character, at + 1);
       if (inAttributes) {
-        readable += text.slice(copied, at) + text.slice(at, next).replaceAll('>', ' ');
+        readable += text.slice(copied, at) + text.slice(at, next).replace(/>|<!--/g, (mark) => ' '.repeat(mark.length));
         copied = next;
       }
       at = next;

@@ -134,7 +134,7 @@ describe('XML keeps the original document order when a script edits it', () => {
       ['Windows line breaks', '<?xml version="1.0"?>\r\n<!DOCTYPE o>\r\n<o>\r\n<id>1</id></o>\r\n'],
       ['comments and processing instructions in their order', '<?xml version="1.0"?>\n<!-- 1 -->\n<?a b="1"?> <!DOCTYPE o>\n<!-- <o> -->\n<?a b="2"?>\n<o><id>1</id></o>\n<!-- 3 -->\n<?c d="3"?>\n'],
       ['a DOCTYPE with a > in a default, before another declaration', '<!DOCTYPE o [<!ATTLIST o a CDATA "]>" b CDATA \'">\'><!ENTITY co "x"><!-- <!ATTLIST " -->]><o><id>1</id></o>'],
-      ['processing instructions as they are written', `<?xml version='1.0'?><?a free text, "x" = 'y'?><o><?b  c = 'd'  e?><id>1</id><n><?php echo "&#233;<x>"; ?></n></o><?f?>`],
+      ['processing instructions as they are written', `<?xml version='1.0'?><?a free text, "x" = 'y'?><!DOCTYPE o><?a after it?><o><?b  c = 'd'  e?><id>1</id><n><?php echo "&#233;<x>"; ?></n></o><?f?>`],
       ['a byte order mark', `${BOM}<o><id>1</id></o>`],
       ['a byte order mark before the declaration', `${BOM}<?xml version="1.0"?>\n<o><id>1</id></o>`],
     ])('keeps %s', (_name, original) => {
@@ -161,6 +161,22 @@ describe('XML keeps the original document order when a script edits it', () => {
       });
 
       expect(out).toBe(`<o><?a x='1'?><?a x="new"?></o>`);
+    });
+
+    it.each<[string, string, (o: Obj) => void, string]>([
+      ['the first of its name', '<o><?a one?><?a two?><?a three?></o>', (o) => { (o['?a'] as Obj[]).shift(); }, '<o><?a two?><?a three?></o>'],
+      ['one with the same words in another order', '<o><?a name date?><?a date name?></o>', (o) => { (o['?a'] as Obj[]).shift(); }, '<o><?a date name?></o>'],
+      ['an element before it', `<o><s><?a one?></s><s><?a two&#233; b='c'?></s></o>`, (o) => { (o['s'] as Obj[]).shift(); }, `<o><s><?a two&#233; b='c'?></s></o>`],
+      ['it, to put it elsewhere', '<o><?a one?><s>1</s></o>', (o) => { o['s'] = { '?a': o['?a'] }; delete o['?a']; }, '<o><s><?a one?></s></o>'],
+    ])('keeps the text of each processing instruction left when the script removes %s', (_name, original, remove, expected) => {
+      expect(transform(original, (m) => { remove(m['o'] as Obj); })).toBe(expected);
+    });
+
+    it('writes the order that a script gives a declaration', () => {
+      expect(transform(`<?xml encoding='UTF-8' version='1.0'?><o/>`, (m) => {
+        m['?xml'] = { '@_version': '1.0', '@_encoding': 'UTF-8' };
+        m['o'] = '2';
+      })).toBe('<?xml version="1.0" encoding="UTF-8"?><o>2</o>');
     });
 
     it('puts a declaration that the script adds first', () => {

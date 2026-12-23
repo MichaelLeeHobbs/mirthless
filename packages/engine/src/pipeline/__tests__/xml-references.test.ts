@@ -134,6 +134,7 @@ describe('DATA-DOC-02: an entity that a DOCTYPE declares is never expanded', () 
 
     expect(readBehind('<!ATTLIST o a CDATA ">"><!ENTITY co "x">')).toEqual({ o: { id: '1' } });
     expect(readBehind(`<!-- <!ATTLIST " --><!ATTLIST o a CDATA '">'><!ELEMENT o ANY>`)).toEqual({ o: { id: '1' } });
+    expect(readBehind('<!ATTLIST o a CDATA "<!-- -->">')).toEqual({ o: { id: '1' } });
     expect(() => parseForSandbox('<!DOCTYPE o [<!ATTLIST o a CDATA ">"><!ENTITY co "x">]><o>&co;</o>', 'XML')).toThrow(XML_REFERENCE_FAULT.DOCTYPE_ENTITY);
   });
 

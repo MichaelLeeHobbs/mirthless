@@ -4,7 +4,6 @@
 // document's order: removed elements are dropped, added ones appended to their
 // parent, and comments, CDATA and whitespace the script cannot see stay put.
 
-import { isDeepStrictEqual } from 'node:util';
 import { XMLParser, type X2jOptions, type XMLMetaData } from 'fast-xml-parser';
 import { escapeXmlAttribute, escapeXmlText, isPlainObject, xmlDecoder } from '@galvanigraph/core-util';
 import { DOCTYPE_NOT_FOUND, splitAtDoctype, type AroundDoctype } from './xml-doctype.js';
@@ -55,8 +54,11 @@ const orderedParser = new XMLParser({
 type OrderedNode = Record<string, unknown>;
 
 const PLACE = XMLParser.getMetaDataSymbol() as unknown as symbol;
-/** The text of each processing instruction. The library reads its data as attributes, but it may be any text. */
-type Instructions = Map<OrderedNode, string>;
+/**
+ * The text of each processing instruction, by what a script sees of it. The library reads its data as
+ * attributes, but it may be any text. Not by its place, which changes when a script removes something before it.
+ */
+type Instructions = Map<string, Map<OrderedNode, string>>;
 
 interface Work {
   readonly edited: unknown;
@@ -138,6 +140,24 @@ function element(tag: string, versions: Versions, stack: Work[]): OrderedNode {
   return node;
 }
 
+/** With the order of the attributes, because in an instruction that is content. */
+function viewOf(tag: string, value: unknown): string {
+  return tag + JSON.stringify(value);
+}
+
+function instructionView(tag: string, node: OrderedNode): string {
+  const attrs = node[ATTRS] as Record<string, unknown> | undefined;
+  if (attrs === undefined) return viewOf(tag, '');
+  return viewOf(tag, Object.fromEntries(Object.entries(attrs).map(([key, attr]) => [key, typeof attr === 'string' ? asRead.decode(attr) : attr])));
+}
+
+/** Two that a script sees alike can have other texts, so the one in this place comes first. */
+function writtenInstruction(tag: string, edited: unknown, node: OrderedNode | undefined, instructions: Instructions): OrderedNode | undefined {
+  const texts = tag.startsWith('?') ? instructions.get(viewOf(tag, edited)) : undefined;
+  if (texts === undefined) return undefined;
+  return { [TEXT]: (node && texts.get(node)) ?? texts.values().next().value };
+}
+
 function mergeOriginal(work: Work, instructions: Instructions, used: Map<string, number>, stack: Work[]): void {
   const textChanged = textOf(work.edited) !== textOf(work.before);
   let wroteText = !textChanged;
@@ -156,14 +176,12 @@ function mergeOriginal(work: Work, instructions: Instructions, used: Map<string,
     const now = occurrences(work.edited, tag);
     if (index >= now.length) continue; // removed by the script
     const versions = { edited: now[index], before: occurrences(work.before, tag)[index], node };
-    const written = instructions.get(node);
-    if (written !== undefined && isDeepStrictEqual(versions.edited, versions.before)) work.out.push({ [TEXT]: written });
-    else work.out.push(element(tag, versions, stack));
+    work.out.push(writtenInstruction(tag, versions.edited, node, instructions) ?? element(tag, versions, stack));
   }
   if (!wroteText && textOf(work.edited) !== '') work.out.unshift({ [TEXT]: escapeXmlText(textOf(work.edited)) });
 }
 
-function appendAdded(work: Work, used: Map<string, number>, stack: Work[]): void {
+function appendAdded(work: Work, instructions: Instructions, used: Map<string, number>, stack: Work[]): void {
   if (!isPlainObject(work.edited)) return;
   for (const key of Object.keys(work.edited)) {
     if (key === TEXT || key.startsWith(ATTR_PREFIX)) continue;
@@ -172,7 +190,7 @@ function appendAdded(work: Work, used: Map<string, number>, stack: Work[]): void
       if (key === CDATA) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]) }] });
       else if (key === COMMENT) work.out.push({ [key]: [{ [TEXT]: textOf(now[i]).replace(/-(?=-|$)/g, '- ') }] });
       else {
-        const added = element(key, { edited: now[i], before: undefined, node: undefined }, stack);
+        const added = writtenInstruction(key, now[i], undefined, instructions) ?? element(key, { edited: now[i], before: undefined, node: undefined }, stack);
         if (key === DECLARATION) work.out.unshift(added);
         else work.out.push(added);
       }
@@ -237,8 +255,11 @@ function findInstructions(nodes: readonly OrderedNode[], text: string, instructi
     for (const node of stack.pop()!) {
       const tag = tagOf(node);
       const { startIndex, endIndex } = (node as Record<symbol, XMLMetaData | undefined>)[PLACE] ?? {};
-      if (tag.startsWith('?') && startIndex !== undefined && endIndex !== undefined) instructions.set(node, text.slice(startIndex, endIndex));
-      else if (Array.isArray(node[tag])) stack.push(node[tag] as readonly OrderedNode[]);
+      if (tag.startsWith('?')) {
+        if (startIndex === undefined || endIndex === undefined) continue;
+        const view = instructionView(tag, node);
+        instructions.set(view, (instructions.get(view) ?? new Map<OrderedNode, string>()).set(node, text.slice(startIndex, endIndex)));
+      } else if (Array.isArray(node[tag])) stack.push(node[tag] as readonly OrderedNode[]);
     }
   }
 }
@@ -288,7 +309,7 @@ export function buildXmlInOriginalOrder(edited: unknown, before: unknown, origin
     const work = stack.pop()!;
     const used = new Map<string, number>();
     mergeOriginal(work, instructions, used, stack);
-    appendAdded(work, used, stack);
+    appendAdded(work, instructions, used, stack);
   }
   return mark + withLineEndsOf(original, write(root));
 }
