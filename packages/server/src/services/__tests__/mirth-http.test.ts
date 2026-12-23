@@ -101,13 +101,36 @@ describe('an HTTP Sender', () => {
   it('sends its content as the one file of a multipart form, as in Mirth (D-650)', () => {
     const text = sender({ multipart: 'true', contentType: 'text/xml' });
     expect(text).toMatchObject({ warnings: [], holds: {} });
-    expect(sent(text)['formParts']).toEqual([{ name: 'file', filename: 'file', contentType: 'text/xml; charset=UTF-8', content: '${msg}' }]);
+    expect(sent(text)['formParts']).toEqual([{ name: 'file', filename: '${channelId}-${messageId}-${metaDataId}.tmp', contentType: 'text/xml; charset=UTF-8', content: '${msg}' }]);
 
     const pdf = sender({ multipart: 'true', contentType: 'application/pdf', dataTypeBinary: 'true' });
     expectWarned(pdf, 'decodes its content from base64');
-    expect(sent(pdf)['formParts']).toEqual([{ name: 'file', filename: 'file', contentType: 'application/pdf', base64: true, content: '${msg}' }]);
+    expect(sent(pdf)['formParts']).toEqual([{ name: 'file', filename: '${channelId}-${messageId}-${metaDataId}.tmp', contentType: 'application/pdf', base64: true, content: '${msg}' }]);
     expect(sent(pdf)).not.toHaveProperty('binary');
     expect(validateConnectorProperties('HTTP', 'destination', sent(pdf)).ok).toBe(true);
+  });
+
+  it('says what a form does otherwise with a content type that a message fills', () => {
+    const filled = sender({ multipart: 'true', contentType: '${type}' });
+    expectWarned(filled, 'a multipart form with a content type that a message fills. Mirth adds its charset to one without');
+    for (const clear of [{ contentType: '${type}; charset=utf-8' }, { contentType: '${type}', dataTypeBinary: 'true' }, { contentType: 'text/xml' }]) {
+      expect(sender({ multipart: 'true', ...clear }).warnings.join()).not.toContain('that a message fills');
+    }
+    expectWarned(sender({ multipart: 'true', contentType: '$mime' }), '$mime (formParts), which GalvaniGraph cannot fill');
+  });
+
+  it('says that a form names its own Content-Type, and not that of the headers', () => {
+    const headers = table(['content-type', 'text/plain'], ['X-Site', 'a']);
+    const form = sender({ multipart: 'true', headers });
+    expectWarned(form, 'without the Content-Type of its headers');
+    expect(sent(form)['headers']).toEqual({ 'X-Site': 'a' });
+    expect(sender({ headers }).warnings).toEqual([]);
+  });
+
+  it('names no charset for a form that Mirth writes in the default of its server', () => {
+    const form = sender({ multipart: 'true', charset: 'NONE' });
+    expectWarned(form, "wrote the Mirth server's default charset");
+    expect(form.holds).toEqual({});
   });
 
   it.each(['put', 'patch'])('sends no form with a %s, which Mirth does with a POST only', (method) => {

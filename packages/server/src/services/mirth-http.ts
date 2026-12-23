@@ -78,17 +78,18 @@ function sendsForm(propsNode: Record<string, unknown>): boolean {
   return senderMethod(propsNode) === 'POST' && getBoolean(propsNode, 'multipart', false);
 }
 
-/** Mirth sends its content as one file, and names it at random for each message. */
+/** Mirth sends its content as one file, with a name that no other message has, for a partner that stores by it. */
 function onlyPart(contentType: string | undefined, isBinary: boolean): Record<string, unknown> {
-  return { name: 'file', filename: 'file', ...(contentType ? { contentType } : {}), ...(isBinary ? { base64: true } : {}), content: '${msg}' };
+  return { name: 'file', filename: '${channelId}-${messageId}-${metaDataId}.tmp', ...(contentType ? { contentType } : {}), ...(isBinary ? { base64: true } : {}), content: '${msg}' };
 }
 
 function senderCharset(propsNode: Record<string, unknown>): string | null {
   if (!sendsBody(propsNode) || getBoolean(propsNode, 'dataTypeBinary', false)) return null;
   const label = CHARSET_LABEL.exec(text(propsNode, 'contentType'))?.[1]?.trim();
   const charset = label ?? getString(propsNode, 'charset')?.trim() ?? null;
-  // Apache's client, which Mirth sends with, writes a text without a charset so.
-  return otherCharset(charset === 'NONE' ? 'ISO-8859-1' : charset);
+  if (charset !== 'NONE') return otherCharset(charset);
+  // Mirth writes the file of a form itself, and Apache's client any other text.
+  return sendsForm(propsNode) ? SERVER_DEFAULT : 'ISO-8859-1';
 }
 
 function senderWait(propsNode: Record<string, unknown>): AnswerWait {
@@ -99,7 +100,7 @@ function isHeader(wanted: string): (row: readonly [string, string]) => boolean {
   return ([name]) => name.trim().toLowerCase() === wanted;
 }
 
-/** With a body, Mirth sends the Content-Type of its setting, whatever the table says. */
+/** With a body, Mirth sends the Content-Type of its setting, whatever the table says; with a form, that of the table, which has no boundary (`formWarnings`). */
 function senderHeaders(propsNode: Record<string, unknown>): Record<string, string> {
   if (getBoolean(propsNode, 'useHeadersVariable', false)) return {};
   const rows = Object.entries(linkedMap(propsNode['headers']));
@@ -160,6 +161,18 @@ export function httpSenderHold(propsNode: Record<string, unknown>, destination: 
   return changes.length === 0 ? null : `the HTTP Sender "${destination}" ${changes.join('; it ')}`;
 }
 
+function formWarnings(propsNode: Record<string, unknown>, prefix: string): readonly string[] {
+  if (!sendsForm(propsNode)) return [];
+  const warnings: string[] = [];
+  const contentType = text(propsNode, 'contentType');
+  if (!sendsBinary(propsNode) && contentType.includes('${') && !/charset=utf-?8/i.test(contentType)) {
+    warnings.push(`${prefix} sends a multipart form with a content type that a message fills. Mirth adds its charset to one without; GalvaniGraph sends UTF-8 and leaves the type as it is, so let it say charset=UTF-8`);
+  }
+  const fromTable = !getBoolean(propsNode, 'useHeadersVariable', false) && Object.entries(linkedMap(propsNode['headers'])).some(isHeader('content-type'));
+  if (fromTable) warnings.push(`${prefix} sends its multipart form without the Content-Type of its headers, which Mirth puts on the request. GalvaniGraph names the form's own there, with the boundary that a partner needs to read it`);
+  return warnings;
+}
+
 export function httpSenderWarnings(propsNode: Record<string, unknown>, destination: string, channelName: string): string[] {
   const prefix = `Channel "${channelName}": the HTTP Sender "${destination}"`;
   const warnings = senderChanges(propsNode).map((change) => `${prefix} ${change}`);
@@ -168,6 +181,7 @@ export function httpSenderWarnings(propsNode: Record<string, unknown>, destinati
   }
   if (senderCharset(propsNode) === SERVER_DEFAULT) warnings.push(`${prefix} wrote the Mirth server's default charset (often windows-1252 on Windows before Java 18); GalvaniGraph writes UTF-8`);
   if (sendsBinary(propsNode)) warnings.push(`${prefix} decodes its content from base64. ${LENIENT_BASE64}; GalvaniGraph makes such a message an ERROR and sends nothing`);
+  warnings.push(...formWarnings(propsNode, prefix));
   const binaryAnswers = binaryTypes(propsNode, 'responseBinaryMimeTypes');
   if (typeof binaryAnswers === 'string') warnings.push(`${prefix} keeps binary answers as base64 in Mirth, by ${binaryAnswers}; GalvaniGraph reads them as text until responseBinaryContentTypes is set`);
   // Not its address, which can hold a login.

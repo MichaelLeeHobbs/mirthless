@@ -889,7 +889,7 @@ The Mirth importer now carries or names more of a connector's settings, and impo
 
 Look first for:
 
-- an HTTP Sender with its headers or parameters from a map variable, gzip content, or a charset other than UTF-8;
+- an HTTP Sender with its headers or parameters from a map variable, a multipart form, gzip content, or a charset other than UTF-8;
 - an HTTP Listener that gave its channel XML of the request, or whose answer status Mirth's template engine works out from more than a variable: here it answers 200 to every message it takes;
 - a TCP Listener that connects to the partner, or answers on a connection of its own, and a TCP Sender that waits for the partner to connect: here they do the opposite, and exchange nothing;
 - a TCP Sender with a queue that takes any answer as delivered (**Validate Response** off, or a response data type other than HL7 v2.x): it is imported enabled with a warning, and here its queue sends a message again until it gets AA or CA, so check what the partner answers. The same goes for one that does not compare the control ID (**Validate Message Control Id** off, as in every channel older than Mirth 3.2);

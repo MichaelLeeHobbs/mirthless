@@ -23,11 +23,11 @@ export interface Form {
 
 const NOT_IN_CONTENT_TYPE = /[^\t\x20-\x7e]/;
 
-/** As browsers write them (HTML, "multipart/form-data encoding algorithm"). */
-const ESCAPED: Readonly<Record<string, string>> = { '"': '%22', '\r': '%0D', '\n': '%0A' };
+/** As browsers write them (HTML, "multipart/form-data encoding algorithm"), but for the backslash. Many readers take one before the closing quote as its escape. */
+const ESCAPED: Readonly<Record<string, string>> = { '"': '%22', '\r': '%0D', '\n': '%0A', '\\': '%5C' };
 
 function quoted(value: string): string {
-  return `"${value.replace(/["\r\n]/g, (character) => ESCAPED[character] ?? '')}"`;
+  return `"${value.replace(/["\r\n]|\\$/g, (character) => ESCAPED[character] ?? '')}"`;
 }
 
 /** The same content is no more base64 on another try. */
@@ -43,18 +43,26 @@ function isSet(value: string | undefined): value is string {
   return value !== undefined && value.trim() !== '';
 }
 
+/** A part that names no type is text to whoever reads it (RFC 7578, 4.4). */
+function typeOf(part: FormPartConfig, filled: string): string {
+  if (filled.trim() !== '') return filled;
+  return part.base64 === true ? 'application/octet-stream' : '';
+}
+
 /** An error names a part by its number: its name may come from the message. */
 function writePart(part: FormPartConfig, position: number, message: ConnectorMessage): Buffer {
   const fill = (template: string): string => substituteTemplate(template, message.content, message);
+  const name = fill(part.name);
+  if (!isSet(name)) throw new UnsendableError(`Form part ${String(position)} has no name; nothing was sent`);
   const filename = isSet(part.filename) ? `; filename=${quoted(fill(part.filename))}` : '';
-  const contentType = isSet(part.contentType) ? fill(part.contentType) : '';
+  const contentType = typeOf(part, fill(part.contentType ?? ''));
   if (NOT_IN_CONTENT_TYPE.test(contentType)) {
     throw new UnsendableError(`The content type of form part ${String(position)} holds a character that a header cannot; nothing was sent`);
   }
-  const type = contentType.trim() === '' ? '' : `Content-Type: ${contentType}\r\n`;
+  const type = contentType === '' ? '' : `Content-Type: ${contentType}\r\n`;
   const content = fill(part.content);
   return Buffer.concat([
-    Buffer.from(`Content-Disposition: form-data; name=${quoted(fill(part.name))}${filename}\r\n${type}\r\n`),
+    Buffer.from(`Content-Disposition: form-data; name=${quoted(name)}${filename}\r\n${type}\r\n`),
     part.base64 === true ? bytesOf(content, `Form part ${String(position)}: `) : Buffer.from(content),
   ]);
 }

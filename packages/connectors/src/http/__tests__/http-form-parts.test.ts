@@ -76,10 +76,21 @@ describe('CONN-HTTP-14: an HTTP destination with formParts', () => {
   });
 
   it('keeps a name and a file name from the message inside their header, as a browser does', async () => {
-    const value = 'a"; filename="x"\r\nX-Evil: 1\r\n\r\nbody é\\';
+    const value = 'a"; filename="x"\r\nX-Evil: 1\r\n\r\nbody é';
     await sent([{ name: '${v}', filename: '${v}', content: 'c' }], messageOf('', { v: value }));
-    const written = 'a%22; filename=%22x%22%0D%0AX-Evil: 1%0D%0A%0D%0Abody é\\';
+    const written = 'a%22; filename=%22x%22%0D%0AX-Evil: 1%0D%0A%0D%0Abody é';
     expect(partsOnTheWire()).toEqual([`\r\nContent-Disposition: form-data; name="${written}"; filename="${written}"\r\n\r\nc`]);
+  });
+
+  it('does not let a backslash at the end of a name take the quote after it for a part of the name', async () => {
+    await sent([{ name: '${v}', filename: '${v}', content: 'c' }], messageOf('', { v: 'C:\\new\\' }));
+    expect(partsOnTheWire()).toEqual(['\r\nContent-Disposition: form-data; name="C:\\new%5C"; filename="C:\\new%5C"\r\n\r\nc']);
+  });
+
+  it.each(['', ' '])('sends nothing, and lets no queue try again, for a name that the message fills with %j', async (name) => {
+    const result = await sent([{ name: 'a', content: '1' }, { name: '${name}', content: '2' }], messageOf('', { name }));
+    expect(result).toMatchObject({ value: { status: 'ERROR', final: true, errorMessage: 'Form part 2 has no name; nothing was sent' } });
+    expect(partner?.requests).toEqual([]);
   });
 
   it.each(['text/plain\r\nX-Evil: 1', 'text/plain\n', 'text/\u0000', 'text/plän'])('sends nothing, and lets no queue try again, for the content type %j', async (type) => {
@@ -91,6 +102,11 @@ describe('CONN-HTTP-14: an HTTP destination with formParts', () => {
   it('names no content type where the setting is blank or the message fills it with nothing', async () => {
     await sent([{ name: 'a', filename: '', contentType: ' ', content: '1' }, { name: 'b', contentType: '${type}', content: '2' }], messageOf('', { type: '' }));
     expect(partsOnTheWire()).toEqual(['\r\nContent-Disposition: form-data; name="a"\r\n\r\n1', '\r\nContent-Disposition: form-data; name="b"\r\n\r\n2']);
+  });
+
+  it('says that bytes are bytes where nothing says what they are, since a part without a content type is text', async () => {
+    await sent([{ name: 'a', base64: true, content: 'AAE=' }, { name: 'b', contentType: '${type}', base64: true, content: 'AAE=' }], messageOf('', { type: '' }));
+    expect(partsOnTheWire()).toEqual(['a', 'b'].map((name) => `\r\nContent-Disposition: form-data; name="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n\u0000\u0001`));
   });
 
   it('keeps a part a file when the message gives it an empty file name', async () => {

@@ -195,6 +195,7 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', acceptedStatusCodes: '404, 4xx' }],
     [{ url: 'http://lis', acceptedStatusCodes: 404 }],
     [{ url: 'http://lis', formParts: [{ name: '', content: 'a' }] }],
+    [{ url: 'http://lis', formParts: [{ name: ' ', content: 'a' }] }],
     [{ url: 'http://lis', formParts: [{ name: 'a' }] }],
     [{ url: 'http://lis', formParts: [{ name: 'a', content: 'b', mimeType: 'text/plain' }] }],
   ])('rejects %j', (props) => {

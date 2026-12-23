@@ -149,7 +149,7 @@ export const httpSourceObjectSchema = z.strictObject({
 
 /** One part of a multipart form. Its texts may use `${name}`. */
 const formPart = z.strictObject({
-  name: z.string().min(1, { error: 'a part of a form needs a name' }),
+  name: z.string().refine((name) => name.trim() !== '', { error: 'a part of a form needs a name' }),
   content: z.string(),
   filename: z.string().optional(),
   contentType: z.string().optional(),
