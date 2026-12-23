@@ -2,11 +2,24 @@
 
 import { z } from 'zod/v4';
 import { idSchema } from './id.schema.js';
+import { defaultDatabasePort, type DatabaseVendor } from './database-connector.schema.js';
 
 export const DB_DRIVER = {
   POSTGRES: 'postgres',
+  SQLSERVER: 'sqlserver',
 } as const;
 export type DbDriver = (typeof DB_DRIVER)[keyof typeof DB_DRIVER];
+
+/** What a database connector calls the same database. */
+export const DRIVER_VENDOR: Readonly<Record<DbDriver, DatabaseVendor>> = {
+  [DB_DRIVER.POSTGRES]: 'postgresql',
+  [DB_DRIVER.SQLSERVER]: 'sqlserver',
+};
+
+const driverSchema = z.enum(DB_DRIVER);
+
+const withDefaultPort = <T extends { readonly driver: DbDriver; readonly port?: number | undefined }>(input: T): T & { readonly port: number } =>
+  ({ ...input, port: input.port ?? defaultDatabasePort(DRIVER_VENDOR[input.driver]) });
 
 const portSchema = z.number().int().min(1).max(65_535);
 const maxConnectionsSchema = z.number().int().min(1).max(50);
@@ -16,9 +29,10 @@ const maxRowsSchema = z.number().int().min(1).max(1_000_000);
 export const createDataSourceSchema = z.object({
   name: z.string().min(1).max(255),
   description: z.string().default(''),
-  driver: z.literal('postgres').default('postgres'),
+  driver: driverSchema.default(DB_DRIVER.POSTGRES),
+  /** For SQL Server also `server\INSTANCE`, whose port the server is asked for. */
   host: z.string().min(1).max(255),
-  port: portSchema.default(5432),
+  port: portSchema.optional(),
   database: z.string().min(1).max(255),
   user: z.string().min(1).max(255),
   /** Stored encrypted at rest. */
@@ -30,13 +44,14 @@ export const createDataSourceSchema = z.object({
   maxConnections: maxConnectionsSchema.default(5),
   statementTimeoutMs: statementTimeoutSchema.default(30_000),
   maxRows: maxRowsSchema.default(10_000),
-});
+}).transform(withDefaultPort);
 
 export type CreateDataSourceInput = z.infer<typeof createDataSourceSchema>;
 
 export const updateDataSourceSchema = z.object({
   name: z.string().min(1).max(255).optional(),
   description: z.string().optional(),
+  driver: driverSchema.optional(),
   host: z.string().min(1).max(255).optional(),
   port: portSchema.optional(),
   database: z.string().min(1).max(255).optional(),
@@ -58,6 +73,7 @@ type DataSourceSettings = Required<Omit<UpdateDataSourceInput, 'password'>>;
 const DECIDES_LOGIN: Readonly<Record<keyof DataSourceSettings, boolean>> = {
   name: false,
   description: false,
+  driver: true,
   host: true,
   port: true,
   database: true,
@@ -85,13 +101,14 @@ export const dbQueryInputSchema = z.object({
 export type DbQueryInput = z.infer<typeof dbQueryInputSchema>;
 
 export const testDataSourceSchema = z.object({
+  driver: driverSchema.default(DB_DRIVER.POSTGRES),
   host: z.string().min(1).max(255),
-  port: portSchema.default(5432),
+  port: portSchema.optional(),
   database: z.string().min(1).max(255),
   user: z.string().min(1).max(255),
   password: z.string(),
   tls: z.boolean().default(false),
-});
+}).transform(withDefaultPort);
 
 export type TestDataSourceInput = z.infer<typeof testDataSourceSchema>;
 

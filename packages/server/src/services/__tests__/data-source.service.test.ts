@@ -106,6 +106,7 @@ describe('DataSourceService.update — SEC-CRD-04: the stored password stays wit
   });
 
   it.each([
+    ['driver', { driver: 'sqlserver' as const }],
     ['host', { host: 'other' }],
     ['port', { port: 5433 }],
     ['database', { database: 'other' }],
@@ -119,11 +120,11 @@ describe('DataSourceService.update — SEC-CRD-04: the stored password stays wit
     expect(createEvent).not.toHaveBeenCalled();
   });
 
-  it('takes another host with a password', async () => {
-    const result = await DataSourceService.update('id-1', { host: 'other', password: 'typed' });
+  it('takes another connection with a password', async () => {
+    const result = await DataSourceService.update('id-1', { driver: 'sqlserver', host: 'other', password: 'typed' });
 
     expect(result.ok).toBe(true);
-    expect(set).toHaveBeenCalledWith(expect.objectContaining({ host: 'other', passwordEncrypted: 'enc:typed' }));
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ driver: 'sqlserver', host: 'other', passwordEncrypted: 'enc:typed' }));
   });
 
   it('takes an empty password as the password given, for a server that asks for none', async () => {
