@@ -331,6 +331,7 @@ describe('a pass over the directory', () => {
 
     const { receiver, keepsImages, take } = await listen({ postAction: 'WITH_MESSAGE', lookup, sweepMs: SOON_MS });
     await take(done.file);
+    await waitFor(() => { expect(logged).toContainEqual(expect.objectContaining({ images: 1, msg: expect.stringContaining('have no message in the channel any more') })); });
     await passes();
     await receiver.onStop();
 
@@ -338,7 +339,19 @@ describe('a pass over the directory', () => {
     expect(asked.map((ids) => [...ids].sort())).toEqual([[done.id, orphan.id].sort()]);
     expect(await exists(done.file)).toBe(true);
     expect(await exists(orphan.file)).toBe(true);
-    expect(logged).toContainEqual(expect.objectContaining({ images: 1, msg: expect.stringContaining('have no message in the channel any more') }));
+  });
+
+  it('looks for images without a message again when the database was away at the start', async () => {
+    await image({ modified: HOUR_AGO() });
+    let asked = 0;
+    await listen({ postAction: 'WITH_MESSAGE', sweepMs: SOON_MS, lookup: async () => {
+      asked += 1;
+      return asked === 1 ? { ok: false, value: null, error: stderr('the store is down') } : { ok: true, value: new Map(), error: null };
+    } });
+
+    await waitFor(() => { expect(logged).toContainEqual(expect.objectContaining({ images: 1, msg: expect.stringContaining('have no message in the channel any more') })); });
+    await passes();
+    expect(asked).toBe(2);
   });
 
   it('leaves an image for good that came while the channel had no post-action', async () => {
@@ -371,12 +384,15 @@ describe('a pass over the directory', () => {
   it('deletes an image that someone put back once the reprocess that needed it has ended', async () => {
     const { file, id } = await image();
     const known = new Map<string, InputState>([[id, INPUT_STATE.DONE]]);
-    await listen({ lookup: states(known).lookup, sweepMs: SOON_MS });
+    const { lookup, asked } = states(known);
+    await listen({ lookup, sweepMs: SOON_MS });
     await waitFor(async () => { expect(await exists(file)).toBe(false); });
 
     known.set(id, INPUT_STATE.NEEDED);
+    const before = asked.length;
     await fs.writeFile(file, 'put back');
-    await passes();
+    // The second look after it was put back starts once the first has seen that a message needs it.
+    await waitFor(() => { expect(asked.length).toBeGreaterThan(before + 1); });
     expect(await exists(file)).toBe(true);
 
     known.set(id, INPUT_STATE.DONE);

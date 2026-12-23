@@ -520,6 +520,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
         this.reportHealth(new Error(`DICOM post-action failed for ${String(failures.length)} file(s), left in place: ${failures.slice(0, 5).join('; ')}`));
       }
     } catch (err) {
+      if (!this.actsOnDone()) this.listed = false;
       this.logger.error(this.failed(err), 'Whether DICOM images are done with could not be read; they are kept, and it is tried again');
       this.reportHealth(new Error(`Whether DICOM images are done with could not be read, so they pile up (${this.withoutImage(err).message})`));
     }
