@@ -43,6 +43,7 @@ Named data that every channel's scripts can use, whoever wrote the channel: the 
 | SHR-COL-09 | When a script's search that gives no limit matches more than 1,000 records, the system shall fail the search with an error that says so, instead of returning part of the matches or all of them. | P2 | Test | Proposed |
 | SHR-COL-10 | When a person or an API key changes a collection record, the system shall answer with the record's identifier and version only: what a record holds is given only to a caller who may read collection records. | P1 | Test | Proposed |
 | SHR-COL-11 | The system shall refuse to save a change to a collection, or a change to a record that names the version it was made on, when a newer version is stored, whoever or whatever made that one, and shall report a conflict and leave the stored version as it is. | P1 | Test | Proposed |
+| SHR-COL-12 | When a condition of a script's search in a collection, or the whole of the conditions it gives, has no value, the system shall fail the search with an error that names the condition, instead of searching without it. | P1 | Test | Proposed |
 
 - SHR-COL-01: source: D-177 point 2 (append-only, so high-volume writes do not race); D-204; docs/design/10-collections.md "Model".
 - SHR-COL-02: source: D-177 point 3; docs/user/scripting-api.md "Collections"; docs/design/10-collections.md "Query surface" (no ranges, joins or partial keys in the first version).
@@ -55,6 +56,7 @@ Named data that every channel's scripts can use, whoever wrote the channel: the 
 - SHR-COL-09: source: code only: a script may ask for at most 1,000 records, and a search that asks for no limit has none. Compare ROADMAP "Apply row limits in the database" for data sources.
 - SHR-COL-10: source: D-410, D-442 (the version); docs/user/access-control.md `collections:read`.
 - SHR-COL-11: source: #632, D-442. A person's save in the console always names the version. An API client may leave it out for a record, because it may hold no permission to read one; the last save then wins. A script's change is never refused.
+- SHR-COL-12: source: found with #727, D-543. A search without arguments, or with an empty object, finds every record, as before.
 
 ## Data sources (DSR)
 
