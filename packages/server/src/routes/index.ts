@@ -36,6 +36,7 @@ import dataSourceRoutes from './data-source.routes.js';
 import scriptValidationRoutes from './script-validation.routes.js';
 import serverBackupRoutes from './server-backup.routes.js';
 import settingsRoutes from './settings.routes.js';
+import singleSignOnRoutes from './single-sign-on.routes.js';
 import statisticsRoutes from './statistics.routes.js';
 import systemInfoRoutes from './system-info.routes.js';
 import tagRoutes from './tag.routes.js';
@@ -52,7 +53,7 @@ const router: IRouter = Router();
 router.get('/health', (_req, res) => {
   res.json({ status: 'ok' });
 });
-// Login and refresh (each behind its own rate limiter). Logout authenticates itself.
+// Login, single sign-on and refresh (each behind its own rate limiter). Logout authenticates itself.
 router.use('/auth', authRoutes);
 
 // One guard for the whole API. Routers must not add their own: ten routers share
@@ -97,6 +98,7 @@ router.use('/collections', collectionRoutes);
 router.use('/datasources', dataSourceRoutes);
 router.use('/scripts', scriptValidationRoutes);
 router.use('/settings', settingsRoutes);
+router.use('/single-sign-on', singleSignOnRoutes);
 router.use('/system/backup', serverBackupRoutes);
 router.use('/system/logs', logRoutes);
 router.use('/system', systemInfoRoutes);

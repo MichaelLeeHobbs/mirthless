@@ -17,7 +17,7 @@ Not here, and no code for it: passkeys (#143), LDAP, SAML, SCIM, roles from Entr
 Each merges by itself and leaves nothing unused.
 
 1. **Recent check (#140).** Today a stolen or unattended session can make a new administrator. This closes that for passwords, before any factor exists.
-2. **OIDC sign-in (#148).** The second caller of the code that opens a session, so that code is split from the password check here. Settings, sign-in, links, and the server command that lets a locked-out administrator back in: an expired client secret can lock people out from this slice on.
+2. **OIDC sign-in (#148).** The second caller of the code that opens a session, so that code is split from the password check here. Settings, sign-in, links, and the server command that lets a locked-out administrator back in: an expired client secret can lock people out from this slice on. It lands in parts: the server command (D-632); settings, links and sign-in for accounts that all have a password (D-633); then the recent check at the provider, and accounts without a password.
 3. **Authenticator app (#142), with pending sign-ins (#140).** A pending sign-in without a factor to ask for would be dead code, so it lands with the first factor. The server command clears factors too.
 4. **Policy (#141).** Who must have a factor, who must use single sign-on, and when the provider's own second factor counts.
 
@@ -63,7 +63,7 @@ Every refusal redirects to the sign-in page with one of a few fixed codes. The r
 - A person whose identity is unknown is refused. The page shows them their own id at the provider, to give to an administrator. It comes from a signed cookie, never from the address: a link that shows someone else's id would get the wrong person linked. There is no list of refused people to pick from, because its names would be whatever each of them typed at the provider.
 - An account has at most one link per issuer, and an identity at most one account.
 - The link, who made it and when is shown with the user and where access is given to them, so that a link made before the access is seen.
-- Removing one ends the user's sessions. The reset of a password says that the account also signs in by the provider, and offers to remove the link with it.
+- Removing one ends the user's sessions. The dialog in which a password is reset shows the links with a button to remove each, and says that a new password does not remove them.
 
 **Domains.** If set, the `email` claim must be in one of them, compared whole after the last `@`. This only narrows who gets in; it is never who someone is. When the provider sends `email_verified: false`, it does not count.
 
