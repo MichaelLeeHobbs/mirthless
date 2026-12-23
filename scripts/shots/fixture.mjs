@@ -189,9 +189,10 @@ const messages = Array.from({ length: 14 }, (_, i) => ({
   ],
 }));
 
-const UNREAD_ANSWER = {
+const STORED_ANSWER = {
   response: 'MSH|^~\\&|EHR|HOSP|ADT|HOSP|20261223091400||ACK^A08|ACK48210|P|2.5\rMSA|AA|48210|Reg\u{FFFD} par M\u{FFFD}lanie',
   responseError: "The answer could not be read as it was sent: it is not valid in the connector's charset, utf8. Bytes that could not be read are U+FFFD.",
+  responseTransformed: 'MSH|^~\\&|EHR|HOSP|ADT|HOSP|20261223091400||ACK^A08|ACK48210|P|2.5\rMSA|AA|48210|Accepted by the EHR',
 };
 
 const SCRIPT_LOG = JSON.stringify({
@@ -400,7 +401,7 @@ export function route(pathname, search) {
   if (p === '/channels/c7') return sftpDetail;
   if (p === '/channels/c1/messages') return { items: messages, total: 48211, limit: 25, offset: 0 };
   const opened = messages.find((m) => p === `/channels/c1/messages/${String(m.messageId)}`);
-  if (opened) return { ...opened, serverId: 'server-01', connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? { scriptLog: SCRIPT_LOG } : UNREAD_ANSWER })) };
+  if (opened) return { ...opened, serverId: 'server-01', connectors: opened.connectors.map((c) => ({ ...c, content: c.metaDataId === 0 ? { scriptLog: SCRIPT_LOG } : STORED_ANSWER })) };
   if (p === '/messages') {
     const items = search.includes('status=ERROR') ? traffic.filter((t) => t.status === 'ERROR') : traffic;
     return { items, total: items.length, limit: 25, offset: 0 };

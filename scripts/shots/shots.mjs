@@ -80,6 +80,7 @@ const PAGES = {
   'message-script-log': { url: '/channels/c1/messages', click: ['48210'] },
   'message-delete': { url: '/channels/c1/messages', click: ['48210', 'Delete'] },
   'message-unread-answer': { url: '/channels/c1/messages', click: ['48210', 'To EHR', 'Response Error'] },
+  'message-transformed-response': { url: '/channels/c1/messages', click: ['48210', 'To EHR', 'Transformed Response'] },
   // Someone who reprocesses the messages of another group than this channel's (#639).
   'message-other-group': { url: '/channels/c1/messages', click: '48210', user: REPROCESSES_IMAGING },
   'message-groups-failed': { url: '/channels/c1/messages', click: ['48210'], user: REPROCESSES_IMAGING, fail: '/channel-groups/memberships' },

@@ -54,8 +54,8 @@ function memoryStore(): Kept {
       return ok(undefined);
     },
     loadContent: async (_c, _m, metaDataId, contentType) => ok(contents.get(at(metaDataId, contentType)) ?? null),
-    removeContent: async (_c, _m, metaDataId, contentType) => {
-      contents.delete(at(metaDataId, contentType));
+    removeContent: async (_c, _m, metaDataId, ...contentTypes) => {
+      for (const contentType of contentTypes) contents.delete(at(metaDataId, contentType));
       return ok(undefined);
     },
     markProcessed: done,
@@ -267,6 +267,52 @@ describe('A response transformer', () => {
 
     expect(send).not.toHaveBeenCalled();
     expect(store.status.get(LAB)).toBe('ERROR');
+  });
+});
+
+describe('CONN-DST-18: what an earlier answer left with the message (#759)', () => {
+  const LEFT = [CONTENT_TYPE.RESPONSE_TRANSFORMED, CONTENT_TYPE.PROCESSING_ERROR, CONTENT_TYPE.RESPONSE_ERROR];
+  const left = (store: Kept): unknown[] => LEFT.map((contentType) => store.of(LAB, contentType));
+  const WITHOUT_TRANSFORMER = lab('', { scripts: {} });
+
+  async function answeredBefore(delivery: Delivery): Promise<Run> {
+    const run = await routed(delivery, WITHOUT_TRANSFORMER);
+    for (const contentType of LEFT) await run.store.storeContent(CHANNEL, MESSAGE, LAB, contentType, 'of an earlier answer', 'TEXT');
+    return run;
+  }
+
+  it.each(LATER)('goes with a new answer, also when the destination has no response transformer any more: %s', async (delivery) => {
+    const { store, deliver } = await answeredBefore(delivery);
+    await deliver();
+
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('ACK');
+    expect(left(store)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it.each(LATER)('goes with a refusal that no queue sends again: %s', async (delivery) => {
+    const { store, send, queue, recovery } = await answeredBefore(delivery);
+    send.mockReset().mockResolvedValue(ok({ status: 'ERROR', content: 'NAK', errorMessage: 'refused', final: true }));
+    if (delivery === 'from the queue') await queue.poll();
+    else await recovery.redispatch({ messageId: MESSAGE, metaDataId: LAB, status: 'RECEIVED' });
+
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('NAK');
+    expect(left(store)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it.each(LATER)('goes with a new answer that could not be read as it was sent, whose flag is kept: %s', async (delivery) => {
+    const { store, send, deliver } = await answeredBefore(delivery);
+    send.mockReset().mockResolvedValue(ok({ status: 'SENT', content: 'ACK', charsetError: 'not UTF-8' }));
+    await deliver();
+
+    expect(left(store)).toEqual([undefined, undefined, 'not UTF-8']);
+  });
+
+  it('stays while no new answer has come', async () => {
+    const { store, send, queue } = await answeredBefore('from the queue');
+    send.mockReset().mockResolvedValue({ ok: false, value: null, error: new Error('refused the connection') } as unknown as Result<DestinationResponse>);
+    await queue.poll();
+
+    expect(left(store)).toEqual(['of an earlier answer', 'of an earlier answer', 'of an earlier answer']);
   });
 });
 
