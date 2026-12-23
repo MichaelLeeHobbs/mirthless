@@ -6,7 +6,7 @@ import { errorInfo, type ConnectorLogger } from './logger.js';
 export const QUARANTINE_LEDGER_NAME = '.galvanigraph-quarantine.json';
 
 /**
- * Earlier names' ledgers (D-309, D-205): read and merged at start, never written, so a
+ * Earlier names' ledgers (D-309, D-205): read and merged before the first files are taken, never written, so a
  * file quarantined before a rename stays quarantined.
  */
 export const LEGACY_QUARANTINE_LEDGER_NAMES: readonly string[] = [
@@ -38,7 +38,7 @@ export class QuarantineLedger {
     private readonly logger: ConnectorLogger,
   ) {}
 
-  /** Never throws: a startup read must not crash the connector, so a bad ledger is logged and ignored. */
+  /** Never throws: one bad ledger must not keep the source from its files, so it is logged and ignored. */
   async load(paths: readonly string[]): Promise<void> {
     for (const ledgerPath of paths) {
       let text: string | null;

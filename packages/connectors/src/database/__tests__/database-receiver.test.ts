@@ -228,23 +228,6 @@ describe('DatabaseReceiver', () => {
 
       expect(createFn.mock.calls[0]![0]).toMatchObject({ tls: true, statementTimeoutMs: 30_000 });
     });
-
-    it('fails if pool creation fails', async () => {
-      const { pool, createFn } = makeMockPool();
-      createFn.mockResolvedValue({
-        ok: false,
-        value: null,
-        error: { name: 'Error', code: 'CONNECT_FAILED', message: 'Connection refused' },
-      });
-
-      receiver = new DatabaseReceiver(makeConfig(), pool);
-      receiver.setDispatcher(makeDispatcher());
-
-      const result = await receiver.onStart();
-
-      expect(result.ok).toBe(false);
-      receiver = null; // Don't try to stop since start failed
-    });
   });
 
   describe('poll cycle', () => {
@@ -928,6 +911,8 @@ describe('DatabaseReceiver when a row cannot be marked', () => {
     expect(dispatched).toEqual([{ id: 1 }, { id: 2 }]);
 
     table.broken = false;
+    // The wait after a second failure is two intervals.
+    await poll();
     await poll();
     expect(dispatched).toHaveLength(2);
     expect(table.rows).toEqual([]);
@@ -943,6 +928,65 @@ describe('DatabaseReceiver when a row cannot be marked', () => {
     await poll();
     await poll();
     expect(offers).toBe(2);
+  });
+});
+
+describe('DatabaseReceiver whose database is away', () => {
+  const REFUSED = { ok: false, value: null, error: new Error('Connection refused') } as const;
+
+  function started(answers: { readonly createFn: ReturnType<typeof vi.fn>; readonly pool: ConnectionPool }): Promise<Result<void>> {
+    receiver = new DatabaseReceiver(makeConfig(), answers.pool, makeMockLogger().logger);
+    receiver.setDispatcher(makeDispatcher());
+    return receiver.onStart();
+  }
+
+  it('closes the pool of a connect that failed before it opens the next', async () => {
+    const mock = makeMockPool();
+    const calls: string[] = [];
+    mock.createFn.mockImplementation(async () => { calls.push('create'); return REFUSED; });
+    mock.destroyFn.mockImplementation(async () => { calls.push('destroy'); return { ok: true, value: undefined, error: null }; });
+
+    expect((await started(mock)).ok).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(calls).toEqual(['create', 'destroy', 'create', 'destroy']);
+  });
+
+  it.each([
+    ['onStop', 'made', { ok: true, value: undefined, error: null }],
+    ['onStop', 'refused', REFUSED],
+    ['onHalt', 'made', { ok: true, value: undefined, error: null }],
+    ['onHalt', 'refused', REFUSED],
+  ] as const)('%s does not wait for a connect, and its pool is closed once the connection is %s', async (end, _what, answer) => {
+    const mock = makeMockPool();
+    let settle: (answer: unknown) => void = () => undefined;
+    mock.createFn.mockReturnValue(new Promise((resolve) => { settle = resolve; }));
+    await started(mock);
+
+    expect((await receiver![end]()).ok).toBe(true);
+    expect(mock.destroyFn).not.toHaveBeenCalled();
+
+    settle(answer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mock.destroyFn).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mock.createFn).toHaveBeenCalledOnce();
+    expect(mock.queryFn).not.toHaveBeenCalled();
+  });
+
+  it('opens one connection while the first is slow, however many polls come due', async () => {
+    const mock = makeMockPool();
+    let settle: (answer: unknown) => void = () => undefined;
+    mock.createFn.mockReturnValue(new Promise((resolve) => { settle = resolve; }));
+    await started(mock);
+
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(mock.createFn).toHaveBeenCalledOnce();
+
+    settle({ ok: true, value: undefined, error: null });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mock.createFn).toHaveBeenCalledOnce();
+    expect(mock.queryFn).toHaveBeenCalledOnce();
   });
 });
 

@@ -15,6 +15,7 @@ import {
   type LedgerStorage,
 } from '../quarantine-ledger.js';
 import { isTempFileName } from '../temp-file.js';
+import { PollBackoff } from '../retry-wait.js';
 import { moveWithoutReplacing } from './file-move.js';
 import { resolveWithinRoots, type FileRoots } from './file-roots.js';
 import { versionOf } from './file-version.js';
@@ -120,6 +121,7 @@ export class FileReceiver implements SourceConnectorRuntime {
   private dispatcher: MessageDispatcher | null = null;
   private health: SourceHealthHandler = () => undefined;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly backoff: PollBackoff;
   private polling = false;
   /** False once stop or halt is requested: the cycle in flight takes no more files. */
   private running = false;
@@ -134,10 +136,12 @@ export class FileReceiver implements SourceConnectorRuntime {
    * keyed by name+mtime: never re-dispatched, even after a restart. Needs an operator.
    */
   private readonly quarantine: QuarantineLedger;
+  private ledgerRead = false;
 
   constructor(config: FileReceiverConfig, logger?: ConnectorLogger) {
     this.config = config;
     this.logger = logger ?? createConnectorLogger('FILE');
+    this.backoff = new PollBackoff(config.pollingIntervalMs);
     this.quarantine = new QuarantineLedger(
       LOCAL_LEDGER_STORAGE, path.join(config.directory, QUARANTINE_LEDGER_NAME), this.logger,
     );
@@ -181,17 +185,17 @@ export class FileReceiver implements SourceConnectorRuntime {
         throw new Error('Dispatcher not set — call setDispatcher before start');
       }
 
-      // Pre-rename ledger names too, so files quarantined before a restart stay skipped.
-      await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map((name) => path.join(this.config.directory, name)));
-
       this.running = true;
       this.halting = new AbortController();
+      this.ledgerRead = false;
+      this.backoff.worked();
+      void this.checkDirectory();
       this.pollTimer = setInterval(() => {
         if (this.polling) {
           this.reportLateListing();
           return;
         }
-        this.cycle = this.pollCycle();
+        if (this.backoff.due()) this.cycle = this.pollCycle();
       }, this.config.pollingIntervalMs);
     });
   }
@@ -218,14 +222,30 @@ export class FileReceiver implements SourceConnectorRuntime {
     });
   }
 
+  /** So a directory that is not there is told at once, and not after the first interval. */
+  private async checkDirectory(): Promise<void> {
+    const found = await tryCatch(async () => fs.access(await resolveWithinRoots(this.config.directory, this.config.roots)));
+    // A listing that succeeded meanwhile knows better.
+    if (found.ok || !this.running || this.ledgerRead) return;
+    this.logger.error({ ...errorInfo(found.error), directory: this.config.directory }, 'The directory of the File source cannot be read; trying again at each poll');
+    this.reportHealth(found.error);
+  }
+
   private async pollCycle(): Promise<void> {
     if (this.polling || !this.dispatcher) return;
     this.polling = true;
     try {
       this.listingSince = Date.now();
       this.lateListingLogged = false;
+      // Until a listing after it succeeds: a share that is away hides the ledger, and its files would be sent again.
+      if (!this.ledgerRead) {
+        // The pre-rename ledgers too, so files quarantined before the rename are still skipped.
+        await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map((name) => path.join(this.config.directory, name)));
+      }
       const entries = await this.listMatchingFiles();
+      this.ledgerRead = true;
       this.listingSince = null;
+      this.backoff.worked();
       this.reportHealth(null);
       const sorted = this.sortEntries(entries);
       for (const entry of sorted) {
@@ -245,6 +265,7 @@ export class FileReceiver implements SourceConnectorRuntime {
         { ...errorInfo(err), directory: this.config.directory },
         'File poll cycle failed',
       );
+      this.backoff.failed();
       this.reportHealth(stderr(err));
     } finally {
       this.listingSince = null;

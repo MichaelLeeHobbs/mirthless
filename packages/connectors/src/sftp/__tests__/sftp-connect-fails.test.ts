@@ -71,6 +71,13 @@ function makeSource(port = server.options.port, seen: string[] = []): SftpReceiv
   return receiver;
 }
 
+/** What it says of its attempts: a failure's text, or null for one that worked. */
+function attemptsOf(source: SftpReceiver): Array<string | null> {
+  const attempts: Array<string | null> = [];
+  source.setHealthHandler((failure) => { attempts.push(failure === null ? null : failure.message); });
+  return attempts;
+}
+
 async function send(signal: AbortSignal, port = server.options.port): Promise<string> {
   const dispatcher = new SftpDispatcher({
     ...server.options, port, remoteDirectory: '/out', fileNameTemplate: 'a.hl7', appendMode: false, tempFileEnabled: true,
@@ -119,15 +126,17 @@ describe('an SFTP server that signs in and never answers the request for SFTP', 
   it('has no connection left when a source gives up its connect', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const asked = leaveUnanswered();
-    const starting = makeSource().onStart();
+    const source = makeSource();
+    const attempts = attemptsOf(source);
+    await source.onStart();
     await asked;
     expect(server.connections()).toBe(1);
 
     await vi.advanceTimersByTimeAsync(30_000);
-    const started = await starting;
     vi.useRealTimers();
+    await vi.waitFor(() => { expect(attempts).toEqual(['SFTP connect timed out after 30000ms']); });
+    await source.onHalt();
 
-    expect(started.ok ? '' : started.error.message).toBe('SFTP connect timed out after 30000ms');
     await expectNoConnections();
   });
 
@@ -195,6 +204,7 @@ describe('an SFTP server that does not answer a request or the close (#413)', ()
     const seen: string[] = [];
     const source = makeSource(relay.port, seen);
     expect((await source.onStart()).ok).toBe(true);
+    await vi.waitFor(() => { expect(seen).toContain('A'); }, { timeout: 5_000 });
     server.rules.unanswered = (request) => { if (request === 'OPENDIR') reached(); return true; };
     await asked;
 
@@ -204,6 +214,7 @@ describe('an SFTP server that does not answer a request or the close (#413)', ()
     await expectGone(await relay.client);
 
     delete server.rules.unanswered;
+    seen.length = 0;
     expect((await source.onStart()).ok).toBe(true);
     await vi.waitFor(() => { expect(seen).toContain('A'); }, { timeout: 5_000 });
     await source.onHalt();
@@ -233,7 +244,9 @@ describe('an SFTP server that does not answer a request or the close (#413)', ()
 
   it('a stop of a source ends, and its connection is gone', async () => {
     const source = makeSource(relay.port);
+    const attempts = attemptsOf(source);
     expect((await source.onStart()).ok).toBe(true);
+    await vi.waitFor(() => { expect(attempts).toContain(null); }, { timeout: 5_000 });
 
     const before = Date.now();
     expect((await source.onStop()).ok).toBe(true);
@@ -305,9 +318,12 @@ describe('an SFTP server that signs in and refuses to start SFTP', () => {
     server.rules.onSubsystem = (refuse) => { refuse(); };
   });
 
-  it('has no connection left when a source cannot start', async () => {
-    const started = await makeSource().onStart();
-    expect(started.ok ? '' : started.error.message).toContain('Unable to start subsystem: sftp');
+  it('has no connection left when a source cannot connect', async () => {
+    const source = makeSource();
+    const attempts = attemptsOf(source);
+    await source.onStart();
+    await vi.waitFor(() => { expect(attempts[0]).toContain('Unable to start subsystem: sftp'); }, { timeout: 5_000 });
+    await source.onHalt();
     await expectNoConnections();
   });
 

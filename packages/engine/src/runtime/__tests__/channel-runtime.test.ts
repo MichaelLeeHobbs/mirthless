@@ -709,6 +709,22 @@ describe('ChannelRuntime', () => {
       expect(atConnector).toEqual([true]);
     });
 
+    it('lasts from before the source starts, and is aborted when that fails', async () => {
+      const source = makeSource();
+      const abortedAtStart: boolean[] = [];
+      (source.onStart as Mock).mockImplementationOnce(async () => {
+        abortedAtStart.push(runtime.runSignal.aborted);
+        return { ok: false, value: null, error: new Error('port in use') };
+      });
+      await runtime.deploy(makeConfig({ source }));
+
+      const result = await runtime.start();
+
+      expect(result.error?.message).toContain('port in use');
+      expect(abortedAtStart).toEqual([false]);
+      expect(runtime.runSignal.aborted).toBe(true);
+    });
+
     it('is a new one for each start, and aborted while the channel is stopped', async () => {
       await runtime.deploy(makeConfig());
       expect(runtime.runSignal.aborted).toBe(true);

@@ -213,8 +213,11 @@ describeSftp('SFTP files that change, and sources that stop (real SFTP server, #
       return { ok: true as const, value: (await onMessage(message.content)) ?? { messageId: seen.length }, error: null };
     });
     receivers.push(receiver);
+    const attempt = new Promise<Error | null>((resolve) => { receiver.setHealthHandler(resolve); });
     const started = await receiver.onStart();
     if (!started.ok) throw started.error;
+    const failure = await attempt;
+    if (failure !== null) throw failure;
     return { receiver, seen };
   }
 
