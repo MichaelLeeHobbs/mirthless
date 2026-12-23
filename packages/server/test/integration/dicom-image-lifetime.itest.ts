@@ -233,9 +233,20 @@ describeIntegration('How long a DICOM Listener keeps an image (real Postgres)', 
     name: 'PACS', connectorType: 'DICOM', queueMode, retryIntervalMs: 100, retryCount: 0, properties: { host: '127.0.0.1', port, maxRetries: 0 },
   });
 
-  it('refuses to reprocess a message whose image is gone when only its raw content is stored', async () => {
+  /** The seed has a global preprocessor outside production, which could change any path. */
+  async function withoutGlobalPreprocessor<T>(work: () => Promise<T>): Promise<T> {
+    const { rows } = await mods.pool.query<{ script: string }>("SELECT script FROM global_scripts WHERE script_type = 'PREPROCESSOR'");
+    await mods.pool.query("UPDATE global_scripts SET script = '' WHERE script_type = 'PREPROCESSOR'");
+    try {
+      return await work();
+    } finally {
+      if (rows[0]) await mods.pool.query("UPDATE global_scripts SET script = $1 WHERE script_type = 'PREPROCESSOR'", [rows[0].script]);
+    }
+  }
+
+  it('refuses to reprocess a message whose image is gone when only its raw content is stored and no script can change it', async () => {
     const pacs = await listener(toPartner('NEVER'));
-    const router = await listener(toPacs(pacs.port, 'NEVER'), { properties: { initialState: 'STARTED', messageStorageMode: 'RAW' } });
+    const router = await withoutGlobalPreprocessor(() => listener(toPacs(pacs.port, 'NEVER'), { properties: { initialState: 'STARTED', messageStorageMode: 'RAW' } }));
     await router.store();
     await expect.poll(() => statuses(router.id)).toEqual(['SENT']);
     await restart(router);
