@@ -1,7 +1,7 @@
 // Runs the scripts a channel has outside its pipeline: deploy, undeploy and those of its JavaScript connectors.
 
 import {
-  diffMap, isRefusedCall, MessageText, reportUnsaved, runWithSharedMaps, ScriptRunLog,
+  diffMap, isRefusedCall, isScriptEnded, MessageText, reportUnsaved, runWithSharedMaps, ScriptRunLog,
   type CompiledScript, type DestinationMaps, type ExecutionResult, type GlobalChannelMap, type GlobalMapProxy,
   type MessageStore, type PipelineConfig, type SandboxExecutor, type ScriptLogSink, type TypedText,
 } from '@galvanigraph/engine';
@@ -103,8 +103,8 @@ export function destinationScriptRunner({ script, reads }: DestinationScript, { 
     if (run !== null && store.storeScriptLog) {
       await reportUnsaved([store.storeScriptLog(channel.id, messageId, metaDataId, run)], { channelId: channel.id, messageId, metaDataId, what: 'what a script logged' }, onStoreFailure);
     }
-    // Refused again at each retry, it would hold the queue for good (D-468).
-    if (!execResult.ok && isRefusedCall(execResult.error)) return tryCatch(() => { throw new UnsendableError(execResult.error.message); });
+    // At each retry it would be refused, or end its process, again, and hold the queue for good (D-468, D-574).
+    if (!execResult.ok && (isRefusedCall(execResult.error) || isScriptEnded(execResult.error))) return tryCatch(() => { throw new UnsendableError(execResult.error.message); });
     if (!execResult.ok) return execResult;
     const { returnValue, mapUpdates } = execResult.value;
     const mapChanges = {

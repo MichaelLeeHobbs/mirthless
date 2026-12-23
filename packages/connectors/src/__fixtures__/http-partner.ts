@@ -8,6 +8,7 @@ export interface ReceivedRequest {
   readonly url: string;
   readonly headers: http.IncomingHttpHeaders;
   readonly body: string;
+  readonly bytes: Buffer;
 }
 
 export interface HttpPartner {
@@ -30,7 +31,8 @@ export async function startPartner(answer: PartnerAnswer | ((res: http.ServerRes
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => { chunks.push(chunk); });
     req.on('end', () => {
-      requests.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: Buffer.concat(chunks).toString() });
+      const bytes = Buffer.concat(chunks);
+      requests.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: bytes.toString(), bytes });
       if (typeof answer === 'function') {
         answer(res);
         return;
