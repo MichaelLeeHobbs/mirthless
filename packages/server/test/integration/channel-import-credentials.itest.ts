@@ -298,7 +298,10 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
 
   it('copies no stored credential into a new channel', async () => {
     const before = await mods.pool.query<{ id: string }>('SELECT id FROM channels WHERE name = $1', [file.name]);
-    expect(await importFile(file, 'CREATE_NEW')).toEqual({ created: 1, updated: 0, skipped: 0, errors: [], notices: [] });
+    expect(await importFile(file, 'CREATE_NEW')).toEqual({
+      created: 1, updated: 0, skipped: 0, errors: [],
+      notices: [`Channel "${file.name}" has no value for credentials that the file does not show: the source (auth); destination "Archive" (password); destination "To API" (headers, basicAuth). Enter them before you deploy it: some connectors send without one`],
+    });
     const after = await mods.pool.query<{ id: string }>('SELECT id FROM channels WHERE name = $1', [file.name]);
     const copies = after.rows.map((r) => r.id).filter((id) => !before.rows.some((r) => r.id === id));
     expect(copies).toHaveLength(1);
@@ -306,6 +309,49 @@ describeIntegration('OVERWRITE import and stored credentials (real Postgres)', (
     const copy = await stored(copies[0]);
     expect(JSON.stringify([copy.source, ...copy.destinations.values()])).not.toMatch(/secret|__REDACTED__/);
     expect(await stored()).toEqual(UNCHANGED);
+  });
+
+  describe('a credential that is still missing (D-623)', () => {
+    const exportOf = async (): Promise<readonly Properties[]> => {
+      const { sourceConnectorProperties, destinations } = await exportedFile();
+      return [sourceConnectorProperties, ...destinations.map((d) => d.properties)];
+    };
+
+    async function forget(): Promise<void> {
+      const { db, eq, schema } = mods;
+      await db.delete(schema.channelConnectors).where(eq(schema.channelConnectors.channelId, channelId));
+      await db.update(schema.channels).set({ sourceConnectorProperties: {} }).where(eq(schema.channels.id, channelId));
+    }
+
+    it('is masked in an export, so that the file does not take it away where it is known', async () => {
+      const before = await exportOf();
+      await forget();
+      const { notices } = await importFile(file);
+      expect(notices).toEqual([expect.stringContaining('the source (auth); destination "Archive" (password); destination "To API" (headers, basicAuth)')]);
+      expect(await exportOf()).toEqual(before);
+      expect((await importFile(await exportedFile())).notices).toEqual(notices);
+      expect(await exportOf()).toEqual(before);
+    });
+
+    it('is not missing any more once somebody has entered it, and not known here when somebody has changed the rest', async () => {
+      await importFile(withDestination(1, { host: 'db-2.example.org' }));
+      const detail = unwrap(await mods.ChannelService.getById(channelId));
+      const saved = updateChannelSchema.parse({
+        revision: detail.revision,
+        destinations: detail.destinations.map((d) => (d.metaDataId === 1 ? { ...d, properties: { ...d.properties, password: 'entered' } } : { ...d, properties: { url: HTTP.url } })),
+      });
+      unwrap(await mods.ChannelService.update(channelId, saved, actor));
+      const next = await exportedFile();
+      expect(next.destinations.map((d) => d.properties)).toEqual([
+        { ...DATABASE, host: 'db-2.example.org', password: '__REDACTED__' }, { url: HTTP.url },
+      ]);
+      expect((await importFile(next)).notices).toEqual([]);
+    });
+
+    it('is not named for a channel that was not imported', async () => {
+      await forget();
+      expect(await importFile({ ...file, name: 'x'.repeat(300) })).toMatchObject({ updated: 0, notices: [], errors: [expect.any(String)] });
+    });
   });
 
   it('keeps every stored credential when a backup is restored onto the server it came from', async () => {
