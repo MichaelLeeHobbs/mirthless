@@ -1,5 +1,6 @@
 import { fillPlaceholders, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
-import { attemptSend, fillVariables, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { fillAddress } from '../address.js';
+import { attemptSend, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { createRequire } from 'node:module';
 import { withTimeoutSignal } from '../timeout.js';
 
@@ -166,10 +167,10 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
       const attachments = this.buildAttachments(message);
 
       const mailOptions: SmtpMailOptions = {
-        from: fillVariables(this.config.from, message),
-        to: fillVariables(this.config.to, message),
-        ...(this.config.cc ? { cc: fillVariables(this.config.cc, message) } : {}),
-        ...(this.config.bcc ? { bcc: fillVariables(this.config.bcc, message) } : {}),
+        from: fillAddress(this.config.from, message),
+        to: fillAddress(this.config.to, message),
+        ...(this.config.cc ? { cc: fillAddress(this.config.cc, message) } : {}),
+        ...(this.config.bcc ? { bcc: fillAddress(this.config.bcc, message) } : {}),
         subject,
         ...(this.config.contentType === 'text/html' ? { html: body } : { text: body }),
         ...(attachments.length > 0 ? { attachments } : {}),

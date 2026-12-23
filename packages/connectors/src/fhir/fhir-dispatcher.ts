@@ -1,6 +1,7 @@
 import { STATUS_CODES } from 'node:http';
 import { isPlainObject, tryCatch, type Result } from '@galvanigraph/core-util';
-import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { fillUrl } from '../address.js';
+import { attemptSend, fillVariables, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse, UnsendableError } from '../base.js';
 import { exchange, type Answer } from '../http-exchange.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { redirectMessage } from '../redirect.js';
@@ -93,7 +94,9 @@ export class FhirDispatcher implements DestinationConnectorRuntime {
   }
 
   private request(message: ConnectorMessage, resourceId: string | undefined): { readonly url: URL; readonly headers: Record<string, string> } {
-    const url = new URL(buildFhirUrl(fillVariables(this.config.baseUrl, message), this.config.resourceType, resourceId));
+    const baseUrl = fillUrl(this.config.baseUrl, message);
+    if (/[?#]/.test(baseUrl)) throw new UnsendableError('The base URL holds a ? or #, so the resource type would not be in its path; nothing was sent');
+    const url = new URL(buildFhirUrl(baseUrl, this.config.resourceType, resourceId));
     if (url.username !== '' || url.password !== '') {
       throw new Error('The base URL holds a user name or password. Take them out of it and use the destination\'s authentication settings.');
     }

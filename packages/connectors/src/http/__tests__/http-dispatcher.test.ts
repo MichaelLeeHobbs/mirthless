@@ -461,14 +461,35 @@ describe('HttpDispatcher per-message values, parameters and Basic auth', () => {
     expect(req.headers['authorization']).toBe(`Basic ${Buffer.from('mirth:s3cret').toString('base64')}`);
   });
 
-  it('leaves a reference the message does not have as written', async () => {
+  it.each([
+    ['its path', '/orders/${site}', {}],
+    ['the query of its URL', '/orders?site=${site}', {}],
+    ['a query parameter', '/orders', { site: '${site}' }],
+  ])('sends nothing, now or later, when %s names a variable the message does not have', async (_where, pathname, parameters) => {
     mockServer = createMockServer(destPort);
-    dispatcher = new HttpDispatcher(makeConfig({ parameters: { site: '${site}' } }));
+    dispatcher = new HttpDispatcher(makeConfig({ url: `http://127.0.0.1:${String(destPort)}${pathname}`, parameters }));
     await dispatcher.onStart();
 
-    await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+    const result = await dispatcher.send(makeMessage({ variables: { other: 'x' } }), AbortSignal.timeout(5_000));
 
-    expect(mockServer.requests[0]!.url).toBe('/receive?site=%24%7Bsite%7D');
+    expect(result.ok && result.value).toEqual({
+      status: 'ERROR', content: '', final: true, errorMessage: 'The message has no value for ${site}, which decides where it goes; nothing was sent',
+    });
+    expect(mockServer.requests).toHaveLength(0);
+  });
+
+  it('keeps a value in the part of the URL it was put in, and leaves a header the message cannot fill as written', async () => {
+    mockServer = createMockServer(destPort);
+    dispatcher = new HttpDispatcher(makeConfig({
+      url: `http://127.0.0.1:${String(destPort)}/orders/${'${id}'}/lines?by=${'${id}'}`, headers: { 'X-Site': '${site}' },
+    }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage({ variables: { id: 'A/1?x#y' } }), AbortSignal.timeout(5_000));
+
+    expect(result.ok && result.value.status).toBe('SENT');
+    expect(mockServer.requests[0]!.url).toBe('/orders/A%2F1%3Fx%23y/lines?by=A%2F1%3Fx%23y');
+    expect(mockServer.requests[0]!.headers['x-site']).toBe('${site}');
   });
 });
 

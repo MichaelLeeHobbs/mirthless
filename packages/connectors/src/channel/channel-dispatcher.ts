@@ -1,5 +1,6 @@
 import { fillPlaceholders, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
-import { DISPATCH_STATUS, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse, type DispatchResult } from '../base.js';
+import { fillAddress } from '../address.js';
+import { attemptSend, DISPATCH_STATUS, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse, type DispatchResult } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { getChannelDispatcher, hasChannel } from './channel-registry.js';
 import { hopRefusal, onNextHop } from './channel-hops.js';
@@ -9,7 +10,7 @@ export interface ChannelDispatcherConfig {
   readonly waitForResponse: boolean;
 }
 
-/** By the shared placeholder rule (D-275); an unknown name is left as written. */
+/** The target as crash recovery compares it, where an unknown name is left as written; a send refuses one. */
 export function resolveTarget(target: string, variables: Readonly<Record<string, unknown>> | undefined): string {
   return fillPlaceholders(target, recordLookup(variables ?? {}));
 }
@@ -65,21 +66,14 @@ export class ChannelDispatcher implements DestinationConnectorRuntime {
 
   /** The target may be `${name}`, filled per message, so a router picks the channel at run time (Mirth's `${destinationChannelId}`). */
   async send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>> {
-    return tryCatch(async () => {
+    return attemptSend(async () => {
       if (!this.started) throw new Error('Dispatcher not started');
       if (signal.aborted) throw new Error('Send aborted');
 
       const refusal = hopRefusal(this.config.targetChannelId);
       if (refusal !== null) return { status: 'ERROR' as const, content: '', errorMessage: refusal, final: true as const };
 
-      const target = resolveTarget(this.config.targetChannelId, message.variables);
-      if (target.includes('${')) {
-        return {
-          status: 'ERROR' as const,
-          content: '',
-          errorMessage: `Target channel ${this.config.targetChannelId} names a variable this message does not have`,
-        };
-      }
+      const target = fillAddress(this.config.targetChannelId, message);
       const dispatcher = getChannelDispatcher(target);
       if (!dispatcher) {
         return {

@@ -214,7 +214,7 @@ interface DestinationConnectorRuntime extends ConnectorLifecycle {
 - CPI-DST-13: source: srs-debate 2026-11-24, finding C1 (Domain 1, Contractor; default inverted by Scope so that a 503 still queues). Replaces CPI-DST-05: when this row is accepted, that row becomes Superseded by CPI-DST-13.
 - CPI-DST-14: source: srs-debate 2026-11-24, finding C1 (Contractor). A target channel's error must not queue, because each retry would record another message there.
 - CPI-DST-15: source: srs-debate 2026-11-24, finding C7 (Scope 4, Contractor 6, Domain 12, Tester 4). Replaces CPI-DST-01: when this row is accepted, that row becomes Superseded by CPI-DST-15.
-- CPI-DST-16: source: srs-debate 2026-11-24, finding C12 (Contractor 11). The old row answered ok where CPI-DST-04 demands not-ok, and left out bound values (CONN-DST-05). Replaces CPI-DST-09: when this row is accepted, that row becomes Superseded by CPI-DST-16.
+- CPI-DST-16: source: srs-debate 2026-11-24, finding C12 (Contractor 11). The old row answered ok where CPI-DST-04 demands not-ok, and left out bound values (CONN-DST-05, D-482). Replaces CPI-DST-09: when this row is accepted, that row becomes Superseded by CPI-DST-16.
 - CPI-DST-17: source: srs-debate 2026-11-24, finding C13 (Contractor 12).
 - CPI-DST-18: source: srs-debate 2026-11-24, finding C14 (Domain over Contractor 13). Decision D-C5. Replaces CPI-DST-08: when this row is accepted, that row becomes Superseded by CPI-DST-18.
 - CPI-DST-19: source: srs-debate 2026-11-24, finding C14 (Domain).

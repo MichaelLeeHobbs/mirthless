@@ -448,7 +448,21 @@ describe('FhirDispatcher.send', () => {
       expect(partner.requests[0]?.url).toBe('/r4/$process-message');
     });
 
-    it('fills ${name} in its base URL and header values from the message, leaving a name it lacks as written', async () => {
+    it.each([
+      ['has no value for', {}, 'The message has no value for ${tenant}, which decides where it goes; nothing was sent'],
+      ['fills with more than a path', { base: 'http://127.0.0.1:1/r4?_format=json', tenant: 't1' }, 'The base URL holds a ? or #, so the resource type would not be in its path; nothing was sent'],
+    ])('sends nothing, now or later, to a base URL that the message %s', async (_what, variables, errorMessage) => {
+      await answers({ body: '{}', status: 201, statusText: 'Created' });
+      const dispatcher = new FhirDispatcher(makeConfig({ baseUrl: 'base' in variables ? '${base}' : `${partner.url}/r4/${'${tenant}'}` }));
+      await dispatcher.onStart();
+
+      const result = await dispatcher.send(makeMessage({ variables }), makeSignal());
+
+      expect(result.ok && result.value).toEqual({ status: 'ERROR', content: '', errorMessage, final: true });
+      expect(partner.requests).toHaveLength(0);
+    });
+
+    it('fills ${name} in its base URL and header values from the message, leaving a header name it lacks as written', async () => {
       await answers({ body: '{}', status: 201, statusText: 'Created' });
       const dispatcher = new FhirDispatcher(makeConfig({
         baseUrl: 'http://${host}/r4/${tenant}',

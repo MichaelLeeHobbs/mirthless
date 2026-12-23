@@ -83,6 +83,16 @@ Messages that wait on the queue of a destination stay there, unsent, while that 
 
 A message stored before the server kept the numbers also needs the name its destination had then ([upgrade](../ops/upgrade.md#destinations-keep-their-numbers-395)).
 
+#### Variables that decide where a message goes
+
+A send is refused when the message has no value for a `${name}` in an HTTP or FHIR URL, a query parameter, an email's From, To, Cc or Bcc, a Kafka topic, an AMQP routing key or a target channel. A variable set to null has no value; one set to an empty text has. Nothing is sent, the destination ends in an ERROR that names the variable, and no queue retries it. In a header, a key, a subject or a body, a name the message lacks stays as it is written.
+
+In a URL, a value stays in the part you put it in:
+
+- In the path and the query it is percent-encoded, so `/`, `?`, `#` and `&` in it are text. Don't encode it in your script too, and give each path part or parameter a `${name}` of its own. A path part that is `.` or `..` is refused.
+- In the host it goes in as it is, and is refused when it is empty or holds `/`, `?`, `#`, `@`, `\` or a space.
+- A `${name}` that starts the URL goes in as it is, so a script can give the whole URL or its start, encoded as it should be sent. Before a further path, its value can hold no `?` or `#`.
+
 ## TCP_MLLP
 
 ### TCP_MLLP: what it does
@@ -211,10 +221,10 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 
 | Property | Required | Notes |
 |---|---|---|
-| `url` | Yes | Target URL. May use `${name}` message variables. A user name and password in it sign in with Basic, unless there is an `Authorization` header; `basicAuth` is the better place for them. |
+| `url` | Yes | Target URL. May use `${name}` [message variables](#variables-that-decide-where-a-message-goes). A user name and password in it sign in with Basic, unless there is an `Authorization` header; `basicAuth` is the better place for them. |
 | `method` | No | `GET`, `POST` (default), `PUT`, `PATCH` or `DELETE`, in any case. |
 | `headers` | No | Name and value pairs; values may use `${name}`. Text saved by older editors is read as `Name: value` lines. |
-| `parameters` | No | Query parameters added to the URL; values may use `${name}`. API or Mirth import only. |
+| `parameters` | No | Query parameters added to the URL; values may use `${name}`, and a variable the message lacks is an ERROR. API or Mirth import only. |
 | `basicAuth` | No | Object with `username` and `password`; sent only when the username is set. API or Mirth import only. |
 | `contentType` | No | Content-Type of the request body. |
 | `responseTimeout` | No | Milliseconds before the send is an ERROR, at least 1; `30000` by default. |
@@ -607,7 +617,7 @@ A stop or a pause waits for the email in hand, marks, deletes or moves it, and t
 
 SMTP can only send; it cannot receive messages. Use [EMAIL](#email) to read a mailbox.
 
-It sends one email per message. The subject, body and attachment fields may use `${msg}` (the message content), `${messageId}`, `${channelId}`, `${metaDataId}` and other `${name}` message variables.
+It sends one email per message. The subject, body and attachment fields may use `${msg}` (the message content), `${messageId}`, `${channelId}`, `${metaDataId}` and other `${name}` message variables. The addresses may use message variables only, and a send is refused when [the message lacks one](#variables-that-decide-where-a-message-goes).
 
 The send is SENT only when the mail server accepted every recipient. When it refused them all, nobody got the email and the send is an ERROR that is retried as any other, if the destination queues. When it refused some, the send is an ERROR that is never sent again, whatever the queue mode, because a resend would mail the recipients who got it a second time (D-398). In both cases the error says how many were refused and names nobody, because it also goes to alerts and the log; the response, which is stored with the message, names the recipients accepted and refused. To reach the refused ones, send them the message yourself, or fix the address and reprocess the message, which mails everybody again.
 
@@ -625,10 +635,10 @@ The send is SENT only when the mail server accepted every recipient. When it ref
 | `requireTLS` | No | `true` to require STARTTLS. Off by default. |
 | `authUser` | No | Username; with none set, the server is used as an anonymous relay. |
 | `authPass` | No | Password for `authUser`. |
-| `from` | Yes | Sender address. |
-| `to` | Yes | Recipients. |
-| `cc` | No | Copy recipients. |
-| `bcc` | No | Blind copy recipients. |
+| `from` | Yes | Sender address; may use `${name}`. |
+| `to` | Yes | Recipients; may use `${name}`. |
+| `cc` | No | Copy recipients; may use `${name}`. |
+| `bcc` | No | Blind copy recipients; may use `${name}`. |
 | `subject` | No | Subject; may use `${name}` variables. |
 | `bodyTemplate` | No | Body, `${msg}` by default. |
 | `contentType` | No | `text/plain` (default) or `text/html`. |
@@ -656,7 +666,7 @@ An `https://` base URL uses TLS with the Node trust store. There is no certifica
 
 | Property | Required | Notes |
 |---|---|---|
-| `baseUrl` | Yes | FHIR server base URL, an absolute URL without a user name or password. Use the final address: a redirect is an ERROR. May be a `${name}` reference filled per message. |
+| `baseUrl` | Yes | FHIR server base URL, an absolute URL without a user name or password. Use the final address: a redirect is an ERROR. May use `${name}` [message variables](#variables-that-decide-where-a-message-goes). |
 | `resourceType` | No | Resource type in the URL, which the message's resource must have. Defaults to `Patient`, so set it for any other resource. A value that is not a type name is an operation and takes any resource. |
 | `method` | No | `POST` (create) or `PUT` (update). `PUT` needs an `id` of the resource itself, and an id outside the FHIR id rules, or `.` or `..`, is refused. |
 | `authType` | No | `NONE` (default), `BASIC`, `BEARER` or `API_KEY`. Each type other than `NONE` refuses to deploy without its credentials below. |
@@ -786,7 +796,7 @@ Set `useTls` to connect with AMQPS. The broker's certificate is verified against
 | `tls.clientCertId` | No | Client certificate with a private key. |
 | `tls.rejectUnauthorized` | No | Verification is on unless this is `false`. |
 | `exchange` | No | Existing exchange. Empty is the default exchange, where the routing key is the queue name. |
-| `routingKey` | No | Routing key per message; may use `${name}`. With the default exchange, set it to the target queue's name, or every send is an ERROR. |
+| `routingKey` | No | Routing key per message; may use `${name}`. A variable the message lacks is an error. With the default exchange, set it to the target queue's name, or every send is an ERROR. |
 | `headers` | No | Message headers; values may use `${name}`. |
 | `contentType` | No | Content type property of the message. |
 

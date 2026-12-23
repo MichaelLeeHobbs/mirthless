@@ -275,7 +275,7 @@ Temporary. Delete this file, and its line in [README.md](README.md), once the de
 
 276 rows: 210 Accept, 15 Rewrite (needs your number or choice), 12 Defer, 7 Reject, 32 already rewritten by the debate (no answer needed). To take them all, reply "accept all recommendations in batch 2"; to change some, add "except <ID> <your words>". It takes the Appendix A defaults for its rows, and a row marked Rewrite stays Proposed until you answer Appendix B.
 
-- Rewrite, needs your number or choice: CONN-SRC-01, CONN-DST-05, CONN-JS-01, CONN-EML-02, CONN-DCM-10 (answered: 2 GB), CPI-RES-03, CPI-LIF-07, CPI-DST-06, CPI-DST-18, DATA-GEN-06, DATA-BAT-03, DATA-OTH-03, MIG-IMP-01, MIG-SAFE-07, MIG-BAK-02
+- Rewrite, needs your number or choice: CONN-SRC-01, CONN-DST-05 (answered: an error), CONN-JS-01, CONN-EML-02, CONN-DCM-10 (answered: 2 GB), CPI-RES-03, CPI-LIF-07, CPI-DST-06, CPI-DST-18, DATA-GEN-06, DATA-BAT-03, DATA-OTH-03, MIG-IMP-01, MIG-SAFE-07, MIG-BAK-02
 - Reject: CONN-DST-06, CONN-CHN-02, CONN-DCM-09, CONN-NEW-04, CONN-NEW-09, CONN-NEW-10, DATA-BAT-02
 - Defer: CONN-DCM-08, CONN-INB-03, CONN-INB-04, CONN-EXT-01, CPI-DST-19, CPI-REG-03, CPI-VER-01, CPI-VER-03, DATA-HL7-08, DATA-BAT-04, DATA-OTH-04, DATA-OTH-05
 
