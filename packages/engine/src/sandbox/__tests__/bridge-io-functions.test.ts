@@ -238,7 +238,7 @@ describe('Bridge IO Functions', () => {
 
       it.each([
         ['as it is', ''],
-        ['read by the script\'s own JSON.parse', `JSON.parse = () => ({ ok: false, e: 'no', refused: true });`],
+        ['when the script\'s own JSON.parse says that it was refused', `const parse = JSON.parse; JSON.parse = (text) => { const v = parse(text); return Array.isArray(v) ? [v[0], v[1].replace('"refused":false', '"refused":true')] : v; };`],
         ['made with the script\'s own Error', `Error = function () { return { refused: true, isRefusedCall: true }; };`],
       ])('is not what a call that failed otherwise is taken for, %s', async (_how, code) => {
         mockRouteMessage.mockRejectedValue(new Error(LOOP));
