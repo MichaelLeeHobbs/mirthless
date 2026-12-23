@@ -80,7 +80,7 @@ An export masks connector credentials, and so does a backup: where a connector s
 - The import's answer names in `notices` each connector that is left without a credential the file has a mask for, with the settings that miss one. Until you enter it, an export of the channel has the mask there too, so importing that file where the credential is known does not take it away. If the connector needs none, save that setting with an empty value, which ends the mask.
 - `notices` also names each connector that had a credential here for which the file has neither a value nor a mask. The import removes it.
 - `notices` also says when the file has a channel enabled that is disabled here, or the other way round: an overwrite leaves that as it is.
-- A credential in the file in clear is stored as given. In an HTTP connector's `headers`, `parameters`, `basicAuth` or `auth`, or the `headers` of a FHIR or AMQP connector, it also counts as a change, so the connector's other masked credentials are dropped.
+- A credential in the file in clear is stored as given. In an HTTP connector's `headers`, `parameters` or `auth`, or the `headers` of a FHIR or AMQP connector, it also counts as a change, so the connector's other masked credentials are dropped.
 
 Settings are compared as saved. One that is missing on one side counts as changed, and a `${name}` is compared as text, so a channel whose hosts and user names are configuration map references keeps its credentials on every server it is promoted to.
 

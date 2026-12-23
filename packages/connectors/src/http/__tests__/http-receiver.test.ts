@@ -15,6 +15,7 @@ import { stderr, type Result } from '@galvanigraph/core-util';
 import { TEST_CERT_PEM, TEST_KEY_PEM } from '../../__fixtures__/tls-certs.js';
 import { makeMockLogger, type MockLogger } from '../../__fixtures__/mock-logger.js';
 import { Decompressor } from '../decompression.js';
+import { digestResponse, readAuthHeader } from '../digest.js';
 import { withTimeout } from '../../timeout.js';
 import { freePort } from '../../__fixtures__/free-port.js';
 
@@ -524,6 +525,51 @@ describe('HttpReceiver authentication', () => {
 
     const good = await sendRequest(TEST_PORT, { body: 't', headers: { Authorization: 'Bearer secret' } });
     expect(good.status).toBe(200);
+  });
+
+  it('takes a request signed with Digest once, and tells a caller who sends it again to sign with another nonce', async () => {
+    receiver = new HttpReceiver(makeConfig({ auth: { type: 'DIGEST', username: 'u', password: 'p', realm: 'LIS', algorithm: 'MD5' } }));
+    receiver.setDispatcher(makeDispatcher());
+    await receiver.onDeploy();
+    await receiver.onStart();
+    const post = (authorization?: string): Promise<Response> =>
+      fetch(`http://127.0.0.1:${String(TEST_PORT)}/`, { method: 'POST', body: 't', headers: authorization === undefined ? {} : { authorization } });
+
+    const asked = await post();
+    expect(asked.status).toBe(401);
+    const nonce = readAuthHeader(asked.headers.get('www-authenticate') ?? '')[0]?.params.get('nonce') ?? '';
+    const signed = (password: string): string => {
+      const response = digestResponse({ username: 'u', password }, 'POST', { algorithm: 'MD5', realm: 'LIS', nonce, uri: '/', qop: 'auth', count: '00000001', clientNonce: 'c' }) ?? '';
+      return `Digest username="u", realm="LIS", nonce="${nonce}", uri="/", qop=auth, nc=00000001, cnonce="c", response="${response}"`;
+    };
+
+    const wrong = await post(signed('q'));
+    expect([wrong.status, wrong.headers.get('www-authenticate')]).toEqual([401, expect.not.stringContaining('stale')]);
+    expect((await post(signed('p'))).status).toBe(200);
+    const copied = await post(signed('p'));
+    expect([copied.status, copied.headers.get('www-authenticate')]).toEqual([401, expect.stringContaining('stale=true')]);
+  });
+
+  it('gives its 401 to a sender that closes the connection after a large message, as every first one of a Digest client is refused', async () => {
+    receiver = new HttpReceiver(makeConfig({ auth: { type: 'DIGEST', username: 'u', password: 'p', realm: 'LIS', algorithm: 'MD5' } }));
+    receiver.setDispatcher(makeDispatcher());
+    await receiver.onDeploy();
+    await receiver.onStart();
+    const body = Buffer.alloc(16 * 1024 * 1024, 'A');
+    for (const connection of ['close', 'close', 'close', 'keep-alive']) {
+      const answer = await new Promise<string>((resolve) => {
+        const request = http.request({ host: '127.0.0.1', port: TEST_PORT, method: 'POST', headers: { connection, 'content-length': body.length } });
+        request.on('response', (res) => { res.resume().on('end', () => { resolve(`${String(res.statusCode)} ${String(res.headers['www-authenticate']).slice(0, 6)}`); }); });
+        request.on('error', (err) => { resolve(err.message); });
+        request.end(body);
+      });
+      expect(answer).toBe('401 Digest');
+    }
+  });
+
+  it.each([[{ type: 'DIGEST', username: 'u' }], [{ type: 'DIGEST', password: 'p' }]] as const)('does not deploy with a part of the login missing: %j', async (auth) => {
+    const result = await new HttpReceiver(makeConfig({ auth })).onDeploy();
+    expect(result).toMatchObject({ ok: false, error: { message: expect.stringContaining('auth type DIGEST needs a username and a password') } });
   });
 });
 

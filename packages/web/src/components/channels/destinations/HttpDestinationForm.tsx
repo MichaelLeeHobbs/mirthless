@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import Box from '@mui/material/Box';
 import Grid from '@mui/material/Grid';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
@@ -8,12 +9,19 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Switch from '@mui/material/Switch';
 import type { DestConnectorFormProps } from './types.js';
 import { HTTP_DEST_DEFAULTS } from './connector-defaults.js';
+import { FormPartsEditor, readFormParts } from './FormPartsEditor.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { HeadersEditor, coerceHeaders } from '../../common/HeadersEditor.js';
 import { CertificateSelect } from '../common/CertificateSelect.js';
 import { ContentTypePatternField } from '../common/ContentTypePatternField.js';
-import { getStr, getNum, getBool, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
-import { DEFAULT_MAX_BODY_BYTES, HTTP_METHODS, HTTP_SCHEMES as SCHEMES, MAX_RESPONSE_BYTES_LIMIT } from '@galvanigraph/core-models';
+import { DESTINATION_SIGN_IN, SignInFields } from '../common/SignInFields.js';
+import { getRecord, getStr, getNum, getBool, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
+import { DEFAULT_MAX_BODY_BYTES, HTTP_METHODS, HTTP_SCHEMES as SCHEMES, MAX_RESPONSE_BYTES_LIMIT, withHttpAuth } from '@galvanigraph/core-models';
+
+function caHelp(isHttps: boolean, hasOAuth2: boolean): string {
+  if (!hasOAuth2) return 'Trust this custom/internal CA when verifying the server certificate (optional)';
+  return `Trust this custom/internal CA when verifying ${isHttps ? 'the server and ' : ''}the OAuth2 server (optional)`;
+}
 
 export function HttpDestinationForm({ properties, onChange }: DestConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
@@ -31,7 +39,11 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
 
   const scheme = getStr(properties, 'scheme', 'HTTP');
   const isHttps = scheme === 'HTTPS';
+  const hasOAuth2 = getRecord(properties, 'auth')?.['type'] === 'OAUTH2';
   const accepted = properties['acceptedStatusCodes'];
+  const formParts = readFormParts(properties['formParts']);
+  const sendsForm = formParts.length > 0;
+  const isBinary = getBool(properties, 'binary', false);
 
   return (
     <Grid container spacing={3}>
@@ -75,12 +87,13 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           label="Content Type"
           value={getStr(properties, 'contentType', 'text/plain')}
           onChange={handleText('contentType')}
-          helperText="Content-Type header for the request body"
+          helperText={sendsForm ? 'Not used: each part of the form has its own' : 'Content-Type header for the request body'}
+          disabled={sendsForm}
           fullWidth
         />
 
         <FormControlLabel
-          control={<Switch checked={getBool(properties, 'binary', false)} onChange={handleBool('binary')} />}
+          control={<Switch checked={isBinary} onChange={handleBool('binary')} disabled={sendsForm && !isBinary} />}
           label="Binary: decode the content from base64"
           sx={{ mb: 2 }}
         />
@@ -90,6 +103,15 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           onChange={(headers) => { update('headers', headers); }}
           label="Additional request headers"
         />
+
+        <Box sx={{ mt: 2 }}>
+          <HeadersEditor
+            value={coerceHeaders(properties['parameters'])}
+            onChange={(parameters) => { update('parameters', parameters); }}
+            label={'Query parameters, added to the URL (values may use ${name})'}
+            noun="Parameter"
+          />
+        </Box>
       </Grid>
 
       <Grid
@@ -144,6 +166,21 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           onChange={handleText('responseBinaryContentTypes')}
           effect="An answer of such a type is stored as base64, and any other as text."
         />
+
+        <SignInFields
+          types={DESTINATION_SIGN_IN}
+          value={getRecord(withHttpAuth(properties), 'auth')}
+          onChange={(auth) => {
+            const { basicAuth: _saved, ...others } = properties;
+            onChange({ ...others, auth });
+          }}
+          none="Requests go without credentials, but for those in the URL or the headers"
+        />
+      </Grid>
+
+      <Grid size={12}>
+        <Divider sx={{ mb: 2 }} />
+        <FormPartsEditor value={formParts} onChange={(next) => { update('formParts', next); }} />
       </Grid>
 
       <Grid size={12}>
@@ -170,7 +207,7 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
           ))}
         </TextField>
 
-        {isHttps && (
+        {(isHttps || hasOAuth2) && (
           <>
             <Typography
               variant="caption"
@@ -187,9 +224,13 @@ export function HttpDestinationForm({ properties, onChange }: DestConnectorFormP
               type="CA"
               value={getTlsStr(properties, 'caCertId') || undefined}
               onChange={(id) => { updateTls('caCertId', id ?? ''); }}
-              helperText="Trust this custom/internal CA when verifying the server certificate (optional)"
+              helperText={caHelp(isHttps, hasOAuth2)}
             />
+          </>
+        )}
 
+        {isHttps && (
+          <>
             <CertificateSelect
               label="Client certificate (mTLS)"
               requirePrivateKey

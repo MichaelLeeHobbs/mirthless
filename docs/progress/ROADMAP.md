@@ -31,7 +31,7 @@ What is built, in this order:
 4. Whole-channel tests and replay (#345). Cases saved with a channel, and run in the editor and over the API with a JUnit report, are in (D-603 to D-606); replay is not.
 5. Alerts (#338, #336).
 6. SQL Server (#833): done 2026-12-23.
-7. HTTP (#861).
+7. HTTP (#861): done 2026-12-23.
 8. Channels in Git (#337, #346).
 9. Hospital sign-in (#140, #148, #142).
 10. The HL7 viewer (#351) and metadata columns (#831): both done 2026-12-23.
@@ -52,7 +52,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **S19** Delimited data is an array of row objects keyed by column name (D-257). Not yet: fixed-width columns, Process Batch per row. The source transformer edits the settings (2026-11-14).
 - [x] **S20** X12 data type on the HL7 path API (D-258). Not yet: envelope validation, 999/TA1 acknowledgements, X12 batch splitting.
 - [x] S08, S09, S11, S12, S14, S16, S17, S18, S21, S26 pass since 2026-11-13 (D-250 to D-255).
-- [ ] Editor controls for what the engine now supports: a destination `template`, HTTP Sender parameters and Basic credentials, TCP frame bytes.
+- [ ] Editor controls for what the engine now supports: a destination `template`, TCP frame bytes.
 
 ### Connector Parity Gaps vs Mirth/OIE 4.6.0
 
@@ -63,7 +63,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[2] File scheme abstraction** — FTP/FTPS, SMB, S3; fold standalone SFTP in as a scheme. 🔴 Local-disk-only today.
 - [x] **[3] Configurable TCP framing + Basic mode** — `frameStart`/`frameEnd` hex bytes on TCP listeners and senders, imported from Mirth (2026-11-13, D-253). No form field yet.
 - [x] **[4] Surface hidden runtime options in forms** — surfaced TCP responseMode/charset/maxFrameBytes/acquireTimeoutMs, HTTP-source errorStatusCode/maxBodyBytes, SMTP requireTLS (2026-07-15). TCP TLS deferred to the rank-8 cert-resolver work (not surfacing-only); HTTP inbound auth folded into rank 5. 🟡 cheapest wins.
-- [ ] **[5] HTTP outbound Digest auth + form controls** — Basic auth, query parameters and per-message `${}` in the URL, headers and parameters work since 2026-11-13 (D-252), as does configuration map `${}` at deploy and a destination `template` (D-246). Digest auth and the destination form fields for these remain. 🟡
+- [x] **[5] HTTP outbound Digest auth + form controls** — Basic auth, query parameters and per-message `${}` in the URL, headers and parameters work since 2026-11-13 (D-252), as does configuration map `${}` at deploy and a destination `template` (D-246). The form fields are there since D-651, and Digest auth both ways since D-652. 🟡
 - [ ] **[6] Web Service / SOAP connector** (source + dispatcher) — 🔴 blocks brownfield SOAP hospital installs.
 - [ ] **[7] Document Writer** (PDF/RTF destination) — 🟡 no workaround for rendered clinical docs.
 - [ ] **[8] DICOM TLS** (cert/key/trust, in #350) — 🟡 secured PACS. (Assoc-rejection bug already fixed, D-181.)
@@ -109,7 +109,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[B7] FHIR-native transform + IG/US-Core validation (in-pipeline) + HL7v2→FHIR mapping templates** — 🟢 biggest strategic direction; engine work, not becoming a FHIR server.
 - [ ] **[B8] AI-assisted mapping + first-class LLM step** — 🟢 modern differentiator; PHI governance required for runtime use.
 - [ ] **[B9] EIP primitives**: aggregator (on Collections), wire-tap, dead-letter queue — 🟢 engine-native.
-- [ ] **[B10] OAuth2 credential vault** (handshake + auto token refresh) — 🟢 enables FHIR/SMART direction.
+- [ ] **[B10] OAuth2 credential vault** (handshake + auto token refresh) — 🟢 enables FHIR/SMART direction. Client credentials on an HTTP destination are in (D-653); open are one credential for several channels, a signed assertion (SMART backend services), the FHIR destination, and a login at an HTTP proxy.
 - [ ] **[PARTNER] EMPI, terminology hosting, TEFCA/QHIN, Temporal, Debezium/CDC** — 🔗 integrate best-of-breed, don't rebuild. (Kafka moved to V15, D-261.)
 - [ ] **[NON-GOAL] FHIR datastore, API gateway, SaaS marketplace, dev portal, streaming internals** — ⛔ front/beside a real tool.
 - [ ] **[DECIDE] Multi-tenancy (SaaS vs on-prem), low-code visual canvas, how far up the FHIR-server stack** — business/identity calls, not engineering.
@@ -129,7 +129,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Dead-letter queue (REC5), and a resend to a destination that does not queue: #940. Reprocess by filter with guardrails (REC1, #339) is done (D-680)
 - [ ] **[V10]** Conformance-profile validation (DT3). Decided against: a list of warnings for malformed input (#189, D-691). The corpus and random messages that prove HL7 fidelity (DT1, #344, D-657), hex escapes (#194), line breaks and explicit nulls (#190, #191, D-658) are done. The HL7 viewer with field names (UI11, #351) and comparing two stages (#834) are done (D-578, D-646)
-- [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #861. Done in #342: status and headers of answers both ways, several methods, repeated parameters and headers, binary bodies
+- [x] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #861. Done in #342: status and headers of answers both ways, several methods, repeated parameters and headers, binary bodies. Done in #861: multipart forms, form fields, Digest, OAuth2 client credentials (D-653; without SMART backend services and the FHIR destination), repeated headers in `httpFetch` (D-654)
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349
 - [ ] **[V13]** Docs site, recipe gallery, generated channel docs, guided first channel (DOC1, DOC3, UI13, UI3): docs cleanup is #193, the rest has no issue
 - [ ] **[V14]** Complete OpenAPI and generated clients, MCP server, AI-assisted mapping (API1, AI2, AI1): #347

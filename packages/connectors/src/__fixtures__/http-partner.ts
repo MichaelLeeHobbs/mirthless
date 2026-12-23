@@ -25,7 +25,7 @@ export interface PartnerAnswer {
 }
 
 /** An HTTP or HTTPS server for a destination to send to, on a port of its own. It keeps what it gets, and answers it each time the same. */
-export async function startPartner(answer: PartnerAnswer | ((res: http.ServerResponse) => void) = {}, { secure = false } = {}): Promise<HttpPartner> {
+export async function startPartner(answer: PartnerAnswer | ((res: http.ServerResponse) => void) = {}, { secure = false, requestCert = false } = {}): Promise<HttpPartner> {
   const requests: ReceivedRequest[] = [];
   const take: http.RequestListener = (req, res) => {
     const chunks: Buffer[] = [];
@@ -41,7 +41,7 @@ export async function startPartner(answer: PartnerAnswer | ((res: http.ServerRes
       res.end(answer.body ?? 'ok');
     });
   };
-  const server = secure ? https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM }, take) : http.createServer(take);
+  const server = secure ? https.createServer({ cert: TEST_CERT_PEM, key: TEST_KEY_PEM, requestCert, rejectUnauthorized: false }, take) : http.createServer(take);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(); });

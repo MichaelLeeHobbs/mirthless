@@ -4,12 +4,12 @@ import { isPlainObject } from '@galvanigraph/core-util';
 
 /** The built-in names a destination's template fills besides map variables. */
 const TEMPLATE_VALUES = ['message.encodedData', 'message.transformedData', 'message.rawData', 'messageId', 'originalFilename'] as const;
-const SMTP_VALUES = ['msg', 'messageId', 'channelId', 'metaDataId'] as const;
+const MESSAGE_VALUES = ['msg', 'messageId', 'channelId', 'metaDataId'] as const;
 
 /** Settings filled for each message, with their built-in names, by destination type; `template` is every type's. */
 const PER_MESSAGE: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
-  HTTP: { url: [], headers: [], parameters: [] },
-  SMTP: { subject: SMTP_VALUES, bodyTemplate: SMTP_VALUES, attachments: SMTP_VALUES, from: [], to: [], cc: [], bcc: [] },
+  HTTP: { url: [], headers: [], parameters: [], formParts: MESSAGE_VALUES },
+  SMTP: { subject: MESSAGE_VALUES, bodyTemplate: MESSAGE_VALUES, attachments: MESSAGE_VALUES, from: [], to: [], cc: [], bcc: [] },
   CHANNEL: { targetChannelId: [] },
   DATABASE: { query: ['messageId', 'channelId', 'metaDataId', 'dataType', 'content'] },
 };
@@ -38,7 +38,7 @@ const CHECKED_ELSEWHERE: ReadonlySet<string> = new Set(['script', 'outputPattern
 // Neither brace inside, so a text of many `${` is read once, not once for each.
 const REFERENCE = /\$(!?)\{([^{}]*)\}/g;
 /** The texts Mirth's template engine also reads `$name` and `#if(...)` in. Not SQL, nor settings that can hold a password. */
-const TEMPLATE_TEXTS: ReadonlySet<string> = new Set(['template', 'subject', 'bodyTemplate', 'attachments']);
+const TEMPLATE_TEXTS: ReadonlySet<string> = new Set(['template', 'subject', 'bodyTemplate', 'attachments', 'formParts']);
 const BARE_OR_DIRECTIVE = /\$!?[A-Za-z_]\w*|#(?:if|elseif|else|end|set|foreach|parse|include|macro|stop|break)\b/g;
 /** A name a script can have put in a map. Mirth's template engine is set to allow a hyphen in one. */
 const VARIABLE = /^[A-Za-z_][\w-]*$/;

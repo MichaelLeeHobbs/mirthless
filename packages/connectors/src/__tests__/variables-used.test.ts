@@ -54,8 +54,9 @@ describe('variablesUsed names every variable that a send looks up', () => {
   const CASES: readonly (readonly [string, () => DestinationConnectorRuntime, readonly string[]])[] = [
     ['HTTP', (): DestinationConnectorRuntime => new HttpDispatcher({
       url: `${partner?.url ?? ''}/\${host}/\${path}`, method: 'POST', contentType: 'text/plain', responseTimeout: 1_000, maxResponseBytes: 1_000,
-      headers: { trace: '${trace}', fixed: 'x' }, parameters: { mrn: '${mrn}', fixed: 'x' }, basicAuth: { username: '${u}', password: '${p}' },
-    }), ['host', 'path', 'trace', 'mrn']],
+      headers: { trace: '${trace}', fixed: 'x' }, parameters: { mrn: '${mrn}', fixed: 'x' }, auth: { type: 'BASIC', username: '${u}', password: '${p}' },
+      formParts: [{ name: '${field}', filename: '${file}', contentType: '${type}', content: '${part} ${msg}' }],
+    }), ['host', 'path', 'trace', 'mrn', 'field', 'file', 'type', 'part']],
     ['Kafka', (): DestinationConnectorRuntime => new KafkaDispatcher({
       brokers: 'k:9092', clientId: '${c}', saslMechanism: 'NONE', saslUsername: '', saslPassword: '', topic: 't-${site}', messageKey: '${mrn}', headers: { trace: '${trace}' },
     }, () => new FakeKafkaProducer()), ['site', 'mrn', 'trace']],

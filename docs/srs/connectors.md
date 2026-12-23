@@ -134,7 +134,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 |---|---|---|---|---|
 | CONN-HTTP-01 | The HTTP source shall make a message only of a request that has one of its methods and its path, or, when so set, a path below it, and shall refuse every other request and store nothing of it. | P1 | Test | Proposed |
 | CONN-HTTP-02 | The HTTP source shall decompress a `gzip`, `deflate` or `br` body, and shall refuse, storing nothing, any other content coding, two codings on one body, a body that does not decompress, or one with bytes after the compressed data. | P1 | Test | Proposed |
-| CONN-HTTP-03 | An HTTP source with Basic or bearer-token sign-in set shall refuse a request without the matching credentials and store nothing of it. | P1 | Test | Proposed |
+| CONN-HTTP-03 | An HTTP source with Basic, Digest or bearer-token sign-in set shall refuse a request without the matching credentials, and a Digest-signed request that it has taken before, and store nothing of it. | P1 | Test | Proposed |
 | CONN-HTTP-04 | The HTTP source shall keep no credential a sender presented: the values of the Authorization, Proxy-Authorization, Cookie and X-API-Key headers shall be replaced by a marker before the request's headers are stored with the message. | P1 | Test | Proposed |
 | CONN-HTTP-05 | The HTTP destination shall sign in with Basic or Digest authentication when set to. | P2 | Test | Proposed |
 | CONN-HTTP-06 | The HTTP destination shall give the response transformer, and the postprocessor of a message that is sent at once, the status and headers of a response that counts as sent as well as its body, each value of a header that comes more than once included, but not the cookies that the partner sets. | P2 | Test | Proposed |
@@ -144,12 +144,14 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-HTTP-10 | The HTTP source shall give the scripts every value of a request header or a query parameter that comes more than once, in the order they came. | P2 | Test | Proposed |
 | CONN-HTTP-11 | The HTTP source shall take a request body of a content type its channel names as binary, and answer with a binary response where the channel says so, each with its bytes unchanged, and shall answer with an error status, never with other bytes, when that response is not one. | P2 | Test | Proposed |
 | CONN-HTTP-12 | The HTTP destination shall send a binary body where the channel says so, and store an answer of a content type the channel names as binary, each with its bytes unchanged, and shall make a message whose content is not such a body an ERROR that it neither sends nor retries. | P2 | Test | Proposed |
+| CONN-HTTP-13 | Where a channel asks for it, the HTTP source shall make one message of all fields and files of a multipart form, each file with its bytes unchanged, and shall refuse with an error status, storing nothing of it, a form that is cut short, has more parts than a stated limit or holds text that is not valid in its character set. | P2 | Test | Proposed |
+| CONN-HTTP-14 | Where a channel asks for it, the HTTP destination shall send a multipart form of the fields and files the channel names, each file with its bytes unchanged, and no value from a message shall add a header or a part to it. | P2 | Test | Proposed |
 
 - CONN-HTTP-01: source: docs/user/connector-reference.md "HTTP: what it does", `matchSubpaths`; D-243, D-583.
 - CONN-HTTP-02: source: D-334, #335; docs/user/connector-reference.md "HTTP: what it does". That page also limits what decompression may use across requests; CONN-SRC-11 holds the size limit.
-- CONN-HTTP-03: source: docs/user/connector-reference.md `auth.type`; D-274; #207 (a guard missing a credential refuses to deploy).
+- CONN-HTTP-03: source: docs/user/connector-reference.md `auth.type`; D-274; #207 (a guard missing a credential refuses to deploy); D-652 (Digest).
 - CONN-HTTP-04: source: D-221.
-- CONN-HTTP-05: source: docs/user/capabilities.md "Receive and send over HTTP", "HTTP Sender Digest authentication" (No); D-252; ROADMAP connector gap 5.
+- CONN-HTTP-05: source: docs/user/capabilities.md "Receive and send over HTTP", "HTTP Digest authentication, both ways"; D-252, D-651, D-652; ROADMAP connector gap 5.
 - CONN-HTTP-06: source: D-582, #342 step 1; ROADMAP V11. A FHIR destination does the same.
 - CONN-HTTP-07: source: D-582, #342 step 1; ROADMAP V11. D-227 keeps redirects out of the list.
 - CONN-HTTP-08: source: #342 step 2, D-583; docs/user/connector-reference.md `method`.
@@ -157,6 +159,8 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-HTTP-10: source: #342 step 3, D-584. CONN-HTTP-04 comes first: a credential has no value there.
 - CONN-HTTP-11: source: #342 step 4, D-585; D-334 refuses a binary body of any other type. The message is base64, as D-270 has it.
 - CONN-HTTP-12: source: #342 step 4, D-585; D-419 for the ERROR that is not retried.
+- CONN-HTTP-13: source: #861, D-649. Files stay in the message; taking them out as attachments is PIPE-BAT-04.
+- CONN-HTTP-14: source: #861, D-650.
 
 ## Files, local and shared rules (FILE)
 
@@ -401,7 +405,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-OAU-01 | An HTTP or FHIR destination shall be able to sign in with an OAuth2 client-credentials token from a credential defined once and shared by any number of channels, and shall get and renew the token without a script, so that no message fails because a token expired. | P2 | Test | Proposed |
 | CONN-OAU-02 | The SMTP destination and the Email source shall be able to sign in with OAuth2 to Microsoft 365 and Google mailboxes. | P2 | Demonstration | Proposed |
 
-- CONN-OAU-01: source: docs/user/capabilities.md "HTTP Sender OAuth2 with token refresh" (No), "Shared OAuth2 credential vault" (No); ROADMAP V11 and B10; docs/design/18-voice-of-the-user.md CON5. Storing the secret is SEC-CRD-01.
+- CONN-OAU-01: source: docs/user/capabilities.md "HTTP destination with OAuth2 client credentials, the token renewed", "Shared OAuth2 credential vault" (No); D-653 (the HTTP destination, each with a credential of its own); ROADMAP V11 and B10; docs/design/18-voice-of-the-user.md CON5. Storing the secret is SEC-CRD-01.
 - CONN-OAU-02: source: docs/user/connector-reference.md "EMAIL limits", "SMTP limits"; docs/design/18-voice-of-the-user.md CON13 and its ranking (Microsoft is retiring password sign-in). No issue or ROADMAP item tracks it.
 
 ## Third-party connectors (EXT)

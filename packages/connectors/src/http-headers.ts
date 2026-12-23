@@ -32,3 +32,8 @@ export function requestHeaders(request: http.IncomingMessage): HeaderValues {
 export function answerHeaders(answer: http.IncomingMessage): HeaderValues {
   return headerValues(answer, ANSWER_CREDENTIALS);
 }
+
+/** With its cookies: for a script that made the request itself. Nothing here may store it. */
+export function answerHeadersWithCookies(answer: http.IncomingMessage): HeaderValues {
+  return headerValues(answer, new Set());
+}

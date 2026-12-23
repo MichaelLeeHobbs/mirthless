@@ -49,6 +49,19 @@ describe('resolveHttpDestinationTls', () => {
     expect(mockGetMaterialById).not.toHaveBeenCalled();
   });
 
+  it.each(['HTTP', undefined])('reads only the CA of a destination with OAuth2 and the scheme %s, for its OAuth2 server', async (scheme) => {
+    mockGetMaterialById.mockResolvedValueOnce(okMaterial('CA-PEM', null));
+    const props = { scheme, url: 'http://x', auth: { type: 'OAUTH2' }, tls: { caCertId: CA_ID, clientCertId: CLIENT_ID, rejectUnauthorized: false } };
+    expect(await resolveHttpDestinationTls(props)).toMatchObject({ ok: true, value: { ...props, tls: { ca: 'CA-PEM', rejectUnauthorized: false } } });
+    expect(mockGetMaterialById.mock.calls).toEqual([[CA_ID]]);
+  });
+
+  it.each([{ type: 'BASIC' }, undefined])('reads no CA without HTTPS for a destination with the sign-in %j', async (auth) => {
+    const props = { scheme: 'HTTP', url: 'http://x', auth, tls: { caCertId: CA_ID } };
+    expect(await resolveHttpDestinationTls(props)).toMatchObject({ ok: true, value: props });
+    expect(mockGetMaterialById).not.toHaveBeenCalled();
+  });
+
   it('resolves a CA reference into a ca PEM (rejectUnauthorized defaults true)', async () => {
     mockGetMaterialById.mockResolvedValueOnce(okMaterial('CA-PEM', null));
     const props = { scheme: 'HTTPS', url: 'https://x', tls: { caCertId: CA_ID } };
@@ -299,6 +312,12 @@ describe('certificatesInUse', () => {
   it.each([
     ['HTTP', { scheme: 'HTTPS', tls }, ['client', 'ca']],
     ['HTTP', { scheme: 'HTTP', tls }, []],
+    ['HTTP', { scheme: 'HTTPS', auth: { type: 'OAUTH2' }, tls }, ['client', 'ca']],
+    ['HTTP', { scheme: 'HTTP', auth: { type: 'OAUTH2' }, tls }, ['ca']],
+    ['HTTP', { auth: { type: 'OAUTH2' }, tls }, ['ca']],
+    ['HTTP', { scheme: 'HTTP', auth: { type: 'OAUTH2' }, tls: { clientCertId: 'client' } }, []],
+    ['HTTP', { scheme: 'HTTP', auth: { type: 'BASIC' }, tls }, []],
+    ['KAFKA', { useTls: false, auth: { type: 'OAUTH2' }, tls }, []],
     ['KAFKA', { useTls: true, tls }, ['client', 'ca']],
     ['AMQP', { useTls: false, tls }, []],
     ['SMTP', { secure: false, tls: { caCertId: 'ca' } }, ['ca']],

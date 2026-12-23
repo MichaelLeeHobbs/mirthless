@@ -19,6 +19,12 @@ describe('checkScriptTypes', () => {
     expect(await errors("const mrn = msg.get('PID.3.1');\nawait getResource('x');\nreturn mrn !== undefined;")).toEqual([]);
   });
 
+  it('lets a script read a header of an httpFetch as a text or a list, and not as text alone (#861)', async () => {
+    expect(await errors("const { headers } = await httpFetch('https://a.test/');\nconst cookies: string[] = [headers['set-cookie'] ?? []].flat();\nconst type: string = String(headers['content-type']);\nconst site: string = headers['x-site'];")).toEqual([
+      expect.stringMatching(/^4:7 Type 'string \| readonly string\[\].*' is not assignable to type 'string'\./),
+    ]);
+  });
+
   it('reports each type error at the line and column the user wrote', async () => {
     expect(await errors("const port: number = '6661';\nlogger.inf('x');\nmsg.gett('PID.3');")).toEqual([
       "1:7 Type 'string' is not assignable to type 'number'.",

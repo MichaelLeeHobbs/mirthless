@@ -124,6 +124,45 @@ describe('an HTTP source', () => {
     expect(partner.requests.map((r) => r.bytes)).toEqual([image]);
   });
 
+  it('CONN-HTTP-13: hands the PDF of a form on to a partner, each byte unchanged, at the address that a field of the form names', async () => {
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.7\r\n'), Buffer.from([0x00, 0xff, 0x80, 0x0d, 0x0a, 0x2d, 0x2d, 0xc3])]);
+    partner = await startPartner({ body: 'stored' });
+    const url = await listen({
+      transformer: "const { parts } = JSON.parse(msg); channelMap.mrn = parts.find((p) => p.name === 'mrn').content; return parts.find((p) => p.filename).content;",
+      destinations: [{ metaDataId: 1, name: 'Archive', connector: sender(`${partner.url}/\${mrn}`, { contentType: 'application/pdf', binary: true }) }],
+    }, { readForms: true });
+    const form = new FormData();
+    form.append('mrn', '12345');
+    form.append('report', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), 'report.pdf');
+
+    expect((await fetch(url, { method: 'POST', body: form })).status).toBe(200);
+    expect(partner.requests.map((r) => [r.url, r.bytes])).toEqual([['/12345', pdf]]);
+  });
+
+  it('CONN-HTTP-14: sends on the form that it got, with a field of its own and each byte of the file unchanged', async () => {
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.7\r\n--'), Buffer.from([0x00, 0xff, 0x80, 0x0d, 0x0a, 0x2d, 0x2d, 0xc3])]);
+    partner = await startPartner({ body: 'stored' });
+    const url = await listen({
+      transformer: "const { parts } = JSON.parse(msg); const file = parts.find((p) => p.filename); channelMap.file = file.filename; channelMap.mrn = parts[0].content; return file.content;",
+      destinations: [{
+        metaDataId: 1, name: 'Archive',
+        connector: sender(partner.url, {
+          formParts: [{ name: 'patient', content: 'MRN ${mrn}' }, { name: 'document', filename: '${file}', contentType: 'application/pdf', base64: true, content: '${msg}' }],
+        }),
+      }],
+    }, { readForms: true });
+    const form = new FormData();
+    form.append('mrn', '12345');
+    form.append('report', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), 'Befund "Müller".pdf');
+
+    expect((await fetch(url, { method: 'POST', body: form })).status).toBe(200);
+    const [request] = partner.requests;
+    const got = await new Response(new Uint8Array(request?.bytes ?? []), { headers: { 'Content-Type': request?.headers['content-type'] ?? '' } }).formData();
+    const file = got.get('document') as File;
+    expect([[...got.keys()], got.get('patient'), file.name, file.type]).toEqual([['patient', 'document'], 'MRN 12345', 'Befund "Müller".pdf', 'application/pdf']);
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(pdf);
+  });
+
   it('CONN-HTTP-08: takes the methods it is set to, tells the scripts which, and refuses the others', async () => {
     const sink = new CaptureDestination();
     const url = await listen({ transformer: "return sourceMap.method + ' ' + sourceMap.path;", destinations: [{ metaDataId: 1, name: 'Orders', connector: sink }] },

@@ -39,7 +39,8 @@ export interface HttpFetchOptions {
 export interface HttpFetchResult {
   readonly status: number;
   readonly statusText: string;
-  readonly headers: Readonly<Record<string, string>>;
+  /** By the name in lower case. One that came more than once is a list, in the order it came. */
+  readonly headers: Readonly<Record<string, string | readonly string[]>>;
   readonly body: string;
   /** Why `body` may not be what the server sent: bytes that could not be read are U+FFFD in it, or it is still compressed. */
   readonly charsetError?: string;

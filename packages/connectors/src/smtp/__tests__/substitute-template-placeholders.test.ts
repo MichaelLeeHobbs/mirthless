@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { substituteTemplate } from '../smtp-dispatcher.js';
+import { substituteTemplate } from '../../message-template.js';
 import type { ConnectorMessage } from '../../base.js';
 
 const message: ConnectorMessage = {
