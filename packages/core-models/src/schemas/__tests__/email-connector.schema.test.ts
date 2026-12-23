@@ -25,7 +25,6 @@ describe('emailSourcePropertiesSchema', () => {
     ['requireTLS', 'true'],
     ['tls', true],
     ['tls', { rejectUnauthorized: false }],
-    ['protocol', 'POP3'],
     ['protocol', 'SMTP'],
     ['folder', ''],
     ['pollingIntervalMs', 999],
@@ -45,6 +44,22 @@ describe('emailSourcePropertiesSchema', () => {
 
   it.each([{ caCertId: 'ca' }, { caCertId: '' }, null])('takes the CA of the mail server: %j', (tls) => {
     expect(emailSourcePropertiesSchema.parse({ ...SAVED, tls })).toEqual({ ...SAVED, tls });
+  });
+
+  it('takes POP3 with DELETE, on its own port unless another is given', () => {
+    const pop3 = { host: 'pop.example', username: 'lab', password: 'p', protocol: 'POP3', postAction: 'DELETE' };
+    expect(emailSourcePropertiesSchema.parse(pop3)).toMatchObject({ protocol: 'POP3', port: 995, folder: 'INBOX' });
+    expect(emailSourcePropertiesSchema.parse({ ...pop3, port: 110, folder: 'Inbox' })).toMatchObject({ port: 110 });
+  });
+
+  it.each([
+    ['postAction', { postAction: 'MARK_READ' }],
+    ['postAction', { postAction: 'MOVE', moveToFolder: 'Done' }],
+    ['postAction', { postAction: undefined }],
+    ['folder', { folder: 'Results' }],
+  ])('refuses what POP3 cannot do, naming %s: %j', (key, settings) => {
+    const result = emailSourcePropertiesSchema.safeParse({ ...SAVED, protocol: 'POP3', postAction: 'DELETE', ...settings });
+    expect(result.success ? [] : result.error.issues.map((i) => i.path)).toEqual([[key]]);
   });
 
   it('needs a move-to folder when the post action is MOVE', () => {

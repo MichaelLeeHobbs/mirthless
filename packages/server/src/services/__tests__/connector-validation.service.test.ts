@@ -661,7 +661,7 @@ describe('validateConnectorProperties', () => {
       ['DICOM', 'source', { ...DICOM_SOURCE, dispatchMode: 'PER_STUDY' }, 'dispatchMode'],
       ['DICOM', 'destination', { ...DICOM_DEST, maxRetries: -1 }, 'maxRetries'],
       ['DICOM', 'destination', { ...DICOM_DEST, aet: 'X' }, 'aet'],
-      ['EMAIL', 'source', { ...EMAIL, protocol: 'POP3' }, 'protocol'],
+      ['EMAIL', 'source', { ...EMAIL, protocol: 'POP3' }, 'postAction'],
       ['EMAIL', 'source', { ...EMAIL, pollingIntervalMs: 500 }, 'pollingIntervalMs'],
       ['EMAIL', 'source', { ...EMAIL, postAction: 'MOVE' }, 'moveToFolder'],
       ['EMAIL', 'source', { ...EMAIL, secure: 'false' }, 'secure'],

@@ -12,6 +12,12 @@ import { CertificateSelect } from '../common/CertificateSelect.js';
 import { getStr, getNum, getBool, getTlsStr, propertyUpdaters } from '../common/connector-properties.js';
 
 const PROTOCOLS = ['IMAP', 'POP3'] as const;
+const POP3_HELP = 'POP3 cannot mark or move an email: each one is deleted from the server once its message is recorded';
+/** What a protocol needs in the other settings. A port that was typed stays. */
+const PROTOCOL_SETTINGS = {
+  IMAP: { tlsPort: 993, postAction: 'MARK_READ' },
+  POP3: { tlsPort: 995, postAction: 'DELETE' },
+} as const;
 const POST_ACTIONS = ['DELETE', 'MARK_READ', 'MOVE'] as const;
 
 export function EmailSourceForm({ properties, onChange }: SourceConnectorFormProps): ReactNode {
@@ -33,6 +39,17 @@ export function EmailSourceForm({ properties, onChange }: SourceConnectorFormPro
   };
 
   const postAction = getStr(properties, 'postAction', 'MARK_READ');
+  const pop3 = getStr(properties, 'protocol', 'IMAP') === 'POP3';
+
+  const handleProtocol = (e: ChangeEvent<HTMLInputElement>): void => {
+    const protocol = e.target.value === 'POP3' ? 'POP3' : 'IMAP';
+    const before = PROTOCOL_SETTINGS[protocol === 'POP3' ? 'IMAP' : 'POP3'];
+    const { tlsPort, postAction: action } = PROTOCOL_SETTINGS[protocol];
+    const port = getNum(properties, 'port', PROTOCOL_SETTINGS.IMAP.tlsPort);
+    onChange({
+      ...properties, protocol, postAction: action, port: port === before.tlsPort ? tlsPort : port, ...(protocol === 'POP3' ? { folder: 'INBOX', moveToFolder: '' } : {}),
+    });
+  };
 
   return (
     <Grid container spacing={3}>
@@ -132,7 +149,8 @@ export function EmailSourceForm({ properties, onChange }: SourceConnectorFormPro
         <TextField
           label="Protocol"
           value={getStr(properties, 'protocol', 'IMAP')}
-          onChange={handleText('protocol')}
+          onChange={handleProtocol}
+          helperText={pop3 ? POP3_HELP : undefined}
           select
           fullWidth
           sx={{ mb: 2 }}
@@ -161,7 +179,8 @@ export function EmailSourceForm({ properties, onChange }: SourceConnectorFormPro
           label="Folder"
           value={getStr(properties, 'folder', 'INBOX')}
           onChange={handleText('folder')}
-          helperText="Mailbox folder to poll"
+          helperText={pop3 ? 'POP3 has no other folder' : 'Mailbox folder to poll'}
+          disabled={pop3 && getStr(properties, 'folder', 'INBOX') === 'INBOX'}
           fullWidth
           sx={{ mb: 2 }}
         />
@@ -181,6 +200,7 @@ export function EmailSourceForm({ properties, onChange }: SourceConnectorFormPro
           label="Post Action"
           value={postAction}
           onChange={handleText('postAction')}
+          disabled={pop3 && postAction === 'DELETE'}
           select
           fullWidth
           sx={{ mb: 2 }}
