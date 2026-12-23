@@ -57,6 +57,17 @@ const fixedPortSelectors = [
   { selector: 'CallExpression[callee.name=/^(mllpSource|mllpDestination|sendMllp)$/] > Literal[raw=/^[1-9][0-9_]*$/]:first-child', message: FIXED_PORT },
   { selector: ':matches(FunctionDeclaration, VariableDeclarator[init.type=/FunctionExpression$/])[id.name=/^(freePort|closedPort|getFreePort)$/]', message: FIXED_PORT },
 ];
+// D-540, #782, #786: a step waits for a CPU, so one second measures the machine.
+const waitLimitSelectors = [
+  { selector: 'CallExpression[callee.object.name="vi"][callee.property.name=/^wait(For|Until)$/][arguments.length=1]', message: 'vi.waitFor gives up after one second, which a busy machine takes for one step. Pass a limit: UNIT_WAIT from packages/test-limits.ts in a unit test, WAIT in an integration suite.' },
+  { selector: 'CallExpression[callee.object.name="vi"][callee.property.name=/^wait(For|Until)$/] > ObjectExpression:not(:has(> Property[key.name="timeout"], > SpreadElement))', message: 'vi.waitFor gives up after one second, which a busy machine takes for one step. Give these options a timeout too.' },
+];
+// Testing Library's own waits have their limit from packages/web/test/setup.ts.
+const COMPONENT_WAIT = 'packages/web/test/setup.ts gives every waitFor and findBy its limit. Leave the options out; a test about how soon something happens disables this rule and says so.';
+const componentWaitSelectors = [
+  { selector: 'CallExpression[callee.name=/^(waitFor|waitForElementToBeRemoved)$/][arguments.length=2]', message: COMPONENT_WAIT },
+  { selector: 'CallExpression:matches([callee.name=/^find(All)?By/][arguments.length=4], [callee.property.name=/^find(All)?By/][arguments.length=3])', message: COMPONENT_WAIT },
+];
 // A connector's files stay inside FILE_CONNECTOR_ROOTS (D-564).
 const localWriteSelectors = [
   { selector: 'CallExpression[callee.object.name="fs"][callee.property.name=/^(writeFile|appendFile|copyFile|cp|createWriteStream|truncate)(Sync)?$/]', message: 'Write a local file with writeWithinRoots or openWithinRoots (packages/connectors/src/file/file-write.ts), which check the file that was opened.' },
@@ -85,7 +96,7 @@ const trimEndSelectors = [
     message: 'This pattern takes time that grows with the square of a run: use trimEndOf from @galvanigraph/core-util, or trimEnd() for white space.',
   },
 ];
-const sharedHelperSelectors = [...permissionCheckSelectors, ...trimEndSelectors, ...idSchemaSelectors, ...SHARED_HELPERS.flatMap(({ names, home }) => [
+const sharedHelperSelectors = [...waitLimitSelectors, ...permissionCheckSelectors, ...trimEndSelectors, ...idSchemaSelectors, ...SHARED_HELPERS.flatMap(({ names, home }) => [
   { selector: `:not(ExportNamedDeclaration) > FunctionDeclaration[id.name=/^(${names})$/]`, message: `Import this from ${home} instead of copying it.` },
   { selector: `:not(ExportNamedDeclaration) > VariableDeclaration > VariableDeclarator[id.name=/^(${names})$/][init.type=/^(ArrowFunctionExpression|FunctionExpression)$/]`, message: `Import this from ${home} instead of copying it.` },
 ])];
@@ -125,6 +136,10 @@ export default tseslint.config(
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
     },
+  },
+  {
+    files: ['packages/web/**/*.test.{ts,tsx}', 'packages/web/**/__tests__/**'],
+    rules: { 'no-restricted-syntax': ['error', ...sharedHelperSelectors, ...componentWaitSelectors] },
   },
   // Visual language guards (docs/design/15-visual-language.md); the browser's own popups can't be
   // styled or tested. A later block's no-restricted-syntax replaces an earlier one's, so this one

@@ -13,6 +13,7 @@ import type {
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../../sandbox/sandbox-executor.js';
 import { GlobalChannelMap } from '../../runtime/global-channel-map.js';
 import { noDeadline } from './support/no-deadline.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 function ok<T>(value: T): Result<T> {
   return { ok: true, value, error: null } as Result<T>;
@@ -1746,7 +1747,7 @@ describe('MessageProcessor stores nothing once a message is processed', () => {
     const processor = new MessageProcessor(sandbox, store, sendFn, config, DEFAULT_EXECUTION_OPTIONS);
 
     const processing = processor.processMessage(makeInput(), noDeadline());
-    await vi.waitFor(() => { expect(sendFn).toHaveBeenCalledTimes(2); });
+    await vi.waitFor(() => { expect(sendFn).toHaveBeenCalledTimes(2); }, UNIT_WAIT);
     await new Promise((resolve) => { setImmediate(resolve); });
     expect(store.markProcessed).not.toHaveBeenCalled();
     answer(ok({ status: 'SENT', content: 'AA' }));

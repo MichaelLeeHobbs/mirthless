@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { accessKey, apiFetch, checkAccess, isChannelPath, resetAccessCheck } from '../client.js';
 import { useAuthStore } from '../../stores/auth.store.js';
 import type { ChannelGroupId } from '@galvanigraph/core-models';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const SIGNED_IN = {
   id: 'u1', username: 'kpatel', email: 'kpatel@example.test', role: 'deployer',
@@ -249,7 +250,7 @@ describe('access check (D-310)', () => {
     const result = await apiFetch('/channels/0b6f1c2e-1111-4222-8333-944445555666');
 
     expect(result.success).toBe(false);
-    await vi.waitFor(() => { expect(useAuthStore.getState().accessChangedAt).not.toBeNull(); });
+    await vi.waitFor(() => { expect(useAuthStore.getState().accessChangedAt).not.toBeNull(); }, UNIT_WAIT);
     expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/auth/refresh', expect.anything());
   });
 
