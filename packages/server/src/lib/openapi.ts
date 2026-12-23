@@ -576,7 +576,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             { name: 'limit', in: 'query', schema: { type: 'integer', default: MESSAGE_EXPORT_MAX, maximum: MESSAGE_EXPORT_MAX }, description: 'The newest so many messages' },
           ],
           responses: {
-            '200': { description: 'The file' },
+            '200': { description: 'The file. Its header says how many messages matched and how many it holds: X-Export-Matched, X-Export-Count and X-Export-Truncated say the same.' },
             '400': openApiErrorResponse('A filter is not valid or not known'),
             '401': openApiErrorResponse('Not authenticated'),
           },
@@ -962,17 +962,18 @@ export function generateOpenAPISpec(): OpenAPISpec {
             { name: 'format', in: 'query', schema: { type: 'string', enum: ['csv', 'json'] }, description: 'Export format' },
             { name: 'startDate', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'Start of date range' },
             { name: 'endDate', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'End of date range' },
+            { name: 'maxRows', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50000, default: 10000 }, description: 'How many events the file holds at most, the newest' },
             { name: 'reason', in: 'query', required: true, schema: { type: 'string', minLength: 3, maxLength: 500 }, description: 'Why the export is taken (one line). Recorded in the audit log and written into the file.' },
           ],
           responses: {
             '200': {
-              description: 'Exported events. A CSV starts with "# " header lines; JSON wraps the rows. Both name the audit record and the reason (D-318).',
+              description: 'Exported events. A CSV starts with "# " header lines; JSON wraps the rows. Both name the audit record and the reason (D-318), and how many events matched and how many the file holds, as X-Export-Matched, X-Export-Count and X-Export-Truncated do.',
               content: {
                 'application/json': {
                   schema: {
                     type: 'object',
                     properties: {
-                      export: { type: 'object', description: 'server, exportedBy, exportedAt, auditRecordId, reason' },
+                      export: { type: 'object', description: 'server, exportedBy, exportedAt, auditRecordId, reason, matched, exported' },
                       events: { type: 'array', items: { $ref: '#/components/schemas/Event' } },
                     },
                   },

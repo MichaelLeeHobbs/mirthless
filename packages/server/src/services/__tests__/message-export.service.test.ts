@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { MessageExportData } from '../message-export.service.js';
 
 const mockExecute = vi.fn();
-const mockDb = { execute: mockExecute };
+const mockTransaction = vi.fn((run: (tx: unknown) => unknown, _options: unknown) => run({ execute: mockExecute }));
+const mockDb = { transaction: mockTransaction };
 
 vi.mock('../../lib/db.js', () => ({ db: mockDb, default: mockDb }));
 
@@ -61,6 +62,13 @@ describe('MessageExportService.collect', () => {
     if (!result.ok) return;
     expect(result.value.truncated).toBe(true);
     expect(result.value.total).toBe(50);
+  });
+
+  it('counts and reads in one snapshot, so that a message arriving meanwhile cannot make a cut file look complete', async () => {
+    await MessageExportService.collect(CHANNEL, baseQuery());
+
+    expect(mockExecute).toHaveBeenCalledTimes(2);
+    expect(mockTransaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   it('includes decrypted raw content when includeContent is set', async () => {

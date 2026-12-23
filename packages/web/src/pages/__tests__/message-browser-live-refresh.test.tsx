@@ -30,7 +30,7 @@ vi.mock('../../hooks/use-message-actions.js', () => ({
   useReprocessMessage: () => ({ mutate: vi.fn() }),
   useBulkDeleteMessages: () => ({ mutate: vi.fn() }),
 }));
-vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false }) }));
+vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false, cut: null }) }));
 vi.mock('../../components/messages/MessageSearchBar.js', () => ({ MessageSearchBar: () => null }));
 vi.mock('../../components/messages/MessageDetail.js', () => ({ MessageDetailPanel: () => null }));
 vi.mock('../../components/messages/BulkMessageActionsToolbar.js', () => ({ BulkMessageActionsToolbar: () => null }));
