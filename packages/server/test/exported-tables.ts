@@ -4,7 +4,7 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 import { channelExportEntrySchema } from '@galvanigraph/core-models';
 import {
   channels, channelConnectors, channelScripts, channelMetadataColumns,
-  channelFilters, filterRules, channelTransformers, transformerSteps,
+  channelFilters, filterRules, channelTransformers, transformerSteps, channelTestCases,
 } from '../src/db/schema/index.js';
 
 const entry = channelExportEntrySchema.shape;
@@ -52,6 +52,11 @@ export const EXPORTED_TABLES = {
   channelFilters: { table: channelFilters, fields: filter, notExported: { id: NEW_ROW, channelId: PARENT } },
   filterRules: { table: filterRules, fields: filter.rules.element.shape, notExported: { id: NEW_ROW, filterId: PARENT, sequenceNumber: ORDER } },
   channelTransformers: { table: channelTransformers, fields: transformer, notExported: { id: NEW_ROW, channelId: PARENT } },
+  channelTestCases: {
+    table: channelTestCases,
+    fields: entry.testCases.unwrap().element.shape,
+    notExported: { id: NEW_ROW, channelId: PARENT, revision: 'counts the saves on one server', createdAt: NEW_ROW, updatedAt: NEW_ROW },
+  },
   transformerSteps: { table: transformerSteps, fields: transformer.steps.element.shape, notExported: { id: NEW_ROW, transformerId: PARENT, sequenceNumber: ORDER } },
 } as const satisfies Readonly<Record<string, ExportedTable>>;
 

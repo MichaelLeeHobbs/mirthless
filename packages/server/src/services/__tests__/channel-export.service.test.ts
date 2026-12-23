@@ -8,6 +8,9 @@ vi.mock('../channel.service.js', () => ({
   },
 }));
 
+const listWhole = vi.fn();
+vi.mock('../channel-test-case.service.js', () => ({ ChannelTestCaseService: { listWhole } }));
+
 vi.mock('../../lib/event-emitter.js', () => ({
   emitEvent: vi.fn(),
 }));
@@ -16,10 +19,12 @@ vi.mock('../../lib/logger.js', () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-import { ChannelExportService } from '../channel-export.service.js';
-import { ChannelService } from '../channel.service.js';
-import { emitEvent } from '../../lib/event-emitter.js';
-import { isServiceError, ServiceError } from '../../lib/service-error.js';
+const { ChannelExportService } = await import('../channel-export.service.js');
+const { ChannelService } = await import('../channel.service.js');
+const { emitEvent } = await import('../../lib/event-emitter.js');
+const { isServiceError, ServiceError } = await import('../../lib/service-error.js');
+
+beforeEach(() => { listWhole.mockResolvedValue({ ok: true, value: [], error: null }); });
 
 const mockGetById = vi.mocked(ChannelService.getById);
 const mockList = vi.mocked(ChannelService.list);

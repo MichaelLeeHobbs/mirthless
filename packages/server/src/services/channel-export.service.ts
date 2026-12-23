@@ -6,6 +6,7 @@ import logger from '../lib/logger.js';
 import { foundOrThrow, ServiceError } from '../lib/service-error.js';
 import { redactConnectorProperties } from '../lib/secret-redaction.js';
 import { ChannelService, type ChannelDetail } from './channel.service.js';
+import { ChannelTestCaseService } from './channel-test-case.service.js';
 import type { ChannelScope } from '../lib/channel-scope.js';
 
 /** A null connectorId is the source. */
@@ -14,7 +15,9 @@ function destinationMetaDataId(detail: ChannelDetail, connectorId: string | null
   return detail.destinations.find((d) => d.id === connectorId)?.metaDataId ?? null;
 }
 
-function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
+async function channelToExportEntry(detail: ChannelDetail): Promise<ChannelExportEntry> {
+  const testCases = await ChannelTestCaseService.listWhole(detail.id);
+  if (!testCases.ok) throw testCases.error;
   return {
     id: detail.id,
     name: detail.name,
@@ -101,6 +104,7 @@ function channelToExportEntry(detail: ChannelDetail): ChannelExportEntry {
         replacements: s.replacements === null ? null : [...s.replacements],
       })),
     })),
+    testCases: testCases.value.map(({ id: _id, ...testCase }) => testCase),
   };
 }
 
@@ -110,7 +114,7 @@ const MAX_CHANNELS = 10000;
 async function readEntry(summary: { readonly id: string; readonly name: string }): Promise<ChannelExportEntry | null> {
   try {
     const detail = foundOrThrow(await ChannelService.getById(summary.id));
-    return detail && channelToExportEntry(detail);
+    return detail && await channelToExportEntry(detail);
   } catch (err) {
     logger.error({ ...errorInfo(err), channelId: summary.id }, 'Export failed: channel could not be read');
     throw new ServiceError('INTERNAL', `Channel "${summary.name}" (${summary.id}) could not be read, so nothing was exported`);
@@ -133,7 +137,7 @@ export class ChannelExportService {
       return {
         version: 1 as const,
         exportedAt: new Date().toISOString(),
-        channels: [channelToExportEntry(detailResult.value)],
+        channels: [await channelToExportEntry(detailResult.value)],
       };
     });
   }

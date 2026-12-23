@@ -13,6 +13,7 @@ export * from './channel-metadata-columns.js';
 export * from './channel-dependencies.js';
 export * from './channel-groups.js';
 export * from './channel-tags.js';
+export * from './channel-test-cases.js';
 export * from './code-templates.js';
 export * from './alerts.js';
 export * from './messages.js';

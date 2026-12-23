@@ -1,6 +1,7 @@
 import { z } from 'zod/v4';
 import { exportedLanguageSchema as exportLanguage } from './script-language.schema.js';
 import { channelPropertiesSchema, sourceConnectorTypeSchema, destinationConnectorTypeSchema, repeatedColumnIndex } from './channel.schema.js';
+import { exportedTestCaseSchema } from './channel-test-case.schema.js';
 import { idSchema } from './id.schema.js';
 import { textReplacementSchema } from './transformer.schema.js';
 
@@ -119,6 +120,8 @@ export const channelExportEntrySchema = z.object({
   metadataColumns: z.array(channelExportMetadataColumnSchema),
   filters: z.array(channelExportFilterSchema),
   transformers: z.array(channelExportTransformerSchema),
+  /** Left out, an import keeps the cases that are stored. */
+  testCases: z.array(exportedTestCaseSchema).optional(),
 });
 
 export const channelExportSchema = z.object({

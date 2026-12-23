@@ -2,11 +2,11 @@
 
 A test runs one message through a whole channel, from its preprocessor to the answer its sender gets, and shows what each destination would be sent. It sends nothing to any system, and stores no message, queue entry or file.
 
-For now a test is a request to the API with a case in it. Saving cases, comparing them with what you expect and running them from the channel editor are planned ([#345](https://github.com/MichaelLeeHobbs/mirthless/issues/345)). To try a single script, use **Run** in the script editor.
+Save the tests with the channel as cases, and run them after each change. For now that goes over the API; the channel editor comes next ([#345](https://github.com/MichaelLeeHobbs/mirthless/issues/345)). To try a single script, use **Run** in the script editor.
 
-## Run a case
+## Try a case
 
-`POST /api/v1/channels/<id>/test-cases/run` needs the permission `channels:write`. [Scripting the REST API](../ops/api-automation.md#get-a-token) shows how to get a token.
+`POST /api/v1/channels/<id>/test-cases/try` runs a case that need not be saved. It needs the permission `channels:write`. [Scripting the REST API](../ops/api-automation.md#get-a-token) shows how to get a token.
 
 ```json
 {
@@ -17,11 +17,15 @@ For now a test is a request to the API with a case in it. Saving cases, comparin
     "maps": { "configuration": { "lab.facility": "NORTH" } },
     "answers": [{ "metaDataId": 1, "status": "SENT", "content": "MSA|AA|MSG1" }],
     "calls": [{ "at": 0, "kind": "getResource", "target": "codes", "result": "F=Female" }]
+  },
+  "expected": {
+    "outcome": "PROCESSED",
+    "destinations": [{ "metaDataId": 1, "status": "SENT", "variables": { "mrn": "MRN7" } }]
   }
 }
 ```
 
-`version` is `SAVED`, the channel as it was last saved, or `DEPLOYED`, as it was last deployed.
+`version` is `SAVED`, the channel as it was last saved, or `DEPLOYED`, as it was last deployed. The answer has the `result`, and when the request says what is `expected`, a `verdict` and the `differences`.
 
 ## What a case holds
 
@@ -46,6 +50,52 @@ Each answer is used once, so give one for each time a script makes the call. The
 
 The deploy scripts of the server and of the channel run first, because channels fill lookup tables there. The case's map values go in after them.
 
+## Say what you expect
+
+`expected` holds only what is to be checked, and at least one thing:
+
+| Field | Compared with |
+|---|---|
+| `outcome` | `PROCESSED`, `FILTERED` or `ERROR` |
+| `reply` | The `status` and the `response` that the sender gets |
+| `destinations` | By `metaDataId`: the `status`, the `content` it is handed, the `response`, and any of its `variables` |
+| `metadata` | The metadata columns that are named |
+
+Text has to be exactly the same. The clock stands still at the case's time and chance is the same each time, so a timestamp or a new id is too. `null` says that there is nothing.
+
+| Verdict | Means |
+|---|---|
+| `PASSED` | Nothing differs, and the case lacks nothing |
+| `FAILED` | Something differs. `differences` says what |
+| `INCOMPLETE` | Nothing differs, but the case lacks something that the run met (`missing`), so it proves nothing. Add it to the case |
+| `NOT_RUN` | The test was not run to its end |
+
+## Save cases
+
+| Request | Does | Permission |
+|---|---|---|
+| `GET /api/v1/channels/<id>/test-cases` | Lists the names | `channels:read` |
+| `GET /api/v1/channels/<id>/test-cases/<caseId>` | Reads one | `channels:read` |
+| `POST /api/v1/channels/<id>/test-cases` | Saves a new one: `name`, `description`, `case`, `expected`, and `"madeUp": true` | `channels:write` |
+| `PUT /api/v1/channels/<id>/test-cases/<caseId>` | Replaces one, with the `revision` that you read | `channels:write` |
+| `DELETE /api/v1/channels/<id>/test-cases/<caseId>` | Deletes one | `channels:write` |
+
+**Never save a real patient's data in a case.** Everyone who can read the channel can read its cases, and they go into its exports. `madeUp` is your word that the case holds none, and the audit log records who gave it (`CHANNEL_TEST_CASE_SAVED`).
+
+A channel can have 200 cases, each with a name of its own. A case is no part of the channel's revisions, because it changes nothing that is deployed. Cases go with the channel into a clone, an export and a server backup. An import over a channel puts the file's cases in place of the stored ones. A file without a list of cases, such as one from an older version, leaves them alone. A case that the import cannot read is left out, and the import says so.
+
+## Run the saved cases
+
+`POST /api/v1/channels/<id>/test-cases/run` needs `channels:write` or `channels:deploy`.
+
+```json
+{ "version": "SAVED", "ids": ["5f3c2a10-6f0e-4a57-9a53-0d1f3b8f7c11"] }
+```
+
+Without `ids` it runs all of them. `passed` is true when there was at least one case and each of them passed. For each case the answer has the verdict, what is missing and where the result differs, but no contents. Try the case to see those.
+
+A run starts no case after 35 seconds. The ones it did not reach are `NOT_RUN`; run them by their ids.
+
 ## Read the result
 
 | Field | Says |
@@ -65,4 +115,4 @@ The deploy scripts of the server and of the channel run first, because channels 
 - **A queue sends once.** A destination that queues is sent once after the sender's answer. One whose partner fails stays `QUEUED`.
 - **Limits.** A test ends after 15 seconds, and a script in it after 5 seconds, or sooner when the channel's own limit is shorter. A test that takes too much memory, makes more than 1,000 calls or gives a result of more than 10 MB is `NOT_RUN`. The server runs one test at a time; others wait up to 30 seconds and are then refused with 409.
 
-The input and the result can be PHI. The server neither stores nor logs them. The audit log records who tested which channel, the outcome and counts (`CHANNEL_TEST_RUN`).
+The result of a test, and the input of a case that is only tried, can be PHI. The server neither stores nor logs them. The audit log records who tested which channel, the outcome and counts (`CHANNEL_TEST_RUN`).

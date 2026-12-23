@@ -200,7 +200,7 @@ The importer reads a Mirth channel export or server backup (`POST /api/v1/channe
 | Aggregator, wire-tap and dead-letter queue steps | No | Build an aggregator on a Collection in scripts. | ROADMAP B9 | | | |
 | Validate and map FHIR in the pipeline | No | Validate in a script, or call an external validator with `httpFetch`. | ROADMAP B7 | | | |
 | AI-assisted mapping and an LLM step | No | none known | ROADMAP B8 | | | |
-| Test a whole channel with nothing sent or stored | Partial | One case at a time, given in an API request: no saved cases, no comparison with an expected result, nothing in the editor. The connectors do not run. | [#345](https://github.com/MichaelLeeHobbs/mirthless/issues/345) | [channel-tests.md](channel-tests.md) | | `packages/server/test/integration/channel-test.itest.ts` |
+| Test a whole channel with nothing sent or stored, with cases saved with the channel | Partial | Over the API only: nothing in the channel editor, no JUnit report and no comparison of stored messages yet. The connectors do not run. | [#345](https://github.com/MichaelLeeHobbs/mirthless/issues/345) | [channel-tests.md](channel-tests.md) | | `packages/server/test/integration/channel-test.itest.ts`, `packages/server/test/integration/channel-test-cases.itest.ts` |
 | Assertion-based channel tests in CI | No | Export channels and test them with the scenario harness. | ROADMAP B5 | | | |
 | Step-through debugger and live sample-message editing | No | Send a test message and read the message browser. | ROADMAP V3 | | | |
 

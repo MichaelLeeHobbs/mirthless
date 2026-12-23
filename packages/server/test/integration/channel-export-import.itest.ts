@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { channelExportSchema, createChannelSchema, updateChannelSchema, type ChannelExportEntry } from '@galvanigraph/core-models';
+import { channelExportSchema, channelTestCaseSchema, createChannelSchema, updateChannelSchema, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { getTableColumns } from 'drizzle-orm';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 import { EXPORTED_TABLES, type ExportedTable, type ExportedTableName } from '../exported-tables.js';
@@ -234,6 +234,7 @@ describeIntegration('Channel export and import (real Postgres)', () => {
       channelFilters: filters.map(named),
       filterRules: await db.select().from(s.filterRules).where(eq(s.filterRules.filterId, filters[0]!.id)).orderBy(s.filterRules.sequenceNumber),
       channelTransformers: transformers.map(named),
+      channelTestCases: await db.select().from(s.channelTestCases).where(eq(s.channelTestCases.channelId, id)),
       transformerSteps: await db.select().from(s.transformerSteps).where(eq(s.transformerSteps.transformerId, transformers[0]!.id)).orderBy(s.transformerSteps.sequenceNumber),
     };
   }
@@ -303,6 +304,10 @@ describeIntegration('Channel export and import (real Postgres)', () => {
       transformerId: transformer!.id, sequenceNumber, enabled: false, name: step, type: 'MAPPER', script: 'msg = msg;',
       language: 'TYPESCRIPT', sourceField: 'PID.3', targetField: 'mrn', defaultValue: 'none', targetMap: 'CONNECTOR', replacements: [{ pattern: '-', replacement: '' }],
     })));
+    await db.insert(s.channelTestCases).values({
+      channelId: id, name: 'Admit', description: 'every admit', expected: { destinations: [{ metaDataId: 7, content: 'a' }] },
+      case: channelTestCaseSchema.parse({ input: 'a', time: '2026-12-24T08:30:00Z', answers: [{ metaDataId: 7, status: 'SENT' }] }),
+    });
     return id;
   }
 

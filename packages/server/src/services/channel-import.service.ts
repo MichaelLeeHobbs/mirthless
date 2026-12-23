@@ -31,6 +31,7 @@ import { numberError, planImport, type ImportedRow, type ImportPlan, type Import
 import { overwriteProperties } from '../lib/stored-credentials.js';
 import { withCopies } from '../lib/import-copies.js';
 import { endPurge } from '../lib/image-removals.js';
+import { ChannelTestCaseService } from './channel-test-case.service.js';
 import { MessageService } from './message.service.js';
 import {
   channels,
@@ -211,7 +212,7 @@ async function createChannel(
 ): Promise<'created'> {
   const now = new Date();
 
-  await db.transaction(async (tx) => {
+  const casesLeftOut = await db.transaction(async (tx) => {
     const plan = importPlan(entry, { stored: [], next: 1, waiting: new Set(), takenIds: await idsOfOtherChannels(tx, entry) });
     await tx.insert(channels).values({
       ...importedColumns(entry),
@@ -223,14 +224,16 @@ async function createChannel(
       updatedAt: now,
     });
 
-    await insertRelations(tx, entry, plan.rows);
+    const leftOut = await insertRelations(tx, entry, plan.rows);
     if (run.placement !== 'restore') {
       await GrantService.placeNewChannel(tx, entry.id, run.placement.groupId, { userId: run.context?.userId ?? null, ipAddress: run.context?.ipAddress ?? null });
     }
 
     await createPartitions(tx, entry.id);
+    return leftOut;
   });
 
+  run.notices.push(...casesLeftOut);
   return 'created';
 }
 
@@ -388,6 +391,7 @@ function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt,
 /** `deletedAt`: when the channel was deleted, for one that this brings back, or null. */
 async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedAt: Date | null): Promise<ImportOutcome> {
   const now = new Date();
+  let casesLeftOut: readonly string[] = [];
 
   const result = await db.transaction(async (tx): Promise<string | BroughtBack | null> => {
     const refusal = await replaceRefusal(tx, file.id, run, deletedAt !== null);
@@ -418,11 +422,12 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
     await tx.delete(channelFilters).where(eq(channelFilters.channelId, entry.id));
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
-    await insertRelations(tx, entry, plan.rows);
+    casesLeftOut = await insertRelations(tx, entry, plan.rows);
     return deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept) };
   });
 
   if (typeof result === 'string') return result;
+  run.notices.push(...casesLeftOut);
   if (result === null) return 'updated';
   tellBroughtBack(file, run, result);
   return 'created';
@@ -448,8 +453,8 @@ export function resolveConnectorId(ref: ConnectorRef, destIdByMetaDataId: Readon
   throw new Error(`${what} names its destination only by a connector id from another server; export the channel again`);
 }
 
-/** `rows`: the file's destinations, in its order. */
-async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: readonly ImportedRow[]): Promise<void> {
+/** `rows`: the file's destinations, in its order. Returns what the importer has to know. */
+async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: readonly ImportedRow[]): Promise<readonly string[]> {
   const channelId = entry.id;
   if (entry.scripts.length > 0) {
     await tx.insert(channelScripts).values(
@@ -559,4 +564,6 @@ async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: re
       );
     }
   }
+
+  return ChannelTestCaseService.importInTx(tx, entry, new Map(entry.destinations.map((d, i) => [d.metaDataId, rows[i]!.metaDataId])));
 }

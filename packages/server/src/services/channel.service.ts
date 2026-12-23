@@ -25,6 +25,7 @@ import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { db, type DbReader } from '../lib/db.js';
 import { PartitionManagerService } from './partition-manager.service.js';
 import { ChannelRevisionService } from './channel-revision.service.js';
+import { ChannelTestCaseService } from './channel-test-case.service.js';
 import { GrantService } from './grant.service.js';
 import logger from '../lib/logger.js';
 import {
@@ -862,7 +863,10 @@ export class ChannelService {
         if (input.transformers && input.transformers.length > 0) {
           await syncTransformers(tx, channelId, input.transformers, lookup);
         }
-        if (cloneOf !== undefined) await addCloneToLibraries(tx, cloneOf.id, channelId);
+        if (cloneOf !== undefined) {
+          await addCloneToLibraries(tx, cloneOf.id, channelId);
+          await ChannelTestCaseService.copyInTx(tx, cloneOf.id, channelId);
+        }
         // Into a group inside the creator's channels:write scope (D-310), or the
         // channel would be out of a scoped creator's own reach.
         await GrantService.placeNewChannel(tx, channelId, input.groupId, { userId: context?.userId ?? null, ipAddress: context?.ipAddress ?? null });
