@@ -75,7 +75,7 @@ const DELIMITERS: readonly CorpusMessage[] = [
 
 const ESCAPES: readonly CorpusMessage[] = [
   { name: 'every escape', why: 'each sequence of the standard, as it is written', known: String.raw`#191: getText leaves \.br\ as it is written`, segments: [msh('ORU^R01', '2.5'), String.raw`OBX|1|FT|X||\F\\S\\T\\R\\E\ \X0D0A\ \H\bold\N\ \.br\ \.sp 3\\.in+2\\.ti-1\\.ce\ \C2842\ \M2442\ \P\ `] },
-  { name: 'hex escapes', why: 'bytes of several charsets, which no change may decode', segments: [msh('ORU^R01', '2.5', '|||||8859/1'), String.raw`OBX|1|TX|X||caf\XE9\ \X93\q\X94\ \XC3A9\ \X2019\ \X000D\ \xe9\ `] },
+  { name: 'hex escapes', why: 'bytes of several charsets, which no change may decode', known: '#194: getText reads them by MSH-18 (D-392), and the message keeps them as written', segments: [msh('ORU^R01', '2.5', '|||||8859/1'), String.raw`OBX|1|TX|X||caf\XE9\ \X93\q\X94\ \XC3A9\ \X2019\ \X000D\ \xe9\ `] },
   { name: 'broken escapes', why: 'an escape that never ends, one that is empty and one that no table names', segments: [msh('ORU^R01', '2.5'), String.raw`OBX|1|TX|X||C:\TEMP\FILE`, String.raw`OBX|2|TX|X||a \ b`, String.raw`OBX|3|TX|X||\\`, String.raw`OBX|4|TX|X||\Zlocal\ \XZZ\ ends with \ `.trimEnd()] },
 ];
 
@@ -86,6 +86,7 @@ const ENDINGS: readonly CorpusMessage[] = [
   { name: 'a carriage return at the end', why: 'as the standard has it: every segment ends with one', after: CR, segments: [msh('ADT^A01', '2.5'), PID, PV1] },
   { name: 'line ends of three kinds', why: 'a file that several programs wrote', segments: [msh('ADT^A01', '2.5'), 'EVN|A01', `${PID}\n${PV1}\r\nZZZ|1`], readAs: [msh('ADT^A01', '2.5'), 'EVN|A01', PID, PV1, 'ZZZ|1'] },
   { name: 'blank lines', why: 'lines between the segments, before and after them', ending: '\r\n\r\n', before: '\r\n\n', after: '\r\n\r\n', segments: [msh('ADT^A01', '2.5'), PID, PV1] },
+  { name: 'a line of spaces', why: 'blank, but not empty', known: 'DATA-HL7-02: a blank line is no segment, so it is left out when a script changes the message', segments: [msh('ADT^A01', '2.5'), PID, '   ', PV1], readAs: [msh('ADT^A01', '2.5'), PID, PV1] },
   { name: 'two carriage returns and a line feed', why: 'a file that Windows converted twice', ending: '\r\r\n', segments: [msh('ADT^A01', '2.5'), PID, PV1] },
   { name: 'a byte order mark', why: 'a file from Notepad', before: String.fromCharCode(0xfeff), ending: CRLF, segments: [msh('ADT^A01', '2.5', '|||||UNICODE UTF-8'), PID] },
 ];

@@ -23,6 +23,11 @@ export function delimitersOf(header: string): Delimiters {
   return { field, component: component!, repetition: repetition!, subComponent: subComponent === undefined || subComponent === field ? null : subComponent };
 }
 
+/** Without a subcomponent separator a component is its own and only subcomponent. */
+function withOnlySubComponents(places: readonly Omit<Place, 'segment'>[]): Omit<Place, 'segment'>[] {
+  return places.flatMap((place) => (place.at.length === 3 ? [place, { ...place, path: `${place.path}.1` }] : [place]));
+}
+
 function separators({ field, repetition, component, subComponent }: Delimiters): readonly string[] {
   return [field, repetition, component, ...(subComponent === null ? [] : [subComponent])];
 }
@@ -59,7 +64,8 @@ export function placesOf(segments: readonly string[]): Place[] {
       if (i === 0 || (name === 'MSH' && i === 1)) return;
       placesIn(text, `${name}[${String(nth)}].${String(name === 'MSH' ? i + 1 : i)}`, [i], separators(delimiters), places);
     });
-    return places.map((place) => ({ ...place, segment: index }));
+    const all = delimiters.subComponent === null ? withOnlySubComponents(places) : places;
+    return all.map((place) => ({ ...place, segment: index }));
   });
 }
 

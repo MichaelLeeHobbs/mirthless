@@ -1,7 +1,8 @@
 import * as net from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { splitHl7Batch, type Hl7Message } from '@galvanigraph/core-util';
+import { settleWithin, splitHl7Batch, type Hl7Message } from '@galvanigraph/core-util';
 import { parseForSandbox } from '@galvanigraph/engine';
+import { UNIT_WAIT_MS } from '../../../../test-limits.js';
 import { checkRandom, FIRST_SEED } from '../../../../test-random.js';
 import { freePort } from '../../__fixtures__/free-port.js';
 import { deployChannel, teardownAll, type DeployedChannel } from '../e2e/support/e2e-harness.js';
@@ -27,7 +28,8 @@ function writable(segments: readonly string[]): readonly Place[] {
 
 /** That many spread over the message, or all of them. A long one repeats the same few shapes. */
 function spread(places: readonly Place[], most: number): readonly Place[] {
-  const step = Math.max(1, Math.ceil(places.length / most));
+  // Odd, because a plain field gives four places, one of each level.
+  const step = Math.ceil(places.length / most) | 1;
   return places.filter((_, i) => i % step === 0);
 }
 
@@ -68,6 +70,10 @@ function isTheSameWithEveryValueWrittenBack(text: string, segments: readonly str
   if (written !== expected) expect(written).toBe(expected);
 }
 
+function controlId(segments: readonly string[]): Place | undefined {
+  return placesOf(segments.slice(0, 1)).find(({ path }) => path === 'MSH[1].10');
+}
+
 const START = 0x0b;
 const END = Buffer.from([0x1c, 0x0d]);
 
@@ -86,10 +92,16 @@ function frame(content: Buffer): Buffer {
   return Buffer.concat([Buffer.from([START]), content, END]);
 }
 
-describe('an HL7 message that no script changes', () => {
+const SCRIPTS = {
+  'utf-8': "msg.get('MSH.10');",
+  'iso-8859-1': "msg.get('MSH.10');",
+  edits: `msg.set('MSH.10', '${EDIT}');`,
+};
+
+describe('an HL7 message that goes through a channel', () => {
   const delivered: Buffer[] = [];
   const deployed: DeployedChannel[] = [];
-  const senders = new Map<string, net.Socket>();
+  const senders = new Map<keyof typeof SCRIPTS, net.Socket>();
   const partner = net.createServer((socket) => {
     onFrame(socket, (content) => {
       delivered.push(content);
@@ -100,18 +112,19 @@ describe('an HL7 message that no script changes', () => {
   beforeAll(async () => {
     await new Promise<void>((resolve) => { partner.listen(0, '127.0.0.1', resolve); });
     const { port } = partner.address() as net.AddressInfo;
-    for (const charset of ['utf-8', 'iso-8859-1']) {
+    for (const channel of Object.keys(SCRIPTS) as (keyof typeof SCRIPTS)[]) {
+      const charset = channel === 'edits' ? 'utf-8' : channel;
       const source = await freePort();
       deployed.push(await deployChannel({
         channelId: `00000000-0000-0000-0000-0000000003${String(44 + deployed.length)}`,
         dataType: 'HL7V2',
         source: mllpSource(source, { charset }),
-        transformer: "msg.get('MSH.10');",
+        transformer: SCRIPTS[channel],
         destinations: [{ metaDataId: 1, name: 'partner', connector: mllpDestination(port, { charset }) }],
       }));
       const sender = net.createConnection({ host: '127.0.0.1', port: source });
       await new Promise<void>((resolve, reject) => { sender.once('connect', resolve).once('error', reject); });
-      senders.set(charset, sender);
+      senders.set(channel, sender);
     }
   });
 
@@ -121,14 +134,15 @@ describe('an HL7 message that no script changes', () => {
     partner.close();
   });
 
-  async function deliver(content: Buffer, charset: 'utf-8' | 'iso-8859-1'): Promise<Buffer[]> {
-    const sender = senders.get(charset)!;
+  async function deliver(content: Buffer, channel: keyof typeof SCRIPTS): Promise<Buffer[]> {
+    const sender = senders.get(channel)!;
     delivered.length = 0;
-    const answer = await new Promise<Buffer>((answered) => {
-      onFrame(sender.removeAllListeners('data'), answered);
+    let answer = 'no answer';
+    await settleWithin(new Promise<void>((answered) => {
+      onFrame(sender.removeAllListeners('data'), (received) => { answer = received.toString(); answered(); });
       sender.write(frame(content));
-    });
-    expect(answer.toString()).toMatch(/\rMSA.AA/);
+    }), UNIT_WAIT_MS);
+    expect(answer).toMatch(/\rMSA.AA/);
     return delivered;
   }
 
@@ -145,9 +159,19 @@ describe('an HL7 message that no script changes', () => {
   it('reaches the partner byte for byte: random messages', async () => {
     for (let seed = FIRST_SEED; seed < FIRST_SEED + 100; seed++) {
       const { text } = randomMessage(seed);
-      const received = await deliver(Buffer.from(text), 'utf-8');
-      checkRandom(seed, text, () => { expect(received.map(String)).toEqual([text]); });
+      await checkRandom(seed, text, async () => { expect((await deliver(Buffer.from(text), 'utf-8')).map(String)).toEqual([text]); });
     }
+  });
+
+  const withControlId = CORPUS.filter(({ charset, segments }) => charset === undefined && controlId(segments) !== undefined);
+
+  it.each(withControlId)('reaches the partner with nothing changed but what the script sets: $name', async (message) => {
+    const segments = message.readAs ?? message.segments;
+    const expected = edited(segments, controlId(segments)!, EDIT).join('\r');
+    const received = (await deliver(bytesOf(message), 'edits')).map(String);
+
+    expect(received.map(({ length }) => length)).toEqual([expected.length]);
+    expect(received[0] === expected).toBe(true);
   });
 });
 
@@ -166,10 +190,10 @@ describe.each(CORPUS)('an HL7 message that a script changes: $name', (message) =
 });
 
 describe('random HL7 messages that a script changes', () => {
-  it.each(Array.from({ length: 10 }, (_, part) => part))('keep all that was not set, part %i', (part) => {
+  it.each(Array.from({ length: 10 }, (_, part) => part))('keep all that was not set, part %i', async (part) => {
     for (let seed = FIRST_SEED + part * 50; seed < FIRST_SEED + (part + 1) * 50; seed++) {
       const { text, segments } = randomMessage(seed);
-      checkRandom(seed, text, () => {
+      await checkRandom(seed, text, () => {
         readsEveryValue(text, segments, Infinity);
         changesOnlyWhatIsSet(text, segments, 10);
         isTheSameWithEveryValueWrittenBack(text, segments, Infinity);
@@ -181,5 +205,13 @@ describe('random HL7 messages that a script changes', () => {
 describe('a batch of HL7 messages', () => {
   it.each(BATCHES)('comes apart into its messages as they are: $name', ({ text, messages }) => {
     expect(splitHl7Batch(text)).toEqual(messages.map((segments) => segments.join('\r')));
+  });
+
+  it.each(BATCHES)('gives messages that keep all that was not set: $name', ({ text, messages }) => {
+    splitHl7Batch(text).forEach((message, i) => {
+      readsEveryValue(message, messages[i]!, Infinity);
+      changesOnlyWhatIsSet(message, messages[i]!, TRIES);
+      isTheSameWithEveryValueWrittenBack(message, messages[i]!, Infinity);
+    });
   });
 });
