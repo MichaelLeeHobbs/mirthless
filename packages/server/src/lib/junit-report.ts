@@ -30,7 +30,7 @@ function testCase(suite: string, run: TestCaseRun): string {
 }
 
 /** A report without a test reads as passed. */
-const NO_CASES: TestCaseRun = { id: '', name: 'Test cases of the channel', verdict: 'NOT_RUN', error: 'The channel has no test cases', differences: [], missing: 0, durationMs: 0 };
+const NO_CASES: TestCaseRun = { id: '', revision: 0, name: 'Test cases of the channel', verdict: 'NOT_RUN', error: 'The channel has no test cases', differences: [], missing: 0, durationMs: 0 };
 
 export function junitReport({ channelName, cases }: TestCasesRun): string {
   const shown = cases.length === 0 ? [NO_CASES] : cases;

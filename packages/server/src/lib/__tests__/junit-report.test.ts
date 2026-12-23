@@ -5,7 +5,7 @@ import { xmlDecoder } from '@galvanigraph/core-util';
 import { junitReport } from '../junit-report.js';
 
 const ran = (name: string, verdict: TestCaseRun['verdict'], more: Partial<TestCaseRun> = {}): TestCaseRun => (
-  { id: name, name, verdict, error: null, differences: [], missing: 0, durationMs: 1_250, ...more }
+  { id: name, name, revision: 1, verdict, error: null, differences: [], missing: 0, durationMs: 1_250, ...more }
 );
 const report = (...cases: TestCaseRun[]): string => junitReport({ channelName: 'ADT', passed: false, cases });
 
