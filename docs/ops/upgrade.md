@@ -1145,7 +1145,7 @@ Look for channels that route by a value of the message, such as `removeAllExcept
 
 ## A partner's answer that could not be read is marked (D-514, #722)
 
-The answer to a TCP_MLLP, HTTP or FHIR destination that could not be read as it was sent is stored as before, with U+FFFD for what could not be read. The message browser now shows the reason under Response Error, and a response transformer, the postprocessor, a CHANNEL destination with `waitForResponse` and a script's `routeMessage` get it as `charsetError`. Whether a message counts as sent has not changed. Answers stored before the upgrade have no mark.
+The answer to a TCP_MLLP, HTTP or FHIR destination that could not be read as it was sent is stored as before, with U+FFFD for what could not be read. The message browser now shows the reason under Response Error, and a response transformer, the postprocessor, a CHANNEL destination with `waitForResponse` and a script's `routeMessage` get it as `charsetError`. The result of a script's `httpFetch` has `charsetError` too when its body could not be read (#758). Whether a message counts as sent has not changed. Answers stored before the upgrade have no mark.
 
 ## Standard upgrade (Docker)
 
