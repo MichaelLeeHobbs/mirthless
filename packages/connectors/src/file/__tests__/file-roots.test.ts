@@ -1,10 +1,25 @@
 // GHSA-r434-hwqg-cvcw
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { resolveWithinRoots, NO_FILE_ROOTS, type FileRoots } from '../file-roots.js';
+import { isMissing, resolveWithinRoots, NO_FILE_ROOTS, type FileRoots } from '../file-roots.js';
+
+/** What `realpath` answers for a path, instead of asking the system. An error is for the first call only. */
+const answers = vi.hoisted(() => new Map<string, string | Error>());
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    realpath: async (target: string) => {
+      const answer = answers.get(target);
+      if (!(answer instanceof Error)) return answer ?? actual.realpath(target);
+      answers.delete(target);
+      throw answer;
+    },
+  };
+});
 
 let base: string;
 let allowed: string;
@@ -84,5 +99,127 @@ describe('resolveWithinRoots', () => {
 
   it('refuses a relative path', async () => {
     await expect(resolveWithinRoots('inbound', roots())).rejects.toThrow('File connector path "inbound" must be absolute');
+  });
+});
+
+describe('resolveWithinRoots for a folder that is being deleted', () => {
+  // What Windows gives for one, seen in #784.
+  const deleted = (): string => path.join(path.parse(base).root, '$Extend', '$Deleted', '001D00000004A5D32F9A4B77');
+  const GONE = /is gone \(ENOENT\)/;
+
+  afterEach(() => {
+    answers.clear();
+    vi.unstubAllGlobals();
+  });
+
+  function on(platform: NodeJS.Platform): void {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }));
+  }
+
+  it('refuses it as gone, and not as outside the roots', async () => {
+    on('win32');
+    const target = path.join(allowed, 'inbound');
+    answers.set(target, deleted());
+    await expect(resolveWithinRoots(target, roots())).rejects.toThrow(`File connector path "${target}" is gone (ENOENT)`);
+  });
+
+  it('refuses a path in it as gone', async () => {
+    on('win32');
+    answers.set(path.join(allowed, 'inbound'), deleted());
+    await expect(resolveWithinRoots(path.join(allowed, 'inbound', 'not-there.txt'), roots())).rejects.toThrow(GONE);
+  });
+
+  it('refuses it as gone when the root itself is being deleted', async () => {
+    on('win32');
+    const target = path.join(allowed, 'inbound');
+    answers.set(target, deleted());
+    answers.set(allowed, `${deleted()}0`);
+    await expect(resolveWithinRoots(target, roots())).rejects.toThrow(GONE);
+  });
+
+  it('gives no ENOENT code, which callers take as "nothing to do"', async () => {
+    on('win32');
+    answers.set(path.join(allowed, 'inbound'), deleted());
+    const refusal: unknown = await resolveWithinRoots(path.join(allowed, 'inbound'), roots()).catch((err: unknown) => err);
+    expect(refusal).toBeInstanceOf(Error);
+    expect(isMissing(refusal)).toBe(false);
+  });
+
+  it('refuses one that was outside the roots as outside', async () => {
+    on('win32');
+    answers.set(outside, deleted());
+    await expect(resolveWithinRoots(outside, roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+  });
+
+  it('refuses one behind a link that leaves the root as outside', async () => {
+    on('win32');
+    const target = path.join(allowed, 'escape', 'sub');
+    answers.set(target, deleted());
+    await expect(resolveWithinRoots(target, roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+  });
+
+  it("refuses one in the server's own directory as the server's own", async () => {
+    on('win32');
+    const target = path.join(install, 'logs');
+    answers.set(target, deleted());
+    await expect(resolveWithinRoots(target, roots())).rejects.toThrow(/server's own/);
+  });
+
+  it('refuses a path that was asked for in the folder of deleted files as outside', async () => {
+    on('win32');
+    const volume = path.parse(base).root;
+    for (const dir of [deleted(), path.dirname(deleted()), path.join(volume, '$Extend')]) answers.set(dir, dir);
+    await expect(resolveWithinRoots(deleted(), roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+  });
+
+  describe('that goes away while its path is read, for which Windows answers EBADF', () => {
+    const badHandle = (): Error => Object.assign(new Error('EBADF: bad file descriptor, realpath'), { code: 'EBADF' });
+
+    it('looks again, and finds what is there now', async () => {
+      on('win32');
+      const target = path.join(allowed, 'inbound');
+      answers.set(target, badHandle());
+      expect(await resolveWithinRoots(target, roots())).toBe(target);
+    });
+
+    it('takes one that is gone by then as a path that does not exist yet', async () => {
+      on('win32');
+      const target = path.join(allowed, 'gone');
+      answers.set(target, badHandle());
+      expect(await resolveWithinRoots(target, roots())).toBe(target);
+    });
+
+    it('refuses one outside the roots as outside', async () => {
+      on('win32');
+      answers.set(outside, badHandle());
+      await expect(resolveWithinRoots(outside, roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+    });
+
+    it('fails with it on another system', async () => {
+      on('linux');
+      answers.set(outside, badHandle());
+      await expect(resolveWithinRoots(outside, roots())).rejects.toThrow(/EBADF/);
+    });
+  });
+
+  it('refuses a drive whose own folder is being deleted as outside', async () => {
+    on('win32');
+    const volume = path.parse(base).root;
+    answers.set(volume, deleted());
+    await expect(resolveWithinRoots(volume, roots({ denied: [] }))).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+  });
+
+  it('refuses such a path as outside on another system, where it is a folder like any other', async () => {
+    on('linux');
+    const target = path.join(allowed, 'inbound');
+    answers.set(target, deleted());
+    await expect(resolveWithinRoots(target, roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+  });
+
+  it('refuses a folder of that name elsewhere than at the top of a volume as outside', async () => {
+    on('win32');
+    const target = path.join(allowed, 'inbound');
+    answers.set(target, path.join(outside, '$Extend', '$Deleted', 'x'));
+    await expect(resolveWithinRoots(target, roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
   });
 });
