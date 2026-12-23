@@ -27,8 +27,7 @@ vi.mock('@galvanigraph/engine', () => ({
   }),
 }));
 
-vi.mock('@galvanigraph/connectors', async (importOriginal) => ({
-  hopsIn: (await importOriginal<typeof import('@galvanigraph/connectors')>()).hopsIn,
+vi.mock('@galvanigraph/connectors', () => ({
   createSourceConnector: vi.fn(),
   createDestinationConnector: vi.fn(),
   JavaScriptReceiver: vi.fn(),

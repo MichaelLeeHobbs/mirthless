@@ -9,7 +9,8 @@ export const ERROR_CONTENT_TYPES: ReadonlySet<number> = new Set([
  * message — RAW and SOURCE_MAP (reprocess), SENT (queued delivery + crash recovery), the
  * transformed/encoded/response bodies (message browser), and all errors. It omits
  * only the debug-only PROCESSED copy. RAW must be present or crash recovery and reprocess
- * break, and SOURCE_MAP or they filter and route the message another way than the first time (D-566); SENT and a queued destination's variables (CHANNEL_MAP) must be present
+ * break; SOURCE_MAP or they filter and route the message differently from the first time (D-566);
+ * SENT and a queued destination's variables (CHANNEL_MAP) must be present
  * or the queue cannot deliver what was routed; DESTINATION_MAPS must be present
  * or the response transformer of such a delivery fails, and the script of a JavaScript destination.
  */
