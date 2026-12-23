@@ -208,7 +208,10 @@ describe('createAmqpPublisher', () => {
       closedBy: new Error("Channel closed by server: 404 (NOT-FOUND) with message \"NOT_FOUND - no exchange 'hl7' in vhost '/'\""),
     };
 
-    await expect(publisher.publish(outbound)).rejects.toThrow("NOT_FOUND - no exchange 'hl7' in vhost '/'");
+    const failed: unknown = await publisher.publish(outbound).catch((err: unknown) => err);
+    expect(failed).toMatchObject({ message: expect.stringContaining("NOT_FOUND - no exchange 'hl7' in vhost '/'") as string });
+    // It ends every send on the channel, so it is no answer to this one (#768).
+    expect(failed).not.toHaveProperty('isRefused');
     expect(publisher.isOpen).toBe(false);
 
     // A send that took the publisher before it read as closed, and publishes after: amqplib throws.
@@ -228,15 +231,17 @@ describe('createAmqpPublisher', () => {
     lastModel().drop(how);
 
     await expect(sent).rejects.toMatchObject({ message: `AMQP connection lost: ${cause.message}`, cause });
+    await expect(sent).rejects.not.toHaveProperty('isRefused');
     expect(publisher.isOpen).toBe(false);
     vi.spyOn(lastModel().channel, 'publish').mockImplementation(() => { throw new Error('Channel closed'); });
     await expect(publisher.publish(outbound)).rejects.toMatchObject({ cause });
   });
 
-  it('fails a message the broker nacked', async () => {
+  it('CPI-DST-22: fails a message the broker nacked with its refusal (#768)', async () => {
     const publisher = await createAmqpPublisher(config);
     lastModel().channel.confirm = { error: new Error('nacked') };
-    await expect(publisher.publish(outbound)).rejects.toThrow('nacked');
+    await expect(publisher.publish(outbound)).rejects.toMatchObject({ isRefused: true, message: expect.stringContaining('nack') as string });
+    expect(publisher.isOpen).toBe(true);
   });
 
   it('reports the connection closed after the broker drops it, and after close', async () => {
