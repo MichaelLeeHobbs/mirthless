@@ -37,7 +37,7 @@ export const createDataSourceSchema = z.object({
   user: z.string().min(1).max(255),
   /** Stored encrypted at rest. */
   password: z.string(),
-  /** Enforced by the database role and a read-only transaction. */
+  /** Enforced by the database, whatever its role may do: a read-only transaction or, on SQL Server, a cursor. */
   readOnly: z.boolean().default(true),
   /** Connect with TLS and verify the server certificate. */
   tls: z.boolean().default(false),

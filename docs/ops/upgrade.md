@@ -6,6 +6,8 @@ GalvaniGraph applies schema changes through **Drizzle migrations**. The golden r
 > version.** Never point a new binary at an un-migrated database and never point an old
 > binary at a database migrated by a newer version.
 
+What a single change needs from you is in the sections below, and for newer changes in [upgrade-notes](upgrade-notes/).
+
 ## How migrations run
 
 - **Docker (production):** the server container's entrypoint
@@ -820,7 +822,7 @@ A FHIR destination with `method` PUT takes the id for the address from the resou
 
 ## Moving a data source needs its password again (D-409)
 
-An update of a data source that changes its host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
+An update of a data source that changes its database type, host, port, database, user or TLS setting is refused (400) unless it gives the password too, and nothing is changed. The dialog asks for the password when one of these changes. A script that calls `PUT /datasources/:id` with such a change must send `password`. Other changes keep the stored password as before.
 
 ## Every failed sign-in gets the same answer, and long passwords count in full (D-417)
 
@@ -1166,6 +1168,10 @@ An alert email that failed, or an alert that could not go into its target channe
 ## A message export takes the filters of the message list (#835)
 
 `GET /api/v1/channels/:id/messages/export` took `startDate` and `endDate`, and left out any other filter without a word. It now takes what the list takes, `receivedFrom` and `receivedTo` among them, and answers 400 to a parameter it does not know: change a script that sends the old names. Both the export and the list, `GET /api/v1/channels/:id/messages`, answer 400 to a `metaDataValue` without a `metaDataColumn`, which the list used to ignore.
+
+## Newer notes
+
+This page takes no more notes on single changes (D-593). Each newer one is a file in [upgrade-notes](upgrade-notes/): read those too.
 
 ## Standard upgrade (Docker)
 

@@ -24,6 +24,14 @@ const NEXT = 2;
  */
 export type CursorKind = 'STATIC' | 'FAST_FORWARD';
 
+export interface CursorReading {
+  readonly kind: CursorKind;
+  /** How many rows a part has at most. */
+  readonly size: number;
+  /** How long all parts together may take. Without it each may take as long as a statement. */
+  readonly inAllMs?: number;
+}
+
 type Row = Record<string, unknown>;
 
 interface Bound {
@@ -208,11 +216,13 @@ export class SqlServerLink {
   }
 
   /**
-   * The rows of one SELECT, in parts. The server opens a cursor for nothing else: not for two statements, a procedure or
-   * one that writes. The parts end with an empty one, because the server may give fewer than were asked for before that.
+   * The rows of one SELECT, or of a procedure that is one. The server opens a cursor for nothing else, but a SELECT can
+   * count a sequence on. The parts end with an empty one, because the server may give fewer than were asked for before that.
    */
-  async *cursor(sql: string, params: readonly unknown[], kind: CursorKind, size: number): AsyncGenerator<QueryResult['rows']> {
+  async *cursor(sql: string, params: readonly unknown[], { kind, size, inAllMs }: CursorReading): AsyncGenerator<QueryResult['rows']> {
     refuseUnused(sql, params.length);
+    const since = performance.now();
+    const limitMs = (): number => (inAllMs === undefined ? this.stopMs : inAllMs - (performance.now() - since));
     const opened = await this.send('sp_cursoropen', (request) => {
       const bound = params.map(bind);
       request.addOutputParameter('cursor', TYPES.Int);
@@ -223,10 +233,10 @@ export class SqlServerLink {
       if (bound.length > 0) request.addParameter('paramdef', TYPES.NVarChar, bound.map(({ declared }, at) => `@p${String(at + 1)} ${declared}`).join(', '));
       for (const [at, { type, value }] of bound.entries()) request.addParameter(`p${String(at + 1)}`, type, value);
       this.connection.callProcedure(request);
-    }, 1);
+    }, { hidden: 1, limitMs: limitMs() });
     const cursor = opened.output.get('cursor');
     try {
-      for (let { rows } = opened.result; rows.length > 0; { rows } = (await this.fetch(cursor, size)).result) yield rows;
+      for (let { rows } = opened.result; rows.length > 0; { rows } = (await this.fetch(cursor, size, limitMs())).result) yield rows;
     } finally {
       // Whoever stops early may go on in the transaction, where an open cursor holds the table.
       if (!this.closed) {
@@ -238,24 +248,24 @@ export class SqlServerLink {
     }
   }
 
-  private async fetch(cursor: unknown, size: number): Promise<Answer> {
+  private async fetch(cursor: unknown, size: number, limitMs: number): Promise<Answer> {
     return this.send('sp_cursorfetch', (request) => {
       request.addParameter('cursor', TYPES.Int, cursor);
       request.addParameter('fetchtype', TYPES.Int, NEXT);
       request.addParameter('rownum', TYPES.Int, 0);
       request.addParameter('nrows', TYPES.Int, size);
       this.connection.callProcedure(request);
-    }, 1);
+    }, { hidden: 1, limitMs });
   }
 
   /** `hidden` is how many columns at the end are the server's own. */
-  private async send(what: string, start: (request: Request) => void, hidden = 0): Promise<Answer> {
+  private async send(what: string, start: (request: Request) => void, { hidden = 0, limitMs = this.stopMs } = {}): Promise<Answer> {
     let answer: Answer | undefined;
     await this.answered((done) => {
       const request = new Request(what, done);
       answer = new Answer(request, hidden);
       start(request);
-    }, () => { this.connection.cancel(); }, this.stopMs);
+    }, () => { this.connection.cancel(); }, limitMs);
     if (answer === undefined) throw new Error('The request was not made');
     return answer;
   }

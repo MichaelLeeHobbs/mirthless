@@ -30,10 +30,11 @@ const IMAGE = /postgres:[\w.-]+/;
 
 describe('the backup pages and scripts', () => {
   it('leave pg_dump to docker/backup.sh, so nobody pastes a command that gives it a TTY', () => {
-    const pages = readdirSync(join(REPO_ROOT, 'docs/ops')).filter((f) => f.endsWith('.md')).map((f) => `docs/ops/${f}`);
+    const pages = readdirSync(join(REPO_ROOT, 'docs/ops'), { encoding: 'utf8', recursive: true }).filter((f) => f.endsWith('.md')).map((f) => `docs/ops/${f}`);
     const commands = pages.flatMap((page) => readRepoFile(page).split('\n').filter((line) => /\bpg_dump(?:all)?\s+-/.test(line)));
     const blocks = pages.flatMap((page) => fences(page)).filter((block) => block.includes('pg_dump'));
 
+    expect(pages.some((page) => page.includes('upgrade-notes')), 'the notes in the folder are read too').toBe(true);
     expect(commands).toEqual([]);
     expect(blocks).toEqual([]);
     expect(readRepoFile('docker/backup.sh')).toMatch(/^docker exec "\$container" pg_dump /m);

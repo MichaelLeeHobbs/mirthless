@@ -212,8 +212,8 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
     });
 
-    it('stops a result that keeps coming', async () => {
-      const result = await limited.query('SELECT a.name, b.name AS other FROM sys.all_columns a CROSS JOIN sys.all_columns b', []);
+    it.each(['query', 'queryReadOnly'] as const)('stops a result of %s that keeps coming', async (method) => {
+      const result = await limited[method]('SELECT a.name, b.name AS other FROM sys.all_columns a CROSS JOIN sys.all_columns b', []);
       expect(!result.ok && result.error.message).toContain('stopped after');
     });
 
@@ -274,6 +274,19 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
     it.each(["EXEC ('SELECT 1 AS a')", 'SELECT 1 AS a; SELECT 2 AS b', 'DECLARE @a INT = 1; SELECT @a AS a', 'SELECT id FROM q FOR JSON PATH', "SELECT id FROM q FOR XML PATH('')"])('says that it takes one SELECT, for %s', async (query) => {
       const result = await limited.queryReadOnly(query, []);
       expect(!result.ok && result.error.message).toContain('takes one SELECT');
+    });
+
+    it('changes nothing that a SELECT or a procedure could, and says that it takes one SELECT', async () => {
+      await sql('CREATE SEQUENCE numbers START WITH 1');
+      await sql('CREATE PROCEDURE taken AS SELECT NEXT VALUE FOR numbers AS n');
+      const refused = ['SELECT NEXT VALUE FOR numbers AS n', 'SELECT NEXT /**/ VALUE FOR numbers AS n FROM q', 'EXEC taken', 'taken', '[taken]', "SELECT * FROM OPENQUERY(other, 'DELETE t')", "SELECT * FROM OPENROWSET('MSOLEDBSQL', 'x', 'DELETE t')"];
+      for (const query of refused) {
+        const result = await limited.queryReadOnly(query, []);
+        expect(!result.ok && result.error.message, query).toContain('takes one SELECT');
+      }
+      expect(await sql("SELECT CAST(current_value AS int) AS n FROM sys.sequences WHERE name = 'numbers'")).toEqual([{ n: 1 }]);
+      const named = await limited.queryReadOnly(";WITH x AS (SELECT 'next value for' AS [next value for], 1 AS [openquery (]) SELECT * FROM x", []);
+      expect(named.ok && named.value.rows).toEqual([{ 'next value for': 'next value for', 'openquery (': 1 }]);
     });
 
     it('reads FOR JSON and FOR XML in a subquery, and says what else is wrong with a query', async () => {
