@@ -94,6 +94,10 @@ The settings that may change for each connector type are in `packages/server/src
 
 `POST /api/v1/channels` numbers the destinations from 1 in the order given. A filter or transformer there may name its destination by an `id` you gave it, or by its number in `metaDataId`.
 
+## Run its test cases
+
+`POST /api/v1/channels/<id>/test-cases/run?format=junit` runs the channel's saved [test cases](../user/channel-tests.md#in-a-ci-job) and answers with a JUnit report: 200 when all of them passed, 422 when not. Run it between the import and the deploy, so that a channel whose tests fail is not deployed. The key needs `channels:deploy` or `channels:write`.
+
 ## Deploy it
 
 Use `redeploy`. It deploys a channel that isn't deployed and applies the saved configuration to one that is, keeping its running or paused state. A plain `deploy` returns 409 for a channel that is already deployed.

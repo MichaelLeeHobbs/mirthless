@@ -114,6 +114,17 @@ describeIntegration('The test cases of a channel (real Postgres)', () => {
     const run = await call<TestCasesRun>('POST', `${id}/test-cases/run`, {}, job);
 
     expect(run.json.data).toMatchObject({ passed: false, cases: [{ name: 'Good', verdict: 'PASSED', differences: [] }, { name: 'Wrong', verdict: 'FAILED', differences: [{ metaDataId: 1, what: 'content' }] }] });
+    const good = (await call<readonly TestCaseSummary[]>('GET', `${id}/test-cases`)).json.data!.find(({ name }) => name === 'Good')!;
+    const report = async (path: string, body: unknown): Promise<readonly [number, string | null, string]> => {
+      const res = await fetch(`${api.base}/api/v1/channels/${path}/test-cases/run?format=junit`, { method: 'POST', headers: { Authorization: `Bearer ${job}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return [res.status, res.headers.get('content-type'), await res.text()];
+    };
+    const xml = 'application/xml; charset=utf-8';
+    expect(await report(id, {})).toEqual([422, xml, expect.stringMatching(/tests="2" failures="1" errors="0"[^]*name="Wrong"[^]*message="Differs: destination 1 content"/)]);
+    expect(await report(id, { ids: [good.id] })).toEqual([200, xml, expect.stringContaining('tests="1" failures="0" errors="0"')]);
+    expect(await report(await channel(), {})).toEqual([422, xml, expect.stringContaining('The channel has no test cases')]);
+    expect(await report(id, { version: 'DEPLOYED' })).toEqual([409, 'application/json; charset=utf-8', expect.stringContaining('"code":"CONFLICT"')]);
+    expect((await call('POST', `${id}/test-cases/run?format=xml`, {}, job)).status).toBe(400);
     expect((await call('POST', `${id}/test-cases/try`, { case: { input: 'a', time: '2026-12-24T08:30:00Z' } }, job)).status).toBe(403);
     const { token: viewer } = await userWithRole(mods.pool, 'viewer', null);
     expect((await call('POST', `${id}/test-cases/run`, {}, viewer)).status).toBe(403);
