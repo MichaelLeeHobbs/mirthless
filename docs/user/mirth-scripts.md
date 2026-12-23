@@ -2,7 +2,7 @@
 
 GalvaniGraph does not run Mirth's scripts: it has no E4X (`msg['PID']['PID.5']`), no Java classes and none of Mirth's script objects. The import turns each script into one in GalvaniGraph's own API, as a **draft**. A person reads the draft beside the Mirth script and accepts it. Until every draft that would run is accepted, the channel can be neither enabled nor deployed.
 
-This covers filter rules, transformer steps, response transformers, the deploy, undeploy, preprocessor and postprocessor scripts, and the scripts of JavaScript Readers and Writers, also those that are off in Mirth. A script in which everything means the same here is imported as it is and is no draft. [Mapper](scripting-api.md#mapper-steps) and [Message Builder](scripting-api.md#message-builder-steps) steps come in as steps of their own and need no draft. An Iterator is one script here, and a draft when a script in it had to be converted; what it was made from is then below it as a comment. Code templates are not converted: they are imported as written, and the preview names what in them has to be rewritten.
+This covers filter rules, transformer steps, response transformers, the deploy, undeploy, preprocessor and postprocessor scripts, and the scripts of JavaScript Readers and Writers, also those that are off in Mirth. A script in which everything means the same here is imported as it is and is no draft. [Mapper](scripting-api.md#mapper-steps) and [Message Builder](scripting-api.md#message-builder-steps) steps come in as steps of their own and need no draft. So do [Rule Builder](scripting-api.md#rule-builder-rules) rules, as a rule with fields or as a script that the import writes complete. An Iterator is one script here, and a draft when a script in it had to be converted; what it was made from is then below it as a comment. Code templates are not converted: they are imported as written, and the preview names what in them has to be rewritten.
 
 ## From the import to a running channel
 
@@ -82,7 +82,7 @@ The draft lists those that apply to it. They matter for messages that are unusua
 - **Numbers in a map.** Mirth's `${count}` writes `1.0`, and GalvaniGraph `1`.
 - **Empty text in a map.** `if ($('x'))` is true in Mirth for an empty text that is in the map. Here it is false, as it is for a name that is not there.
 - **A text that is too short.** `substring` past the end of a value of a map fails the message in Mirth. Here it gives what there is.
-- **Subcomponents.** Where a component has none, Mirth finds nothing under it, and the draft reads its text as the first.
+- **Subcomponents.** Where a component has none, Mirth finds nothing under it, and the draft reads its text as the first. Where the channel in Mirth leaves the parts of a component together (its data type has "Parse Subcomponents" off), a script that names one is marked for you to write.
 - **A value that is not set.** Written to a field, it is the word `null` in Mirth. Here it empties the field.
 
 These hold for every script and are not listed in the draft:

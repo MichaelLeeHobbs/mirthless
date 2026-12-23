@@ -3,12 +3,13 @@
 import { builtDataType, readMirthDraft, withoutMirthScript, type ChannelExportEntry } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
 import { compileTransformerStepsToScript } from '@galvanigraph/engine';
+import type { MessageViews } from './mirth-expression.js';
 import { failingScript, ruleType, scriptElements, stepType, type ScriptElement } from './mirth-elements.js';
 import { TYPE_NAMES, indexVariables, iteratorRuleScript, iteratorSettingsText, iteratorStepScript, ownScripts, type OwnScript, type ScriptOf } from './mirth-iterator.js';
-import type { MessageViews } from './mirth-expression.js';
 import { convertMapper, messageViews, noFields, settingsText, type StepFields, type StepReading } from './mirth-mapper.js';
 import { convertMessageBuilder, type BuilderContext } from './mirth-message-builder.js';
 import { dataTypes, hasOutboundTemplate, responseTemplate, templateText } from './mirth-outbound.js';
+import { builderProblem, builderSettings, builderSettingsText, convertBuilderRule } from './mirth-rules.js';
 import { convertedRules, convertedSteps, draftWhenAny, joinedDraft, namesFromFilter, type NamesElsewhere } from './mirth-scripts.js';
 import { getBoolean, getNestedRecord, getString } from './mirth-xml.js';
 
@@ -93,7 +94,7 @@ function isConverted(type: string): type is ConvertedType {
   return type === 'MAPPER' || type === 'MESSAGE_BUILDER' || type === 'ITERATOR';
 }
 
-function cannotRun(kind: 'step' | 'rule', name: string, type: ConvertedType, why: string): string {
+function cannotRun(kind: 'step' | 'rule', name: string, type: ConvertedType | 'RULE_BUILDER', why: string): string {
   return `the ${kind} "${name}" (${TYPE_NAMES[type] ?? type}), which GalvaniGraph cannot run: ${why}`;
 }
 
@@ -138,15 +139,39 @@ export function transformerSteps(transformer: Record<string, unknown>, reading: 
   return { steps, refused, generated };
 }
 
-/** The script of an Iterator rule; with `refused`, why it only fails. */
-function iteratorRule(node: Record<string, unknown>, { msg }: MessageViews, converted: ReadonlyMap<unknown, string>): { readonly script: string; readonly refused: string | null } {
-  const made = iteratorRuleScript(node, { msg, tmp: { kind: 'unreadable', why: 'reads tmp, which a filter does not have here' } }, running(converted));
-  if (typeof made !== 'string') return { script: iteratorDraft(node, ruleType, made.script, converted), refused: null };
-  const refused = cannotRun('rule', getString(node, 'name') ?? '', 'ITERATOR', made);
-  return { script: failingScript(refused, iteratorSettingsText(node, ruleType)), refused };
+type FilterRule = ChannelExportEntry['filters'][number]['rules'][number];
+
+const SCRIPT_RULE = { type: 'JAVASCRIPT', field: null, condition: null, values: [] } as const;
+
+function filterViews(transformer: Record<string, unknown>, reading: StepReading): MessageViews {
+  return { msg: messageViews(transformer, reading).msg, tmp: { kind: 'unreadable', why: 'reads tmp, which a filter does not have here' } };
 }
 
-type FilterRule = ChannelExportEntry['filters'][number]['rules'][number];
+interface RuleMade {
+  readonly rule: FilterRule;
+  /** Why it only fails. */
+  readonly refused: string | null;
+}
+
+function failingRule(rule: FilterRule, type: 'ITERATOR' | 'RULE_BUILDER', why: string, settings: string): RuleMade {
+  const refused = cannotRun('rule', rule.name ?? '', type, why);
+  return { rule: { ...rule, ...SCRIPT_RULE, values: [], script: failingScript(refused, settings) }, refused };
+}
+
+function iteratorRule(rule: FilterRule, node: Record<string, unknown>, views: MessageViews, converted: ReadonlyMap<unknown, string>): RuleMade {
+  const made = iteratorRuleScript(node, views, running(converted));
+  if (typeof made === 'string') return failingRule(rule, 'ITERATOR', made, iteratorSettingsText(node, ruleType));
+  return { rule: { ...rule, ...SCRIPT_RULE, values: [], script: iteratorDraft(node, ruleType, made.script, converted) }, refused: null };
+}
+
+/** Never a draft: the import writes the whole script itself, and nobody has to read it (D-524). */
+function builderRule(rule: FilterRule, node: Record<string, unknown>, views: MessageViews): RuleMade {
+  const settings = builderSettings(node);
+  if (builderProblem(settings) !== null) return { rule, refused: null };
+  const made = convertBuilderRule(settings, views);
+  if (typeof made === 'string') return failingRule(rule, 'RULE_BUILDER', made, builderSettingsText(settings));
+  return { rule: { ...rule, ...SCRIPT_RULE, values: [], ...made }, refused: null };
+}
 
 export interface ConvertedRules {
   readonly rules: FilterRule[];
@@ -154,23 +179,21 @@ export interface ConvertedRules {
   readonly refused: readonly string[];
 }
 
-/** The rules as GalvaniGraph runs them. `plain` makes a rule of what is no Iterator. The filter is of the connector whose `transformer` it is. */
+/** The rules as GalvaniGraph runs them. `plain` makes a rule of its settings in Mirth. The filter is of the connector whose `transformer` it is. */
 export function filterRules(
   filter: Record<string, unknown>, transformer: Record<string, unknown>, { reading, plain }: { readonly reading: StepReading; readonly plain: (element: ScriptElement) => FilterRule },
 ): ConvertedRules {
-  const views = messageViews(transformer, reading);
+  const views = filterViews(transformer, reading);
   const elements = scriptElements(filter, 'rules', 'rule');
-  const made = elements.map((element) => ({ element, rule: plain(element) }));
-  const written = made.flatMap(({ element, rule }) => (rule.type === 'ITERATOR' ? scriptsAt([element], ruleType) : [{ node: element.node, script: rule.script ?? '', enabled: rule.enabled, type: rule.type }]));
+  const settings = elements.map((element) => ({ element, rule: plain(element) }));
+  const written = settings.flatMap(({ element, rule }) => (rule.type === 'ITERATOR' ? scriptsAt([element], ruleType) : [{ node: element.node, script: rule.script ?? '', enabled: rule.enabled, type: rule.type }]));
   const converted = new Map<unknown, string>([...convertedRules(written, views)].map(([{ node }, script]) => [node, script]));
-  const refused: string[] = [];
-  const rules = made.map(({ element: { node }, rule }) => {
-    if (rule.type !== 'ITERATOR') return { ...rule, script: converted.get(node) ?? rule.script };
-    const { script, refused: why } = iteratorRule(node, views, converted);
-    if (why !== null && rule.enabled) refused.push(why);
-    return { ...rule, type: 'JAVASCRIPT', script };
+  const made = settings.map(({ element: { node }, rule }): RuleMade => {
+    if (rule.type === 'ITERATOR') return iteratorRule(rule, node, views, converted);
+    if (rule.type === 'RULE_BUILDER') return builderRule(rule, node, views);
+    return { rule: { ...rule, script: converted.get(node) ?? rule.script }, refused: null };
   });
-  return { rules, refused };
+  return { rules: made.map(({ rule }) => rule), refused: made.flatMap(({ rule, refused }) => (refused !== null && rule.enabled ? [refused] : [])) };
 }
 
 function runnable(step: TransformerStep, dataType: string, builtType: string | null = null): boolean {

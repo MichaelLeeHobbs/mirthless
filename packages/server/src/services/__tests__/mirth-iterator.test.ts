@@ -10,7 +10,7 @@ import {
 vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
-import { channelOf, convertChannel } from '../../../test/mirth-channel.js';
+import { channelOf, convertChannel, esc } from '../../../test/mirth-channel.js';
 import type { MirthConvertResult } from '../mirth-import.service.js';
 
 const MSH = 'MSH|^~\\&|LAB|SITE|||20261223||ORU^R01|7|P|2.5';
@@ -31,7 +31,6 @@ interface Element {
   readonly children?: readonly Element[];
 }
 
-const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const mapper = (variable: string, mapping: string, defaultValue = ''): Element => ({
   className: 'plugins.mapper.MapperStep', name: variable,

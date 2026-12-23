@@ -2,7 +2,7 @@ import { mirthDraftText, readMirthDraft } from '@galvanigraph/core-models';
 import { describe, expect, it } from 'vitest';
 import { convertScripts, namesLeftBehind, type ConvertedScript, type ScriptContext, type ScriptRole } from '../convert-script.js';
 
-const HL7: ScriptContext['views'] = { msg: { kind: 'hl7' }, tmp: { kind: 'unreadable', why: 'there is no outbound template' } };
+const HL7: ScriptContext['views'] = { msg: { kind: 'hl7', hasSubcomponents: true }, tmp: { kind: 'unreadable', why: 'there is no outbound template' } };
 
 function convert(role: ScriptRole, script: string, more: Partial<ScriptContext> = {}): ConvertedScript {
   return convertScripts([script], { role, views: HL7, elsewhere: new Map(), ...more })[0]!;
@@ -207,6 +207,23 @@ describe('a script that nobody can read', () => {
   it('does not keep the other scripts of the connector from being converted', () => {
     const [bad, good] = convertScripts(['var x = ;', 'return;'], { role: 'transformer', views: HL7, elsewhere: new Map() });
     expect([bad!.isDraft, good!.isDraft]).toEqual([true, false]);
+  });
+});
+
+describe('a part of a component', () => {
+  const script = "$c('a', msg['PID']['PID.3']['PID.3.4']['PID.3.4.1'].toString());";
+
+  it('is read where Mirth takes components apart', () => {
+    expect(convert('transformer', script).marks).toBe(0);
+  });
+
+  it.each([
+    ['read', script],
+    ['written', "msg['PID']['PID.3']['PID.3.4']['PID.3.4.1'] = 'HOSP';"],
+  ])('is left for a person when it is %s and the channel in Mirth leaves the parts together', (_what, text) => {
+    const result = convert('transformer', text, { views: { ...HL7, msg: { kind: 'hl7', hasSubcomponents: false } } });
+    expect(result.marks).toBe(1);
+    expect(result.script).toContain('which this Mirth channel does not take apart');
   });
 });
 

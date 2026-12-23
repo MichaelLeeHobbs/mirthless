@@ -31,6 +31,7 @@ const EITHER_TEST = 'this is a value of a map or something else, and Mirth takes
 const WHOLE = 'a whole segment or field is XML in Mirth: name the component, or use getRaw for its HL7 text';
 const WHOLE_MESSAGE = 'the message is XML as text in Mirth, and HL7 here: msg.toString() is its HL7 text';
 const DATE_TEXT = 'the text of a date looks different here: use Dates.format(date, pattern)';
+const LEFT_TOGETHER = 'a part of a component, which this Mirth channel does not take apart';
 const NO_PLACE = 'this is not a field of an HL7 message as GalvaniGraph names them';
 
 export class Conversion {
@@ -103,7 +104,9 @@ export class Conversion {
     const view = this.view(reference.base);
     if (view.kind === 'unreadable') return view.why;
     if (view.kind !== 'hl7') return 'a message of this type is changed in another way in GalvaniGraph';
-    return placeOf(reference) ?? NO_PLACE;
+    const place = placeOf(reference);
+    if (place === null) return NO_PLACE;
+    return isLeftTogether(place, view) ? LEFT_TOGETHER : place;
   }
 
   /** The text of a field. */
@@ -113,6 +116,7 @@ export class Conversion {
     const place = placeOf(reference);
     if (place === null) return this.mark(node, reference.steps.length === 0 ? WHOLE_MESSAGE : NO_PLACE);
     if (!place.isText) return this.mark(node, WHOLE);
+    if (isLeftTogether(place, view)) return this.mark(node, LEFT_TOGETHER);
     // An empty field has one repetition in Mirth, whose text is empty, and none here.
     const isCounted = place.held === 2 && reference.root.length < 2;
     return {
@@ -159,6 +163,10 @@ export class Conversion {
     const place = placeOf(reference);
     return place !== null && isAnySegment(place);
   }
+}
+
+function isLeftTogether({ levels }: Place, view: MessageView): boolean {
+  return view.kind === 'hl7' && !view.hasSubcomponents && levels.length > 3;
 }
 
 function useEither(value: Value, use: Use, about: string): Value {

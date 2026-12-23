@@ -4,11 +4,17 @@ import { judgeErrorRate, judgeQueues, NOT_WATCHED, type QueueReading, type Queue
 import type { LoadedAlert, ChannelErrorEvent } from './alert-evaluator.js';
 import { coversChannel, evaluateAlerts } from './alert-evaluator.js';
 import { OutcomeWindow, type Outcomes } from './outcome-window.js';
-import { dispatchActions, type ActionDispatcherDeps } from './action-dispatcher.js';
+import { asksWhenCleared, dispatchActions, dispatchCleared, type ActionDispatcherDeps } from './action-dispatcher.js';
+import { OpenAlerts, sameAlert } from './open-alerts.js';
 
 export const DEFAULT_REALERT_INTERVAL_MS = 60_000;
 
 const MINUTE_MS = 60_000;
+
+export interface AlertManagerDeps extends ActionDispatcherDeps {
+  /** Ends what is still to say that the alert is over. Whether there was any. */
+  readonly takeBack: (alertId: string, channelId: string) => boolean;
+}
 
 interface AlertThrottleState {
   lastAlertAt: number;
@@ -26,11 +32,11 @@ export class AlertManager {
   /** Queue alerts whose destination was missing at the last check. */
   private readonly deadQueues = new Set<string>();
   private readonly outcomes = new OutcomeWindow();
-  private deps: ActionDispatcherDeps;
+  /** Since when every message was counted: from the deploy, or the last start, on. */
+  private ratesSince: number | null = null;
 
-  constructor(deps: ActionDispatcherDeps) {
-    this.deps = deps;
-  }
+  /** The caller keeps `open` for the next deploy. */
+  constructor(private readonly deps: AlertManagerDeps, private readonly open: OpenAlerts = new OpenAlerts()) {}
 
   /**
    * Also on a channel that is running. An alert that did not change keeps its count and its interval;
@@ -40,8 +46,9 @@ export class AlertManager {
     const before = new Map(this.alerts.map((alert) => [alert.id, alert]));
     this.alerts = alerts.map((alert) => {
       const known = before.get(alert.id);
-      return known && JSON.stringify(known) === JSON.stringify(alert) ? known : alert;
+      return known && sameAlert(known, alert) ? known : alert;
     });
+    this.open.keep(this.alerts);
     const unchanged = new Set(this.alerts.filter((alert) => before.get(alert.id) === alert).map((alert) => alert.id));
     for (const id of before.keys()) {
       if (!unchanged.has(id)) this.resetAlert(id);
@@ -82,16 +89,25 @@ export class AlertManager {
       const windowMs = windowMinutes * MINUTE_MS;
       if (now - lastActivityAt < windowMs) continue;
       if (activeHours && !(isActiveAt(activeHours, now) && activeMsBetween(activeHours, lastActivityAt, now, windowMs) >= windowMs)) continue;
+      this.takeBackOver(alert, channelId);
       if (!this.shouldRealertSilence(alert, lastActivityAt, now)) continue;
 
       this.recordAlert(alert.id, now);
       this.silenceAlertedFor.set(alert.id, lastActivityAt);
+      this.open.add(alert);
       dispatchActions(alert, {
         channelId,
         errorTypes: ['NO_MESSAGES'],
         errorMessage: `No messages received in the last ${String(windowMinutes)} minutes${activeHours ? ' of its active hours' : ''}`,
         timestamp: now,
       }, this.deps);
+    }
+  }
+
+  /** The channel received a message. */
+  endSilence(channelId: string, now: number): void {
+    for (const alert of this.alerts) {
+      if (alert.trigger.type === 'NO_MESSAGES' && this.open.end(alert)) this.tellOver(alert, { channelId, errorTypes: ['NO_MESSAGES'], errorMessage: 'It is over: the channel receives messages again', timestamp: now });
     }
   }
 
@@ -112,9 +128,13 @@ export class AlertManager {
     for (const alert of this.alerts) {
       if (!alert.enabled || alert.trigger.type !== 'QUEUE_DEPTH' || !coversChannel(alert, channelId)) continue;
       this.warnOfDeadQueue(alert, alert.trigger.destination, readings);
-      const { watch, problem } = judgeQueues(alert.trigger, readings, this.queueWatches.get(alert.id) ?? NOT_WATCHED, now);
+      const { watch, problem, over } = judgeQueues(alert.trigger, readings, this.queueWatches.get(alert.id) ?? NOT_WATCHED, now);
       this.queueWatches.set(alert.id, watch);
-      this.tellOnce(alert, { channelId, errorTypes: ['QUEUE_DEPTH'], timestamp: now }, problem);
+      const event = { channelId, errorTypes: ['QUEUE_DEPTH'], timestamp: now } as const;
+      if (!over) this.takeBackOver(alert, channelId);
+      this.tellOnce(alert, event, problem);
+      this.open.seen(alert, readings);
+      if (over && this.open.end(alert, readings)) this.tellOver(alert, { ...event, errorMessage: 'It is over: the queues are within the limits of the alert again' });
     }
   }
 
@@ -138,15 +158,26 @@ export class AlertManager {
     this.queueWatches.clear();
   }
 
+  /** The channel does not run, so few or no failures are no news. */
+  forgetRates(): void {
+    this.ratesSince = null;
+  }
+
   countOutcome(outcome: Outcomes, now: number): void {
     this.outcomes.add(outcome, now);
   }
 
   checkErrorRate(channelId: string, now: number): void {
+    this.ratesSince ??= now;
     for (const alert of this.alerts) {
       if (!alert.enabled || alert.trigger.type !== 'ERROR_RATE' || !coversChannel(alert, channelId)) continue;
-      const problem = judgeErrorRate(alert.trigger, this.outcomes.since(now - alert.trigger.windowMinutes * MINUTE_MS));
-      this.tellOnce(alert, { channelId, errorTypes: ['ERROR_RATE'], timestamp: now }, problem);
+      const windowMs = alert.trigger.windowMinutes * MINUTE_MS;
+      const { problem, over } = judgeErrorRate(alert.trigger, this.outcomes.since(now - windowMs));
+      const event = { channelId, errorTypes: ['ERROR_RATE'], timestamp: now } as const;
+      if (problem !== null) this.takeBackOver(alert, channelId);
+      this.tellOnce(alert, event, problem);
+      const wholeWindow = now - this.ratesSince >= windowMs;
+      if (over && wholeWindow && this.open.end(alert)) this.tellOver(alert, { ...event, errorMessage: 'It is over: no more messages fail than the alert allows' });
     }
   }
 
@@ -160,7 +191,20 @@ export class AlertManager {
     if (this.toldOf.has(alert.id) && !alert.reAlertIntervalMs) return;
     this.recordAlert(alert.id, event.timestamp);
     this.toldOf.add(alert.id);
+    this.open.add(alert);
     dispatchActions(alert, { ...event, errorMessage: problem }, this.deps);
+  }
+
+  /** The most alerts are then counted from the start again: else the next trouble would reach nobody, while what this closes shows that all is well. */
+  private tellOver(alert: LoadedAlert, event: ChannelErrorEvent): void {
+    dispatchCleared(alert, event, this.deps);
+    const state = this.throttleState.get(alert.id);
+    if (state && alert.actions.some(asksWhenCleared)) this.throttleState.set(alert.id, { ...state, alertCount: 0 });
+  }
+
+  /** Also when no alert goes out now, because of its interval or its most alerts: nobody would open again what it closes. */
+  private takeBackOver(alert: LoadedAlert, channelId: string): void {
+    if (this.deps.takeBack(alert.id, channelId)) this.open.add(alert);
   }
 
   resetAlert(alertId: string): void {

@@ -6,7 +6,9 @@ import { singleQuoted } from './mirth-expression-tokens.js';
 /** What `msg` or `tmp` is here, where Mirth reads it as E4X XML or a JavaScript object. */
 export type MessageView =
   /** `row` and `rows` are of a Database Reader and a Delimited message; `xml` is the root element in Mirth, and here it holds the root element. */
-  | { readonly kind: 'hl7' | 'object' | 'row' | 'rows' | 'text' | 'xml' }
+  | { readonly kind: 'object' | 'row' | 'rows' | 'text' | 'xml' }
+  /** Without them a component is one text in Mirth, with its `&`. */
+  | { readonly kind: 'hl7'; readonly hasSubcomponents: boolean }
   | { readonly kind: 'unreadable'; readonly why: string };
 
 /** `java` is a value from a map, which is a Java string in Mirth and stays one; `js` a value out of a JSON message. */
@@ -136,7 +138,7 @@ function xmlPath(parts: readonly Part[]): string | null {
   return names === null ? null : dotted(names);
 }
 
-function xmlKey(name: Part): XmlKey {
+export function xmlKey(name: Part): XmlKey {
   if (typeof name === 'string') return name;
   return { from: isLoopIndex(name) ? name.variable : String(name) };
 }
@@ -279,6 +281,7 @@ export function fieldRead(name: string, view: MessageView, parts: readonly Part[
   if (view.kind === 'unreadable') return view.why;
   if (view.kind === 'text') return parts.length === 0 ? { path: null, script: name, kind: 'text' } : 'reads a field of a message that is text here';
   if (parts.length === 0) return 'uses the whole message';
+  if (view.kind === 'hl7' && !view.hasSubcomponents && (levelsOf(parts)?.length ?? 0) > 3) return `reads ${source}, a part of a component, which this Mirth channel does not take apart`;
   const { read, otherwise } = READS[view.kind];
   return read(name, parts) ?? `reads ${source}, ${otherwise}`;
 }

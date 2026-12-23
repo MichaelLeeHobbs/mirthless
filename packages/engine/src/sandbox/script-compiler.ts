@@ -203,8 +203,9 @@ function ruleBuilderBody(rule: FilterRuleInput, position: number): Result<string
   }
   const body =
     `var f = ${JSON.stringify(field)}; var vals = ${JSON.stringify(values)};` +
-    " var raw = (msg !== null && typeof msg === 'object' && typeof msg.get === 'function')" +
-    ' ? msg.get(f)' +
+    " var has = function (name) { return msg !== null && typeof msg === 'object' && typeof msg[name] === 'function'; };" +
+    // A list has a `find` of its own, and X12 has none.
+    " var raw = has('get') ? (has('find') ? (msg.find(f) || '').trim() : msg.get(f))" +
     " : f.split('.').reduce(function (o, k) { return o === null || o === undefined ? undefined : o[k]; }, msg);" +
     " var s = raw === null || raw === undefined ? '' : String(raw);" +
     ` return ${test};`;

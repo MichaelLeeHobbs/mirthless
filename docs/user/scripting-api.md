@@ -62,6 +62,12 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
   `JSON.stringify` makes them, and a warning in the [script log](#logging) names the first place,
   such as `msg.dose is NaN`.
 
+### Rule Builder rules
+
+A Rule Builder rule compares one field of the message with values, without a script. The field is a path: `PV1.2.1` in HL7, `patient.id` in JSON. In HL7 v2 an empty field counts as missing, the spaces around the text are left out, a component is read whole, with its subcomponents (`PID.3.4` of `123^^^HOSP&1.2&ISO` is `HOSP&1.2&ISO`, and `PID.3.4.1` is `HOSP`), and a field that repeats, with no number, gives the first that has a value, as the source field of a [Mapper step](#mapper-steps) does. To ask about every result of a message, write a script rule: `return msg.segments('OBX').some((obx) => obx.get('OBX.3.1') === 'GLU');`
+
+A rule imported from Mirth is a script when its field can have several values, because Mirth compares the XML of all of them ([Mirth compatibility](capabilities.md)).
+
 ### Mapper steps
 
 A Mapper step puts one field of the message in a map without a script, for a template such as `${mrn}` or a later script to use.
@@ -286,6 +292,17 @@ The returned object exposes:
 Some senders write a hex escape as a Unicode code point instead: `\X2019\` for `’`. MSH-18 has no value that says so, so the channel does: turn on "The sender writes hex escapes as Unicode code points" in the HL7 v2 settings under the source transformer (D-392). Then an escape of 4, 8, 12… digits is read four digits per character, whatever MSH-18 says: `\X2019\` is `’` and `\X201C201D\` is `“”`. Two exceptions keep other senders' text right: an escape made only of `0D` and `0A` (`\X0D0A\`) stays line breaks, and when MSH-18 says UTF-8, an escape whose digits are valid UTF-8 with a byte of 0x80 or more (`\XC3A9\`) is read as UTF-8, unless it is half of a surrogate pair with the escape beside it (`\XD83D\\XDC89\` is one emoji). Two-digit escapes beside them are read by MSH-18 as above, so `\X93\` next to `\X2019\` still reads as `“`. A run of code-point escapes that would leave half of a surrogate pair is kept as written, whole. The setting applies to the message the channel received, wherever its scripts get it as `msg`, and in a script's test run. It does not apply to a destination's response, which comes from another system: a response transformer, and its test run, read the response's hex escapes by its own MSH-18 alone. A script's own `parseHL7(text)` reads by MSH-18 alone.
 
 Every number in a path counts from 1, as in the HL7 spec: `PID.3[2]` is the 2nd repetition and `OBX[2]` the 2nd OBX segment. Mirth's E4X indexes count from 0, so when porting a script, Mirth's `[n]` becomes `[n+1]`: `msg['PID']['PID.3'][1]` is `msg.getRaw('PID.3[2]')`, and `msg['OBX'][1]['OBX.5']` is `msg.get('OBX[2].5')`.
+
+### Find the path of a value
+
+The message browser shows a stored HL7 message field by field, each with the path that `get`, `getRaw` and `getText` take, and the source field of a [Mapper](#mapper-steps) or [Message Builder](#message-builder-steps) step. Open a message, choose the stage (**Raw**, **Transformed**, **Sent**) and:
+
+- Type in **Find a field**: a path (`PID.5`, `OBX[2].5.1`, also `PID-5`), a part of a field's name (`birth`), or a part of a value.
+- Select a path to copy it. The button at the end of a row copies the value as `getText` returns it; on a row whose components follow in rows of their own, it copies what `getRaw` returns.
+- Turn on **Empty fields** to see the fields between the filled ones too.
+- Choose **Text** for the message as it is stored, with the end of each line, and any character that would not be seen, made visible. The copy button there copies it unchanged.
+
+Of 33 segments, the viewer shows the names of the fields. Others, such as ERR, GT1, FT1, IN2, RXE, RXD and Z-segments, show paths only (D-578).
 
 ### `createACK(originalRaw, ackCode, textMessage?)`
 Builds an HL7 ACK for the original message. `ackCode` is the acknowledgment code

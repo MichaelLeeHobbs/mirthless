@@ -39,7 +39,7 @@ export const AUDIT_ACTION = {
   CHANNEL_SECRETS_READ: 'CHANNEL_SECRETS_READ',
   EVENTS_SEARCHED: 'EVENTS_SEARCHED',
   EVENTS_EXPORTED: 'EVENTS_EXPORTED',
-  /** An alert email was sent: who to, never what it said. */
+  /** An alert email or webhook was sent or given up: who or which host to, never what it said. */
   ALERT_SENT: 'ALERT_SENT',
   /** A user's assignments changed, with the role names before and after; written in the change's transaction. */
   ASSIGNMENTS_CHANGED: 'ASSIGNMENTS_CHANGED',

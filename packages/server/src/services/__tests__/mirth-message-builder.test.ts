@@ -10,7 +10,7 @@ import {
 vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
-import { channelOf, convertChannel } from '../../../test/mirth-channel.js';
+import { channelOf, convertChannel, esc } from '../../../test/mirth-channel.js';
 import type { MirthConvertResult } from '../mirth-import.service.js';
 
 type Transformer = ChannelExportEntry['transformers'][number];
@@ -19,7 +19,6 @@ const MSH = 'MSH|^~\\&|LAB|SITE|||20261223||ORU^R01|7|P|2.5';
 const HL7 = `${MSH}\rPID|1||123^^^MRN~99^^^SSN||DOE^JOHN\rOBX|1|NM|WBC||4\rOBX|2|NM|HGB||13.5`;
 const TEMPLATE = `${MSH}\rPID|1`;
 
-const esc = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 interface Step {
   readonly segment: string;

@@ -83,7 +83,7 @@ const MARKED: ReadonlySet<string> = new Set([
 
 const CONTEXT: ScriptContext = {
   role: 'transformer',
-  views: { msg: { kind: 'hl7' }, tmp: { kind: 'unreadable', why: 'no outbound template' } },
+  views: { msg: { kind: 'hl7', hasSubcomponents: true }, tmp: { kind: 'unreadable', why: 'no outbound template' } },
   elsewhere: new Map(),
 };
 

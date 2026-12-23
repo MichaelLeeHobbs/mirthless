@@ -18,7 +18,9 @@ import ReplayIcon from '@mui/icons-material/Replay';
 import { useMessageDetail, useDeleteMessage, type ConnectorDetail } from '../../hooks/use-messages.js';
 import { useDeleteWarning } from '../../hooks/use-delete-warning.js';
 import { useResendDestination } from '../../hooks/use-message-actions.js';
+import { isHl7 } from '../../lib/hl7-view.js';
 import { ContentViewer } from './ContentViewer.js';
+import { FIRST_HL7_VIEW, Hl7Content } from './Hl7Content.js';
 import { ScriptLogView } from './ScriptLogView.js';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
 import { missingOnChannel, useChannelPermissions } from '../../hooks/use-channel-permissions.js';
@@ -28,6 +30,8 @@ interface MessageDetailProps {
   readonly channelId: string;
   readonly messageId: number;
   readonly channelDeleted: boolean;
+  /** The channel's HL7 setting for hex escapes (D-392). */
+  readonly codePoints?: boolean;
 }
 
 const CONTENT_TABS = [
@@ -43,11 +47,24 @@ const CONTENT_TABS = [
   { key: 'scriptLog', label: 'Script Log' },
 ] as const;
 
+type StageKey = typeof CONTENT_TABS[number]['key'];
+
+/** The others say in our words what went wrong. */
+const MESSAGE_STAGES: ReadonlySet<StageKey> = new Set(['raw', 'transformed', 'encoded', 'sent', 'response', 'responseTransformed']);
+
+/** From another system than the channel's sender, so read without the sender's settings (DATA-HL7-13). */
+const RESPONSE_STAGES: ReadonlySet<StageKey> = new Set(['response', 'responseTransformed']);
+
 const MAP_KEYS = ['sourceMap', 'channelMap', 'connectorMap', 'responseMap', 'destinationMaps'] as const;
 
-function ConnectorContentTabs({ connector }: { readonly connector: ConnectorDetail }): ReactNode {
+interface ConnectorContentTabsProps {
+  readonly connector: ConnectorDetail;
+  readonly showHl7: (content: string, stage: StageKey) => ReactNode;
+}
+
+function ConnectorContentTabs({ connector, showHl7 }: ConnectorContentTabsProps): ReactNode {
   const availableTabs = CONTENT_TABS.filter(t => connector.content[t.key] !== undefined);
-  const [chosen, setChosen] = useState<typeof CONTENT_TABS[number]['key'] | null>(null);
+  const [chosen, setChosen] = useState<StageKey | null>(null);
 
   if (availableTabs.length === 0) {
     return (
@@ -77,7 +94,8 @@ function ConnectorContentTabs({ connector }: { readonly connector: ConnectorDeta
           <Tab key={t.key} value={t.key} label={t.label} />
         ))}
       </Tabs>
-      {activeTab.key === 'scriptLog' ? <ScriptLogView content={content} /> : <ContentViewer content={content} />}
+      {activeTab.key === 'scriptLog' ? <ScriptLogView content={content} />
+        : MESSAGE_STAGES.has(activeTab.key) && isHl7(content) ? showHl7(content, activeTab.key) : <ContentViewer content={content} />}
 
       {MAP_KEYS.some(k => connector.content[k] !== undefined) && (
         <Accordion disableGutters sx={{ mt: 1 }}>
@@ -102,12 +120,13 @@ function resendTitle(mayResend: boolean | undefined, channelDeleted: boolean): s
     : missingOnChannel(PERMISSION.MESSAGES_REPROCESS, mayResend);
 }
 
-export function MessageDetailPanel({ channelId, messageId, channelDeleted }: MessageDetailProps): ReactNode {
+export function MessageDetailPanel({ channelId, messageId, channelDeleted, codePoints = false }: MessageDetailProps): ReactNode {
   const { data: detail, isLoading, error } = useMessageDetail(channelId, messageId);
   const deleteMutation = useDeleteMessage();
   const deleteWarning = useDeleteWarning(channelId);
   const resendMutation = useResendDestination();
   const [connectorTab, setConnectorTab] = useState(0);
+  const [hl7View, setHl7View] = useState(FIRST_HL7_VIEW);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [resendTarget, setResendTarget] = useState<number | null>(null);
   const { may } = useChannelPermissions();
@@ -241,7 +260,12 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted }: Mes
               </Tooltip>
             )}
           </Box>
-          <ConnectorContentTabs connector={activeConnector} />
+          <ConnectorContentTabs
+            connector={activeConnector}
+            showHl7={(content, stage) => (
+              <Hl7Content content={content} view={hl7View} onViewChange={setHl7View} codePoints={codePoints && !RESPONSE_STAGES.has(stage)} />
+            )}
+          />
         </Box>
       )}
 

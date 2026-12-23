@@ -5,6 +5,7 @@ import { tokenize, type Token } from './mirth-expression-tokens.js';
 import {
   fieldRead, fieldTarget, isLoopIndex, listRead, type FieldRead, type FieldTarget, type MessageView, type Part, type ValueKind,
 } from './mirth-fields.js';
+import { wholeText } from './mirth-whole-text.js';
 
 /** An Iterator around the expression. */
 export interface Loop {
@@ -18,6 +19,8 @@ export interface MessageViews {
   readonly msg: MessageView;
   readonly tmp: MessageView;
   readonly loops?: readonly Loop[];
+  /** Whether a field with several values is the text of them all, as in Mirth, and not the first. Such a script needs `withTextHelpers`. */
+  readonly wholeText?: boolean;
 }
 
 export type ConvertedExpression =
@@ -283,7 +286,8 @@ class ExpressionReader {
     const asText = isXml && this.callsToString(length);
     if (isXml && !asText && !this.readAsText(length)) { this.why = `uses ${source} as XML; Mirth reads its text only with toString()`; return; }
     this.canThrow ||= view.kind === 'object' || view.kind === 'rows';
-    this.emitField(name, read, { source, count: asText ? length + 4 : length });
+    const script = (this.views.wholeText === true ? wholeText(name, view, parts) : null) ?? read.script;
+    this.emitField(name, { ...read, script }, { source, count: asText ? length + 4 : length });
   }
 
   private emitField(name: 'msg' | 'tmp', read: FieldRead, { source, count }: { readonly source: string; readonly count: number }): void {

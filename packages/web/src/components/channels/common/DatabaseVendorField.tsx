@@ -1,4 +1,4 @@
-// The server has drivers for PostgreSQL and MySQL/MariaDB only (D-259); a
+// The server has no driver for any other database (D-259, D-588); a
 // channel imported from Mirth with another database keeps that value, and the
 // field says it will not deploy.
 
@@ -13,6 +13,7 @@ import { getStr } from './connector-properties.js';
 export const DATABASE_VENDOR_OPTIONS = [
   { value: 'postgresql', label: 'PostgreSQL' },
   { value: 'mysql', label: 'MySQL or MariaDB' },
+  { value: 'sqlserver', label: 'Microsoft SQL Server' },
 ] as const;
 
 /** A connector saved before vendors existed is PostgreSQL. */
@@ -24,6 +25,10 @@ export function withDatabaseVendor(properties: Readonly<Record<string, unknown>>
   const port = properties['port'];
   const followsDefault = port === undefined || port === defaultDatabasePort(databaseVendor(properties));
   return { ...properties, vendor, ...(followsDefault ? { port: defaultDatabasePort(vendor) } : {}) };
+}
+
+export function databaseHostHelp(properties: Readonly<Record<string, unknown>>): string | undefined {
+  return databaseVendor(properties) === 'sqlserver' ? 'A named instance is server\\INSTANCE. The server is then asked for its port, and Port is not used.' : undefined;
 }
 
 interface DatabaseVendorFieldProps {
@@ -42,7 +47,7 @@ export function DatabaseVendorField({ properties, onChange }: DatabaseVendorFiel
       select
       fullWidth
       error={!supported}
-      helperText={supported ? undefined : `There is no driver for ${vendor}, so this channel will not deploy. Choose PostgreSQL or MySQL.`}
+      helperText={supported ? undefined : `There is no driver for ${vendor}, so this channel will not deploy. Choose one of the others.`}
       sx={{ mb: 2 }}
     >
       {DATABASE_VENDOR_OPTIONS.map((v) => <MenuItem key={v.value} value={v.value}>{v.label}</MenuItem>)}
