@@ -1,5 +1,5 @@
 import { DATABASE_VENDOR, type DatabaseVendor } from './database-vendor.js';
-import { SELECTS, codeOnly } from './lock-clause.js';
+import { SELECTS, codeOnly, wordsOnly } from './lock-clause.js';
 
 const OWN_LOCK = /\bfor\s+(?:no\s+key\s+)?update\b/gi;
 /** INTO also for SELECT ... INTO. As a column's name such a word is only a doubt. */
@@ -12,9 +12,10 @@ const NEXT_STATEMENT = /;\s*[^\s;]/;
 
 /**
  * The whole word: a name can start with a digit on MySQL, and end in any character that is not ASCII. From its start
- * only, or a long text without a parenthesis takes time that grows with its square.
+ * only, and with no space after it that a name can hold too (U+00A0), or a long text without a parenthesis takes time that
+ * grows with its square.
  */
-const BEFORE_PARENTHESIS = /(\.\s*)?(?<![\w$\u0080-\uffff])([\w$\u0080-\uffff]+)\s*\(/g;
+const BEFORE_PARENTHESIS = /(\.\s*)?(?<![\w$\u0080-\uffff])([\w$\u0080-\uffff]+)[\t-\r ]*\(/g;
 const words = (text: string): readonly string[] => text.split(/\s+/);
 const EVERYWHERE: readonly string[] = [
   ...words('select from join on using where having and or not in exists any some all as with recursive lateral table values'),
@@ -97,7 +98,7 @@ export interface Unpollable {
  */
 export function unpollable(query: string, vendor: DatabaseVendor, marks: 'EACH_ROW' | 'ONCE'): Unpollable | null {
   const code = codeOnly(query, vendor);
-  if (marks === 'ONCE' ? vendor === DATABASE_VENDOR.MYSQL : HAS_OWN_LOCK.test(code)) return null;
+  if (marks === 'ONCE' ? vendor === DATABASE_VENDOR.MYSQL : HAS_OWN_LOCK.test(wordsOnly(query, vendor))) return null;
   const word = statementWord(query, code, vendor);
   return word === null ? null : { word, whatWorks: whatWorks(word, vendor) };
 }
