@@ -1,5 +1,5 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import { attemptSend, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, UnsendableError, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { toPoolConfig, type DatabasePool } from './connection-pool.js';
 import { prepare, type PreparedQuery } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
@@ -94,7 +94,8 @@ export class DatabaseDispatcher implements DestinationConnectorRuntime {
   }
 
   private prepared(message: ConnectorMessage): PreparedQuery {
-    return prepare(this.config.query, this.buildContext(message), placeholderStyle(this.config.vendor ?? DATABASE_VENDOR.POSTGRESQL));
+    const missing = (name: string): Error => new UnsendableError(`The message has no value for \${${name}}, which the query names; nothing was sent`);
+    return prepare(this.config.query, this.buildContext(message), missing, placeholderStyle(this.config.vendor ?? DATABASE_VENDOR.POSTGRESQL));
   }
 
   private response(rows: readonly Record<string, unknown>[], rowCount: number): ConnectorResponse {

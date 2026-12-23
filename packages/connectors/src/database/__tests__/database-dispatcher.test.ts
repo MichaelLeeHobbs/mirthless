@@ -307,6 +307,29 @@ describe('DatabaseDispatcher', () => {
       expect(params).toEqual(['MRN1', "O'BRIEN); DROP TABLE patients;--"]);
     });
 
+    it.each([false, true])('refuses, for good, a message without a variable the query names, and runs nothing (#411), in a transaction: %s', async (useTransaction) => {
+      const { pool, queryFn, txQueryFn } = makeMockPool();
+      dispatcher = new DatabaseDispatcher(makeConfig({ query: 'INSERT INTO t (a, b) VALUES (${mrn}, ${famly})', useTransaction }), pool);
+      await dispatcher.onStart();
+
+      const result = await dispatcher.send(makeMessage({ content: 'HL7', variables: { mrn: 'MRN1', family: 'DOE' } }), AbortSignal.timeout(5_000));
+
+      expect(result.value).toMatchObject({ status: 'ERROR', final: true, errorMessage: expect.stringContaining('The message has no value for ${famly}, which the query names; nothing was sent') });
+      expect(queryFn).not.toHaveBeenCalled();
+      expect(txQueryFn).not.toHaveBeenCalled();
+    });
+
+    it('writes NULL for a variable, or a field of a JSON message, that is null', async () => {
+      const { pool, queryFn } = makeMockPool();
+      dispatcher = new DatabaseDispatcher(makeConfig({ query: 'INSERT INTO t (a, b) VALUES (${middle}, ${suffix})' }), pool);
+      await dispatcher.onStart();
+
+      const result = await dispatcher.send(makeMessage({ content: '{"suffix":null}', variables: { middle: null } }), AbortSignal.timeout(5_000));
+
+      expect(result.value?.status).toBe('SENT');
+      expect(queryFn.mock.calls[0]).toEqual(['INSERT INTO t (a, b) VALUES ($1, $2)', [null, null]]);
+    });
+
     it('lets a field of a JSON message win over a variable of the same name', async () => {
       const { pool, queryFn } = makeMockPool();
       dispatcher = new DatabaseDispatcher(makeConfig({ query: 'INSERT INTO t (a) VALUES (${name})' }), pool);

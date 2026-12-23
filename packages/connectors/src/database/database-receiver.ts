@@ -352,12 +352,13 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private async ackRow(tx: TxQuery, { row, recorded }: TakenRow): Promise<boolean> {
     if (this.config.updateMode === UPDATE_MODE.ON_SUCCESS && !recorded) return false;
 
-    const prepared = prepare(this.config.updateQuery, row, placeholderStyle(this.vendor));
     // A failed statement aborts a PostgreSQL transaction, and COMMIT then rolls back the acks
     // of rows already dispatched. The savepoint confines the failure to this row.
     await tx.query('SAVEPOINT ack_row', []);
     try {
-      await tx.query(prepared.sql, prepared.params);
+      const missing = (name: string): Error => new Error(`The row has no column "${name}", which updateQuery names`);
+      const { sql, params } = prepare(this.config.updateQuery, row, missing, placeholderStyle(this.vendor));
+      await tx.query(sql, params);
       await tx.query('RELEASE SAVEPOINT ack_row', []);
       return true;
     } catch (err) {
