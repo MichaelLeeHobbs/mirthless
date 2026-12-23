@@ -30,6 +30,9 @@
 | 10 | Text content search | Type search text | Results filtered after debounce | |
 | 11 | Combined filters | Set status + date range + text search | Results match all criteria | |
 | 12 | Reset filters | Clear all filters | All messages shown again | |
+| 12a | Metadata columns | Open a deployed channel that has metadata columns | Each is a column of the table, with the values of the messages that passed the source transformer since the deploy | |
+| 12b | Sort by a metadata column | Click its heading, then again | Sorted up, then down; messages without a value last both times | |
+| 12c | Find by a metadata value | Choose the column under Metadata column, type a whole value | Only the messages with that value; Export has the same ones | |
 
 ## Pagination
 

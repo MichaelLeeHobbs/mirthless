@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { dataTypeOptionsFor } from '../engine.js';
+import { dataTypeOptionsFor } from '../lib/channel-program.js';
 import { dataTypeOptionsFrom } from '../lib/data-type-options.js';
 import type { ChannelDetail } from '../services/channel.service.js';
 

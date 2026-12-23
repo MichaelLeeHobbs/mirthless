@@ -35,6 +35,8 @@ const XML_FAULTS: readonly string[] = [
   'Parameter entities are not supported',
   'Maximum nested tags exceeded',
 ];
+/** The library refuses these names whatever its options say. In an object they would reach its prototype. */
+const XML_RESERVED_NAME = /^\[SECURITY\] Invalid name: "(?:constructor|prototype|__proto__)" /;
 const XML_ENTITY_COUNT = /^Entity count \(\d+\) exceeds maximum allowed \(\d+\)$/;
 const XML_OPEN_TAG = /^readTagExp returned undefined at position (\d+)\./;
 const XML_ENTITY_SIZE = /^Entity ".*" (size \(\d+\) exceeds maximum allowed size \(\d+\))$/s;
@@ -49,6 +51,7 @@ function jsonReason(text: string): string {
 
 function xmlReason(text: string): string {
   if (XML_FAULTS.includes(text) || XML_ENTITY_COUNT.test(text)) return text;
+  if (XML_RESERVED_NAME.test(text)) return 'an element is named constructor, prototype or __proto__, which is not supported';
   const position = XML_OPEN_TAG.exec(text)?.[1];
   if (position !== undefined) return `a tag is not closed at position ${position}`;
   const size = XML_ENTITY_SIZE.exec(text)?.[1];

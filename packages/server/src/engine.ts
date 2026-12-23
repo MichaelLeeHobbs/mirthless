@@ -3,7 +3,6 @@ import {
   ChannelRuntime,
   readyConnectors,
   VmSandboxExecutor,
-  runWithSharedMaps,
   MessageProcessor,
   DEFAULT_EXECUTION_OPTIONS,
   GlobalChannelMap,
@@ -12,18 +11,12 @@ import {
   ReceiptQueue,
   receivedContent,
   SourceHealth,
-  compileScript,
-  globalsNamed,
-  compileFilterRulesToScript,
-  compileTransformerStepsToScript,
-  prependTemplates,
   AlertDeliveries,
   AlertManager,
   OpenAlerts,
   UndeliverableError,
   DestinationRedispatcher,
   type RedispatchConfig,
-  type TransformerStepInput,
   RecoveryManager,
   type AlertDelivery,
   type AlertEventHandler,
@@ -43,29 +36,18 @@ import {
   type PipelineConfig,
   type ChannelScripts,
   type DestinationConfig,
-  type DestinationScripts,
   type SandboxExecutor,
-  type ExecutionResult,
   type BridgeDependencies,
   type MessageStore,
   type SendToDestination,
   type CompiledScript,
-  type CodeTemplateData,
   type QueueConsumerConfig,
   type LoadedAlert,
-  type ResponseSource,
   isRefusedCall,
-  MessageText,
   RefusedCallError,
   reportUnsaved,
-  ScriptRunLog,
-  type ScriptLogSink,
-  type DataTypeOptions,
-  type TypedText,
   type DestinationResponse,
   type MessageOrigin,
-  diffMap,
-  type DestinationMaps,
 } from '@galvanigraph/engine';
 import { charsetFlag, errorInfo, halfCharacter, isPlainObject, loneSurrogate, settleUnlessAborted, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
@@ -81,17 +63,15 @@ import {
   isRefused,
   onNextHop,
   SCRIPT_HAND_OFF,
-  UnsendableError,
   withCorrelationId,
   withHopsOf,
-  type DispatchStatus,
   type ConnectorMessage,
   type SourceConnectorRuntime,
   type DestinationConnectorRuntime,
 } from '@galvanigraph/connectors';
-import { EVENT_NAME, isQueueCheckSeconds, MESSAGE_STORAGE_MODE, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type ContentType, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, destinationTemplate, withScriptLogRun } from '@galvanigraph/core-models';
+import { EVENT_NAME, isQueueCheckSeconds, MESSAGE_STORAGE_MODE, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type ContentType, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, withScriptLogRun } from '@galvanigraph/core-models';
 import { inputStates } from './services/input-state.js';
-import { MessageService, type StoredSourceState } from './services/message.service.js';
+import { MessageService } from './services/message.service.js';
 import { RunsUnderWay, type MessageRun } from './lib/runs-under-way.js';
 import { GlobalMapService } from './services/global-map.service.js';
 import { ConfigMapService } from './services/config-map.service.js';
@@ -108,8 +88,7 @@ import { SettingsService } from './services/settings.service.js';
 import { DESTINATION_TLS_RESOLVERS, SOURCE_TLS_RESOLVERS } from './services/connector-tls-resolver.js';
 import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
-import { dataTypeOptionsFrom } from './lib/data-type-options.js';
-import { outboundTemplatesOf, routedDataType } from './lib/outbound-template.js';
+import { outboundTemplatesOf } from './lib/outbound-template.js';
 import { batchRefusal } from './lib/batch-source.js';
 import { ERROR_CONTENT_TYPES, shouldStoreContent, storageRefusal } from './lib/storage-mode.js';
 import { whyNotTaking } from './lib/taking-messages.js';
@@ -124,6 +103,9 @@ import { emitEvent } from './lib/event-emitter.js';
 import { emitToChannelAudience } from './lib/socket.js';
 import type { ChannelDetail } from './services/channel.service.js';
 import type { DeploymentBundle } from './services/deployment-record.service.js';
+import { compileChannel, dataTypeOptionsFor } from './lib/channel-program.js';
+import { destinationScriptRunner, runChannelScript, sentTypes, type ChannelMaps } from './lib/channel-scripts.js';
+import { reportedState, toHandOffOutcome, toSourceOutcome, type SourceDispatchOutcome } from './lib/message-outcome.js';
 
 interface ChannelRecovery {
   readonly channel: ChannelDetail;
@@ -139,14 +121,6 @@ interface ChannelRecovery {
   readonly haltSignal: AbortSignal;
   readonly answers?: RedispatchConfig['answers'];
 }
-
-/** The maps a channel's own scripts (deploy, undeploy, JavaScript connectors) share with its pipeline. */
-interface ChannelMaps {
-  readonly gcm: GlobalChannelMap;
-  readonly globalMap: GlobalMapProxy;
-  readonly configMap: Readonly<Record<string, unknown>>;
-}
-
 
 export interface DeployedChannel {
   readonly channelId: string;
@@ -189,143 +163,9 @@ export interface DeployedChannel {
 }
 
 /**
- * What the source connector learns about a dispatched message. `status` lets a
- * source connector build the right response (e.g. an MLLP receiver returns an AA
- * ACK for SENT, AE for ERROR, AA for FILTERED).
+ * What a deploy refuses in the channel's own settings, before it reads or opens anything.
  */
-export interface SourceDispatchOutcome {
-  readonly messageId: number;
-  readonly status: DispatchStatus;
-  readonly response?: string;
-  /** Of `response` (see `DispatchResult.charsetError`). */
-  readonly charsetError?: string;
-  /** A queued destination has not delivered yet (see `DispatchResult.queued`). */
-  readonly queued?: true;
-  /** A destination failed although status is PROCESSED (see `DispatchResult.destinationFailed`). */
-  readonly destinationFailed?: true;
-  /** What the source asked for of the message's maps (see `DispatchResult.variables`). */
-  readonly variables?: Readonly<Record<string, unknown>>;
-}
-
-/** What a script can read the maps of its message by. */
-const MAP_GLOBALS: readonly string[] = ['channelMap', '$c', 'connectorMap', '$co', 'responseMap', '$r', '$', 'globalThis'];
-
-/** What a JavaScript destination's script can read them by. */
-const VARIABLE_GLOBALS: readonly string[] = [...MAP_GLOBALS, 'connectorMessage'];
-
-const RESPOND_BEFORE_DESTINATIONS: ReadonlySet<string> = new Set(['AUTO_BEFORE', 'AUTO_AFTER_TRANSFORMER']);
-
-/**
- * The channel's response mode decides whether a destination failure counts:
- * - AUTO_BEFORE / AUTO_AFTER_TRANSFORMER: no. The message was accepted and
- *   recorded, so the sender gets a success and does not resend (a resend would
- *   deliver a second copy to the destinations that worked).
- * - every other mode (AUTO_AFTER_DESTINATIONS is the default): yes.
- * An error before routing is reported (nothing was delivered), except under
- * AUTO_BEFORE, whose sender has its answer before the message runs.
- */
-export function toDispatchStatus(
-  outcome: { readonly status: 'SENT' | 'FILTERED' | 'ERROR'; readonly errorStage?: 'SOURCE' | 'DESTINATION' | undefined },
-  responseMode: string,
-): DispatchStatus {
-  if (outcome.status === 'FILTERED') return DISPATCH_STATUS.FILTERED;
-  if (outcome.status !== 'ERROR') return DISPATCH_STATUS.PROCESSED;
-  // The failure stays on the message and raises its alert.
-  if (responseMode === 'AUTO_BEFORE') return DISPATCH_STATUS.PROCESSED;
-  if (outcome.errorStage === 'DESTINATION' && RESPOND_BEFORE_DESTINATIONS.has(responseMode)) {
-    return DISPATCH_STATUS.PROCESSED;
-  }
-  return DISPATCH_STATUS.ERROR;
-}
-
-/**
- * A stored message as its sender would have been told of it, for a send that did not hear (D-403).
- * An ERROR counts as a destination's only when a destination is known to have been tried: one of a
- * message that went to none may be of its scripts or of its postprocessor, which nothing stored tells.
- */
-export function reportedState(
-  { processed, status, routed, responseMode }: StoredSourceState,
-): { readonly processed: boolean; readonly status: string | null } {
-  // It has been answered since it was stored, whatever becomes of it.
-  if (responseMode === RESPONSE_MODE.AUTO_BEFORE) return { processed: true, status: 'SENT' };
-  if (status !== 'ERROR') return { processed, status };
-  const errorStage = routed ? 'DESTINATION' : 'SOURCE';
-  const hidden = toDispatchStatus({ status: 'ERROR', errorStage }, handOffMode(responseMode ?? '')) !== DISPATCH_STATUS.ERROR;
-  return { processed, status: hidden ? 'SENT' : status };
-}
-
-/** A channel that is set to send no response tells the channel that hands it a message of no failure (D-480). */
-function handOffMode(responseMode: string): string {
-  return responseMode === RESPONSE_MODE.NONE ? RESPONSE_MODE.AUTO_BEFORE : responseMode;
-}
-
-/**
- * What the source connector learns about a processed message: the status
- * the response mode gives it, plus what a source that removes its input
- * needs to keep it (a queued destination still waiting, or a failure the
- * status does not show).
- */
-export function toSourceOutcome(
-  processed: {
-    readonly messageId: number;
-    readonly status: 'SENT' | 'FILTERED' | 'ERROR';
-    readonly errorStage?: 'SOURCE' | 'DESTINATION' | undefined;
-    readonly response?: string | undefined;
-    readonly charsetError?: string | undefined;
-    readonly queued?: true | undefined;
-    readonly variables?: Readonly<Record<string, unknown>> | undefined;
-  },
-  responseMode: string,
-): SourceDispatchOutcome {
-  const status = toDispatchStatus(processed, responseMode);
-  const hiddenFailure = processed.status === 'ERROR' && status !== DISPATCH_STATUS.ERROR;
-  return {
-    messageId: processed.messageId,
-    status,
-    ...(processed.response === undefined ? {} : { response: processed.response }),
-    ...charsetFlag(processed),
-    ...(processed.queued ? { queued: true as const } : {}),
-    ...(hiddenFailure ? { destinationFailed: true as const } : {}),
-    ...(processed.variables === undefined ? {} : { variables: processed.variables }),
-  };
-}
-
-/** `toSourceOutcome` for a message that another channel handed on. */
-export function toHandOffOutcome(processed: Parameters<typeof toSourceOutcome>[0], responseMode: string): SourceDispatchOutcome {
-  return toSourceOutcome(processed, handOffMode(responseMode));
-}
-
-/** What a deploy, JavaScript Reader or JavaScript Writer script runs on. */
-interface ChannelScriptInput {
-  /** The raw text (`rawData`). */
-  readonly content: string;
-  /** The message as `msg`; the raw text when absent. */
-  readonly msg?: unknown;
-  readonly maps?: DestinationMaps;
-  readonly halted?: AbortSignal;
-}
-
-const NO_MAPS: DestinationMaps = { channelMap: {}, connectorMap: {}, responseMap: {} };
-
-/**
- * Throws a ServiceError on settings that do not validate, so the channel
- * refuses to deploy instead of reading its messages the wrong way.
- */
-export function dataTypeOptionsFor(channel: ChannelDetail): DataTypeOptions {
-  const source = channel.transformers.find((t) => t.connectorId === null);
-  try {
-    return dataTypeOptionsFrom(channel.inboundDataType, source?.inboundProperties ?? {});
-  } catch (err: unknown) {
-    if (err instanceof ServiceError) throw new ServiceError(err.code, `Channel ${channel.name}: ${err.message}`);
-    throw err;
-  }
-}
-
-/**
- * What a deploy refuses in the channel's own settings, before it reads or opens anything. Returns the
- * data type settings it read.
- */
-function refuseUndeployable(channel: ChannelDetail): DataTypeOptions {
+function refuseUndeployable(channel: ChannelDetail): void {
   // Fail loud, never silent: a channel that asks for at-rest encryption must
   // not deploy (and store PHI as plaintext) when no key is configured.
   if (channel.encryptData && !isContentEncryptionConfigured()) {
@@ -348,7 +188,7 @@ function refuseUndeployable(channel: ChannelDetail): DataTypeOptions {
   const unbatchable = batchRefusal(channel);
   if (unbatchable !== null) throw new ServiceError('INVALID_INPUT', `Channel ${channel.name}: ${unbatchable}`);
   outboundTemplatesOf(channel);
-  return dataTypeOptionsFor(channel);
+  dataTypeOptionsFor(channel);
 }
 
 interface BuiltConnectors {
@@ -502,15 +342,6 @@ export async function processBatch(content: string, run: BatchRun): Promise<Resu
   }
   if (run.haltSignal.aborted && !run.offeredOnce) return batchNotTaken(haltedText(total, total));
   return { ok: true, value: batchOutcome(recorded), error: null };
-}
-
-export function toResponseSource(responseMode: string, responseConnectorName: string | null): ResponseSource | undefined {
-  if (responseMode === RESPONSE_MODE.NONE) return { kind: 'NONE' };
-  if (responseMode === 'POSTPROCESSOR') return { kind: 'POSTPROCESSOR' };
-  if (responseMode === 'DESTINATION' && responseConnectorName) {
-    return { kind: 'DESTINATION', destinationName: responseConnectorName };
-  }
-  return undefined;
 }
 
 export interface StorageConfig {
@@ -934,7 +765,7 @@ export class EngineManager {
   private async deployChannel(bundle: DeploymentBundle): Promise<void> {
     const { channel } = bundle;
     const answersOnReceipt = channel.responseMode === RESPONSE_MODE.AUTO_BEFORE;
-    const dataTypeOptions = refuseUndeployable(channel);
+    refuseUndeployable(channel);
     const storageMode = channel.messageStorageMode as MessageStorageMode;
 
     const runtime = new ChannelRuntime();
@@ -963,19 +794,9 @@ export class EngineManager {
     if (!enabledAlerts.ok) throw deployLoadError(channel.id, 'alerts', enabledAlerts.error);
     if (!configMapResult.ok) throw deployLoadError(channel.id, 'the configuration map', configMapResult.error);
 
-    const templates = templateData(bundle);
-    const filterTransformerData = filterTransformerDataOf(channel);
-
-    const scripts = await this.compileChannelScripts(
-      channel, templates, bundle.globalScripts, filterTransformerData,
-    );
-
-    const destConfigs: DestinationConfig[] = await this.buildDestinationConfigs(
-      channel, templates, filterTransformerData,
-    );
-    const outboundTemplate = filterTransformerData.outboundTemplates.get(null);
-    const routedAs = outboundTemplate ?? { dataType: channel.inboundDataType, options: dataTypeOptions };
-    const sentAs: SentAs = new Map(destConfigs.map((d) => [d.metaDataId, d.outboundTemplate ?? routedAs]));
+    const program = await compileChannel(bundle);
+    const { scripts, destinations: destConfigs } = program.pipeline;
+    const { routedAs, sentAs } = sentTypes(program);
 
     const alertManager = new AlertManager({
       logger, channelName: channel.name,
@@ -1000,10 +821,18 @@ export class EngineManager {
     }
     const maps: ChannelMaps = { gcm, globalMap: globalMapProxyInstance, configMap: Object.freeze(configMapRecord) };
 
-    // JavaScript connectors run their scripts with the same code templates and
-    // maps as the rest of the channel (compiled once, here).
-    await this.wireJavaScriptSource(channel, source, templates, maps);
-    await this.wireJavaScriptDestinations(channel, destinations, templates, maps, store, sentAs);
+    const { sourceScript } = program;
+    if (sourceScript) {
+      (source as JavaScriptReceiver).setScriptRunner(async (_script, halted) => {
+        const execResult = await runChannelScript(this.sandbox, sourceScript, channel, maps, { content: '', halted }, {}, serverScriptLog({ channelId: channel.id, script: 'JavaScript source' }));
+        if (!execResult.ok) return execResult;
+        return { ok: true as const, value: execResult.value.returnValue, error: null };
+      });
+    }
+    for (const [metaDataId, script] of program.destinationScripts) {
+      const run = { sandbox: this.sandbox, channel, maps, store, sentAs, scriptLog: serverScriptLog, onStoreFailure: logStoreFailure };
+      (destinations.get(metaDataId) as JavaScriptDispatcher).setScriptRunner(destinationScriptRunner(script, run), script.reads);
+    }
 
     // Deploy scripts set the channel up (lookup tables, counters), so a channel
     // whose deploy script failed must not start half-configured: fail the deploy.
@@ -1028,20 +857,11 @@ export class EngineManager {
     }));
 
     const pipelineConfig: PipelineConfig = {
-      channelId: channel.id,
+      ...program.pipeline,
       serverId: this.serverId,
-      dataType: channel.inboundDataType,
-      dataTypeOptions,
-      ...(outboundTemplate ? { outboundTemplate } : {}),
-      scripts,
-      destinations: destConfigs,
       globalChannelMap: gcm,
       globalMapProxy: globalMapProxyInstance,
       configMap: maps.configMap,
-      scriptTimeoutMs: channel.scriptTimeoutSeconds * 1_000,
-      responseSource: toResponseSource(channel.responseMode, channel.responseConnectorName),
-      metadataColumns: channel.metadataColumns.flatMap((c) =>
-        c.mappingExpression ? [{ name: c.name, dataType: c.dataType, mapping: c.mappingExpression }] : []),
       variablesUsed,
       onError: raiseAlert,
       onStoreFailure: logStoreFailure,
@@ -1799,220 +1619,6 @@ export class EngineManager {
     });
   }
 
-  private async compileWithTemplates(
-    source: string,
-    context: string,
-    templates: ReadonlyArray<CodeTemplateData>,
-    sourcefile: string,
-  ): Promise<CompiledScript> {
-    const withTemplates = prependTemplates(source, templates, context);
-    const result = await compileScript(withTemplates, { sourcefile });
-    // Fail loud, never silent: returning nothing here would deploy the channel
-    // without this filter, transformer or script, and let PHI through untouched.
-    if (!result.ok) {
-      throw new ServiceError('INVALID_INPUT', `Script ${sourcefile} failed to compile (it includes the code templates for ${context}): ${result.error.message}`);
-    }
-    return result.value;
-  }
-
-  private async compileChannelScripts(
-    channel: ChannelDetail,
-    templates: ReadonlyArray<CodeTemplateData>,
-    gs: GlobalScripts,
-    ftData: FilterTransformerData,
-  ): Promise<ChannelScripts> {
-    const scripts: Record<string, CompiledScript | undefined> = {};
-
-    for (const script of channel.scripts) {
-      if (!script.script) continue;
-      const key = script.scriptType.toLowerCase();
-      if (key === 'preprocessor' || key === 'postprocessor' || key === 'deploy' || key === 'undeploy') {
-        scripts[key] = await this.compileWithTemplates(
-          script.script, key, templates, `${channel.name}/${key}.ts`,
-        );
-      }
-    }
-
-    const sourceFilterScript = unwrapGenerated(compileFilterRulesToScript(ftData.sourceFilterRules), `${channel.name} source filter`);
-    if (sourceFilterScript) {
-      scripts['sourceFilter'] = await this.compileWithTemplates(
-        sourceFilterScript, 'sourceFilter', templates, `${channel.name}/sourceFilter.ts`,
-      );
-    }
-
-    const sourceTransformerScript = unwrapGenerated(compileTransformerStepsToScript(ftData.sourceTransformerSteps, channel.inboundDataType, ftData.outboundTemplates.get(null)), `${channel.name} source transformer`);
-    if (sourceTransformerScript) {
-      scripts['sourceTransformer'] = await this.compileWithTemplates(
-        sourceTransformerScript, 'sourceTransformer', templates, `${channel.name}/sourceTransformer.ts`,
-      );
-    }
-
-    if (gs.preprocessor) {
-      scripts['globalPreprocessor'] = await this.compileWithTemplates(
-        gs.preprocessor, 'globalPreprocessor', templates, 'global/preprocessor.ts',
-      );
-    }
-    if (gs.postprocessor) {
-      scripts['globalPostprocessor'] = await this.compileWithTemplates(
-        gs.postprocessor, 'globalPostprocessor', templates, 'global/postprocessor.ts',
-      );
-    }
-    if (gs.deploy) {
-      scripts['globalDeploy'] = await this.compileWithTemplates(
-        gs.deploy, 'globalDeploy', templates, 'global/deploy.ts',
-      );
-    }
-    if (gs.undeploy) {
-      scripts['globalUndeploy'] = await this.compileWithTemplates(
-        gs.undeploy, 'globalUndeploy', templates, 'global/undeploy.ts',
-      );
-    }
-
-    const result: Record<string, CompiledScript> = {};
-    for (const [key, value] of Object.entries(scripts)) {
-      if (value) result[key] = value;
-    }
-    return result as ChannelScripts;
-  }
-
-  private async buildDestinationConfigs(
-    channel: ChannelDetail,
-    templates: ReadonlyArray<CodeTemplateData>,
-    ftData: FilterTransformerData,
-  ): Promise<DestinationConfig[]> {
-    const configs: DestinationConfig[] = [];
-    const routed = routedDataType(channel);
-
-    for (const d of channel.destinations) {
-      const destScripts: Record<string, CompiledScript | undefined> = {};
-
-      const destFilterRules = ftData.destinationFilterRules.get(d.id);
-      if (destFilterRules) {
-        const filterScript = unwrapGenerated(compileFilterRulesToScript(destFilterRules), `${channel.name}/${d.name} filter`);
-        if (filterScript) {
-          destScripts['filter'] = await this.compileWithTemplates(
-            filterScript, 'destinationFilter', templates, `${channel.name}/${d.name}/filter.ts`,
-          );
-        }
-      }
-
-      const outboundTemplate = ftData.outboundTemplates.get(d.id);
-      const destTransformerSteps = ftData.destinationTransformerSteps.get(d.id);
-      if (destTransformerSteps) {
-        const txScript = unwrapGenerated(compileTransformerStepsToScript(destTransformerSteps, routed, outboundTemplate), `${channel.name}/${d.name} transformer`);
-        if (txScript) {
-          destScripts['transformer'] = await this.compileWithTemplates(
-            txScript, 'destinationTransformer', templates, `${channel.name}/${d.name}/transformer.ts`,
-          );
-        }
-      }
-
-      let responseTransformerReads: readonly string[] = [];
-      if (d.responseTransformer && d.responseTransformer.trim().length > 0) {
-        const compiled = await this.compileWithTemplates(
-          d.responseTransformer, 'destinationResponseTransformer', templates, `${channel.name}/${d.name}/response-transformer.ts`,
-        );
-        destScripts['responseTransformer'] = compiled;
-        const reads = await globalsNamed(compiled, MAP_GLOBALS);
-        if (!reads.ok) throw reads.error;
-        responseTransformerReads = reads.value;
-      }
-
-      const cleanScripts: Record<string, CompiledScript> = {};
-      for (const [key, value] of Object.entries(destScripts)) {
-        if (value) cleanScripts[key] = value;
-      }
-
-      // Mirth's default ${DICOMMESSAGE} means the message itself, so it is no template.
-      const template = destinationTemplate(d.connectorType, d.properties);
-      configs.push({
-        metaDataId: d.metaDataId,
-        name: d.name,
-        enabled: d.enabled,
-        scripts: { ...cleanScripts as DestinationScripts, responseTransformerReads },
-        queueMode: (d.queueMode ?? 'NEVER') as 'NEVER' | 'ON_FAILURE' | 'ALWAYS',
-        rotateQueue: d.rotateQueue === true,
-        waitForPrevious: d.waitForPrevious,
-        ...(template === undefined ? {} : { template }),
-        ...(outboundTemplate ? { outboundTemplate } : {}),
-        runsScript: d.connectorType === 'JAVASCRIPT',
-      });
-    }
-
-    return configs;
-  }
-
-  private async wireJavaScriptSource(
-    channel: ChannelDetail,
-    source: SourceConnectorRuntime,
-    templates: ReadonlyArray<CodeTemplateData>,
-    maps: ChannelMaps,
-  ): Promise<void> {
-    if (channel.sourceConnectorType !== 'JAVASCRIPT') return;
-    const jsReceiver = source as JavaScriptReceiver;
-    const sourceScript = (channel.sourceConnectorProperties as { script: string }).script;
-    const cachedScript = await this.compileWithTemplates(sourceScript, 'sourceReceiver', templates, `${channel.name}/js-source.js`);
-    jsReceiver.setScriptRunner(async (_script, halted) => {
-      const execResult = await this.runChannelScript(cachedScript, channel, maps, { content: '', halted }, {}, serverScriptLog({ channelId: channel.id, script: 'JavaScript source' }));
-      if (!execResult.ok) return execResult;
-      return { ok: true as const, value: execResult.value.returnValue, error: null };
-    });
-  }
-
-  private async wireJavaScriptDestinations(
-    channel: ChannelDetail,
-    destinations: Map<number, DestinationConnectorRuntime>,
-    templates: ReadonlyArray<CodeTemplateData>,
-    maps: ChannelMaps,
-    store: MessageStore,
-    sentAs: SentAs,
-  ): Promise<void> {
-    for (const dest of channel.destinations) {
-      if (dest.connectorType !== 'JAVASCRIPT') continue;
-      const connector = destinations.get(dest.metaDataId);
-      if (!connector) continue;
-      const jsDispatcher = connector as JavaScriptDispatcher;
-      const destScript = (dest.properties as { script: string }).script;
-      const cachedScript = await this.compileWithTemplates(
-        destScript, 'destinationDispatcher', templates, `${channel.name}/js-dest-${String(dest.metaDataId)}.js`,
-      );
-      const reads = await globalsNamed(cachedScript, VARIABLE_GLOBALS);
-      if (!reads.ok) throw reads.error;
-      jsDispatcher.setScriptRunner(async (_script, content, connectorMessage, halted) => {
-        // The script sees the message as every other stage does: parsed for its
-        // data type, with what earlier stages put in the maps.
-        const { maps: kept, ...shown } = connectorMessage;
-        const { messageId, metaDataId } = connectorMessage;
-        if (kept === undefined && reads.value.length > 0) {
-          return tryCatch(() => { throw new UnsendableError(`the script uses the message's maps (${reads.value.join(', ')}), and they were not kept when the message was routed`); });
-        }
-        const own = kept ?? NO_MAPS;
-        const script = 'JavaScript destination';
-        const log = new ScriptRunLog(script, serverScriptLog({ channelId: channel.id, messageId, metaDataId, script }));
-        const execResult = await this.runChannelScript(cachedScript, channel, maps, {
-          content,
-          msg: new MessageText(content, connectorMessage.dataType, sentAs.get(metaDataId)?.options),
-          maps: own,
-          halted,
-        }, { connectorMessage: shown }, log);
-        const run = log.run();
-        if (run !== null && store.storeScriptLog) {
-          await reportUnsaved([store.storeScriptLog(channel.id, messageId, metaDataId, run)], { channelId: channel.id, messageId, metaDataId, what: 'what a script logged' }, logStoreFailure);
-        }
-        // Refused again at each retry, it would hold the queue for good (D-468).
-        if (!execResult.ok && isRefusedCall(execResult.error)) return tryCatch(() => { throw new UnsendableError(execResult.error.message); });
-        if (!execResult.ok) return execResult;
-        const { returnValue, mapUpdates } = execResult.value;
-        const mapChanges = {
-          channelMap: diffMap(own.channelMap, mapUpdates.channelMap),
-          connectorMap: diffMap(own.connectorMap, mapUpdates.connectorMap),
-          responseMap: diffMap(own.responseMap, mapUpdates.responseMap),
-        };
-        return { ok: true as const, value: { returned: returnValue, mapChanges }, error: null };
-      }, reads.value);
-    }
-  }
-
   /** A failed load is not cached, so the next deploy tries again. */
   private async sharedGlobalMap(channelId: string): Promise<GlobalMapProxy> {
     this.globalMap ??= loadGlobalMap();
@@ -2025,33 +1631,8 @@ export class EngineManager {
     }
   }
 
-  /**
-   * Changes the script makes to the global and global channel maps are kept,
-   * key by key, as they are for pipeline scripts.
-   */
-  private async runChannelScript(
-    script: CompiledScript,
-    channel: ChannelDetail,
-    maps: ChannelMaps,
-    input: ChannelScriptInput,
-    extras: Readonly<Record<string, unknown>>,
-    log: ScriptLogSink,
-  ): Promise<Result<ExecutionResult>> {
-    const msg = input.msg ?? input.content;
-    const context = {
-      msg, tmp: msg, rawData: input.content,
-      sourceMap: {}, ...(input.maps ?? NO_MAPS),
-      configMap: maps.configMap,
-      extras: { channelId: channel.id, channelName: channel.name, ...extras },
-    };
-    return runWithSharedMaps(
-      this.sandbox, script, context, { timeout: channel.scriptTimeoutSeconds * 1_000, channelId: channel.id, log },
-      { globalChannelMap: maps.gcm, globalMap: maps.globalMap, halted: input.halted },
-    );
-  }
-
   private async runDeployScript(script: CompiledScript, channel: ChannelDetail, maps: ChannelMaps, { name, errorType, raiseAlert }: DeployScriptRun): Promise<void> {
-    const result = await this.runChannelScript(script, channel, maps, { content: '' }, {}, serverScriptLog({ channelId: channel.id, script: name }));
+    const result = await runChannelScript(this.sandbox, script, channel, maps, { content: '' }, {}, serverScriptLog({ channelId: channel.id, script: name }));
     if (!result.ok) {
       const errorMessage = `Channel ${channel.name}: the ${name.toLowerCase()} script failed: ${result.error.message}`;
       await raiseAlert({ channelId: channel.id, errorTypes: [errorType], errorMessage, timestamp: Date.now() });
@@ -2068,26 +1649,9 @@ export class EngineManager {
   async checkDeploy(bundle: DeploymentBundle): Promise<void> {
     refuseUndeployable(bundle.channel);
     const { source, destinations } = await buildConnectors(bundle.channel);
-    await this.checkScripts(bundle);
+    await compileChannel(bundle);
     const { refusal } = await readyConnectors({ source, destinations });
     if (refusal !== null) throw runtimeNotDeployed(refusal);
-  }
-
-  private async checkScripts(bundle: DeploymentBundle): Promise<void> {
-    const { channel } = bundle;
-    const templates = templateData(bundle);
-    const ftData = filterTransformerDataOf(channel);
-    await this.compileChannelScripts(channel, templates, bundle.globalScripts, ftData);
-    await this.buildDestinationConfigs(channel, templates, ftData);
-    if (channel.sourceConnectorType === 'JAVASCRIPT') {
-      const script = (channel.sourceConnectorProperties as { script: string }).script;
-      await this.compileWithTemplates(script, 'sourceReceiver', templates, `${channel.name}/js-source.js`);
-    }
-    for (const dest of channel.destinations) {
-      if (dest.connectorType !== 'JAVASCRIPT') continue;
-      const script = (dest.properties as { script: string }).script;
-      await this.compileWithTemplates(script, 'destinationDispatcher', templates, `${channel.name}/js-dest-${String(dest.metaDataId)}.js`);
-    }
   }
 
   private openAlertsOf(channelId: string): OpenAlerts {
@@ -2205,88 +1769,8 @@ function logReadFailure({ channelId, messageId, metaDataId, errorMessage, error 
   logger.error({ channelId, messageId, metaDataId, ...errorInfo(error), errMsg: errorMessage }, 'Message store read failed: part of a message or a queue could not be read');
 }
 
-interface FilterRuleRow {
-  readonly enabled: boolean;
-  readonly operator: string;
-  readonly type: string;
-  readonly script: string | null;
-  readonly field: string | null;
-  readonly condition: string | null;
-  readonly values: ReadonlyArray<string> | null;
-}
-
-/** The four global scripts a deployment bundle carries (#225). */
-interface GlobalScripts {
-  readonly preprocessor: string;
-  readonly postprocessor: string;
-  readonly deploy: string;
-  readonly undeploy: string;
-}
-
-function templateData(bundle: DeploymentBundle): ReadonlyArray<CodeTemplateData> {
-  return bundle.templates.map((t) => ({ code: t.code, type: t.type, contexts: t.contexts }));
-}
-
 function deployLoadError(channelId: string, what: string, cause: Error): Error {
   return new Error(`Channel ${channelId} cannot deploy: failed to load ${what}: ${cause.message}`, { cause });
-}
-
-function unwrapGenerated(result: Result<string | null>, where: string): string | null {
-  if (!result.ok) throw new ServiceError('INVALID_INPUT', `${where}: ${result.error.message}`);
-  return result.value;
-}
-
-// Every field is required, so that one the engine gains cannot be left out here unseen.
-type TransformerStepRow = Required<TransformerStepInput>;
-
-/** By `metaDataId`: the data type of what each destination sends. */
-type SentAs = ReadonlyMap<number, Pick<TypedText, 'dataType' | 'options'>>;
-
-interface FilterTransformerData {
-  /** By connector id, null for the source. */
-  readonly outboundTemplates: ReadonlyMap<string | null, TypedText>;
-  readonly sourceFilterRules: ReadonlyArray<FilterRuleRow>;
-  readonly destinationFilterRules: ReadonlyMap<string, ReadonlyArray<FilterRuleRow>>;
-  readonly sourceTransformerSteps: ReadonlyArray<TransformerStepRow>;
-  readonly destinationTransformerSteps: ReadonlyMap<string, ReadonlyArray<TransformerStepRow>>;
-}
-
-/**
- * Read from the channel being deployed, not the database, so a recorded
- * deployment compiles the filters and transformers it was deployed with (#225).
- * A null connector is the source.
- */
-export function filterTransformerDataOf(channel: ChannelDetail): FilterTransformerData {
-  const sourceFilterRules: FilterRuleRow[] = [];
-  const destinationFilterRules = new Map<string, FilterRuleRow[]>();
-  const sourceTransformerSteps: TransformerStepRow[] = [];
-  const destinationTransformerSteps = new Map<string, TransformerStepRow[]>();
-  const bySequence = (a: { readonly sequenceNumber: number }, b: { readonly sequenceNumber: number }): number => a.sequenceNumber - b.sequenceNumber;
-
-  for (const filter of channel.filters) {
-    const rules = filter.connectorId === null ? sourceFilterRules : getOrAdd(destinationFilterRules, filter.connectorId);
-    for (const r of [...filter.rules].sort(bySequence)) {
-      rules.push({ enabled: r.enabled, operator: r.operator, type: r.type, script: r.script, field: r.field, condition: r.condition, values: r.values });
-    }
-  }
-  for (const transformer of channel.transformers) {
-    const steps = transformer.connectorId === null ? sourceTransformerSteps : getOrAdd(destinationTransformerSteps, transformer.connectorId);
-    for (const s of [...transformer.steps].sort(bySequence)) {
-      steps.push({
-        enabled: s.enabled, type: s.type, script: s.script,
-        sourceField: s.sourceField, targetField: s.targetField, targetMap: s.targetMap, defaultValue: s.defaultValue, replacements: s.replacements,
-      });
-    }
-  }
-  return { outboundTemplates: outboundTemplatesOf(channel), sourceFilterRules, destinationFilterRules, sourceTransformerSteps, destinationTransformerSteps };
-}
-
-function getOrAdd<T>(map: Map<string, T[]>, key: string): T[] {
-  const existing = map.get(key);
-  if (existing) return existing;
-  const created: T[] = [];
-  map.set(key, created);
-  return created;
 }
 
 async function loadGlobalMap(): Promise<GlobalMapProxy> {

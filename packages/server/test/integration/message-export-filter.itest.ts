@@ -60,4 +60,10 @@ describeIntegration('MSG-EXP-01: an export holds the messages that the message l
     expect(exported.rows.map((m) => m.messageId)).toEqual(expected);
     expect(exported.total).toBe(expected.length);
   });
+
+  it('MSG-EXP-02: an export that is cut counts all that matched', async () => {
+    const exported = unwrap(await MessageExportService.collect(channelId, messageExportQuerySchema.parse({ limit: '1', contentSearch: 'beta', reason: 'itest' })));
+    expect(exported.rows.map((m) => m.messageId)).toEqual([3]);
+    expect(exported).toMatchObject({ total: 2, truncated: true });
+  });
 });

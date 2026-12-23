@@ -20,8 +20,8 @@ const body = (res: Response): string => String(vi.mocked(res.send).mock.calls[0]
 beforeEach(() => {
   vi.clearAllMocks();
   recordExportOrRefuse.mockResolvedValue(9);
-  exportService.exportAsCsv.mockResolvedValue({ ok: true, value: 'id,name\r\n1,X\r\n' });
-  exportService.exportAsJson.mockResolvedValue({ ok: true, value: '[{"id":1}]' });
+  exportService.exportAsCsv.mockResolvedValue({ ok: true, value: { text: 'id,name\r\n1,X\r\n', matched: 1, exported: 1 } });
+  exportService.exportAsJson.mockResolvedValue({ ok: true, value: { text: '[{"id":1}]', matched: 30, exported: 1 } });
 });
 
 describe('EventExportController.exportEvents', () => {
@@ -33,14 +33,15 @@ describe('EventExportController.exportEvents', () => {
       action: 'EVENTS_EXPORTED', attributes: { reason: 'Incident 42', filters: { format: 'csv', maxRows: 100 } },
     });
     expect(body(res)).toMatch(/^# GalvaniGraph export\r\n/);
-    expect(body(res)).toContain('# audit record: 9\r\n# reason: Incident 42\r\nid,name');
+    expect(body(res)).toContain('# audit record: 9\r\n# reason: Incident 42\r\n# complete: all 1 that matched\r\nid,name');
   });
 
-  it('wraps a JSON export with the header', async () => {
+  it('wraps a JSON export with the header, which says how much of what matched it holds (#842)', async () => {
     const res = makeRes();
     await EventExportController.exportEvents(req({ format: 'json', reason: 'Incident 42' }), res);
 
-    expect(JSON.parse(body(res))).toMatchObject({ export: { auditRecordId: 9, exportedBy: 'kpatel' }, events: [{ id: 1 }] });
+    expect(JSON.parse(body(res))).toMatchObject({ export: { auditRecordId: 9, exportedBy: 'kpatel', matched: 30, exported: 1 }, events: [{ id: 1 }] });
+    expect(res.setHeader).toHaveBeenCalledWith('X-Export-Truncated', 'true');
   });
 
   it('sends no file when the export cannot be recorded', async () => {

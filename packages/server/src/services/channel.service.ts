@@ -249,7 +249,8 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
         mappingExpression: channelMetadataColumns.mappingExpression,
       })
       .from(channelMetadataColumns)
-      .where(eq(channelMetadataColumns.channelId, id)),
+      .where(eq(channelMetadataColumns.channelId, id))
+      .orderBy(asc(channelMetadataColumns.name)),
     reader
       .select({ id: channelTags.id, name: channelTags.name, color: channelTags.color })
       .from(channelTagAssignments)
