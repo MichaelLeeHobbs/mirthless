@@ -1,6 +1,6 @@
-// The HTTP and FHIR destinations never follow a redirect: fetch would re-send a
-// POST as a GET without the body, and the page it lands on answers 200, so a
-// message that went nowhere would be recorded as SENT.
+// The HTTP and FHIR destinations never follow a redirect: a POST would arrive as a
+// GET without the body, and the page it lands on answers 200, so a message that
+// went nowhere would be recorded as SENT.
 
 export function redirectMessage(status: number, location: string | null): string {
   const target = location ? ` to ${location}` : '';

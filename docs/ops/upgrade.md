@@ -474,7 +474,7 @@ Before, a server that stopped again while crash recovery was running a message l
 
 Reads without `channels:write` on the channel, exports and backups now also mask the user name and password in a URL, a URL's query parameters named like a secret, the lines so named in headers saved as text, and settings whose name ends in `PW` or `pwd`. Someone who may change other channels but only read this one sees credentials masked. The answers to creating, saving, cloning, enabling and disabling a channel have them masked for everyone: a script that read them from there must read the channel. Saving a channel that still holds the mask is refused. Before, whoever could read a channel could read those credentials, and so could whoever was given an export or a backup file: replace the ones that matter.
 
-An HTTP or FHIR destination never could send with a user name or password in its URL, unless it is an HTTP destination with scheme HTTPS or TLS settings of its own, which signs in with them. Each send failed, and the error kept with the message quoted the URL; it no longer does. Neither does the error for a header value with a line break in it. Messages that failed that way before still show the password in their errors, to whoever may read messages.
+A FHIR destination cannot send with a user name or password in its URL, and an HTTP destination without scheme HTTPS or TLS settings of its own could not before D-474. Each send failed, and the error kept with the message quoted the URL; it no longer does. Neither does the error for a header value with a line break in it. Messages that failed that way before still show the password in their errors, to whoever may read messages.
 
 An import with `OVERWRITE` keeps a credential in a URL or in text headers when the file changes nothing else in that setting ([Credentials](api-automation.md#credentials)). Otherwise, and for a new channel, a masked URL is left out and the connector does not deploy until you enter it.
 
@@ -935,7 +935,7 @@ Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls`
 
 ## An answer that is not what its Content-Encoding says no longer fails the send (D-425, #562)
 
-An HTTP or FHIR destination made a message an ERROR ("terminated") when the partner took it and answered with a body that is not valid in its `Content-Encoding`, such as plain text under `gzip`, and a queue sent the message again. The message is now SENT. What could be decompressed of the answer is stored, often nothing, and a warning in the log names the message. A response transformer on such a destination now runs, with that text. A message of this kind that waits in a queue is sent once more after the upgrade, and then leaves it.
+An HTTP or FHIR destination made a message an ERROR ("terminated") when the partner took it and answered with a body that is not valid in its `Content-Encoding`, such as plain text under `gzip`, and a queue sent the message again. No queue sends it again now. It is still an ERROR, which says that the partner received it, and nothing of the answer is stored ([D-474](#an-http-or-fhir-destination-stores-a-whole-answer-or-none-of-it-d-474-561-577)).
 
 ## `routeMessage` throws for an error that the target's response mode hides (D-432, #512)
 
@@ -1074,6 +1074,10 @@ A message that has gone from channel to channel 25 times is not handed on again,
 ## Queue mode On Failure keeps the order (D-469, #568)
 
 With queue mode On Failure a new message now waits behind those on the queue, so one that keeps failing holds back all that follow it: set a retry count, or switch on **Skip Past a Failed Message**, which keeps no order.
+
+## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
+
+An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose compressed data is damaged, is not stored, and the message is an ERROR: final after a 2xx, retried after any other status. All HTTP and FHIR destinations now send the same way, so a failed send names its cause (`connect ECONNREFUSED ...`) in place of `fetch failed`. See [HTTP](../user/connector-reference.md#http).
 
 ## Standard upgrade (Docker)
 

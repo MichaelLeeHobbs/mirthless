@@ -12,3 +12,9 @@ export function nestedErrorMessages(err: Error): readonly string[] {
   }
   return [...new Set(reasons)].filter((r) => r !== err.message);
 }
+
+/** A host with several addresses fails with an AggregateError, whose own message is empty. */
+export function connectFailureText(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  return err.message || nestedErrorMessages(err).join('; ');
+}
