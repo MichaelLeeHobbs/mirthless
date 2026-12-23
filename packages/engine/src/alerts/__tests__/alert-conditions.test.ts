@@ -8,11 +8,13 @@ const MIN = 60_000;
 const CH = 'ch-001';
 
 const sent = vi.fn();
+const warn = vi.fn();
 let manager: AlertManager;
 
 beforeEach(() => {
   sent.mockReset().mockResolvedValue(undefined);
-  manager = new AlertManager({ logger: { warn: vi.fn() }, emailSender: sent });
+  warn.mockReset();
+  manager = new AlertManager({ logger: { warn }, emailSender: sent });
 });
 
 function alertOn(trigger: AlertTriggerInput, over: Partial<LoadedAlert> = {}): LoadedAlert {
@@ -152,13 +154,23 @@ describe('a queue alert (MON-ALT-06)', () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
-  it('leaves one that was changed while another was sent to the next check', async () => {
-    const second = alertOn(deep({ depth: { moreThan: 5, forMinutes: 10 } }), { id: 'a2' });
-    manager.loadAlerts([alertOn(deep()), second]);
+  it('sends the next while one is still being sent', async () => {
+    manager.loadAlerts([alertOn(deep()), alertOn(deep(), { id: 'a2' })]);
     await check(0, lis(50));
-    sent.mockImplementationOnce(() => { manager.loadAlerts([alertOn(deep()), { ...second, name: 'Renamed' }]); return Promise.resolve(); });
-    await check(10, lis(50));
-    expect(sent).toHaveBeenCalledTimes(1);
+    sent.mockReturnValue(new Promise(() => undefined));
+    void check(10, lis(50));
+    expect(sent).toHaveBeenCalledTimes(2);
+  });
+
+  it('says once that it can never fire when the channel does not have its destination, and again after that destination was there', async () => {
+    manager.loadAlerts([alertOn(deep({ destination: 2 }))]);
+    const archive: QueueReading = { metaDataId: 2, name: 'Archive', waiting: 0, oldestAgeMs: null };
+    await check(0, lis(50));
+    await check(1, lis(50));
+    expect(warn.mock.calls).toEqual([[expect.objectContaining({ alertId: 'a1', destination: 2 }), expect.stringContaining('never fires')]]);
+    await check(2, lis(50), archive);
+    await check(3, lis(50));
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 });
 

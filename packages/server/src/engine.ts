@@ -82,7 +82,7 @@ import {
   type SourceConnectorRuntime,
   type DestinationConnectorRuntime,
 } from '@galvanigraph/connectors';
-import { AUDIT_ACTION, EVENT_NAME, MESSAGE_STORAGE_MODE, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type ContentType, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, destinationTemplate, withScriptLogRun } from '@galvanigraph/core-models';
+import { AUDIT_ACTION, EVENT_NAME, isQueueCheckSeconds, MESSAGE_STORAGE_MODE, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type ContentType, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, destinationTemplate, withScriptLogRun } from '@galvanigraph/core-models';
 import { inputStates } from './services/input-state.js';
 import { MessageService, type StoredSourceState } from './services/message.service.js';
 import { RunsUnderWay, type MessageRun } from './lib/runs-under-way.js';
@@ -778,8 +778,6 @@ function whyQueueHeld(dest: ChannelDetail['destinations'][number] | undefined): 
 
 /** Of silence and of error rates. The queues have an interval of their own, a setting. */
 const ALERT_CHECK_INTERVAL_MS = 30_000;
-const QUEUE_CHECK_SETTING = 'alerts.queue_check_seconds';
-const QUEUE_CHECK_SECONDS = { min: 10, default: 30, max: 3_600 } as const;
 /** Besides what a start and a stop go through. */
 const SENDS_FROM_QUEUES: ReadonlySet<string> = new Set(['STARTED', 'PAUSED']);
 /** A read on a dead connection would keep every later change from the running channels. */
@@ -819,6 +817,8 @@ export class EngineManager {
   private readonly serverId: string;
   private alertTimer: ReturnType<typeof setInterval> | undefined;
   private queueTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The run of each channel, by its signal, whose queues were last checked. */
+  private readonly queuesCheckedIn = new WeakMap<DeployedChannel, AbortSignal>();
   /** Shared by every channel. */
   private globalMap: Promise<GlobalMapProxy> | undefined;
   private readonly deploying = new Set<string>();
@@ -1126,7 +1126,7 @@ export class EngineManager {
     // A Channel Writer's send runs the scripts of its target.
     const mayStopServer = ({ metaDataId, connectorType }: (typeof channel.destinations)[number]): boolean =>
       connectorType === 'JAVASCRIPT' || connectorType === 'CHANNEL' || transformsResponse.has(metaDataId);
-    // Of a message that was counted when it ran.
+    // Its message was counted when it ran, but for one that a crash ended before.
     const countLaterFailure = (): void => { alertManager.countOutcome({ messages: 0, failed: 1 }, Date.now()); };
     const queueConsumers: QueueConsumer[] = [];
     for (const dest of channel.destinations) {
@@ -1299,7 +1299,7 @@ export class EngineManager {
 
     this.runtimes.set(channel.id, { channelId: channel.id, runtime, config: channel, globalChannelMap: gcm, globalMapProxy: globalMapProxyInstance, configMap: maps.configMap, alertManager, queueConsumers, receiptQueue, scripts, processMessage, variablesUsed, missingInput, recoverOnce, resetClaimsOnce, activity });
     if (alertChanges !== this.alertChanges) void this.refreshAlerts();
-    this.alertTimer ??= setInterval(() => { void this.checkSilentChannels(); void this.checkErrorRates(); }, ALERT_CHECK_INTERVAL_MS).unref();
+    this.alertTimer ??= setInterval(() => { void this.checkSilentChannels(); this.checkErrorRates(); }, ALERT_CHECK_INTERVAL_MS).unref();
     this.queueTimer ??= this.queueCheckIn(QUEUE_CHECK_SECONDS.default * 1_000);
   }
 
@@ -1473,13 +1473,9 @@ export class EngineManager {
     }
   }
 
-  async checkErrorRates(now: number = Date.now()): Promise<void> {
+  checkErrorRates(now: number = Date.now()): void {
     for (const { channelId, alertManager } of this.runtimes.values()) {
-      try {
-        await alertManager.checkErrorRate(channelId, now);
-      } catch (err) {
-        logger.error({ ...errorInfo(err), channelId }, 'ERROR_RATE alert check failed');
-      }
+      this.sendInBackground(channelId, alertManager.checkErrorRate(channelId, now), 'ERROR_RATE alert check failed');
     }
   }
 
@@ -1494,11 +1490,7 @@ export class EngineManager {
   }
 
   async checkQueueDepths(now: number = Date.now()): Promise<void> {
-    const watched: DeployedChannel[] = [];
-    for (const deployed of this.runtimes.values()) {
-      if (!SENDS_FROM_QUEUES.has(deployed.runtime.getState())) deployed.alertManager.forgetQueues();
-      else if (deployed.alertManager.watchesQueues(deployed.channelId)) watched.push(deployed);
-    }
+    const watched = [...this.runtimes.values()].filter((deployed) => this.watchesQueuesNow(deployed));
     if (watched.length === 0) return;
     const queues = watched.flatMap(({ channelId, config: { destinations }, receiptQueue }) =>
       [...(receiptQueue === null ? [] : [0]), ...destinations.map((d) => d.metaDataId)].map((metaDataId) => ({ channelId, metaDataId })));
@@ -1512,12 +1504,18 @@ export class EngineManager {
       const readings = read.value.filter((q) => q.channelId === channelId).map(({ metaDataId, waiting, oldestAgeMs }) => ({
         metaDataId, waiting, oldestAgeMs, name: destinations.find((d) => d.metaDataId === metaDataId)?.name ?? 'Source',
       }));
-      try {
-        await alertManager.checkQueues(channelId, readings, now);
-      } catch (err) {
-        logger.error({ ...errorInfo(err), channelId }, 'QUEUE_DEPTH alert check failed');
-      }
+      this.sendInBackground(channelId, alertManager.checkQueues(channelId, readings, now), 'QUEUE_DEPTH alert check failed');
     }
+  }
+
+  /** A channel that was stopped since the last check begins again, also when it runs by now. */
+  private watchesQueuesNow(deployed: DeployedChannel): boolean {
+    const { runtime, alertManager, channelId } = deployed;
+    const { runSignal } = runtime;
+    const runs = SENDS_FROM_QUEUES.has(runtime.getState());
+    if (!runs || this.queuesCheckedIn.get(deployed) !== runSignal) alertManager.forgetQueues();
+    this.queuesCheckedIn.set(deployed, runSignal);
+    return runs && alertManager.watchesQueues(channelId);
   }
 
   /** Nothing works on the channel's messages. It reads STOPPED once its queues have ended, and what outlives a halt is in `working`. */
@@ -2115,14 +2113,17 @@ export class EngineManager {
 
   private alertRaiser(alertManager: AlertManager): AlertEventHandler {
     return (event) => {
-      const sending = alertManager.handleEvent(event)
-        .catch((error: unknown) => {
-          logger.error({ channelId: event.channelId, ...errorInfo(error) }, 'Alert handling failed');
-        })
-        .finally(() => { this.alertsUnderWay.delete(sending); });
-      this.alertsUnderWay.add(sending);
+      this.sendInBackground(event.channelId, alertManager.handleEvent(event), 'Alert handling failed');
       return Promise.resolve();
     };
+  }
+
+  /** A mail server that does not answer holds up no check, and a stop waits for the send. */
+  private sendInBackground(channelId: string, work: Promise<void>, failed: string): void {
+    const sending = work
+      .catch((error: unknown) => { logger.error({ channelId, ...errorInfo(error) }, failed); })
+      .finally(() => { this.alertsUnderWay.delete(sending); });
+    this.alertsUnderWay.add(sending);
   }
 
   async dispose(): Promise<void> {
@@ -2157,10 +2158,11 @@ function alertOnOutages(source: SourceConnectorRuntime, { channelId, runtime, ra
 
 /** Read at each check, so a change is in force from the next. Never rejects. */
 async function queueCheckMs(): Promise<number> {
-  const stored = await SettingsService.getStoredValues([QUEUE_CHECK_SETTING]);
-  const seconds = Number((stored.ok && stored.value.get(QUEUE_CHECK_SETTING)) || QUEUE_CHECK_SECONDS.default);
-  const { min, max } = QUEUE_CHECK_SECONDS;
-  return (Number.isFinite(seconds) ? Math.min(max, Math.max(min, seconds)) : QUEUE_CHECK_SECONDS.default) * 1_000;
+  const reading = SettingsService.getStoredValues([QUEUE_CHECK_SETTING]);
+  const stored = await settleWithin(reading, QUEUE_READ_MS) ? await reading : fail<never>(new Error(`No answer within ${String(QUEUE_READ_MS / 1_000)} s`));
+  if (!stored.ok) logger.error({ key: QUEUE_CHECK_SETTING, ...errorInfo(stored.error) }, `How often to check the queues could not be read: the next check is in ${String(QUEUE_CHECK_SECONDS.default)} s`);
+  const seconds = (stored.ok && stored.value.get(QUEUE_CHECK_SETTING)) || '';
+  return (isQueueCheckSeconds(seconds) ? Number(seconds) : QUEUE_CHECK_SECONDS.default) * 1_000;
 }
 
 /** An alert that names no channel is about every channel. */

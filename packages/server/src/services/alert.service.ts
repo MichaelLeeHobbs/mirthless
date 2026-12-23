@@ -5,7 +5,7 @@ import { ServiceError } from '../lib/service-error.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { db, type DbReader } from '../lib/db.js';
-import { alerts, alertChannels, alertActions } from '../db/schema/index.js';
+import { alerts, alertChannels, alertActions, channelConnectors } from '../db/schema/index.js';
 
 export interface AlertActionDetail {
   readonly id: string;
@@ -58,10 +58,14 @@ function serializeTrigger({ type: _type, ...settings }: AlertTriggerInput): stri
   return JSON.stringify(settings);
 }
 
-/** A destination's number means another destination in another channel. */
-function requireOneChannel(trigger: AlertTriggerInput, channelCount: number): void {
-  if (trigger.type !== 'QUEUE_DEPTH' || trigger.destination === null || channelCount === 1) return;
-  throw new ServiceError('INVALID_INPUT', 'An alert on the queue of one destination is for exactly one channel');
+/** A destination's number means another destination in another channel, and with a number that none has the alert never fires. */
+async function requireDestination(reader: DbReader, trigger: AlertTriggerInput, channelIds: readonly string[]): Promise<void> {
+  if (trigger.type !== 'QUEUE_DEPTH' || trigger.destination === null) return;
+  const [channelId, another] = channelIds;
+  if (channelId === undefined || another !== undefined) throw new ServiceError('INVALID_INPUT', 'An alert on the queue of one destination is for exactly one channel');
+  const [found] = await reader.select({ id: channelConnectors.id }).from(channelConnectors)
+    .where(and(eq(channelConnectors.channelId, channelId), eq(channelConnectors.metaDataId, trigger.destination)));
+  if (!found) throw new ServiceError('INVALID_INPUT', `The channel has no destination with the number ${String(trigger.destination)}: choose the destination again`);
 }
 
 async function fetchAlertDetail(alertId: string): Promise<AlertDetail> {
@@ -288,7 +292,7 @@ export class AlertService {
 
   static async create(input: CreateAlertInput, context?: AuditContext): Promise<Result<AlertDetail>> {
     return tryCatch(async () => {
-      requireOneChannel(input.trigger, input.channelIds.length);
+      await requireDestination(db, input.trigger, input.channelIds);
       const [existing] = await db
         .select({ id: alerts.id })
         .from(alerts)
@@ -421,7 +425,7 @@ export class AlertService {
         }
         if (input.trigger !== undefined || input.channelIds !== undefined) {
           const of = await tx.select({ id: alertChannels.channelId }).from(alertChannels).where(eq(alertChannels.alertId, id));
-          requireOneChannel(input.trigger ?? parseTrigger(existing.triggerType, existing.triggerScript), of.length);
+          await requireDestination(tx, input.trigger ?? parseTrigger(existing.triggerType, existing.triggerScript), of.map((c) => c.id));
         }
 
         if (input.actions !== undefined) {

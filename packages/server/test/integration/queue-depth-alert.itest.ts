@@ -2,7 +2,7 @@
 
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { CONTENT_TYPE, createChannelSchema, type AlertTriggerInput } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, createChannelSchema, type AlertTriggerInput, type CreateAlertInput } from '@galvanigraph/core-models';
 import type { ChannelDetail } from '../../src/services/channel.service.js';
 import { databaseDestination } from './_database-destination.js';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
@@ -88,14 +88,36 @@ describeIntegration('Alerts on queues and error rates (real Postgres)', () => {
     expect(unwrap(await mods.QueueManagerService.readQueues([{ channelId: a.id, metaDataId: 0 }]))).toMatchObject([{ waiting: 2 }]);
   });
 
-  async function watch(name: string, watched: string, target: string, trigger: AlertTriggerInput): Promise<void> {
-    const alert = unwrap(await alerts.create({
-      name: `itest-338-${name}-${randomUUID()}`, description: '', enabled: true, channelIds: [watched],
-      actions: [{ type: 'CHANNEL', channelId: target, recipients: [] }],
-      subjectTemplate: null, bodyTemplate: '${errorType}: ${errorMessage}', reAlertIntervalMs: null, maxAlerts: null, trigger,
-    }));
-    alertIds.push(alert.id);
+  const alertOn = (channelIds: string[], trigger: AlertTriggerInput, actions: CreateAlertInput['actions'] = []): CreateAlertInput => ({
+    name: `itest-338-${randomUUID()}`, description: '', enabled: true, channelIds, actions, trigger,
+    subjectTemplate: null, bodyTemplate: '${errorType}: ${errorMessage}', reAlertIntervalMs: null, maxAlerts: null,
+  });
+
+  async function watch(watched: string, target: string, trigger: AlertTriggerInput): Promise<void> {
+    alertIds.push(unwrap(await alerts.create(alertOn([watched], trigger, [{ type: 'CHANNEL', channelId: target, recipients: [] }]))).id);
   }
+
+  const deep = (destination: number | null, moreThan = 1): AlertTriggerInput => ({ type: 'QUEUE_DEPTH', depth: { moreThan, forMinutes: 5 }, oldestMinutes: null, destination });
+
+  it('takes an alert on the queue of one destination only for the one channel that has it', async () => {
+    const a = await channel('JAVASCRIPT', [lab('Lab')]);
+    const b = await channel('JAVASCRIPT', [lab('Lab'), lab('Archive')]);
+    const refused = async (channelIds: string[], destination: number): Promise<unknown> => {
+      const made = await alerts.create(alertOn(channelIds, deep(destination)));
+      if (made.ok) alertIds.push(made.value.id);
+      return made.error;
+    };
+    for (const [channelIds, destination] of [[[], 1], [[a.id, b.id], 1], [[a.id], 2]] as const) {
+      expect(await refused([...channelIds], destination)).toMatchObject({ code: 'INVALID_INPUT' });
+    }
+
+    const saved = unwrap(await alerts.create(alertOn([b.id], deep(2))));
+    alertIds.push(saved.id);
+    expect((await alerts.update(saved.id, { channelIds: [a.id], revision: saved.revision })).error).toMatchObject({ code: 'INVALID_INPUT' });
+    expect((await alerts.update(saved.id, { trigger: deep(3), revision: saved.revision })).error).toMatchObject({ code: 'INVALID_INPUT' });
+    expect(unwrap(await alerts.getById(saved.id))).toEqual(saved);
+    expect((await alerts.update(saved.id, { channelIds: [a.id], trigger: deep(1), revision: saved.revision })).ok).toBe(true);
+  });
 
   async function received(channelId: string): Promise<string[]> {
     const { rows } = await mods.pool.query<{ content: string }>(
@@ -115,28 +137,28 @@ describeIntegration('Alerts on queues and error rates (real Postgres)', () => {
     const failing = await channel('JAVASCRIPT', [databaseDestination('Lab', 'NEVER', NOWHERE)]);
     const givingUp = await channel('JAVASCRIPT', [{ ...databaseDestination('Lab', 'ALWAYS', NOWHERE), retryCount: 1 }]);
     const target = await channel('CHANNEL');
-    for (const { id } of [failing, givingUp]) await watch('rate', id, target.id, { type: 'ERROR_RATE', windowMinutes: 10, moreThan: 1, percent: null });
+    for (const { id } of [failing, givingUp]) await watch(id, target.id, { type: 'ERROR_RATE', windowMinutes: 10, moreThan: 1, percent: null });
     await run(target, failing, givingUp);
     const send = async (to: ChannelDetail): Promise<void> => { unwrap(await engine.getRuntime(to.id)!.processMessage('PHI')); };
 
     await send(failing);
     await send(givingUp);
-    await engine.checkErrorRates();
+    engine.checkErrorRates();
     expect(await received(target.id)).toEqual([]);
 
     await send(failing);
-    await engine.checkErrorRates();
+    engine.checkErrorRates();
     await expect.poll(() => received(target.id)).toEqual(['ERROR_RATE: 2 of 2 messages failed in the last 10 minutes']);
 
     await send(givingUp);
-    await expect.poll(async () => { await engine.checkErrorRates(); return received(target.id); })
+    await expect.poll(async () => { engine.checkErrorRates(); return received(target.id); })
       .toEqual(['ERROR_RATE: 2 of 2 messages failed in the last 10 minutes', 'ERROR_RATE: 2 of 2 messages failed in the last 10 minutes']);
   });
 
   it('tells once of a queue that stays too deep, and of the next time after it was empty', async () => {
     const watched = await channel('JAVASCRIPT', [lab('Lab'), lab('Archive')]);
     const target = await channel('CHANNEL');
-    await watch('depth', watched.id, target.id, { type: 'QUEUE_DEPTH', depth: { moreThan: 1, forMinutes: 5 }, oldestMinutes: null, destination: 1 });
+    await watch(watched.id, target.id, deep(1));
     await run(target, watched);
     await queued(watched.id, 1, 20);
     await queued(watched.id, 1, 5);
@@ -157,6 +179,36 @@ describeIntegration('Alerts on queues and error rates (real Postgres)', () => {
     await mods.pool.query(`UPDATE connector_messages SET status = 'QUEUED' WHERE channel_id = $1 AND meta_data_id = 1`, [watched.id]);
     await after(32);
     await after(37);
+    await expect.poll(() => received(target.id)).toEqual([text, text]);
+  });
+
+  it('tells once of a destination that is down, and again of the next time after its queue was empty', async () => {
+    const table = `itest_338_${randomUUID().replaceAll('-', '')}`;
+    const watched = await channel('JAVASCRIPT', [{ ...databaseDestination('Lab', 'ALWAYS', `INSERT INTO ${table} VALUES (1)`), retryCount: 0, retryIntervalMs: 200 }]);
+    const target = await channel('CHANNEL');
+    await watch(watched.id, target.id, deep(null));
+    await run(target, watched);
+    const start = Date.now();
+    const after = (minutes: number): Promise<void> => engine.checkQueueDepths(start + minutes * MINUTE_MS);
+    const sendTwo = async (): Promise<void> => { for (let i = 0; i < 2; i += 1) unwrap(await engine.getRuntime(watched.id)!.processMessage('PHI')); };
+    const text = expect.stringMatching(/^QUEUE_DEPTH: 2 messages are queued: 2 for Lab\./);
+
+    await sendTwo();
+    await after(0);
+    await after(5);
+    await after(30);
+    await expect.poll(() => received(target.id)).toEqual([text]);
+
+    await mods.pool.query(`CREATE TABLE ${table} (n int)`);
+    try {
+      await expect.poll(async () => unwrap(await mods.QueueManagerService.readQueues([{ channelId: watched.id, metaDataId: 1 }]))[0]?.waiting).toBe(0);
+      await after(31);
+    } finally {
+      await mods.pool.query(`DROP TABLE ${table}`);
+    }
+    await sendTwo();
+    await after(60);
+    await after(65);
     await expect.poll(() => received(target.id)).toEqual([text, text]);
   });
 });

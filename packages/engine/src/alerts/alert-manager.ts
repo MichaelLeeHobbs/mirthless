@@ -23,6 +23,8 @@ export class AlertManager {
   private readonly queueWatches = new Map<string, QueueWatch>();
   /** Queue and error rate alerts whose condition still holds since they were sent. */
   private readonly toldOf = new Set<string>();
+  /** Queue alerts whose destination was missing at the last check. */
+  private readonly deadQueues = new Set<string>();
   private readonly outcomes = new OutcomeWindow();
   private deps: ActionDispatcherDeps;
 
@@ -113,15 +115,29 @@ export class AlertManager {
     return this.alerts.some((alert) => alert.enabled && alert.trigger.type === 'QUEUE_DEPTH' && coversChannel(alert, channelId));
   }
 
+  /** `readings` holds every queue of the channel, the empty ones too. Each alert is judged before any is sent. */
   async checkQueues(channelId: string, readings: readonly QueueReading[], now: number): Promise<void> {
-    for (const alert of this.alerts) {
-      if (!alert.enabled || alert.trigger.type !== 'QUEUE_DEPTH' || !coversChannel(alert, channelId)) continue;
+    await Promise.all(this.alerts.map((alert) => {
+      if (!alert.enabled || alert.trigger.type !== 'QUEUE_DEPTH' || !coversChannel(alert, channelId)) return undefined;
+      this.warnOfDeadQueue(alert, alert.trigger.destination, readings);
       const { watch, problem } = judgeQueues(alert.trigger, readings, this.queueWatches.get(alert.id) ?? NOT_WATCHED, now);
-      // Changed or removed while one before it was being sent: the next check takes it as it is now.
-      if (!this.alerts.includes(alert)) continue;
       this.queueWatches.set(alert.id, watch);
-      await this.tellOnce(alert, { channelId, errorTypes: ['QUEUE_DEPTH'], timestamp: now }, problem);
+      return this.tellOnce(alert, { channelId, errorTypes: ['QUEUE_DEPTH'], timestamp: now }, problem);
+    }));
+  }
+
+  /** No reading looks like an empty queue. A destination that is added again has another number. */
+  private warnOfDeadQueue(alert: LoadedAlert, destination: number | null, readings: readonly QueueReading[]): void {
+    if (destination === null || readings.some((r) => r.metaDataId === destination)) {
+      this.deadQueues.delete(alert.id);
+      return;
     }
+    if (this.deadQueues.has(alert.id)) return;
+    this.deadQueues.add(alert.id);
+    this.deps.logger.warn(
+      { alertId: alert.id, alertName: alert.name, channelName: this.deps.channelName, destination },
+      `Alert "${alert.name}" never fires: the channel does not have the destination it watches`,
+    );
   }
 
   /** The queues do not send, so what waits on them is no news. A start gets the full time again. */
@@ -135,13 +151,11 @@ export class AlertManager {
   }
 
   async checkErrorRate(channelId: string, now: number): Promise<void> {
-    for (const alert of this.alerts) {
-      if (!alert.enabled || alert.trigger.type !== 'ERROR_RATE' || !coversChannel(alert, channelId)) continue;
-      // As in checkQueues.
-      if (!this.alerts.includes(alert)) continue;
+    await Promise.all(this.alerts.map((alert) => {
+      if (!alert.enabled || alert.trigger.type !== 'ERROR_RATE' || !coversChannel(alert, channelId)) return undefined;
       const problem = judgeErrorRate(alert.trigger, this.outcomes.since(now - alert.trigger.windowMinutes * MINUTE_MS));
-      await this.tellOnce(alert, { channelId, errorTypes: ['ERROR_RATE'], timestamp: now }, problem);
-    }
+      return this.tellOnce(alert, { channelId, errorTypes: ['ERROR_RATE'], timestamp: now }, problem);
+    }));
   }
 
   /** Once for as long as there is a problem, and then per reAlertIntervalMs, if set. */
@@ -161,6 +175,7 @@ export class AlertManager {
     this.throttleState.delete(alertId);
     this.silenceAlertedFor.delete(alertId);
     this.queueWatches.delete(alertId);
+    this.deadQueues.delete(alertId);
     this.toldOf.delete(alertId);
   }
 

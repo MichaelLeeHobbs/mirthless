@@ -11,6 +11,7 @@ const SHARED_HELPERS = [
   { names: 'errorMessage|errorCode', home: 'packages/server/src/lib/controller-helpers.ts (errorResponse(error).message or .code) on the server, packages/web/src/lib/error-message.ts (errorMessage) in web' },
   { names: 'pgCode|uniqueConstraint', home: 'packages/server/src/lib/pg-error.ts' },
   { names: 'foundOrThrow', home: 'packages/server/src/lib/service-error.ts' },
+  { names: 'plural', home: '@galvanigraph/core-util (plural.ts)' },
   { names: 'escapeCsvField', home: '@galvanigraph/core-util (csv.ts)' },
   { names: 'saveFile|saveBlob|downloadText|downloadBlob|triggerDownload', home: 'packages/web/src/lib/download.ts' },
   { names: 'hashToken|matchesTokenHash|hashSecret|hashApiKey', home: 'packages/server/src/lib/token-hash.ts' },

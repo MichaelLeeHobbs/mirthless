@@ -1,6 +1,7 @@
 // What a queue or an error rate must come to for its alert, and how the alert says it.
 
 import type { AlertTriggerInput } from '@galvanigraph/core-models';
+import { plural } from '@galvanigraph/core-util';
 import type { Outcomes } from './outcome-window.js';
 
 export type QueueDepthTrigger = Extract<AlertTriggerInput, { type: 'QUEUE_DEPTH' }>;
@@ -25,8 +26,6 @@ export const NOT_WATCHED: QueueWatch = { nonEmptySince: null, aboveSince: null }
 
 const MINUTE_MS = 60_000;
 
-const counted = (n: number, noun: string): string => `${String(n)} ${noun}${n === 1 ? '' : 's'}`;
-
 function queuesOf(trigger: QueueDepthTrigger, readings: readonly QueueReading[]): { readonly queues: readonly QueueReading[]; readonly total: number; readonly oldestAgeMs: number } {
   const queues = readings.filter((r) => r.waiting > 0 && (trigger.destination === null || r.metaDataId === trigger.destination));
   return {
@@ -39,7 +38,7 @@ function queuesOf(trigger: QueueDepthTrigger, readings: readonly QueueReading[])
 function queueText(queues: readonly QueueReading[], total: number, oldestAgeMs: number): string {
   const each = [...queues].sort((a, b) => b.waiting - a.waiting)
     .map((r) => (r.metaDataId === 0 ? `${String(r.waiting)} not processed yet` : `${String(r.waiting)} for ${r.name}`));
-  return `${counted(total, 'message')} ${total === 1 ? 'is' : 'are'} queued: ${each.join(', ')}. The oldest was received ${counted(Math.floor(oldestAgeMs / MINUTE_MS), 'minute')} ago`;
+  return `${plural(total, 'message')} ${total === 1 ? 'is' : 'are'} queued: ${each.join(', ')}. The oldest was received ${plural(Math.floor(oldestAgeMs / MINUTE_MS), 'minute')} ago`;
 }
 
 export interface QueueVerdict {
@@ -70,5 +69,5 @@ export function judgeErrorRate(trigger: ErrorRateTrigger, { messages, failed }: 
   if (!tooMany && !tooLarge) return null;
   // A queue can give up now on messages that ran before the window.
   const of = failed > messages ? '' : ` of ${String(messages)}`;
-  return `${String(failed)}${of} message${(of === '' ? failed : messages) === 1 ? '' : 's'} failed in the last ${counted(windowMinutes, 'minute')}`;
+  return `${String(failed)}${of} message${(of === '' ? failed : messages) === 1 ? '' : 's'} failed in the last ${plural(windowMinutes, 'minute')}`;
 }

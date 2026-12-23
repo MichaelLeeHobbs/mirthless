@@ -189,6 +189,15 @@ export const CODE_TEMPLATE_CONTEXT = {
 export type CodeTemplateContext =
   (typeof CODE_TEMPLATE_CONTEXT)[keyof typeof CODE_TEMPLATE_CONTEXT];
 
+/** The setting for how often the message queues are read for the alerts on them, and what it may be. */
+export const QUEUE_CHECK_SETTING = 'alerts.queue_check_seconds';
+export const QUEUE_CHECK_SECONDS = { min: 10, default: 30, max: 3_600 } as const;
+
+export function isQueueCheckSeconds(value: string): boolean {
+  const seconds = Number(value);
+  return Number.isInteger(seconds) && seconds >= QUEUE_CHECK_SECONDS.min && seconds <= QUEUE_CHECK_SECONDS.max;
+}
+
 /**
  * Placeholders an alert's subject and body templates may use, written `${name}`.
  * The engine substitutes exactly these and the editor lists exactly these.

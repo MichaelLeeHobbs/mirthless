@@ -1,5 +1,6 @@
 // Inserted only where the key is missing, so a changed default reaches no existing install.
 
+import { QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING } from '@galvanigraph/core-models';
 import type { NewSystemSetting } from '../schema/index.js';
 
 export const defaultSettings: readonly NewSystemSetting[] = [
@@ -95,11 +96,11 @@ export const defaultSettings: readonly NewSystemSetting[] = [
     description: 'Write what channel scripts log to the server log (the text can hold PHI)',
   },
   {
-    key: 'alerts.queue_check_seconds',
-    value: '30',
+    key: QUEUE_CHECK_SETTING,
+    value: String(QUEUE_CHECK_SECONDS.default),
     type: 'number',
     category: 'alerts',
-    description: 'Seconds between two checks of the message queues for alerts on queue depth (10 to 3600)',
+    description: `Seconds between two checks of the message queues for alerts on queue depth (${String(QUEUE_CHECK_SECONDS.min)} to ${String(QUEUE_CHECK_SECONDS.max)})`,
   },
   // Audit log (D-312). drop_expired_audit_partitions() reads it and never keeps less than 6.
   {

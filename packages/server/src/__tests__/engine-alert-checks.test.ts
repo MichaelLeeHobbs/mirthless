@@ -3,7 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EngineManager, type DeployedChannel } from '../engine.js';
 import { logger } from '../lib/logger.js';
-import { QueueManagerService } from '../services/queue-manager.service.js';
+import { QUEUE_READ_MS, QueueManagerService } from '../services/queue-manager.service.js';
+import { SettingsService } from '../services/settings.service.js';
 
 const NOW = 5_000;
 
@@ -20,14 +21,17 @@ function deploy(engine: EngineManager, channelId: string, { state = 'STARTED', w
     watchesQueues: vi.fn().mockReturnValue(watches),
     forgetQueues: vi.fn(),
   };
+  const runtime = { getState: () => state, runSignal: new AbortController().signal };
   const deployed = {
-    channelId, alertManager, runtime: { getState: () => state },
+    channelId, alertManager, runtime,
     receiptQueue: onReceipt ? {} : null,
     config: { destinations: [{ metaDataId: 1, name: 'Lab' }, { metaDataId: 3, name: 'Archive' }] },
   } as unknown as DeployedChannel;
   (engine as unknown as { runtimes: Map<string, DeployedChannel> }).runtimes.set(channelId, deployed);
-  return alertManager;
+  return { ...alertManager, runtime };
 }
+
+const never = (): Promise<never> => new Promise(() => undefined);
 
 describe('the alert checks of the running channels', () => {
   const readQueues = vi.spyOn(QueueManagerService, 'readQueues');
@@ -47,10 +51,10 @@ describe('the alert checks of the running channels', () => {
     failing.checkErrorRate.mockRejectedValueOnce(new Error('smtp down'));
     const next = deploy(engine, 'b');
 
-    await engine.checkErrorRates(NOW);
+    engine.checkErrorRates(NOW);
 
     expect(next.checkErrorRate).toHaveBeenCalledWith('b', NOW);
-    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String));
+    await vi.waitFor(() => { expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String)); });
   });
 
   it('reads the queues of the channels with an alert on them, once for all, and gives each channel its own by name', async () => {
@@ -83,15 +87,41 @@ describe('the alert checks of the running channels', () => {
 
   it.each([['STOPPED', false], ['STARTING', false], ['PAUSED', true]])('a channel that is %s has its queues watched: %s', async (state, watched) => {
     const channel = deploy(engine, 'a', { state });
+    await engine.checkQueueDepths(NOW);
+    channel.forgetQueues.mockClear();
 
     await engine.checkQueueDepths(NOW);
 
-    expect(channel.checkQueues).toHaveBeenCalledTimes(watched ? 1 : 0);
+    expect(channel.checkQueues).toHaveBeenCalledTimes(watched ? 2 : 0);
     expect(channel.forgetQueues).toHaveBeenCalledTimes(watched ? 0 : 1);
+  });
+
+  it('begins again for a channel that was stopped and started between two checks', async () => {
+    const channel = deploy(engine, 'a');
+    await engine.checkQueueDepths(NOW);
+    channel.forgetQueues.mockClear();
+    channel.runtime.runSignal = new AbortController().signal;
+
+    await engine.checkQueueDepths(NOW);
+
+    expect(channel.forgetQueues).toHaveBeenCalledTimes(1);
+    expect(channel.forgetQueues.mock.invocationCallOrder[0]).toBeLessThan(channel.checkQueues.mock.invocationCallOrder[1]!);
+  });
+
+  it('checks every channel while the alert of one is still being sent', async () => {
+    deploy(engine, 'a').checkQueues.mockImplementation(never);
+    const next = deploy(engine, 'b');
+
+    await engine.checkQueueDepths(NOW);
+
+    expect(next.checkQueues).toHaveBeenCalled();
   });
 
   it('takes a failed read for no reading, never for empty queues, and logs it', async () => {
     const channel = deploy(engine, 'a');
+    await engine.checkQueueDepths(NOW);
+    channel.forgetQueues.mockClear();
+    channel.checkQueues.mockClear();
     readQueues.mockResolvedValue({ ok: false, value: null, error: new Error('connection lost') } as never);
 
     await engine.checkQueueDepths(NOW);
@@ -109,6 +139,60 @@ describe('the alert checks of the running channels', () => {
     await engine.checkQueueDepths(NOW);
 
     expect(next.checkQueues).toHaveBeenCalled();
-    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String));
+    await vi.waitFor(() => { expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String)); });
+  });
+
+  describe('the time between two checks of the queues', () => {
+    const SECOND = 1_000;
+    const readSetting = vi.spyOn(SettingsService, 'getStoredValues');
+    const setTo = (value: string): void => { readSetting.mockResolvedValue({ ok: true, error: null, value: new Map([['alerts.queue_check_seconds', value]]) }); };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      deploy(engine, 'a');
+      const timers = engine as unknown as { queueTimer: unknown; queueCheckIn: (ms: number) => unknown };
+      timers.queueTimer = timers.queueCheckIn(30 * SECOND);
+    });
+
+    afterEach(async () => {
+      await engine.dispose();
+      vi.useRealTimers();
+    });
+
+    it('is the setting, as it is at each check', async () => {
+      setTo('60');
+      await vi.advanceTimersByTimeAsync(30 * SECOND);
+      expect(readQueues).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(59 * SECOND);
+      expect(readQueues).toHaveBeenCalledTimes(1);
+      setTo('10');
+      await vi.advanceTimersByTimeAsync(SECOND);
+      expect(readQueues).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(10 * SECOND);
+      expect(readQueues).toHaveBeenCalledTimes(3);
+    });
+
+    it.each(['5', '3601', 'soon'])('is 30 seconds when the setting says %s', async (value) => {
+      setTo(value);
+      await vi.advanceTimersByTimeAsync(30 * SECOND);
+      await vi.advanceTimersByTimeAsync(29 * SECOND);
+      expect(readQueues).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(SECOND);
+      expect(readQueues).toHaveBeenCalledTimes(2);
+    });
+
+    it('is 30 seconds after a read of the setting that never ends, which it logs', async () => {
+      readSetting.mockImplementation(never);
+      await vi.advanceTimersByTimeAsync(30 * SECOND + QUEUE_READ_MS + 30 * SECOND);
+      expect(readQueues).toHaveBeenCalledTimes(2);
+      expect(logged).toHaveBeenCalledWith(expect.objectContaining({ key: 'alerts.queue_check_seconds' }), expect.any(String));
+    });
+
+    it('ends with the engine', async () => {
+      setTo('10');
+      await engine.dispose();
+      await vi.advanceTimersByTimeAsync(120 * SECOND);
+      expect(readQueues).not.toHaveBeenCalled();
+    });
   });
 });
