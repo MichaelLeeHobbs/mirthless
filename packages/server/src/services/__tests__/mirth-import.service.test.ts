@@ -551,6 +551,13 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     expect(warning).not.toContain("'message' variable");
   });
 
+  /** The warnings for a channel in which one script is this one. */
+  function scriptWarnings(code: string): string {
+    const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace(/<script>[^<]*channelMap\.put[^<]*<\/script>/, () => `<script>${code.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</script>`));
+    if (!result.ok) throw result.error;
+    return result.value.warnings.join('\n');
+  }
+
   it.each([
     ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", true],
     ["channelMap.where = connectorMap.get('responseHeaders').get('Location').get(0);", true],
@@ -558,9 +565,16 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     ["var where = $('responseHeaders').get('Location');", true],
     ["$c('responseHeaders', { Location: '/orders/7' });", false],
   ])('says where a script finds the status and headers of an HTTP answer: %s (#342)', (code, says) => {
-    const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace(/<script>[^<]*channelMap\.put[^<]*<\/script>/, () => `<script>${code.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</script>`));
-    if (!result.ok) throw result.error;
-    expect(result.value.warnings.some((w) => w.includes("$r('<destination>').statusCode"))).toBe(says);
+    expect(scriptWarnings(code).includes("$r('<destination>').statusCode")).toBe(says);
+  });
+
+  it.each([
+    ["var ids = $s('parameters').getParameterList('id');", true],
+    ["var key = sourceMap.get('headers').getHeader('X-Key');", true],
+    ["if ($('parameters').contains('id')) return true;", true],
+    ["$c('parameters', { id: 7 });", false],
+  ])('says where a script finds the headers and parameters of an HTTP request: %s (#342)', (code, says) => {
+    expect(scriptWarnings(code).includes('sourceMap.queryString')).toBe(says);
   });
 
   it('says so for a JavaScript step that holds what Mirth made of a Message Builder step', () => {

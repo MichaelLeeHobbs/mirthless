@@ -6,6 +6,7 @@ import { DEFAULT_MAX_BODY_BYTES, HTTP_SOURCE_METHODS, type QueueCharset } from '
 import type { DispatchResult, SourceConnectorRuntime, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure } from '../base.js';
 import type { TlsServerOptions } from '../tls.js';
+import { oneOrList, requestHeaders } from '../http-headers.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { Decompressor } from './decompression.js';
 import { HttpListener, type Exchange } from './http-listener.js';
@@ -58,18 +59,16 @@ export interface HttpReceiverConfig extends ReplyConfig {
 /** How long a sender still sending has to read its answer before the connection is closed. */
 const LINGER_MS = 2_000;
 
-const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set(['authorization', 'proxy-authorization', 'cookie', 'x-api-key']);
-
-/**
- * The source map is stored with the message and shown in the message browser. The
- * header name is kept so a script can still tell that a credential was sent.
- */
-function withoutCredentials(headers: http.IncomingHttpHeaders): Record<string, string | string[] | undefined> {
-  const safe: Record<string, string | string[] | undefined> = {};
-  for (const [name, value] of Object.entries(headers)) {
-    safe[name] = CREDENTIAL_HEADERS.has(name) ? '[redacted]' : value;
+/** Not through URL, which throws on a malformed Host header or a target such as //. */
+function queryValues(target: string): Readonly<Record<string, string | readonly string[]>> {
+  const values = new Map<string, string[]>();
+  for (const [name, value] of new URLSearchParams(target)) {
+    const all = values.get(name);
+    if (all) all.push(value);
+    else values.set(name, [value]);
   }
-  return safe;
+  // Assigned key by key, a parameter named __proto__ would be dropped.
+  return Object.fromEntries([...values].map(([name, all]) => [name, oneOrList(all)]));
 }
 
 /** What the scripts of the message left in its maps comes before what the request said. */
@@ -311,10 +310,6 @@ export class HttpReceiver implements SourceConnectorRuntime {
   }
 
   private buildRawMessage(req: http.IncomingMessage, body: string, reqPath: string): RawMessage {
-    // Not through URL, which throws on a malformed Host header or a target such as //.
-    const query = new URLSearchParams((req.url ?? '/').slice(reqPath.length));
-    // Assigned key by key, a parameter named __proto__ would be dropped.
-    const queryString: Readonly<Record<string, string>> = Object.fromEntries(query);
     return {
       content: body,
       sourceMap: {
@@ -322,8 +317,8 @@ export class HttpReceiver implements SourceConnectorRuntime {
         method: req.method,
         path: reqPath,
         contextPath: reqPath,
-        headers: withoutCredentials(req.headers),
-        queryString,
+        headers: requestHeaders(req),
+        queryString: queryValues((req.url ?? '/').slice(reqPath.length)),
         contentType: req.headers['content-type'],
       },
     };

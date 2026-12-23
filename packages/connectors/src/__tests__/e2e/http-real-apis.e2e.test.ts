@@ -92,6 +92,17 @@ describe('an HTTP source', () => {
     expect(answer.headers.has('x-order')).toBe(false);
   });
 
+  it('CONN-HTTP-10: gives scripts each value of a repeated parameter and header, and reads one that came once the same way', async () => {
+    const sink = new CaptureDestination();
+    const url = await listen({
+      transformer: "const { queryString, headers } = sourceMap; return [queryString.code].flat().join('+') + ' ' + [queryString.patient].flat().join('+') + ' ' + headers['x-route'];",
+      destinations: [{ metaDataId: 1, name: 'Orders', connector: sink }],
+    });
+
+    expect((await fetch(`${url}?code=B&code=A&patient=7`, { method: 'POST', headers: { 'X-Route': 'lab' }, body: 'x' })).status).toBe(200);
+    expect(sink.lastContent()).toBe('B+A 7 lab');
+  });
+
   it('CONN-HTTP-08: takes the methods it is set to, tells the scripts which, and refuses the others', async () => {
     const sink = new CaptureDestination();
     const url = await listen({ transformer: "return sourceMap.method + ' ' + sourceMap.path;", destinations: [{ metaDataId: 1, name: 'Orders', connector: sink }] },

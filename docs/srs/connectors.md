@@ -139,6 +139,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-HTTP-07 | An HTTP destination shall let a channel name further status codes, other than redirects, that count as sent, for example the one its partner answers when it already has the message. | P2 | Test | Proposed |
 | CONN-HTTP-08 | One HTTP source shall accept a chosen set of methods on its port, and tell the channel which one each request used. | P2 | Test | Proposed |
 | CONN-HTTP-09 | A channel script shall be able to set the status code and headers of the HTTP source's answer to the request it is processing, but no value it sets shall start another header or another answer, and no request whose message failed, as the response mode counts it, shall be answered with a status below 400. | P2 | Test | Proposed |
+| CONN-HTTP-10 | The HTTP source shall give the scripts every value of a request header or a query parameter that comes more than once, in the order they came. | P2 | Test | Proposed |
 
 - CONN-HTTP-01: source: docs/user/connector-reference.md "HTTP: what it does", `matchSubpaths`; D-243, D-583.
 - CONN-HTTP-02: source: D-334, #335; docs/user/connector-reference.md "HTTP: what it does". That page also limits what decompression may use across requests; CONN-SRC-11 holds the size limit.
@@ -149,6 +150,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-HTTP-07: source: D-582, #342 step 1; ROADMAP V11. D-227 keeps redirects out of the list.
 - CONN-HTTP-08: source: #342 step 2, D-583; docs/user/connector-reference.md `method`.
 - CONN-HTTP-09: source: #342 step 2, D-583. A channel that answers on receipt has run no script by then, and refuses to deploy when its answer needs one.
+- CONN-HTTP-10: source: #342 step 3, D-584. CONN-HTTP-04 comes first: a credential has no value there.
 
 ## Files, local and shared rules (FILE)
 
