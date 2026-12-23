@@ -15,6 +15,7 @@ import {
   type LedgerStorage,
 } from '../quarantine-ledger.js';
 import { isTempFileName } from '../temp-file.js';
+import { retryWhileInUse } from '../file-in-use.js';
 import { PollBackoff } from '../retry-wait.js';
 import { moveWithoutReplacing } from './file-move.js';
 import { resolveWithinRoots, type FileRoots } from './file-roots.js';
@@ -34,7 +35,8 @@ const FILE_POST_ACTION = {
 } as const;
 type FilePostAction = typeof FILE_POST_ACTION[keyof typeof FILE_POST_ACTION];
 
-const LOCAL_LEDGER_STORAGE: LedgerStorage = {
+/** `halted` ends the wait for a file in use, so that the ledger is written before a redeploy after the halt reads it. */
+const localLedgerStorage = (halted: () => AbortSignal): LedgerStorage => ({
   async read(ledgerPath: string): Promise<string | null> {
     try {
       return await fs.readFile(ledgerPath, { encoding: 'utf8' });
@@ -46,7 +48,23 @@ const LOCAL_LEDGER_STORAGE: LedgerStorage = {
   async write(ledgerPath: string, text: string): Promise<void> {
     await fs.writeFile(ledgerPath, text, { encoding: 'utf8' });
   },
-};
+  async writeNew(filePath: string, text: string): Promise<boolean> {
+    try {
+      await fs.writeFile(filePath, text, { encoding: 'utf8' });
+      return true;
+    } catch (err) {
+      if (err instanceof Error && 'syscall' in err && err.syscall === 'open') return false;
+      throw err;
+    }
+  },
+  async replace(from: string, to: string): Promise<boolean> {
+    await retryWhileInUse(() => fs.rename(from, to), halted());
+    return true;
+  },
+  async remove(filePath: string): Promise<void> {
+    await retryWhileInUse(() => fs.rm(filePath, { force: true }), halted());
+  },
+});
 
 export interface FileReceiverConfig {
   readonly directory: string;
@@ -137,13 +155,15 @@ export class FileReceiver implements SourceConnectorRuntime {
    */
   private readonly quarantine: QuarantineLedger;
   private ledgerRead = false;
+  /** A listing of this start succeeded. */
+  private listed = false;
 
   constructor(config: FileReceiverConfig, logger?: ConnectorLogger) {
     this.config = config;
     this.logger = logger ?? createConnectorLogger('FILE');
     this.backoff = new PollBackoff(config.pollingIntervalMs);
     this.quarantine = new QuarantineLedger(
-      LOCAL_LEDGER_STORAGE, path.join(config.directory, QUARANTINE_LEDGER_NAME), this.logger,
+      localLedgerStorage(() => this.halting.signal), path.join(config.directory, QUARANTINE_LEDGER_NAME), this.logger,
     );
   }
 
@@ -188,6 +208,7 @@ export class FileReceiver implements SourceConnectorRuntime {
       this.running = true;
       this.halting = new AbortController();
       this.ledgerRead = false;
+      this.listed = false;
       this.backoff.worked();
       void this.checkDirectory();
       this.pollTimer = setInterval(() => {
@@ -226,7 +247,7 @@ export class FileReceiver implements SourceConnectorRuntime {
   private async checkDirectory(): Promise<void> {
     const found = await tryCatch(async () => fs.access(await resolveWithinRoots(this.config.directory, this.config.roots)));
     // A listing that succeeded meanwhile knows better.
-    if (found.ok || !this.running || this.ledgerRead) return;
+    if (found.ok || !this.running || this.listed) return;
     this.logger.error({ ...errorInfo(found.error), directory: this.config.directory }, 'The directory of the File source cannot be read; trying again at each poll');
     this.reportHealth(found.error);
   }
@@ -237,13 +258,10 @@ export class FileReceiver implements SourceConnectorRuntime {
     try {
       this.listingSince = Date.now();
       this.lateListingLogged = false;
-      // Until a listing after it succeeds: a share that is away hides the ledger, and its files would be sent again.
-      if (!this.ledgerRead) {
-        // The pre-rename ledgers too, so files quarantined before the rename are still skipped.
-        await this.quarantine.load(QUARANTINE_LEDGER_NAMES.map((name) => path.join(this.config.directory, name)));
-      }
-      const entries = await this.listMatchingFiles();
-      this.ledgerRead = true;
+      const { names, entries } = await this.listFiles();
+      this.listed = true;
+      // After the listing, and until it is found or the folder shows a file: a share that is not mounted yet looks empty, and would hide both.
+      this.ledgerRead ||= await this.loadLedger(names) || entries.length > 0;
       this.listingSince = null;
       this.backoff.worked();
       this.reportHealth(null);
@@ -286,11 +304,18 @@ export class FileReceiver implements SourceConnectorRuntime {
     if (this.running) this.health(failure);
   }
 
+  private async loadLedger(names: ReadonlySet<string>): Promise<boolean> {
+    const inFolder = (name: string): string => path.join(this.config.directory, name);
+    // The pre-rename ledgers too, so files quarantined before the rename are still skipped.
+    return this.quarantine.load(QUARANTINE_LEDGER_NAMES.map(inFolder), new Set([...names].map(inFolder)));
+  }
+
   /**
+   * Every name in the folder, and the files to take.
    * Checks the roots every poll: the directory may have become a symlink since deploy.
    * Symlinked files are skipped (`isFile` is false for a link).
    */
-  private async listMatchingFiles(): Promise<readonly FileEntry[]> {
+  private async listFiles(): Promise<{ readonly names: ReadonlySet<string>; readonly entries: readonly FileEntry[] }> {
     const directory = await resolveWithinRoots(this.config.directory, this.config.roots);
     const dirEntries = await fs.readdir(directory, { withFileTypes: true });
     this.listingSince = Date.now();
@@ -319,7 +344,7 @@ export class FileReceiver implements SourceConnectorRuntime {
       this.logger.error({ ...errorInfo(failure), files: unseen.length, file: unseen[0] }, 'Files could not be looked at; skipping them this poll');
       if (seen === 0) throw failure;
     }
-    return results;
+    return { names: listed, entries: results };
   }
 
   private minAgeMs(): number | null {

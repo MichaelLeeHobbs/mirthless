@@ -72,10 +72,18 @@ function makeDispatcher(
   });
 }
 
-/** The bytes, or the text for a caller that names an encoding, as the ledger's read does. */
+/** There is no ledger. */
 function everyFileHolds(text: string): void {
-  mockReadFile.mockImplementation(((_path: string, options?: { encoding?: string }) =>
-    Promise.resolve(options?.encoding === undefined ? Buffer.from(text) : text)) as never);
+  mockReadFile.mockImplementation((async (file: string) => {
+    if (file.endsWith('.json')) throw enoent();
+    return Buffer.from(text);
+  }) as never);
+}
+
+/** What was put in the ledger's place, from the temporary files it was written to. */
+function ledgersWritten(): string[] {
+  const put = mockRename.mock.calls.filter(([, to]) => String(to).endsWith(QUARANTINE_LEDGER)).map(([from]) => from);
+  return put.map((from) => String(mockWriteFile.mock.calls.find(([file]) => file === from)![1]));
 }
 
 function makeDirent(name: string, isFile = true): { name: string; isFile: () => boolean } {
@@ -241,7 +249,7 @@ describe('FileReceiver', () => {
 
       expect(mockMkdir).not.toHaveBeenCalled();
       expect(mockLink).not.toHaveBeenCalled();
-      expect(mockRename).not.toHaveBeenCalled();
+      expect(mockRename.mock.calls.filter(([from]) => String(from).endsWith('file.hl7'))).toEqual([]);
     });
   });
 
@@ -846,11 +854,7 @@ describe('FileReceiver', () => {
       await receiver.onStart();
       await vi.advanceTimersByTimeAsync(5_000);
 
-      const writeCall = mockWriteFile.mock.calls.find(
-        (c) => typeof c[0] === 'string' && (c[0] as string).endsWith(QUARANTINE_LEDGER),
-      );
-      expect(writeCall).toBeDefined();
-      expect(String(writeCall![1])).toContain('a.hl7:');
+      expect(ledgersWritten()).toEqual([`["a.hl7:${String(now - 5_000)}"]`]);
     });
 
     it('durable quarantine survives a restart: a new receiver loads the ledger and does not re-dispatch', async () => {
@@ -945,32 +949,90 @@ describe('FileReceiver', () => {
       await vi.advanceTimersByTimeAsync(5_000);
 
       expect(dispatched).toEqual(['d.hl7']);
-      const ledgerWrites = mockWriteFile.mock.calls.filter((c) => String(c[0]).endsWith(QUARANTINE_LEDGER));
-      expect(ledgerWrites.length).toBeGreaterThan(0);
-      const written = JSON.parse(String(ledgerWrites.at(-1)![1])) as string[];
+      const written = JSON.parse(ledgersWritten().at(-1)!) as string[];
       expect([...written].sort()).toEqual(['a.hl7', 'b.hl7', 'c.hl7', 'd.hl7'].map((n) => `${n}:${String(mtime)}`));
       expect(mockWriteFile.mock.calls.some((c) => isLegacyLedger(c[0]))).toBe(false);
     });
 
-    it('logs an error when a ledger exists but cannot be read, and still starts', async () => {
+    it.each([
+      ['cannot be read', QUARANTINE_LEDGER, () => Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }))],
+      ['under an earlier name cannot be read', LEGACY_LEDGERS[0], () => Promise.reject(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }))],
+      ['cannot be parsed', QUARANTINE_LEDGER, () => Promise.resolve('["a.hl7:')],
+    ])('takes no file while a ledger %s, says so at each poll, and goes on once it can be read', async (_what, name, broken) => {
+      const mtime = Date.now() - 5_000;
+      let holds = true;
+      mockReaddir.mockResolvedValue([makeDirent('a.hl7'), makeDirent('b.hl7')] as never);
+      mockStat.mockResolvedValue(makeStatResult(mtime, 100) as never);
+      mockUnlink.mockResolvedValue(undefined as never);
+      mockReadFile.mockImplementation((async (p: unknown) => {
+        const file = path.basename(String(p));
+        if (holds && file === name) return broken();
+        if (file === QUARANTINE_LEDGER) return JSON.stringify([`a.hl7:${String(mtime)}`]);
+        if (isLegacyLedger(p)) throw enoent();
+        return Buffer.from(file);
+      }) as never);
+      const seen: string[] = [];
+      const health: Array<string | null> = [];
+      receiver = new FileReceiver(makeConfig(), makeMockLogger().logger);
+      receiver.setHealthHandler((failure) => { health.push(failure?.message ?? null); });
+      receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw.content); return { messageId: 1 }; }));
+      expect((await receiver.onStart()).ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(600_000);
+
+      expect(seen).toEqual([]);
+      expect(health.length).toBeGreaterThan(3);
+      for (const failure of health) expect(failure).toContain(name);
+
+      holds = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(new Set(seen)).toEqual(new Set(['b.hl7']));
+      expect(health.at(-1)).toBeNull();
+    });
+
+    it('takes no file when the folder lists a ledger that is gone as it is read', async () => {
+      const mtime = Date.now() - 5_000;
+      mockReaddir.mockResolvedValue([QUARANTINE_LEDGER, 'a.hl7'].map((name) => makeDirent(name)) as never);
+      mockStat.mockResolvedValue(makeStatResult(mtime, 100) as never);
+      everyFileHolds('X');
       const { logger, errors } = makeMockLogger();
-      mockReaddir.mockResolvedValue([] as never);
-      mockReadFile.mockImplementation((p: unknown) =>
-        (String(p).endsWith(QUARANTINE_LEDGER)
-          ? Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }))
-          : Promise.reject(enoent())) as never,
-      );
-
+      let dispatchCount = 0;
       receiver = new FileReceiver(makeConfig(), logger);
-      receiver.setDispatcher(makeDispatcher());
-      const started = await receiver.onStart();
-      await vi.advanceTimersByTimeAsync(10_000);
+      receiver.setDispatcher(makeDispatcher(() => { dispatchCount++; return { messageId: 1 }; }));
+      await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(5_000);
 
-      expect(started.ok).toBe(true);
-      expect(errors).toHaveLength(1);
-      expect(errors[0]!.msg).toBe('Failed to read quarantine ledger; ignoring it (files may be re-dispatched)');
-      expect(String(errors[0]!.obj['file'])).toContain(QUARANTINE_LEDGER);
-      expect(errors[0]!.obj['errMsg']).toContain('EACCES');
+      expect(dispatchCount).toBe(0);
+      expect(errors.map((e) => String(e.obj['errMsg']))).toEqual([expect.stringContaining(QUARANTINE_LEDGER)]);
+    });
+
+    it.each([
+      ['between two polls', false],
+      ['as the folder is listed', true],
+    ])('looks for the ledger until the folder shows a file: a share that is mounted %s was an empty folder', async (_when, inPoll) => {
+      const mtime = Date.now() - 5_000;
+      let mounted = false;
+      let polls = 0;
+      mockReaddir.mockImplementation((async () => {
+        mounted ||= inPoll && ++polls === 2;
+        return mounted ? [QUARANTINE_LEDGER, 'a.hl7', 'b.hl7'].map((name) => makeDirent(name)) : [];
+      }) as never);
+      mockStat.mockResolvedValue(makeStatResult(mtime, 100) as never);
+      mockUnlink.mockResolvedValue(undefined as never);
+      mockReadFile.mockImplementation((async (p: unknown) => {
+        if (!mounted || isLegacyLedger(p)) throw enoent();
+        const file = path.basename(String(p));
+        return file === QUARANTINE_LEDGER ? JSON.stringify([`a.hl7:${String(mtime)}`]) : Buffer.from(file);
+      }) as never);
+      const seen: string[] = [];
+      receiver = new FileReceiver(makeConfig(), makeMockLogger().logger);
+      receiver.setDispatcher(makeDispatcher((raw) => { seen.push(raw.content); return { messageId: 1 }; }));
+      await receiver.onStart();
+      await vi.advanceTimersByTimeAsync(5_000);
+      mounted ||= !inPoll;
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(seen).toEqual(['b.hl7']);
     });
 
     it('stays silent when neither ledger exists', async () => {
@@ -982,27 +1044,6 @@ describe('FileReceiver', () => {
       await receiver.onStart();
 
       expect(errors).toEqual([]);
-    });
-
-    it('logs a corrupt ledger and still dispatches the file', async () => {
-      const { logger, errors } = makeMockLogger();
-      mockReaddir.mockResolvedValue([makeDirent('a.hl7')] as never);
-      mockStat.mockResolvedValue(makeStatResult(Date.now() - 5_000, 100) as never);
-      mockUnlink.mockResolvedValue(undefined as never);
-      mockReadFile.mockImplementation((p: unknown) => {
-        if (String(p).endsWith(QUARANTINE_LEDGER)) return Promise.resolve('[not valid json') as never;
-        if (isLegacyLedger(p)) return Promise.reject(enoent()) as never;
-        return Promise.resolve(Buffer.from('MSH|^~\\&|X')) as never;
-      });
-
-      let dispatchCount = 0;
-      receiver = new FileReceiver(makeConfig(), logger);
-      receiver.setDispatcher(makeDispatcher(() => { dispatchCount++; return { messageId: 1 }; }));
-      await receiver.onStart();
-      await vi.advanceTimersByTimeAsync(5_000);
-
-      expect(dispatchCount).toBe(1);
-      expect(errors.map((e) => e.msg)).toEqual(['Quarantine ledger is corrupt; ignoring it (files may be re-dispatched)']);
     });
 
     it('logs a ledger that cannot be written and still skips the file this session', async () => {
@@ -1112,7 +1153,7 @@ describe('FileReceiver when the pipeline recorded an error', () => {
     await vi.advanceTimersByTimeAsync(15_000);
 
     expect(mockUnlink).not.toHaveBeenCalled();
-    expect(mockRename).not.toHaveBeenCalled();
+    expect(mockRename.mock.calls.filter(([from]) => String(from).endsWith('file.hl7'))).toEqual([]);
     expect(dispatched).toEqual(['content']);
   });
 
