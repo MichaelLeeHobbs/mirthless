@@ -201,7 +201,7 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
   });
 
   describe('time limits and lost connections', () => {
-    // WAITFOR counts the server's own ticks (sys.dm_os_sys_info), which run many times too fast on some starts in CI: 8 seconds were over in half a second (#929).
+    // WAITFOR counts the server's own ticks (sys.dm_os_sys_info), which can run too fast in CI: 8 seconds were once over in half a second (#929).
     it.each([
       ['a statement', "WAITFOR DELAY '01:00:00'; UPDATE q SET done = 1"],
       ['a statement with a parameter', "WAITFOR DELAY '01:00:00'; UPDATE q SET done = 1 WHERE id <> @p1"],
