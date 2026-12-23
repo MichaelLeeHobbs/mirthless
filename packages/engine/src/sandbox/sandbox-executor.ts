@@ -408,13 +408,63 @@ globalThis.__build = function (hostDispatch, payload) {
   var isIn = WeakSet.prototype.has;
   var finite = isFinite;
   var timeOf = Date.prototype.getTime;
+  var isList = Array.isArray;
+  var Paths = WeakMap;
+  var pathOf = WeakMap.prototype.get;
+  var setPath = WeakMap.prototype.set;
+  var includes = String.prototype.includes;
   // Every value handed to the host is converted here, in the sandbox, to a string,
   // a number or a JSON string. The host refuses anything else.
   function text(v) { return v == null ? '' : S(v); }
-  function json(v, fallback) {
-    var out = stringify(v === undefined || v === null ? fallback : v);
+  function json(v, fallback) { return isText(stringify(v === undefined || v === null ? fallback : v)); }
+  function isText(out) {
     if (typeof out !== 'string') { throw new TypeError('Value cannot be converted to JSON'); }
     return out;
+  }
+  // The name of a number or a date that JSON would write as null, or undefined for any other value.
+  // JSON unwraps a Number object only after this, and a date has been through its toJSON, so it is
+  // looked up again.
+  function nameless(key, v) {
+    if (v instanceof N) { v = N(v); }
+    if (typeof v === 'number') { return finite(v) ? undefined : S(v); }
+    if (v !== null) { return undefined; }
+    var own = this[key];
+    if (own === null || typeof own !== 'object') { return undefined; }
+    try { return finite(apply(timeOf, own, [])) ? undefined : 'Invalid Date'; } catch (notADate) { return undefined; }
+  }
+  function omitted(v) { return v === undefined || typeof v === 'function' || typeof v === 'symbol'; }
+  // The JSON of root, or the place and the name of the first value in it that JSON would lose. With
+  // allNeeded, one that JSON leaves out counts too.
+  function look(root, base, allNeeded) {
+    var paths = new Paths();
+    var lost = null;
+    var out = stringify(root, function (key, v) {
+      if (lost !== null) { return undefined; }
+      var holder = apply(pathOf, paths, [this]);
+      var at = base;
+      if (holder !== undefined) {
+        at = isList(this) ? holder + '[' + key + ']'
+          : /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) ? holder + '.' + key : holder + '[' + stringify(key) + ']';
+      }
+      var name = apply(nameless, this, [key, v]);
+      if (name === undefined && allNeeded && omitted(v)) { name = v === undefined ? 'undefined' : 'a ' + typeof v; }
+      if (name !== undefined) { lost = { at: at, name: name }; return undefined; }
+      if (v !== null && typeof v === 'object') { apply(setPath, paths, [v, at]); }
+      return v;
+    });
+    return { lost: lost, out: out };
+  }
+  // An argument of a call of the server, which a null would reach as a value the script never gave (D-542).
+  function given(call, name, v, fallback) {
+    var seen = look(v == null ? fallback : v, name, false);
+    if (seen.lost !== null) { throw new TypeError(call + ': ' + seen.lost.at + ' is ' + seen.lost.name + ', which would be sent as null'); }
+    return isText(seen.out);
+  }
+  // A condition without a value would be gone, and the search find the records of others (D-543).
+  function conditions(name, v) {
+    var seen = v === null ? { lost: { at: name, name: 'null' } } : look(v, name, true);
+    if (seen.lost !== null) { throw new TypeError('find: ' + seen.lost.at + ' is ' + seen.lost.name + ', which is no value to search for'); }
+    return isText(seen.out);
   }
   function describe(e, asText) {
     try {
@@ -476,15 +526,17 @@ globalThis.__build = function (hostDispatch, payload) {
     }
     return { k: 'j', v: v };
   }
-  // A number or a date that JSON would write as null goes by its name (D-510). JSON unwraps a
-  // Number object only after this, and a date has been through its toJSON, so it is looked up again.
+  // In a map, a number or a date that JSON would write as null goes by its name (D-510).
   function named(key, v) {
-    if (v instanceof N) { v = N(v); }
-    if (typeof v === 'number') { return finite(v) ? v : S(v); }
-    if (v !== null) { return v; }
-    var own = this[key];
-    if (own === null || typeof own !== 'object') { return v; }
-    try { return finite(apply(timeOf, own, [])) ? v : 'Invalid Date'; } catch (notADate) { return v; }
+    var name = apply(nameless, this, [key, v]);
+    return name === undefined ? v : name;
+  }
+  // The message is converted by then: a second look that fails must not fail it.
+  function warnOfNull(root, base) {
+    try {
+      var lost = look(root, base, false).lost;
+      if (lost !== null) { dispatch('log', 'WARN', lost.at + ' is ' + lost.name + ', which JSON writes as null'); }
+    } catch (ignored) { return; }
   }
   Object.defineProperty(globalThis, '__collect', { value: function () {
     try {
@@ -495,7 +547,15 @@ globalThis.__build = function (hostDispatch, payload) {
         globalMap: globalThis.globalMap || {},
         responseMap: globalThis.responseMap || {}
       }, named);
-      return '{"data":' + stringify({ r: enc(globalThis.__result), m: enc(globalThis.msg) }) + ',"maps":' + maps + '}';
+      var r = globalThis.__result;
+      var m = globalThis.msg;
+      var data = stringify({ r: enc(r), m: enc(m) });
+      // A large message without a null is not gone through a second time.
+      if (apply(includes, data, ['null'])) {
+        warnOfNull(m, 'msg');
+        if (r !== m) { warnOfNull(r, 'returned'); }
+      }
+      return '{"data":' + data + ',"maps":' + maps + '}';
     } catch (e) {
       return stringify({ err: 'Script result cannot be converted to JSON: ' + describe(e, false) });
     }
@@ -600,14 +660,14 @@ globalThis.__build = function (hostDispatch, payload) {
   };
   if (payload.bridges.httpFetch) {
     globalThis.httpFetch = async function (url, options) {
-      var r = JSON.parse(await io('httpFetch', text(url), json(options, {})));
+      var r = JSON.parse(await io('httpFetch', text(url), given('httpFetch', 'options', options, {})));
       if (!r.ok) { throw new Error(r.e); }
       return r.v;
     };
   }
   if (payload.bridges.dbQuery) {
     globalThis.dbQuery = async function (dataSourceName, sqlText, params) {
-      var r = JSON.parse(await io('dbQuery', text(dataSourceName), text(sqlText), json(params, [])));
+      var r = JSON.parse(await io('dbQuery', text(dataSourceName), text(sqlText), given('dbQuery', 'params', params, [])));
       if (!r.ok) { throw new Error(r.e); }
       return r.v;
     };
@@ -633,17 +693,19 @@ globalThis.__build = function (hostDispatch, payload) {
       var name = text(collectionName);
       return {
         store: async function (fields, payload, options) {
-          var r = JSON.parse(await io('collectionStore', name, json(fields, {}), text(payload), json(options, {})));
+          var r = JSON.parse(await io('collectionStore', name, given('store', 'fields', fields, {}), text(payload), given('store', 'options', options, {})));
           if (!r.ok) { throw new Error(r.e); }
           return r.v;
         },
         find: async function (match, options) {
-          var r = JSON.parse(await io('collectionFind', name, json(match, {}), json(options, {})));
+          var wanted = arguments.length === 0 ? '{}' : conditions('match', match);
+          if (options && 'filter' in options) { conditions('options.filter', options.filter); }
+          var r = JSON.parse(await io('collectionFind', name, wanted, given('find', 'options', options, {})));
           if (!r.ok) { throw new Error(r.e); }
           return r.v;
         },
         update: async function (id, changes) {
-          var r = JSON.parse(await io('collectionUpdate', name, text(id), json(changes, {})));
+          var r = JSON.parse(await io('collectionUpdate', name, text(id), given('update', 'changes', changes, {})));
           if (!r.ok) { throw new Error(r.e); }
           return r.v;
         },

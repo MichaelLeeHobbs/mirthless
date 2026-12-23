@@ -55,7 +55,9 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
   error. Functions are dropped and a `Date` becomes its ISO string. An HL7 message object
   put in a map is stored as its HL7 text. In a map, `NaN`, `Infinity`, `-Infinity` and a date
   that is not valid become the text of their name (`NaN`, `Invalid Date`), at any depth: see
-  [Maps](#maps).
+  [Maps](#maps). In a message or another value that a script returns they are null, as
+  `JSON.stringify` makes them, and a warning in the [script log](#logging) names the first place,
+  such as `msg.dose is NaN`.
 
 ### How a changed message is written back
 
@@ -226,6 +228,13 @@ one in another coding is not decompressed, with the same warning.
 | `getResource` | `getResource(name)` → `string \| null` | Load a configured resource by name. |
 | `getCollection` | `getCollection(name)` → `{ store, find, update, delete }` | Read/write a durable keyed record store. See [Collections](#collections). |
 
+`NaN`, `Infinity` and a date that is not valid have no JSON form. In the options of `httpFetch`,
+the parameters of `dbQuery`, and the fields, conditions, changes and options you give to a
+collection, they are a script error that
+names the place (`dbQuery: params[1] is NaN, which would be sent as null`), and nothing is sent.
+Check the number first, and pass `null` for an empty value. A parameter of `dbQuery` that is
+`undefined` is NULL, as `null` is.
+
 > Wiring status: all bridges above (`getResource`, `httpFetch`, `routeMessage`, `getCollection`,
 > `dbQuery`) are wired into the production engine.
 
@@ -260,7 +269,8 @@ are indexed by, and a default TTL). Then `getCollection(name)` returns a handle:
   collection's indexed fields; `payload` is your value (HL7/JSON/text — you parse it).
   `options` may override the TTL with `{ expireAt }` (ISO) or `{ ttlSeconds }`; otherwise the
   collection default applies. `store()` always adds a new record (no upsert). Any other option is
-  ignored, and `{ ttlSeconds: 0 }` stores a record that is never found. The life is set when the
+  ignored, and `{ ttlSeconds: 0 }` stores a record that is never found. A field that is `undefined`
+  is not stored. The life is set when the
   record is stored: a later change of the collection's default does not change it.
 - `await find(match, options?)` — query. `match` is equality on indexed fields; `options.filter`
   adds more field predicates (a scalar is equality, an array is `IN`, multiple fields are AND'd);
@@ -269,9 +279,12 @@ are indexed by, and a default TTL). Then `getCollection(name)` returns a handle:
   `{ id, fields, payload, expireAt, createdAt }`. A record whose life is over does not match, and is
   deleted for good within about a day, whether or not the data pruner is on. With
   `latest` that means the newest record that lives on, so give the records of one key the same life:
-  an older order that never expires is found once a newer one has expired.
+  an older order that never expires is found once a newer one has expired. A condition that is
+  `undefined`, such as a map entry that nobody set, is a script error: without it the search would
+  find the records of others. So is a `match` or a `filter` that is itself `undefined` or `null`. For
+  a condition you mean to leave out, leave out its key; `find()` and `find({})` find every record.
 - `await update(id, changes)` — change one record by its `id`. `changes` may hold `fields`
-  (replaces the whole field set), `payload` and `expireAt` (ISO, or `null` to never expire);
+  (replaces the whole field set, so a field that is `undefined` is gone from the record), `payload` and `expireAt` (ISO, or `null` to never expire);
   keys you leave out stay as they are, the expiry too: an update does not renew a record's life.
   Returns the updated record, or `null` if it no longer exists (deleted or pruned) or has expired
   and the changes do not give it an `expireAt` that is still to come, or `null`.
