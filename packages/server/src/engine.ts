@@ -85,7 +85,7 @@ import { DataSourceService } from './services/data-source.service.js';
 import { AlertService, type AlertDetail } from './services/alert.service.js';
 import { EmailService } from './services/email.service.js';
 import { DESTINATION_TLS_RESOLVERS, SOURCE_TLS_RESOLVERS } from './services/connector-tls-resolver.js';
-import { ServiceError } from './lib/service-error.js';
+import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
 import { dataTypeOptionsFrom } from './lib/data-type-options.js';
 import { batchRefusal } from './lib/batch-source.js';
@@ -294,7 +294,8 @@ function refuseUndeployable(channel: ChannelDetail): DataTypeOptions {
   // Fail loud, never silent: a channel that asks for at-rest encryption must
   // not deploy (and store PHI as plaintext) when no key is configured.
   if (channel.encryptData && !isContentEncryptionConfigured()) {
-    throw new Error(
+    throw new ServiceError(
+      'INVALID_INPUT',
       `Channel ${channel.id} has encryptData enabled but CONTENT_ENCRYPTION_KEY is not configured. ` +
       'Refusing to deploy — message content would be stored in plaintext. ' +
       'Set CONTENT_ENCRYPTION_KEY (64 hex chars) or disable encryptData on the channel.',
@@ -304,7 +305,8 @@ function refuseUndeployable(channel: ChannelDetail): DataTypeOptions {
   // Any other storage mode never writes SENT, so every queued message would error on delivery.
   const storageMode = channel.messageStorageMode as MessageStorageMode;
   if (channel.destinations.some((d) => d.queueMode !== 'NEVER') && !storageModeSupportsQueue(storageMode)) {
-    throw new Error(
+    throw new ServiceError(
+      'INVALID_INPUT',
       `Channel ${channel.id} has a queued destination but message storage mode is ${storageMode}, ` +
       'which does not persist the RAW/SENT content required to deliver and recover queued messages. ' +
       `Use ${Object.values(MESSAGE_STORAGE_MODE).filter(storageModeSupportsQueue).join(' or ')} storage, or set every destination queue mode to NEVER.`,
@@ -337,7 +339,7 @@ async function buildConnectors(channel: ChannelDetail): Promise<BuiltConnectors>
   const sourceProperties = resolveSourceTls
     ? withTls(await resolveSourceTls(channel.sourceConnectorProperties), `Channel ${channel.id} source`)
     : channel.sourceConnectorProperties;
-  const source = createSourceConnector(channel.sourceConnectorType, sourceProperties, { ...connectorEnv, noResponse: channel.responseMode === RESPONSE_MODE.NONE }) as SourceConnectorRuntime;
+  const source = refusingSettings(`Channel ${channel.id} source`, () => createSourceConnector(channel.sourceConnectorType, sourceProperties, { ...connectorEnv, noResponse: channel.responseMode === RESPONSE_MODE.NONE }) as SourceConnectorRuntime);
 
   const destinations = new Map<number, DestinationConnectorRuntime>();
   for (const dest of channel.destinations) {
@@ -345,18 +347,36 @@ async function buildConnectors(channel: ChannelDetail): Promise<BuiltConnectors>
     const destProperties = resolveDestTls
       ? withTls(await resolveDestTls(dest.properties), `Channel ${channel.id} destination ${dest.metaDataId}`)
       : dest.properties;
-    destinations.set(dest.metaDataId, createDestinationConnector(dest.connectorType, destProperties, connectorEnv));
+    destinations.set(dest.metaDataId, refusingSettings(`Channel ${channel.id} destination ${dest.metaDataId}`, () => createDestinationConnector(dest.connectorType, destProperties, connectorEnv)));
   }
   return { source, destinations };
 }
 
-function withTls(resolved: Result<Record<string, unknown>>, connector: string): Record<string, unknown> {
-  if (!resolved.ok) throw new Error(`${connector} TLS resolution failed: ${resolved.error.message}`, { cause: resolved.error });
-  return resolved.value;
+/** Building a connector only reads its settings, so whatever it throws is a refusal of them. */
+function refusingSettings<T>(connector: string, build: () => T): T {
+  try {
+    return build();
+  } catch (err: unknown) {
+    throw new ServiceError('INVALID_INPUT', `${connector}: ${err instanceof Error ? err.message : String(err)}`, undefined, { cause: err });
+  }
 }
 
+/** A certificate that is missing or cannot be used is the operator's to fix. A read of one that failed is not, and stays a server error. */
+function withTls(resolved: Result<Record<string, unknown>>, connector: string): Record<string, unknown> {
+  if (resolved.ok) return resolved.value;
+  const { error } = resolved;
+  const message = `${connector} TLS resolution failed: ${error.message}`;
+  throw isServiceError(error) ? new ServiceError(error.code, message, undefined, { cause: error }) : new Error(message, { cause: error });
+}
+
+/**
+ * A connector's deploy check refuses its settings. But one with a file path also looks up every file root, and a
+ * lookup that failed, as on a share that is down, is no fault of the settings and names a root they do not hold.
+ */
 function runtimeNotDeployed(cause: Error): Error {
-  return new Error(`Failed to deploy channel runtime: ${cause.message}`, { cause });
+  const message = `Failed to deploy channel runtime: ${cause.message}`;
+  const lookupFailed = cause.cause instanceof Error && 'syscall' in cause.cause;
+  return lookupFailed ? new Error(message, { cause }) : new ServiceError('INVALID_INPUT', message, undefined, { cause });
 }
 
 export interface BatchRules {
