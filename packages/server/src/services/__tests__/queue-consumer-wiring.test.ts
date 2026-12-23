@@ -267,7 +267,7 @@ describe('QueueConsumer wiring', () => {
       config.onReadFailure?.({ channelId: CHANNEL_ID, metaDataId: 1, messageId: 7, errorMessage: 'queue not read: db down', error: Object.assign(new Error('db down'), { statement: 'select 1' }) });
 
       expect(logger.error).toHaveBeenCalledWith(
-        expect.objectContaining({ channelId: CHANNEL_ID, metaDataId: 1, messageId: 7, errMsg: 'queue not read: db down', statement: 'select 1' }), 'A destination queue could not be worked on as it should',
+        expect.objectContaining({ channelId: CHANNEL_ID, metaDataId: 1, messageId: 7, errMsg: 'queue not read: db down', statement: 'select 1' }), 'Message store read failed: part of a message or a queue could not be read',
       );
     });
 
