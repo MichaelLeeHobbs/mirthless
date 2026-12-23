@@ -23,7 +23,7 @@ export interface QueueConsumerConfig {
    */
   readonly rotate?: boolean | undefined;
   readonly batchSize: number;
-  /** After a poll that delivered all it took, the next comes at once. */
+  /** After a poll that took messages and left none to retry, the next comes at once. */
   readonly pollIntervalMs: number;
   /** Raised when a queued message is given up on (final ERROR), same as pipeline destination errors. */
   readonly onError?: AlertEventHandler | undefined;
@@ -50,6 +50,11 @@ interface QueuedMessage {
 /** RETRY_LATER: it failed and is back on the queue. HALTED: a halt ended its send, and it is back on the queue. */
 type Outcome = 'DONE' | 'RETRY_LATER' | 'HALTED';
 
+interface UnrecordedStatus {
+  readonly write: () => Promise<Result<void>>;
+  readonly after: () => Promise<void>;
+}
+
 const STATUS_OF = {
   SENT: 'the SENT status of a delivered destination',
   ERROR: 'the ERROR status of a failed destination',
@@ -71,6 +76,11 @@ export class QueueConsumer {
   private retryNotBefore = 0;
   private queueReadFailing = false;
   private failureAlerted = false;
+  /**
+   * What the store refused. Such a message stays PENDING, and a destination that queues on failure sends
+   * nothing directly while one is (D-469), so it is written before the queue goes on.
+   */
+  private readonly unrecorded: UnrecordedStatus[] = [];
   /** When each failure that is tried again was last reported. */
   private readonly readFailuresReported = new Map<string | number, number>();
 
@@ -121,6 +131,7 @@ export class QueueConsumer {
    * True when it took messages and none is to be retried, so more may wait.
    */
   async poll(): Promise<boolean> {
+    if (!await this.recordUnrecorded()) return false;
     if (Date.now() < this.retryNotBefore) return false;
 
     const rotate = this.config.rotate === true;
@@ -168,8 +179,7 @@ export class QueueConsumer {
   /** Without counting an attempt: none was made, or a halt ended it. */
   private async putBack(messages: readonly QueuedMessage[]): Promise<void> {
     for (const msg of messages) {
-      const released = await this.saved(msg, STATUS_OF.QUEUED, this.store.release(this.config.channelId, msg.messageId, msg.metaDataId, 'QUEUED'));
-      if (!released.ok) await this.reportUnrecorded(msg, 'QUEUED', released.error.message);
+      await this.record(msg, 'QUEUED', () => this.store.release(this.config.channelId, msg.messageId, msg.metaDataId, 'QUEUED'));
     }
   }
 
@@ -288,10 +298,9 @@ export class QueueConsumer {
     // Re-queue for retry. Transitioning back to QUEUED persists an incremented
     // send_attempts (see MessageService.updateConnectorMessageStatus), which the
     // retry cap above counts.
-    const requeued = await this.saved(msg, STATUS_OF.QUEUED, this.store.updateConnectorMessageStatus(
+    await this.record(msg, 'QUEUED', () => this.store.updateConnectorMessageStatus(
       this.config.channelId, msg.messageId, msg.metaDataId, 'QUEUED',
     ));
-    if (!requeued.ok) await this.reportUnrecorded(msg, 'QUEUED', requeued.error.message);
     return 'RETRY_LATER';
   }
 
@@ -306,28 +315,25 @@ export class QueueConsumer {
       ? await this.saved(msg, 'the removal of why an earlier attempt failed',
         this.store.removeContent(channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.ERROR))
       : undefined;
-    const released = await this.saved(msg, STATUS_OF.SENT, this.store.release(channelId, msg.messageId, msg.metaDataId, 'SENT'));
-    if (!released.ok) {
-      await this.reportUnrecorded(msg, 'SENT', released.error.message);
-      return;
-    }
-    // Not before: they would use up the alert that says the message is sent again.
-    if (!stored.ok) {
-      await this.alert(
-        `Queued destination ${String(msg.metaDataId)} delivered message ${String(msg.messageId)}, but its response could not be saved: ` +
-        `${stored.error.message}. A response the message shows is from an earlier attempt.`,
-      );
-    }
-    if (cleared && !cleared.ok) {
-      await this.alert(
-        `Queued destination ${String(msg.metaDataId)} delivered message ${String(msg.messageId)}, but the reason an ` +
-        `earlier attempt failed could not be removed: ${cleared.error.message}. The message still shows it.`,
-      );
-    }
-    await this.saved(msg, 'the count of a delivered destination', this.store.incrementStats(channelId, msg.metaDataId, serverId, 'sent'));
-    // Before the content goes: the source needs the raw content it dispatched.
-    await this.notifyDelivered(msg);
-    await this.removeDeliveredContent(msg);
+    await this.record(msg, 'SENT', () => this.store.release(channelId, msg.messageId, msg.metaDataId, 'SENT'), async () => {
+      // Not before: they would use up the alert that says the message may be sent again.
+      if (!stored.ok) {
+        await this.alert(
+          `Queued destination ${String(msg.metaDataId)} delivered message ${String(msg.messageId)}, but its response could not be saved: ` +
+          `${stored.error.message}. A response the message shows is from an earlier attempt.`,
+        );
+      }
+      if (cleared && !cleared.ok) {
+        await this.alert(
+          `Queued destination ${String(msg.metaDataId)} delivered message ${String(msg.messageId)}, but the reason an ` +
+          `earlier attempt failed could not be removed: ${cleared.error.message}. The message still shows it.`,
+        );
+      }
+      await this.saved(msg, 'the count of a delivered destination', this.store.incrementStats(channelId, msg.metaDataId, serverId, 'sent'));
+      // Before the content goes: the source needs the raw content it dispatched.
+      await this.notifyDelivered(msg);
+      await this.removeDeliveredContent(msg);
+    });
   }
 
   /** Tell the source when this delivery was the last one the message waited for. */
@@ -370,12 +376,33 @@ export class QueueConsumer {
     );
   }
 
-  /** A row whose status was not saved stays PENDING, and the next deploy at the latest re-queues it, so it is retried, never lost. */
-  private async reportUnrecorded(msg: QueuedMessage, what: string, cause: string): Promise<void> {
+  /** `after` runs once the status is written: now, or at a later poll. A deploy before that puts the message back on the queue. */
+  private async record(
+    msg: QueuedMessage,
+    status: keyof typeof STATUS_OF,
+    write: () => Promise<Result<void>>,
+    after: () => Promise<void> = async () => undefined,
+    reason?: string,
+  ): Promise<void> {
+    const written = await this.saved(msg, STATUS_OF[status], write());
+    if (written.ok) return after();
+    this.unrecorded.push({ write, after });
     await this.alert(
-      `Queued destination ${String(msg.metaDataId)} could not save ${what} for message ` +
-      `${String(msg.messageId)}: ${cause}. It stays PENDING and is re-queued at the next deploy at the latest.`,
+      `Queued destination ${String(msg.metaDataId)} could not save ${status}${reason === undefined ? '' : ` (${reason})`} for message ` +
+      `${String(msg.messageId)}: ${written.error.message}. It stays PENDING and holds the queue until that is saved, which is tried again at each poll. ` +
+      'If the channel is deployed again before that, the message is sent again.',
     );
+  }
+
+  /** False while the store still refuses one, which was reported when it first did. */
+  private async recordUnrecorded(): Promise<boolean> {
+    for (let next = this.unrecorded[0]; next !== undefined; next = this.unrecorded[0]) {
+      const written = await next.write();
+      if (!written.ok) return false;
+      this.unrecorded.shift();
+      await next.after();
+    }
+    return true;
   }
 
   private async saved(msg: QueuedMessage, what: string, write: Promise<Result<void>>): Promise<Result<void>> {
@@ -433,12 +460,9 @@ export class QueueConsumer {
   private async giveUp(msg: QueuedMessage, reason: string): Promise<void> {
     const { channelId, serverId } = this.config;
     await this.storeReason(msg, reason);
-    const released = await this.saved(msg, STATUS_OF.ERROR, this.store.release(channelId, msg.messageId, msg.metaDataId, 'ERROR'));
-    if (!released.ok) {
-      await this.reportUnrecorded(msg, `ERROR (${reason})`, released.error.message);
-      return;
-    }
-    await this.saved(msg, 'the count of a failed destination', this.store.incrementStats(channelId, msg.metaDataId, serverId, 'errored'));
-    await this.alert(`Queued destination ${String(msg.metaDataId)} gave up on message ${String(msg.messageId)}: ${reason}`);
+    await this.record(msg, 'ERROR', () => this.store.release(channelId, msg.messageId, msg.metaDataId, 'ERROR'), async () => {
+      await this.saved(msg, 'the count of a failed destination', this.store.incrementStats(channelId, msg.metaDataId, serverId, 'errored'));
+      await this.alert(`Queued destination ${String(msg.metaDataId)} gave up on message ${String(msg.messageId)}: ${reason}`);
+    }, reason);
   }
 }

@@ -235,6 +235,31 @@ describe('QueueConsumer', () => {
         }));
       });
 
+      it.each([
+        ['SENT', { status: 'SENT', content: 'AA' }, 'sent'],
+        ['ERROR', { status: 'ERROR', content: '', errorMessage: 'refused', final: true }, 'errored'],
+      ] as const)('writes a %s it could not save before it takes another message, and sends nothing twice', async (status, answer, counted) => {
+        const store = makeStore();
+        const release = store.release as ReturnType<typeof vi.fn>;
+        release.mockResolvedValueOnce(fail('db down')).mockResolvedValueOnce(fail('db down'));
+        (store.dequeue as ReturnType<typeof vi.fn>).mockResolvedValueOnce(ok([{ channelId: CH, messageId: 12, metaDataId: 1, sendAttempts: 0 }]));
+        const onError = vi.fn().mockResolvedValue(undefined);
+        const sendFn = makeSendFn(answer);
+        consumer = new QueueConsumer(makeConfig({ onError }), store, sendFn);
+
+        await consumer.poll();
+        expect(await consumer.poll()).toBe(false);
+        expect(store.dequeue).toHaveBeenCalledTimes(1);
+        expect(store.incrementStats).not.toHaveBeenCalled();
+        expect(onError).toHaveBeenCalledTimes(1);
+
+        await consumer.poll();
+        expect(release.mock.calls).toEqual([[CH, 12, 1, status], [CH, 12, 1, status], [CH, 12, 1, status]]);
+        expect(store.incrementStats).toHaveBeenCalledExactlyOnceWith(CH, 1, expect.any(String), counted);
+        expect(store.dequeue).toHaveBeenCalledTimes(2);
+        expect(sendFn).toHaveBeenCalledTimes(1);
+      });
+
       const onStoreFailure = vi.fn();
       const reported = (): unknown[] => onStoreFailure.mock.calls.map((c: unknown[]) => c[0]);
       const failure = (what: string): unknown => ({ channelId: CH, messageId: 12, metaDataId: 1, what, error: new Error('db down') });
@@ -1093,7 +1118,7 @@ describe('QueueConsumer content removal', () => {
     expect(removal).not.toHaveBeenCalled();
   });
 
-  it('keeps the content when SENT could not be saved (the message is delivered again)', async () => {
+  it('keeps the content while SENT cannot be saved', async () => {
     const removal = vi.fn<Removal>().mockResolvedValue(ok(undefined));
     const store = storeWith(removal);
     (store.release as ReturnType<typeof vi.fn>).mockResolvedValue(fail('db down'));
