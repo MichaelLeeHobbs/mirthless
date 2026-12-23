@@ -40,7 +40,7 @@ updates:
       # would fail the whole runtime group; upgrade it by hand with the patch.
       - dependency-name: "monaco-editor"
       # Held at 1.65.x: the Chrome of 1.66 and later freezes in the script editor
-      # (D-564). #797 says how to tell when a newer one is safe.
+      # (D-566). #797 says how to tell when a newer one is safe.
       # This also holds back a security update to 1.66 or later.
       - dependency-name: "@playwright/test"
         versions: [">=1.66.0"]
