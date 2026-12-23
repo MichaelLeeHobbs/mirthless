@@ -3,6 +3,7 @@ import { backupExportQuerySchema, serverRestoreInputSchema } from '@galvanigraph
 import { ServerBackupController } from '../controllers/server-backup.controller.js';
 import { largeJsonBody } from '../middleware/body-limit.middleware.js';
 import { requirePermission } from '../middleware/permission.middleware.js';
+import { requireRecentCheck } from '../middleware/recent-check.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 
 const router: IRouter = Router();
@@ -21,6 +22,8 @@ router.post(
   '/',
   requirePermission('system:restore'),
   validate({ body: serverRestoreInputSchema }),
+  // It restores who is in which group, and scripts.
+  requireRecentCheck,
   ServerBackupController.restoreBackup,
 );
 

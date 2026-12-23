@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type * as VmModule from 'node:vm';
 import { VmSandboxExecutor } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
+import { ScriptRunLog } from '../script-run-log.js';
 
 const { SLOW_ENTRY_MS, entries } = vi.hoisted(() => ({
   SLOW_ENTRY_MS: 60,
@@ -61,5 +62,15 @@ describe('VmSandboxExecutor on a busy host', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('passes a line on before the script goes on, so a script that hangs next has not lost it', async () => {
+    const seen: string[] = [];
+    const log = new ScriptRunLog('Source filter', { line: (l) => { seen.push(l.text); }, leftOut: () => undefined });
+    const context = { ...createSandboxContext('m', 'r'), extras: { destinationSet: { removeAll: () => { seen.push('removeAll'); } } } };
+
+    await new VmSandboxExecutor().execute({ code: 'logger.info("before"); destinationSet.removeAll();' }, context, { timeout: 10_000, log });
+
+    expect(seen).toEqual(['before', 'removeAll']);
   });
 });

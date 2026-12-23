@@ -82,6 +82,13 @@ export const codeTemplateListQuerySchema = z.object({
 
 export type CodeTemplateListQuery = z.infer<typeof codeTemplateListQuerySchema>;
 
+/** No CREATE_NEW: a library's name is unique, so a copy would need another. */
+export const codeTemplateFilesImportQuerySchema = z.object({
+  collisionMode: z.enum(['SKIP', 'OVERWRITE']),
+});
+
+export type CodeTemplateFilesImportQuery = z.infer<typeof codeTemplateFilesImportQuerySchema>;
+
 export const codeTemplateUuidParamSchema = z.object({
   id: idSchema,
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@galvanigraph/engine', () => ({
   ChannelRuntime: vi.fn(),
-  VmSandboxExecutor: vi.fn().mockImplementation(function () { return { execute: vi.fn(), dispose: vi.fn() }; }),
+  ProcessSandboxExecutor: vi.fn().mockImplementation(function () { return { execute: vi.fn(), dispose: vi.fn() }; }),
   MessageProcessor: vi.fn(),
   DEFAULT_EXECUTION_OPTIONS: {},
   GlobalChannelMap: vi.fn(),
