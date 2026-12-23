@@ -1060,13 +1060,7 @@ A message that has gone from channel to channel 25 times is not handed on again,
 
 ## Queue mode On Failure keeps the order (D-469, #568)
 
-A destination with queue mode On Failure sent every new message at once, also while earlier ones waited on its queue. After an outage, or a single failure, the partner could get an update before the admission it updates. Now a new message waits behind them, and is sent at once again when the queue is empty. It applies to every deployed channel from the first start after the upgrade.
-
-- **A message that keeps failing now holds back all that follow it.** With **Retries Before Giving Up** at 0, the default, that lasts until it is delivered. Before you upgrade, look at each destination with queue mode On Failure whose partner can refuse one message for good, such as one that answers a bad message with AE: set a retry count, after which that message ends in ERROR and the others go on. Or switch on **Skip Past a Failed Message**, which keeps no order and sends as before. A queue that is held raises one alert, when the first attempt fails, and the dashboard's queued count rises.
-- Messages that wait at the time of the upgrade hold the new ones too, until they are sent. Look for old ones: a message that has failed for days was overtaken until now.
-- A message that waited gets no response transformer, and the sender no answer from this destination, as with queue mode Always. During an outage that now goes for each message; before, only for those whose own send failed.
-- Messages that several connections bring in at the same time are sent one after the other while any waits.
-- A queue, also with queue mode Always, now goes on at once after messages it delivered. It took at most 10 a second before, so a partner can get a backlog faster than it did.
+With queue mode On Failure a new message now waits behind those on the queue, so one that keeps failing holds back all that follow it: set a retry count, or switch on **Skip Past a Failed Message**, which keeps no order.
 
 ## The target channel's response mode decides what a sending channel is told (D-480, #582)
 
