@@ -3,7 +3,9 @@ import { attemptSend, RefusedError, UnsendableError, variableNames, wholeCharact
 import { toPoolConfig, type DatabasePool } from './connection-pool.js';
 import { prepare, type PreparedQuery } from './query-builder.js';
 import { isRefusedStatement } from './refused-statement.js';
-import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
+import { refuseUnused } from './sqlserver-link.js';
+import { createPool } from './create-pool.js';
+import { DATABASE_VENDOR, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
 
 export interface DatabaseDispatcherConfig {
   readonly host: string;
@@ -41,6 +43,7 @@ export class DatabaseDispatcher implements DestinationConnectorRuntime {
       if (!this.config.query) {
         throw new Error('Query is required');
       }
+      this.refuseQuotedNames();
     });
   }
 
@@ -92,6 +95,13 @@ export class DatabaseDispatcher implements DestinationConnectorRuntime {
     return tryCatch(async () => {
       this.started = false;
     });
+  }
+
+  private refuseQuotedNames(): void {
+    if (this.config.vendor !== DATABASE_VENDOR.SQLSERVER) return;
+    const names = Object.fromEntries(variableNames([this.config.query]).map((name) => [name, null]));
+    const { sql, params } = prepare(this.config.query, names, (name) => new Error(`The query names "${name}", which can be no variable`), placeholderStyle(this.config.vendor));
+    refuseUnused(sql, params.length);
   }
 
   private prepared(message: ConnectorMessage): PreparedQuery {

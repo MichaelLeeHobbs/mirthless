@@ -1191,7 +1191,10 @@ function databaseWarnings(propsNode: Record<string, unknown>, vendor: unknown, c
     warnings.push(`Channel "${channelName}": the ${connector}'s ${unreadable}; fill in the database type, host, port and database by hand before deploying, and check what the URL says of TLS`);
   }
   if (typeof vendor === 'string' && !RUNNABLE_DB_VENDORS.has(vendor)) {
-    warnings.push(`Channel "${channelName}": the ${connector} uses ${vendor}, which GalvaniGraph cannot connect to (PostgreSQL and MySQL/MariaDB only); it will not deploy`);
+    warnings.push(`Channel "${channelName}": the ${connector} uses ${vendor}, which GalvaniGraph cannot connect to (PostgreSQL, MySQL/MariaDB and SQL Server only); it will not deploy`);
+  }
+  if (vendor === DATABASE_VENDOR.SQLSERVER) {
+    warnings.push(`Channel "${channelName}": of the URL of the ${connector}, only the host, port and database are imported; check its other options, and turn TLS on for the connector if the URL asks for encryption`);
   }
   warnings.push(...databaseUrlWarnings(propsNode, connector, channelName));
   if (getBoolean(propsNode, 'useScript', false)) {
@@ -1205,7 +1208,7 @@ const DB_UPDATE_MODE: Readonly<Record<string, string>> = { '1': 'NEVER', '2': 'O
 
 /**
  * The vendor is the URL's scheme (MariaDB speaks MySQL's protocol). One with no driver here
- * (sqlserver, oracle) is kept, so the deploy refuses it by name and the preview warns (see
+ * (oracle) is kept, so the deploy refuses it by name and the preview warns (see
  * {@link databaseWarnings}). Queries keep their `${name}` parameters, which bind from the
  * row and then the script maps (reader), or from the message (writer).
  */

@@ -101,6 +101,15 @@ describe('DatabaseDispatcher', () => {
       expect(result.ok).toBe(false);
     });
 
+    it('refuses a name between quotes for SQL Server, which would store the text @p1', async () => {
+      const deploy = (query: string, vendor: DatabaseDispatcherConfig['vendor'] = DATABASE_VENDOR.SQLSERVER): ReturnType<DatabaseDispatcher['onDeploy']> => new DatabaseDispatcher(makeConfig({ query, vendor })).onDeploy();
+
+      const refused = await deploy("INSERT INTO t (a) VALUES ('${content}')");
+      expect(!refused.ok && refused.error.message).toContain('leave the quotes out');
+      expect((await deploy('INSERT INTO t (a, b) VALUES (${content}, ${content})')).ok).toBe(true);
+      expect((await deploy("INSERT INTO t (a) VALUES ('${content}')", DATABASE_VENDOR.MYSQL)).ok).toBe(true);
+    });
+
     it('deploys with valid config', async () => {
       const { pool } = makeMockPool();
       dispatcher = new DatabaseDispatcher(makeConfig(), pool);
@@ -435,6 +444,10 @@ describe('DatabaseDispatcher', () => {
       ['a broken check', DATABASE_VENDOR.MYSQL, { code: 'ER_CHECK_CONSTRAINT_VIOLATED', errno: 3819, sqlState: 'HY000' }],
       ['a value that is not in the list', DATABASE_VENDOR.MYSQL, { code: 'WARN_DATA_TRUNCATED', errno: 1265, sqlState: '01000' }],
       ['a signal of a trigger', DATABASE_VENDOR.MYSQL, { code: 'ER_SIGNAL_EXCEPTION', errno: 1644, sqlState: '45000' }],
+      ['a duplicate key', DATABASE_VENDOR.SQLSERVER, { code: '2627', number: 2627 }],
+      ['a value that does not fit', DATABASE_VENDOR.SQLSERVER, { code: '2628', number: 2628 }],
+      ['a missing table', DATABASE_VENDOR.SQLSERVER, { code: '208', number: 208 }],
+      ['an error that a trigger throws', DATABASE_VENDOR.SQLSERVER, { code: '51000', number: 51_000 }],
     ])('CPI-DST-22: gives %s (%s) as the answer of the database', async (_what, vendor, props) => {
       const answered = { status: 'ERROR', content: '', errorMessage: 'refused', answered: true };
       for (const useTransaction of [false, true]) {
@@ -458,6 +471,9 @@ describe('DatabaseDispatcher', () => {
       ['too many connections of the user', DATABASE_VENDOR.MYSQL, { code: 'ER_TOO_MANY_USER_CONNECTIONS', errno: 1203, sqlState: '42000' }],
       ['a deadlock', DATABASE_VENDOR.MYSQL, { code: 'ER_LOCK_DEADLOCK', errno: 1213, sqlState: '40001' }],
       ['a lost connection', DATABASE_VENDOR.MYSQL, { code: 'PROTOCOL_CONNECTION_LOST' }],
+      ['a missing right', DATABASE_VENDOR.SQLSERVER, { code: '229', number: 229 }],
+      ['a deadlock', DATABASE_VENDOR.SQLSERVER, { code: '1205', number: 1205 }],
+      ['a failed login', DATABASE_VENDOR.SQLSERVER, { code: 'ELOGIN' }],
     ])('CPI-DST-22: does not take %s (%s) for an answer to the message', async (_what, vendor, props) => {
       expect((await failingWith(vendor, props)).ok).toBe(false);
     });
