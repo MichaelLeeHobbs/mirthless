@@ -383,7 +383,7 @@ This replaces Connect's in-memory `LinkedHashMap` queue buffer backed by JDBC qu
 
 ### Approach: `isolated-vm` (Primary) or Worker Threads (Fallback)
 
-> **Status (2026-11): superseded.** Scripts run in `node:vm` through `VmSandboxExecutor`, not `isolated-vm`, and on the main thread, not in a worker pool. `isolated-vm` is no longer a dependency. The decisions are D-018, D-129 and D-184 in `docs/progress/DECISIONS.md`; the security model is in `packages/engine/src/sandbox/README.md`. The text below is the original design and is kept for the reasoning.
+> **Status (2026-11): superseded.** Scripts run in `node:vm` through `VmSandboxExecutor`, not `isolated-vm`, in child processes of the server, not in a worker pool. `isolated-vm` is no longer a dependency. The decisions are D-018, D-129 and D-184 in `docs/progress/DECISIONS.md` and D-574 in `docs/progress/decisions/`; the security model is in `packages/engine/src/sandbox/README.md`. The text below is the original design and is kept for the reasoning.
 
 **`isolated-vm`**: V8 isolates with separate heaps. True memory/CPU isolation. Can transfer data via structured clone. No access to Node.js APIs unless explicitly provided.
 

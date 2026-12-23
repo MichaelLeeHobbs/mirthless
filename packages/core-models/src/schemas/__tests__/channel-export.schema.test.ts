@@ -73,7 +73,6 @@ describe('channelImportSchema connector types', () => {
   });
 });
 
-// The database holds one column per name in a channel (#450).
 describe('a dry run', () => {
   it('is off unless it is asked for, and a misspelt one is refused', () => {
     const file = importFile([entry('TCP_MLLP', [])]) as object;
@@ -89,6 +88,7 @@ describe('a dry run', () => {
   });
 });
 
+// The database holds one column per name in a channel (#450).
 describe('channelImportSchema metadata column names', () => {
   const column = { name: 'PatientId', dataType: 'STRING', mappingExpression: null };
 

@@ -1,4 +1,5 @@
-import { escapeRegex, unescapeValue, type Hl7Encoding, type HexEscapeCharset } from './hl7-encoding.js';
+import { escapeRegex } from '../escape-regex.js';
+import { unescapeValue, type Hl7Encoding, type HexEscapeCharset } from './hl7-encoding.js';
 
 /** An escape sequence that lays text out instead of standing for characters. `getText` keeps these as written. */
 export interface Hl7Formatting {

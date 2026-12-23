@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createChannelSchema, type ChannelExport, type ChannelExportEntry, type ImportResult } from '@galvanigraph/core-models';
 import {
   apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole,
@@ -97,10 +97,14 @@ describeIntegration('a dry run of an import (real Postgres)', () => {
     ];
     unwrap(await mods.ChannelService.delete(deleted));
     const before = await database();
+    const partitions = vi.spyOn(mods.PartitionManagerService, 'createPartitions');
 
     const dry = await send(admin, file, { collisionMode: 'OVERWRITE', dryRun: true });
 
     expect(await database()).toEqual(before);
+    // They would lock the message tables of a running server until the transaction ends.
+    expect(partitions).not.toHaveBeenCalled();
+    partitions.mockRestore();
     const { preview, ...told } = dry.data;
     expect(told).toMatchObject({ created: 2, updated: 2, skipped: 0, errors: [] });
     expect(preview!.changes.map((c) => c.id)).toEqual([channel, fresh, deleted]);
@@ -125,13 +129,27 @@ describeIntegration('a dry run of an import (real Postgres)', () => {
     expect(dry.data.preview!.changes).toEqual([{ id: channel, name: expect.any(String) as string, files: [{ path: 'source/script.js', before: 'return [];\n', after: 'return [1];\n' }] }]);
     expect((await post('dryrun=true')).status).toBe(400);
     expect((await send(admin, [entry], { collisionMode: 'OVERWRITE', dryrun: true })).status).toBe(400);
+    const inQuery = await apiCall(base, admin.token, 'POST', '/channels/import?dryRun=true', { version: 1, exportedAt: '', channels: [entry], collisionMode: 'OVERWRITE' });
+    expect(inQuery.status).toBe(400);
     expect(await database()).toEqual(before);
+  });
+
+  it.each([
+    ['SKIP', { created: 0, updated: 0, skipped: 1 }, 0],
+    ['CREATE_NEW', { created: 1, updated: 0, skipped: 0 }, 1],
+  ])('says what an import with %s does with a channel that is here', async (collisionMode, counts, changes) => {
+    const before = await database();
+    const { data } = await send(admin, [withDestination(await exported(channel), { query: 'SELECT 5' })], { collisionMode, dryRun: true });
+    expect(data).toMatchObject({ ...counts, errors: [] });
+    expect(data.preview!.changes).toHaveLength(changes);
+    expect(data.preview!.changes.map((c) => c.id)).not.toContain(channel);
+    expect((await database())['public.channels']).toBe(before['public.channels']);
   });
 
   it('says that a credential would change, which the files do not show', async () => {
     const { data } = await send(admin, [withDestination(await exported(channel), { password: 'another' })], { collisionMode: 'OVERWRITE', dryRun: true });
     expect(data.preview!.changes).toEqual([]);
-    expect(data.notices).toEqual([expect.stringMatching(/would get other credentials than it has.*destination "Lab" \(password\)$/)]);
+    expect(data.notices).toEqual([expect.stringMatching(/would get credentials that it does not have now.*destination "Lab" \(password\)$/)]);
     expect(JSON.stringify(data)).not.toContain('another');
   });
 

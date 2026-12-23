@@ -26,9 +26,10 @@ describe('httpSourcePropertiesSchema', () => {
   it('accepts every key the connector reads', () => {
     const all = {
       host: '127.0.0.1', port: '8080', path: '/api', matchSubpaths: true, method: 'PUT',
-      responseContentType: 'application/json', responseStatusCode: 202, errorStatusCode: 503, maxBodyBytes: 1024, bodyCharset: 'base64',
+      responseContentType: 'application/json', responseStatusCode: 202, errorStatusCode: 503, maxBodyBytes: 1024, bodyCharset: 'base64', binaryContentTypes: 'image/.*', responseBinary: true,
       auth: { type: 'BASIC', username: 'u', password: 'p' }, scheme: 'HTTPS',
       tls: { serverCertId: 'srv', caCertId: 'ca', requireClientCert: true }, processBatch: true,
+      responseHeaders: { Location: '/orders/${orderId}', ETag: '"1"' }, responseHeadersVariable: 'replyHeaders',
     };
     expect(httpSourcePropertiesSchema.parse(all)).toEqual({ ...all, port: 8080 });
   });
@@ -49,9 +50,22 @@ describe('httpSourcePropertiesSchema', () => {
   it.each([
     ['path', 'api'],
     ['matchSubpaths', 'yes'],
-    ['method', 'HEAD'],
+    ['method', 'TRACE'],
+    ['method', []],
+    ['method', ['GET', 'TRACE']],
     ['responseStatusCode', 99],
     ['responseStatusCode', 600],
+    ['responseStatusCode', 'created'],
+    ['responseStatusCode', '${status'],
+    ['responseStatusCode', '${}'],
+    ['binaryContentTypes', 'image/('],
+    ['responseBinary', 'yes'],
+    ['responseHeaders', { 'X Y': 'a' }],
+    ['responseHeaders', { 'X-A': 'a\r\nX-B: b' }],
+    ['responseHeaders', { 'X-A': '\u2192' }],
+    ['responseHeaders', { 'Content-Length': '5' }],
+    ['responseHeaders', { 'transfer-encoding': 'chunked' }],
+    ['responseHeadersVariable', 7],
     ['errorStatusCode', '5xx'],
     ['maxBodyBytes', 0],
     ['bodyCharset', 'shift_jis'],
@@ -81,6 +95,18 @@ describe('httpSourcePropertiesSchema', () => {
 
   it('reads a method in any case, as the connector does', () => {
     expect(httpSourcePropertiesSchema.parse({ port: 8080, method: ' put ' }).method).toBe('PUT');
+  });
+
+  it('takes several methods, HEAD and OPTIONS among them, and a status that a message fills (#342)', () => {
+    const parsed = httpSourcePropertiesSchema.parse({ port: 8080, method: ['get', 'HEAD', 'OPTIONS'], responseStatusCode: '${status}' });
+    expect(parsed.method).toEqual(['GET', 'HEAD', 'OPTIONS']);
+    expect(parsed.responseStatusCode).toBe('${status}');
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, responseStatusCode: '202' }).responseStatusCode).toBe(202);
+  });
+
+  it('leaves out the row of response headers that nobody has named yet, and reads header text', () => {
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, responseHeaders: { '': '', 'X-A': 'a' } }).responseHeaders).toEqual({ 'X-A': 'a' });
+    expect(httpSourcePropertiesSchema.parse({ port: 8080, responseHeaders: 'X-A: a' }).responseHeaders).toEqual({ 'X-A': 'a' });
   });
 
   it('accepts tls switched off as false or null', () => {
@@ -121,6 +147,7 @@ describe('httpDestinationPropertiesSchema', () => {
       url: 'https://lis/${accession}', method: 'PATCH', headers: { 'X-Site': '${site}' }, parameters: { a: 'b' },
       basicAuth: { username: 'u', password: 'p' }, contentType: 'application/json', responseTimeout: 5000, maxResponseBytes: 268_435_456,
       scheme: 'HTTPS', tls: { caCertId: 'ca', clientCertId: 'client', rejectUnauthorized: false }, template: '${message.encodedData}',
+      acceptedStatusCodes: [404, 409], binary: true, responseBinaryContentTypes: 'application/pdf',
     };
     expect(httpDestinationPropertiesSchema.parse(all)).toEqual(all);
   });
@@ -140,8 +167,24 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', tls: { caCertId: 'ca', serverCertId: 'srv' } }],
     [{ url: 'http://lis', tls: { ca: '-----BEGIN CERTIFICATE-----' } }],
     [{ url: 'http://lis', timeout: 5 }],
+    [{ url: 'http://lis', acceptedStatusCodes: [302] }],
+    [{ url: 'http://lis', responseBinaryContentTypes: 'image/[' }],
+    [{ url: 'http://lis', binary: 'yes' }],
+    [{ url: 'http://lis', acceptedStatusCodes: [200] }],
+    [{ url: 'http://lis', acceptedStatusCodes: [600] }],
+    [{ url: 'http://lis', acceptedStatusCodes: '404, 4xx' }],
+    [{ url: 'http://lis', acceptedStatusCodes: 404 }],
   ])('rejects %j', (props) => {
     expect(httpDestinationPropertiesSchema.safeParse(props).success).toBe(false);
+  });
+
+  it.each([
+    ['404', [404]],
+    [' 404, 409,', [404, 409]],
+    ['404 409', [404, 409]],
+    [' ', []],
+  ])('reads the accepted statuses a person types: %j', (typed, codes) => {
+    expect(httpDestinationPropertiesSchema.parse({ url: 'http://lis', acceptedStatusCodes: typed }).acceptedStatusCodes).toEqual(codes);
   });
 
   // ea01d81 to 349a666: the form saved headers as text and a charset nothing read.

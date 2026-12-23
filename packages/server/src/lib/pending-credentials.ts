@@ -103,10 +103,50 @@ function maskCount(masked: unknown): number {
   return JSON.stringify(masked ?? null).split(REDACTED).length - 1;
 }
 
-/** The settings that differ only in a credential, which is no difference in an export. */
-export function changedCredentials(before: Properties, after: Properties): readonly string[] {
-  const [masked, now] = [redactConnectorProperties(before), redactConnectorProperties(after)];
-  return Object.keys(after).filter((key) => !isDeepStrictEqual(before[key], after[key]) && isDeepStrictEqual(masked[key], now[key]));
+/** What the masks of a text stand for. */
+function hiddenBy(masked: string, text: string): readonly string[] {
+  const [first, ...rest] = masked.split(REDACTED);
+  let at = first!.length;
+  return rest.map((next, i) => {
+    const end = i === rest.length - 1 ? text.length - next.length : text.indexOf(next, at);
+    const hidden = text.slice(at, end);
+    at = end + next.length;
+    return hidden;
+  });
+}
+
+function hiddenHeaders(masked: unknown, now: unknown): ReadonlyArray<readonly [string, unknown]> {
+  const lines = headerLines(now);
+  return headerLines(masked).filter((line) => line.includes(REDACTED)).map((line) => {
+    const same = lines.filter((other) => headerName(other) === headerName(line));
+    return [headerName(line), same.length === 0 ? undefined : same.map((other) => other.slice(other.indexOf(':') + 1).trim())];
+  });
+}
+
+/** What each mask of an export stands for, by its place. Undefined: the credential is missing. */
+function credentialsOf(stored: Connector, pending: PendingCredentials | null): ReadonlyMap<string, { readonly setting: string; readonly value: unknown }> {
+  const found = new Map<string, { readonly setting: string; readonly value: unknown }>();
+  const stack: Array<[masked: unknown, now: unknown, path: readonly string[]]> = [[maskedProperties(stored, pending), stored.properties, []]];
+  while (stack.length > 0) {
+    const [masked, now, path] = stack.pop()!;
+    const put = (at: readonly string[], value: unknown): void => { found.set(JSON.stringify(at), { setting: at[0]!, value }); };
+    if (path.length === 1 && path[0] === 'headers') {
+      for (const [name, value] of hiddenHeaders(masked, now)) put([...path, name], value);
+    } else if (typeof masked === 'string') {
+      if (masked.includes(REDACTED)) put(path, typeof now === 'string' ? hiddenBy(masked, now) : now);
+    } else if (isPlainObject(masked) || Array.isArray(masked)) {
+      const inner = isPlainObject(now) || Array.isArray(now) ? Object.entries(now) : [];
+      for (const [key, value] of Object.entries(masked)) stack.push([value, inner.find(([k]) => k === key)?.[1], [...path, key]]);
+    }
+  }
+  return found;
+}
+
+/** The settings with a credential that is another one, or was missing, where an export has a mask before and after. */
+export function changedCredentials(before: Connector, pending: PendingCredentials | null, after: Connector): readonly string[] {
+  const had = credentialsOf(before, pending);
+  const changed = [...credentialsOf(after, null)].filter(([at, { value }]) => had.has(at) && !isDeepStrictEqual(had.get(at)!.value, value));
+  return [...new Set(changed.map(([, { setting }]) => setting))];
 }
 
 /** The settings of a connector with fewer credentials than before. */
