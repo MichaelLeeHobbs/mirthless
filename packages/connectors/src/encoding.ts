@@ -1,5 +1,6 @@
 import type { QueueCharset } from '@galvanigraph/core-models';
-import { codePointName, decodeWindows1252, trimEndOf } from '@galvanigraph/core-util';
+import type { ConnectorLogger } from './logger.js';
+import { codePointName, decodeWindows1252, singleByteDecoder, trimEndOf } from '@galvanigraph/core-util';
 
 // fs.readFile/writeFile reject IANA names like 'ISO-8859-1' or 'US-ASCII' with ERR_UNKNOWN_ENCODING.
 const ALIASES: Readonly<Record<string, BufferEncoding>> = {
@@ -37,34 +38,60 @@ export function isKnownEncoding(charset: string | undefined | null): boolean {
 
 export interface DecodedPayload {
   readonly text: string;
-  /** True when the bytes were not valid UTF-8 and invalid ones became U+FFFD. */
-  readonly replaced: boolean;
+  /** Bytes that are not valid in the charset became U+FFFD. For the source map, so it holds none of the content (D-270, D-483). */
+  readonly charsetError?: string;
 }
 
-/** What a queue source puts in the source map (`charsetError`) for a payload that was not valid UTF-8. */
-export const INVALID_UTF8_MESSAGE = 'Payload is not valid UTF-8; invalid bytes were replaced with U+FFFD. Set the source charset to match the sender.';
-
-/** `fatal` makes invalid UTF-8 throw instead of being replaced in silence; `ignoreBOM` keeps a BOM as Buffer.toString does. */
+/** `fatal` makes invalid bytes throw instead of being replaced in silence; `ignoreBOM` keeps a BOM as Buffer.toString does. */
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const STRICT_UTF16LE = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
+/** Not `Buffer.toString`, which drops half a character at the end and keeps half of a pair. */
+const UTF16LE = new TextDecoder('utf-16le', { ignoreBOM: true });
 
-export function decodePayload(bytes: Buffer, charset: QueueCharset): DecodedPayload {
+function replaced(text: string, charset: string): DecodedPayload {
+  return { text, charsetError: `Payload is not valid ${charset}; invalid bytes were replaced with U+FFFD. Set the source charset to match the sender.` };
+}
+
+function decodeStrictly(bytes: Buffer, strict: InstanceType<typeof TextDecoder>, otherwise: () => DecodedPayload): DecodedPayload {
+  try {
+    return { text: strict.decode(bytes) };
+  } catch {
+    return otherwise();
+  }
+}
+
+/** Node reads a byte above 0x7F as another ASCII character. */
+function decodeAscii(bytes: Buffer): DecodedPayload {
+  const text = bytes.toString('latin1');
+  const marked = text.replace(/[\u0080-\u00ff]/g, '\ufffd');
+  return marked === text ? { text } : replaced(marked, 'US-ASCII');
+}
+
+/** What a source reads as text. */
+export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncoding): DecodedPayload {
   switch (charset) {
     case 'utf-8':
-      try {
-        return { text: STRICT_UTF8.decode(bytes), replaced: false };
-      } catch {
-        return { text: bytes.toString('utf8'), replaced: true };
-      }
-    case 'latin1':
-    case 'base64':
-      return { text: bytes.toString(charset), replaced: false };
+    case 'utf8':
+      return decodeStrictly(bytes, STRICT_UTF8, () => replaced(bytes.toString('utf8'), 'UTF-8'));
+    case 'utf16le':
+      return decodeStrictly(bytes, STRICT_UTF16LE, () => replaced(UTF16LE.decode(bytes), 'UTF-16LE'));
+    case 'ascii':
+      return decodeAscii(bytes);
     case 'windows-1252':
-      return { text: decodeWindows1252(bytes), replaced: false };
-    default: {
-      const unreachable: never = charset;
-      throw new Error(`Unknown charset ${String(unreachable)}`);
-    }
+      return { text: decodeWindows1252(bytes) };
+    default:
+      return { text: bytes.toString(charset) };
   }
+}
+
+/** For the source map of a message, which says so when bytes of it could not be read. */
+export function charsetFlag({ charsetError }: DecodedPayload): Readonly<Record<string, string>> {
+  return charsetError === undefined ? {} : { charsetError };
+}
+
+/** `where` names the input, never its content. */
+export function warnOfCharset(logger: Pick<ConnectorLogger, 'warn'>, { charsetError }: { readonly charsetError?: unknown }, where: Readonly<Record<string, unknown>>): void {
+  if (typeof charsetError === 'string') logger.warn({ ...where }, `${charsetError} The message is stored with this in its source map (charsetError)`);
 }
 
 export interface CharsetDecoder {
@@ -74,15 +101,35 @@ export interface CharsetDecoder {
   readonly decode: (bytes: Uint8Array) => string;
 }
 
+/** The Encoding Standard reads GBK as GB18030. Not every Node does so, but every one reads GB18030 as the standard (D-484). */
+function sameOnEveryNode(encoding: string): string {
+  return encoding === 'gbk' ? 'gb18030' : encoding;
+}
+
+/** The charset by the name `TextDecoder` gives it. A byte it does not have becomes U+FFFD. */
+export function lenientDecoder(encoding: string, keepBom: boolean): (bytes: Uint8Array) => string {
+  const own = singleByteDecoder(encoding);
+  if (own) return own;
+  const decoder = new TextDecoder(sameOnEveryNode(encoding), { ignoreBOM: keepBom });
+  return (bytes) => decoder.decode(bytes);
+}
+
 /** Null for a charset this Node does not know. `keepBom` keeps a byte order mark as a character. */
 export function strictDecoder(charset: string, keepBom: boolean): CharsetDecoder | null {
   try {
-    const decoder = new TextDecoder(charset, { fatal: true, ignoreBOM: keepBom });
-    const { encoding } = decoder;
-    return { encoding, decode: encoding === 'windows-1252' ? decodeWindows1252 : (bytes): string => decoder.decode(bytes) };
+    const { encoding } = new TextDecoder(charset);
+    const own = singleByteDecoder(encoding);
+    if (own) return { encoding, decode: (bytes): string => definedOnly(own(bytes), encoding) };
+    const decoder = new TextDecoder(sameOnEveryNode(encoding), { fatal: true, ignoreBOM: keepBom });
+    return { encoding, decode: (bytes): string => decoder.decode(bytes) };
   } catch {
     return null;
   }
+}
+
+function definedOnly(text: string, encoding: string): string {
+  if (text.includes('\ufffd')) throw new TypeError(`The bytes are not valid ${encoding}`);
+  return text;
 }
 
 export function declaredCharset(contentType: string | null | undefined): string | undefined {
@@ -114,7 +161,7 @@ export function decodeAnswer(bytes: Uint8Array, contentType: string | null): Dec
     return { text: decode(bytes), problem: unknown };
   } catch {
     const problem = unknown === null ? `it is not valid ${encoding}` : `${unknown}, which it is not`;
-    return { text: new TextDecoder(encoding).decode(bytes), problem };
+    return { text: lenientDecoder(encoding, false)(bytes), problem };
   }
 }
 

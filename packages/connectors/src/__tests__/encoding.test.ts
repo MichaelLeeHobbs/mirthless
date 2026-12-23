@@ -71,9 +71,9 @@ describe('decodePayload in windows-1252, whatever the TextDecoder of this Node d
     vi.resetModules();
     const { decodePayload } = await import('../encoding.js');
 
-    expect(decodePayload(Buffer.from([0x93, 0x41, 0xfc, 0x94, 0x20, 0x80]), 'windows-1252')).toEqual({ text: '\u201cAü\u201d \u20ac', replaced: false });
+    expect(decodePayload(Buffer.from([0x93, 0x41, 0xfc, 0x94, 0x20, 0x80]), 'windows-1252')).toEqual({ text: '\u201cAü\u201d \u20ac' });
     expect(decodePayload(Buffer.from([0x93]), 'latin1').text).toBe('\u0093');
-    expect(decodePayload(Buffer.from('MSH|1'), 'utf-8')).toEqual({ text: 'MSH|1', replaced: false });
+    expect(decodePayload(Buffer.from('MSH|1'), 'utf-8')).toEqual({ text: 'MSH|1' });
   });
 });
 

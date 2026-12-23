@@ -21,7 +21,7 @@ import type { DcmtkReceiver, DcmtkErrorData, DcmtkFileData, DcmtkAssociationData
 import { DatasetStream } from './dataset-stream.js';
 import { fileHeader, imageUids, MAX_UID_LENGTH, readableDataset, startsWithFileMeta } from './dicom-file.js';
 import { makeDirectory, syncDirectory } from './durable-file.js';
-import './quiet-libraries.js';
+import './library-setup.js';
 
 const { Server, Scp, Dataset, Implementation, constants, responses } = pkg;
 const { AbortReason, AbortSource, SopClass, TransferSyntax, PresentationContextResult, RejectReason, RejectResult, RejectSource, Status } = constants;

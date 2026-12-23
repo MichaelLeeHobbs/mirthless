@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { decodeWindows1252 } from '../windows-1252.js';
+import { decodeWindows1252, singleByteDecoder } from '../single-byte.js';
 
 const EVERY_BYTE = Uint8Array.from({ length: 256 }, (_, i) => i);
 
@@ -36,5 +36,28 @@ describe('decodeWindows1252', () => {
 
   it('reads only the bytes a view covers', () => {
     expect(decodeWindows1252(Buffer.from([0x41, 0x93, 0x42]).subarray(1, 2))).toBe('“');
+  });
+});
+
+describe('singleByteDecoder', () => {
+  // Node 24.0 to 24.13 read these bytes as other characters, or took and refused the wrong ones (#427).
+  it.each([
+    ['koi8-u', [0xae, 0xbe, 0xc1], 'ўЎа'],
+    ['ibm866', [0x1a, 0x1c, 0x7f, 0x80], '\u001a\u001c\u007fА'],
+    ['windows-874', [0xa1, 0xdb, 0xfc], 'ก\ufffd\ufffd'],
+    ['windows-1253', [0xe1, 0xaa], 'α\ufffd'],
+    ['windows-1255', [0xe0, 0xca, 0xff], 'א\u05ba\ufffd'],
+    ['windows-1252', [0x93, 0xfc, 0x81], '“ü\u0081'],
+  ])('reads %s as the WHATWG Encoding Standard does', (encoding, bytes, text) => {
+    expect(singleByteDecoder(encoding)?.(Uint8Array.from(bytes))).toBe(text);
+  });
+
+  it.each(['ibm866', 'koi8-u', 'windows-874', 'windows-1253', 'windows-1255'])('reads the lower half of %s as ASCII', (encoding) => {
+    expect(singleByteDecoder(encoding)?.(EVERY_BYTE.subarray(0, 0x80))).toBe(Buffer.from(EVERY_BYTE.subarray(0, 0x80)).toString('latin1'));
+  });
+
+  it('leaves a charset that every Node reads alike to TextDecoder', () => {
+    expect(singleByteDecoder('iso-8859-2')).toBeUndefined();
+    expect(singleByteDecoder('toString')).toBeUndefined();
   });
 });
