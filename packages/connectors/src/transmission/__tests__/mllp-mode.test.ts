@@ -315,9 +315,9 @@ describe('MllpParser chunking', () => {
 describe('wrapMllp of a message that holds the end bytes of a frame', () => {
   it.each([
     ['MLLP, inside a field', 'OBX|1|TX|X||one\x1c\rtwo', undefined],
-    ['MLLP, before another whole frame', 'PID|1\x1c\r\x0bMSH|^~\\&|B', undefined],
     ['MLLP, inside and at the end', 'one\x1c\rtwo\x1c\r', undefined],
     ['bytes of its own', 'one\x03two', framingFromHex('02', '03')],
+    ['bytes that it holds only together with those of the frame', 'one\x1c\r', framingFromHex('0B', '1C0D1C0D')],
   ])('refuses it: %s', (_name, message, framing) => {
     expect(() => wrapMllp(message, 'utf-8', framing)).toThrow(UnsendableError);
   });
@@ -325,6 +325,7 @@ describe('wrapMllp of a message that holds the end bytes of a frame', () => {
   it.each([
     ['only at its end, where nothing is lost', 'PID|1\x1c\r'],
     ['several times, only at its end', 'PID|1\x1c\r\x1c\r'],
+    ['at its end, with the line end of a file after them', 'PID|1\x1c\r\r\n \n'],
     ['only the first of them', 'one\x1ctwo\x1c'],
     ['only the start byte', 'one\x0btwo'],
   ])('frames one that holds them %s', (_name, message) => {
@@ -335,5 +336,6 @@ describe('wrapMllp of a message that holds the end bytes of a frame', () => {
     // U+1C0D is 0x0D 0x1C in UTF-16LE, and U+0D1C is 0x1C 0x0D.
     expect(wrapMllp('a\u1c0db', 'utf16le')).toHaveLength(9);
     expect(() => wrapMllp('a\u0d1cb', 'utf16le')).toThrow(UnsendableError);
+    expect(() => wrapMllp('ab\u0d1c', 'utf16le')).toThrow(UnsendableError);
   });
 });

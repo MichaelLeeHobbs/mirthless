@@ -30,21 +30,34 @@ export function framingFromHex(startHex: string | undefined, endHex: string | un
 
 export { DEFAULT_MAX_FRAME_BYTES };
 
-/** A receiver ends the message at the first of them. More of them at the very end take nothing from it. */
-function endsEarly(payload: Buffer, end: Buffer): boolean {
-  let length = payload.length;
-  while (payload.subarray(0, length).subarray(-end.length).equals(end)) length -= end.length;
-  return payload.subarray(0, length).includes(end);
+/**
+ * A receiver ends the message at the first end bytes. More end bytes and line ends after those are
+ * what a file written from MLLP ends in, and no loss; in UTF-16 these bytes may be a character.
+ */
+function isCut(payload: Buffer, frame: Buffer, framing: Framing, charset: BufferEncoding): boolean {
+  const taken = frame.indexOf(framing.end, framing.start.length) - framing.start.length;
+  if (taken >= payload.length) return false;
+  if (charset === 'utf16le') return true;
+  const left = payload.toString('latin1', taken);
+  const end = framing.end.toString('latin1');
+  let at = 0;
+  while (at < left.length) {
+    if (left.startsWith(end, at)) at += end.length;
+    else if (' \t\r\n'.includes(left[at]!)) at += 1;
+    else return true;
+  }
+  return false;
 }
 
 /** Throws when the charset cannot hold the message, or when its receiver would take only a part of it. */
 export function wrapMllp(message: string, charset: BufferEncoding = 'utf-8', framing: Framing = MLLP_FRAMING): Buffer {
   const payload = encodeText(message, charset);
-  if (endsEarly(payload, framing.end)) {
+  const frame = frameBytes(payload, framing);
+  if (isCut(payload, frame, framing, charset)) {
     const bytes = framing.end.toString('hex').toUpperCase().replace(/..(?=.)/g, '$& ');
     throw new UnsendableError(`The message holds the bytes that end a frame (${bytes}) before its end, so its receiver would take only a part of it; it was not sent`);
   }
-  return frameBytes(payload, framing);
+  return frame;
 }
 
 export function frameBytes(payload: Buffer, framing: Framing = MLLP_FRAMING): Buffer {

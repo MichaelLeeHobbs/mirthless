@@ -112,7 +112,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-TCP-10 | The TCP/MLLP source shall close a connection that has been idle for a time set on the channel, and never for idleness when none is set. | P1 | Test | Proposed |
 | CONN-TCP-11 | The TCP/MLLP source shall close, within 10 minutes, a connection whose partner vanished without closing it. | P1 | Test | Proposed |
 | CONN-TCP-12 | The TCP/MLLP source and destination shall be able to run over TLS, and to require and present a certificate on both sides. | P1 | Test | Proposed |
-| CONN-TCP-13 | The TCP/MLLP connector shall send no message or response that holds the bytes that end its frame before its own end, and shall record such a message with an error. | P1 | Test | Proposed |
+| CONN-TCP-13 | The TCP/MLLP connector shall send no message, and pass no response through, of which a receiver would take only a part because it holds the bytes that end its frame, and shall record such a message with an error. | P1 | Test | Proposed |
 
 - CONN-TCP-01: source: docs/user/connector-reference.md "TCP_MLLP: what it does"; D-024; docs/design/12-connector-parity-gap-analysis.md "Split-packet / multi-msg-per-chunk resync".
 - CONN-TCP-02: source: docs/user/connector-reference.md "TCP_MLLP: what it does"; D-134, D-231. conflict: D-135 answers `AR` for a filtered message, D-231 `AA`; the later decision kept. What the acknowledgement contains is DATA-ACK-01 and DATA-ACK-02.

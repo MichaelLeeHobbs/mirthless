@@ -140,7 +140,11 @@ A stop or a pause takes no new messages. The message in hand on each connection 
 
 The destination waits for the partner's acknowledgement and reads MSA-1. AA or CA is SENT. Anything else is an ERROR with the code and MSA-3 text in the error message: a NAK (AE, AR, CE, CR), a missing MSA-1, an acknowledgement it cannot parse, an MSA-2 that names a different message control ID (MSA-2, when given, must equal the whole sent MSH-10 or its first component; see below), or the connection closing before an acknowledgement arrives. An ERROR is retried only if the destination's queue is on.
 
-A message that holds the end bytes of the frame (0x1C 0x0D, or those of `frameEnd`) before its end is not sent, because the partner would take only the part before them. It is an ERROR that no queue tries again (D-690). Take them out in the channel's preprocessor, for example with `return rawData.replaceAll('\x1c\r', ' ');`, so that a script also reads the text after them: the 0x0D among them ends an HL7 segment.
+A message that holds the end bytes of the frame (0x1C 0x0D, or those of `frameEnd`) before its end is not sent, because the partner would take only the part before them. It is an ERROR that no queue tries again (D-690). End bytes only at its end, as in a file written from MLLP, are sent. Take the others out in the channel's preprocessor, so that a script also reads the text after them: the 0x0D among them ends an HL7 segment. This puts a space in their place inside a text, and takes only the 0x1C where a segment or the end follows:
+
+```js
+return rawData.replace(/\x1c\r(?!\s*$|[A-Z][A-Z0-9]{2}\|)/g, ' ').replaceAll('\x1c', '');
+```
 
 What reads as an accept, so that a partner that took the message is not sent it again:
 
