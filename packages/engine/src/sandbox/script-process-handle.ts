@@ -129,7 +129,7 @@ export class ScriptProcess implements PooledProcess {
   leave(run: PlacedRun): void {
     if (!this.placed.delete(run.id)) return;
     if (this.isEmpty) this.keepServerAlive(false);
-    this.events.onChange();
+    if (!this.stopWhenOnlyAborted()) this.events.onChange();
   }
 
   /** An idle process must not hold a tool, or a test, that has nothing else to do. */
@@ -235,7 +235,6 @@ export class ScriptProcess implements PooledProcess {
           begun.settle(message.outcome);
         } finally {
           this.leave(run);
-          this.stopWhenOnlyAborted();
         }
     }
   }

@@ -4,6 +4,7 @@
 import { appendFileSync, writeSync } from 'node:fs';
 import { setPriority } from 'node:os';
 import { Worker } from 'node:worker_threads';
+import { MAX_SCRIPT_LOG_LINE_CHARS } from '@galvanigraph/core-models';
 import { DestinationSet, type DestinationSetData } from '../pipeline/destination-set.js';
 import { isRefusedCall } from './bridge-functions.js';
 import { jsonBytes, textBytes } from './crossing-size.js';
@@ -27,7 +28,7 @@ const NICENESS = 5;
 const OOM_SCORE = '500';
 const STDERR = 2;
 /** Each is a line in the server log. */
-const STRAYS = { max: 20, windowMs: 10_000, maxChars: 10_000 } as const;
+const STRAYS = { max: 20, windowMs: 10_000 } as const;
 
 const [memoryLimitMb = 0, crossingMb = 0] = process.argv.slice(2).map(Number);
 const MAX_CROSSING_BYTES = crossingMb * 2 ** 20;
@@ -158,7 +159,7 @@ function onStray(reason: unknown): void {
   if (now - strays.since > STRAYS.windowMs) strays = { since: now, count: 0 };
   strays.count += 1;
   if (strays.count > STRAYS.max) return;
-  const text = firstChars(thrownText(reason, UNREADABLE_ERROR), STRAYS.maxChars);
+  const text = firstChars(thrownText(reason, UNREADABLE_ERROR), MAX_SCRIPT_LOG_LINE_CHARS);
   say({ type: 'stray', error: strays.count === STRAYS.max ? `${text} (more from this process within ${String(STRAYS.windowMs / 1_000)} seconds are left out)` : text });
 }
 

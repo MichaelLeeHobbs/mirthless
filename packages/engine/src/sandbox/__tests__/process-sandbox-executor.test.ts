@@ -252,12 +252,12 @@ describe('what a script is given and leaves', () => {
     expect(exitCode).toBe(0);
   });
 
-  it('has no error of more than a million characters', async () => {
+  it('has no error of more than a million characters, and no log line of one of more than ten thousand', async () => {
     const { executor, logged } = pool({ getResource: async () => 'r' });
     const { error } = await run(executor, "Promise.reject(new Error('x'.repeat(2e6))); await getResource('x'); throw new Error('y'.repeat(2e6));");
     expect(error).toHaveLength(1_000_000 + '... (1000000 more characters)'.length);
     await until(() => logged.length === 1);
-    expect(String(logged[0]?.fields['errMsg']).length).toBeLessThan(1_000_100);
+    expect(logged[0]?.fields['errMsg']).toHaveLength(10_000 + '... (1990000 more characters)'.length);
   });
 });
 

@@ -200,11 +200,12 @@ function rssMb(pid) {
   return line ? Math.round(Number(line.split(/\s+/)[1]) / 1024) : null;
 }
 
-/** Of the processes that the server runs scripts in, together. */
+/** Of the processes that the server runs scripts in, together. Null when the system does not list them. */
 function scriptsRssMb(pid) {
   if (!pid) return null;
-  const children = readdirSync(`/proc/${pid}/task`).flatMap((task) => unlessEnded(() => readFileSync(`/proc/${pid}/task/${task}/children`, 'utf8'), '').trim().split(' ').filter(Boolean));
-  return children.map((child) => unlessEnded(() => rssMb(child) ?? 0, 0)).reduce((sum, mb) => sum + mb, 0);
+  const lists = readdirSync(`/proc/${pid}/task`).map((task) => unlessEnded(() => readFileSync(`/proc/${pid}/task/${task}/children`, 'utf8'), null)).filter((list) => list !== null);
+  if (lists.length === 0) return null;
+  return lists.flatMap((list) => list.trim().split(' ').filter(Boolean)).map((child) => unlessEnded(() => rssMb(child) ?? 0, 0)).reduce((sum, mb) => sum + mb, 0);
 }
 
 /** A thread or a process can end between the read that lists it and the one of itself. */
