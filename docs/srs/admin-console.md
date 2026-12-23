@@ -58,7 +58,7 @@ What every screen of the web console must do, whatever it shows. Area code `UI`.
 - UI-ACT-01: source: doc 15 "Interaction" (asks before navigating away with unsaved changes). Six editor pages do so today.
 - UI-ACT-02: source: doc 15 "Interaction" (confirm, and name the target); docs/testing/61-confirm-dialogs.md; #339 (reprocess guardrails). "How many" is the drafter's addition.
 - UI-ACT-03: source: D-189, D-153 (controls that change nothing are removed, not kept); #154; #133. The Settings page text for maintenance mode says it is stored but blocks no one, so it breaks this row today.
-- UI-ACT-04: source: ROADMAP v1.0 "Editor controls for what the engine now supports"; docs/user/capabilities.md Limits of "Receive and send HL7 over TCP/MLLP" and "Receive and send over HTTP". That a save keeps settings the editor does not show is a Channels rule (#400).
+- UI-ACT-04: source: ROADMAP v1.0 "Editor controls for what the engine now supports"; docs/user/capabilities.md Limits of "Receive and send HL7 over TCP/MLLP". Those of HTTP have controls since D-651. That a save keeps settings the editor does not show is a Channels rule (#400).
 - UI-ACT-05: source: doc 15 "Layout and page anatomy" ("A failed request must never look like 'no data'"); D-312 (a refused read is explained to the user); AGENTS.md "Fail safe, not silent".
 - UI-ACT-06: source: srs-debate 2026-11-24, finding A10 (Customer 6 at P2; Scope moved it here and would make it P3).
 - UI-ACT-07: source: #619, #633, D-441, D-442, D-444 (roles). Resources and settings have no version to compare, so of two changes to the same field the last one wins (#655). The Data Pruner's schedule has none either, and follows the server for a field nobody changed (D-440).

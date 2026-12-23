@@ -54,11 +54,11 @@ export { DestinationRedispatcher, type RedispatchConfig, type RedispatchOutcome 
 export { RecoveryManager } from './runtime/recovery-manager.js';
 export type { RunCounter } from './runtime/run-limit.js';
 export type { RecoveryStore, RecoveryResult, UnprocessedMessage, ConnectorMessageRecord, ReprocessSourceFn, RedispatchDestinationFn } from './runtime/recovery-manager.js';
+export { coversChannel, evaluateAlerts } from './alerts/alert-evaluator.js';
 export { DestinationSet } from './pipeline/destination-set.js';
-export { evaluateAlerts } from './alerts/alert-evaluator.js';
 export type { ChannelErrorEvent, LoadedAlert, AlertAction } from './alerts/alert-evaluator.js';
-export { dispatchActions, substituteAlertTemplate } from './alerts/action-dispatcher.js';
-export type { AlertLogger, ActionDispatcherDeps } from './alerts/action-dispatcher.js';
+export { dispatchActions, dispatchCertificateNotice, substituteAlertTemplate } from './alerts/action-dispatcher.js';
+export type { AlertLogger, ActionDispatcherDeps, CertificateNotice } from './alerts/action-dispatcher.js';
 export { AlertDeliveries, UndeliverableError } from './alerts/alert-deliveries.js';
 export type { AlertDelivery, DeliveryJournal, DeliveryRecord, FailedDelivery } from './alerts/alert-deliveries.js';
 export { AlertManager } from './alerts/alert-manager.js';

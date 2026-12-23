@@ -81,7 +81,7 @@ A call is found by three fields:
 
 - **`at`**: the number of the destination whose script makes it, 0 for a script of the source or the channel, or `"DEPLOY"` for a deploy script.
 - **`kind`**: `httpFetch`, `dbQuery`, `routeMessage`, `getResource`, `collectionStore`, `collectionFind`, `collectionUpdate` or `collectionDelete`.
-- **`target`**: the name of the data source, channel, resource or collection. For `httpFetch` it is the method and the URL, such as `GET https://api.example.com/patients/7`.
+- **`target`**: the name of the data source, channel, resource or collection. For `httpFetch` it is the method and the URL, such as `GET https://api.example.com/patients/7`. A header in its `result` is a text, or a list for one that comes more than once.
 
 Each answer is used once, so give one for each time a script makes the call. The answer for a resource is used every time.
 

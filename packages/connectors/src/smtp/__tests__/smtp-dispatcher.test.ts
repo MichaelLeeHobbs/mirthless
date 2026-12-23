@@ -2,13 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ConnectorMessage } from '../../base.js';
 import {
   SmtpDispatcher,
-  substituteTemplate,
   buildNodemailerOptions,
   type SmtpDispatcherConfig,
   type SmtpTransport,
   type SmtpMailOptions,
   type TransportFactory,
 } from '../smtp-dispatcher.js';
+import { substituteTemplate } from '../../message-template.js';
 
 function makeConfig(overrides?: Partial<SmtpDispatcherConfig>): SmtpDispatcherConfig {
   return {

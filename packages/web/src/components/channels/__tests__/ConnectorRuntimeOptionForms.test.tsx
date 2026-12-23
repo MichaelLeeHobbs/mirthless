@@ -150,7 +150,171 @@ describe('CONN-HTTP-11 and 12: the binary settings of HTTP', () => {
   });
 });
 
+describe('the sign-in of an HTTP connector', () => {
+  const Source = HttpSourceForm as unknown as FormLike;
+  const Destination = HttpDestinationForm as unknown as FormLike;
+  const type = (label: string, value: string): void => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); };
+
+  it('is none for a source without one, and says what that means', () => {
+    renderForm(Source, { scheme: 'HTTP' });
+    expect(screen.getByLabelText('Sign-in').textContent).toBe('None');
+    expect(screen.getByText('Anyone who can reach the port can send messages')).toBeDefined();
+  });
+
+  it('keeps only the settings of the type that is chosen', () => {
+    renderForm(Source, { scheme: 'HTTP' });
+    selectOption('Sign-in', 'Basic');
+    type('Username', 'lab');
+    type('Password', 'pw');
+    expect(lastProps['auth']).toEqual({ type: 'BASIC', username: 'lab', password: 'pw' });
+    cleanup();
+    renderForm(Source, lastProps);
+    selectOption('Sign-in', 'Bearer token');
+    expect(lastProps['auth']).toEqual({ type: 'TOKEN', token: '' });
+    expect(screen.getByLabelText('Token')).toHaveProperty('type', 'password');
+    type('Token', 't');
+    expect(lastProps['auth']).toEqual({ type: 'TOKEN', token: 't' });
+    cleanup();
+    renderForm(Source, lastProps);
+    selectOption('Sign-in', 'None');
+    expect(lastProps['auth']).toBeUndefined();
+  });
+
+  it('starts a source\'s Digest sign-in with what most clients know', () => {
+    renderForm(Source, { scheme: 'HTTP', auth: { type: 'TOKEN', token: 't' } });
+    selectOption('Sign-in', 'Digest');
+    expect(lastProps['auth']).toEqual({ type: 'DIGEST', username: '', password: '', realm: 'GalvaniGraph', algorithm: 'MD5' });
+    cleanup();
+    renderForm(Source, lastProps);
+    selectOption('Algorithm', 'SHA-256');
+    expect(lastProps['auth']).toMatchObject({ algorithm: 'SHA-256', realm: 'GalvaniGraph' });
+  });
+
+  it('shows what a Digest sign-in that was saved without a realm or an algorithm does', () => {
+    renderForm(Source, { scheme: 'HTTP', auth: { type: 'DIGEST', username: 'lab', password: 'pw' } });
+    expect(screen.getByLabelText('Realm')).toHaveProperty('value', 'GalvaniGraph');
+    expect(screen.getByLabelText('Algorithm').textContent).toBe('MD5');
+  });
+
+  it('asks only for the login on a destination, whose partner says the rest', () => {
+    renderForm(Destination, { url: 'http://lis' });
+    selectOption('Sign-in', 'Digest');
+    expect(lastProps['auth']).toEqual({ type: 'DIGEST', username: '', password: '' });
+  });
+
+  it('asks for what an OAuth2 server needs, with a scope that may be left out', () => {
+    renderForm(Destination, { url: 'http://lis' });
+    selectOption('Sign-in', 'OAuth2 client credentials');
+    const auth = { type: 'OAUTH2', endpoint: '', clientId: '', clientSecret: '', scope: '', clientAuth: 'HEADER' };
+    expect(lastProps['auth']).toEqual(auth);
+    cleanup();
+    renderForm(Destination, lastProps);
+    expect(screen.getAllByText(/is required: the channel does not deploy without it$/).map(({ textContent }) => textContent?.split(' is ')[0])).toEqual(['Token URL', 'Client ID', 'Client Secret']);
+    expect(screen.getByLabelText('Client Secret')).toHaveProperty('type', 'password');
+    selectOption('Send the Secret', 'In the body');
+    expect(lastProps['auth']).toEqual({ ...auth, clientAuth: 'BODY' });
+  });
+
+  it('hides what is secret, and says which setting is missing', () => {
+    renderForm(Source, { scheme: 'HTTP', auth: { type: 'BASIC', username: '', password: 'pw' } });
+    expect(screen.getByLabelText('Password')).toHaveProperty('type', 'password');
+    expect(screen.getByText('Username is required: the channel does not deploy without it')).toBeDefined();
+    expect(screen.queryByText(/^Password is required/)).toBeNull();
+  });
+
+  it('may have a blank password on a destination, whose partner may take a key as the user name alone', () => {
+    renderForm(Destination, { url: 'http://lis', auth: { type: 'BASIC', username: 'key', password: '' } });
+    expect(screen.queryByText(/is required/)).toBeNull();
+  });
+
+  it('says that a password is missing which an import left out', () => {
+    renderForm(Destination, { url: 'http://lis', auth: { type: 'BASIC', username: 'svc' } });
+    expect(screen.getByText('Password is required: the channel does not deploy without it')).toBeDefined();
+  });
+
+  it('says of a sign-in it does not know that the channel does not deploy, and can remove it', () => {
+    renderForm(Source, { scheme: 'HTTP', auth: { type: 'basic', username: 'a', password: 'b' } });
+    expect(screen.getByText('The channel does not deploy with this sign-in: choose another')).toBeDefined();
+    expect(screen.queryByText('Anyone who can reach the port can send messages')).toBeNull();
+    selectOption('Sign-in', 'None');
+    expect(lastProps['auth']).toBeUndefined();
+  });
+
+  it('shows old credentials without a user name as the deploy check reads them', () => {
+    renderForm(Destination, { url: 'http://lis', basicAuth: { password: 'pw' } });
+    expect(screen.getByText('Username is required: the channel does not deploy without it')).toBeDefined();
+    cleanup();
+    renderForm(Destination, { url: 'http://lis', basicAuth: { username: '', password: 'pw' } });
+    expect(screen.getByLabelText('Sign-in').textContent).toBe('None');
+  });
+
+  it('shows the credentials a destination was saved with before D-651, and saves them the new way', () => {
+    renderForm(Destination, { url: 'http://lis', basicAuth: { username: 'svc', password: 'pw' } });
+    expect(screen.getByLabelText('Username')).toHaveProperty('value', 'svc');
+    type('Username', 'other');
+    expect(lastProps).toEqual({ url: 'http://lis', auth: { type: 'BASIC', username: 'other', password: 'pw' } });
+  });
+});
+
+describe('HttpDestinationForm — query parameters', () => {
+  it('shows those that are saved, and writes what is typed', () => {
+    renderForm(HttpDestinationForm as unknown as FormLike, { url: 'http://lis', headers: {}, parameters: { site: 'north' } });
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '${site}' } });
+    expect(lastProps['parameters']).toEqual({ site: '${site}' });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Parameter' }));
+    fireEvent.change(screen.getAllByLabelText('Name')[1]!, { target: { value: 'unit' } });
+    expect(lastProps['parameters']).toEqual({ site: '${site}', unit: '' });
+  });
+});
+
+describe('CONN-HTTP-14: the parts of a form of an HTTP destination', () => {
+  const Form = HttpDestinationForm as unknown as FormLike;
+  const type = (label: string, value: string): void => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); };
+
+  it('are none until one is added, and written as typed', () => {
+    renderForm(Form, { url: 'http://lis' });
+    expect(screen.queryByRole('group', { name: 'Part 1' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add part' }));
+    expect(lastProps['formParts']).toEqual([{ name: '', content: '' }]);
+    type('Part Name', 'report');
+    type('File Name', 'a.pdf');
+    type('Part Content Type', 'application/pdf');
+    type('Part Content', '${msg}');
+    fireEvent.click(screen.getByLabelText('Decode this part from base64'));
+    expect(lastProps['formParts']).toEqual([{ name: 'report', filename: 'a.pdf', contentType: 'application/pdf', content: '${msg}', base64: true }]);
+  });
+
+  it('keep the others as they are when one changes or goes', () => {
+    const [mrn, report] = [{ name: 'mrn', content: '1' }, { name: 'report', content: '${msg}', base64: true }];
+    renderForm(Form, { url: 'http://lis', formParts: [mrn, report] });
+    const first = within(screen.getByRole('group', { name: 'Part 1' }));
+    fireEvent.change(first.getByLabelText('Part Content'), { target: { value: '2' } });
+    expect(lastProps['formParts']).toEqual([{ name: 'mrn', content: '2' }, report]);
+    fireEvent.click(first.getByRole('button', { name: 'Remove part' }));
+    expect(lastProps['formParts']).toEqual([report]);
+  });
+
+  it('take the place of the content type and of binary, which can still be turned off', () => {
+    const formParts = [{ name: 'a', content: 'b' }];
+    renderForm(Form, { url: 'http://lis', formParts });
+    expect(screen.getByLabelText('Content Type')).toHaveProperty('disabled', true);
+    expect(screen.getByLabelText('Binary: decode the content from base64')).toHaveProperty('disabled', true);
+    cleanup();
+    renderForm(Form, { url: 'http://lis', formParts, binary: true });
+    fireEvent.click(screen.getByLabelText('Binary: decode the content from base64'));
+    expect(lastProps['binary']).toBe(false);
+  });
+});
+
 describe('HttpSourceForm — error/body-size options', () => {
+  it('CONN-HTTP-13: leaves forms as they are until reading them is turned on', () => {
+    renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP' });
+    const toggle = screen.getByLabelText('Read multipart forms into a JSON message of their parts');
+    expect(toggle).toHaveProperty('checked', false);
+    fireEvent.click(toggle);
+    expect(lastProps).toMatchObject({ readForms: true });
+  });
+
   it('renders the error status and max-body controls', () => {
     renderForm(HttpSourceForm as unknown as FormLike, { scheme: 'HTTP', tls: {}, errorStatusCode: 500, maxBodyBytes: 52428800 });
     expect(screen.getByLabelText('Error Status Code')).toBeTruthy();

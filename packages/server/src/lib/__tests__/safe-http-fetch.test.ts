@@ -39,6 +39,7 @@ let port = 0;
 beforeAll(async () => {
   server = http.createServer((req, res) => {
     if (req.url === '/redirect') { res.writeHead(302, { location: 'http://169.254.169.254/' }); res.end(); return; }
+    if (req.url === '/twice') { res.writeHead(200, ['Set-Cookie', 'a=1; Expires=Wed, 23 Dec 2026 10:00:00 GMT', 'Set-Cookie', 'b=2', 'ETag', '"1"', 'ETag', '"2"', 'X-Site', 'East, North']); res.end(); return; }
     if (req.url === '/huge') { res.writeHead(200); res.end(Buffer.alloc(MAX_RESPONSE_BYTES + 1, 'a')); return; }
     if (req.url === '/latin1') { res.writeHead(200, { 'content-type': 'text/plain; charset=ISO-8859-1' }); res.end(Buffer.from([0x4d, 0xfc, 0x6c])); return; }
     if (req.url === '/undeclared') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(Buffer.from([0x4d, 0xfc, 0x6c])); return; }
@@ -137,6 +138,15 @@ describe('safeHttpFetch — transport', () => {
   ])('SCR-API-13: tells the script why it could not read the body of %s as it was sent, without the body (#758)', async (path, body, problem) => {
     const res = await safeHttpFetch(`http://api.test:${String(port)}${path}`, {});
     expect(res).toMatchObject({ status: 200, body, charsetError: `The answer could not be read as it was sent: ${problem}. Bytes that could not be read are U+FFFD.` });
+  });
+
+  it('SCR-API-15: gives a header that came more than once as a list and one that came once as text, cookies too (#861)', async () => {
+    const { headers } = await safeHttpFetch(`http://api.test:${String(port)}/twice`, {});
+    expect(headers).toMatchObject({
+      'set-cookie': ['a=1; Expires=Wed, 23 Dec 2026 10:00:00 GMT', 'b=2'],
+      etag: ['"1"', '"2"'],
+      'x-site': 'East, North',
+    });
   });
 
   it('returns a redirect to the script instead of following it', async () => {

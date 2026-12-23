@@ -71,6 +71,8 @@ function triggerOf(values: TriggerFormValues): AlertTriggerInput {
         moreThan: errorRate.byCount ? typedNumber(errorRate.moreThan) : null,
         percent: errorRate.byPercent ? { moreThan: typedNumber(errorRate.percent), ofAtLeast: typedNumber(errorRate.ofAtLeast) } : null,
       };
+    case 'CERTIFICATE_EXPIRY':
+      return { type: values.type };
   }
 }
 
@@ -118,5 +120,7 @@ export function triggerFormValues(trigger: AlertTriggerInput): TriggerFormValues
           ofAtLeast: String(trigger.percent?.ofAtLeast ?? errorRate.ofAtLeast),
         },
       };
+    case 'CERTIFICATE_EXPIRY':
+      return values;
   }
 }

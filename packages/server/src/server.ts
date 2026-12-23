@@ -59,7 +59,12 @@ const startupDeps = {
   startPrunerScheduler: () => PrunerSchedulerService.start(),
   applySettings: () => SettingsService.applied(),
   recordCutShortAlerts: () => AlertDeliveryService.recordCutShort(),
-  redeployChannels: () => DeploymentService.autoDeployChannels(),
+  redeployChannels: async () => {
+    const deployed = await DeploymentService.autoDeployChannels();
+    const { getEngine } = await import('./engine.js');
+    getEngine().watchCertificates();
+    return deployed;
+  },
   ensureAuditPartitions,
   deleteExpiredRecords: deleteExpired,
 };

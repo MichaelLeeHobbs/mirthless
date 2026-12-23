@@ -385,7 +385,7 @@ describe('HttpDispatcher per-message values, parameters and Basic auth', () => {
       method: 'PUT',
       parameters: { site: '${site}', fixed: 'a b' },
       headers: { 'X-Site': '${site}' },
-      basicAuth: { username: 'mirth', password: 's3cret' },
+      auth: { type: 'BASIC', username: 'mirth', password: 's3cret' },
     }));
     expect((await dispatcher.onDeploy()).ok).toBe(true);
     await dispatcher.onStart();

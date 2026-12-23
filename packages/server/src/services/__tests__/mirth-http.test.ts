@@ -90,13 +90,58 @@ describe('an HTTP Sender', () => {
   });
 
   it.each([
-    ['a multipart form', { multipart: 'true' }, 'as a file of a multipart form'],
     ['its parameters as a form', { contentType: 'application/x-www-form-urlencoded', parameters: table(['id', '1']) }, 'sends its parameters as the body'],
     ['another charset', { charset: 'windows-1252' }, 'writes windows-1252'],
     ['the charset its Content-Type names', { contentType: 'text/xml; charset=ISO-8859-1' }, 'writes ISO-8859-1'],
     ['no charset, which is ISO-8859-1 in Mirth', { charset: 'NONE' }, 'writes ISO-8859-1'],
   ])('that sends %s holds the channel', (_what, changed, text) => {
     expectHeld(sender(changed), text);
+  });
+
+  it('sends its content as the one file of a multipart form, as in Mirth (D-650)', () => {
+    const text = sender({ multipart: 'true', contentType: 'text/xml' });
+    expect(text).toMatchObject({ warnings: [], holds: {} });
+    expect(sent(text)['formParts']).toEqual([{ name: 'file', filename: '${channelId}-${messageId}-${metaDataId}.tmp', contentType: 'text/xml; charset=UTF-8', content: '${msg}' }]);
+
+    const pdf = sender({ multipart: 'true', contentType: 'application/pdf', dataTypeBinary: 'true' });
+    expectWarned(pdf, 'decodes its content from base64');
+    expect(sent(pdf)['formParts']).toEqual([{ name: 'file', filename: '${channelId}-${messageId}-${metaDataId}.tmp', contentType: 'application/pdf', base64: true, content: '${msg}' }]);
+    expect(sent(pdf)).not.toHaveProperty('binary');
+    expect(validateConnectorProperties('HTTP', 'destination', sent(pdf)).ok).toBe(true);
+  });
+
+  it('says what a form does otherwise with a content type that a message fills', () => {
+    const filled = sender({ multipart: 'true', contentType: '${type}' });
+    expectWarned(filled, 'a multipart form with a content type that a message fills. Mirth adds its charset to one without');
+    for (const clear of [{ contentType: '${type}; charset=utf-8' }, { contentType: '${type}', dataTypeBinary: 'true' }, { contentType: 'text/xml' }]) {
+      expect(sender({ multipart: 'true', ...clear }).warnings.join()).not.toContain('that a message fills');
+    }
+    expectWarned(sender({ multipart: 'true', contentType: '$mime' }), '$mime (formParts), which GalvaniGraph cannot fill');
+  });
+
+  it('says that a form names its own Content-Type, and not that of the headers', () => {
+    const headers = table(['content-type', 'text/plain'], ['X-Site', 'a']);
+    const form = sender({ multipart: 'true', headers });
+    expectWarned(form, 'without the Content-Type of its headers');
+    expect(sent(form)['headers']).toEqual({ 'X-Site': 'a' });
+    expect(sender({ headers }).warnings).toEqual([]);
+  });
+
+  it('says that a sign-in without a user name does not deploy', () => {
+    const login = { useAuthentication: 'true', authenticationType: 'Basic', password: 's3cret' };
+    expectWarned(sender({ ...login, username: '' }), 'signs in without a user name');
+    expect(sender({ ...login, username: 'lab' }).warnings).toEqual([]);
+    expect(sender({ ...login, useAuthentication: 'false', username: '' }).warnings).toEqual([]);
+  });
+
+  it('names no charset for a form that Mirth writes in the default of its server', () => {
+    const form = sender({ multipart: 'true', charset: 'NONE' });
+    expectWarned(form, "wrote the Mirth server's default charset");
+    expect(form.holds).toEqual({});
+  });
+
+  it.each(['put', 'patch'])('sends no form with a %s, which Mirth does with a POST only', (method) => {
+    expect(sent(sender({ method, multipart: 'true' }))).not.toHaveProperty('formParts');
   });
 
   it('never names a charset it does not write', () => {
@@ -114,6 +159,7 @@ describe('an HTTP Sender', () => {
     const result = sender({ method, multipart: 'true', dataTypeBinary: 'true', charset: 'windows-1252' });
     expect(result).toMatchObject({ warnings: [], holds: {} });
     expect(sent(result)).not.toHaveProperty('binary');
+    expect(sent(result)).not.toHaveProperty('formParts');
   });
 
   it('sends no body with a DELETE, as in Mirth: with no template the message would go', () => {
@@ -137,7 +183,7 @@ describe('an HTTP Sender', () => {
   });
 
   it('that is disabled in Mirth warns and holds nothing', () => {
-    expectWarned(sender({ multipart: 'true' }, false), 'as a file of a multipart form');
+    expectWarned(sender({ charset: 'windows-1252' }, false), 'writes windows-1252');
   });
 
   it.each([

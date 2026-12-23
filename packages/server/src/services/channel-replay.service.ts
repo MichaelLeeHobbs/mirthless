@@ -12,8 +12,8 @@ import { resultDifferences } from '@galvanigraph/core-util';
 import { isAsStored, mapsOf, storedCase, type LiveMaps } from '../channel-test/stored-case.js';
 import { messages } from '../db/schema/index.js';
 import { db } from '../lib/db.js';
-import { foundOrThrow, ServiceError } from '../lib/service-error.js';
-import { RunTime, runUnlessBusy, tested, valueOf, type Tested } from './channel-test-run.js';
+import { foundOrThrow, ServiceError, valueOrThrow } from '../lib/service-error.js';
+import { RunTime, runUnlessBusy, tested, type Tested } from './channel-test-run.js';
 import type { DeploymentBundle } from './deployment-record.service.js';
 import { GlobalMapService } from './global-map.service.js';
 import { MessageQueryService } from './message-query.service.js';
@@ -84,7 +84,7 @@ function needsEarlierMessages({ atDeploy, ofMessages }: Code): boolean {
 
 async function versionsOf(channelId: string, reads: MapsToRead): Promise<Versions> {
   const [deployed, saved, globalMap] = await Promise.all([tested(channelId, 'DEPLOYED'), tested(channelId, 'SAVED'), GlobalMapService.list()]);
-  const rows = valueOf(globalMap);
+  const rows = valueOrThrow(globalMap);
   // One reading of the map for both. An entry without a value cannot be given, so a channel that names it is not comparable.
   const { entries } = deployed;
   const given = entries.flatMap(({ value, ...name }) => (value === null ? [] : [{ ...name, value }]));

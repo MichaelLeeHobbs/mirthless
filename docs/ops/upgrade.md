@@ -153,7 +153,7 @@ An HTTP channel now fails to deploy when it has:
 - a source `path` that doesn't start with `/`. Before, it deployed and answered 404 to every request.
 - a `method` other than GET, POST, PUT, PATCH or DELETE; a source takes HEAD and OPTIONS too, and several.
 - a `responseStatusCode` (unless it holds a `${name}`) or `errorStatusCode` outside 100 to 599, a `maxBodyBytes` below 1, or a destination `responseTimeout` below 1. Before, a value that wasn't a number was replaced by the default without a word, and a `responseTimeout` of 0 failed every send at once (the editor wrongly said 0 meant no timeout).
-- an `auth` whose `type` is not `BASIC` or `TOKEN`, header, `parameters` or `basicAuth` values that are not text, or a `scheme` other than `HTTP` or `HTTPS`.
+- an `auth` whose `type` is not one that the table lists, header, `parameters` or `basicAuth` values that are not text, or a `scheme` other than `HTTP` or `HTTPS`.
 - an `auth` guard missing a credential: `BASIC` without a non-empty `username` and `password`, or `TOKEN` without a non-empty `token`. Before, a `BASIC` guard with no username or password accepted a request with empty ones, so the channel was open to anyone who could reach the port (#207). Set the credentials, or remove `auth` if the channel was meant to be open.
 - a `tls` that is not an object, `false` or `null`, or a key inside it the table doesn't list. That includes a destination `tls` with inline PEM pasted into `ca`, `cert` or `key`; pick the certificates from the store instead (`tls.caCertId`, `tls.clientCertId`).
 
@@ -166,7 +166,7 @@ WHERE source_connector_type = 'HTTP'
                 'maxBodyBytes','bodyCharset','auth','scheme','tls','processBatch','contextPath','methods','charset');
 SELECT channel_id, name, k AS unknown_key FROM channel_connectors, jsonb_object_keys(properties) k
 WHERE connector_type = 'HTTP'
-  AND k NOT IN ('url','method','headers','parameters','basicAuth','contentType','responseTimeout','scheme','tls','template','charset');
+  AND k NOT IN ('url','method','headers','parameters','basicAuth','auth','contentType','responseTimeout','scheme','tls','template','charset');
 ```
 
 **DATABASE** is the third. Channels saved by this app's own editor keep deploying: the Database Reader and Writer forms have saved the same keys since 2026-03, plus `tls` since 2026-11, so there is nothing to drop or map. Nothing in the database is rewritten.
@@ -807,11 +807,11 @@ A TCP_MLLP source with `tls` now closes a connection whose TLS handshake is not 
 
 ## Channels imported from Mirth: check their sign-in and TLS (D-408)
 
-The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic sign-in is carried over when it is one login, in ASCII characters and without a `${...}` or `$name` reference. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A destination that is disabled gets the warning only.
+The Mirth importer now reads what a connector keeps in its plugin settings. An HTTP Listener's Basic or Digest sign-in is carried over when it is one login, in ASCII characters and without a `${...}` or `$name` reference. Any other sign-in, and the settings of any other plugin, such as TLS from an extension, are named in the preview and the channel is imported disabled, with the reason in its description. A destination that is disabled gets the warning only.
 
 An import before this release left all of these settings out and said nothing. **A channel imported earlier whose listener had a sign-in in Mirth takes requests without one here until you set it.** Check the channels you imported from Mirth, those that run first:
 
-- HTTP Listener with a sign-in in Mirth: set `auth` on its source through the API (see the connector reference; the editor has no field for it), or limit who can reach its port. Then deploy the channel again: a restart alone brings back what was deployed.
+- HTTP Listener with a sign-in in Mirth: set **Sign-in** on its source, or limit who can reach its port. Then deploy the channel again: a restart alone brings back what was deployed.
 - Listener or sender with TLS in Mirth: set TLS on its connector here and deploy it again. For TCP/MLLP that is `tls` through the API; the editor has no field for it.
 
 Do not import the export again over a channel you have edited since: OVERWRITE replaces the whole channel, scripts and destinations included, with what the export holds.

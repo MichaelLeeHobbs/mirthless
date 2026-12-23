@@ -1,25 +1,19 @@
 // One version of a channel, and a run of one message through it: for test cases and for a replay.
 
-import type { Result } from 'stderr-lib';
 import type { ChannelTestCase, ChannelTestResult, TestChannelVersion } from '@galvanigraph/core-models';
 import { caseJob, configurationNotGiven } from '../channel-test/case-job.js';
 import { runCaseInProcess } from '../channel-test/case-process.js';
 import type { ReplayOf } from '../channel-test/run-case.js';
 import { config } from '../config/index.js';
-import { ServiceError } from '../lib/service-error.js';
+import { ServiceError, valueOrThrow } from '../lib/service-error.js';
 import { CASE_LIMIT_MS, CASES_RUN_LIMIT_MS } from '../lib/test-run-limits.js';
 import { inTestTurn, TEST_TURN_WAIT_MS } from '../lib/test-turn.js';
 import { ConfigMapService, type ConfigMapEntry } from './config-map.service.js';
 import { DeploymentRecordService, type DeploymentBundle } from './deployment-record.service.js';
 
-export function valueOf<T>(result: Result<T>): T {
-  if (!result.ok) throw result.error;
-  return result.value;
-}
-
 async function bundleFor(channelId: string, version: TestChannelVersion): Promise<DeploymentBundle> {
-  if (version === 'SAVED') return valueOf(await DeploymentRecordService.loadSaved(channelId));
-  const recorded = valueOf(await DeploymentRecordService.listRecorded([channelId])).get(channelId);
+  if (version === 'SAVED') return valueOrThrow(await DeploymentRecordService.loadSaved(channelId));
+  const recorded = valueOrThrow(await DeploymentRecordService.listRecorded([channelId])).get(channelId);
   if (recorded?.kind === 'deployed') return recorded.bundle;
   const why = recorded !== undefined && 'reason' in recorded ? recorded.reason : 'it is not deployed';
   throw new ServiceError('CONFLICT', `The deployed version of the channel cannot be tested: ${why}`);
@@ -31,7 +25,7 @@ export interface Tested {
 }
 
 export async function tested(channelId: string, version: TestChannelVersion): Promise<Tested> {
-  return { bundle: await bundleFor(channelId, version), entries: valueOf(await ConfigMapService.list()) };
+  return { bundle: await bundleFor(channelId, version), entries: valueOrThrow(await ConfigMapService.list()) };
 }
 
 export interface CaseToRun {

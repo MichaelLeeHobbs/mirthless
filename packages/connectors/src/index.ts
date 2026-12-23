@@ -14,6 +14,7 @@ export type {
 export { DISPATCH_STATUS, INPUT_STATE, isRefused, RefusedError, UnsendableError } from './base.js';
 
 export { readAnswer } from './answer.js';
+export { answerHeadersWithCookies } from './http-headers.js';
 export { exchange, type Answer as HttpAnswer } from './http-exchange.js';
 export { nestedErrorMessages } from './nested-errors.js';
 export { unreadAnswer } from './encoding.js';
@@ -45,8 +46,8 @@ export {
   HttpReceiver,
   DEFAULT_MAX_BODY_BYTES,
   type HttpReceiverConfig,
-  type HttpAuthConfig,
 } from './http/http-receiver.js';
+export { type HttpAuthConfig } from './http/source-sign-in.js';
 export { replyVariables } from './http/reply.js';
 export { HttpDispatcher, type HttpDispatcherConfig } from './http/http-dispatcher.js';
 export {
@@ -105,7 +106,6 @@ export {
   readRecipients,
   readSender,
   refusedMail,
-  substituteTemplate,
   createNodemailerTransport,
   buildNodemailerOptions,
   type SmtpDispatcherConfig,

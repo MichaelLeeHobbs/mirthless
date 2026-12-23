@@ -8,7 +8,7 @@ vi.mock('../certificate.service.js', () => ({
   CertificateService: { getMaterialById: (...args: unknown[]) => mockGetMaterialById(...args) },
 }));
 
-const { resolveHttpDestinationTls, resolveHttpSourceTls, resolveQueueTls, privateKeyCertificateIds, assertCertificatesInScope, SOURCE_TLS_RESOLVERS, DESTINATION_TLS_RESOLVERS } = await import('../connector-tls-resolver.js');
+const { certificatesInUse, TAKES_CERTIFICATES, resolveHttpDestinationTls, resolveHttpSourceTls, resolveQueueTls, privateKeyCertificateIds, assertCertificatesInScope, SOURCE_TLS_RESOLVERS, DESTINATION_TLS_RESOLVERS } = await import('../connector-tls-resolver.js');
 
 function okMaterial(certificatePem: string, privateKeyPem: string | null): unknown {
   return { ok: true, value: { certificatePem, privateKeyPem }, error: null };
@@ -46,6 +46,19 @@ describe('resolveHttpDestinationTls', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value).toEqual(props);
+    expect(mockGetMaterialById).not.toHaveBeenCalled();
+  });
+
+  it.each(['HTTP', undefined])('reads only the CA of a destination with OAuth2 and the scheme %s, for its OAuth2 server', async (scheme) => {
+    mockGetMaterialById.mockResolvedValueOnce(okMaterial('CA-PEM', null));
+    const props = { scheme, url: 'http://x', auth: { type: 'OAUTH2' }, tls: { caCertId: CA_ID, clientCertId: CLIENT_ID, rejectUnauthorized: false } };
+    expect(await resolveHttpDestinationTls(props)).toMatchObject({ ok: true, value: { ...props, tls: { ca: 'CA-PEM', rejectUnauthorized: false } } });
+    expect(mockGetMaterialById.mock.calls).toEqual([[CA_ID]]);
+  });
+
+  it.each([{ type: 'BASIC' }, undefined])('reads no CA without HTTPS for a destination with the sign-in %j', async (auth) => {
+    const props = { scheme: 'HTTP', url: 'http://x', auth, tls: { caCertId: CA_ID } };
+    expect(await resolveHttpDestinationTls(props)).toMatchObject({ ok: true, value: props });
     expect(mockGetMaterialById).not.toHaveBeenCalled();
   });
 
@@ -286,6 +299,34 @@ describe('reading the stored tls bag', () => {
     mockGetMaterialById.mockResolvedValueOnce(okMaterial('CA-PEM', null));
     const result = await resolveHttpDestinationTls({ scheme: 'HTTPS', url: 'https://x', tls: { caCertId: CA_ID, cert: 'C', note: 'x' } });
     expect(result.ok && result.value['tls']).toEqual({ rejectUnauthorized: true, ca: 'CA-PEM' });
+  });
+});
+
+describe('certificatesInUse', () => {
+  const tls = { caCertId: 'ca', clientCertId: 'client', serverCertId: '' };
+
+  it('knows every type that takes certificates from the store', () => {
+    expect(Object.keys(TAKES_CERTIFICATES).sort()).toEqual([...new Set([...Object.keys(SOURCE_TLS_RESOLVERS), ...Object.keys(DESTINATION_TLS_RESOLVERS)])].sort());
+  });
+
+  it.each([
+    ['HTTP', { scheme: 'HTTPS', tls }, ['client', 'ca']],
+    ['HTTP', { scheme: 'HTTP', tls }, []],
+    ['HTTP', { scheme: 'HTTPS', auth: { type: 'OAUTH2' }, tls }, ['client', 'ca']],
+    ['HTTP', { scheme: 'HTTP', auth: { type: 'OAUTH2' }, tls }, ['ca']],
+    ['HTTP', { auth: { type: 'OAUTH2' }, tls }, ['ca']],
+    ['HTTP', { scheme: 'HTTP', auth: { type: 'OAUTH2' }, tls: { clientCertId: 'client' } }, []],
+    ['HTTP', { scheme: 'HTTP', auth: { type: 'BASIC' }, tls }, []],
+    ['KAFKA', { useTls: false, auth: { type: 'OAUTH2' }, tls }, []],
+    ['KAFKA', { useTls: true, tls }, ['client', 'ca']],
+    ['AMQP', { useTls: false, tls }, []],
+    ['SMTP', { secure: false, tls: { caCertId: 'ca' } }, ['ca']],
+    ['HTTP', { scheme: 'HTTPS', tls: { serverCertId: 'server' } }, ['server']],
+    ['HTTP', { scheme: 'HTTPS' }, []],
+    ['DATABASE', { tls: true }, []],
+    ['TCP_MLLP', { tls: { enabled: true, caCertId: 'ca' } }, []],
+  ])('of %s with %j: %j', (type, props, ids) => {
+    expect(certificatesInUse(type, props)).toEqual(ids);
   });
 });
 

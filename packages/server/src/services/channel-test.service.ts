@@ -9,17 +9,17 @@ import {
 import { missingCount, testDifferences, testVerdict } from '@galvanigraph/core-util';
 import { notRun } from '../channel-test/run-case.js';
 import type { AuditContext } from '../lib/event-emitter.js';
-import { ServiceError } from '../lib/service-error.js';
+import { ServiceError, valueOrThrow } from '../lib/service-error.js';
 import { AuditService } from './audit.service.js';
 import { ChannelTestCaseService } from './channel-test-case.service.js';
-import { runOne, RunTime, runUnlessBusy, tested, valueOf } from './channel-test-run.js';
+import { runOne, RunTime, runUnlessBusy, tested } from './channel-test-run.js';
 
 /** Enough to say what happened. */
 const SHOWN_ERROR = 1_000;
 
 /** Withholds a result that is not recorded (D-312). */
 async function audit(channelId: string, context: AuditContext | undefined, failed: boolean, attributes: Readonly<Record<string, unknown>>): Promise<void> {
-  valueOf(await AuditService.recordOrRefuse({
+  valueOrThrow(await AuditService.recordOrRefuse({
     action: AUDIT_ACTION.CHANNEL_TEST_RUN, outcome: failed ? 'FAILURE' : 'SUCCESS',
     userId: context?.userId ?? null, channelId, ipAddress: context?.ipAddress ?? null, attributes: { ...attributes },
   }));
@@ -50,7 +50,7 @@ export class ChannelTestService {
   /** Saved cases, one after the other. Each waits its turn, so another person's test runs between two of them. */
   static async runSaved(channelId: string, { version, ids }: RunTestCasesInput, context: AuditContext | undefined, signal: AbortSignal): Promise<Result<TestCasesRun>> {
     return tryCatch(async () => {
-      const stored = valueOf(await ChannelTestCaseService.listWhole(channelId));
+      const stored = valueOrThrow(await ChannelTestCaseService.listWhole(channelId));
       const gone = ids?.find((id) => !stored.some((one) => one.id === id));
       if (gone !== undefined) throw new ServiceError('NOT_FOUND', `Test case ${gone} not found`);
       const channel = await tested(channelId, version);

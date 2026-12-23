@@ -80,11 +80,6 @@ export function readStringRecord(value: unknown): Record<string, string> | undef
   return result;
 }
 
-export function readBasicAuth(value: unknown): { username: string; password: string } | undefined {
-  const rec = readStringRecord(value);
-  return rec?.['username'] && typeof rec['password'] === 'string' ? { username: rec['username'], password: rec['password'] } : undefined;
-}
-
 /** The server has already swapped certificate ids for PEM. */
 export function readQueueTls(props: Record<string, unknown>): TlsClientOptions | undefined {
   return props['useTls'] === true ? readTlsClientOptions(props) ?? {} : undefined;
@@ -146,8 +141,8 @@ function httpReceiver(props: Record<string, unknown>): HttpReceiver {
 }
 
 function httpDispatcher(props: Record<string, unknown>): HttpDispatcher {
-  const { tls: _tls, template: _template, basicAuth, ...config } = parseWithoutTls('HTTP', httpDestinationPropertiesSchema, props);
-  return new HttpDispatcher({ ...config, basicAuth: readBasicAuth(basicAuth), tls: readTlsClientOptions(props) });
+  const { tls: _tls, template: _template, ...config } = parseWithoutTls('HTTP', httpDestinationPropertiesSchema, props);
+  return new HttpDispatcher({ ...config, tls: readTlsClientOptions(props) });
 }
 
 function databaseReceiver(props: Record<string, unknown>): DatabaseReceiver {

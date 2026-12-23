@@ -8,7 +8,6 @@ Rank is by demand score only. Call: build, have (already ours), consider, partne
 
 | Rank | ID | Theme | Score | Status | Note |
 |---|---|---|---|---|---|
-| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | Partial | #861: multipart open. Done: matchSubpaths (D-243), gzip request bodies (D-334), methods, reply status and headers (D-582, D-583), repeated headers (D-584) and binary (D-585). |
 | 4 | SCR4 | Thin standard library: dates/timezones, hashing, base64, UUID, identifiers, PDF | 55.3 | Partial | #343, N9. Dates, base64, hex, SHA-256, UUID: done, typed and documented (D-530). Open: identifiers, PDF. A helper library is the most-built community workaround. |
 | 5 | PERF1 | Throughput and memory: large messages, OOM, benchmarks | 55.2 | Partial | Published soak baseline; server stalls under load (#257), and worker threads (#348) open; a batch is split one message at a time (D-659), and large payloads are read whole. |
 | 6 | SEC1 | Unpatched dependencies and CVEs; slow security fixes; disclosure process | 54 | Partial | #341. Dependency audit in CI, Dependabot and SECURITY.md exist; SBOM, image scan, scheduled audit and a CVE list per release open. |
@@ -49,14 +48,14 @@ Rank is by demand score only. Call: build, have (already ours), consider, partne
 | 45 | SEC7 | Audit trail: who changed what, PHI access, SIEM forwarding, tamper-resistance | 40.8 | Partial | Append-only audit log, with message reads recorded (D-312). Syslog/webhook forwarding open; configuration changes are still in the purgeable event log. |
 | 46 | HA3 | Official, maintained container images; start with channels preloaded | 40.2 | Partial | Images build to ghcr; add declarative channel import at start. |
 | 47 | UPG1 | Runtime version churn (Java 8/11/17/21) breaks installs | 39.9 | Partial | #340. Node LTS only; publish a runtime support policy and ship in containers. |
-| 49 | DT8 | Binary content: PDFs, images, base64, multipart corruption | 39.3 | Partial | Connector parity [10] binary data type. HTTP carries it both ways as base64 (D-334, D-585); TCP does not, and multipart is #861. |
+| 49 | DT8 | Binary content: PDFs, images, base64, multipart corruption | 39.3 | Partial | Connector parity [10] binary data type. HTTP carries it both ways as base64 (D-334, D-585); TCP does not. Multipart forms go both ways with their files (D-649, D-650). |
 | 50 | UI5 | Script editor lacks IDE features (autocomplete, typings, formatting) | 39.2 | Partial | Monaco is bundled (D-283) and the sandbox API and msg are typed; what is left is ranked in doc 19. |
 | 51 | UI8 | Transformer and rule editing ergonomics; mapper too limited | 39 | Partial | Mapper steps do not deploy yet (D-207, #172). Fix before any visual mapper. |
 | 56 | MSG2 | Custom metadata and business-key search (MRN, facility) | 36.5 | Partial | Engine fills columns and API filters on them; UI open (N5). |
 | 57 | MON7 | Finding where and why a message errored | 36.5 | Partial | Failure reason kept (D-248); show stage, error and content side by side. |
 | 58 | SCR8 | Variable maps and the message model are confusing | 36.2 | Partial | Docs plus typings: one page that says which map lives where and for how long. |
 | 60 | OPS2 | Version history, diff and rollback | 36.1 | Partial | #337. Revisions stored; diff viewer and restore UI open (v1.1). Paid in Mirth. |
-| 61 | CON5 | Outbound auth: OAuth2 with token refresh, SMART, digest, proxy credentials | 36 | Missing | B10 credential vault. Blocks the FHIR/cloud direction. |
+| 61 | CON5 | Outbound auth: OAuth2 with token refresh, SMART, digest, proxy credentials | 36 | Partial | Done: Digest (D-652) and OAuth2 client credentials (D-653) on HTTP. Open: SMART backend services, FHIR, proxy credentials, B10 credential vault. |
 | 62 | SCR5 | Iterating and editing repeating segments and fields | 35.9 | Partial | Top Stack Overflow theme by views. Script helpers with examples: done (#343, D-530). Iterator step: N11. |
 | 63 | DT10 | Batch files (FHS/BHS), split and aggregate | 35.8 | Partial | HL7 batch split done, one message at a time (D-254, D-659); a batch that ends partway starts again from its first message (#921); aggregator is B9. |
 | 64 | SEC6 | Encrypt secrets and data at rest; vault integration | 35.8 | Partial | Content encryption exists; encrypt connector credentials; env/vault references. |
@@ -111,6 +110,7 @@ Rank is by demand score only. Call: build, have (already ours), consider, partne
 | Rank | ID | Theme | Score | Note |
 |---|---|---|---|---|
 | 1 | UI1 | Java desktop Administrator and launcher: fails to launch, freezes, breaks on new Java/macOS | 58 | Web UI, nothing to install. The single loudest Mirth complaint by volume. |
+| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | Done: repeated headers in httpFetch (D-654), multipart forms (D-649, D-650), form fields (D-651), Digest (D-652), matchSubpaths (D-243), gzip request bodies (D-334), methods, reply status and headers (D-582, D-583), repeated headers (D-584) and binary (D-585). |
 | 3 | LIC1 | Essential features are paywalled, and Mirth went closed-source at 4.6 | 55.4 | Every feature ships free; no editions. Keep it that way in writing (license + governance doc). |
 | 9 | UI2 | Dated look: dark mode, HiDPI, density, font size | 52.8 | Light/dark themes and tokens exist; keep shots coverage. |
 | 13 | SCR1 | Rhino is obsolete: want modern JavaScript (ES6+), no Java/JS string confusion | 50.7 | Node + TypeScript. Proprietary script languages (ObjectScript, Tcl, Lua) are a hiring complaint against rivals. |
@@ -273,7 +273,7 @@ Found by: MG Mirth GitHub, OB OIE/BridgeLink, QA Stack Overflow and forums, CR c
 
 | Rank | ID | Theme | Score | Sources | Votes/stars | Found by | Status | Call | Evidence |
 |---|---|---|---|---|---|---|---|---|---|
-| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | 187 | 156 | CR MG OB OS QA SB WP | Partial | build | [1](https://stackoverflow.com/questions/15978335/how-to-send-mirth-http-connector-using-post) [2](https://github.com/nextgenhealthcare/connect/issues/1690) |
+| 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | 187 | 156 | CR MG OB OS QA SB WP | Have | have | [1](https://stackoverflow.com/questions/15978335/how-to-send-mirth-http-connector-using-post) [2](https://github.com/nextgenhealthcare/connect/issues/1690) |
 | 17 | CON12 | DICOM: modern stack, worklist, query/retrieve, routing by AE, TLS | 48.8 | 91 | 54 | CR MG OB OS QA WP | Partial | build | [1](https://stackoverflow.com/questions/24303230/modality-for-radiology-orders-in-ormo01-message) [2](https://github.com/nextgenhealthcare/connect/discussions/4699) |
 | 26 | CON2 | TLS on MLLP and every connector without a paid plugin | 45.7 | 84 | 114 | OB OS QA SB WP | Partial | build | [1](https://stackoverflow.com/questions/940404/mirth-calling-an-ssl-soap-web-service-with-a-client-certificate) [2](https://github.com/NovaMap-Health/tls-manager-plugin) |
 | 29 | CON1 | TCP/MLLP robustness: resets, keepalive, socket leaks, framing | 44.9 | 230 | 142 | MG OS QA SB | Partial | build | [1](https://stackoverflow.com/questions/3166995/mirth-how-to-send-ack-message-to-sender-host-and-port) [2](https://stackoverflow.com/questions/30208002/hl7-servers-and-hl7-listener) |
@@ -281,7 +281,7 @@ Found by: MG Mirth GitHub, OB OIE/BridgeLink, QA Stack Overflow and forums, CR c
 | 38 | CON10 | Queues and streaming: Kafka, RabbitMQ/AMQP, JMS, SQS, Pub/Sub | 42.8 | 72 | 42 | MG OB OS QA WP | Partial | build | [1](https://stackoverflow.com/questions/17811733/passing-java-object-to-source-from-jms-queue-in-mirth) [2](https://github.com/gibson9583/sqs-source-connector) |
 | 42 | CON8 | Database connector: more vendors, pooling, robustness | 41.6 | 221 | 125 | CR MG QA SB | Partial | build | [1](https://stackoverflow.com/questions/9868075/how-to-send-hl7-message-using-mirth-by-reading-data-from-my-database) [2](https://stackoverflow.com/questions/10392028/connect-to-multiple-sql-anywhere-11-servers-with-jdbc-or-odbc) |
 | 59 | CON3 | Custom ACK/NACK control and response mapping | 36.1 | 175 | 71 | MG OS QA | Have | have | [1](https://stackoverflow.com/questions/21001790/how-do-i-process-response-objects-in-the-response-transformer-for-custom-acknowl) [2](https://stackoverflow.com/questions/17357943/how-to-get-response-from-another-channel-in-mirth) |
-| 61 | CON5 | Outbound auth: OAuth2 with token refresh, SMART, digest, proxy credentials | 36 | 38 | 42 | CR MG OS QA | Missing | build | [1](https://stackoverflow.com/questions/40014575/get-token-from-destination-response-and-pass-to-new-channel-in-mirth) [2](https://github.com/nextgenhealthcare/connect/issues/5823) |
+| 61 | CON5 | Outbound auth: OAuth2 with token refresh, SMART, digest, proxy credentials | 36 | 38 | 42 | CR MG OS QA | Partial | build | [1](https://stackoverflow.com/questions/40014575/get-token-from-destination-response-and-pass-to-new-channel-in-mirth) [2](https://github.com/nextgenhealthcare/connect/issues/5823) |
 | 67 | CON7 | File ergonomics: dynamic and original file names, move after read, header row, per-poll limit | 35.3 | 121 | 42 | OB OS QA | Partial | build | [1](https://stackoverflow.com/questions/1614664/mirth-how-to-get-source-file-directory-from-file-reader-channel) [2](https://github.com/OpenIntegrationEngine/engine/issues/303) |
 | 79 | CON13 | Email: OAuth for Microsoft 365/Google, SMTP modernisation | 32.5 | 43 | 11 | MG OB QA WP | Partial | build | [1](https://stackoverflow.com/questions/45034377/reading-emails-through-javamail-library-with-mirth-connect) [2](https://github.com/nextgenhealthcare/connect/issues/3047) |
 | 86 | CON11 | Cloud storage and identity: S3, Azure Blob, IAM roles | 30 | 18 | 22 | MG OB OS | Missing | build | [1](https://github.com/nextgenhealthcare/connect/issues/4585) [2](https://github.com/OpenIntegrationEngine/engine/issues/247) |
