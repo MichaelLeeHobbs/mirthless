@@ -131,7 +131,7 @@ const databaseSourceDetail = {
   ...channelDetail,
   id: 'c10', name: 'Orders from the LIS', inboundDataType: 'JSON', sourceConnectorType: 'DATABASE',
   sourceConnectorProperties: {
-    vendor: 'mysql', host: 'lis-db.example.test', port: 3306, database: 'lis', username: 'galvanigraph', password: '', tls: true, serverPublicKey: '',
+    vendor: 'sqlserver', host: 'lis-db.example.test\\LIS', port: 1433, database: 'lis', username: 'galvanigraph', password: '', tls: true, serverPublicKey: '',
     selectQuery: 'SELECT id, mrn, code FROM orders WHERE sent = 0 ORDER BY id', updateQuery: 'UPDATE orders SET sent = 1 WHERE sent = 0', updateMode: 'ONCE',
     pollingIntervalMs: 60000, rowFormat: 'JSON',
   },

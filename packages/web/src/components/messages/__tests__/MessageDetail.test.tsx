@@ -90,6 +90,15 @@ describe('MSG-SRCH-09: the stages of an HL7 message', () => {
   });
 });
 
+describe('MSG-SRCH-08: a stored JSON message', () => {
+  it('has every number and key on screen as they are stored (#838)', () => {
+    open({ raw: '{"mrn":12345678901234567890,"dose":1.10,"dose":2.50}' });
+    const shown = screen.getByRole('group', { name: 'Stored text' }).textContent;
+    expect(shown).toContain('"mrn": 12345678901234567890,');
+    expect(shown).toMatch(/"dose": 1\.10,.*"dose": 2\.50/);
+  });
+});
+
 describe('the maps of a message', () => {
   it('include those a response transformer reads later (#416)', () => {
     open({ raw: 'MSH|^~', destinationMaps: '{"channelMap":{"mrn":"4711"},"connectorMap":{},"responseMap":{}}' });

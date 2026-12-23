@@ -53,7 +53,7 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 - MSG-SRCH-05: source: docs/design/18-voice-of-the-user.md "MSG2 metadata search" and "MSG3"; docs/srs/README.md user class "Support analyst" ("Find one message among millions"). No issue asks for content search across channels; assumed P2.
 - MSG-SRCH-06: source: D-156 (a content search cannot match inside encrypted content). The message browser turns text search off on a channel that encrypts; the API and a channel whose encryption setting was changed do not say it. The rule is from AGENTS.md "Fail safe, not silent".
 - MSG-SRCH-07: source: docs/design/18-voice-of-the-user.md "MSG1 search" (slow search is the theme); docs/srs/README.md "Find one message among millions". No source gives a number; 5 seconds and 10 million are placeholders.
-- MSG-SRCH-08: source: docs/design/06-web-admin.md "Message Browser"; docs/user/capabilities.md "View and download attachments" (Yes); docs/user/quickstart-first-channel.md step 7. Script log output in the browser (#164) is left to Monitoring and Scripting.
+- MSG-SRCH-08: source: docs/design/06-web-admin.md "Message Browser"; docs/user/capabilities.md "View and download attachments" (Yes); docs/user/quickstart-first-channel.md step 7. Script log output in the browser (#164) is left to Monitoring and Scripting. Issue #838: JSON is laid out in lines, with every number, key and string as stored.
 - MSG-SRCH-09: source: issue #351; ROADMAP V10; D-578, which names the source of the field names and says which segments have none. The issue also asks for comparing two stages, which is issue #834.
 - MSG-SRCH-10, MSG-SRCH-11: source: issue #351; D-578. The issue states no time for a 5 MB field; the test allows 2 seconds to open it.
 

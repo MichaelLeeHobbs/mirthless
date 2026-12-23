@@ -1,20 +1,31 @@
-import { ConnectionPool, type DatabasePool } from './connection-pool.js';
-import { MysqlPool } from './mysql-pool.js';
 import type { PlaceholderStyle } from './query-builder.js';
 
-/** The JDBC URL schemes Mirth uses (jdbc:postgresql:, jdbc:mysql:). */
+/** The JDBC URL schemes Mirth uses (jdbc:postgresql:, jdbc:mysql:, jdbc:sqlserver:). */
 export const DATABASE_VENDOR = {
   POSTGRESQL: 'postgresql',
   MYSQL: 'mysql',
+  SQLSERVER: 'sqlserver',
 } as const;
 export type DatabaseVendor = (typeof DATABASE_VENDOR)[keyof typeof DATABASE_VENDOR];
 
-/** Not yet created: the caller calls `create`. */
-export function createPool(vendor: DatabaseVendor): DatabasePool {
-  return vendor === DATABASE_VENDOR.MYSQL ? new MysqlPool() : new ConnectionPool();
+const PLACEHOLDERS: Readonly<Record<DatabaseVendor, PlaceholderStyle>> = {
+  [DATABASE_VENDOR.POSTGRESQL]: 'numbered',
+  [DATABASE_VENDOR.MYSQL]: 'question',
+  [DATABASE_VENDOR.SQLSERVER]: 'named',
+};
+
+export const placeholderStyle = (vendor: DatabaseVendor): PlaceholderStyle => PLACEHOLDERS[vendor];
+
+interface Savepoint {
+  readonly set: string;
+  /** Null where there is nothing to do. */
+  readonly release: string | null;
+  readonly undo: string;
 }
 
-/** How the vendor's driver writes query parameters: `$1` for pg, `?` for mysql2. */
-export function placeholderStyle(vendor: DatabaseVendor): PlaceholderStyle {
-  return vendor === DATABASE_VENDOR.MYSQL ? 'question' : 'numbered';
-}
+const STANDARD: Savepoint = { set: 'SAVEPOINT ack_row', release: 'RELEASE SAVEPOINT ack_row', undo: 'ROLLBACK TO SAVEPOINT ack_row' };
+export const SAVEPOINT: Readonly<Record<DatabaseVendor, Savepoint>> = {
+  [DATABASE_VENDOR.POSTGRESQL]: STANDARD,
+  [DATABASE_VENDOR.MYSQL]: STANDARD,
+  [DATABASE_VENDOR.SQLSERVER]: { set: 'SAVE TRANSACTION ack_row', release: null, undo: 'ROLLBACK TRANSACTION ack_row' },
+};
