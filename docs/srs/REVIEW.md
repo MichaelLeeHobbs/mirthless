@@ -1133,7 +1133,7 @@ Every row recommended **Rewrite** in the batches. "Accept all recommendations in
 | OPS-TIM-02 | Time zone schedules run in | A server setting, shown beside the schedule |
 | PIPE-RTE-06 | Overall deadline per message: default, maximum, may it cut off a send? | Off unless set |
 | PIPE-RTE-07 | One hand-off limit (10 and 25 today) | 10. Decided 2026-12-22: 25 (D-468) |
-| PIPE-QUE-04 | Queue on failure: may later messages go directly while one waits? | No |
+| PIPE-QUE-04 | Queue on failure: may later messages go directly while one waits? | No. Decided 2026-12-22: no (D-469) |
 | PIPE-REC-04 | How many interrupted reruns, and then? | 3, then the message fails |
 | SCR-KND-03 | Preprocess before parsing? | Yes |
 | SCR-ISO-03 | Latency other channels keep while a script loops | 1 s |
