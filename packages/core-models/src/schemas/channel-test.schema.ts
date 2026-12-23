@@ -8,6 +8,9 @@ export const TEST_CALL_KINDS = [
   'httpFetch', 'dbQuery', 'routeMessage', 'getResource', 'collectionStore', 'collectionFind', 'collectionUpdate', 'collectionDelete',
 ] as const;
 
+/** More than one message asks for. A script in a loop must not fill the memory with what it asked. */
+export const MAX_TEST_CALLS = 1_000;
+
 export type TestCallKind = (typeof TEST_CALL_KINDS)[number];
 
 /** Of a call by a deploy script; the others are a `metaDataId`, 0 for the source. */
@@ -100,7 +103,7 @@ export const channelTestCaseSchema = z.strictObject({
     configuration: z.record(z.string(), z.string()).default({}),
   }).default({ global: {}, globalChannel: {}, configuration: {} }),
   answers: z.array(answerSchema).max(200).refine(onceEach, { message: 'A destination has one answer' }).default([]),
-  calls: z.array(callSchema).max(1_000).default([]),
+  calls: z.array(callSchema).max(MAX_TEST_CALLS).default([]),
 });
 
 export type ChannelTestCaseInput = z.input<typeof channelTestCaseSchema>;
@@ -130,8 +133,8 @@ export interface TestedDestination {
   readonly status: 'SENT' | 'FILTERED' | 'QUEUED' | 'ERROR' | 'NOT_ROUTED';
   /** What it was to send; null when it came to nothing. */
   readonly content: string | null;
-  /** The variables its settings name, with their values; null for one the message lacks. */
-  readonly variables: Readonly<Record<string, unknown>>;
+  /** The variables its settings name, with their values, null for one the message lacks. Null as a whole when its settings cannot be read. */
+  readonly variables: Readonly<Record<string, unknown>> | null;
   /** After its response transformer. */
   readonly response: string | null;
   readonly error: string | null;
@@ -146,10 +149,10 @@ export interface TestedCall {
   readonly passed: unknown;
 }
 
-/** What the run used and the case does not give: the result is then not what the channel would do. */
+/** What the run met and the case does not give: the result may then not be what the channel would do. */
 export interface MissingFromCase {
   readonly calls: ReadonlyArray<Pick<TestedCall, 'at' | 'kind' | 'target'>>;
-  /** The destinations whose answer the channel used. */
+  /** The destinations that were sent to and got an empty answer. */
   readonly answers: readonly number[];
   /** Names of configuration map entries. */
   readonly configuration: readonly string[];

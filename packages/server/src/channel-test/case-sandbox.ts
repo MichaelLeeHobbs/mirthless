@@ -7,10 +7,8 @@ import {
 import { TEST_CALL_AT_DEPLOY, type TestedCall } from '@galvanigraph/core-models';
 import type { Result } from 'stderr-lib';
 import type { ChannelProgram } from '../lib/channel-program.js';
+import { TEST_RUN_TIMEOUT_MS } from '../lib/test-run-limits.js';
 import type { CaseCalls } from './case-calls.js';
-
-/** A script of a test may take this long, or the channel's own limit when that is shorter. */
-export const TEST_SCRIPT_LIMIT_MS = 5_000;
 
 interface ScriptPlace {
   readonly at: TestedCall['at'];
@@ -53,13 +51,13 @@ export class CaseSandbox implements SandboxExecutor {
   }
 
   get limitMs(): number {
-    return Math.min(this.config.scriptTimeoutMs, TEST_SCRIPT_LIMIT_MS);
+    return Math.min(this.config.scriptTimeoutMs, TEST_RUN_TIMEOUT_MS);
   }
 
   /** Why the result is not the channel's: it lets its scripts run longer. */
   get stoppedAtTestLimit(): string | null {
     if (this.stopped === null) return null;
-    return `A script (${this.stopped.name}) took longer than the ${String(TEST_SCRIPT_LIMIT_MS / 1000)} s a test allows, and the channel allows it more.`;
+    return `A script (${this.stopped.name}) took longer than the ${String(TEST_RUN_TIMEOUT_MS / 1000)} s a test allows, and the channel allows it more.`;
   }
 
   async execute(script: CompiledScript, context: SandboxContext, options: ExecutionOptions): Promise<Result<ExecutionResult>> {
@@ -69,7 +67,7 @@ export class CaseSandbox implements SandboxExecutor {
     const sandbox = new VmSandboxExecutor(calls.bridgesAt(place.at, httpAllowedHosts), { now, seed: `${String(place.at)}/${place.name}` });
     const began = performance.now();
     const result = await sandbox.execute(script, context, options);
-    if (!result.ok && scriptTimeoutMs > TEST_SCRIPT_LIMIT_MS && performance.now() - began >= TEST_SCRIPT_LIMIT_MS) this.stopped ??= place;
+    if (!result.ok && scriptTimeoutMs > TEST_RUN_TIMEOUT_MS && performance.now() - began >= TEST_RUN_TIMEOUT_MS) this.stopped ??= place;
     return result;
   }
 

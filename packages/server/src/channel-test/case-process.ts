@@ -5,14 +5,16 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { workerEntry } from '@galvanigraph/engine';
 import type { ChannelTestResult } from '@galvanigraph/core-models';
+import { TEST_RUN_START_LIMIT_MS } from '../lib/test-run-limits.js';
 import { TOO_MUCH_MEMORY, type CaseMessage } from './case-messages.js';
 import { notRun, type CaseJob } from './run-case.js';
 
-/** Loading the engine is not the channel's time (#188). */
-export const CASE_START_LIMIT_MS = 30_000;
-export const CASE_LIMIT_MS = 15_000;
+/** Every script of the channel, each within its own limit. */
+const CASE_LIMIT_MS = 15_000;
 /** The engine and the connectors take about 40 MB of it. */
 const HEAP_MB = 128;
+/** The time zone and the language of what a script writes. Nothing else of the server's environment, which holds its database URL and JWT secret. */
+const PASSED_ON = /^(?:TZ|LANG|LC_\w+)$/;
 /** V8 says that it is out of memory near the start of what it writes. */
 const KEPT_ERROR_OUTPUT = 16 * 1024;
 
@@ -23,15 +25,13 @@ export interface CaseLimits {
   readonly caseMs: number;
 }
 
-const LIMITS: CaseLimits = { startMs: CASE_START_LIMIT_MS, caseMs: CASE_LIMIT_MS };
+const LIMITS: CaseLimits = { startMs: TEST_RUN_START_LIMIT_MS, caseMs: CASE_LIMIT_MS };
 
 function start(): ChildProcess {
   const entry = workerEntry(import.meta.url, 'case-worker');
-  const { TZ } = process.env;
   return fork(fileURLToPath(entry.url), {
     execArgv: [...entry.execArgv, `--max-old-space-size=${String(HEAP_MB)}`],
-    // Runs user code: none of the server's environment (database URL, JWT secret).
-    env: { ...entry.env, ...(TZ === undefined ? {} : { TZ }) },
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => PASSED_ON.test(name))), ...entry.env },
     serialization: 'advanced',
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });

@@ -35,6 +35,11 @@ export function isReadOnlyContent(contentType: number): boolean {
   return READ_ONLY_CONTENT_TYPES.has(contentType);
 }
 
+/** Never for what is sent on, or run again, from the store (D-367). */
+export function shownNul(text: string): string {
+  return text.replaceAll('\u0000', '\u2400');
+}
+
 export function shouldStoreContent(mode: MessageStorageMode, contentType: number): boolean {
   if (mode === MESSAGE_STORAGE_MODE.DEVELOPMENT) return true;
   if (mode === MESSAGE_STORAGE_MODE.PRODUCTION) return PRODUCTION_CONTENT_TYPES.has(contentType);

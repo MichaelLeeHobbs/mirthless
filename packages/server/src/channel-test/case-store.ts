@@ -3,7 +3,7 @@
 import type { MessageStore } from '@galvanigraph/engine';
 import type { MessageStorageMode } from '@galvanigraph/core-models';
 import type { Result } from 'stderr-lib';
-import { isReadOnlyContent, shouldStoreContent } from '../lib/storage-mode.js';
+import { isReadOnlyContent, shouldStoreContent, shownNul } from '../lib/storage-mode.js';
 
 /** A script and a template can read it. */
 export const TEST_MESSAGE_ID = 1;
@@ -16,8 +16,12 @@ export interface CaseStoreConfig {
 
 const DONE = { ok: true as const, value: undefined, error: null } as Result<void>;
 
-function ok<T>(value: T): Result<T> {
+export function ok<T>(value: T): Result<T> {
   return { ok: true, value, error: null } as Result<T>;
+}
+
+function refused(error: string): Promise<Result<void>> {
+  return Promise.resolve({ ok: false, value: null, error: new Error(error) } as Result<void>);
 }
 
 export class CaseStore implements MessageStore {
@@ -55,10 +59,9 @@ export class CaseStore implements MessageStore {
   /** Refuses what PostgreSQL would, or a message that fails when deployed would pass here. */
   storeContent(_channelId: string, _messageId: number, metaDataId: number, contentType: number, content: string): Promise<Result<void>> {
     const { encryptData, messageStorageMode } = this.config;
-    if (content.includes('\u0000') && !encryptData && !isReadOnlyContent(contentType) && shouldStoreContent(messageStorageMode, contentType)) {
-      return Promise.resolve({ ok: false, value: null, error: new Error('invalid byte sequence for encoding "UTF8": 0x00') } as Result<void>);
-    }
-    this.contents.set(`${String(metaDataId)}/${String(contentType)}`, content);
+    const holdsNul = content.includes('\u0000') && !encryptData && shouldStoreContent(messageStorageMode, contentType);
+    if (holdsNul && !isReadOnlyContent(contentType)) return refused('invalid byte sequence for encoding "UTF8": 0x00');
+    this.contents.set(`${String(metaDataId)}/${String(contentType)}`, holdsNul ? shownNul(content) : content);
     return Promise.resolve(DONE);
   }
 
@@ -72,6 +75,7 @@ export class CaseStore implements MessageStore {
   }
 
   storeCustomMetadata(_channelId: string, _messageId: number, _metaDataId: number, metadata: Readonly<Record<string, unknown>>): Promise<Result<void>> {
+    if (Object.values(metadata).some((value) => typeof value === 'string' && value.includes('\u0000'))) return refused('unsupported Unicode escape sequence');
     this.metadata = metadata;
     return Promise.resolve(DONE);
   }

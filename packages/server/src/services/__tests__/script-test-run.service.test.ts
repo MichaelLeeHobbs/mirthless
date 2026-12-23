@@ -16,7 +16,8 @@ vi.mock('../../engine.js', () => ({
   createCollectionBridge: () => ({ find: collectionFind }),
 }));
 
-const { ScriptTestRunService, TEST_RUN_START_LIMIT_MS, TEST_RUN_TIMEOUT_MS } = await import('../script-test-run.service.js');
+const { ScriptTestRunService } = await import('../script-test-run.service.js');
+const { TEST_RUN_START_LIMIT_MS, TEST_RUN_TIMEOUT_MS } = await import('../../lib/test-run-limits.js');
 const { ServiceError } = await import('../../lib/service-error.js');
 
 const ADT = 'MSH|^~\\&|EPIC|HOSP|GF|HOSP|20261115093000||ADT^A01|MSG1|P|2.5.1\rPID|1||4821193^^^HOSP^MR||NGUYEN^AVERY';
@@ -164,11 +165,15 @@ describe('ScriptTestRunService.run', () => {
   });
 
   it('runs one test at a time per server, and the second after the first', async () => {
+    // Longer than a second worker takes to start, so that it would overtake.
+    const slow = 'const end = Date.now() + 3000; while (Date.now() < end) {} return 1;';
     const ended: string[] = [];
-    const first = run({ kind: 'script', destinationSet: false, sample: '', script: 'await new Promise((r) => setTimeout(r, 200)); return 1;' }, undefined, BOTH_READS).then(() => ended.push('first'));
-    const second = run({ kind: 'script', destinationSet: false, sample: '', script: 'return 1;' }, undefined, BOTH_READS).then((result) => { ended.push('second'); return result; });
-    expect((await second).ok).toBe(true);
-    await first;
+    const ends = async (name: string, script: string): Promise<void> => {
+      const result = await run({ kind: 'script', destinationSet: false, sample: '', script }, undefined, BOTH_READS);
+      expect(result).toMatchObject({ ok: true, value: { outcome: 'completed' } });
+      ended.push(name);
+    };
+    await Promise.all([ends('first', slow), ends('second', 'return 1;')]);
     expect(ended).toEqual(['first', 'second']);
   });
 

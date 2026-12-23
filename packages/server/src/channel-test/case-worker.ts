@@ -1,12 +1,13 @@
-// The process that runs a test of a channel. It has none of the server's environment, and reads nothing of the server.
+// The process that runs a test of a channel. It reads nothing of the server.
 
 import { Worker } from 'node:worker_threads';
 import { thrownText, UNREADABLE_ERROR, workerEntry } from '@galvanigraph/engine';
 import type { CaseMessage } from './case-messages.js';
-import { runCase, type CaseJob } from './run-case.js';
+import { TEST_RUN_MEMORY_GROWTH_MB } from '../lib/test-run-limits.js';
+import { notRun, runCase, type CaseJob } from './run-case.js';
 
-/** Beyond what the process has when it has loaded. */
-const MAX_MEMORY_GROWTH_BYTES = 256 * 1024 * 1024;
+/** The server reads it on its main thread. */
+const MAX_RESULT_CHARS = 10 * 1024 * 1024;
 
 /** Ends only once it is sent. */
 function tell(message: CaseMessage, exitCode?: number): void {
@@ -22,12 +23,15 @@ process.on('disconnect', () => { process.exit(1); });
 
 const guard = workerEntry(import.meta.url, 'case-guard-worker');
 new Worker(guard.url, {
-  execArgv: guard.execArgv, env: guard.env, workerData: { limitBytes: process.memoryUsage.rss() + MAX_MEMORY_GROWTH_BYTES },
+  execArgv: guard.execArgv, env: guard.env, workerData: { limitBytes: process.memoryUsage.rss() + TEST_RUN_MEMORY_GROWTH_MB * 2 ** 20 },
 }).once('online', () => { tell({ type: 'READY' }); });
 
 process.once('message', (job: CaseJob) => {
   void runCase(job).then(
-    (result) => { tell({ type: 'DONE', result }, 0); },
+    (result) => {
+      const fits = JSON.stringify(result).length <= MAX_RESULT_CHARS;
+      tell({ type: 'DONE', result: fits ? result : notRun(`The result is larger than the ${String(MAX_RESULT_CHARS / 2 ** 20)} MB a test may give.`, result.durationMs) }, 0);
+    },
     uncaught,
   );
 });

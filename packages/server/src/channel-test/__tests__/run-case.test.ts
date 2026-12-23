@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelTestCaseSchema, type ChannelTestCaseInput, type ChannelTestResult } from '@galvanigraph/core-models';
+import { channelTestCaseSchema, MAX_TEST_CALLS, type ChannelTestCaseInput, type ChannelTestResult } from '@galvanigraph/core-models';
 import { channelDetail, type DetailFields } from '../../../test/channel-detail.js';
 import { bundleOf } from '../../../test/deployment-bundle.js';
 import { caseJob, configurationNotGiven } from '../case-job.js';
@@ -78,6 +78,8 @@ describe('A message through a whole channel', () => {
   it('fails for text that the message store cannot hold', async () => {
     expect(await run({ destinations: [{}] }, { input: 'a\u0000b' })).toMatchObject({ outcome: 'ERROR', reply: null });
     expect(await run({ channel: { encryptData: true }, destinations: [{}] }, { input: 'a\u0000b' })).toMatchObject({ outcome: 'PROCESSED' });
+    // Kept for people to read, and shown as the message browser shows it.
+    expect((await run({ destinations: [{}] }, { answers: [{ metaDataId: 1, status: 'SENT', content: 'a\u0000b' }] })).destinations).toMatchObject([{ response: 'a\u2400b' }]);
   });
 });
 
@@ -109,6 +111,20 @@ describe('What a script asks for', () => {
     const result = await run({ source: { transformer: "await httpFetch('http://127.0.0.1/');" } });
 
     expect(result).toMatchObject({ outcome: 'ERROR', error: expect.stringContaining('SSRF blocked') as string, calls: [] });
+  });
+
+  it('is refused as the server refuses it', async () => {
+    const result = await run({ source: { transformer: "await getCollection('orders').find({ mrn: '1' }, { limit: 100000 });" } }, { calls: [{ at: 0, kind: 'collectionFind', target: 'orders', result: [] }] });
+
+    expect(result).toMatchObject({ outcome: 'ERROR', error: expect.stringContaining('limit') as string, calls: [] });
+  });
+
+  it('makes the test not run when it is more than a test allows, also when the script catches that', async () => {
+    // Side by side: one after the other, so many calls take longer than a script may.
+    const asks = `await Promise.allSettled(Array.from({ length: ${String(MAX_TEST_CALLS + 1)} }, () => getResource('codes')));`;
+    const result = await run({ source: { transformer: asks } }, { calls: [{ at: 0, kind: 'getResource', target: 'codes', result: 'A' }] });
+
+    expect(result).toMatchObject({ outcome: 'NOT_RUN', error: `The scripts made more than the ${String(MAX_TEST_CALLS)} calls a test allows.` });
   });
 
   it('is answered with a resource each time it is read, and with each other answer once', async () => {
@@ -154,16 +170,19 @@ describe('The same case', () => {
 });
 
 describe('What the case does not give', () => {
-  it('is the answer of a partner that the channel uses', async () => {
-    const two = { destinations: [{ name: 'Lab' }, { name: 'Web' }] };
+  it('is the answer of each partner that was sent to', async () => {
+    const result = await run({
+      channel: { responseMode: 'NONE' },
+      destinations: [{}, { filter: 'return false;' }, { enabled: false }, { queueMode: 'ALWAYS' }, {}, { connectorType: 'JAVASCRIPT', properties: { script: 'return msg;' } }],
+    }, { answers: [{ metaDataId: 5, status: 'SENT' }] });
 
-    expect((await run(two)).missing.answers).toEqual([1, 2]);
-    expect((await run({ ...two, channel: { responseMode: 'NONE' } })).missing.answers).toEqual([]);
-    expect((await run({ ...two, channel: { responseMode: 'DESTINATION', responseConnectorName: 'Web' } })).missing.answers).toEqual([2]);
-    expect((await run({ ...two, channel: { responseMode: 'NONE' }, scripts: { POSTPROCESSOR: "logger.info($('Lab'));" } })).missing.answers).toEqual([1]);
-    expect((await run({
-      channel: { responseMode: 'NONE' }, destinations: [{ name: 'Lab' }, { name: 'Web', waitForPrevious: true, transformer: "msg = $r('Lab');" }],
-    })).missing.answers).toEqual([1]);
+    expect(result.missing.answers).toEqual([1, 4]);
+  });
+
+  it('is said of a destination whose settings cannot be read', async () => {
+    const result = await run({ destinations: [{ connectorType: 'HTTP', properties: { url: 'https://example.test/${gone}', method: 'POST', responseTimeout: '${net.timeout}' } }] });
+
+    expect(result.destinations).toMatchObject([{ status: 'SENT', variables: null }]);
   });
 
   it('is an entry of the configuration map that the channel names', () => {

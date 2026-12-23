@@ -22,15 +22,15 @@ function givenEntries(configuration: ChannelTestCase['maps']['configuration']): 
   });
 }
 
-/** Building a connector opens nothing. None for one whose settings cannot be read, as when a port is a reference with no value. */
-async function variablesOf(channelId: string, { connectorType, properties: { tls: _tls, ...properties }, metaDataId }: ChannelDestination): Promise<readonly string[]> {
+/** Building a connector opens nothing. Null for settings that cannot be read, as when a port is a reference with no value. */
+async function variablesOf(channelId: string, { connectorType, properties: { tls: _tls, ...properties }, metaDataId }: ChannelDestination): Promise<readonly string[] | null> {
   // Its script reads the message's maps, and has no settings to fill.
   if (connectorType === 'JAVASCRIPT') return [];
   const names = await tryCatch(async () => {
     const connector: DestinationConnectorRuntime = createDestinationConnector(connectorType, properties);
     return connector.variablesUsed({ channelId, messageId: TEST_MESSAGE_ID, metaDataId, content: '', dataType: 'RAW' });
   });
-  return names.ok ? names.value : [];
+  return names.ok ? names.value : null;
 }
 
 export async function caseJob(bundle: DeploymentBundle, given: ChannelTestCase, httpAllowedHosts: readonly string[]): Promise<CaseJob> {
@@ -59,7 +59,7 @@ export async function caseJob(bundle: DeploymentBundle, given: ChannelTestCase, 
   };
 }
 
-/** Entries of the server's configuration map that the channel names and the case gives no value for. By its text, so in doubt one is named. */
+/** Entries of the server's configuration map that the channel names and the case gives no value for. By its text, so in doubt one is named, but not one whose name a script puts together. */
 export function configurationNotGiven({ channel, templates, globalScripts }: DeploymentBundle, given: ChannelTestCase, entries: readonly ConfigName[]): readonly string[] {
   // Its source does not run.
   const text = JSON.stringify({ ...channel, sourceConnectorProperties: null, templates, globalScripts });

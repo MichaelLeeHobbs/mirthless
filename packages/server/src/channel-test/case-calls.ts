@@ -1,10 +1,8 @@
 // What a script asks of the world outside its channel, answered from the case. Nothing here reads or sends.
 
 import { RefusedCallError, type BridgeDependencies } from '@galvanigraph/engine';
-import type { ChannelTestCase, MissingFromCase, TestCallKind, TestedCall } from '@galvanigraph/core-models';
-
-/** A script in a loop must not fill the memory with what it asked. */
-export const MAX_TEST_CALLS = 1_000;
+import { MAX_TEST_CALLS, type ChannelTestCase, type MissingFromCase, type TestCallKind, type TestedCall } from '@galvanigraph/core-models';
+import { deleteCall, findCall, storeCall, updateCall } from '../lib/collection-calls.js';
 
 type GivenCall = ChannelTestCase['calls'][number];
 
@@ -16,6 +14,7 @@ export class CaseCalls {
   private readonly made: TestedCall[] = [];
   private readonly unanswered: TestedCall[] = [];
   private readonly left: GivenCall[];
+  private tooMany = false;
 
   constructor(given: readonly GivenCall[]) {
     this.left = [...given];
@@ -29,6 +28,11 @@ export class CaseCalls {
     return this.unanswered.map(({ at, kind, target }) => ({ at, kind, target }));
   }
 
+  /** Why the result is not the channel's: it has no such limit. Also when the script caught it. */
+  get stoppedAtTestLimit(): string | null {
+    return this.tooMany ? `The scripts made more than the ${String(MAX_TEST_CALLS)} calls a test allows.` : null;
+  }
+
   bridgesAt(at: TestedCall['at'], httpAllowedHosts: readonly string[]): BridgeDependencies {
     const answer = async <T>(kind: TestCallKind, target: string, passed: unknown): Promise<T> => this.answer({ at, kind, target, passed }) as T;
     return {
@@ -38,16 +42,19 @@ export class CaseCalls {
       routeMessage: (channelName, content) => answer('routeMessage', channelName, content),
       getResource: (name) => answer('getResource', name, null),
       collections: {
-        store: (name, fields, payload, options) => answer('collectionStore', name, { fields, payload, options }),
-        find: (name, match, options) => answer('collectionFind', name, { match, options }),
-        update: (name, id, changes) => answer('collectionUpdate', name, { id, changes }),
-        delete: (name, id) => answer('collectionDelete', name, { id }),
+        store: async (...call) => answer('collectionStore', call[0], storeCall(...call)),
+        find: async (...call) => answer('collectionFind', call[0], findCall(...call)),
+        update: async (...call) => answer('collectionUpdate', call[0], updateCall(...call)),
+        delete: async (...call) => answer('collectionDelete', call[0], { recordId: deleteCall(...call) }),
       },
     };
   }
 
   private answer(call: TestedCall): unknown {
-    if (this.made.length >= MAX_TEST_CALLS) throw new RefusedCallError(`A test may make at most ${String(MAX_TEST_CALLS)} calls`);
+    if (this.made.length >= MAX_TEST_CALLS) {
+      this.tooMany = true;
+      throw new RefusedCallError(`A test may make at most ${String(MAX_TEST_CALLS)} calls`);
+    }
     this.made.push(call);
     const index = this.left.findIndex(({ at, kind, target }) => at === call.at && kind === call.kind && target === call.target);
     const given = this.left[index];

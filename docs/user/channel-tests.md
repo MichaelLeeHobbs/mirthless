@@ -52,16 +52,17 @@ The deploy scripts of the server and of the channel run first, because channels 
 |---|---|
 | `outcome` | `PROCESSED`, `FILTERED` or `ERROR`, as the message would end. `NOT_RUN` when the test could not be run to its end, with the reason in `error`. |
 | `reply` | What the sender is told |
-| `destinations` | For each destination its status, the content it was handed, the variables its settings name, the response after its response transformer, and its error. `NOT_ROUTED` is one that is switched off or that a script left out. |
+| `destinations` | For each destination its status, the content it was handed, the variables its settings name (`null` when the settings cannot be read), the response after its response transformer, and its error. `NOT_ROUTED` is one that is switched off or that a script left out. |
 | `metadata` | The metadata columns |
 | `calls`, `logs` | What the scripts asked for and logged |
-| `missing` | What the channel used and the case does not give. **When it names anything, the result is not what the channel would do.** |
+| `missing` | What the case does not give: `answers`, the destinations that were sent to and got an empty answer, the calls that failed for want of an answer, and the entries of the configuration map that a script or a setting names. **When it names anything, the result may not be what the channel would do.** |
 | `timeZone` | The server's zone, which a script that reads local time depends on |
 
 ## What a test does not show
 
-- **The connectors do not run.** `SENT` means that the content was handed to the connector. A wrong address, a refused login or a character the connector's charset does not have shows only when the channel is deployed. The script of a JavaScript destination does run; that of a JavaScript source does not.
+- **The connectors do not run,** and their settings are not checked. `SENT` means that the content was handed to the connector. A wrong address, a refused login or a character the connector's charset does not have shows only when the channel is deployed. The script of a JavaScript destination does run; that of a JavaScript source does not.
+- **Some of what is missing is not named.** A value of `sourceMap`, `global` or `globalChannel` that the case leaves out reads as missing in the script, as on a server that has just started, and the result does not say so. Nor does it name a configuration entry whose name a script puts together.
 - **A queue sends once.** A destination that queues is sent once after the sender's answer. One whose partner fails stays `QUEUED`.
-- **Limits.** A test ends after 15 seconds, and a script in it after 5 seconds, or sooner when the channel's own limit is shorter. A test that takes too much memory is ended. The server runs one test at a time; others wait up to 30 seconds and are then refused with 409.
+- **Limits.** A test ends after 15 seconds, and a script in it after 5 seconds, or sooner when the channel's own limit is shorter. A test that takes too much memory, makes more than 1,000 calls or gives a result of more than 10 MB is `NOT_RUN`. The server runs one test at a time; others wait up to 30 seconds and are then refused with 409.
 
 The input and the result can be PHI. The server neither stores nor logs them. The audit log records who tested which channel, the outcome and counts (`CHANNEL_TEST_RUN`).

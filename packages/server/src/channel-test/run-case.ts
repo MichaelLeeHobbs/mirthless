@@ -18,8 +18,7 @@ import { destinationScriptRunner, runChannelScript, sentTypes, type ChannelMaps 
 import { toHandOffOutcome, toSourceOutcome, type SourceDispatchOutcome } from '../lib/message-outcome.js';
 import { CaseCalls } from './case-calls.js';
 import { CaseSandbox } from './case-sandbox.js';
-import { CaseStore, TEST_MESSAGE_ID } from './case-store.js';
-import { answersUsed } from './answers-used.js';
+import { CaseStore, ok, TEST_MESSAGE_ID } from './case-store.js';
 
 export interface TestedChannel {
   readonly id: string;
@@ -31,8 +30,8 @@ export interface TestedChannel {
   readonly destinations: ReadonlyArray<{
     readonly metaDataId: number;
     readonly retryCount: number;
-    /** The names of the variables that its settings are filled with. */
-    readonly variables: readonly string[];
+    /** The names of the variables that its settings are filled with, or null when those cannot be read. */
+    readonly variables: readonly string[] | null;
   }>;
 }
 
@@ -50,11 +49,7 @@ const NOT_KEPT = { save: () => Promise.resolve(), remove: () => Promise.resolve(
 
 interface Handed {
   readonly content: string;
-  readonly variables: Readonly<Record<string, unknown>>;
-}
-
-function ok<T>(value: T): Result<T> {
-  return { ok: true, value, error: null } as Result<T>;
+  readonly variables: TestedDestination['variables'];
 }
 
 /** By connector, and in their order within one: connectors run beside each other. */
@@ -166,8 +161,8 @@ class CaseRun {
   }
 
   private readonly send: SendToDestination = async (metaDataId, messageId, content, signal, correlationId, variables, maps) => {
-    const names = this.job.channel.destinations.find((d) => d.metaDataId === metaDataId)?.variables ?? [];
-    this.handed.set(metaDataId, { content, variables: Object.fromEntries(names.map((name) => [name, variables !== undefined && Object.hasOwn(variables, name) ? variables[name] : null])) });
+    const names = this.job.channel.destinations.find((d) => d.metaDataId === metaDataId)?.variables ?? null;
+    this.handed.set(metaDataId, { content, variables: names && Object.fromEntries(names.map((name) => [name, variables !== undefined && Object.hasOwn(variables, name) ? variables[name] : null])) });
     const script = this.javaScript.get(metaDataId);
     if (script) {
       const { routedAs, sentAs } = sentTypes(this.program);
@@ -187,7 +182,7 @@ class CaseRun {
     }
     const { status, content, error, final } = given;
     if (status === 'SENT') return { status, content };
-    return { status, content, ...(error === undefined ? {} : { errorMessage: error }), ...(final ? { final } : {}), ...(content === '' ? {} : { answered: true as const }) };
+    return { status, content, ...(error === undefined ? {} : { errorMessage: error }), ...(final ? { final } : {}) };
   }
 
   private async processOne(processor: MessageProcessor): Promise<{ readonly reply: SourceDispatchOutcome | null; readonly processed: ProcessedMessage | null; readonly error: string | null }> {
@@ -235,7 +230,7 @@ class CaseRun {
   }
 
   private result(reply: SourceDispatchOutcome | null, processed: ProcessedMessage | null): ChannelTestResult {
-    const { stoppedAtTestLimit } = this.sandbox;
+    const stoppedAtTestLimit = this.sandbox.stoppedAtTestLimit ?? this.calls.stoppedAtTestLimit;
     const outcome = processed === null || processed.status === 'ERROR' ? 'ERROR' : processed.status === 'FILTERED' ? 'FILTERED' : 'PROCESSED';
     return {
       outcome: stoppedAtTestLimit === null ? outcome : 'NOT_RUN',
@@ -247,7 +242,7 @@ class CaseRun {
       logs: inPlace(this.logs),
       missing: {
         calls: inPlace(this.calls.missing),
-        answers: answersUsed({ program: this.program, responseMode: this.job.channel.responseMode, unanswered: this.unanswered, results: processed?.destinationResults ?? [] }),
+        answers: [...this.unanswered].sort((a, b) => a - b),
         configuration: [],
       },
       timeZone: serverTimeZone() ?? 'unknown',
@@ -263,7 +258,7 @@ class CaseRun {
       name,
       status: status === undefined ? 'NOT_ROUTED' : isFinal(status) ? status : 'ERROR',
       content: handed?.content ?? this.store.contentOf(metaDataId, CONTENT_TYPE.SENT),
-      variables: handed?.variables ?? {},
+      variables: handed === undefined ? {} : handed.variables,
       response: this.store.contentOf(metaDataId, CONTENT_TYPE.RESPONSE_TRANSFORMED, CONTENT_TYPE.RESPONSE),
       error: this.store.contentOf(metaDataId, CONTENT_TYPE.PROCESSING_ERROR, CONTENT_TYPE.ERROR),
     };
