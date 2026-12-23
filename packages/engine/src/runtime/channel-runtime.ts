@@ -12,8 +12,16 @@ export interface RuntimeConnector {
   onUndeploy(): Promise<Result<void>>;
 }
 
+/** What a source hands over: the connectors package's `RawMessage`. */
+interface SourceMessage {
+  content: string;
+  sourceMap: Record<string, unknown>;
+  onStored?: ((stored: { readonly recoverable: boolean }) => void) | undefined;
+  variablesWanted?: readonly string[] | undefined;
+}
+
 export interface RuntimeSourceConnector extends RuntimeConnector {
-  setDispatcher(dispatcher: (raw: { content: string; sourceMap: Record<string, unknown>; onStored?: ((stored: { readonly recoverable: boolean }) => void) | undefined }) => Promise<Result<{ messageId: number; status?: 'PROCESSED' | 'FILTERED' | 'ERROR'; response?: string }>>): void;
+  setDispatcher(dispatcher: (raw: SourceMessage) => Promise<Result<{ messageId: number; status?: 'PROCESSED' | 'FILTERED' | 'ERROR'; response?: string }>>): void;
 }
 
 /** Sends to the destinations by itself, from when the caller starts it until the channel is stopped or halted. */
@@ -29,7 +37,7 @@ export interface ChannelRuntimeConfig {
   readonly source: RuntimeSourceConnector;
   readonly destinations: ReadonlyMap<number, RuntimeConnector>;
   readonly queues?: readonly RuntimeQueue[] | undefined;
-  readonly onMessage: (raw: { content: string; sourceMap: Record<string, unknown>; onStored?: ((stored: { readonly recoverable: boolean }) => void) | undefined }) => Promise<Result<{ messageId: number; status?: 'PROCESSED' | 'FILTERED' | 'ERROR'; response?: string; queued?: boolean; destinationFailed?: boolean }>>;
+  readonly onMessage: (raw: SourceMessage) => Promise<Result<{ messageId: number; status?: 'PROCESSED' | 'FILTERED' | 'ERROR'; response?: string; queued?: boolean; destinationFailed?: boolean; variables?: Readonly<Record<string, unknown>> }>>;
 }
 
 type Action = 'start' | 'stop' | 'halt' | 'pause' | 'resume';

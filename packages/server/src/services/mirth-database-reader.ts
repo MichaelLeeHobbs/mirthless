@@ -1,6 +1,10 @@
-// The settings of a Mirth Database Reader that GalvaniGraph has nothing for (D-421).
+// The settings of a Mirth Database Reader that GalvaniGraph has nothing for (D-421), and the names in its
+// update statement that nothing may fill (D-517).
 
-import { getBoolean, getString } from './mirth-xml.js';
+import { DATABASE_VENDOR, resultColumns } from '@galvanigraph/connectors';
+import { isVariableName, referenceNames } from './mirth-references.js';
+import { RESPONDS_ON_RECEIPT } from './mirth-running.js';
+import { getBoolean, getString, sourceGroup } from './mirth-xml.js';
 
 /** How Mirth runs the query, and its default. It uses the fetch size only for results it does not cache. */
 const RUN_DEFAULTS: Readonly<Record<string, string>> = { cacheResults: 'true', fetchSize: '1000', retryCount: '3', retryInterval: '10000', keepConnectionOpen: 'true' };
@@ -9,6 +13,29 @@ const AGGREGATES = 'hands over all rows of a poll as one message in Mirth, and G
 
 export function databaseReaderHold(propsNode: Record<string, unknown>): string | null {
   return getBoolean(propsNode, 'aggregateResults', false) ? `its Database Reader ${AGGREGATES}` : null;
+}
+
+const UNMARKED = 'no row is marked as read, and a restart sends the rows again';
+
+const named = (names: readonly string[]): string => names.map((name) => `\${${name}}`).join(', ');
+
+/** Mirth binds the text of a name that nothing fills, so there the row is marked all the same. */
+function updateWarnings(propsNode: Record<string, unknown>, prefix: string): string[] {
+  if ((getString(propsNode, 'updateMode') ?? '1') === '1' || getBoolean(propsNode, 'useScript', false)) return [];
+  const vendor = /^jdbc:(?:mysql|mariadb):/i.test(getString(propsNode, 'url') ?? '') ? DATABASE_VENDOR.MYSQL : DATABASE_VENDOR.POSTGRESQL;
+  const columns = resultColumns(getString(propsNode, 'select') ?? '', vendor);
+  const others = [...new Set(referenceNames(getString(propsNode, 'update') ?? ''))].filter((name) => columns?.includes(name.toLowerCase()) !== true);
+  const never = others.filter((name) => !isVariableName(name));
+  const variables = columns === null ? [] : others.filter(isVariableName);
+  const onReceipt = getString(sourceGroup(propsNode) ?? {}, 'responseVariable') === RESPONDS_ON_RECEIPT;
+  return [
+    ...(never.length === 0 ? []
+      : [`${prefix} names ${named(never)} in its update statement, which GalvaniGraph cannot fill unless the query returns a column of that name: ${UNMARKED}. Set a map variable in a script and name that`]),
+    ...(variables.length === 0 ? []
+      : [`${prefix} names ${named(variables)} in its update statement, which its query does not return as a column. ${onReceipt
+        ? `The channel answers on receipt, before a script can set a variable, so ${UNMARKED}: choose another response`
+        : `GalvaniGraph takes it from the connector, channel or response map of the row's message once that has run; when none has it, the row is not marked, where Mirth writes the name itself. Set it in a script for every message, a filtered one too`}`]),
+  ];
 }
 
 export function databaseReaderWarnings(propsNode: Record<string, unknown>, channelName: string): string[] {
@@ -20,6 +47,7 @@ export function databaseReaderWarnings(propsNode: Record<string, unknown>, chann
   });
   return [
     ...(databaseReaderHold(propsNode) === null ? [] : [`${prefix} ${AGGREGATES}`]),
+    ...updateWarnings(propsNode, prefix),
     ...(changed.length === 0 ? []
       : [`${prefix} runs its query with settings GalvaniGraph does not have (${changed.join(', ')}): here it reads all rows of a poll at once over pooled connections and processes no more than the row limit in the connector reference, and a poll that fails is tried again at the next one`]),
   ];

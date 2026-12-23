@@ -210,6 +210,8 @@ export interface PipelineInput {
   readonly onStored?: ((messageId: number) => void) | undefined;
   /** The Channel Writer send this message comes from (D-403). */
   readonly handOff?: HandOff | undefined;
+  /** The names `ProcessedMessage.variables` is to have. */
+  readonly variablesWanted?: readonly string[] | undefined;
 }
 
 /** A destination of another channel's message that hands this message on. */
@@ -245,6 +247,8 @@ export interface ProcessedMessage {
    * (`QueueConsumerConfig.onMessageDelivered`). Absent otherwise.
    */
   readonly queued?: true;
+  /** What the message's maps hold in the end of the names its source asked for. Absent when it asked for none. */
+  readonly variables?: Readonly<Record<string, unknown>>;
 }
 
 export interface DestinationResult {
@@ -425,6 +429,20 @@ export class MessageProcessor {
     input: PipelineInput,
     signal: AbortSignal,
   ): Promise<Result<ProcessedMessage>> {
+    const mapState: PipelineMapState = { channelMap: {}, responseMap: {}, connectorMap: {} };
+    const processed = await this.runMessage(input, signal, mapState);
+    const { variablesWanted: wanted } = input;
+    if (!processed.ok || wanted === undefined) return processed;
+    const held = mergeVariables([mapState.connectorMap, mapState.channelMap, mapState.responseMap]);
+    const variables = Object.fromEntries(wanted.filter((name) => Object.hasOwn(held, name)).map((name) => [name, held[name]]));
+    return { ...processed, value: { ...processed.value, variables } };
+  }
+
+  private async runMessage(
+    input: PipelineInput,
+    signal: AbortSignal,
+    mapState: PipelineMapState,
+  ): Promise<Result<ProcessedMessage>> {
     return tryCatch(async () => {
       const { channelId, serverId, dataType } = this.config;
       const timing = this.config.onTiming;
@@ -436,12 +454,6 @@ export class MessageProcessor {
         const now = performance.now();
         stages.push({ stage, durationMs: Math.round((now - lastMark) * 100) / 100 });
         lastMark = now;
-      };
-
-      const mapState: PipelineMapState = {
-        channelMap: {},
-        responseMap: {},
-        connectorMap: {},
       };
 
       const { messageId, correlationId } = input.received ?? await this.createMessage(input);
