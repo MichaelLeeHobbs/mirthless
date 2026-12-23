@@ -63,8 +63,8 @@ declare var connectorMessage: {
   readonly correlationId?: string;
   readonly variables?: Readonly<Record<string, unknown>>;
 };
-/** Source system metadata. Propagates through the pipeline. */
-declare var sourceMap: Record<string, unknown>;
+/** Source system metadata (read-only, frozen). Propagates through the pipeline. */
+declare var sourceMap: Readonly<Record<string, unknown>>;
 /** Channel-scoped persistent state. Cleared on channel redeploy. */
 declare var channelMap: Record<string, unknown>;
 /** Connector-scoped state. Lifetime of the connector instance. */
