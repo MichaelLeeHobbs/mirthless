@@ -15,16 +15,13 @@ export interface PrunerScheduleStatus extends PrunerSchedule {
   readonly lastRunResult: PrunerLastRunResult | null;
 }
 
-export interface PrunerLastRunResult extends Pick<
-  PruneAllResult,
-  'channelsPruned' | 'totalDeleted' | 'failedChannelIds' | 'expiredRecordsDeleted' | 'expiredRecordsComplete' | 'expiredRecordsFailed'
-> {
+export interface PrunerLastRunResult extends Pick<PruneAllResult, 'channelsPruned' | 'totalDeleted' | 'failedChannelIds'> {
   /** The run as a whole: nothing is known of what it did. */
   readonly failed: boolean;
   readonly completedAt: string;
 }
 
-const NOTHING_PRUNED = { channelsPruned: 0, totalDeleted: 0, failedChannelIds: [], expiredRecordsDeleted: 0, expiredRecordsComplete: true, expiredRecordsFailed: false };
+const NOTHING_PRUNED = { channelsPruned: 0, totalDeleted: 0, failedChannelIds: [] };
 
 let lastRunResult: PrunerLastRunResult | null = null;
 let lastRunAt: string | null = null;
@@ -57,9 +54,9 @@ async function runScheduled(): Promise<void> {
     logger.error(errorInfo(result.error), enabled.ok ? 'Auto data pruner failed' : 'Whether the auto data pruner is on could not be read: nothing pruned');
     return;
   }
-  const { channelsPruned, totalDeleted, failedChannelIds, expiredRecordsDeleted, expiredRecordsComplete, expiredRecordsFailed } = result.value;
-  lastRunResult = { channelsPruned, totalDeleted, failedChannelIds, expiredRecordsDeleted, expiredRecordsComplete, expiredRecordsFailed, failed: false, completedAt: now };
-  if (failedChannelIds.length > 0 || expiredRecordsFailed) {
+  const { channelsPruned, totalDeleted, failedChannelIds } = result.value;
+  lastRunResult = { channelsPruned, totalDeleted, failedChannelIds, failed: false, completedAt: now };
+  if (failedChannelIds.length > 0) {
     logger.error({ result: result.value }, 'Auto data pruner completed, but not everything could be pruned');
   } else {
     logger.info({ result: result.value }, 'Auto data pruner completed');

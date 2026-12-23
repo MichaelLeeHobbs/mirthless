@@ -18,10 +18,11 @@ import { rerunStep, runStartupSteps, startupStatus, STARTUP_STEP } from './lib/s
 import { emitEvent } from './lib/event-emitter.js';
 import { PartitionManagerService } from './services/partition-manager.service.js';
 import { GrantService } from './services/grant.service.js';
+import { deleteExpiredRecords } from './services/expired-records.js';
 import { tryCatch, type Result } from 'stderr-lib';
 
 const PORT = config.PORT;
-const AUDIT_PARTITION_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DAILY_MS = 24 * 60 * 60 * 1000;
 
 const server = app.listen(PORT, () => {
   logger.info(
@@ -44,6 +45,10 @@ const ensureAuditPartitions = (): Promise<Result<void>> =>
       logger.warn('This month\'s grant baseline waited too long on grant changes; the daily run retries it');
     }
   });
+const deleteExpired = async (): Promise<Result<void>> => {
+  const run = await deleteExpiredRecords();
+  return run.ok ? { ok: true, value: undefined, error: null } : run;
+};
 const startupDeps = {
   logger,
   emitEvent,
@@ -53,14 +58,16 @@ const startupDeps = {
   applySettings: () => SettingsService.applied(),
   redeployChannels: () => DeploymentService.autoDeployChannels(),
   ensureAuditPartitions,
+  deleteExpiredRecords: deleteExpired,
 };
 // Before any channel can run a script.
 startScriptWatchdog({ logger, db: buildPoolConfig() });
 void runStartupSteps(startupDeps);
-// Audit partitions are kept three months ahead (D-312): at start, then daily.
+// At start, then daily: audit partitions are kept three months ahead (D-312), expired records deleted (D-499).
 setInterval(() => {
   void rerunStep(startupDeps, STARTUP_STEP.AUDIT_PARTITIONS, ensureAuditPartitions);
-}, AUDIT_PARTITION_INTERVAL_MS).unref();
+  void rerunStep(startupDeps, STARTUP_STEP.EXPIRED_RECORDS, deleteExpired);
+}, DAILY_MS).unref();
 void warnIfDefaultAdminPassword();
 
 const shutdown = createShutdownHandler({

@@ -23,10 +23,6 @@ interface UpdatePrunerScheduleInput {
 interface PruneAllResult {
   readonly channelsPruned: number;
   readonly totalDeleted: number;
-  readonly expiredRecordsDeleted: number;
-  /** False when the time was up first, or it failed. */
-  readonly expiredRecordsComplete: boolean;
-  readonly expiredRecordsFailed: boolean;
   /** Channels whose prune failed; the others were still pruned. */
   readonly failedChannelIds: readonly string[];
 }
