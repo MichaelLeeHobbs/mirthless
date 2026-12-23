@@ -17,7 +17,7 @@
 | 6 | Storage directory helper names the roots | Look under Storage Directory | Says the path must be under FILE_CONNECTOR_ROOTS | |
 | 7 | Connection timeout field | Enter 15000 | Value updates to 15000 | |
 | 8 | Dispatch mode selector | Select Per Association | Value changes to PER_ASSOCIATION | |
-| 9 | Post action selector shows 3 options | Click post action dropdown | Delete, Move, None visible | |
+| 9 | Post action selector shows 4 options | Click post action dropdown | Delete, Move, Delete with the message, None visible; the text below says what becomes of the image | |
 | 10 | Move-To Directory appears when postAction=MOVE | Select Move for post action | Move-To Directory field appears | |
 | 11 | Move-To Directory hidden when postAction=DELETE | Select Delete for post action | Move-To Directory field hidden | |
 | 12 | Move-To Directory hidden when postAction=NONE | Select None for post action | Move-To Directory field hidden | |

@@ -16,6 +16,8 @@ interface Family extends Record<string, unknown> {
   readonly done: boolean;
 }
 
+const noMessage = (correlationId: string): Family => ({ correlationId, messages: 0, newest: '0', done: true });
+
 /**
  * The messages with each of these ids in these channels. They are done when each has ended, nothing waits on a
  * queue, and every destination that failed one has delivered it since, by a resend or in a later reprocess of
@@ -81,29 +83,57 @@ async function familiesIn(correlationIds: readonly string[], channelIds: readonl
 }
 
 /**
+ * Those of the families that are done in every channel. They are read again until a read finds no message that
+ * the one before it did not: a message is stored before the one that handed it on ends, so what the last read
+ * did not find is not there.
+ */
+async function doneEverywhere(ended: readonly Family[]): Promise<readonly Family[]> {
+  if (ended.length === 0) return [];
+  const settled: Family[] = [];
+  const channelIds = (await db.select({ id: channels.id }).from(channels).orderBy(channels.id)).map(({ id }) => id);
+  let open = ended;
+  while (open.length > 0) {
+    const now = await familiesIn(open.map(({ correlationId }) => correlationId), channelIds);
+    const grown: Family[] = [];
+    for (const before of open) {
+      const family = now.get(before.correlationId) ?? noMessage(before.correlationId);
+      if (!family.done) continue;
+      if (family.messages === before.messages && family.newest === before.newest) settled.push(family);
+      else grown.push(family);
+    }
+    open = grown;
+  }
+  return settled;
+}
+
+export const LEFT_BEHIND = { NO_MESSAGE: 'NO_MESSAGE', DONE: 'DONE' } as const;
+export type LeftBehind = typeof LEFT_BEHIND[keyof typeof LEFT_BEHIND];
+
+/**
+ * Of the inputs whose messages in the channel of their source are gone: whether no channel has one left, or those
+ * that have are done with it. One that is absent is needed, or its own channel has a message. That a message is
+ * gone does not say that it was deleted: the caller knows that.
+ */
+export async function inputsLeftBehind(channelId: string, correlationIds: readonly string[]): Promise<Result<ReadonlyMap<string, LeftBehind>>> {
+  return tryCatch(async () => {
+    if (correlationIds.length === 0) return new Map();
+    const own = await familiesIn(correlationIds, [channelId]);
+    const settled = await doneEverywhere(correlationIds.filter((id) => !own.has(id)).map(noMessage));
+    return new Map(settled.map(({ correlationId, messages }) => [correlationId, messages === 0 ? LEFT_BEHIND.NO_MESSAGE : LEFT_BEHIND.DONE]));
+  });
+}
+
+/**
  * Whether a message of any channel can still need an input that the channel's source stored (see `InputLookup`).
- * The other channels are read only for an id whose messages here have all ended, and again until a read finds no
- * message that the one before it did not: a message is stored before the one that handed it on ends, so what the
- * last read did not find is not there.
+ * The other channels are read only for an id whose messages here have all ended.
  */
 export async function inputStates(channelId: string, correlationIds: readonly string[]): Promise<Result<ReadonlyMap<string, InputState>>> {
   return tryCatch(async () => {
     if (correlationIds.length === 0) return new Map();
     const own = await familiesIn(correlationIds, [channelId]);
     const states = new Map<string, InputState>([...own.keys()].map((id) => [id, INPUT_STATE.NEEDED]));
-    let ended = [...own.values()].filter(({ done }) => done);
-    if (ended.length === 0) return states;
-    const channelIds = (await db.select({ id: channels.id }).from(channels).orderBy(channels.id)).map(({ id }) => id);
-    while (ended.length > 0) {
-      const now = await familiesIn(ended.map(({ correlationId }) => correlationId), channelIds);
-      const grown: Family[] = [];
-      for (const before of ended) {
-        const family = now.get(before.correlationId);
-        if (family?.done !== true) continue;
-        if (family.messages === before.messages && family.newest === before.newest) states.set(before.correlationId, INPUT_STATE.DONE);
-        else grown.push(family);
-      }
-      ended = grown;
+    for (const { correlationId, messages } of await doneEverywhere([...own.values()].filter(({ done }) => done))) {
+      if (messages > 0) states.set(correlationId, INPUT_STATE.DONE);
     }
     return states;
   });

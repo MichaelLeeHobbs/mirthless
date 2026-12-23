@@ -49,7 +49,7 @@ function warning(channel: DeletedChannel): string {
   return [
     `This removes ${whatText(channel)} of "${channel.name}" (${shortId(channel)}), deleted on ${formatTimestamp(channel.deletedAt)}, with their content, attachments and metadata, from this server.`,
     ...(channel.undelivered === 0 ? [] : [`${String(channel.undelivered)} of them ${channel.undelivered === 1 ? 'was' : 'were'} never delivered.`]),
-    'It cannot be undone. Files on disk, messages passed on to other channels, the server log, events, alerts already sent, and backups are not touched.',
+    'DICOM images that the channel stored are deleted too some minutes later, or moved with its post action Move; those it kept with None stay. It cannot be undone. Other files on disk, messages passed on to other channels, the server log, events, alerts already sent, and backups are not touched.',
   ].join(' ');
 }
 

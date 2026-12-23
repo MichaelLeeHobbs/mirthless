@@ -31,7 +31,7 @@ import { useNotification } from '../stores/notification.store.js';
 import { missingOnChannel, UNKNOWN_MESSAGE_ACTIONS, useChannelPermissions } from '../hooks/use-channel-permissions.js';
 import { sentDateTimeLocal } from '../lib/datetime-local.js';
 import { PERMISSION } from '../lib/permissions.js';
-import { DELETE_WARNING } from '../lib/message-delete.js';
+import { useDeleteWarning } from '../hooks/use-delete-warning.js';
 
 export function MessageBrowserPage(): ReactNode {
   const channelId = useAddressId() ?? '';
@@ -67,6 +67,7 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
   const mayReprocess = may(PERMISSION.MESSAGES_REPROCESS, channelId);
   const reprocessMutation = useReprocessMessage();
   const bulkDeleteMutation = useBulkDeleteMessages();
+  const deleteWarning = useDeleteWarning(channelId);
   const { exportMessages, isExporting } = useMessageExport();
 
   const handleReprocessConfirm = useCallback((): void => {
@@ -332,7 +333,7 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
       <ConfirmDialog
         open={confirmDeleteOpen}
         title="Delete Message"
-        message={`Delete message #${selectedMessageId !== null ? String(selectedMessageId) : ''}? ${DELETE_WARNING}`}
+        message={`Delete message #${selectedMessageId !== null ? String(selectedMessageId) : ''}? ${deleteWarning}`}
         confirmLabel="Delete"
         severity="error"
         isPending={bulkDeleteMutation.isPending}

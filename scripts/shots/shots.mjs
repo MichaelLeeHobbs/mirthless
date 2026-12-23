@@ -76,11 +76,13 @@ const PAGES = {
   'destination-http': { url: '/channels/c4', click: 'Destinations', scrollTo: 'Connector Settings' },
   'destination-fhir': { url: '/channels/c4', click: ['Destinations', 'To FHIR Store'], scrollTo: 'Connector Settings' },
   'source-dicom': { url: '/channels/c5', click: 'Source', scrollTo: 'Connector Settings' },
+  'source-dicom-with-message': { url: '/channels/c5', click: ['Source', 'Move', 'Delete with the message'], scrollTo: 'Connector Settings' },
   'destination-dicom': { url: '/channels/c5', click: 'Destinations', scrollTo: 'Connector Settings' },
   'destination-sftp': { url: '/channels/c7', click: 'Destinations', scrollTo: 'Connector Settings' },
   'message-browser': '/channels/c1/messages',
   'message-script-log': { url: '/channels/c1/messages', click: ['48210'] },
   'message-delete': { url: '/channels/c1/messages', click: ['48210', 'Delete'] },
+  'message-delete-dicom': { url: '/channels/c5/messages', click: ['48210', 'Delete'] },
   'message-unread-answer': { url: '/channels/c1/messages', click: ['48210', 'To EHR', 'Response Error'] },
   'message-transformed-response': { url: '/channels/c1/messages', click: ['48210', 'To EHR', 'Transformed Response'] },
   'message-reprocess-problems': {

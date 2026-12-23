@@ -40,6 +40,8 @@ export const EVENT_NAME = {
   MESSAGE_REPROCESSED: 'MESSAGE_REPROCESSED',
   MESSAGES_REPROCESSED: 'MESSAGES_REPROCESSED',
   MESSAGE_RESEND_QUEUED: 'MESSAGE_RESEND_QUEUED',
+  // Stored images whose messages were deleted, pruned or purged (D-558).
+  DICOM_IMAGES_REMOVED: 'DICOM_IMAGES_REMOVED',
   // An API key has read 80% of its daily row ceiling (#301); once per key per UTC day.
   API_KEY_ROW_CEILING_WARNING: 'API_KEY_ROW_CEILING_WARNING',
   // Backup downloads and script test runs are in audit_log (AUDIT_ACTION).
