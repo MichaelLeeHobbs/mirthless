@@ -58,6 +58,7 @@ const PAGES = {
   'source-kafka': { url: '/channels/c8', click: 'Source' },
   'destination-amqp': { url: '/channels/c8', click: 'Destinations' },
   'source-javascript': { url: '/channels/c9', click: 'Source' },
+  'source-database': { url: '/channels/c10', click: 'Source', scrollTo: 'Query' },
   'source-response': { url: '/channels/c4', click: 'Source', scrollTo: 'Response Settings' },
   'source-response-destination': { url: '/channels/c9', click: 'Source', scrollTo: 'Response Settings' },
   // The destination the channel answers from is removed: said there, and at the choice (#711).
@@ -81,6 +82,14 @@ const PAGES = {
   'message-delete': { url: '/channels/c1/messages', click: ['48210', 'Delete'] },
   'message-unread-answer': { url: '/channels/c1/messages', click: ['48210', 'To EHR', 'Response Error'] },
   'message-transformed-response': { url: '/channels/c1/messages', click: ['48210', 'To EHR', 'Transformed Response'] },
+  'message-reprocess-problems': {
+    notOnPhone: 'the list has no selection there', url: '/channels/c1/messages', click: ['Select message 48211', 'Select message 48210', 'Select message 48209', 'Select message 48208', 'Reprocess', { last: 'Reprocess' }],
+    posts: { requested: 4, reprocessed: 1, results: [
+      { messageId: 48210, error: 'The raw content of this message was pruned, so it cannot be reprocessed', code: 'CONFLICT' },
+      { messageId: 48209, error: 'The image of this message is gone. Put it back under /var/lib/galvanigraph/dicom/1.2.840.113619.2.55.3.604688119.868.1234567890.1.dcm to reprocess it', code: 'CONFLICT' },
+      { messageId: 48208, error: 'Internal server error', code: 'INTERNAL' },
+    ] },
+  },
   // Someone who reprocesses the messages of another group than this channel's (#639).
   'message-other-group': { url: '/channels/c1/messages', click: '48210', user: REPROCESSES_IMAGING },
   'message-groups-failed': { url: '/channels/c1/messages', click: ['48210'], user: REPROCESSES_IMAGING, fail: '/channel-groups/memberships' },
@@ -268,6 +277,7 @@ let failed = false;
 try {
   for (const name of pages) {
     for (const variant of variants) {
+      if (variant === 'phone' && PAGES[name].notOnPhone) { console.log(`${name}: not on a phone, ${PAGES[name].notOnPhone}`); continue; }
       const { file, problems } = await shoot(browser, name, PAGES[name], variant);
       console.log(path.relative(process.cwd(), file));
       for (const p of problems) console.log(`  ${p}`);

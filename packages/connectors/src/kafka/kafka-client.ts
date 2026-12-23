@@ -1,8 +1,9 @@
 // Group membership, partition assignment and offset storage stay with the broker and the client (D-261).
 
-import { Admin, Consumer, Producer, ProduceAcks, type SASLOptions } from '@platformatic/kafka';
+import { Admin, Consumer, findErrorBy, Producer, ProduceAcks, type SASLOptions } from '@platformatic/kafka';
 import { isIP } from 'node:net';
 import type { ConnectionOptions as TlsConnectionOptions } from 'node:tls';
+import { RefusedError } from '../base.js';
 import { nestedErrorMessages } from '../nested-errors.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
 
@@ -182,6 +183,15 @@ export function describeKafkaError(err: unknown): Error {
   return reasons.length === 0 ? err : new Error(`${err.message} ${reasons.join('; ')}`, { cause: err });
 }
 
+/** The broker's answers about the record itself, not about the topic, the login or the broker. */
+const RECORD_REFUSALS: readonly string[] = ['MESSAGE_TOO_LARGE', 'RECORD_LIST_TOO_LARGE', 'INVALID_RECORD', 'INVALID_TIMESTAMP'];
+
+function sendError(err: unknown): Error {
+  const described = describeKafkaError(err);
+  const refused = err instanceof Error && RECORD_REFUSALS.some((id) => findErrorBy(err, 'apiId', id) !== null);
+  return refused ? new RefusedError(described.message, { cause: err }) : described;
+}
+
 export const createKafkaProducer: KafkaProducerFactory = (config) => {
   // Idempotent, so a retried request whose answer was lost is not written twice. That
   // alone retries without limit; the cap stops a send the dispatcher gave up on.
@@ -200,7 +210,7 @@ export const createKafkaProducer: KafkaProducerFactory = (config) => {
           }],
         });
       } catch (err) {
-        throw describeKafkaError(err);
+        throw sendError(err);
       }
       const written = result.offsets?.[0];
       return written

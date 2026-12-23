@@ -41,7 +41,7 @@ const SRC_PORT_2 = await freePort();
 const SRC_PORT_3 = await freePort();
 
 // Delivery runs compiled scripts and crosses real sockets, which takes seconds on a
-// loaded machine (#213). The wait stays inside the 30 s test budget so a miss names it.
+// loaded machine (#213). The wait stays below the limit of a test, so a miss names it.
 const DELIVERY_WAIT = { timeout: 20_000, interval: 10 } as const;
 
 let deployed: DeployedChannel[] = [];

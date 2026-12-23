@@ -1,6 +1,7 @@
 // The script log's tab (#164).
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import type { ReactElement } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@mui/material/styles';
@@ -27,12 +28,15 @@ vi.mock('../../../api/client.js', () => ({ api: { get: () => Promise.resolve({ s
 
 const { MessageDetailPanel } = await import('../MessageDetail.js');
 
-function show(channelDeleted: boolean): void {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={channelDeleted} /></ThemeProvider>
-    </QueryClientProvider>,
-  );
+const client = new QueryClient();
+const panel = (channelDeleted: boolean): ReactElement => (
+  <QueryClientProvider client={client}>
+    <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={channelDeleted} /></ThemeProvider>
+  </QueryClientProvider>
+);
+
+function show(channelDeleted: boolean): ReturnType<typeof render> {
+  return render(panel(channelDeleted));
 }
 
 function open(stored: Readonly<Record<string, string>>): void {
@@ -91,6 +95,42 @@ describe('MSG-SRCH-08: what a response transformer made of the answer (#759)', (
   it('has no tab when no response transformer ran', () => {
     open({ sent: 'MSH|^~', response: 'MSA|AE|1' });
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Sent', 'Response']);
+  });
+});
+
+describe('the content tab that is chosen (#772)', () => {
+  const chosen = (): (string | null)[] => screen.getAllByRole('tab', { selected: true }).map((tab) => tab.textContent);
+
+  it('stays when a new delivery stores something before it, and gives way to the first when its content is gone', () => {
+    content = { sent: 'MSH|^~', response: 'MSA|AE|1', error: 'refused' };
+    const { rerender } = show(false);
+    fireEvent.click(screen.getByRole('tab', { name: 'Error' }));
+
+    content = { ...content, responseError: 'not UTF-8' };
+    rerender(panel(false));
+    expect(chosen()).toEqual(['Error']);
+    expect(screen.getByText('refused')).toBeTruthy();
+
+    content = { sent: 'MSH|^~', response: 'MSA|AA|1' };
+    rerender(panel(false));
+    expect(chosen()).toEqual(['Sent']);
+    expect(screen.getByText('MSH|^~')).toBeTruthy();
+  });
+
+  it('is the same one for another destination', () => {
+    content = {};
+    destinations = [
+      { metaDataId: 1, connectorName: 'Lab', status: 'ERROR', sendAttempts: 1, content: { sent: 'to the lab', response: 'MSA|AA|1', responseTransformed: 'taken', error: 'late' } },
+      { metaDataId: 2, connectorName: 'Ward', status: 'ERROR', sendAttempts: 1, content: { raw: 'raw', sent: 'to the ward', response: 'MSA|AE|2', error: 'refused' } },
+    ];
+    show(false);
+    fireEvent.click(screen.getByRole('tab', { name: 'Lab' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Response' }));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Ward' }));
+
+    expect(chosen()).toEqual(['Ward', 'Response']);
+    expect(screen.getByText('MSA|AE|2')).toBeTruthy();
   });
 });
 

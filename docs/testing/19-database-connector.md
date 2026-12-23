@@ -45,6 +45,7 @@
 | 24 | Update mode ALWAYS | Process rows with updateMode=ALWAYS | UPDATE query executed for every row | |
 | 25 | Update mode ON_SUCCESS | Process row that succeeds | UPDATE query executed | |
 | 26 | Update mode ON_SUCCESS (error) | Process row whose message is recorded with an ERROR | UPDATE query executed: the message is in the store (D-231) | |
+| 26a | Update mode ONCE | 1,500 rows, updateMode=ONCE, `UPDATE t SET done = true WHERE done = false` | 1,500 messages, then all rows are marked by one statement | |
 | 27 | No rows returned | Poll with empty result set | No messages dispatched, no errors | |
 | 28 | Connection error | Configure invalid credentials | Error logged, channel stays running | |
 | 29 | Invalid SELECT query | Configure malformed SQL | Error logged per poll cycle | |

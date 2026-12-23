@@ -1,6 +1,6 @@
 import mysql from 'mysql2/promise';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { createDestinationConnector, DATABASE_VENDOR, MysqlPool } from '../../../index.js';
+import { createDestinationConnector, DatabaseDispatcher, DATABASE_VENDOR, MysqlPool } from '../../../index.js';
 import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeMysql, mysqlRootPassword, requireMysql } from './gates.js';
 
@@ -64,7 +64,7 @@ describeMysql('DATABASE on a real MySQL', () => {
   });
 
   afterAll(async () => {
-    await sql(`DROP TABLE IF EXISTS ${TABLE}`);
+    await sql(`DROP TABLE IF EXISTS ${TABLE}, ${TABLE}_strict`);
     await sql(`DROP PROCEDURE IF EXISTS ${PROCEDURE}`);
     await admin.destroy();
   });
@@ -83,6 +83,29 @@ describeMysql('DATABASE on a real MySQL', () => {
     expect(!result.ok && result.error.message).toContain('interrupted');
     await expect.poll(running).toBe(0);
     expect(await sql(`SELECT id, done FROM ${TABLE} ORDER BY id`)).toEqual([{ id: 1, done: 0 }, { id: 2, done: 0 }, { id: 3, done: 0 }]);
+  });
+
+  it.each([
+    ['a duplicate key', `INSERT INTO ${TABLE} (id) VALUES (1)`, 'Duplicate entry'],
+    ['a missing table', `INSERT INTO ${TABLE}_missing (id) VALUES (1)`, "doesn't exist"],
+    ['a column without a value', `INSERT INTO ${TABLE} (done) VALUES (1)`, "doesn't have a default value"],
+    ['a broken check', `INSERT INTO ${TABLE}_strict (id) VALUES (-1)`, 'Check constraint'],
+    ['a value that is not in the list', `INSERT INTO ${TABLE}_strict (id, sex) VALUES (1, 'X')`, 'Data truncated'],
+    ['a syntax error', `INSERT INTI ${TABLE} (id) VALUES (1)`, 'syntax'],
+  ])('CPI-DST-22: a destination gives %s as the answer of the database (#768)', async (_what, query, reason) => {
+    await sql(`DROP TABLE IF EXISTS ${TABLE}_strict`);
+    await sql(`CREATE TABLE ${TABLE}_strict (id INT PRIMARY KEY CHECK (id > 0), sex ENUM('F', 'M'))`);
+    const { host, port, database, user, password } = requireMysql();
+    for (const useTransaction of [false, true]) {
+      const dispatcher = new DatabaseDispatcher({ vendor: DATABASE_VENDOR.MYSQL, host, port, database, username: user, password, query, useTransaction, returnGeneratedKeys: false });
+      expect((await dispatcher.onStart()).ok).toBe(true);
+      try {
+        const result = await dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content: 'x', dataType: 'RAW' }, AbortSignal.timeout(30_000));
+        expect(result.value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining(reason) as string });
+      } finally {
+        await dispatcher.onStop();
+      }
+    }
   });
 
   it('a statement over its limit in a transaction rolls it back', async () => {
@@ -217,6 +240,30 @@ describeMysql('DATABASE on a real MySQL', () => {
 
     expect(first.rows.map((row) => row['id'])).toEqual([1]);
     expect(second.rows.map((row) => row['id'])).toEqual([2]);
+  });
+
+  it('sends all rows before the statement that marks them once per poll, and marks none after a stop in mid-poll (#775)', async () => {
+    await sql(`DELETE FROM ${TABLE}`);
+    await sql(`INSERT INTO ${TABLE} (id) WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 900) SELECT id FROM n`);
+    await sql(`INSERT INTO ${TABLE} (id) SELECT id + 900 FROM ${TABLE} WHERE id <= 600`);
+    const once = { selectQuery: `SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id`, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE done = 0`, updateMode: 'ONCE' as const };
+    const reached = gate();
+    const stopped = gate();
+    const first = await start(once, async (row) => {
+      if (row['id'] !== 1200) return;
+      reached.open();
+      await stopped.opened;
+    });
+    await reached.opened;
+    const stop = first.receiver.onStop();
+    stopped.open();
+    await stop;
+    expect(first.rows).toHaveLength(1200);
+    expect(await doneIds()).toEqual([]);
+
+    const second = await start(once);
+    await expect.poll(async () => (await doneIds()).length).toBe(1500);
+    expect(second.rows).toHaveLength(1500);
   });
 
   describe('when the server ends a connection', () => {
