@@ -412,7 +412,7 @@ A name in `updateQuery` is looked up in this order (D-516), with `updateMode` `A
 
 When nothing has it, the row is not marked. Each poll that returns the row logs an ERROR which names it, and does not send the row again until the server restarts or the channel is deployed again. So set the variable for every message, in the preprocessor or before the filter decides when a message can be filtered, and set it to null where the column should become NULL. A message that a script failed on has what the scripts before it set. A channel that answers on receipt marks a row before its message runs, so it can only name columns.
 
-It talks to PostgreSQL, to MySQL or MariaDB and to Microsoft SQL Server, picked with `vendor` (D-259, D-588 in [DECISIONS.md](../progress/DECISIONS.md)). What is different on SQL Server is in [DATABASE on SQL Server](#database-on-sql-server). Any other vendor, such as Oracle, refuses to deploy. No test has run against MariaDB.
+It talks to PostgreSQL, to MySQL or MariaDB and to Microsoft SQL Server, picked with `vendor` (D-259 in [DECISIONS.md](../progress/DECISIONS.md), [D-588](../progress/decisions/D-588.md)). What is different on SQL Server is in [DATABASE on SQL Server](#database-on-sql-server). Any other vendor, such as Oracle, refuses to deploy. No test has run against MariaDB.
 
 With `updateMode` `ONCE`, `updateQuery` runs once per poll and marks all rows, as "Once" does in Mirth (D-518). Choose it for a statement that does not name the row, such as `UPDATE orders SET sent = true WHERE sent = false`:
 
