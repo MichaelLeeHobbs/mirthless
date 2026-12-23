@@ -1070,6 +1070,10 @@ With queue mode On Failure a new message now waits behind those on the queue, so
 
 An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose compressed data is damaged, is not stored, and the message is an ERROR: final after a 2xx, retried after any other status. All HTTP and FHIR destinations now send the same way, so a failed send names its cause (`connect ECONNREFUSED ...`) in place of `fetch failed`. See [HTTP](../user/connector-reference.md#http).
 
+## A send whose address names a missing variable is refused (D-482, #414, #512)
+
+A `${name}` that the message has no value for, in an HTTP or FHIR URL, a query parameter or an email address, is now an ERROR and nothing is sent. No queue retries it, nor one for a Kafka topic, an AMQP routing key or a target channel. A value filled into the path or query of a URL is percent-encoded: take out encoding that a script does itself. See [the connector reference](../user/connector-reference.md#variables-that-decide-where-a-message-goes).
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

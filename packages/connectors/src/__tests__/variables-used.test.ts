@@ -165,7 +165,7 @@ describe('every dispatcher', () => {
 
   it.each(files)('%s names variables if it reads them', (file) => {
     const source = readFileSync(new URL(file.replaceAll('\\', '/'), src), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    const reads = /\bfillVariables\(|\bmessage\.variables\b|\bDestScriptRunner\b/.test(source);
+    const reads = /\bfill(?:Variables|Address|Url)\(|\bmessage\.variables\b|\bDestScriptRunner\b/.test(source);
     const namesNone = /variablesUsed\([^)]*\): readonly string\[\] \{\s*return \[\];/.test(source);
     expect(namesNone).toBe(!reads);
   });

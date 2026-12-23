@@ -2,6 +2,7 @@
 
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
+import { fillAddress } from '../address.js';
 import { attemptSend, fillVariables, variableNames } from '../base.js';
 import { withTimeoutSignal } from '../timeout.js';
 import { closeQuietly, HALT_CLOSE_MS, STOP_CLOSE_MS } from '../client-lifecycle.js';
@@ -54,10 +55,7 @@ export class AmqpDispatcher implements DestinationConnectorRuntime {
       if (!this.started) throw new Error('Dispatcher not started');
       if (signal.aborted) throw new Error('Send aborted');
 
-      const routingKey = fillVariables(this.config.routingKey, message);
-      if (routingKey.includes('${')) {
-        return { status: 'ERROR' as const, content: '', errorMessage: `Routing key ${this.config.routingKey} names a variable this message does not have` };
-      }
+      const routingKey = fillAddress(this.config.routingKey, message);
       const headers: Record<string, string> = {};
       for (const [name, value] of Object.entries(this.config.headers)) headers[name] = fillVariables(value, message);
       const messageId = `${message.channelId}:${String(message.messageId)}:${String(message.metaDataId)}`;

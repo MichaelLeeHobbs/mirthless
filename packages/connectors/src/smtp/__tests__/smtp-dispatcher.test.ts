@@ -147,6 +147,34 @@ describe('SmtpDispatcher.onDeploy', () => {
   });
 });
 
+describe('SmtpDispatcher references to message variables', () => {
+  it.each(['from', 'to', 'cc', 'bcc'])('sends nothing, now or later, when %s names a variable the message does not have', async (field) => {
+    const transport = makeMockTransport();
+    const dispatcher = new SmtpDispatcher(makeConfig({ [field]: 'a@example.com, ${doctor}' }), makeFactory(transport));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage({ variables: { doctor: null } }), makeSignal());
+
+    expect(result.ok && result.value).toEqual({
+      status: 'ERROR', content: '', final: true, errorMessage: 'The message has no value for ${doctor}, which decides where it goes; nothing was sent',
+    });
+    expect(transport.sendMail).not.toHaveBeenCalled();
+  });
+
+  it('fills addresses, and leaves a name it cannot fill in the subject and body as written', async () => {
+    const transport = makeMockTransport();
+    const dispatcher = new SmtpDispatcher(makeConfig({ to: '${doctor}', subject: 'For ${patient}', bodyTemplate: '${patient}: ${msg}' }), makeFactory(transport));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage({ variables: { doctor: 'd@example.com' } }), makeSignal());
+
+    expect(result.ok && result.value.status).toBe('SENT');
+    expect(transport.sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'd@example.com', subject: 'For ${patient}', text: '${patient}: HL7 message content',
+    }));
+  });
+});
+
 describe('SmtpDispatcher lifecycle', () => {
   it('starts successfully', async () => {
     const dispatcher = new SmtpDispatcher(makeConfig());
