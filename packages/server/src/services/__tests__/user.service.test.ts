@@ -469,6 +469,14 @@ describe('UserService', () => {
       expect(mockUpdate).toHaveBeenCalled();
     });
 
+    it('refuses one\'s own account', async () => {
+      const result = await UserService.unlockUser(ADMIN_ID, ADMIN_ID);
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toHaveProperty('code', 'SELF_ACTION');
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
     it('returns NOT_FOUND for missing user', async () => {
       pushResponse([]);
 

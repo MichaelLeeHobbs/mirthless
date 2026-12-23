@@ -4,7 +4,7 @@ import { ServiceError } from '../lib/service-error.js';
 import { db, type DbTransaction } from '../lib/db.js';
 import type { AuditContext } from '../lib/event-emitter.js';
 import { channelRevisions } from '../db/schema/index.js';
-import type { ChannelDetail } from './channel.service.js';
+import type { ChannelDetail, ChannelImportState } from './channel.service.js';
 
 export interface RevisionSummary {
   readonly id: string;
@@ -19,16 +19,24 @@ export interface RevisionDetail extends RevisionSummary {
   readonly snapshot: Record<string, unknown>;
 }
 
+interface ChannelToKeep {
+  readonly detail: ChannelDetail;
+  /** What an export of the channel has and its detail has not. */
+  readonly importState: ChannelImportState;
+}
+
 export class ChannelRevisionService {
   /**
    * Keeps what a transaction made of a channel. It throws, so that no change is saved without its revision.
    * `channel`: read in `tx`, after the last write to it.
    */
-  static async keep(tx: DbTransaction, channel: ChannelDetail, comment: string | null, context?: AuditContext): Promise<void> {
+  static async keep(tx: DbTransaction, channel: ChannelToKeep, comment: string | null, context?: AuditContext): Promise<void> {
+    const { detail, importState: { nextMetaDataId, pending } } = channel;
+    const importState = { nextMetaDataId, pending: { source: pending.source, destinations: Object.fromEntries(pending.destinations) } };
     await tx.insert(channelRevisions).values({
-      channelId: channel.id,
-      revision: channel.revision,
-      snapshot: { ...channel },
+      channelId: detail.id,
+      revision: detail.revision,
+      snapshot: { ...detail, importState },
       userId: context?.userId ?? null,
       comment,
     });

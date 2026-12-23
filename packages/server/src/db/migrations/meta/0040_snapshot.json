@@ -1,5 +1,5 @@
 {
-  "id": "6cc86549-9378-4dcc-9edb-b90574e3d93d",
+  "id": "b5b34aac-624c-4ea1-a2d7-aa3375bce5f8",
   "prevId": "345ccc30-61e0-4597-b81c-513e5138f5b8",
   "version": "7",
   "dialect": "postgresql",
@@ -187,6 +187,12 @@
         },
         "last_used_at": {
           "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checked_at": {
+          "name": "checked_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -4251,29 +4257,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "channel_revisions_channel_revision_idx": {
-          "name": "channel_revisions_channel_revision_idx",
-          "columns": [
-            {
-              "expression": "channel_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "revision",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

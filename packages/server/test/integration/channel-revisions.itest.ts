@@ -11,7 +11,7 @@ interface Revision {
   readonly revision: number;
   readonly user_id: string | null;
   readonly comment: string | null;
-  readonly snapshot: ChannelDetail;
+  readonly snapshot: ChannelDetail & { readonly importState: unknown };
 }
 
 describeIntegration('the revisions of a channel (real Postgres)', () => {
@@ -76,7 +76,8 @@ describeIntegration('the revisions of a channel (real Postgres)', () => {
 
     expect(kept.map((r) => [r.revision, r.comment, r.user_id])).toEqual(
       ['Created', null, 'Enabled', 'Disabled', 'Imported'].map((comment, i) => [i + 1, comment, admin.id]));
-    expect(kept.map((r) => r.snapshot)).toEqual(states);
+    expect(kept.map(({ snapshot: { importState: _importState, ...snapshot } }) => snapshot)).toEqual(states);
+    expect(kept.at(-1)!.snapshot.importState).toEqual({ nextMetaDataId: 2, pending: { source: null, destinations: { [states[0]!.destinations[0]!.id]: null } } });
 
     const copy = await call<ChannelDetail>('POST', `/channels/${id}/clone`, { name: `${name} copy` });
     made.push(copy.json.data!.id);

@@ -342,6 +342,28 @@ describe('a message written back after a change (#415)', () => {
   });
 });
 
+describe('a line that only looks like a header (#344)', () => {
+  const header = 'MSH|^~\\&|LAB|HOSP|||20260101||ORU^R01|1|P|2.5';
+
+  it.each([
+    ['one with another field separator', 'MSH#^~\\&#OTHER#HOSP'],
+    ['one with a longer name', 'MSHX|1|2'],
+    ['one without a separator', 'MSH'],
+  ])('keeps %s as it is when the message changes', (_name, line) => {
+    const message = Hl7Message.parse([header, 'PID|1||A', line, 'PV1|1'].join('\r'));
+
+    message.set('PID.3', 'B');
+
+    expect(message.toString()).toBe([header, 'PID|1||B', line, 'PV1|1'].join('\r'));
+  });
+});
+
+it.each([['repetitions', '~'], ['components', '^'], ['subcomponents', '&']])('writes a field of 200,000 %s back (#344)', (_name, separator) => {
+  const long = `MSH|^~\\&|LAB\rOBX|1|TX|||${`a${separator}`.repeat(200_000)}`;
+
+  expect(Hl7Message.parse(long).toString() === long).toBe(true);
+});
+
 describe('delete removes everything at the depth the path names', () => {
   const RAW = [
     'MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5',

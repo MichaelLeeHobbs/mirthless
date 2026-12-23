@@ -430,6 +430,18 @@ function assembleDetail(
   };
 }
 
+async function importStateOf({ id, nextMetaDataId, sourcePendingCredentials: source }: typeof channels.$inferSelect, reader: DbReader): Promise<ChannelImportState> {
+  const rows = await reader.select({ id: channelConnectors.id, pending: channelConnectors.pendingCredentials })
+    .from(channelConnectors).where(eq(channelConnectors.channelId, id));
+  return { nextMetaDataId, pending: { source, destinations: new Map(rows.map((r) => [r.id, r.pending])) } };
+}
+
+async function keepRevisionOf(tx: DbTransaction, channel: typeof channels.$inferSelect, comment: string | null, context?: AuditContext): Promise<ChannelDetail> {
+  const detail = assembleDetail(channel, await fetchChannelRelations(channel.id, tx));
+  await ChannelRevisionService.keep(tx, { detail, importState: await importStateOf(channel, tx) }, comment, context);
+  return detail;
+}
+
 /** A channel read with its credentials masked, then sent back, would lose them. */
 function refuseMaskedCredentials(input: Pick<UpdateChannelInput, 'sourceConnectorProperties'> & { readonly destinations?: readonly Pick<DestinationInput, 'name' | 'properties'>[] | undefined }): void {
   const masked = [
@@ -786,12 +798,7 @@ export class ChannelService {
 
   /** For an export. Not part of a channel's detail, which a deployment records. */
   static async getImportState(id: string, reader: DbReader = db): Promise<Result<ChannelImportState>> {
-    return tryCatch(async () => {
-      const { nextMetaDataId, sourcePendingCredentials: source } = await findChannel(id, reader);
-      const rows = await reader.select({ id: channelConnectors.id, pending: channelConnectors.pendingCredentials })
-        .from(channelConnectors).where(eq(channelConnectors.channelId, id));
-      return { nextMetaDataId, pending: { source, destinations: new Map(rows.map((r) => [r.id, r.pending])) } };
-    });
+    return tryCatch(async () => importStateOf(await findChannel(id, reader), reader));
   }
 
   /** A deploy passes its transaction, so the parts are read from one snapshot. */
@@ -805,9 +812,7 @@ export class ChannelService {
 
   /** Last of what a transaction does to a channel; see `ChannelRevisionService.keep`. */
   static async keepRevision(tx: DbTransaction, id: string, comment: string | null, context?: AuditContext): Promise<ChannelDetail> {
-    const detail = assembleDetail(await findChannel(id, tx), await fetchChannelRelations(id, tx));
-    await ChannelRevisionService.keep(tx, detail, comment, context);
-    return detail;
+    return keepRevisionOf(tx, await findChannel(id, tx), comment, context);
   }
 
   /**
@@ -900,8 +905,7 @@ export class ChannelService {
         // Into a group inside the creator's channels:write scope (D-310), or the
         // channel would be out of a scoped creator's own reach.
         await GrantService.placeNewChannel(tx, channelId, input.groupId, { userId: context?.userId ?? null, ipAddress: context?.ipAddress ?? null });
-        const made = assembleDetail(inserted[0]!, await fetchChannelRelations(channelId, tx));
-        await ChannelRevisionService.keep(tx, made, cloneOf === undefined ? 'Created' : `Copied from "${cloneOf.name}"`, context);
+        const made = await keepRevisionOf(tx, inserted[0]!, cloneOf === undefined ? 'Created' : `Copied from "${cloneOf.name}"`, context);
 
         // Partitions in the same transaction: a channel without them would put
         // its messages in the default partitions, so a failure rolls it back
