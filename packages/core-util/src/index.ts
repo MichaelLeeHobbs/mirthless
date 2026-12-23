@@ -9,6 +9,7 @@ export * from './secret-setting.js';
 export * from './placeholders.js';
 export * from './throttle.js';
 export * from './slots.js';
+export * from './seeded-random.js';
 export * from './retry-wait.js';
 export * from './settle-within.js';
 export * from './survive-connection-loss.js';
