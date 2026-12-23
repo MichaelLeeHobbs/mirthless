@@ -142,6 +142,11 @@ export function attemptSend(send: () => Promise<ConnectorResponse>): Promise<Res
   }));
 }
 
+/** What a partner answered to a message: a refusal without content is marked as one (D-557). */
+export function partnerAnswer(response: ConnectorResponse): ConnectorResponse {
+  return response.status === 'ERROR' && response.content === '' ? { ...response, answered: true } : response;
+}
+
 /** Throws an {@link UnsendableError} for a value a script cut through a character: it would be sent with U+FFFD in it, and read SENT. */
 export function wholeCharacters(filled: string): string {
   const half = loneSurrogate(filled);
@@ -166,6 +171,8 @@ export interface ConnectorResponse {
    * The send ends ERROR and is not queued for a retry.
    */
   readonly final?: true;
+  /** On an ERROR without content: the partner did answer the message. Left out when nothing was sent, or it is not known (D-557). */
+  readonly answered?: true;
   /** Of a SENT: what a script that is the destination changed in the message's maps (D-544). */
   readonly mapChanges?: MessageMapChanges;
 }

@@ -1,7 +1,7 @@
 import type { Result } from '@galvanigraph/core-util';
 import { CONTENT_TYPE, type ContentType } from '@galvanigraph/core-models';
 import type { MessageStore, DestinationResponse, SendToDestination, AlertEventHandler, StoreFailure, StoreReadFailure, TransformResponse } from '../pipeline/message-processor.js';
-import { EARLIER_ANSWER, replaceEarlierAnswer } from '../pipeline/answer-fault.js';
+import { clearEarlierAnswer, EARLIER_ANSWER, replaceEarlierAnswer } from '../pipeline/answer-fault.js';
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
 import { sendFailureReason } from '../pipeline/send-failure.js';
 import { parseStoredMaps, parseStoredVariables, STORED_MAPS_INVALID } from '../pipeline/stored-variables.js';
@@ -363,7 +363,11 @@ export class QueueConsumer {
 
   /** The only record of what the partner did with the message, such as who got an email. */
   private async storeRefusal(msg: QueuedMessage, refused: DestinationResponse): Promise<void> {
-    if (refused.content === '') return;
+    if (refused.content === '') {
+      const at = { channelId: this.config.channelId, messageId: msg.messageId, metaDataId: msg.metaDataId };
+      if (refused.answered === true) await this.saved(msg, EARLIER_ANSWER, clearEarlierAnswer(this.store, at));
+      return;
+    }
     await Promise.all([
       this.saved(msg, 'the response of a failed destination', this.store.storeContent(
         this.config.channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.RESPONSE, refused.content, 'TEXT',

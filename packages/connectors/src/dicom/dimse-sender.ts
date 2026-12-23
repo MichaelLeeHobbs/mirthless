@@ -63,6 +63,16 @@ function refusal(status: number): string {
   return 'unknown reason';
 }
 
+/** The remote AE answered the C-STORE with a status that says it did not store the instance. */
+class RefusedStoreError extends Error {
+  /** `tryCatch` keeps an error's own properties and not its class. */
+  readonly isRefusedStore = true;
+}
+
+export function isRefusedStore(err: Error): boolean {
+  return 'isRefusedStore' in err && err.isRefusedStore === true;
+}
+
 /** What each C-STORE of one association was answered. Without an answer, nothing says the instance was stored. */
 class StoreAnswers {
   private readonly answers = new Map<CStoreRequestType, number>();
@@ -85,7 +95,7 @@ class StoreAnswers {
     const statuses = this.stores.map((store) => this.answers.get(store));
     const refused = statuses.find((status) => status !== undefined && !isStored(status));
     if (refused !== undefined) {
-      return new Error(`The remote AE answered C-STORE with status ${statusText(refused)} (${refusal(refused)}); the image was not stored`);
+      return new RefusedStoreError(`The remote AE answered C-STORE with status ${statusText(refused)} (${refusal(refused)}); the image was not stored`);
     }
     return statuses.includes(undefined) ? cause : null;
   }

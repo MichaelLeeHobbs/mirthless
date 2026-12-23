@@ -10,7 +10,7 @@ import type {
   TransformResponse,
   VariablesUsed,
 } from '../pipeline/message-processor.js';
-import { EARLIER_ANSWER, replaceEarlierAnswer } from '../pipeline/answer-fault.js';
+import { clearEarlierAnswer, EARLIER_ANSWER, replaceEarlierAnswer } from '../pipeline/answer-fault.js';
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
 import { sendFailureReason } from '../pipeline/send-failure.js';
 import { parseStoredMaps, parseStoredVariables, STORED_MAPS_INVALID, type DestinationMaps } from '../pipeline/stored-variables.js';
@@ -178,10 +178,15 @@ export class DestinationRedispatcher {
   }
 
   private async storeResponse(messageId: number, metaDataId: number, sent: Result<DestinationResponse>): Promise<void> {
-    if (!sent.ok || sent.value.content === '') return;
+    if (!sent.ok) return;
+    const { channelId, store } = this.config;
+    if (sent.value.content === '') {
+      if (sent.value.answered === true) await this.saved(messageId, metaDataId, EARLIER_ANSWER, [clearEarlierAnswer(store, { channelId, messageId, metaDataId })]);
+      return;
+    }
     await Promise.all([
       this.saved(messageId, metaDataId, 'the response of a failed destination', [
-        this.config.store.storeContent(this.config.channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, sent.value.content, 'TEXT'),
+        store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, sent.value.content, 'TEXT'),
       ]),
       this.replaceAnswer(messageId, metaDataId, sent.value),
     ]);

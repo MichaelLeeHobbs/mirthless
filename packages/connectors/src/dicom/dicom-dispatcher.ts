@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import { attemptSend, isUnsendable, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import type { FileRoots } from '../file/file-roots.js';
-import { createDimseSender, statusText } from './dimse-sender.js';
+import { createDimseSender, isRefusedStore, statusText } from './dimse-sender.js';
 import { resolveImage } from './image-path.js';
 
 export interface DicomDispatcherConfig {
@@ -133,6 +133,7 @@ export class DicomDispatcher implements DestinationConnectorRuntime {
           status: 'ERROR' as const,
           content: '',
           errorMessage: sendResult.error.message,
+          ...(isRefusedStore(sendResult.error) ? { answered: true as const } : {}),
         };
       }
 

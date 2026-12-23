@@ -345,7 +345,7 @@ describe('HttpDispatcher', () => {
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
     await partner.close();
 
-    expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringContaining(why) });
+    expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, answered: true, errorMessage: expect.stringContaining(why) });
     expect(result.ok && result.value.errorMessage).toMatch(/^HTTP 201: the partner received the message/);
   });
 
@@ -361,7 +361,21 @@ describe('HttpDispatcher', () => {
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
     await partner.close();
 
-    expect(result.value).toEqual({ status: 'ERROR', content: '', errorMessage });
+    expect(result.value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage });
+  });
+
+  it.each([
+    ['without a body as the partner\'s answer', '', { answered: true }],
+    ['with a body by that body alone', 'down', {}],
+  ])('CONN-DST-18: gives a refusal %s (#763)', async (_what, body, answered) => {
+    const partner = await startPartner({ status: 500, body });
+    dispatcher = new HttpDispatcher(makeConfig({ url: partner.url }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+    await partner.close();
+
+    expect(result.value).toEqual({ status: 'ERROR', content: body, errorMessage: 'HTTP 500', ...answered });
   });
 
   it.each(['HTTP', 'HTTPS'] as const)('CONN-DST-14: does not count a message as sent when the connection drops in an answer of success, over %s (#562)', async (scheme) => {

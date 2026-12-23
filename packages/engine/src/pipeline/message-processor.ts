@@ -101,6 +101,8 @@ export interface DestinationResponse {
   readonly charsetError?: string;
   /** Sending it again would do harm or cannot help: no queue sends it again (D-393, D-401). */
   readonly final?: true;
+  /** Of an ERROR without content: the partner did answer, so its earlier answer is no longer the latest (D-557). */
+  readonly answered?: true;
   /** Of a SENT: what the destination's own script changed in the message's maps (D-544). */
   readonly mapChanges?: MessageMapChanges;
 }

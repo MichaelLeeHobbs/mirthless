@@ -191,15 +191,16 @@ describe('a C-STORE the remote AE did not store', () => {
     expect(result.ok).toBe(false);
   });
 
-  it.each<[string, ScpBehaviour]>([
-    ['a refusal', { answer: 0xA700 }],
-    ['a rejected presentation context', 'reject-contexts'],
-    ['an abort', 'abort'],
-    ['a closed connection', 'close'],
-  ])('reads ERROR at the destination after %s', async (_case, behaviour) => {
+  it.each<[string, ScpBehaviour, true | undefined]>([
+    ['a refusal, which is an answer', { answer: 0xA700 }, true],
+    ['a rejected presentation context, which is none', 'reject-contexts', undefined],
+    ['an abort, which is none', 'abort', undefined],
+    ['a closed connection, which is none', 'close', undefined],
+  ])('CONN-DST-18: reads ERROR at the destination after %s (#763)', async (_case, behaviour, answered) => {
     const response = await dispatchTo(behaviour);
 
     expect(response.status).toBe('ERROR');
     expect(response.errorMessage).toBeTruthy();
+    expect(response.answered).toBe(answered);
   });
 });

@@ -12,6 +12,15 @@ export function answerEntry(response: DestinationResponse): Pick<DestinationResp
   return { status: response.status, content: response.content, ...charsetFlag(response) };
 }
 
+/** For a refusal without content that is the partner's answer: the message shows its latest answer, which is not the earlier one (D-557). */
+export async function clearEarlierAnswer(
+  store: MessageStore,
+  { channelId, messageId, metaDataId }: { readonly channelId: string; readonly messageId: number; readonly metaDataId: number },
+): Promise<Result<void>> {
+  return await store.removeContent?.(channelId, messageId, metaDataId,
+    CONTENT_TYPE.RESPONSE, CONTENT_TYPE.RESPONSE_TRANSFORMED, CONTENT_TYPE.PROCESSING_ERROR, CONTENT_TYPE.RESPONSE_ERROR) ?? DONE;
+}
+
 /**
  * What is stored beside the new response of a later delivery: its flag (D-514), and nothing that an
  * earlier answer left, whether or not the destination still has a response transformer (Resend).
