@@ -10,7 +10,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import type { TestDifference } from '@galvanigraph/core-models';
 import { humanize } from '../../../lib/format.js';
 import { toLf } from '../../../lib/line-ends.js';
-import { checkLabel, choicesFor, withoutCheck, withValue, type TestCheck } from '../../../lib/test-case-form.js';
+import { canExpect, checkLabel, choicesFor, withoutCheck, withValue, type TestCheck } from '../../../lib/test-case-form.js';
 import { FONT_FAMILY_MONO } from '../../../styles/tokens.js';
 import { StatusDot } from '../../common/StatusChip.js';
 import { CodeDiffEditor } from '../../editors/CodeDiffEditor.js';
@@ -19,9 +19,17 @@ import { destinationName, type TestedChannelDestination } from './tested-channel
 
 const LONG: ReadonlySet<string> = new Set(['content', 'response', 'reply.response']);
 
+const hasLineEnd = (value: unknown): boolean => typeof value === 'string' && /[\r\n]/.test(value);
+
+/** Text in quotes, so that a space at its end and a number are told from it. */
 function shown(value: unknown): string {
-  if (value === null || value === undefined) return 'nothing';
-  return typeof value === 'string' ? value : JSON.stringify(value);
+  return value === null || value === undefined ? 'nothing' : JSON.stringify(value);
+}
+
+function cameOut({ what, expected, actual }: TestDifference): string {
+  if (typeof actual === 'string' && choicesFor(what) !== null) return humanize(actual);
+  const isOtherType = typeof expected === 'string' && (typeof actual === 'number' || typeof actual === 'boolean');
+  return isOtherType ? `${shown(actual)}, which is a ${typeof actual} and not text` : shown(actual);
 }
 
 const MONO = { fontFamily: FONT_FAMILY_MONO, fontSize: 12.5, overflowWrap: 'anywhere' } as const;
@@ -47,11 +55,16 @@ interface ValueProps {
 }
 
 function CameOut({ difference }: { readonly difference: TestDifference | undefined }): ReactNode {
-  return difference === undefined ? null : <Typography variant="body2" sx={{ ...MONO, mt: 0.5 }}>Came out: {shown(difference.actual)}</Typography>;
+  return difference === undefined ? null : <Typography variant="body2" sx={{ ...MONO, mt: 0.5 }}>Came out: {cameOut(difference)}</Typography>;
 }
 
-function LongValue({ label, check, difference, onChange }: ValueProps & { readonly check: TestCheck & { readonly value: string } }): ReactNode {
-  const [isEditing, setEditing] = useState(false);
+interface LongValueProps extends ValueProps {
+  readonly check: TestCheck & { readonly value: string };
+  readonly isEditing: boolean;
+  readonly onEdit: (isEditing: boolean) => void;
+}
+
+function LongValue({ label, check, difference, onChange, isEditing, onEdit }: LongValueProps): ReactNode {
   const { value } = check;
   const actual = difference?.actual;
   const isDiff = typeof actual === 'string' && !isEditing;
@@ -69,7 +82,7 @@ function LongValue({ label, check, difference, onChange }: ValueProps & { readon
       {isEditing ? <CaseText label={label} showLabel={false} value={value} onChange={onChange} /> : null}
       {!isDiff && !isEditing ? <Typography variant="body2" noWrap sx={{ ...MONO, overflow: 'hidden' }}>{value === '' ? 'empty' : value}</Typography> : null}
       {typeof actual === 'string' ? null : <CameOut difference={difference} />}
-      <Button size="small" onClick={() => { setEditing(!isEditing); }} aria-label={`${isEditing ? 'Done with' : 'Edit'} ${label}`}>{isEditing ? 'Done' : 'Edit'}</Button>
+      <Button size="small" onClick={() => { onEdit(!isEditing); }} aria-label={`${isEditing ? 'Done with' : 'Edit'} ${label}`}>{isEditing ? 'Done' : 'Edit'}</Button>
     </>
   );
 }
@@ -77,7 +90,11 @@ function LongValue({ label, check, difference, onChange }: ValueProps & { readon
 function Value(props: ValueProps): ReactNode {
   const { label, check, difference, onChange } = props;
   const { what, value } = check;
-  if (typeof value === 'string' && LONG.has(what)) return <LongValue {...props} check={{ ...check, value }} />;
+  // Here, so that a text that loses its last line end stays in the editor it is typed in.
+  const [isEditing, setEditing] = useState(false);
+  // A field of one line drops the line ends of its text.
+  const isLong = isEditing || LONG.has(what) || hasLineEnd(value) || hasLineEnd(difference?.actual);
+  if (typeof value === 'string' && isLong) return <LongValue {...props} check={{ ...check, value }} isEditing={isEditing} onEdit={setEditing} />;
   const choices = choicesFor(what);
   return (
     <>
@@ -118,7 +135,7 @@ function CheckRow({ check, name, found, checks, onChange }: Omit<ExpectedChecksP
         <Typography variant="body2" sx={{ fontWeight: 600 }}>{checkLabel(check.what)}</Typography>
         {found === null ? null : <Typography variant="body2" sx={{ color: 'text.secondary' }}>{differs ? 'differs' : 'same'}</Typography>}
         <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center' }}>
-          {difference?.what === check.what ? (
+          {difference?.what === check.what && canExpect(difference) ? (
             <Button size="small" aria-label={`Expect the new value of ${label}`} onClick={() => { onChange(withValue(checks, check, difference.actual)); }}>Expect the new value</Button>
           ) : null}
           <Tooltip title="Do not check this">

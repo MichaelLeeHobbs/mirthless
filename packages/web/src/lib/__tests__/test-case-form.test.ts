@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChannelTestResult, TestCaseDetail } from '@galvanigraph/core-models';
 import { testDifferences } from '@galvanigraph/core-util';
 import {
-  blankTestCase, checkLabel, checksOfResult, choicesFor, formOfTestCase, readExpected, readForSave, readTestCase, withMissing, withoutCheck, withValue,
+  blankTestCase, canExpect, checkLabel, checksOfResult, choicesFor, formOfTestCase, readExpected, readForSave, readTestCase, withMissing, withoutCheck, withValue,
   type TestCaseForm,
 } from '../test-case-form.js';
 
@@ -136,6 +136,10 @@ describe('a check on screen', () => {
   it.each([
     ['outcome', 'Outcome'], ['variables.mrn', 'Variable mrn'], ['variables', 'Variables'], ['metadata.MRN', 'Metadata column MRN'], ['destination', 'Not in the channel'], ['new', 'new'],
   ])('%s is called %s', (what, label) => { expect(checkLabel(what)).toBe(label); });
+
+  it.each([
+    ['reply.status', null, false], ['reply.response', null, true], ['content', 'new', true], ['destination', null, false], ['variables', null, false],
+  ])('whose %s came out as %j can be expected so: %s', (what, actual, can) => { expect(canExpect({ what, actual })).toBe(can); });
 
   it('offers the statuses of a destination and the outcomes of a message', () => {
     expect(choicesFor('status')).toContain('NOT_ROUTED');

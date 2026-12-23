@@ -30,6 +30,12 @@ const AT = '2026-12-01T10:00:00.000Z';
 const CASES = `/channels/${A}/test-cases`;
 const THEME = createTheme(lightTheme, { transitions: { duration: { enteringScreen: 0, leavingScreen: 0 } } });
 const ok = (data: unknown): Response => Response.json({ success: true, data });
+/** An answer that waits until the test lets it go. */
+function held(answer: () => Response): { readonly wait: () => Promise<Response>; readonly release: () => void } {
+  let release = (): void => undefined;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  return { wait: async () => { await released; return answer(); }, release: () => { release(); } };
+}
 const refused = (message: string): Response => Response.json({ success: false, error: { code: 'X', message } }, { status: 409 });
 
 const detail = (id: string, name: string): TestCaseDetail => ({
@@ -43,20 +49,23 @@ const result = (content: string, more: Partial<ChannelTestResult> = {}): Channel
   metadata: {}, calls: [], logs: [], missing: { calls: [], answers: [], configuration: [] }, timeZone: 'UTC', durationMs: 5, ...more,
 });
 const ran = (id: string, name: string, verdict: TestCaseRun['verdict'], more: Partial<TestCaseRun> = {}): TestCaseRun => (
-  { id, name, verdict, error: null, differences: [], missing: 0, durationMs: 5, ...more }
+  { id, name, revision: 4, verdict, error: null, differences: [], missing: 0, durationMs: 5, ...more }
 );
 
 let stored: TestCaseDetail[];
-let answers: Record<string, (body: Json) => Response>;
+let answers: Record<string, (body: Json) => Response | Promise<Response>>;
+let client: QueryClient;
+let router: ReturnType<typeof createMemoryRouter>;
 let calls: Call[];
 let revision: number;
 
 function open(): void {
-  const router = createMemoryRouter([
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  router = createMemoryRouter([
     { path: '/channels/:id', element: <ChannelEditorPage /> }, { path: '*', element: <p>Another page</p> },
   ], { initialEntries: [`/channels/${A}`] });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <ThemeProvider theme={THEME}><RouterProvider router={router} /></ThemeProvider>
     </QueryClientProvider>,
   );
@@ -175,6 +184,56 @@ describe('the test cases of a channel', () => {
     await waitFor(() => { expect(screen.queryByRole('button', { name: 'First' })).toBeNull(); });
   });
 
+  it('go on with their run while one of them is open', async () => {
+    const run2 = held(() => ok({ passed: true, cases: [ran('t1', 'First', 'PASSED'), ran('t2', 'Second', 'PASSED')] }));
+    answers[`POST ${CASES}/run`] = run2.wait;
+    await openTests();
+    await screen.findByRole('button', { name: 'First' });
+    press('Run all');
+    await waitFor(() => { expect(isOff('Run all')).toBe(true); });
+    expect(isOff('Delete First')).toBe(true);
+    press('First');
+    await screen.findByRole('textbox', { name: 'Message that comes in' });
+    press('All test cases');
+    expect(await screen.findByRole('button', { name: 'Run all' })).toHaveProperty('disabled', true);
+    run2.release();
+    expect(await screen.findByText('2 of 2 passed')).not.toBeNull();
+  });
+
+  it('show no result of a case that somebody changed since', async () => {
+    answers[`POST ${CASES}/run`] = () => ok({ passed: true, cases: [ran('t1', 'First', 'PASSED'), ran('t2', 'Second', 'PASSED')] });
+    await openTests();
+    await screen.findByRole('button', { name: 'First' });
+    press('Run all');
+    await screen.findByText('2 of 2 passed');
+    stored = [{ ...detail('t1', 'First'), revision: 5 }, detail('t2', 'Second')];
+    await client.invalidateQueries();
+    expect(await screen.findByText('1 of 2 passed')).not.toBeNull();
+    expect(row('First').textContent).toContain('Not run yet');
+  });
+
+  it('keep a run and a delete apart, so that neither loses its answer', async () => {
+    const gone = held(() => { stored = stored.slice(1); return ok(null); });
+    answers[`DELETE ${CASES}/t1`] = gone.wait;
+    await openTests();
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete First' }));
+    press('Delete');
+    await waitFor(() => { expect(isOff('Run all')).toBe(true); });
+    gone.release();
+    await waitFor(() => { expect(isOff('Run all')).toBe(false); });
+  });
+
+  it.each([
+    ['who holds neither permission is told both', {}, null, 'Requires channels:write or channels:deploy permission on this channel'],
+    ['who may change another group is told that the groups are not known', { 'channels:write': ['g1'] as Scope }, 'No groups', "Couldn't load the channel groups, so it is not known whether you may test this channel"],
+  ])('%s when they cannot run them', async (_name, held2, groupsError, why) => {
+    signIn(held2);
+    if (groupsError !== null) answers['GET /channel-groups/memberships'] = () => refused(groupsError);
+    await openTests();
+    await screen.findByRole('button', { name: 'First' });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Run all' }).closest('[aria-label]')?.getAttribute('aria-label')).toBe(why); });
+  });
+
   it.each<[string, Record<string, Scope>, boolean, boolean]>([
     ['who only reads the channel neither runs nor changes them', {}, true, true],
     ['who deploys the channel runs them and changes none', { 'channels:deploy': ['g1'] }, false, true],
@@ -263,13 +322,109 @@ describe('a test case', () => {
     expect(sentTo(`POST ${CASES}/try`)[0]).toMatchObject({ version: 'SAVED', case: { input: 'one\rtwo\rthree' } });
   });
 
-  it('says when the result is of the case before an edit', async () => {
+  it('has no verdict from before an edit, and says so', async () => {
+    answers[`POST ${CASES}/try`] = () => ok({ verdict: null, differences: [], result: result('old') });
     await openCase();
     await run();
     type(/^Name/, 'Only the name');
     expect(screen.queryByText(/changed after this run/)).toBeNull();
+    expect(verdict()).toBe('Passed');
     type('Message that comes in', 'other');
     expect(screen.getByText(/changed after this run/)).not.toBeNull();
+    expect(verdict()).toBeNull();
+    expect(screen.queryByText('same')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check everything' })).toBeNull();
+  });
+
+  it('gets the line ends of a sender for an HL7 message that is pasted', async () => {
+    await openTests();
+    await screen.findByRole('button', { name: 'First' });
+    press('New test case');
+    type('Message that comes in', 'MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|T|2.5\nPID|1||77\n');
+    await run();
+    expect(sentTo(`POST ${CASES}/try`)[0]).toMatchObject({ case: { input: 'MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|T|2.5\rPID|1||77\r' } });
+  });
+
+  it('is not run while it is saved, nor saved while it runs, so that no answer is lost', async () => {
+    const saving = held(() => ok({ ...detail('t1', 'Mine'), revision: 5 }));
+    const running = held(() => ok({ verdict: null, differences: [], result: result('old') }));
+    answers[`PUT ${CASES}/t1`] = saving.wait;
+    answers[`POST ${CASES}/try`] = running.wait;
+    await openCase();
+    type(/^Name/, 'Mine');
+    press('Run');
+    await waitFor(() => { expect(isOff('Run')).toBe(true); });
+    expect(isOff('Save test case')).toBe(true);
+    running.release();
+    await screen.findByText(/^The message ended as/);
+    await saveMadeUp();
+    await waitFor(() => { expect(isOff('Run')).toBe(true); });
+    expect(isOff('All test cases')).toBe(true);
+    saving.release();
+    expect(await screen.findByRole('heading', { name: 'Mine' })).not.toBeNull();
+    expect(verdict()).toBe('Passed');
+  });
+
+  it('takes a generated message in beside what was typed meanwhile', async () => {
+    const generated = held(() => ok({ messages: ['MSH|made up'] }));
+    answers[`GET /channels/${A}`] = () => ok({ ...storedChannel(A, 'Orders'), revision, inboundDataType: 'HL7V2' });
+    answers['POST /tools/messages'] = generated.wait;
+    await openCase();
+    press('Generate fake ADT');
+    type(/^Name/, 'Typed meanwhile');
+    generated.release();
+    await waitFor(() => { expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message that comes in' }).value).toBe('MSH|made up'); });
+    expect(nameField().value).toBe('Typed meanwhile');
+  });
+
+  it('stays open when the channel cannot be read again', async () => {
+    await openCase();
+    type(/^Name/, 'Mine');
+    answers[`GET /channels/${A}`] = () => refused('No database');
+    await client.invalidateQueries({ refetchType: 'all' });
+    await waitFor(() => { expect(client.getQueryCache().getAll().some((q) => q.state.status === 'error')).toBe(true); });
+    expect(nameField().value).toBe('Mine');
+  });
+
+  it('is asked about before the page is left', async () => {
+    await openCase();
+    type(/^Name/, 'Mine');
+    void router.navigate('/messages');
+    expect(await screen.findByText(/A test case on the Tests tab has unsaved changes/)).not.toBeNull();
+    press('Stay');
+    await waitFor(() => { expect(screen.queryByText(/has unsaved changes/)).toBeNull(); });
+    expect(nameField().value).toBe('Mine');
+  });
+
+  it('keeps the message and its result in no cache once the page is gone', async () => {
+    await openCase();
+    await run();
+    cleanup();
+    await waitFor(() => { expect(client.getMutationCache().getAll()).toEqual([]); });
+  });
+
+  it('says what of a case nobody looked through', async () => {
+    await openCase();
+    type(/^Name/, 'Mine');
+    press('Save test case');
+    expect(within(await screen.findByRole('dialog')).getByText(/could not be read as HL7 v2, so nothing here was looked through/)).not.toBeNull();
+  });
+
+  it('shows how two values differ that look the same, and keeps the line ends of a short one', async () => {
+    const variables = (id: unknown, note: string): ChannelTestResult => {
+      const all = result('old');
+      return { ...all, destinations: [{ ...all.destinations[0]!, variables: { id, note } }] };
+    };
+    stored = [{ ...detail('t1', 'First'), expected: { destinations: [{ metaDataId: 1, variables: { id: '7', note: 'one\rtwo' } }] } }, detail('t2', 'Second')];
+    answers[`POST ${CASES}/try`] = () => ok({ verdict: null, differences: [], result: variables(7, 'one\rtwo ') });
+    await openCase();
+    await run();
+    expect(screen.getByText('Came out: 7, which is a number and not text')).not.toBeNull();
+    press('Edit To the lab: Variable note');
+    type('To the lab: Variable note', 'one\nthree');
+    answers[`PUT ${CASES}/t1`] = (body) => ok({ ...detail('t1', 'First'), expected: body['expected'], revision: 5 });
+    await saveMadeUp();
+    await waitFor(() => { expect(sentTo(`PUT ${CASES}/t1`)[0]).toMatchObject({ expected: { destinations: [{ variables: { note: 'one\rthree' } }] } }); });
   });
 
   it('takes in what the channel asked for and did not find', async () => {
@@ -283,6 +438,14 @@ describe('a test case', () => {
     press('Run');
     await waitFor(() => { expect(verdict()).toBe('Passed'); });
     expect(sentTo(`POST ${CASES}/try`)[1]).toMatchObject({ case: { calls: [{ kind: 'httpFetch', result: { status: 200 } }], maps: { configuration: { 'lab.key': '' } } } });
+  });
+
+  it('says that only the line ends differ, which no editor shows', async () => {
+    answers[`POST ${CASES}/try`] = () => ok({ verdict: null, differences: [], result: result('a\nb') });
+    stored = [{ ...detail('t1', 'First'), expected: { destinations: [{ metaDataId: 1, content: 'a\rb' }] } }, detail('t2', 'Second')];
+    await openCase();
+    await run();
+    expect(screen.getByText('Only the line ends differ: expected CR, came out LF.')).not.toBeNull();
   });
 
   it('gives a partner that refuses the message', async () => {

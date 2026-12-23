@@ -19,6 +19,12 @@ const IDENTIFYING: Readonly<Record<string, ReadonlySet<number>>> = {
   MRG: new Set([1, 2, 3, 4, 5, 6, 7]),
 };
 
+/** Whether `identifyingFields` can look through all of a text: every message in it is HL7 v2 that can be read. */
+export function isReadable(text: string): boolean {
+  const { messages } = outlineHl7(text);
+  return messages.length > 0 && messages.every((message) => message.problem === null);
+}
+
 /** Those of an HL7 v2 message or batch that have a value, to be looked at before the text is kept. Nothing for any other text. */
 export function identifyingFields(text: string): readonly IdentifyingField[] {
   return outlineHl7(text).messages.flatMap((message) => {

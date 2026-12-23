@@ -1,4 +1,4 @@
-// A case that is tried, and any result, can be PHI: neither is put in the query cache.
+// A case that is tried, and any result, can be PHI: `gcTime: 0` keeps them out of the caches once nothing shows them.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
@@ -46,6 +46,7 @@ interface SaveTestCase {
 export function useSaveTestCase(channelId: string): ReturnType<typeof useMutation<TestCaseDetail, Error, SaveTestCase>> {
   const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: async ({ input, saved }: SaveTestCase) => {
       const result = saved === null
         ? await api.post<TestCaseDetail>(pathOf(channelId), input)
@@ -71,6 +72,7 @@ export function useDeleteTestCase(channelId: string): ReturnType<typeof useMutat
 
 export function useTryTestCase(channelId: string): ReturnType<typeof useMutation<TriedTestCase, Error, TryTestCaseInput>> {
   return useMutation({
+    gcTime: 0,
     mutationFn: async (input: TryTestCaseInput) => {
       const result = await api.post<TriedTestCase>(pathOf(channelId, '/try'), input);
       if (!result.success) throw new Error(result.error.message);
@@ -80,11 +82,15 @@ export function useTryTestCase(channelId: string): ReturnType<typeof useMutation
 }
 
 export function useRunTestCases(channelId: string): ReturnType<typeof useMutation<TestCasesRun, Error, RunTestCasesInput>> {
+  const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: async (input: RunTestCasesInput) => {
       const result = await api.post<TestCasesRun>(pathOf(channelId, '/run'), input);
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
+    // It ran the cases as they are now, which the list may not show yet.
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: CASE_KEYS.list(channelId) }); },
   });
 }

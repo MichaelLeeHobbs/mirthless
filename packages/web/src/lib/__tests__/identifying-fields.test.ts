@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { identifyingFields } from '../identifying-fields.js';
+import { identifyingFields, isReadable } from '../identifying-fields.js';
 
 const message = (...segments: string[]): string => ['MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|T|2.5', ...segments].join('\r');
 
@@ -10,6 +10,11 @@ describe('the fields that can name a person', () => {
       ['PID.3', '77^^^X'], ['PID.5', 'DOE^JANE'], ['PID.7', '19700101'], ['NK1.2', 'DOE^JOHN'], ['GT1.3', 'DOE^JANE'], ['IN1.16', 'DOE^JANE'],
     ]);
     expect(found[1]?.name).toBe('Patient Name');
+  });
+
+  it('are looked for only where every message can be read', () => {
+    expect(isReadable(message('PID|1'))).toBe(true);
+    expect(isReadable(`BHS|^~\\&\rMSH|^^\rPID|1\r${message('PID|1')}`)).toBe(false);
   });
 
   it('leave out one that is empty or deleted, and one that names nobody', () => {
@@ -25,7 +30,8 @@ describe('the fields that can name a person', () => {
     expect(identifyingFields(two).map((f) => f.value)).toEqual(['ONE', 'TWO']);
   });
 
-  it.each(['', '{"PID":"5"}', 'PID|||||DOE'])('are none in %j, which is no HL7 message', (text) => {
+  it.each(['', '{"PID":"5"}', 'PID|||||DOE'])('are none in %j, which is no HL7 message and is not said to be read', (text) => {
     expect(identifyingFields(text)).toEqual([]);
+    expect(isReadable(text)).toBe(false);
   });
 });
