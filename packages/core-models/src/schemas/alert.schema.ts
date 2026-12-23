@@ -97,12 +97,17 @@ export const alertTriggerSchema = z.discriminatedUnion('type', [
 
 export type AlertTriggerInput = z.infer<typeof alertTriggerSchema>;
 
+/** Of an action the alert has, in an update: it is changed in place. One without an id is new, and one that is left out goes. */
+const savedActionId = { id: idSchema.optional() };
+
 export const alertActionInputSchema = z.discriminatedUnion('type', [
   z.object({
+    ...savedActionId,
     type: z.literal('EMAIL'),
     recipients: z.array(z.string().email()).min(1),
   }),
   z.object({
+    ...savedActionId,
     type: z.literal('CHANNEL'),
     channelId: idSchema,
     recipients: z.array(z.string()).default([]),
