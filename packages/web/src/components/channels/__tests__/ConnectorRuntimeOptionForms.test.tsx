@@ -18,6 +18,8 @@ vi.mock('../../../hooks/use-certificates.js', () => ({
 import { TcpMllpSourceForm } from '../source/TcpMllpSourceForm.js';
 import { TcpMllpDestinationForm } from '../destinations/TcpMllpDestinationForm.js';
 import { HttpSourceForm } from '../source/HttpSourceForm.js';
+import { FhirDestinationForm } from '../destinations/FhirDestinationForm.js';
+import { HttpDestinationForm } from '../destinations/HttpDestinationForm.js';
 import { SmtpDestinationForm } from '../destinations/SmtpDestinationForm.js';
 
 interface FormLike {
@@ -99,6 +101,18 @@ describe('TcpMllpDestinationForm — runtime options', () => {
     renderForm(TcpMllpDestinationForm as unknown as FormLike, { acquireTimeoutMs: 30000, charset: 'utf-8' });
     selectOption('Charset', 'US-ASCII');
     expect(lastProps['charset']).toBe('ascii');
+  });
+});
+
+describe.each([
+  ['HttpDestinationForm', HttpDestinationForm as unknown as FormLike, { url: 'http://lis' }],
+  ['FhirDestinationForm', FhirDestinationForm as unknown as FormLike, { baseUrl: 'https://f/r4' }],
+])('%s — answer size', (_name, Form, saved) => {
+  it('shows the default for a channel saved without it, and writes a number', () => {
+    renderForm(Form, saved);
+    expect(screen.getByLabelText('Max Response Bytes')).toHaveProperty('value', '52428800');
+    typeNumber('Max Response Bytes', '1024');
+    expect(lastProps['maxResponseBytes']).toBe(1024);
   });
 });
 

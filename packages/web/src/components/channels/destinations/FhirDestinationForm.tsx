@@ -8,7 +8,7 @@ import { FHIR_DEST_DEFAULTS } from './connector-defaults.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { HeadersEditor, coerceHeaders } from '../../common/HeadersEditor.js';
 import { getStr, getNum, propertyUpdaters } from '../common/connector-properties.js';
-import { FHIR_METHODS, FHIR_AUTH_TYPES, FHIR_FORMATS } from '@galvanigraph/core-models';
+import { DEFAULT_MAX_BODY_BYTES, FHIR_METHODS, FHIR_AUTH_TYPES, FHIR_FORMATS, MAX_RESPONSE_BYTES_LIMIT } from '@galvanigraph/core-models';
 
 const RESOURCE_TYPES = [
   'Patient', 'Observation', 'Encounter', 'Condition',
@@ -105,6 +105,17 @@ export function FhirDestinationForm({ properties, onChange }: DestConnectorFormP
           fullWidth
           sx={{ mb: 2 }}
           slotProps={{ htmlInput: { min: 1000 } }}
+        />
+
+        <TextField
+          label="Max Response Bytes"
+          type="number"
+          value={getNum(properties, 'maxResponseBytes', DEFAULT_MAX_BODY_BYTES)}
+          onChange={handleNumber('maxResponseBytes')}
+          helperText="Largest answer in bytes, received and decompressed (default 52428800 = 50 MiB). A larger one is not stored, and the message is an ERROR."
+          fullWidth
+          sx={{ mb: 2 }}
+          slotProps={{ htmlInput: { min: 1, max: MAX_RESPONSE_BYTES_LIMIT } }}
         />
       </Grid>
 

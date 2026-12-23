@@ -1,6 +1,6 @@
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { ConnectorMessage } from '../../base.js';
 import {
   FhirDispatcher,
@@ -10,17 +10,19 @@ import {
   resourceTypeOf,
   type FhirDispatcherConfig,
 } from '../fhir-dispatcher.js';
+import { startPartner, type HttpPartner, type PartnerAnswer } from '../../__fixtures__/http-partner.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
 
 function makeConfig(overrides?: Partial<FhirDispatcherConfig>): FhirDispatcherConfig {
   return {
-    baseUrl: 'https://fhir.example.com/r4',
+    baseUrl: `${partner.url}/r4`,
     resourceType: 'Patient',
     method: 'POST',
     authType: 'NONE',
     authConfig: {},
     format: 'json',
     timeout: 30_000,
+    maxResponseBytes: 1_000,
     headers: {},
     ...overrides,
   };
@@ -42,16 +44,17 @@ function makeSignal(aborted = false): AbortSignal {
   return new AbortController().signal;
 }
 
-const mockFetch = vi.fn();
+let partner: HttpPartner;
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  vi.stubGlobal('fetch', mockFetch);
-});
+/** The server that `makeConfig` names, which answers each request with this. */
+async function answers(answer: PartnerAnswer): Promise<void> {
+  await partner.close();
+  partner = await startPartner(answer);
+}
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
+beforeEach(async () => { partner = await startPartner({ status: 201, body: '{}' }); });
+
+afterEach(async () => { await partner.close(); });
 
 describe('buildFhirUrl', () => {
   it('builds URL with resource type', () => {
@@ -297,7 +300,7 @@ describe('FhirDispatcher lifecycle', () => {
 
 describe('FhirDispatcher.send', () => {
   it('sends FHIR resource and returns SENT on success', async () => {
-    mockFetch.mockResolvedValue(new Response('{"id":"123"}', { status: 201, statusText: 'Created' }));
+    await answers({ body: '{"id":"123"}', status: 201, statusText: 'Created' });
 
     const dispatcher = new FhirDispatcher(makeConfig());
     await dispatcher.onStart();
@@ -310,21 +313,17 @@ describe('FhirDispatcher.send', () => {
     }
   });
 
-  it('calls fetch with correct URL and method', async () => {
-    mockFetch.mockResolvedValue(new Response('{}', { status: 201, statusText: 'Created' }));
+  it('posts to the address of the resource type', async () => {
+    await answers({ body: '{}', status: 201, statusText: 'Created' });
 
     const dispatcher = new FhirDispatcher(makeConfig({
-      baseUrl: 'https://fhir.test.com/r4',
       resourceType: 'Observation',
       method: 'POST',
     }));
     await dispatcher.onStart();
     await dispatcher.send(makeMessage({ content: '{"resourceType":"Observation","status":"final"}' }), makeSignal());
 
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('https://fhir.test.com/r4/Observation');
-    expect(opts.method).toBe('POST');
+    expect(partner.requests).toMatchObject([{ method: 'POST', url: '/r4/Observation' }]);
   });
 
   it.each([
@@ -338,7 +337,7 @@ describe('FhirDispatcher.send', () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).not.toContain('hunter2');
-    expect(mockFetch).not.toHaveBeenCalled();
+    expect(partner.requests).toEqual([]);
   });
 
   describe('what it posts (#414)', () => {
@@ -359,14 +358,14 @@ describe('FhirDispatcher.send', () => {
 
       // final: no retry can make it one, and a queue would wait behind it for ever.
       expect(result.ok && result.value).toMatchObject({ status: 'ERROR', content: '', errorMessage: expect.stringContaining(why), final: true });
-      expect(mockFetch).not.toHaveBeenCalled();
+      expect(partner.requests).toEqual([]);
     });
 
     it.each([
       [422, 'FHIR 422: Unprocessable Entity'],
       [499, 'FHIR 499'],
     ])('CONN-FHIR-06: reports status %i without the words the server put beside it', async (status, errorMessage) => {
-      mockFetch.mockResolvedValueOnce(new Response('{}', { status, statusText: 'Bad id Zebra' }));
+      await answers({ body: '{}', status, statusText: 'Bad id Zebra' });
       const dispatcher = new FhirDispatcher(makeConfig());
       await dispatcher.onStart();
 
@@ -421,7 +420,7 @@ describe('FhirDispatcher.send', () => {
 
       expect(result.ok).toBe(false);
       expect(!result.ok && result.error.message).not.toContain('X-Evil');
-      expect(mockFetch).not.toHaveBeenCalled();
+      expect(partner.requests).toEqual([]);
     });
 
     it.each([
@@ -429,7 +428,7 @@ describe('FhirDispatcher.send', () => {
       ['an XML resource with a declaration and a comment first', 'xml', '\uFEFF<?xml version="1.0" encoding="UTF-8"?>\n<!-- from the lab -->\n<Patient xmlns="http://hl7.org/fhir"><id value="p1"/></Patient>'],
       ['an XML resource with a namespace prefix', 'xml', "<f:Patient xmlns:f='http://hl7.org/fhir'/>"],
     ] as const)('posts %s of the type it is set to', async (_what, format, content) => {
-      mockFetch.mockResolvedValue(new Response('{}', { status: 201, statusText: 'Created' }));
+      await answers({ body: '{}', status: 201, statusText: 'Created' });
       const dispatcher = new FhirDispatcher(makeConfig({ format }));
       await dispatcher.onStart();
 
@@ -439,36 +438,34 @@ describe('FhirDispatcher.send', () => {
     });
 
     it('posts a resource of any type to an operation, which takes what it names', async () => {
-      mockFetch.mockResolvedValue(new Response('{}', { status: 200, statusText: 'OK' }));
+      await answers({ body: '{}', status: 200, statusText: 'OK' });
       const dispatcher = new FhirDispatcher(makeConfig({ resourceType: '$process-message' }));
       await dispatcher.onStart();
 
       const result = await dispatcher.send(makeMessage({ content: '{"resourceType":"Bundle","type":"message"}' }), makeSignal());
 
       expect(result.ok && result.value.status).toBe('SENT');
-      expect(mockFetch.mock.calls[0]?.[0]).toBe('https://fhir.example.com/r4/$process-message');
+      expect(partner.requests[0]?.url).toBe('/r4/$process-message');
     });
 
     it('fills ${name} in its base URL and header values from the message, leaving a name it lacks as written', async () => {
-      mockFetch.mockResolvedValue(new Response('{}', { status: 201, statusText: 'Created' }));
+      await answers({ body: '{}', status: 201, statusText: 'Created' });
       const dispatcher = new FhirDispatcher(makeConfig({
-        baseUrl: 'https://${host}/r4/${tenant}',
+        baseUrl: 'http://${host}/r4/${tenant}',
         headers: { 'X-Site': '${site}', 'X-Other': '${missing}' },
       }));
       expect((await dispatcher.onDeploy()).ok).toBe(true);
       await dispatcher.onStart();
 
-      await dispatcher.send(makeMessage({ variables: { host: 'fhir.east.example.com', tenant: 't1', site: 'EAST' } }), makeSignal());
+      await dispatcher.send(makeMessage({ variables: { host: new URL(partner.url).host, tenant: 't1', site: 'EAST' } }), makeSignal());
 
-      const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
-      expect(url).toBe('https://fhir.east.example.com/r4/t1/Patient');
-      expect(opts.headers).toMatchObject({ 'X-Site': 'EAST', 'X-Other': '${missing}' });
+      expect(partner.requests).toMatchObject([{ url: '/r4/t1/Patient', headers: { 'x-site': 'EAST', 'x-other': '${missing}' } }]);
       expect(dispatcher.variablesUsed()).toEqual(['host', 'tenant', 'site', 'missing']);
     });
   });
 
   it('returns ERROR on non-OK response', async () => {
-    mockFetch.mockResolvedValue(new Response('{"issue":[{"severity":"error"}]}', { status: 422, statusText: 'Unprocessable Entity' }));
+    await answers({ body: '{"issue":[{"severity":"error"}]}', status: 422, statusText: 'Unprocessable Entity' });
 
     const dispatcher = new FhirDispatcher(makeConfig());
     await dispatcher.onStart();
@@ -482,7 +479,7 @@ describe('FhirDispatcher.send', () => {
   });
 
   it('reads an answer in the charset it declares (#415)', async () => {
-    mockFetch.mockResolvedValue(new Response(Buffer.from([0x4d, 0xfc, 0x6c]), { status: 201, headers: { 'Content-Type': 'application/fhir+xml; charset=ISO-8859-1' } }));
+    await answers({ body: Buffer.from([0x4d, 0xfc, 0x6c]), status: 201, headers: { 'Content-Type': 'application/fhir+xml; charset=ISO-8859-1' } });
     const { logger, warnings } = makeMockLogger();
     const dispatcher = new FhirDispatcher(makeConfig(), logger);
     await dispatcher.onStart();
@@ -494,7 +491,7 @@ describe('FhirDispatcher.send', () => {
   });
 
   it('logs an answer it cannot read, without the answer (#415)', async () => {
-    mockFetch.mockResolvedValue(new Response(Buffer.from([0x4d, 0xfc, 0x6c]), { status: 201 }));
+    await answers({ body: Buffer.from([0x4d, 0xfc, 0x6c]), status: 201 });
     const { logger, warnings } = makeMockLogger();
     const dispatcher = new FhirDispatcher(makeConfig(), logger);
     await dispatcher.onStart();
@@ -522,7 +519,7 @@ describe('FhirDispatcher.send', () => {
   });
 
   it('sends with Bearer auth headers', async () => {
-    mockFetch.mockResolvedValue(new Response('{}', { status: 200, statusText: 'OK' }));
+    await answers({ body: '{}', status: 200, statusText: 'OK' });
 
     const dispatcher = new FhirDispatcher(makeConfig({
       authType: 'BEARER',
@@ -531,22 +528,18 @@ describe('FhirDispatcher.send', () => {
     await dispatcher.onStart();
     await dispatcher.send(makeMessage(), makeSignal());
 
-    const [, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
-    const headers = opts.headers as Record<string, string>;
-    expect(headers['Authorization']).toBe('Bearer my-jwt-token');
+    expect(partner.requests[0]?.headers.authorization).toBe('Bearer my-jwt-token');
   });
 
   it('uses PUT method against the instance URL (id from body) when configured', async () => {
-    mockFetch.mockResolvedValue(new Response('{}', { status: 200, statusText: 'OK' }));
+    await answers({ body: '{}', status: 200, statusText: 'OK' });
 
     const dispatcher = new FhirDispatcher(makeConfig({ method: 'PUT' }));
     await dispatcher.onStart();
     const body = '{"resourceType":"Patient","id":"pat-42","name":[{"family":"Doe"}]}';
     await dispatcher.send(makeMessage({ content: body }), makeSignal());
 
-    const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
-    expect(opts.method).toBe('PUT');
-    expect(url).toContain('/Patient/pat-42');
+    expect(partner.requests).toMatchObject([{ method: 'PUT', url: '/r4/Patient/pat-42' }]);
   });
 
   it.each([
@@ -562,11 +555,11 @@ describe('FhirDispatcher.send', () => {
     const result = await dispatcher.send(makeMessage({ content }), makeSignal());
 
     expect(result.ok && result.value).toMatchObject({ status: 'ERROR', content: '', errorMessage: expect.stringContaining(why), final: true });
-    expect(mockFetch).not.toHaveBeenCalled();
+    expect(partner.requests).toEqual([]);
   });
 
   it('posts a resource whatever its id, which a create does not use', async () => {
-    mockFetch.mockResolvedValue(new Response('{}', { status: 201 }));
+    await answers({ body: '{}', status: 201 });
     const dispatcher = new FhirDispatcher(makeConfig());
     await dispatcher.onStart();
 
@@ -598,29 +591,38 @@ describe('FhirDispatcher redirects', () => {
     return `http://127.0.0.1:${String(address.port)}/fhir`;
   }
 
-  beforeEach(() => {
-    // These tests talk to a real server, so they use the real fetch.
-    vi.unstubAllGlobals();
-  });
-
   afterEach(async () => {
     const running = server;
     server = undefined;
     if (running) await new Promise<void>((resolve) => { running.close(() => { resolve(); }); });
   });
 
-  it('counts a message as sent when its answer is not valid in its coding (#562)', async () => {
-    const created = http.createServer((_req, res) => { res.writeHead(201, { 'Content-Encoding': 'gzip' }); res.end('{}'); });
-    server = created;
-    await new Promise<void>((resolve) => { created.listen(0, '127.0.0.1', resolve); });
-    const { logger, warnings } = makeMockLogger();
-    const dispatcher = new FhirDispatcher(makeConfig({ baseUrl: `http://127.0.0.1:${String((created.address() as AddressInfo).port)}/fhir` }), logger);
+  it.each([
+    ['an answer over maxResponseBytes', {}, 'x'.repeat(11), 'is larger than the limit of 10 bytes'],
+    ['an answer that is not valid in its coding', { 'Content-Encoding': 'gzip' }, 'plain', 'is damaged or ends too early'],
+  ])('CONN-DST-15: ends in an ERROR that no queue retries for %s, and stores none of it', async (_what, headers, body, why) => {
+    await answers({ status: 201, headers, body });
+    const dispatcher = new FhirDispatcher(makeConfig({ maxResponseBytes: 10 }));
     await dispatcher.onStart();
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result.value).toEqual({ status: 'SENT', content: '' });
-    expect(warnings.map((w) => w.obj['problem'])).toEqual(['it is not valid gzip, so only what could be decompressed was kept']);
+    expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringContaining(why) });
+    expect(result.ok && result.value.errorMessage).toMatch(/^HTTP 201: the partner received the message/);
+  });
+
+  it('CONN-DST-15: leaves a message refused with 503 to the queue when its answer is over maxResponseBytes', async () => {
+    await answers({ status: 503, body: '{"resourceType":"OperationOutcome"}' });
+    const dispatcher = new FhirDispatcher(makeConfig({ maxResponseBytes: 10 }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+    expect(result.value).toEqual({
+      status: 'ERROR',
+      content: '',
+      errorMessage: 'FHIR 503: Service Unavailable. The answer is larger than the limit of 10 bytes (maxResponseBytes), and none of it was stored.',
+    });
   });
 
   it('CONN-DST-14: does not count a message as sent when the connection drops in an answer of success (#562)', async () => {
@@ -633,7 +635,7 @@ describe('FhirDispatcher redirects', () => {
     const dispatcher = new FhirDispatcher(makeConfig({ baseUrl: `http://127.0.0.1:${String((created.address() as AddressInfo).port)}/fhir` }));
     await dispatcher.onStart();
 
-    expect(await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000))).toMatchObject({ ok: false, error: { message: 'terminated' } });
+    expect(await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000))).toMatchObject({ ok: false, error: { message: 'aborted' } });
   });
 
   it.each([301, 302, 303, 307, 308])('reports a %i redirect as an error naming the target and does not follow it', async (status) => {
