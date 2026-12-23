@@ -12,6 +12,7 @@ import { AttachmentController } from '../../controllers/attachment.controller.js
 import { MessageReprocessController } from '../../controllers/message-reprocess.controller.js';
 import { DeploymentController } from '../../controllers/deployment.controller.js';
 import { ChannelController } from '../../controllers/channel.controller.js';
+import { ChannelExportController } from '../../controllers/channel-export.controller.js';
 import { ChannelTestController } from '../../controllers/channel-test.controller.js';
 import { ChannelGroupController } from '../../controllers/channel-group.controller.js';
 import { UserController } from '../../controllers/user.controller.js';
@@ -86,6 +87,10 @@ const ENDPOINTS: readonly Endpoint[] = [
   { method: 'GET', path: '/api/v1/system/logs', permission: 'system:info', handler: LogController.getEntries },
   { method: 'GET', path: '/api/v1/collections/:id/records', permission: 'collections:read', handler: CollectionController.listRecords },
   { method: 'DELETE', path: '/api/v1/collections/:id', permission: 'collections:delete', handler: CollectionController.delete },
+  // An import can replace what is here.
+  { method: 'POST', path: '/api/v1/channels/import', permission: 'channels:write', handler: ChannelExportController.importChannels },
+  { method: 'POST', path: '/api/v1/channels/import/files', permission: 'channels:write', handler: ChannelExportController.importChannelFiles },
+  { method: 'POST', path: '/api/v1/code-templates/import/files', permission: 'code_templates:write', handler: CodeTemplateController.importFiles },
   { method: 'PUT', path: '/api/v1/code-templates/:id', permission: 'code_templates:write', handler: CodeTemplateController.updateTemplate },
   { method: 'DELETE', path: '/api/v1/code-templates/:id', permission: 'code_templates:delete', handler: CodeTemplateController.deleteTemplate },
   { method: 'DELETE', path: '/api/v1/code-templates/libraries/:id', permission: 'code_templates:delete', handler: CodeTemplateController.deleteLibrary },
