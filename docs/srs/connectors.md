@@ -192,12 +192,13 @@ What a channel's source and destinations guarantee to the partner system on the 
 |---|---|---|---|---|
 | CONN-DB-01 | The Database source shall read PostgreSQL, MySQL and MariaDB and make one JSON message of each row its query returns, and the Database destination shall run its statement on them once for each message. | P1 | Test | Proposed |
 | CONN-DB-02 | The Database source shall give every column's value as the database holds it: no integer or decimal shall lose a digit, and no date or time shall change its day, its time of day or its time zone. | P1 | Test | Proposed |
-| CONN-DB-03 | Two sources that mark the rows they read shall not both take the same row when they poll the same table, on one server or on two. | P1 | Test | Proposed |
-| CONN-DB-04 | A Database source that marks rows shall mark each row whose message is recorded, also when marking another row fails or the poll's transaction is rolled back. | P1 | Test | Proposed |
+| CONN-DB-03 | Two sources that mark each row they read shall not both take the same row when they poll the same table, on one server or on two. | P1 | Test | Proposed |
+| CONN-DB-04 | A Database source that marks each row by itself shall mark each row whose message is recorded, also when marking another row fails or the poll's transaction is rolled back. | P1 | Test | Proposed |
 | CONN-DB-05 | A value from a message shall reach a database only as a bound parameter and never as part of the statement's text. | P1 | Test | Proposed |
 | CONN-DB-06 | When the system gives up on a database statement, the statement shall be ended at the database too, so that it cannot take effect after its message is sent again. | P1 | Test | Proposed |
 | CONN-DB-07 | A Database connector shall send its password over a connection without TLS only encrypted with a key that someone has set on it, never with one the server offers, and a login that needs a key it does not have shall fail with an error that names the settings. | P1 | Test | Proposed |
 | CONN-DB-08 | The statement with which a Database source marks a row shall take each value it names from the row's column of that name, whatever its case, and otherwise from the script maps after the last script of the row's message, in the order response, channel, connector, global channel, global and configuration map; where nothing has the name, or it fits several columns only by case, the source shall leave the row unmarked, record an error that names it, and not dispatch the row again as long as each poll returns it and the channel stays deployed. | P1 | Test | Proposed |
+| CONN-DB-09 | A Database source that marks all rows with one statement per poll shall run it only after the messages of every row its query returned, however many, are recorded, and otherwise shall mark none and report the failure; a later poll shall not send a recorded row again as long as the channel stays deployed. | P1 | Test | Proposed |
 
 - CONN-DB-01: source: docs/user/capabilities.md "Read and write PostgreSQL", "Read and write MySQL/MariaDB" (Partial: no CI test against a real server); D-182 (JSON only), D-259. SQL Server and Oracle are CONN-NEW-05 and CONN-NEW-06.
 - CONN-DB-02: source: D-259 ("MySQL values stay exact"), D-208 (values are never converted because of what they look like), D-182 (the same row shape for every vendor). PostgreSQL columns go through the driver's default conversion (`packages/connectors/src/database/connection-pool.ts`), which reads a date in the server's time zone.
@@ -207,6 +208,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DB-06: source: D-259 (the server's limit is 5 seconds below the client's on MySQL). On PostgreSQL both limits are 30 seconds.
 - CONN-DB-07: source: D-418, #538. The MySQL driver fetched the key by itself until 2026-12-21.
 - CONN-DB-08: source: D-516, #725; Mirth's `JdbcUtils.getParameters` (the row first, then the maps, of which a later one replaces an earlier one's value). Mirth binds the name's own text when nothing has it; D-485 refuses that here. In a channel that answers on receipt the message has not run, so only columns can be named.
+- CONN-DB-09: source: D-518, #775; Mirth's "Once" (`DatabaseReceiverQuery.afterPoll`), which also runs the statement after a poll that failed or was stopped. A row that is added or changed during a poll is safe on PostgreSQL and not on MySQL, and two such sources on one table each send every row: docs/user/connector-reference.md "DATABASE: what it does".
 
 ## JavaScript (JS)
 

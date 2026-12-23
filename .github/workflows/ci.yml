@@ -111,7 +111,7 @@ jobs:
         run: |
           pnpm build
           pnpm lint
-          pnpm $TEST_FILTER run test:coverage
+          pnpm $TEST_FILTER --workspace-concurrency=1 run test:coverage
           pnpm test:ci
 
       # Fail on high/critical vulns in production deps.

@@ -103,7 +103,7 @@ describe('DICOM connector cascade (dcmjs-dimse SCU → SCP)', () => {
     // The received file is a real DICOM object: 128-byte preamble + "DICM".
     expect(head.subarray(128, 132).toString('ascii')).toBe('DICM');
     expect(head.length).toBeGreaterThan(1000);
-  }, 45_000);
+  });
 
   // #243: the Listener deleted its stored file as soon as the message was
   // queued, so the Sender's retry found no file and the image never arrived.
@@ -195,7 +195,7 @@ describe('DICOM connector cascade (dcmjs-dimse SCU → SCP)', () => {
     // Delivered everywhere, so the Listener's DELETE runs now.
     await waitFor(async () => (await fs.readdir(listenerDir)).length === 0, 5_000);
     expect(listener.store.connectorMessages.find((m) => m.metaDataId === 1)?.status).toBe('SENT');
-  }, 60_000);
+  });
 });
 
 describe('DICOM archive that does not store the image (#410)', () => {
@@ -275,7 +275,7 @@ describe('DICOM archive that does not store the image (#410)', () => {
 
     expect(destinationOf(channel)?.status).toBe('ERROR');
     expect(await fs.readdir(storageDir)).toHaveLength(1);
-  }, 30_000);
+  });
 
   it('keeps a refused image queued, and its file, until the archive stores it', async () => {
     const { channel, storageDir } = await storeThrough({ answer: 0xA700 }, 'ON_FAILURE');
@@ -289,7 +289,7 @@ describe('DICOM archive that does not store the image (#410)', () => {
 
     await waitFor(() => destinationOf(channel)?.status === 'SENT', 15_000);
     await waitFor(async () => (await fs.readdir(storageDir)).length === 0, 5_000);
-  }, 45_000);
+  });
 });
 
 describe('DICOM association that its sender aborts (#410)', () => {
@@ -326,7 +326,7 @@ describe('DICOM association that its sender aborts (#410)', () => {
     expect(JSON.parse(sink.lastContent() ?? '')).toHaveLength(1);
     await waitFor(async () => (await fs.readdir(storageDir)).every((name) => !name.endsWith('.dcm')), 5_000);
     expect(channel.store.messageCount()).toBe(1);
-  }, 30_000);
+  });
 });
 
 describe('DICOM image through a Listener and a Sender (#410)', () => {
@@ -386,7 +386,7 @@ describe('DICOM image through a Listener and a Sender (#410)', () => {
     } finally {
       archive.close();
     }
-  }, 45_000);
+  });
 });
 
 /** Poll until `check` holds, or fail after `timeoutMs`. */

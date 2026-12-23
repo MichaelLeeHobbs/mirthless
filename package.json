@@ -18,7 +18,7 @@
 
     "------------ Testing ------------": "",
     "test": "pnpm run -r test",
-    "test:coverage": "pnpm run -r test:coverage",
+    "test:coverage": "pnpm run -r --workspace-concurrency=1 test:coverage",
     "test:ci": "node --test scripts/ci/*.test.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",

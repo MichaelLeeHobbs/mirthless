@@ -73,6 +73,7 @@ export {
   DATABASE_VENDOR,
   createPool,
   resultColumns,
+  skipsLockedRows,
   toPoolConfig,
   type DatabasePool,
   type DatabaseVendor,

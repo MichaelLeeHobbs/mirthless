@@ -1,6 +1,6 @@
 import { connect } from 'node:net';
 
-/** Inside a test's 30 s, so that a miss says what waited. */
+/** Below the limit of a test, so that a miss says what waited. */
 const ANSWER_WAIT_MS = 15_000;
 
 /**

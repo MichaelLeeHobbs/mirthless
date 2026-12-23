@@ -139,6 +139,7 @@ describeKafka('Kafka connectors (real broker)', () => {
     halted: `e2e-halted-${RUN}`,
     sasl: `e2e-sasl-${RUN}`,
   };
+  const small = `e2e-small-${RUN}`;
   const groups = { cascade: `g-cascade-${RUN}`, redelivery: `g-redelivery-${RUN}`, halted: `g-halted-${RUN}`, sasl: `g-sasl-${RUN}` };
 
   const connection = (): KafkaConnectionConfig => ({
@@ -149,6 +150,7 @@ describeKafka('Kafka connectors (real broker)', () => {
     const admin = new Admin({ clientId: 'galvanigraph-e2e-admin', bootstrapBrokers: [requireKafka().brokers] });
     try {
       await admin.createTopics({ topics: Object.values(topics), partitions: 1, replicas: 1 });
+      await admin.createTopics({ topics: [small], partitions: 1, replicas: 1, configs: [{ name: 'max.message.bytes', value: '1000' }] });
     } finally {
       await admin.close();
     }
@@ -200,6 +202,17 @@ describeKafka('Kafka connectors (real broker)', () => {
       key: 'P42',
       headers: { source: 'galvanigraph', patient: 'P42' },
     });
+  }, TEST_TIMEOUT);
+
+  it('CPI-DST-22: gives a record larger than the topic allows as the answer of the broker (#768)', async () => {
+    const dispatcher = new KafkaDispatcher({ ...connection(), topic: small, messageKey: '', headers: {} });
+    expect((await dispatcher.onStart()).ok).toBe(true);
+    try {
+      const result = await dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content: 'x'.repeat(20_000), dataType: 'RAW' }, AbortSignal.timeout(30_000));
+      expect(result.value).toMatchObject({ status: 'ERROR', content: '', answered: true });
+    } finally {
+      await dispatcher.onStop();
+    }
   }, TEST_TIMEOUT);
 
   const produce = async (topic: string, value: string): Promise<void> => {
@@ -314,6 +327,7 @@ describeAmqp('AMQP connectors (real RabbitMQ)', () => {
     dropped: `e2e-dropped-${RUN}`,
     halted: `e2e-halted-${RUN}`,
     unread: `e2e-unread-${RUN}`,
+    full: `e2e-full-${RUN}`,
   };
   let admin: ChannelModel;
 
@@ -338,12 +352,13 @@ describeAmqp('AMQP connectors (real RabbitMQ)', () => {
     await ch.assertQueue(names.dropped, { durable: true });
     await ch.assertQueue(names.halted, { durable: true });
     await ch.assertQueue(names.unread, { durable: true });
+    await ch.assertQueue(names.full, { durable: true, arguments: { 'x-max-length': 1, 'x-overflow': 'reject-publish' } });
     await ch.close();
   });
 
   afterAll(async () => {
     const ch = await admin.createChannel();
-    for (const q of [names.queue, names.deadQueue, names.quorum, names.dropped, names.halted, names.unread]) await ch.deleteQueue(q);
+    for (const q of [names.queue, names.deadQueue, names.quorum, names.dropped, names.halted, names.unread, names.full]) await ch.deleteQueue(q);
     for (const e of [names.exchange, names.deadExchange]) await ch.deleteExchange(e);
     await admin.close();
   });
@@ -469,6 +484,18 @@ describeAmqp('AMQP connectors (real RabbitMQ)', () => {
     try {
       const result = await dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content: 'x', dataType: 'RAW' }, AbortSignal.timeout(30_000));
       expect(result.value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining('returned the message') as string });
+    } finally {
+      await dispatcher.onStop();
+    }
+  }, TEST_TIMEOUT);
+
+  it('CPI-DST-22: gives a message that a full queue does not take as the answer of the broker (#768)', async () => {
+    const dispatcher = new AmqpDispatcher({ ...connection(), exchange: '', routingKey: names.full, headers: {}, contentType: 'text/plain' });
+    await dispatcher.onStart();
+    const send = (messageId: number): ReturnType<AmqpDispatcher['send']> => dispatcher.send({ channelId: 'c', messageId, metaDataId: 1, content: 'x', dataType: 'RAW' }, AbortSignal.timeout(30_000));
+    try {
+      expect((await send(1)).value).toMatchObject({ status: 'SENT' });
+      expect((await send(2)).value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining('nack') as string });
     } finally {
       await dispatcher.onStop();
     }

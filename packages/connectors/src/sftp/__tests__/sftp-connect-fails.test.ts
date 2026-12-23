@@ -134,7 +134,7 @@ describe('an SFTP server that signs in and never answers the request for SFTP', 
 
     await vi.advanceTimersByTimeAsync(30_000);
     vi.useRealTimers();
-    await vi.waitFor(() => { expect(attempts).toEqual(['SFTP connect timed out after 30000ms']); });
+    await vi.waitFor(() => { expect(attempts).toEqual(['SFTP connect timed out after 30000ms']); }, { timeout: 5_000 });
     await source.onHalt();
 
     await expectNoConnections();
@@ -203,9 +203,16 @@ describe('an SFTP server that does not answer a request or the close (#413)', ()
     server.put('/in/a.hl7', 'A');
     const seen: string[] = [];
     const source = makeSource(relay.port, seen);
+    // From the start of a poll: one that goes silent later leaves that poll waiting, and no other begins (#754).
+    let silent = false;
+    server.rules.unanswered = (request) => {
+      if (request === 'OPENDIR' && seen.length > 0) {
+        silent = true;
+        reached();
+      }
+      return silent;
+    };
     expect((await source.onStart()).ok).toBe(true);
-    await vi.waitFor(() => { expect(seen).toContain('A'); }, { timeout: 5_000 });
-    server.rules.unanswered = (request) => { if (request === 'OPENDIR') reached(); return true; };
     await asked;
 
     const before = Date.now();

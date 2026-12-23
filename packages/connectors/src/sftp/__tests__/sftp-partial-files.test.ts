@@ -286,13 +286,24 @@ function makeMessage(content: string): ConnectorMessage {
   return { channelId: 'ch-1', messageId: 42, metaDataId: 1, content, dataType: 'HL7V2' };
 }
 
+interface Sent {
+  readonly ok: boolean;
+  readonly error: string;
+  /** Only when it failed: whether the server answered so. */
+  readonly answered?: boolean;
+}
+
 async function send(
   content: string, overrides?: Partial<SftpDispatcherConfig>, signal: AbortSignal = new AbortController().signal,
-): Promise<{ readonly ok: boolean; readonly error: string }> {
+): Promise<Sent> {
   const d = new SftpDispatcher(destinationConfig(overrides));
   expect((await d.onStart()).ok).toBe(true);
   const result = await d.send(makeMessage(content), signal);
-  return { ok: result.ok, error: result.ok ? '' : result.error.message };
+  if (!result.ok) return { ok: false, error: result.error.message, answered: false };
+  const { status, content: stored, errorMessage = '', answered = false } = result.value;
+  if (status === 'SENT') return { ok: true, error: '' };
+  expect(stored).toBe('');
+  return { ok: false, error: errorMessage, answered };
 }
 
 const BIG = 'x'.repeat(300_000);
@@ -509,6 +520,34 @@ describe('an SFTP append that is cut off', () => {
     const { ok, error } = await send('M', { appendMode: true, port: 1 });
     expect(ok).toBe(false);
     expect(error).not.toContain('may hold');
+  });
+});
+
+describe('CPI-DST-22: a write that the SFTP server refuses (#768)', () => {
+  it.each<[string, () => void, Partial<SftpDispatcherConfig>]>([
+    ['opening the file', () => { server.rules.denyDotfiles = true; }, { tempFileEnabled: false, fileNameTemplate: '.a' }],
+    ['opening the temporary file', () => { server.rules.denyDotfiles = true; }, {}],
+    ['the rename', () => { server.rules.denyRename = true; }, {}],
+    ['the rest of the content', () => { server.rules.failWritesAfter = { matches: () => true, bytes: 100_000 }; }, {}],
+    ['the rest of an append', () => { server.rules.failWritesAfter = { matches: () => true, bytes: 100_000 }; }, { appendMode: true }],
+  ])('is its answer when it refuses %s', async (_what, refuse, config) => {
+    refuse();
+    expect(await send(BIG, config)).toMatchObject({ ok: false, answered: true });
+  });
+
+  it.each<[string, () => void, Partial<SftpDispatcherConfig>]>([
+    ['a server that is not there', () => undefined, { port: 1 }],
+    ['a server that starts no SFTP', () => { server.rules.onSubsystem = (refuse) => { refuse(); }; }, {}],
+    ['a connection that is lost while it writes', () => { server.rules.onWrite = () => server.dropClients(); }, {}],
+  ])('is not what %s gives', async (_what, arrange, config) => {
+    arrange();
+    expect(await send('M', config)).toMatchObject({ ok: false, answered: false });
+  });
+
+  it('is not what a send that was given up gives', async () => {
+    const abort = new AbortController();
+    server.rules.onWrite = () => { abort.abort(); };
+    expect(await send('M', {}, abort.signal)).toMatchObject({ ok: false, answered: false });
   });
 });
 
