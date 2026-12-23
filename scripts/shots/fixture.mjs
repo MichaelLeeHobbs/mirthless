@@ -118,7 +118,7 @@ const scriptedDetail = {
 /** An HTTP source that keeps binary bodies (#335), to an HTTP and a FHIR destination (#561). */
 const httpDetail = {
   ...channelDetail,
-  id: 'c4', name: 'FHIR Patient Sync', inboundDataType: 'JSON', outboundDataType: 'FHIR', sourceConnectorType: 'HTTP',
+  id: 'c4', name: 'FHIR Patient Sync', inboundDataType: 'JSON', outboundDataType: 'FHIR', sourceConnectorType: 'HTTP', responseMode: 'NONE',
   sourceConnectorProperties: {
     host: '0.0.0.0', port: 8080, path: '/fhir/patient', method: 'POST', responseStatusCode: 200, responseContentType: 'application/json',
     errorStatusCode: 500, maxBodyBytes: 52428800, bodyCharset: 'base64', scheme: 'HTTP', tls: { serverCertId: '', caCertId: '', requireClientCert: false },

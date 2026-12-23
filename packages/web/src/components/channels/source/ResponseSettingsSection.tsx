@@ -6,22 +6,25 @@ import MenuItem from '@mui/material/MenuItem';
 import Typography from '@mui/material/Typography';
 import type { ChannelFormData } from '../../../pages/ChannelEditorPage.js';
 
-const RESPONSE_MODES: ReadonlyArray<{ readonly value: string; readonly label: string }> = [
-  { value: 'AUTO_AFTER_DESTINATIONS', label: 'After destinations' },
-  { value: 'AUTO_AFTER_TRANSFORMER', label: 'After source transformer' },
-  { value: 'AUTO_BEFORE', label: 'On receipt' },
-  { value: 'NONE', label: 'None (no response)' },
-  { value: 'POSTPROCESSOR', label: 'Postprocessor (what the script returns)' },
-  { value: 'DESTINATION', label: 'Destination (the answer that one destination got)' },
-];
+const PASSED_ON = 'Errors are reported to the sender as with After destinations. An MLLP source passes the response on only when its own response mode is Passthrough.';
 
-const RESPONSE_MODE_HELP =
-  'After destinations: a failed destination is reported to the sender as an error, so the sender may resend. '
-  + 'After source transformer or On receipt: the sender gets a success once the message is accepted; '
-  + 'a failed destination is recorded and alerted but not reported back. '
-  + 'Postprocessor or Destination: the response is taken from there, and errors are reported as with After destinations. '
-  + 'An MLLP source passes it on only when its own response mode is Passthrough. '
-  + 'On receipt: for now the answer still comes when the message has been through every destination.';
+const RESPONSE_MODES: ReadonlyArray<{ readonly value: string; readonly label: string; readonly help: string }> = [
+  {
+    value: 'AUTO_AFTER_DESTINATIONS', label: 'After destinations',
+    help: 'A failed destination is reported to the sender as an error, so the sender may resend.',
+  },
+  {
+    value: 'AUTO_AFTER_TRANSFORMER', label: 'After source transformer',
+    help: 'The sender gets an error only when the message fails before its destinations. A failed destination is recorded and alerted but not reported back. The answer still comes after the destinations.',
+  },
+  {
+    value: 'AUTO_BEFORE', label: 'On receipt',
+    help: 'The sender gets a success for every message that is stored. A failure is recorded and alerted but not reported back. The answer still comes after the destinations.',
+  },
+  { value: 'NONE', label: 'None (no response)', help: 'The sender gets no response.' },
+  { value: 'POSTPROCESSOR', label: 'Postprocessor (what the script returns)', help: PASSED_ON },
+  { value: 'DESTINATION', label: 'Destination (the answer that one destination got)', help: PASSED_ON },
+];
 
 const NO_RESPONSE_WARNING =
   'A sender that waits for an acknowledgement gets none, over MLLP nothing at all, and may send the message again. '
@@ -45,7 +48,7 @@ export function ResponseSettingsSection({ control }: ResponseSettingsSectionProp
         name="responseMode"
         control={control}
         render={({ field }) => (
-          <TextField {...field} label="Response Mode" select fullWidth sx={{ maxWidth: 560 }} helperText={RESPONSE_MODE_HELP}>
+          <TextField {...field} label="Response Mode" select fullWidth sx={{ maxWidth: 560 }} helperText={RESPONSE_MODES.find((m) => m.value === mode)?.help}>
             {RESPONSE_MODES.map((m) => (
               <MenuItem key={m.value} value={m.value}>{m.label}</MenuItem>
             ))}

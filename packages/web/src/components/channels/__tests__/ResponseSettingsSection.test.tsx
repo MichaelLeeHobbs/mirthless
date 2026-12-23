@@ -13,7 +13,7 @@ function Section({ mode }: { readonly mode: string }): ReactNode {
 describe('the response mode of a channel', () => {
   it('None warns that a sender which waits for an acknowledgement may send again', () => {
     render(<Section mode="NONE" />);
-    expect(screen.getByRole('alert')).toHaveTextContent('may send the message again');
+    expect(screen.getByRole('alert').textContent).toContain('may send the message again');
   });
 
   it.each(['AUTO_AFTER_DESTINATIONS', 'POSTPROCESSOR'])('%s does not', (mode) => {
