@@ -211,7 +211,7 @@ describe('EngineManager deploy/undeploy scripts', () => {
       expect(extras['channelName']).toBe('Test Channel');
     });
 
-    it('executes it as the channel, so the watchdog knows whose script it is', async () => {
+    it('executes it as the channel, so that the pool of processes knows whose script it is', async () => {
       const channel = makeChannel({ scriptTimeoutSeconds: 7, scripts: [{ scriptType: 'DEPLOY', script: 'logger.info("deploying");' }] });
 
       await new EngineManager('test-server').deploy(bundleOf(channel as never));

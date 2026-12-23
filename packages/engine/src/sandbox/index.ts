@@ -3,8 +3,6 @@ export { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from './sandbox-executor
 export { ProcessSandboxExecutor, type ScriptProcessLogger } from './process-sandbox-executor.js';
 export { isScriptEnded } from './script-process-handle.js';
 export { isHostValue, isMessageObject, scriptReturnText, thrownText, UNREADABLE_ERROR } from './sandbox-value.js';
-export type { ScriptWatch, StuckLimits } from './script-watch.js';
-export { beatScriptWatch, readScriptWatch, scriptWatchBuffer, StuckDetector } from './script-watch.js';
 export { workerEntry } from './worker-entry.js';
 export type { SandboxContext, SandboxLogger } from './sandbox-context.js';
 export { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from './script-run-log.js';

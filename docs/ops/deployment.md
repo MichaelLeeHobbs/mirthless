@@ -94,8 +94,7 @@ Source connectors (TCP/MLLP, DICOM, HTTP sources) open their own ports inside th
 
 - Upgrades: [Upgrade procedure](upgrade.md). Always back up first.
 - Health, metrics and logs: [Resource sizing & observability](resource-and-observability.md).
-- Keep a restart policy on the server: a script that hangs it ends in a restart
-  ([details](resource-and-observability.md#a-script-that-hangs-the-server)).
+- Keep a restart policy on the server: nothing else starts it again after a crash.
 - Give the server more than 30 seconds to stop: it uses up to 30 to let the messages under
   way end, and is killed in the middle of them if the container's grace period is shorter. The
   production compose file sets `stop_grace_period: 45s`; a Docker run of your own needs

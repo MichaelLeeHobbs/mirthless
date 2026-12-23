@@ -32,7 +32,7 @@ export interface ExecutionOptions {
   /** Wall-clock milliseconds, covering synchronous and async work. */
   readonly timeout: number;
   readonly signal?: AbortSignal | undefined;
-  /** Whose script it is, for the watchdog (D-340). */
+  /** Whose script it is: the channels share the processes that scripts run in. */
   readonly channelId?: string | undefined;
   /** Without one, what the script logs is dropped. */
   readonly log?: ScriptLogSink | undefined;
@@ -704,7 +704,6 @@ function toHostError(e: unknown): Error {
 interface TimeLimit {
   readonly deadline: number;
   readonly ms: number;
-  readonly channelId: string | undefined;
 }
 
 function timedOut(limit: TimeLimit): Error {
@@ -742,7 +741,7 @@ class AsyncRun {
   readonly done = new Promise<void>((resolve, reject) => { this.resolveDone = resolve; this.rejectDone = reject; });
 
   /** Set by `start`; no IO can complete before the script has started. */
-  private limit: TimeLimit = { deadline: 0, ms: 0, channelId: undefined };
+  private limit: TimeLimit = { deadline: 0, ms: 0 };
 
   constructor(
     private readonly contextObj: vm.Context, private readonly state: HostBridgeState,
@@ -822,14 +821,14 @@ function runTimed(code: string, contextObj: vm.Context, limit: TimeLimit): unkno
   const left = limit.deadline - Date.now();
   if (left <= 0) throw timedOut(limit);
   try {
-    return watchScript(left, limit.channelId, () => vm.runInContext(code, contextObj, { timeout: left, displayErrors: false }) as unknown);
+    return watchScript(left, () => vm.runInContext(code, contextObj, { timeout: left, displayErrors: false }) as unknown);
   } catch (e) {
     throw isVmTimeout(e) ? timedOut(limit) : toHostError(e);
   }
 }
 
-function limitFromNow({ timeout, channelId }: Pick<ExecutionOptions, 'timeout' | 'channelId'>): TimeLimit {
-  return { deadline: Date.now() + timeout, ms: timeout, channelId };
+function limitFromNow({ timeout }: Pick<ExecutionOptions, 'timeout'>): TimeLimit {
+  return { deadline: Date.now() + timeout, ms: timeout };
 }
 
 /**

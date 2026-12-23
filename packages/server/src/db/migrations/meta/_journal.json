@@ -267,6 +267,13 @@
       "when": 1798043798935,
       "tag": "0037_crazy_bug",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798052223612,
+      "tag": "0038_fixed_roland_deschain",
+      "breakpoints": true
     }
   ]
 }
