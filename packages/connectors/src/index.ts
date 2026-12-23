@@ -12,6 +12,7 @@ export type {
 export { DISPATCH_STATUS, UnsendableError } from './base.js';
 
 export { readAnswer } from './answer.js';
+export { unreadAnswer } from './encoding.js';
 
 export { createConnectorLogger, errorInfo, type ConnectorLogger } from './logger.js';
 export {

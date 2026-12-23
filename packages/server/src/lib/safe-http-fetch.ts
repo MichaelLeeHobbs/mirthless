@@ -7,7 +7,7 @@ import * as dns from 'node:dns';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import type { LookupFunction } from 'node:net';
-import { readAnswer } from '@galvanigraph/connectors';
+import { readAnswer, unreadAnswer } from '@galvanigraph/connectors';
 import { isAllowedHost, isBlockedAddress, isBlockedHostname, type HttpFetchOptions, type HttpFetchResult } from '@galvanigraph/engine';
 import logger from './logger.js';
 
@@ -62,17 +62,16 @@ function readCapped(res: http.IncomingMessage): Promise<Buffer> {
   });
 }
 
-async function bodyText(bytes: Buffer, res: http.IncomingMessage, host: string): Promise<string> {
+async function readBody(bytes: Buffer, res: http.IncomingMessage, host: string): Promise<Pick<HttpFetchResult, 'body' | 'charsetError'>> {
   const contentType = res.headers['content-type'] ?? null;
   const { text, problem, lost } = await readAnswer(bytes, { contentType, contentEncoding: res.headers['content-encoding'] }, MAX_RESPONSE_BYTES);
   if (lost === 'tooLarge') throw tooLarge();
-  if (problem !== null) {
-    logger.warn(
-      { host, status: res.statusCode ?? 0, contentType, problem },
-      'The answer to an httpFetch could not be read as it was sent; bytes that could not be read are U+FFFD',
-    );
-  }
-  return text;
+  if (problem === null) return { body: text };
+  logger.warn(
+    { host, status: res.statusCode ?? 0, contentType, problem },
+    'The answer to an httpFetch could not be read as it was sent; bytes that could not be read are U+FFFD, and the script gets the reason as charsetError',
+  );
+  return { body: text, ...unreadAnswer(problem) };
 }
 
 function toHeaders(res: http.IncomingMessage): Record<string, string> {
@@ -99,8 +98,8 @@ export function safeHttpFetch(
       ...(allowed ? {} : { lookup: guardedLookup }),
       signal: AbortSignal.timeout(options.timeout ?? DEFAULT_TIMEOUT_MS),
     }, (res) => {
-      readCapped(res).then((bytes) => bodyText(bytes, res, parsed.host)).then(
-        (body) => { resolve({ status: res.statusCode ?? 0, statusText: res.statusMessage ?? '', headers: toHeaders(res), body }); },
+      readCapped(res).then((bytes) => readBody(bytes, res, parsed.host)).then(
+        (read) => { resolve({ status: res.statusCode ?? 0, statusText: res.statusMessage ?? '', headers: toHeaders(res), ...read }); },
       ).catch(reject);
     });
     req.on('error', reject);

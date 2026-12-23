@@ -48,6 +48,14 @@ describe('Bridge IO Functions', () => {
       expect(fetched['body']).toBe('{"result": true}');
     });
 
+    it('gives the script why a body could not be read as it was sent (#758)', async () => {
+      mockHttpFetch.mockResolvedValue({ status: 200, statusText: 'OK', headers: {}, body: 'M\ufffdl', charsetError: 'it is not valid utf-8' });
+
+      const result = await executor.execute(makeScript('return (await httpFetch("https://api.example.com/data")).charsetError;'), makeContext(), makeOptions());
+
+      expect(result.value?.returnValue).toBe('it is not valid utf-8');
+    });
+
     it('blocks requests to private IP ranges (127.x)', async () => {
       const script = makeScript('return await httpFetch("http://127.0.0.1:8080/api");');
       const result = await executor.execute(script, makeContext(), makeOptions());
