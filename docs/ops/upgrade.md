@@ -1054,7 +1054,7 @@ When a connection to GalvaniGraph's own database broke during a transaction, as 
 
 A message that cannot be recorded in Events as deleted or resent is now not deleted or resent: the request is answered 500 (D-466, #691).
 
-## Production and Raw storage keep the source map, and a reprocess runs with it (D-566, #756)
+## Production and Raw storage keep the source map, and a reprocess runs with it (D-567, #756)
 
 A reprocess ran without the source map of the original, so a filter or a script that reads a file name, a header or a DICOM tag there decided differently from the first time. It now gets that map.
 
@@ -1070,7 +1070,7 @@ A message that has gone from channel to channel 25 times is not handed on again,
 - A CHANNEL destination passes a message on up to 25 times instead of 10, so a loop of CHANNEL destinations alone makes more messages before it ends. One that hands each message on twice doubles them at every turn.
 - A CHANNEL destination that is refused ends in ERROR, and its queue does not try again. `routeMessage` throws, so what ends in ERROR is what a script that throws there fails. For a JavaScript destination that is the send, which its queue does not try again either, whatever the retry count. That goes for its own hand-off only: when the channel it calls is the one that is refused, that is an [error of that channel](#the-target-channels-response-mode-decides-what-a-sending-channel-is-told-d-480-582).
 - A script of the target channel sees a source map for a message that `routeMessage` sent, where it was empty: `connectorType`, which is `SCRIPT`, and `channelHops`. The script of a JavaScript destination does not: `sourceMap` is always empty there. `${connectorType}` and `${channelHops}` in a destination template, and metadata columns mapped to these names, get a value too. Look for scripts that test whether `sourceMap` is empty, and for `$('connectorType')` and `$('channelHops')`, which look there last.
-- The source map holds the count, and for a message from a CHANNEL destination the ids of the message it came from. Every channel that keeps raw content [stores it](#production-and-raw-storage-keep-the-source-map-and-a-reprocess-runs-with-it-d-566-756).
+- The source map holds the count, and for a message from a CHANNEL destination the ids of the message it came from. Every channel that keeps raw content [stores it](#production-and-raw-storage-keep-the-source-map-and-a-reprocess-runs-with-it-d-567-756).
 
 ## The tags are shown to everyone who can read channels (D-472, #637)
 
