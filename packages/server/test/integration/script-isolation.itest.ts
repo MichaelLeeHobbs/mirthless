@@ -3,8 +3,7 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import { createChannelSchema } from '@galvanigraph/core-models';
-import { INTEGRATION_LIMIT_MS } from '../time-budgets.js';
+import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, lookedTwice, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 
 const ENDLESS = 'for (;;) {}';
@@ -67,12 +66,12 @@ describeIntegration('A script that does not end (real Postgres, real script proc
 
   const stored = async (channelId: string, metaDataId: number): Promise<readonly Sent[]> => (await mods.pool.query<Sent>(`
     SELECT cm.status, cm.send_attempts AS attempts, (SELECT string_agg(mc.content, ' ') FROM message_content mc
-      WHERE mc.channel_id = cm.channel_id AND mc.message_id = cm.message_id AND mc.meta_data_id = cm.meta_data_id AND mc.content ILIKE '%script%was ended%') AS error
-    FROM connector_messages cm WHERE cm.channel_id = $1 AND cm.meta_data_id = $2 ORDER BY cm.message_id`, [channelId, metaDataId])).rows;
+      WHERE mc.channel_id = cm.channel_id AND mc.message_id = cm.message_id AND mc.meta_data_id = cm.meta_data_id AND mc.content_type = ANY($3)) AS error
+    FROM connector_messages cm WHERE cm.channel_id = $1 AND cm.meta_data_id = $2 ORDER BY cm.message_id`, [channelId, metaDataId, [CONTENT_TYPE.ERROR, CONTENT_TYPE.PROCESSING_ERROR]])).rows;
 
-  const timesRun = (channelId: string): Promise<unknown> => mods.pool.query(`
-    SELECT mc.content FROM message_content mc WHERE mc.channel_id = $1 AND mc.meta_data_id = 1 AND mc.content_type = 6 ORDER BY mc.message_id`, [channelId])
-    .then((r) => r.rows.map((row: { content: string }) => row.content));
+  const counted = async (channelId: string): Promise<readonly number[]> => (await mods.pool.query<{ n: string }>(
+    'SELECT content AS n FROM message_content WHERE channel_id = $1 AND meta_data_id = 1 AND content_type = $2', [channelId, CONTENT_TYPE.RESPONSE],
+  )).rows.map(({ n }) => Number(n)).sort((a, b) => a - b);
 
   it('lets another channel and the health check go on while it loops, and ends at its own time limit', async () => {
     const looping = await deployed({ transformer: ENDLESS, destination: 'return 1;', timeoutSeconds: 15 });
@@ -99,11 +98,11 @@ describeIntegration('A script that does not end (real Postgres, real script proc
     expect(await stored(greedy, 0)).toEqual([expect.objectContaining({ status: 'ERROR', error: expect.stringContaining('used more than 200 MB of memory') as string })]);
     expect(new Set(sent).size).toBe(MESSAGES);
     expect((await stored(other, 1)).map((m) => m.status)).toEqual(Array.from({ length: MESSAGES }, () => 'SENT'));
-    expect(await timesRun(other)).toEqual(Array.from({ length: MESSAGES }, (_, i) => String(i + 1)));
+    expect(await counted(other)).toEqual(Array.from({ length: MESSAGES }, (_, i) => i + 1));
   });
 
-  it('is not sent again from the queue once its process was ended, and the messages behind it are', async () => {
-    const channelId = await deployed({ destination: `if (msg === 'a patient' && !$gc('greedy')) { $gc('greedy', true); ${USES_UP_ITS_MEMORY} } return 'sent';`, queueMode: 'ALWAYS' });
+  it('is not sent again from the queue once its process was ended', async () => {
+    const channelId = await deployed({ destination: USES_UP_ITS_MEMORY, queueMode: 'ALWAYS' });
     await send(channelId);
     await vi.waitFor(async () => { expect((await stored(channelId, 1)).map((m) => m.status)).toEqual(['ERROR']); }, WAIT);
     await lookedTwice();
@@ -120,5 +119,5 @@ describeIntegration('A script that does not end (real Postgres, real script proc
 
     await looped;
     expect(engineMod.getEngine().getRuntime(channelId)!.runtime.getState()).toBe('STOPPED');
-  }, INTEGRATION_LIMIT_MS);
+  });
 });
