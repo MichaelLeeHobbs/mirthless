@@ -39,14 +39,6 @@ interface SandboxLogger {
   debug(message: unknown): void;
 }
 
-/** Response from an HTTP fetch operation. */
-interface HttpFetchResponse {
-  readonly status: number;
-  readonly statusText: string;
-  readonly headers: Record<string, string>;
-  readonly body: string;
-}
-
 /** Result from a database query. */
 interface DbQueryResult {
   readonly rows: readonly Record<string, unknown>[];
