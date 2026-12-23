@@ -21,7 +21,7 @@ import { db, type DbReader } from '../lib/db.js';
 import logger from '../lib/logger.js';
 import { holdsMessageRows, messageCounts, type MessageCountRow } from '../lib/message-counts.js';
 import { PartitionManagerService } from './partition-manager.service.js';
-import { ChannelService, type ChannelDetail } from './channel.service.js';
+import { ChannelService, recordAccepted, type ChannelDetail } from './channel.service.js';
 import { GrantService } from './grant.service.js';
 import { assertCertificatesInScope } from './connector-tls-resolver.js';
 import { queryUserStanding } from '../lib/principal.js';
@@ -116,9 +116,7 @@ export class ChannelImportService {
     const found = new Map<string, ChannelDetail>();
     for (const { id } of existing) {
       if (!(await mayOverwrite(db, id, { context, placement: {} }))) continue;
-      const detail = await ChannelService.getById(id);
-      if (!detail.ok) throw detail.error;
-      found.set(id, detail.value);
+      found.set(id, await detailOf(id, db));
     }
     return found;
   }
@@ -402,13 +400,26 @@ function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt,
 }
 
 /** `deletedAt`: when the channel was deleted, for one that this brings back, or null. */
+interface Replaced {
+  /** As it was, but for a deleted one. */
+  readonly before: ChannelDetail | null;
+  readonly broughtBack: BroughtBack | null;
+}
+
+async function detailOf(channelId: string, tx: DbReader): Promise<ChannelDetail> {
+  const detail = await ChannelService.getById(channelId, tx);
+  if (!detail.ok) throw detail.error;
+  return detail.value;
+}
+
 async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedAt: Date | null): Promise<ImportOutcome> {
   const now = new Date();
 
-  const result = await db.transaction(async (tx): Promise<string | BroughtBack | null> => {
+  const result = await db.transaction(async (tx): Promise<string | Replaced> => {
     const refusal = await replaceRefusal(tx, file.id, run, deletedAt !== null);
     if (refusal !== null) return `Channel "${file.name}": not imported; ${refusal}`;
     const overwritten = await readOverwritten(tx, file.id);
+    const before = deletedAt === null ? await detailOf(file.id, tx) : null;
     // Before numbersWaitedFor: it names `messages` first (D-434).
     const kept = deletedAt === null ? null : await keptMessages(tx, file.id);
     const plan = importPlan(file, {
@@ -435,12 +446,15 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
     await insertRelations(tx, entry, plan.rows);
-    return deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept) };
+    const broughtBack = deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept) };
+    return { before, broughtBack };
   });
 
   if (typeof result === 'string') return result;
-  if (result === null) return 'updated';
-  tellBroughtBack(file, run, result);
+  const { before, broughtBack } = result;
+  if (before !== null) recordAccepted(before, file, { id: file.id, name: file.name, revision: before.revision + 1 }, run.context);
+  if (broughtBack === null) return 'updated';
+  tellBroughtBack(file, run, broughtBack);
   return 'created';
 }
 

@@ -5,7 +5,7 @@ import type { Node } from './e4x-parser.js';
 import { isSameHere, whyNotHere } from './mirth-names.js';
 import { isOnlyName, nameOf, nodeAt } from './tree.js';
 import { MAP_OBJECTS } from '../mirth-expression.js';
-import type { Step, Value } from './values.js';
+import type { Reference, Step, Value } from './values.js';
 import type { Variable } from './variables.js';
 
 export function plain(kind: Value['kind'], text: string, notes: Value['notes'] = []): Value {
@@ -79,13 +79,16 @@ function stepOf(node: Node, c: Conversion): Step | string | null {
 
 const COMPUTED = 'the name of the field is computed: write out the fields, or use a path in msg.find';
 
+/** Whether `msg.name` can only be an element: a segment, or a column. */
+function isElementName(name: string | null, { base, steps }: Reference, c: Conversion): boolean {
+  if (name === null) return false;
+  return c.view(base).kind === 'hl7' ? steps.length === 0 && /^[A-Z][A-Z0-9]{2}$/.test(name) : true;
+}
+
 function fieldValue(node: Node, object: Value, c: Conversion): Value {
   const name = nameOf(nodeAt(node, 'property'));
   const reference = object.kind === 'segment' ? { base: object.text, root: object.root ?? [], steps: [] } : object.reference!;
-  if (node['computed'] !== true && /^[A-Z][A-Z0-9]{2}$/.test(name ?? '') && reference.steps.length === 0) {
-    return { kind: 'xml', text: '', notes: [], reference: { ...reference, steps: [name!] } };
-  }
-  const step = stepOf(node, c);
+  const step = isElementName(name, reference, c) && node['computed'] !== true ? name! : stepOf(node, c);
   if (step === null) return mirths(node['computed'] === true ? COMPUTED : `${name ?? ''} of a field is a method in Mirth: use msg.segments, msg.repetitions or the text of the field`);
   return { kind: 'xml', text: '', notes: object.notes, reference: { ...reference, steps: [...reference.steps, step] } };
 }

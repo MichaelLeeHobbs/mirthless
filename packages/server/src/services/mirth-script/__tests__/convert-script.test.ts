@@ -209,3 +209,23 @@ describe('a script that nobody can read', () => {
     expect([bad!.isDraft, good!.isDraft]).toEqual([true, false]);
   });
 });
+
+describe('a message that is not HL7', () => {
+  const COLUMN = "String(Object.entries(msg).find(([column]) => column.toLowerCase() === 'accession')?.[1] ?? '').trim()";
+  const read = (kind: 'row' | 'rows' | 'object' | 'text', script: string): string => converted('transformer', script, { views: { ...HL7, msg: { kind } } });
+
+  it.each([
+    ['row', "$c('a', msg.accession.toString());", `$c('a', ${COLUMN});`],
+    ['row', "$c('a', msg['accession'].toString());", `$c('a', ${COLUMN});`],
+    ['rows', "$c('a', msg['row'][0]['column1'].toString());", "$c('a', (msg[0]['column1'] ?? '').trim());"],
+    ['object', "msg.a.b = msg['c'];", "msg.a.b = msg['c'];"],
+    ['object', "msg = { a: msg.b };", 'msg = { a: msg.b };'],
+    ['text', "msg = msg.replace('a', 'b');", "msg = msg.replace('a', 'b');"],
+  ] as const)('of kind %s has %s as %s', (kind, script, expected) => {
+    expect(read(kind, script)).toBe(expected);
+  });
+
+  it('is not replaced by text of a map, which Java handles in another way', () => {
+    expect(read('text', "msg = $c('x');")).toContain('the whole of msg is replaced');
+  });
+});

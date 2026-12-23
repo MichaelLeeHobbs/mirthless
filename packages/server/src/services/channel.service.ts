@@ -22,7 +22,7 @@ import { holdsRedacted, REDACTED } from '../lib/secret-redaction.js';
 import { ServiceError } from '../lib/service-error.js';
 import { connectorLookup, nextNumber, planDestinations, type ConnectorLookup, type DestinationRow } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
-import { acceptedDrafts, draftRefusal } from '../lib/mirth-drafts.js';
+import { acceptedDrafts, draftRefusal, type ScriptedChannel } from '../lib/mirth-drafts.js';
 import { db, type DbReader } from '../lib/db.js';
 import { PartitionManagerService } from './partition-manager.service.js';
 import { ChannelRevisionService } from './channel-revision.service.js';
@@ -198,8 +198,8 @@ function refuseDrafts(channel: ChannelDetail): void {
 }
 
 /** Who made which scripts of a Mirth import their own, for the audit (D-519). */
-function recordAccepted(scripts: readonly string[], channel: ChannelDetail, context: AuditContext | undefined): void {
-  for (const script of scripts) {
+export function recordAccepted(before: ScriptedChannel, after: ScriptedChannel, channel: Pick<ChannelDetail, 'id' | 'name' | 'revision'>, context: AuditContext | undefined): void {
+  for (const script of acceptedDrafts(before, after)) {
     emitEvent({
       level: 'INFO', name: EVENT_NAME.MIRTH_DRAFT_ACCEPTED, outcome: 'SUCCESS',
       userId: context?.userId ?? null, channelId: channel.id,
@@ -1015,7 +1015,7 @@ export class ChannelService {
       const channel = await findChannel(id);
       const relations = await fetchChannelRelations(id);
       const detail = assembleDetail(channel, relations);
-      recordAccepted(acceptedDrafts(before, detail), detail, context);
+      recordAccepted(before, detail, detail, context);
 
       emitEvent({
         level: 'INFO', name: 'CHANNEL_UPDATED', outcome: 'SUCCESS',
