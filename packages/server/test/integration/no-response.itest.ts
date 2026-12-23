@@ -2,18 +2,16 @@
 
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { createServer, connect, type AddressInfo } from 'node:net';
+import { connect } from 'node:net';
 import { createChannelSchema } from '@galvanigraph/core-models';
-import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
+import { adminActor, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 
 const HL7 = 'MSH|^~\\&|SEND|FAC|RECV|RFAC|20240101||ADT^A01|MSGID123|P|2.5.1';
 
 async function unusedPort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => { probe.listen(0, '127.0.0.1', resolve); });
-  const { port } = probe.address() as AddressInfo;
-  await new Promise<void>((resolve) => { probe.close(() => { resolve(); }); });
-  return port;
+  const { server, base } = await listen(() => {});
+  await closeServer(server);
+  return Number(new URL(base).port);
 }
 
 describeIntegration('A channel that sends no response (real Postgres)', () => {

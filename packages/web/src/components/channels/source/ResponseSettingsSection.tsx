@@ -21,9 +21,9 @@ const RESPONSE_MODES: ReadonlyArray<{ readonly value: string; readonly label: st
     value: 'AUTO_BEFORE', label: 'On receipt',
     help: 'The sender gets a success for every message that is stored. A failure is recorded and alerted but not reported back. The answer still comes after the destinations.',
   },
-  { value: 'NONE', label: 'None (no response)', help: 'The sender gets no response.' },
+  { value: 'NONE', label: 'None (no response)', help: 'The sender gets no response. A DICOM sender still gets a status.' },
   { value: 'POSTPROCESSOR', label: 'Postprocessor (what the script returns)', help: PASSED_ON },
-  { value: 'DESTINATION', label: 'Destination (the answer that one destination got)', help: PASSED_ON },
+  { value: 'DESTINATION', label: 'Destination (the answer that one destination got)', help: `${PASSED_ON} Which destination is set by an import or the API, not here. Without one the channel does not deploy.` },
 ];
 
 const NO_RESPONSE_WARNING =

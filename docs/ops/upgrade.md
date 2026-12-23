@@ -1066,6 +1066,10 @@ With queue mode On Failure a new message now waits behind those on the queue, so
 
 `routeMessage` no longer throws for an error in the target: it gives `success: false`, so a script that should fail on it needs `if (!r.success) throw new Error(r.error)`. An error that the target's response mode does not report now shows and alerts only in the target, also for a CHANNEL destination, so give such a target an alert of its own.
 
+## Response mode None sends no response (D-493, #416)
+
+An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode. An HTTP source sent what the first destination was answered as its body, and now sends the status code alone.
+
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 
 An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose compressed data is damaged, is not stored, and the message is an ERROR: final after a 2xx, retried after any other status. All HTTP and FHIR destinations now send the same way, so a failed send names its cause (`connect ECONNREFUSED ...`) in place of `fetch failed`. See [HTTP](../user/connector-reference.md#http).
@@ -1193,7 +1197,3 @@ a bad upgrade:
 Because rollback means a database restore, **the pre-upgrade `pg_dump` is mandatory** —
 do not skip step 2 of the upgrade. Test upgrades in staging first whenever a release
 includes migrations.
-
-## Response mode None sends no response (D-493, #416)
-
-An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode.

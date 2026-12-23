@@ -93,7 +93,7 @@ export function TcpMllpSourceForm({ properties, onChange }: SourceConnectorFormP
           value={getStr(properties, 'responseMode', 'AUTO_ACK')}
           onChange={handleText('responseMode')}
           select
-          helperText="AUTO_ACK builds an HL7 ACK/NAK from the inbound message; PASSTHROUGH relays the downstream response"
+          helperText="AUTO_ACK builds an HL7 ACK/NAK from the inbound message; PASSTHROUGH relays the downstream response. Neither is sent when the channel's response mode is None"
           fullWidth
           sx={{ mb: 2 }}
         >
