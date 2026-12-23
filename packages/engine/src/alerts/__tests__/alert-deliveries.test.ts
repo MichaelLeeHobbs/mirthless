@@ -189,6 +189,34 @@ describe('AlertDeliveries', () => {
     });
   });
 
+  it('goes on trying while the database hangs', async () => {
+    const never = (): Promise<never> => new Promise(() => undefined);
+    const { deliveries, sentAfter, warn } = setUp(refuse, { journal: { opened: never, tried: never, delivered: never, failed: never, dropped: never }, currentAction: never });
+    deliveries.start(deliveryOf());
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+
+    // 2 seconds for the first record, and 2 for each look at the action.
+    expect(sentAfter).toEqual([2 * SECOND, 14 * SECOND, 76 * SECOND, 378 * SECOND]);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ alertId: 'alert-1' }), 'An alert is sent again as it was: its action could not be read');
+  });
+
+  it('writes down what became of a delivery in the order it happened, also when the first record is late', async () => {
+    let written = (): void => undefined;
+    const noted: string[] = [];
+    const note = (name: string) => (): Promise<void> => { noted.push(name); return Promise.resolve(); };
+    const { deliveries } = setUp(() => Promise.resolve(), { journal: {
+      opened: () => new Promise((resolve) => { written = () => { noted.push('opened'); resolve(); }; }),
+      tried: note('tried'), delivered: note('delivered'), failed: note('failed'), dropped: note('dropped'),
+    } });
+    deliveries.start(deliveryOf());
+    await vi.advanceTimersByTimeAsync(5 * SECOND);
+    expect(noted).toEqual([]);
+    written();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(noted).toEqual(['opened', 'delivered']);
+  });
+
   it('sends and says so when nothing can be written down', async () => {
     const away = (): Promise<void> => Promise.reject(new Error('No database'));
     const { deliveries, sentAfter, warn } = setUp(refuse, { journal: { opened: away, tried: away, delivered: away, failed: away, dropped: away } });

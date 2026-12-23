@@ -4,8 +4,8 @@ import type { AlertLogger } from './action-dispatcher.js';
 
 export const RETRY_WAITS_MS: readonly number[] = [10_000, 60_000, 300_000];
 export const ATTEMPT_MS = 30_000;
-/** A database that hangs holds an alert up no longer. */
-const OPENED_MS = 2_000;
+/** A database that hangs holds a try up no longer. */
+const DATABASE_MS = 2_000;
 
 /** The receiver, or the action itself, will refuse every other try too. */
 export class UndeliverableError extends Error {}
@@ -74,23 +74,27 @@ export class AlertDeliveries {
 
   private async deliver(first: AlertDelivery): Promise<void> {
     let delivery = first;
-    const opened = this.note(delivery, (journal) => journal.opened(first));
-    await settleWithin(opened, OPENED_MS, this.stopping.signal);
+    let written = this.note(first, (journal) => journal.opened(first));
+    // One after the other: a first record that came after the last would count as a delivery that a crash cut short.
+    const note = (write: (journal: DeliveryJournal) => Promise<void>): Promise<void> => {
+      written = written.then(() => this.note(first, write));
+      return written;
+    };
+    await settleWithin(written, DATABASE_MS, this.stopping.signal);
     for (let attempts = 1; ; attempts += 1) {
-      const failed = await this.attempt(delivery);
-      // A row written after the one that ends it would count as a delivery that a crash cut short.
-      await opened;
-      if (failed === null) return this.note(delivery, (journal) => journal.delivered(delivery));
-      const failure = { ...delivery, attempts, error: failed.error };
+      const sent = delivery;
+      const failed = await this.attempt(sent);
+      if (failed === null) return note((journal) => journal.delivered(sent));
+      const failure = { ...sent, attempts, error: failed.error };
       const wait = RETRY_WAITS_MS[attempts - 1];
-      if (failed.final || wait === undefined) return this.note(delivery, (journal) => journal.failed(failure));
-      await this.note(delivery, (journal) => journal.tried(failure));
+      if (failed.final || wait === undefined) return note((journal) => journal.failed(failure));
+      void note((journal) => journal.tried(failure));
       if (!(await this.waited(wait))) {
         const error = new Error(`The server stopped before another try. The last one: ${errorInfo(failed.error).errMsg}`, { cause: failed.error });
-        return this.note(delivery, (journal) => journal.failed({ ...failure, error }));
+        return note((journal) => journal.failed({ ...failure, error }));
       }
-      const action = await this.actionNow(delivery);
-      if (action === null) return this.note(delivery, (journal) => journal.dropped(delivery));
+      const action = await this.actionNow(sent);
+      if (action === null) return note((journal) => journal.dropped(sent));
       delivery = { ...delivery, action };
     }
   }
@@ -126,7 +130,9 @@ export class AlertDeliveries {
 
   private async actionNow(delivery: AlertDelivery): Promise<AlertAction | null> {
     try {
-      return await this.deps.currentAction(delivery);
+      const reading = this.deps.currentAction(delivery);
+      if (await settleWithin(reading, DATABASE_MS)) return await reading;
+      throw new Error(`The database did not answer within ${String(DATABASE_MS / 1_000)} seconds`);
     } catch (error: unknown) {
       this.deps.logger.warn({ ...errorInfo(error), alertId: delivery.alert.id }, 'An alert is sent again as it was: its action could not be read');
       return delivery.action;

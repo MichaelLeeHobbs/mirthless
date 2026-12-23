@@ -127,7 +127,7 @@ const PAGES = {
   'events-access': { url: '/events', click: 'Access records' },
   settings: '/settings',
   'settings-email': { url: '/settings', fill: { 'SMTP server': 'mail.hospital.example' }, scrollTo: 'smtp.port' },
-  'settings-alerts': { url: '/settings', scrollTo: 'alerts.queue_check_seconds' },
+  'settings-alerts': { url: '/settings', scrollTo: 'smtp.auth_pass' },
   'settings-edited': { url: '/settings', fill: { 'Server name': 'GalvaniGraph (prod)', Port: '70000' } },
   system: '/system',
   'system-logs': '/system/logs',
