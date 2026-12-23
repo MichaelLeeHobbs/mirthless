@@ -6,6 +6,8 @@ GalvaniGraph applies schema changes through **Drizzle migrations**. The golden r
 > version.** Never point a new binary at an un-migrated database and never point an old
 > binary at a database migrated by a newer version.
 
+What a single change needs from you is in the sections below, and for newer changes in [upgrade-notes](upgrade-notes/).
+
 ## How migrations run
 
 - **Docker (production):** the server container's entrypoint

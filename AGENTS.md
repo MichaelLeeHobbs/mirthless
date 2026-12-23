@@ -482,7 +482,7 @@ The original NextGen Connect source is at `reference/connect/` for architecture 
 
 **Do NOT duplicate what git tracks.** These docs capture what git cannot: plans and rationale. What was built, what was checked and what was left out go in the pull request description, not a log file (D-291).
 
-A decision is a file of its own, `docs/progress/decisions/D-NNN.md`, which starts with `# D-NNN: ` and what was decided. Take the next number after those in the folder. The branch that merges second renumbers its decision and every place that cites it. [`DECISIONS.md`](docs/progress/DECISIONS.md) has the decisions before D-593, and is closed.
+A decision is a file of its own, `docs/progress/decisions/D-NNN.md`, which starts with `# D-NNN: ` and what was decided. Take the next number after those in the folder. The branch that merges second renumbers its decision and every place that cites it. [`DECISIONS.md`](docs/progress/DECISIONS.md) has most of the older ones, and is closed.
 
 Do not make a file that every change adds to: GitHub does not merge two additions at the same place, so each merge would put every other open pull request in conflict (D-593). An upgrade note is a file of its own too, `docs/ops/upgrade-notes/<issue>-<few-words>.md`. The SRS README takes no counts, and its change log only what the developer accepted, deferred or rejected.
 

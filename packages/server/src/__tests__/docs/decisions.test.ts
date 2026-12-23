@@ -21,6 +21,12 @@ describe('decisions: numbering', () => {
     expect(duplicateNumbers(allDecisions()), 'renumber the decision that merged second').toEqual([]);
   });
 
+  it('reads the log and the folder', () => {
+    const ids = allDecisions().map((d) => d.id);
+    expect(ids).toContain('D-001');
+    expect(ids).toContain('D-593');
+  });
+
   it('finds a number used twice', () => {
     const log = 'D-001: a — 2026-01-01\n\nD-002: ours — 2026-01-02\n\nD-002: theirs — 2026-01-02\n';
     expect(duplicateNumbers(parseLog(log))).toEqual(['D-002']);
