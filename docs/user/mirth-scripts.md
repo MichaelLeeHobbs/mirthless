@@ -10,10 +10,10 @@ This covers filter rules, transformer steps, response transformers, the deploy, 
 2. Open the channel. A note above the tabs says how many drafts are on which tab, and each step, rule and script that is one says **Draft**.
 3. Open a draft and choose **Review**. It shows Mirth's script beside the converted one, with what differs for some messages. Read both. **Test** in the editor runs the draft on a sample message.
 4. Write the pieces that the import could not convert, if there are any (next section).
-5. Choose **Accept** and save the channel. The save records who accepted which script, and when, as a `MIRTH_DRAFT_ACCEPTED` event. A draft that you replace by a script of your own is recorded in the same way.
+5. Choose **Accept** and save the channel. The save records who accepted which script, and when, in the [audit log](access-control.md): `MIRTH_DRAFT_ACCEPTED`, on the Events page under Access records. When that record cannot be written, nothing is saved. A draft that you replace by a script of your own is recorded in the same way.
 6. Enable and deploy the channel. If the import had other reasons to leave it off, they are in the channel's description.
 
-Each draft is accepted on its own. There is no button for all of them, because each has to be read. A draft that is off, or whose destination is off, does not stop the channel.
+Each draft is accepted on its own. There is no button for all of them, because each has to be read. A draft that is off, or whose destination is off, does not stop the channel. A channel that is enabled already can still get a draft, from a GalvaniGraph export that holds one or a script pasted into it. It stays enabled, and its next deploy is refused.
 
 An accepted script keeps Mirth's below it as a comment, and **Compare** shows the two again. Delete the comment when you no longer need it.
 
@@ -63,6 +63,9 @@ These are left for you, each with what to use instead:
 - XML in a script: `<a/>`, `new XML(...)`, and searches such as `msg..PID` and `msg.OBX.(...)`.
 - A comparison that has another result in Mirth than it seems to: a missing field `== ''` is never true there, and a value of a map is never `===` to a text.
 - A whole segment or field used as text, a field whose name is computed, and a segment that is replaced.
+- A field assigned to a field of another number without `toString()`, such as `msg['PID']['PID.9'] = msg['PID']['PID.5'];`. Mirth moves the XML with its old names in it.
+- A variable that holds a value of a map on one way through the script and a text of the script on another, where Java and JavaScript do different things with it.
+- The pieces that Java's `split` gave, where the script uses them as more than text, and other list functions on them than `join`, `slice`, `pop` and `shift`.
 - Segments that are deleted while a loop goes through them. Mirth can skip some.
 - A date pattern that is not written out, or that Java reads in another way than most people expect, such as `YYYY`, `DD`, or `hh` without `a`. The mark says what the old pattern did.
 - MD5 and SHA-1. GalvaniGraph has only [hashes that are still safe](script-helpers.md#hashes).
@@ -77,6 +80,9 @@ The draft lists those that apply to it. They matter for messages that are unusua
 - **A field that is there more than once.** Mirth's `toString()` gives the XML of all of them. The draft reads the first that is not blank. Writing to such a field fails the message in Mirth, and here it changes the first.
 - **A field that is not there.** Some calls fail the message in Mirth, and here they go on with empty text. So does reading a repetition by a number past the last.
 - **Numbers in a map.** Mirth's `${count}` writes `1.0`, and GalvaniGraph `1`.
+- **Empty text in a map.** `if ($('x'))` is true in Mirth for an empty text that is in the map. Here it is false, as it is for a name that is not there.
+- **A text that is too short.** `substring` past the end of a value of a map fails the message in Mirth. Here it gives what there is.
+- **Subcomponents.** Where a component has none, Mirth finds nothing under it, and the draft reads its text as the first.
 - **A value that is not set.** Written to a field, it is the word `null` in Mirth. Here it empties the field.
 
 These hold for every script and are not listed in the draft:
