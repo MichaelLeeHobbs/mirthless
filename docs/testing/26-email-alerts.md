@@ -25,4 +25,5 @@
 | 9 | Email sent on alert trigger | Configure SMTP + alert with EMAIL action, trigger channel error | Email received at configured recipient(s) | |
 | 10 | Multiple recipients | Set alert EMAIL action with multiple recipients | All recipients receive the email | |
 | 11 | Email not sent when SMTP host empty | Leave smtp.host blank, trigger alert | No email sent. A warning that names "SMTP host is not configured" for each of the first three tries, and after the fourth (about 6 minutes) an error and the mark **Not delivered** on the alert | |
+| 11a | Email not sent without a From address | Leave smtp.from blank, trigger alert | No email sent. The warnings name "The From address in the email settings (smtp.from) must be one email address" | |
 | 12 | Alert template substitution | Configure alert body with ${channelId}, ${errorMessage} | Email body contains actual channel ID and error message | |

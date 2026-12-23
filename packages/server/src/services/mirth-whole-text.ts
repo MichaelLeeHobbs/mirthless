@@ -9,13 +9,12 @@ const ESCAPED = "text.trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const COMMENT = '// A field with several values is one text in Mirth, the XML of them all, and equal to none of them. This makes that text.';
 
 /**
- * Mirth has no element for a repetition with nothing in it, nor for a component past the last. It reads the header `^~&`,
- * where the escape character is missing, as `^~\&`. `part` is null where it leaves the parts of a component together.
+ * Mirth has no element for a repetition with nothing in it, nor for a component past the last.
+ * `part` is null where it leaves the parts of a component together.
  */
 const HL7_TEXT = `${COMMENT}
 function hl7Text(name, values, part) {
-  const encoding = msg.get('MSH.2');
-  const divider = encoding === '^~&' ? '&' : encoding[3];
+  const divider = msg.get('MSH.2')[3];
   const xml = (tag, text) => (text === '' ? \`<\${tag}/>\` : \`<\${tag}>\${text}</\${tag}>\`);
   const escaped = (text) => ${ESCAPED};
   let found = values.map((text) => (part === null ? [text] : text.split(divider)));

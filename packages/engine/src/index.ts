@@ -1,7 +1,7 @@
 export * from './sandbox/index.js';
 export { BatchProcessor, BATCH_MODE } from './batch/index.js';
 export type { BatchConfig, BatchMode, BatchJsOptions } from './batch/index.js';
-export { MessageProcessor, receivedContent } from './pipeline/message-processor.js';
+export { groupDestinationChains, MessageProcessor, receivedContent } from './pipeline/message-processor.js';
 export { parseForSandbox, type DataTypeOptions, type TypedText } from './pipeline/data-type-handler.js';
 export { parseFailureReason } from './pipeline/parse-failure.js';
 export { diffMap } from './runtime/map-diff.js';
@@ -48,6 +48,7 @@ export type { QueueConsumerConfig } from './runtime/queue-consumer.js';
 export { GlobalChannelMap } from './runtime/global-channel-map.js';
 export { GlobalMapProxy } from './runtime/global-map-proxy.js';
 export { runWithSharedMaps } from './runtime/shared-maps.js';
+export { Turns } from './runtime/turns.js';
 export type { GlobalMapStore, GlobalMapRow } from './runtime/global-map-proxy.js';
 export { DestinationRedispatcher, type RedispatchConfig, type RedispatchOutcome } from './runtime/destination-redispatcher.js';
 export { RecoveryManager } from './runtime/recovery-manager.js';
