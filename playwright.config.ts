@@ -14,7 +14,8 @@ export default defineConfig({
   timeout: 30_000,
   use: {
     baseURL: 'http://localhost:5173',
-    trace: 'on-first-retry',
+    // Every test is recorded, also one that passes. With screenshots the run took half as long again.
+    trace: { mode: 'retain-on-failure', screenshots: false },
   },
   projects: [
     {
