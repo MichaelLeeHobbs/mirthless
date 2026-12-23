@@ -68,6 +68,10 @@ class EntryScanner {
 
 /** In a mask: `lab@x.com`, `Lab <lab@x.com>`, and either as the first of a group, `Ward: lab@x.com`. */
 const ONE_ADDRESS = /^(?:[^<>@:]*:)?(?:(?<name>[^<>:]*)<\s*(?<bracketed>[^\s<>]+)\s*>|\s*(?<bare>[^\s<>:[]+(?:\[[^\s<>]*\])?))$/;
+/** In a mask. The name may be any text: a sender names one mailbox, so nobody is left out. */
+const ONE_SENDER = /^(?:[^<>:]*<\s*(?<bracketed>[^\s<>]+)\s*>[^<>:]*|\s*(?<bare>[^\s<>:[]+(?:\[[^\s<>]*\])?))$/;
+/** nodemailer also takes `lab`, `lab@` and `@x.com` in angle brackets or beside a name, and mails to or as those. */
+const WHOLE_ADDRESS = /^[^@]+@[^@]+$/;
 const EMPTY_GROUP = /^[^<>@:]+:$/;
 /** A line break that does not fold the line, so what is before and after it are two things. */
 const LINE_END = /[\r\n](?![\t\n\r ])/;
@@ -76,7 +80,7 @@ const LINE_END = /[\r\n](?![\t\n\r ])/;
 function onlyAddress(mask: string): string | null {
   const { name = '', bracketed, bare } = ONE_ADDRESS.exec(mask)?.groups ?? {};
   const address = bracketed ?? bare;
-  if (address === undefined || LINE_END.test(mask)) return null;
+  if (address === undefined || !WHOLE_ADDRESS.test(address) || LINE_END.test(mask)) return null;
   // `good@x.com Bob <bob@x.com>` is two recipients. `bob@x.com <bob@x.com>` is one.
   return name.includes('@') && name.trim().toLowerCase() !== address.toLowerCase() ? null : address;
 }
@@ -85,16 +89,21 @@ function withoutQuotes(text: string): string {
   return text.replaceAll(/["\\]/g, '');
 }
 
-function kindOf({ text, mask, endedBy, open }: Entry): keyof Recipients {
+/** Whether nodemailer mails to or as the `address` that the entry holds, and to nobody else. */
+function isMailedAsWritten({ text, mask }: Entry, address: string): boolean {
+  const at = mask.lastIndexOf(address);
+  const written = withoutQuotes(text.slice(at, at + address.length));
+  const mailed = addressparser(text, { flatten: true }).map((mailbox) => withoutQuotes(mailbox.address));
+  return mailed.length === 1 && mailed[0] === written;
+}
+
+function kindOf(entry: Entry): keyof Recipients {
+  const { mask, endedBy, open } = entry;
   const trimmed = mask.trim();
   if (open) return 'unread';
   if (EMPTY_GROUP.test(trimmed)) return endedBy === ';' ? 'nobody' : 'unread';
   const address = onlyAddress(trimmed);
-  if (address === null) return 'unread';
-  const at = mask.lastIndexOf(address);
-  const written = withoutQuotes(text.slice(at, at + address.length));
-  const mailed = addressparser(text, { flatten: true }).map((mailbox) => withoutQuotes(mailbox.address));
-  return mailed.length === 1 && mailed[0] === written ? 'readable' : 'unread';
+  return address !== null && isMailedAsWritten(entry, address) ? 'readable' : 'unread';
 }
 
 /**
@@ -110,6 +119,11 @@ export function readRecipients(list: string): Recipients {
 
 /** A sender that nodemailer mails as written, or null: without one it sends as `MAIL FROM:<>`, a bounce (#869). */
 export function readSender(from: string): string | null {
-  const { readable, unread, nobody } = readRecipients(from);
-  return unread.length + nobody.length === 0 && readable.length === 1 ? readable[0] ?? null : null;
+  const [entry, ...others] = new EntryScanner(from).scan();
+  if (entry === undefined || others.length > 0 || entry.open) return null;
+  const mask = entry.mask.trim();
+  const { bracketed, bare } = ONE_SENDER.exec(mask)?.groups ?? {};
+  const address = bracketed ?? bare;
+  if (address === undefined || !WHOLE_ADDRESS.test(address) || LINE_END.test(mask)) return null;
+  return isMailedAsWritten(entry, address) ? entry.text.trim() : null;
 }

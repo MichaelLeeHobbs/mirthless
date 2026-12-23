@@ -180,10 +180,11 @@ describe('an SMTP destination with a recipient that cannot be read as an address
   });
 });
 
-describe('the sender of an SMTP destination (#869)', () => {
+describe('CONN-SMTP-02: the sender of an SMTP destination (#869)', () => {
   it.each([
     ['is no address', 'smtpsender01', 'lab at example.com'],
     ['is the empty sender of a bounce', 'smtpsender02', '<>'],
+    ['has nothing before the @, as an empty variable leaves it', 'smtpsender05', '@example.com'],
     ['is two addresses', 'smtpsender03', 'lab@example.com, icu@example.com'],
   ])('sends nothing, and does not queue, when it %s', async (_what, id, from) => {
     mailServer = await startRefusingSmtpServer();
