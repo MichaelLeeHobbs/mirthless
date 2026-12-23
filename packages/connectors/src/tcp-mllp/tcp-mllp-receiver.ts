@@ -345,7 +345,7 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
     } catch (err) {
       this.logger.error(
         { ...errorInfo(err), messageId: result.value.messageId },
-        'The response cannot be written in the charset of the source; sending an ACK or NAK instead',
+        'The response cannot be written in the charset and the frame of the source; sending an ACK or NAK instead',
       );
       return null;
     }

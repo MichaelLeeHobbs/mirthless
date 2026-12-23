@@ -3,6 +3,7 @@
 // start and end bytes can be set.
 
 import { DEFAULT_MAX_FRAME_BYTES } from '@galvanigraph/core-models';
+import { UnsendableError } from '../base.js';
 import { decodePayload, encodeText, type DecodedPayload } from '../encoding.js';
 
 export interface Framing {
@@ -29,9 +30,21 @@ export function framingFromHex(startHex: string | undefined, endHex: string | un
 
 export { DEFAULT_MAX_FRAME_BYTES };
 
-/** Throws when the charset cannot hold the message. */
+/** A receiver ends the message at the first of them. More of them at the very end take nothing from it. */
+function endsEarly(payload: Buffer, end: Buffer): boolean {
+  let length = payload.length;
+  while (payload.subarray(0, length).subarray(-end.length).equals(end)) length -= end.length;
+  return payload.subarray(0, length).includes(end);
+}
+
+/** Throws when the charset cannot hold the message, or when its receiver would take only a part of it. */
 export function wrapMllp(message: string, charset: BufferEncoding = 'utf-8', framing: Framing = MLLP_FRAMING): Buffer {
-  return frameBytes(encodeText(message, charset), framing);
+  const payload = encodeText(message, charset);
+  if (endsEarly(payload, framing.end)) {
+    const bytes = framing.end.toString('hex').toUpperCase().replace(/..(?=.)/g, '$& ');
+    throw new UnsendableError(`The message holds the bytes that end a frame (${bytes}) before its end, so its receiver would take only a part of it; it was not sent`);
+  }
+  return frameBytes(payload, framing);
 }
 
 export function frameBytes(payload: Buffer, framing: Framing = MLLP_FRAMING): Buffer {
