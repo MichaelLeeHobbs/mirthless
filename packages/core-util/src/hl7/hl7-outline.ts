@@ -36,9 +36,7 @@ export interface Hl7Row {
 
 const NAMEABLE = /^[A-Z][A-Z0-9]{2}$/;
 
-/** `Hl7Message` reads each line that starts with MSH as a header. */
 function segmentName(line: string, fieldSep: string): string {
-  if (line.startsWith('MSH')) return 'MSH';
   const end = line.indexOf(fieldSep);
   return end < 0 ? line : line.slice(0, end);
 }

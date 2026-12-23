@@ -6,7 +6,7 @@ import { numbered, parsePath, type Hl7Path } from './hl7-path.js';
 import { refuseFarPosition } from '../written-position.js';
 import { type SegmentPlace, type SegmentOwner, Hl7Segment, SEGMENT_NAME, checkSegmentName } from './hl7-segment.js';
 import {
-  type SegmentData, asString, deleteAt, numericKeys, parseSegment, readFirst, readRaw, serializeSegment, serializeSubComponents, writeAt,
+  type SegmentData, asString, deleteAt, highestKey, parseSegment, readFirst, readRaw, serializeSegment, serializeSubComponents, writeAt,
 } from './hl7-segment-data.js';
 
 export interface Hl7ParseOptions {
@@ -114,10 +114,10 @@ export class Hl7Message {
 
   /** The value in each repetition of a field. */
   private valuesOf(segment: SegmentData, field: number, p: Hl7Path): ReadonlyArray<string | undefined> {
-    if (field > numericKeys(segment).reduce((max, key) => Math.max(max, key), 0)) return [];
+    if (field > highestKey(segment)) return [];
     const repetitions = (segment[String(field)] ?? {}) as Record<string, Record<string, Record<string, string>>>;
     if (p.segment === 'MSH' && field <= 2) return [asString(repetitions)];
-    const count = numericKeys(repetitions).reduce((max, key) => Math.max(max, key), 1);
+    const count = Math.max(1, highestKey(repetitions));
     return Array.from({ length: count }, (_, at) => at + 1).map((key) => {
       const component = repetitions[String(key)]?.[String(p.component ?? 1)];
       if (!component) return undefined;
