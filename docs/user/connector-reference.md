@@ -333,7 +333,7 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 
 ### FILE: what it does
 
-The source polls a local directory for files that match a glob, reads each one as a message, and then deletes, moves or leaves it. A file is read whole, and takes two to three times its size in memory while it is. The destination writes each message to a file in a local directory.
+The source polls a local directory for files that match a glob, reads each one as a message, and then deletes, moves or leaves it. A file is read whole, and takes two to three times its size in memory while it is, up to twice its size of that in the heap of Node on versions before 24.20 (D-659). The destination writes each message to a file in a local directory.
 
 Only paths the server process can open are reachable: the local disk and anything the operating system has mounted. There is no FTP, SMB, S3 or WebDAV. For SFTP use the [SFTP](#sftp) connector.
 

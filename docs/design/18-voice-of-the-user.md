@@ -61,7 +61,7 @@ The ranking measures demand only. This order also weighs what is missing here, w
 | 12 | FHIR1 FHIR source, bundles, validation [10], FHIR2 v2-to-FHIR maps [69] | A strategic opening: maintained, overridable maps that produce valid resources (B7). | #349; FHIR2 none |
 | 13 | Migration blockers: CON8 database vendors [42], CON6 file schemes [33], DT5 X12 [27], CON9 SOAP [87] | Already ranked in docs 12, 13 and 17. MySQL (D-259) and reading X12 (D-258) have shipped. X12 doubles as a differentiator. | none; ROADMAP [1], [2], [6], N1 |
 | 14 | MSG1 search [25], MSG2 metadata search [56], MSG4 retention and archive [24] | N4, N5, N8. | none; ROADMAP N4, N5, N8 |
-| 15 | PERF1 throughput and memory [5] | Worker threads (D-212) and streaming large payloads. Keep publishing the soak baseline. | #348, #192, #257 |
+| 15 | PERF1 throughput and memory [5] | Worker threads (D-212). Keep publishing the soak baseline. A batch is split one message at a time (D-659). | #348, #257 |
 | 16 | DOC1 docs [32], DOC3 recipes [121], UI13 generated channel docs [85], UI3 onboarding [34] | The Mirth wiki vanished. Example-channel repos (connect-examples, 114 stars) are among the most-starred community projects. | DOC1 in part #193, #340, #347; the rest none |
 | 17 | API1 generated client SDKs [14], AI2 MCP server [113], AI1 AI-assisted mapping [71] | The OpenAPI description covers 33 paths of about 165 routes, so it has to be completed first. AI suggestions must be reviewable and tested (AI4). | #347; AI1, AI2 none |
 | 18 | CON10 Kafka and AMQP [38], CON12 DICOM worklist, Q/R and TLS [17] | Kafka and AMQP connectors have shipped (D-261, D-265, D-266). | #353, #151, #350 |
