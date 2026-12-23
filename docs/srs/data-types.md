@@ -71,12 +71,12 @@ How message content in each format is read, shown to scripts, changed, written, 
 | DATA-BAT-01 | With batch processing on, the system shall turn an HL7 v2 batch into one message per MSH, in file order, dropping only the FHS, BHS, BTS and FTS segments, and shall refuse the whole batch when any other segment comes before the first MSH. | P1 | Test | Proposed |
 | DATA-BAT-02 | The system shall process every message of a batch even when one fails, and shall then report an error, never a success, to the batch's source. | P1 | Test | Proposed |
 | DATA-BAT-03 | With batch processing on, the system shall turn delimited text into one message per row and an X12 interchange into one message per transaction set, each keeping its envelope's identifiers readable; on a data type it cannot split, the channel shall refuse to deploy. | P2 | Test | Proposed |
-| DATA-BAT-04 | The memory the system uses to read an HL7 v2 batch file should depend on the largest message in it and not on the size of the file, while messages keep file order and a failure partway leaves a record of which messages were processed. | P3 | Analysis | Proposed |
+| DATA-BAT-04 | Splitting an HL7 v2 batch whose messages are processed one at a time shall take memory that depends on its largest message and not on the size of the batch, beside the text of the batch itself. | P3 | Test | Proposed |
 
 - DATA-BAT-01: source: docs/user/capabilities.md "Split an HL7 v2 batch into messages" (Yes); D-254. The refusal is in the splitter's tests.
 - DATA-BAT-02: source: D-254. Conflict: docs/design/02-engine.md "Batch response aggregation" answers with the last or first failed message's response, or an HL7 batch acknowledgement; D-254 (later) kept.
 - DATA-BAT-03: source: docs/progress/ROADMAP.md S19 ("Process Batch per row", not yet) and S20 ("X12 batch splitting", not yet); docs/design/17-remaining-migration-gaps.md (option 1, one row one message); D-254 (batch on another data type refuses to deploy). The X12 unit, one transaction set, is assumed.
-- DATA-BAT-04: source: #192 (parked until peak memory is measured and a target set).
+- DATA-BAT-04: source: #192, measured and built in D-659, which also says why the file is still read whole. What a failure partway leaves is PIPE-BAT-03 (#921).
 
 ## XML and JSON (DOC)
 

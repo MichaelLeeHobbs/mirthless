@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { ConnectionPool } from '../../../index.js';
-import { gate, losingOneAnswer, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
+import { gate, losingOneAnswer, openGates, pollAfterLoss, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeDb, requireDb } from './gates.js';
 
 const TABLE = 'itest_db_source';
@@ -459,15 +459,14 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
     ])('sends a row again that was put back after a commit whose answer was lost, for %s (#849)', async (_what, selectQuery) => {
       await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, taken boolean, done boolean NOT NULL DEFAULT false)`);
       await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
-      const source = await start({ selectQuery, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, undefined, losingOneAnswer(new ConnectionPool()));
-      await expect.poll(doneIds).toEqual([1, 2]);
-      // Read by the poll after the one at once, which forgets what the first sent.
-      await sql(`INSERT INTO ${TABLE} (id) VALUES (3)`);
-      await expect.poll(doneIds).toEqual([1, 2, 3]);
+      const pool = losingOneAnswer(new ConnectionPool());
+      const nextPoll = pollAfterLoss(pool);
+      const source = await start({ selectQuery, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, undefined, pool);
+      await nextPoll();
       await sql(`UPDATE ${TABLE} SET done = false WHERE id = 1`);
-      await expect.poll(doneIds).toEqual([1, 2, 3]);
+      await expect.poll(doneIds).toEqual([1, 2]);
 
-      expect(source.rows.map((row) => row['id'])).toEqual([1, 2, 3, 1]);
+      expect(source.rows.map((row) => row['id'])).toEqual([1, 2, 1]);
       expect(source.log.errors.map(({ msg }) => msg)).toEqual(['Database poll transaction failed']);
     });
 

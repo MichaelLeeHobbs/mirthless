@@ -148,7 +148,7 @@ describe('MessageProcessor', () => {
   it.each([
     ['its own script time limit', { scriptTimeoutMs: 1_234 }, 1_234],
     ['no script time limit', {}, DEFAULT_EXECUTION_OPTIONS.timeout],
-  ])('runs a script as its channel, with %s, so the watchdog knows whose it is', async (_name, overrides, timeout) => {
+  ])('runs a script as its channel, with %s, so that the pool of processes knows whose it is', async (_name, overrides, timeout) => {
     const execute = vi.spyOn(sandbox, 'execute');
     const config = makeConfig({ scripts: { sourceFilter: { code: 'return true;' } }, ...overrides });
     const processor = new MessageProcessor(sandbox, makeStore(), makeSendFn(), config, DEFAULT_EXECUTION_OPTIONS);
