@@ -99,7 +99,7 @@ describeIntegration('the schedule of the data pruner (real Postgres and job queu
     ['prunes while the pruner is on', 'true', 1],
     ['prunes nothing once it is off, also from a schedule that is still there', 'false', 0],
   ])('a job of it %s', async (_what, enabled, runs) => {
-    const pruned = { channelsPruned: 0, totalDeleted: 0, failedChannelIds: [], leftoverRowsDeleted: 0, leftoverRowsComplete: true, expiredRecordsDeleted: 0, expiredRecordsComplete: true, expiredRecordsFailed: false };
+    const pruned = { channelsPruned: 0, totalDeleted: 0, failedChannelIds: [], leftoverRowsDeleted: 0, leftoverRowsComplete: true };
     const pruneAll = vi.spyOn(mods.DataPrunerService, 'pruneAll').mockResolvedValue({ ok: true, value: pruned, error: null });
     await mods.pool.query("UPDATE system_settings SET value = $1 WHERE key = 'pruner.enabled'", [enabled]);
 

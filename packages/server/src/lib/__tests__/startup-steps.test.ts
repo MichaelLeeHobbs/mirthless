@@ -20,7 +20,7 @@ interface Harness {
   readonly emitEvent: ReturnType<typeof vi.fn>;
 }
 
-function harness(overrides: Partial<Pick<StartupDeps, 'startQueue' | 'startPrunerScheduler' | 'applySettings' | 'redeployChannels' | 'ensureAuditPartitions'>> = {}): Harness {
+function harness(overrides: Partial<Pick<StartupDeps, 'startQueue' | 'startPrunerScheduler' | 'applySettings' | 'redeployChannels' | 'ensureAuditPartitions' | 'deleteExpiredRecords'>> = {}): Harness {
   const status = new StartupStatus();
   const logError = vi.fn();
   const logWarn = vi.fn();
@@ -33,6 +33,7 @@ function harness(overrides: Partial<Pick<StartupDeps, 'startQueue' | 'startPrune
     applySettings: vi.fn(async () => undefined),
     redeployChannels: vi.fn(async () => OK),
     ensureAuditPartitions: vi.fn(async () => OK),
+    deleteExpiredRecords: vi.fn(async () => OK),
     ...overrides,
   };
   return { deps, status, logError, logWarn, emitEvent };
@@ -125,6 +126,17 @@ describe('runStartupSteps', () => {
     expect(h.deps.redeployChannels).toHaveBeenCalledOnce();
     expect(h.deps.startPrunerScheduler).toHaveBeenCalledOnce();
     expect(h.status.failed().map((f) => f.step)).toEqual([STARTUP_STEP.AUDIT_PARTITIONS]);
+  });
+
+  it('deletes expired collection records also when the queue and the pruner do not start, and reports it alone when it fails (D-499)', async () => {
+    const noQueue = harness({ startQueue: vi.fn(async () => failed('pg-boss')) });
+    await runStartupSteps(noQueue.deps);
+    expect(noQueue.deps.deleteExpiredRecords).toHaveBeenCalledOnce();
+
+    const h = harness({ deleteExpiredRecords: vi.fn(async () => failed('db down')) });
+    await runStartupSteps(h.deps);
+    expect(h.deps.redeployChannels).toHaveBeenCalledOnce();
+    expect(h.status.failed().map((f) => f.step)).toEqual([STARTUP_STEP.EXPIRED_RECORDS]);
   });
 
   it('reruns a step later: a failure is reported, and a success clears it', async () => {

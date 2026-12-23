@@ -161,7 +161,7 @@ describe('PrunerSchedulerService', () => {
   });
 
   describe('a scheduled run', () => {
-    const pruned = { channelsPruned: 1, totalDeleted: 2, failedChannelIds: [], leftoverRowsDeleted: 0, leftoverRowsComplete: true, expiredRecordsDeleted: 5, expiredRecordsComplete: true, expiredRecordsFailed: false };
+    const pruned = { channelsPruned: 1, totalDeleted: 2, failedChannelIds: [], leftoverRowsDeleted: 0, leftoverRowsComplete: true };
 
     async function run(atTheRun: Readonly<Record<string, string | Error>> = { 'pruner.enabled': 'true' }): Promise<unknown> {
       mockStored({ 'pruner.enabled': 'true' });
@@ -196,34 +196,31 @@ describe('PrunerSchedulerService', () => {
       expect(await run({ 'pruner.enabled': 'true', 'pruner.cron_expression': new Error('connection refused') })).toMatchObject({ failed: false, totalDeleted: 2 });
     });
 
-    it('keeps how many messages and expired records it deleted', async () => {
+    it('keeps how many messages it deleted', async () => {
       mockPruneAll.mockResolvedValue(okResult(pruned));
 
-      expect(await run()).toMatchObject({ failed: false, channelsPruned: 1, totalDeleted: 2, expiredRecordsDeleted: 5 });
+      expect(await run()).toMatchObject({ failed: false, channelsPruned: 1, totalDeleted: 2 });
     });
 
-    it('keeps what it did not get to and what failed', async () => {
-      mockPruneAll.mockResolvedValue(okResult({ ...pruned, failedChannelIds: ['c1'], expiredRecordsComplete: false, expiredRecordsFailed: true }));
+    it('keeps which channels failed', async () => {
+      mockPruneAll.mockResolvedValue(okResult({ ...pruned, failedChannelIds: ['c1'] }));
 
-      expect(await run()).toMatchObject({ failed: false, failedChannelIds: ['c1'], expiredRecordsComplete: false, expiredRecordsFailed: true });
+      expect(await run()).toMatchObject({ failed: false, failedChannelIds: ['c1'] });
     });
 
     it('is kept as failed when nothing could be pruned', async () => {
       mockPruneAll.mockResolvedValue(errResult(new Error('db down')));
 
-      expect(await run()).toMatchObject({ failed: true, totalDeleted: 0, expiredRecordsDeleted: 0 });
+      expect(await run()).toMatchObject({ failed: true, totalDeleted: 0 });
     });
 
-    it.each([
-      ['a channel', { failedChannelIds: ['c1'] }],
-      ['the expired records', { expiredRecordsFailed: true }],
-    ])('is an error in the log when %s could not be pruned', async (_what, failure) => {
+    it('is an error in the log when a channel could not be pruned', async () => {
       const logger = (await import('../../lib/logger.js')).default;
-      mockPruneAll.mockResolvedValue(okResult({ ...pruned, ...failure }));
+      mockPruneAll.mockResolvedValue(okResult({ ...pruned, failedChannelIds: ['c1'] }));
 
       await run();
 
-      expect(logger.error).toHaveBeenCalledWith({ result: expect.objectContaining(failure) as unknown }, expect.stringContaining('not everything'));
+      expect(logger.error).toHaveBeenCalledWith({ result: expect.objectContaining({ failedChannelIds: ['c1'] }) as unknown }, expect.stringContaining('not everything'));
     });
   });
 
