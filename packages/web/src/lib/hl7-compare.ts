@@ -1,5 +1,5 @@
-import { outlineHl7, unescapeValue, type Hl7Encoding, type Hl7OutlineSegment } from '@galvanigraph/core-util';
-import { isHl7, namedRows, segmentTitle, type NamedRow } from './hl7-view.js';
+import { isSameEncoding, outlineHl7, type Hl7Encoding, type Hl7OutlineSegment } from '@galvanigraph/core-util';
+import { isHl7, namedRows, readingOf, readText, segmentTitle, type Hl7Reading, type NamedRow } from './hl7-view.js';
 
 export interface Hl7Change {
   /** In the later text, or in the earlier one for what only that has. Null for a line that no path can name. */
@@ -13,7 +13,7 @@ export interface Hl7Change {
 }
 
 interface Side {
-  readonly encoding: Hl7Encoding;
+  readonly reading: Hl7Reading;
   readonly segments: readonly Hl7OutlineSegment[];
 }
 
@@ -22,7 +22,9 @@ function sideOf(content: string): Side | null {
   if (!isHl7(content)) return null;
   const { envelope, messages } = outlineHl7(content);
   const message = messages[0];
-  return message?.encoding && messages.length === 1 && envelope.length === 0 ? { encoding: message.encoding, segments: message.segments } : null;
+  if (message === undefined || messages.length > 1 || envelope.length > 0) return null;
+  const reading = readingOf(message, false);
+  return reading === null ? null : { reading, segments: message.segments };
 }
 
 interface Candidate {
@@ -89,20 +91,58 @@ function pairUp(before: readonly Candidate[], after: readonly Candidate[]): Pair
   return pairs;
 }
 
-/** Pairs to weigh in a tenth of a second or so. */
+/** Where a segment stands in the earlier text and in the later one. */
+type Spot = readonly [before: number, after: number];
+
+function textsOnce(segments: readonly Hl7OutlineSegment[]): ReadonlyMap<string, number | null> {
+  const places = new Map<string, number | null>();
+  segments.forEach(({ text }, i) => places.set(text, places.has(text) ? null : i));
+  return places;
+}
+
+/** The segments that stand once in each text, or the most of them that are in one order in both. */
+function anchorsOf(before: readonly Hl7OutlineSegment[], after: readonly Hl7OutlineSegment[]): Spot[] {
+  interface Chain { readonly spot: Spot; readonly previous: Chain | null }
+  const later = textsOnce(after);
+  // For each length, the chain that ends the earliest in the later text.
+  const chains: Chain[] = [];
+  for (const [text, i] of textsOnce(before)) {
+    const j = later.get(text) ?? null;
+    if (i === null || j === null) continue;
+    let low = 0;
+    let high = chains.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (chains[middle]!.spot[1] < j) low = middle + 1;
+      else high = middle;
+    }
+    chains[low] = { spot: [i, j], previous: chains[low - 1] ?? null };
+  }
+  const anchors: Spot[] = [];
+  for (let chain = chains.at(-1) ?? null; chain !== null; chain = chain.previous) anchors.push(chain.spot);
+  return anchors.reverse();
+}
+
+/** Pairs to weigh in about a second, when each segment has 40 fields. */
 const MAX_PAIRS = 1_000_000;
 
-/** The segments that differ, those of one kind beside each other. Null when there are too many to weigh. */
-function differingSegments(before: Side, after: Side): Pair[] | null {
+/** Every segment of both, with the one it is compared with. Null when there are too many to weigh. */
+function pairSegments(before: Side, after: Side): Pair[] | null {
   const [a, b] = [before.segments, after.segments];
-  const isSame = (left: Hl7OutlineSegment | undefined, right: Hl7OutlineSegment | undefined): boolean => left !== undefined && left.text === right?.text;
-  let start = 0;
-  while (isSame(a[start], b[start])) start += 1;
-  let end = 0;
-  while (end < Math.min(a.length, b.length) - start && isSame(a[a.length - 1 - end], b[b.length - 1 - end])) end += 1;
-  const [left, right] = [a.slice(start, a.length - end), b.slice(start, b.length - end)];
-  if (left.length * right.length > MAX_PAIRS) return null;
-  return pairUp(candidatesOf(left, before.encoding), candidatesOf(right, after.encoding));
+  const pairs: Pair[] = [];
+  let [i, j, weighed] = [0, 0, 0];
+  for (const [nextI, nextJ] of [...anchorsOf(a, b), [a.length, b.length] as const]) {
+    while (i < nextI && j < nextJ && a[i]!.text === b[j]!.text) pairs.push([a[i++]!, b[j++]!]);
+    let end = 0;
+    while (end < Math.min(nextI - i, nextJ - j) && a[nextI - 1 - end]!.text === b[nextJ - 1 - end]!.text) end += 1;
+    const [left, right] = [a.slice(i, nextI - end), b.slice(j, nextJ - end)];
+    weighed += left.length * right.length;
+    if (weighed > MAX_PAIRS) return null;
+    for (const pair of pairUp(candidatesOf(left, before.reading.encoding), candidatesOf(right, after.reading.encoding))) pairs.push(pair);
+    for (; end > 0; end -= 1) pairs.push([a[nextI - end]!, b[nextJ - end]!]);
+    [i, j] = [nextI, nextJ];
+  }
+  return pairs;
 }
 
 type Place = readonly [field: number, repetition: number, component: number, subComponent: number];
@@ -115,14 +155,13 @@ const inOrder = (a: Place, b: Place): number => a.map((part, i) => part - b[i]!)
 const valuesOf = (segment: Hl7OutlineSegment, encoding: Hl7Encoding): ReadonlyMap<string, NamedRow> =>
   new Map(namedRows(segment, encoding).filter((row) => !row.whole).map((row) => [placeOf(row).join(), row]));
 
-function changedValues(before: Hl7OutlineSegment, after: Hl7OutlineSegment, encodings: readonly [Hl7Encoding, Hl7Encoding]): Hl7Change[] {
-  const [left, right] = [valuesOf(before, encodings[0]), valuesOf(after, encodings[1])];
-  const [a, b] = encodings;
-  const isOneEncoding = a.fieldSep === b.fieldSep && a.componentSep === b.componentSep && a.repetitionSep === b.repetitionSep
-    && a.escapeChar === b.escapeChar && a.subComponentSep === b.subComponentSep;
+function changedValues(before: Hl7OutlineSegment, after: Hl7OutlineSegment, [a, b]: readonly [Hl7Reading, Hl7Reading]): Hl7Change[] {
+  const isOneEncoding = isSameEncoding(a.encoding, b.encoding);
+  if (isOneEncoding && before.text === after.text && before.path === after.path) return [];
+  const [left, right] = [valuesOf(before, a.encoding), valuesOf(after, b.encoding)];
   // MSH-1 and MSH-2 are the separators themselves.
-  const read = (row: NamedRow | undefined, encoding: Hl7Encoding): string =>
-    (row === undefined || isOneEncoding || (after.name === 'MSH' && row.field <= 2) ? row?.value ?? '' : unescapeValue(row.value, encoding));
+  const read = (row: NamedRow | undefined, reading: Hl7Reading): string =>
+    (row === undefined || isOneEncoding || (after.name === 'MSH' && row.field <= 2) ? row?.value ?? '' : readText(row.value, reading));
   const changes: { readonly place: Place; readonly change: Hl7Change }[] = [];
   for (const key of new Set([...left.keys(), ...right.keys()])) {
     const [old, now] = [left.get(key), right.get(key)];
@@ -142,10 +181,10 @@ function changedValues(before: Hl7OutlineSegment, after: Hl7OutlineSegment, enco
  */
 export function compareHl7(before: string, after: string): readonly Hl7Change[] | null {
   const [left, right] = [sideOf(before), sideOf(after)];
-  const pairs = left === null || right === null ? null : differingSegments(left, right);
+  const pairs = left === null || right === null ? null : pairSegments(left, right);
   if (pairs === null) return null;
   return pairs.flatMap(([old, now]) => {
-    if (old?.path && now?.path) return changedValues(old, now, [left!.encoding, right!.encoding]);
+    if (old?.path && now?.path) return changedValues(old, now, [left!.reading, right!.reading]);
     if (old !== null && now !== null) return [];
     const { path, name } = (now ?? old)!;
     return [{ path, was: null, name: path === null ? '' : segmentTitle(name), before: old?.text ?? null, after: now?.text ?? null }];

@@ -57,6 +57,21 @@ describe('MSG-SRCH-12: two HL7 messages compared by path', () => {
     expect(changes(message('NTE|1||a \\T\\ b^c'), other)).toEqual([['MSH.1', '|', '$'], ['MSH.2', '^~\\&', '*!?%']]);
   });
 
+  it('says what other separators change in a segment whose text is the same', () => {
+    const other = `${MSH.replace('^~\\&', '*~\\&')}\rPID|1||4711||DOE^JANE`;
+    expect(changes(message('PID|1||4711||DOE^JANE'), other)).toEqual([
+      ['MSH.2', '^~\\&', '*~\\&'], ['MSH.9.1', 'ORU', 'ORU^R01'], ['MSH.9.2', 'R01', ''], ['PID.5.1', 'DOE', 'DOE^JANE'], ['PID.5.2', 'JANE', ''],
+    ]);
+  });
+
+  it('reads hex escapes by the charset of their own message when the separators differ', () => {
+    const utf8 = `${MSH}||||||UNICODE UTF-8\rPID|1||||Jos\\XC3A9\\`;
+    const other = (name: string): string => `MSH$*!?%$LAB$NORTH$EHR$HOSP$20260228140000$$ORU*R01$MSG1$P$2.5$$$$$$UNICODE UTF-8\rPID$1$$$$${name}`;
+    const names = (after: string): unknown => compareHl7(utf8, after)?.filter((c) => c.path?.startsWith('PID')).map((c) => [c.path, c.after]);
+    expect(names(other('José'))).toEqual([]);
+    expect(names(other('JosÃ©'))).toEqual([['PID.5', 'JosÃ©']]);
+  });
+
   it('shows an escape sequence that was written another way, though it reads the same', () => {
     expect(changes(message('NTE|1||a\\X26\\b'), message('NTE|1||a\\T\\b'))).toEqual([['NTE.3', 'a\\X26\\b', 'a\\T\\b']]);
   });
@@ -82,6 +97,19 @@ describe('MSG-SRCH-12: two HL7 messages compared by path', () => {
       expect(changes(message(), other), other).toBeNull();
       expect(changes(other, message()), other).toBeNull();
     }
+  });
+
+  it('compares a long result of which the first and the last segment changed', () => {
+    const results = Array.from({ length: 5_000 }, (_, i) => `OBX|${String(i + 1)}|NM|C${String(i)}||${String(i)}|mg`);
+    const after = [...results.slice(0, 2_000), ...results.slice(2_001, -1), 'OBX|5000|NM|C4999||new|mg'];
+    expect(changes(message(...results), message(...after).replace('NORTH', 'SOUTH'))).toEqual([
+      ['MSH.4', 'NORTH', 'SOUTH'], ['OBX[2001]', 'OBX|2001|NM|C2000||2000|mg', null], ['OBX[4999].5', '4999', 'new'],
+    ]);
+  });
+
+  it('shows a segment that was moved past others as added in one place and removed in the other', () => {
+    const [a, b, c] = ['NTE|1||a', 'NTE|2||b', 'NTE|3||c'];
+    expect(changes(message(a!, b!, c!), message(c!, a!, b!))).toEqual([['NTE[1]', null, c], ['NTE[3]', c, null]]);
   });
 
   it('compares 1,000 changed segments in under two seconds, and refuses more', () => {

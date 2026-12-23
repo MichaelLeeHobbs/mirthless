@@ -323,7 +323,7 @@ Of 33 segments, the viewer shows the names of the fields. Others, such as ERR, G
 
 Open a message in the message browser, choose one stage, and under **Compare with** another one, of the same connector or of another: **Source: Raw** with **Lab: Sent**, for example. Two HL7 messages are compared by path. Each value that differs has a line with its path and both values, as they are encoded, and a segment that only one of them has is one line. A value that is missing counts as an empty one. **Text** shows the two texts beside each other, as it does for JSON, XML and anything else.
 
-The choice stays while you go to another destination or message, so you can look at what each was sent.
+Both choices stay while you go to another destination or message, so you can look at what each was sent.
 
 ### Find messages by a value of their own
 

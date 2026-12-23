@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within, type RenderResult } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@mui/material/styles';
 import { lightTheme } from '../../../styles/theme.js';
 
 type Content = Readonly<Record<string, string>>;
 let stored: readonly Content[] = [];
+let isLoading = false;
 const NAMES = ['Source', 'Lab', 'Ward'];
 vi.mock('../../../hooks/use-messages.js', () => ({
   useMessageDetail: () => ({
@@ -14,7 +15,7 @@ vi.mock('../../../hooks/use-messages.js', () => ({
       messageId: 7, receivedAt: '2026-11-25T10:00:00Z', processedAt: null, processed: true,
       connectors: stored.map((content, i) => ({ metaDataId: i, connectorName: NAMES[i], status: 'SENT', sendAttempts: 0, content })),
     },
-    isLoading: false, error: null,
+    isLoading, error: null,
   }),
   useDeleteMessage: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -28,15 +29,16 @@ vi.mock('../../editors/CodeDiffEditor.js', () => ({
 const { MessageDetailPanel } = await import('../MessageDetail.js');
 
 const client = new QueryClient();
-const panel = (): ReactElement => (
+let view: RenderResult;
+const panel = (messageId = 7): ReactElement => (
   <QueryClientProvider client={client}>
-    <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={7} channelDeleted={false} /></ThemeProvider>
+    <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={messageId} channelDeleted={false} /></ThemeProvider>
   </QueryClientProvider>
 );
 
 function open(...connectors: readonly Content[]): void {
   stored = connectors;
-  render(panel());
+  view = render(panel());
 }
 
 const tab = (name: string): void => { fireEvent.click(screen.getByRole('tab', { name })); };
@@ -89,6 +91,23 @@ describe('MSG-SRCH-12: two stored stages of a message', () => {
     expect(screen.getByRole('group', { name: 'HL7 fields' })).toBeTruthy();
   });
 
+  it('stay chosen while another message loads', () => {
+    open({ raw: RAW, transformed: SENT });
+    tab('Transformed');
+    compareWith('Source: Raw');
+
+    isLoading = true;
+    view.rerender(panel(8));
+    expect(screen.queryByRole('tab', { name: 'Transformed' })).toBeNull();
+    isLoading = false;
+    stored = [{ raw: RAW, transformed: SENT.replace('JOAN', 'JO') }];
+    view.rerender(panel(8));
+
+    expect(screen.getByRole('tab', { name: 'Transformed' }).getAttribute('aria-selected')).toBe('true');
+    expect(menu().textContent).toContain('Source: Raw');
+    expect(marked()).toEqual(['ANE', 'O']);
+  });
+
   it('are offered only when there are two, and never the text of an error', () => {
     open({ raw: RAW, error: 'refused', processingError: 'late' });
     expect(screen.queryByRole('combobox', { name: 'Compare with' })).toBeNull();
@@ -112,6 +131,14 @@ describe('MSG-SRCH-12: two stored stages of a message', () => {
     const cell = rows()[1]![1]!;
     expect(cell).toContain('4,880 characters that are the same');
     expect(cell.length).toBeLessThan(500);
+  });
+
+  it('never cut a character in half where the same text is left out', () => {
+    const many = String.fromCodePoint(0x1F489).repeat(200);
+    const value = (middle: string): string => `${MSH}\rOBX|1|TX|N||${many}x${middle}y${many}`;
+    open({ raw: value('1'), sent: value('2') });
+    compareWith('Source: Sent');
+    expect(rows()[1]![1]).not.toMatch(/\p{Cs}/u);
   });
 
   it('say that fields are the same when only the writing differs, or when nothing does', () => {
@@ -153,6 +180,23 @@ describe('MSG-SRCH-12: two stages compared as text', () => {
 
     expect(await diff()).toBe('Source: Raw\n{\n  "mrn": 12345678901234567890\n}\nSource: Transformed\n<a>\n<b>1</b>\n</a>');
     expect(screen.queryByRole('button', { name: 'Fields' })).toBeNull();
+  });
+
+  it('say so when one has the sign that stands here for the character of the other', () => {
+    open({ raw: `a${String.fromCharCode(1)}b`, sent: `a${String.fromCharCode(0x2401)}b` });
+    compareWith('Source: Sent');
+    expect(screen.getByRole('status').textContent).toContain('differ only in characters that are not seen');
+  });
+
+  it('say when a line is too long for the editor', async () => {
+    open({ raw: 'x'.repeat(10_001), transformed: 'x'.repeat(10_000), sent: 'y' });
+    compareWith('Source: Transformed');
+    await diff();
+    expect(screen.getByText(/only the start is shown/)).toBeTruthy();
+    tab('Transformed');
+    compareWith('Source: Sent');
+    await diff();
+    expect(screen.queryByText(/only the start is shown/)).toBeNull();
   });
 
   it('are a batch, which says why it is not compared by field', async () => {

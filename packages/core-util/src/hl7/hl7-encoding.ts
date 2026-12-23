@@ -50,6 +50,11 @@ export function encodingCharsString(enc: Hl7Encoding): string {
   return `${enc.componentSep}${enc.repetitionSep}${enc.escapeChar}${sub}`;
 }
 
+/** Whether a segment of one message can be read, or stand, in the other as it is written. */
+export function isSameEncoding(a: Hl7Encoding, b: Hl7Encoding): boolean {
+  return a.fieldSep === b.fieldSep && encodingCharsString(a) === encodingCharsString(b);
+}
+
 export function escapeRegex(char: string): string {
   return char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

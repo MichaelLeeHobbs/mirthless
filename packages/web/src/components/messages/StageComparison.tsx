@@ -13,7 +13,7 @@ import { splitAtDifference, type SplitText } from '../../lib/text-difference.js'
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 import { LoadingBlock } from '../common/states/LoadingState.js';
 import { Hl7ViewToggle, type Hl7View } from './Hl7Content.js';
-import { LongText } from './LongText.js';
+import { cut, LongText } from './LongText.js';
 
 // The editor is large, and most readers of a message never compare a text.
 const CodeDiffEditor = lazy(async () => ({ default: (await import('../editors/CodeDiffEditor.js')).CodeDiffEditor }));
@@ -35,14 +35,16 @@ const CONTEXT = 120;
 
 const leftOut = (length: number): ReactNode => <span className="quiet">{` … ${length.toLocaleString('en-US')} characters that are the same … `}</span>;
 
+const endOf = (text: string): string => text.slice(/^[\uDC00-\uDFFF]/.test(text.slice(-CONTEXT)) ? -CONTEXT - 1 : -CONTEXT);
+
 function Value({ text }: { readonly text: SplitText }): ReactNode {
   const { start, differs, end } = text;
   if (start + differs + end === '') return <span className="quiet">empty</span>;
   return (
     <>
-      {start.length > CONTEXT * 2 ? <>{leftOut(start.length - CONTEXT)}{readable(start.slice(-CONTEXT))}</> : readable(start)}
+      {start.length > CONTEXT * 2 ? <>{leftOut(start.length - CONTEXT)}{readable(endOf(start))}</> : readable(start)}
       {differs === '' ? null : <mark><LongText text={differs} show={readable} /></mark>}
-      {end.length > CONTEXT * 2 ? <>{readable(end.slice(0, CONTEXT))}{leftOut(end.length - CONTEXT)}</> : readable(end)}
+      {end.length > CONTEXT * 2 ? <>{readable(cut(end, CONTEXT))}{leftOut(end.length - CONTEXT)}</> : readable(end)}
     </>
   );
 }
@@ -118,20 +120,29 @@ function FieldChanges({ changes, before, after }: Compared & { readonly changes:
   );
 }
 
-/** XML is mostly stored as one line, of which the editor shows only the first 10,000 characters. */
-const inLines = (text: string): string => readable(text.trimStart().startsWith('<') ? text.replaceAll('><', '>\n<') : laidOut(text));
+/** Of a longer line, the editor shows only the start. */
+const EDITOR_LINE = 10_000;
+
+/** XML is mostly stored as one line. */
+const inLines = (text: string): string => toLf(text.trimStart().startsWith('<') ? text.replaceAll('><', '>\n<') : laidOut(text));
+
+/** Why two texts have no difference to show, or null when they have one. */
+function whyAlike(before: string, after: string): string | null {
+  if (before === after) return 'The two are the same, character for character.';
+  const [old, now] = [inLines(before), inLines(after)];
+  if (old === now) return 'The two differ only in line ends or in the spacing of their layout.';
+  return showControls(old) === showControls(now) ? 'The two differ only in characters that are not seen: one has such a character where the other has the sign that stands for it here.' : null;
+}
 
 function TextChanges({ before, after }: Compared): ReactNode {
-  const [old, now] = useMemo(() => [inLines(before.content), inLines(after.content)], [before.content, after.content]);
-  if (old === now) {
-    return (
-      <Typography role="status" variant="body2">
-        {before.content === after.content ? 'The two are the same, character for character.' : 'The two differ only in line ends or in the spacing of their layout.'}
-      </Typography>
-    );
-  }
+  const old = useMemo(() => showControls(inLines(before.content)), [before.content]);
+  const now = useMemo(() => showControls(inLines(after.content)), [after.content]);
+  const alike = useMemo(() => whyAlike(before.content, after.content), [before.content, after.content]);
+  if (alike !== null) return <Typography role="status" variant="body2">{alike}</Typography>;
+  const isCut = [old, now].some((text) => text.split('\n').some((line) => line.length > EDITOR_LINE));
   return (
     <Suspense fallback={<LoadingBlock />}>
+      {isCut ? <Typography variant="body2" sx={{ mb: 1 }}>Of a line with more than 10,000 characters, only the start is shown. A change after that is counted but not seen.</Typography> : null}
       <CodeDiffEditor label={`${before.label} compared with ${after.label}`} originalLabel={before.label} modifiedLabel={after.label}
         original={old} modified={now} language={isHl7(before.content) && isHl7(after.content) ? 'hl7' : 'plaintext'} height="50vh" />
     </Suspense>
@@ -151,7 +162,7 @@ export function StageComparison({ before, after, view, onViewChange }: StageComp
       {changes === null ? null : <Box sx={{ mb: 1 }}><Hl7ViewToggle view={view} onViewChange={onViewChange} /></Box>}
       {changes === null && isHl7(before.content) && isHl7(after.content) ? (
         <Alert severity="info" sx={{ mb: 1 }}>
-          Compared as text. A batch, a message whose fields cannot be told apart, or more than about 1,000 changed segments cannot be compared field by field.
+          Compared as text. A batch, a message whose fields cannot be told apart, or one with too many changed segments cannot be compared field by field.
         </Alert>
       ) : null}
       {changes !== null && view.as === 'fields'

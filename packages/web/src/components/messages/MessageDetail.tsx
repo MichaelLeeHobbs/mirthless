@@ -70,7 +70,7 @@ interface Stage extends ComparedStage {
 
 const stageId = ({ metaDataId }: ConnectorDetail, key: StageKey): string => `${String(metaDataId)} ${key}`;
 
-/** What is stored of the message itself, in the order it was made. */
+/** What is stored of the message itself: the source's stages, then those of each destination. */
 function messageStages(connectors: readonly ConnectorDetail[]): Stage[] {
   return connectors.flatMap((c) => CONTENT_TABS.flatMap(({ key, label }) => {
     const content = c.content[key];
@@ -99,16 +99,17 @@ function CompareWith({ stages, shownId, value, onChange }: CompareWithProps): Re
 interface ConnectorContentTabsProps {
   readonly connector: ConnectorDetail;
   readonly stages: readonly Stage[];
-  /** Kept by the caller, so that it goes along to the next connector or message. */
+  /** This and `comparedId` are kept by the caller, so that they go along to the next message: this unmounts while it loads. */
+  readonly chosen: StageKey | null;
+  readonly onChoose: (stage: StageKey) => void;
   readonly comparedId: string;
   readonly onCompare: (id: string) => void;
   readonly showComparison: (before: Stage, after: Stage) => ReactNode;
   readonly showHl7: (content: string, stage: StageKey) => ReactNode;
 }
 
-function ConnectorContentTabs({ connector, stages, comparedId, onCompare, showComparison, showHl7 }: ConnectorContentTabsProps): ReactNode {
+function ConnectorContentTabs({ connector, stages, chosen, onChoose, comparedId, onCompare, showComparison, showHl7 }: ConnectorContentTabsProps): ReactNode {
   const availableTabs = CONTENT_TABS.filter(t => connector.content[t.key] !== undefined);
-  const [chosen, setChosen] = useState<StageKey | null>(null);
 
   if (availableTabs.length === 0) {
     return (
@@ -132,7 +133,7 @@ function ConnectorContentTabs({ connector, stages, comparedId, onCompare, showCo
     <Box>
       <Tabs
         value={activeTab.key}
-        onChange={(_e, key: typeof activeTab.key) => { setChosen(key); }}
+        onChange={(_e, key: typeof activeTab.key) => { onChoose(key); }}
         variant="scrollable"
         scrollButtons="auto"
         sx={{ mb: 1, minHeight: 36, '& .MuiTab-root': { minHeight: 36, py: 0.5 } }}
@@ -178,6 +179,7 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted, codeP
   const resendMutation = useResendDestination();
   const [connectorTab, setConnectorTab] = useState(0);
   const [hl7View, setHl7View] = useState(FIRST_HL7_VIEW);
+  const [chosenStage, setChosenStage] = useState<StageKey | null>(null);
   const [comparedId, setComparedId] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [resendTarget, setResendTarget] = useState<number | null>(null);
@@ -315,6 +317,8 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted, codeP
           <ConnectorContentTabs
             connector={activeConnector}
             stages={messageStages(connectors)}
+            chosen={chosenStage}
+            onChoose={setChosenStage}
             comparedId={comparedId}
             onCompare={setComparedId}
             showComparison={(before, after) => (
