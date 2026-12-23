@@ -54,6 +54,13 @@ export const defaultSettings: readonly NewSystemSetting[] = [
     description: 'Require STARTTLS before signing in or sending',
   },
   {
+    key: 'smtp.ca_cert_id',
+    value: '',
+    type: 'string',
+    category: 'smtp',
+    description: 'Id of the stored CA certificate that signed the certificate of the SMTP server',
+  },
+  {
     key: 'smtp.from',
     value: '',
     type: 'string',

@@ -43,6 +43,7 @@
     "socket.io": "4.8.4",
     "stderr-lib": "2.2.0",
     "swagger-ui-express": "^5.0.1",
+    "tar-stream": "3.3.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -56,6 +57,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "8.23.1",
     "@types/swagger-ui-express": "^4.1.8",
+    "@types/tar-stream": "3.1.4",
     "@vitest/coverage-v8": "5.1.2",
     "drizzle-kit": "0.31.11",
     "pino-pretty": "13.2.0",
