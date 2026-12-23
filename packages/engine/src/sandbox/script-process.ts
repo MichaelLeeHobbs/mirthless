@@ -6,12 +6,13 @@ import { setPriority } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { DestinationSet, type DestinationSetData } from '../pipeline/destination-set.js';
 import { isRefusedCall } from './bridge-functions.js';
+import { jsonBytes, textBytes } from './crossing-size.js';
 import { runInSandbox } from './sandbox-executor.js';
 import { thrownText, UNREADABLE_ERROR } from './sandbox-value.js';
-import { isServerCall, type CallAnswer, type ScriptCalls } from './script-calls.js';
+import { callBytes, isServerCall, type CallAnswer, type ScriptCalls } from './script-calls.js';
 import type { ScriptOutput } from './script-input.js';
 import {
-  GUARD_WORDS, MAX_CALLS_UNDER_WAY, MAX_CROSSING_CHARS, residentMb,
+  errorText, GUARD_WORDS, MAX_CALLS_UNDER_WAY, residentMb,
   type FromScriptProcess, type GuardStart, type RunOutcome, type RunRequest, type ToScriptProcess,
 } from './script-process-protocol.js';
 import { scriptWatchBuffer } from './script-watch.js';
@@ -25,7 +26,8 @@ const NICENESS = 5;
 const OOM_SCORE = '500';
 const STDERR = 2;
 
-const memoryLimitMb = Number(process.argv[2]);
+const [memoryLimitMb = 0, crossingMb = 0] = process.argv.slice(2).map(Number);
+const MAX_CROSSING_BYTES = crossingMb * 2 ** 20;
 const runs = new Int32Array(new SharedArrayBuffer(8));
 const live = new Map<number, Run>();
 let readyMb = 0;
@@ -40,8 +42,12 @@ function die(error: unknown): never {
   process.exit(1);
 }
 
-function charsOf(args: readonly unknown[]): number {
-  return args.reduce<number>((sum, arg) => sum + (typeof arg === 'string' ? arg.length : 0), 0);
+function outputBytes({ json, messages }: ScriptOutput): number {
+  return [...messages.values()].reduce((sum, text) => sum + textBytes(text), jsonBytes(json));
+}
+
+function inMb(bytes: number): string {
+  return `${String(Math.ceil(bytes / 2 ** 20))} MB`;
 }
 
 function failed(error: string): CallAnswer {
@@ -50,8 +56,8 @@ function failed(error: string): CallAnswer {
 
 class Run {
   readonly halt = new AbortController();
-  private readonly underWay = new Map<number, { readonly chars: number; readonly answer: (answer: CallAnswer) => void }>();
-  private chars = 0;
+  private readonly underWay = new Map<number, { readonly bytes: number; readonly answer: (answer: CallAnswer) => void }>();
+  private bytes = 0;
   private calls = 0;
   private answered = 0;
 
@@ -76,7 +82,7 @@ class Run {
     const waiting = this.underWay.get(call);
     if (!waiting) return;
     this.underWay.delete(call);
-    this.chars -= waiting.chars;
+    this.bytes -= waiting.bytes;
     this.answered += 1;
     waiting.answer(answer);
   }
@@ -84,11 +90,11 @@ class Run {
   private async outcome(run: () => Promise<ScriptOutput>): Promise<RunOutcome> {
     try {
       const output = await run();
-      const chars = charsOf([output.json, ...output.messages.values()]);
-      if (chars > MAX_CROSSING_CHARS) throw new Error(`The script leaves ${String(chars)} characters in its message, what it returns and its maps; it may leave ${String(MAX_CROSSING_CHARS)}`);
+      const bytes = outputBytes(output);
+      if (bytes > MAX_CROSSING_BYTES) throw new Error(`The server would need ${inMb(bytes)} for the message, the maps and what the script returns; a script may leave ${inMb(MAX_CROSSING_BYTES)}`);
       return { ok: true, output };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error), refused: isRefusedCall(error) };
+      return { ok: false, error: errorText(error instanceof Error ? error.message : String(error)), refused: isRefusedCall(error) };
     }
   }
 
@@ -103,14 +109,14 @@ class Run {
   }
 
   private async ask(op: string, args: readonly unknown[]): Promise<CallAnswer> {
-    const chars = charsOf(args);
+    const bytes = callBytes(op, args);
     if (this.underWay.size >= MAX_CALLS_UNDER_WAY) return failed(`A script may wait for ${String(MAX_CALLS_UNDER_WAY)} calls at once`);
-    if (this.chars + chars > MAX_CROSSING_CHARS) return failed(`The calls a script waits for may carry ${String(MAX_CROSSING_CHARS)} characters together`);
+    if (this.bytes + bytes > MAX_CROSSING_BYTES) return failed(`The server would need ${inMb(this.bytes + bytes)} for the calls the script waits for; they may take ${inMb(MAX_CROSSING_BYTES)}`);
     this.calls += 1;
-    this.chars += chars;
+    this.bytes += bytes;
     const call = this.calls;
     return new Promise((answer) => {
-      this.underWay.set(call, { chars, answer });
+      this.underWay.set(call, { bytes, answer });
       say({ type: 'call', id: this.request.id, call, op, args });
     });
   }
@@ -157,7 +163,7 @@ process.on('SIGINT', () => undefined);
 process.on('SIGTERM', () => undefined);
 process.on('disconnect', () => { process.exit(0); });
 process.on('uncaughtException', die);
-process.on('unhandledRejection', (reason) => { say({ type: 'stray', error: thrownText(reason, UNREADABLE_ERROR) }); });
+process.on('unhandledRejection', (reason) => { say({ type: 'stray', error: errorText(thrownText(reason, UNREADABLE_ERROR)) }); });
 process.on('message', onMessage);
 yieldToTheServer();
 startGuard();

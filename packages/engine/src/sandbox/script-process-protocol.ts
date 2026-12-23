@@ -6,10 +6,14 @@ import type { CallAnswer, Offer } from './script-calls.js';
 import type { ScriptInput, ScriptOutput } from './script-input.js';
 import type { StuckLimits } from './script-watch.js';
 
-/** What a script may leave, and what its calls under way may carry, in characters. The server reads both on its main thread. */
-export const MAX_CROSSING_CHARS = 128 * 1024 * 1024;
 /** Each is work for the server from a script that does not wait for it. */
 export const MAX_CALLS_UNDER_WAY = 10_000;
+/** It is stored with the message and goes into the log. */
+const MAX_ERROR_CHARS = 1_000_000;
+
+export function errorText(text: string): string {
+  return text.length <= MAX_ERROR_CHARS ? text : `${text.slice(0, MAX_ERROR_CHARS)}… (${String(text.length)} characters)`;
+}
 
 export interface RunRequest {
   readonly type: 'run';

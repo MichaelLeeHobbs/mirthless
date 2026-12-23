@@ -2,6 +2,7 @@
 // leave the others some (D-574).
 
 import { availableParallelism, totalmem } from 'node:os';
+import { getHeapStatistics } from 'node:v8';
 
 export interface PoolLimits {
   /** The growth at which a process is ended. */
@@ -9,6 +10,8 @@ export interface PoolLimits {
   readonly processes: number;
   /** In how many of them the scripts of one channel may compute at once. */
   readonly perChannel: number;
+  /** What a script may leave, and what its calls under way may carry, by what the server needs to read it. */
+  readonly crossingMb: number;
 }
 
 const MEMORY_LIMIT_MB = { MIN: 256, MAX: 1_024 } as const;
@@ -16,29 +19,40 @@ const PER_CHANNEL = { MIN: 2, MAX: 6 } as const;
 const CHANNELS_AT_FULL_USE = 3;
 /** Resident, once warm, with its guard. */
 const PROCESS_MB = 96;
+const MAX_CROSSING_MB = 256;
+/** One script may fill no more of the server's heap, and all that one channel can compute at once no more than half. */
+const HEAP_SHARES = 4;
 
 export interface Machine {
   readonly cores: number;
   readonly memoryMb: number;
+  /** That the server's heap may grow to. */
+  readonly heapMb: number;
 }
 
 export function thisMachine(): Machine {
   // 0, or more than there is, without a limit.
   const container = process.constrainedMemory() || Infinity;
-  return { cores: availableParallelism(), memoryMb: Math.min(totalmem(), container) / 2 ** 20 };
+  return {
+    cores: availableParallelism(),
+    memoryMb: Math.min(totalmem(), container) / 2 ** 20,
+    heapMb: getHeapStatistics().heap_size_limit / 2 ** 20,
+  };
 }
 
 function clamp(value: number, { MIN, MAX }: { readonly MIN: number; readonly MAX: number }): number {
   return Math.min(MAX, Math.max(MIN, value));
 }
 
-export function poolLimits({ cores, memoryMb }: Machine, memoryLimitMb?: number): PoolLimits {
+export function poolLimits({ cores, memoryMb, heapMb }: Machine, memoryLimitMb?: number): PoolLimits {
   const wanted = CHANNELS_AT_FULL_USE * clamp(cores - 1, PER_CHANNEL);
   const processes = Math.max(CHANNELS_AT_FULL_USE, Math.min(wanted, Math.floor(memoryMb / PROCESS_MB)));
+  const perChannel = Math.floor(processes / CHANNELS_AT_FULL_USE);
   return {
     memoryLimitMb: memoryLimitMb ?? Math.floor(clamp(memoryMb / 4, MEMORY_LIMIT_MB)),
     processes,
-    perChannel: Math.floor(processes / CHANNELS_AT_FULL_USE),
+    perChannel,
+    crossingMb: Math.floor(Math.min(MAX_CROSSING_MB, heapMb / Math.max(HEAP_SHARES, 2 * perChannel))),
   };
 }
 

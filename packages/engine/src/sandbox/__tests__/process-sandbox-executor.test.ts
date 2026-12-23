@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { ChildProcess } from 'node:child_process';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import { fork, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DestinationSet } from '../../pipeline/destination-set.js';
 import type { BridgeDependencies } from '../bridge-functions.js';
@@ -12,7 +13,7 @@ import { isScriptEnded, processEnvironment } from '../script-process-handle.js';
 import type { PoolLimits } from '../script-pool.js';
 import { isRunning } from './support/is-running.js';
 
-const LIMITS: PoolLimits = { memoryLimitMb: 256, processes: 3, perChannel: 1 };
+const LIMITS: PoolLimits = { memoryLimitMb: 256, processes: 3, perChannel: 1, crossingMb: 256 };
 const LOOP = 'for (;;) {}';
 const FILLS_MEMORY = 'const kept = []; for (;;) kept.push(new Array(100000).fill(kept.length));';
 const FILLS_BUFFERS = 'const kept = []; for (;;) kept.push(new Uint8Array(1 << 22).fill(1));';
@@ -49,6 +50,15 @@ function gate(): { readonly passed: Promise<void>; readonly open: () => void } {
   return { passed, open };
 }
 
+const SERVER = fileURLToPath(new URL('./support/one-script-server.ts', import.meta.url));
+
+function server(args: readonly string[], execArgv: readonly string[] = []): Promise<{ readonly said: string; readonly exitCode: number | null }> {
+  const child = fork(SERVER, [...args], { execArgv: ['--import', 'tsx', ...execArgv], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  let said = '';
+  child.on('message', (text) => { said = String(text); });
+  return new Promise((resolve) => { child.on('close', (exitCode) => { resolve({ said, exitCode }); }); });
+}
+
 describe('a script that loops', () => {
   it('ends at its time limit, while the server runs on and so does the script of another channel', async () => {
     const { executor } = pool();
@@ -68,7 +78,7 @@ describe('a script that loops', () => {
     expect(other.value?.returnValue).toBe('hello');
     expect(executor.placed().filter((r) => r.channel === 'a')).toHaveLength(1);
     executor.dispose();
-    expect((await Promise.all(looping)).every((r) => r.error !== undefined)).toBe(true);
+    expect((await Promise.all(looping)).filter((r) => r.error === 'The server stops, so the script did not run')).toHaveLength(5);
   });
 });
 
@@ -110,7 +120,7 @@ describe('a halt', () => {
     const looping = run(executor, LOOP, { signal: halt.signal });
     await until(() => executor.placed().length === 1);
     halt.abort();
-    expect((await looping).error).toBeDefined();
+    expect(await looping).toEqual({ error: 'Script execution timed out', ended: false });
     expect(executor.placed()).toEqual([]);
   });
 
@@ -131,7 +141,7 @@ describe('a halt', () => {
     const halted = run(executor, "return await getResource('halted');", { signal: halt.signal });
     await both.passed;
     halt.abort();
-    expect((await halted).error).toBeDefined();
+    expect(await halted).toEqual({ error: 'Script execution timed out', ended: false });
     answers.open();
     expect((await kept).value?.returnValue).toBe('kept');
   });
@@ -167,10 +177,26 @@ describe('the calls of a script', () => {
     expect((await run(executor, "return (await routeMessage('b', '21')).value;")).value?.returnValue).toBe(42);
   });
 
-  it('that are too many or too large at once are refused to the script', async () => {
+  it('that are too many at once are refused to the script', async () => {
     const { executor } = pool({ getResource: async () => new Promise<string>(() => undefined) });
     const many = "for (let i = 0; i < 10000; i += 1) getResource('x'); try { await getResource('x'); } catch (e) { return e.message; }";
     expect((await run(executor, many)).value?.returnValue).toBe('A script may wait for 10000 calls at once');
+  });
+
+  it('that are too large together are refused to the script, until one is answered', async () => {
+    const answers = gate();
+    const { executor } = pool({ dbQuery: async () => { await answers.passed; return []; } }, { crossingMb: 2 });
+    const code = `
+      const large = Array.from({ length: 50000 }, () => 0);
+      const first = dbQuery('d', 'q', large);
+      let refusal = '';
+      try { await dbQuery('d', 'q', large); } catch (e) { refusal = e.message; }
+      logger.info(refusal);
+      await first;
+      await dbQuery('d', 'q', large);
+      return refusal;`;
+    const result = await run(executor, code, { log: { line: () => { answers.open(); }, leftOut: () => undefined } });
+    expect(result.value?.returnValue).toBe('The server would need 3 MB for the calls the script waits for; they may take 2 MB');
   });
 
   it('tell the caller of the first of them', async () => {
@@ -203,7 +229,22 @@ describe('what a script is given and leaves', () => {
   ])('is refused when it is more than the server should read: %s', async (_, code) => {
     const { executor } = pool({}, { memoryLimitMb: 4_096 });
     const result = await run(executor, code, { timeout: 60_000 });
-    expect(result.error).toMatch(/^The script leaves \d+ characters in its message, what it returns and its maps; it may leave 134217728$/);
+    expect(result.error).toBe('The server would need 261 MB for the message, the maps and what the script returns; a script may leave 256 MB');
+  });
+
+  it('does not fill the memory of a small server with many small values', async () => {
+    const code = "const b = Array.from({ length: 1000 }, () => []); $c('a', Array.from({ length: 15000 }, () => b)); return 1;";
+    const { said, exitCode } = await server([code], ['--max-old-space-size=512']);
+    expect(said).toMatch(/^The server would need \d+ MB for the message, the maps and what the script returns; a script may leave \d+ MB$/);
+    expect(exitCode).toBe(0);
+  });
+
+  it('has no error of more than a million characters', async () => {
+    const { executor, logged } = pool({ getResource: async () => 'r' });
+    const { error } = await run(executor, "Promise.reject(new Error('x'.repeat(2e6))); await getResource('x'); throw new Error('y'.repeat(2e6));");
+    expect(error).toHaveLength(1_000_000 + '… (2000000 characters)'.length);
+    await until(() => logged.length === 1);
+    expect(String(logged[0]?.fields['errMsg']).length).toBeLessThan(1_000_100);
   });
 });
 
@@ -227,6 +268,13 @@ describe('a process', () => {
     } finally {
       unsubscribe('child_process', onChild);
     }
+  });
+
+  it.each([
+    ['after a script', [], 'ran'],
+    ['when its script was halted before it was ready', ['halted'], 'The channel was halted before the script ran'],
+  ])('that is idle does not hold a program with nothing else to do: %s', async (_, args, said) => {
+    expect(await server(['return 1;', ...args])).toEqual({ said, exitCode: 0 });
   });
 
   it('has the time zone of the server', async () => {

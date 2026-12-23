@@ -9,7 +9,7 @@ import { guardWords, type FromScriptProcess, type ToScriptProcess } from '../scr
 
 class FakeChild extends EventEmitter {
   readonly sent: ToScriptProcess[] = [];
-  readonly stderr = Object.assign(new EventEmitter(), { setEncoding(): unknown { return this; } });
+  readonly stderr = Object.assign(new EventEmitter(), { setEncoding(): unknown { return this; }, ref: vi.fn(), unref: vi.fn() });
   readonly channel = { ref: vi.fn(), unref: vi.fn() };
   readonly ref = vi.fn();
   readonly unref = vi.fn();
@@ -23,9 +23,13 @@ class FakeChild extends EventEmitter {
   }
 }
 
-const { children } = vi.hoisted(() => ({ children: [] as unknown[] }));
+const { children, refused } = vi.hoisted(() => ({ children: [] as unknown[], refused: { starts: 0 } }));
 vi.mock('node:child_process', () => ({
   fork: () => {
+    if (refused.starts > 0) {
+      refused.starts -= 1;
+      throw new Error('spawn ENOMEM');
+    }
     const child = new FakeChild();
     children.push(child);
     return child;
@@ -48,11 +52,16 @@ function start(processes = 3): { readonly executor: InstanceType<typeof ProcessS
   };
 }
 
+const done = (id: number, grownMb = 0, leftOut = 0): FromScriptProcess => ({
+  type: 'done', id, outcome: { ok: false, error: 'over', refused: false }, leftOut, destinations: null, grownMb,
+});
+
 const flush = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(0); };
 
 beforeEach(() => {
   vi.useFakeTimers();
   children.length = 0;
+  refused.starts = 0;
   logged.length = 0;
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -83,6 +92,32 @@ describe('a process that cannot start', () => {
     expect(await running).toEqual({ text: 'No process could be started for the script: spawn EAGAIN', ended: false });
   });
 
+  it('fails them too when the system refuses it at once, and keeps no place for them', async () => {
+    refused.starts = 1;
+    const { run, executor } = start(1);
+    expect(await run()).toEqual({ text: 'No process could be started for the script: spawn ENOMEM', ended: false });
+    const next = run();
+    await vi.advanceTimersByTimeAsync(1_000);
+    started()[0]?.says({ type: 'ready' });
+    await flush();
+    expect(executor.placed()).toHaveLength(1);
+    expect(started()[0]?.sent.map((m) => m.type)).toEqual(['run']);
+    started()[0]?.says(done(1));
+    expect((await next).text).toBe('over');
+  });
+
+  it('does not end the server when that happens as another ends', async () => {
+    const { run } = start(1);
+    const first = run();
+    const second = run();
+    started()[0]?.says({ type: 'ready' });
+    await flush();
+    refused.starts = 1;
+    started()[0]?.ends('', 1);
+    expect((await first).ended).toBe(true);
+    expect(await second).toEqual({ text: 'No process could be started for the script: spawn ENOMEM', ended: false });
+  });
+
   it('is given up after 30 seconds', async () => {
     const { run } = start();
     const running = run();
@@ -110,10 +145,6 @@ describe('a process that cannot start', () => {
 });
 
 describe('an empty process', () => {
-  const done = (id: number, grownMb: number): FromScriptProcess => ({
-    type: 'done', id, outcome: { ok: false, error: 'over', refused: false }, leftOut: 0, destinations: null, grownMb,
-  });
-
   it('ends after half a minute, but for the last one', async () => {
     const { run, executor } = start();
     const both = [run('a'), run('b')];
@@ -134,6 +165,68 @@ describe('an empty process', () => {
     started()[0]?.says(done(1, 129));
     expect(await running).toEqual({ text: 'over', ended: false });
     expect(executor.size).toBe(0);
+  });
+});
+
+describe('a run that cannot go on in the server', () => {
+  const context = createSandboxContext('', '');
+  const broken = (): never => { throw new Error('the sink broke'); };
+
+  it.each([
+    ['a line', { line: broken, leftOut: () => undefined }, { type: 'log', id: 1, line: { level: 'info', text: 'x', at: '' } } as unknown as FromScriptProcess],
+    ['how many were left out', { line: () => undefined, leftOut: broken }, done(1, 0, 3)],
+  ])('fails, and only that run, when its log cannot take %s', async (_, sink, message) => {
+    const { executor } = start(1);
+    const running = executor.execute({ code: '' }, context, { timeout: 1_000, log: sink });
+    started()[0]?.says({ type: 'ready' });
+    await flush();
+    started()[0]?.says(message);
+    expect((await running).error?.message).toBe('the sink broke');
+    expect(executor.placed()).toEqual([]);
+  });
+
+  it('fails when its process has ended before it began', async () => {
+    const { executor } = start(1);
+    const running = executor.execute({ code: '' }, context, {
+      timeout: 1_000,
+      atStart: () => {
+        void Promise.resolve().then(() => undefined).then(() => { executor.dispose(); });
+        return Promise.resolve({});
+      },
+    });
+    started()[0]?.says({ type: 'ready' });
+    const result = await running;
+    expect(result.error?.message).toMatch(/^The (?:process of the script ended before the script began|server stops, so the script did not run)$/);
+  });
+});
+
+describe('many scripts that wait for a process', () => {
+  it('cost the server little, however many they are', async () => {
+    const { run, executor } = start(1);
+    const all = Array.from({ length: 1_000 }, () => run());
+    const [child] = started();
+    const before = process.cpuUsage();
+    child?.says({ type: 'ready' });
+    for (let id = 1; id <= all.length; id += 1) {
+      await flush();
+      child?.says(done(id));
+    }
+    await Promise.all(all);
+    expect(process.cpuUsage(before).user / 1_000).toBeLessThan(5_000);
+    expect(executor.placed()).toEqual([]);
+  });
+
+  it('get their places in the order they came, whatever their channel is, while none of them computes', async () => {
+    const { run } = start(1);
+    const order: string[] = [];
+    const all = ['a', 'a', 'b', 'a'].map(async (channel, i) => { await run(channel); order.push(`${channel}${String(i)}`); });
+    started()[0]?.says({ type: 'ready' });
+    for (let id = 1; id <= all.length; id += 1) {
+      await flush();
+      started()[0]?.says(done(id));
+    }
+    await Promise.all(all);
+    expect(order).toEqual(['a0', 'a1', 'b2', 'a3']);
   });
 });
 

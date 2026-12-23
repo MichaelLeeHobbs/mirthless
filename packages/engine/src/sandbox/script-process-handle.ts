@@ -1,6 +1,7 @@
 // The server's side of one script process.
 
 import { fork, type ChildProcess } from 'node:child_process';
+import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { DestinationSet } from '../pipeline/destination-set.js';
 import type { CallAnswer, ScriptCalls } from './script-calls.js';
@@ -9,7 +10,7 @@ import { RefusedCallError } from './bridge-functions.js';
 import {
   guardReason, type FromScriptProcess, type RunOutcome, type ToScriptProcess,
 } from './script-process-protocol.js';
-import type { PooledProcess, PooledRun } from './script-pool.js';
+import type { PooledProcess, PooledRun, PoolLimits } from './script-pool.js';
 import type { ScriptLogSink } from './script-run-log.js';
 import { workerEntry } from './worker-entry.js';
 
@@ -58,6 +59,8 @@ export interface ProcessEnd {
   readonly detail: string;
 }
 
+export type ProcessLimits = Pick<PoolLimits, 'memoryLimitMb' | 'crossingMb'>;
+
 /** A place in a process, held from when it is given out until the script is over. */
 export class PlacedRun implements PooledRun {
   waiting = false;
@@ -73,9 +76,9 @@ export function processEnvironment(fromSource: Readonly<Record<string, string>>)
   return { ...Object.fromEntries(passed) as Record<string, string>, ...fromSource };
 }
 
-function startProcess(memoryLimitMb: number): ChildProcess {
+function startProcess({ memoryLimitMb, crossingMb }: ProcessLimits): ChildProcess {
   const entry = workerEntry(import.meta.url, 'script-process');
-  return fork(fileURLToPath(entry.url), [String(memoryLimitMb)], {
+  return fork(fileURLToPath(entry.url), [String(memoryLimitMb), String(crossingMb)], {
     // Text goes over as it is, half a character too, and undefined stays undefined.
     serialization: 'advanced',
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
@@ -94,11 +97,12 @@ export class ScriptProcess implements PooledProcess {
   private stderr = '';
   private stopping: ProcessEnd | null = null;
 
-  constructor(private readonly memoryLimitMb: number, private readonly events: ScriptProcessEvents) {
-    this.child = startProcess(memoryLimitMb);
+  /** Throws when the system refuses the process at once. */
+  constructor(private readonly limits: ProcessLimits, private readonly events: ScriptProcessEvents) {
+    this.child = startProcess(limits);
     this.startTimer = setTimeout(() => { this.stop({ reason: 'start', detail: `it was not ready after ${String(START_LIMIT_MS / 1_000)} s` }); }, START_LIMIT_MS);
     this.child.on('message', (message) => { this.onMessage(message as FromScriptProcess); });
-    this.child.on('error', (error) => { this.end({ reason: this.state === 'starting' ? 'start' : 'unexpected', detail: error.message }); });
+    this.child.on('error', (error) => { this.stop({ reason: this.state === 'starting' ? 'start' : 'unexpected', detail: error.message }); });
     // Not 'exit': what the process wrote last may still be on its way then.
     this.child.on('close', (code, signal) => { this.end(this.stopping ?? this.whyEnded(code, signal)); });
     this.child.stderr?.setEncoding('utf8').on('data', (text: string) => { this.stderr = (this.stderr + text).slice(-STDERR_TAIL_CHARS); });
@@ -128,26 +132,25 @@ export class ScriptProcess implements PooledProcess {
     this.events.onChange();
   }
 
-  /** An idle process must not hold a server, or a tool, that has nothing else to do. */
+  /** An idle process must not hold a tool, or a test, that has nothing else to do. */
   private keepServerAlive(on: boolean): void {
     const change = on ? 'ref' : 'unref';
     this.child[change]();
     this.child.channel?.[change]();
+    // A socket, though its type says no more than that it can be read.
+    (this.child.stderr as Socket | null)?.[change]();
   }
 
   run(run: PlacedRun, input: ScriptInput, options: RunOptions): Promise<ScriptOutput> {
     return new Promise((resolve, reject) => {
+      if (this.state === 'ended') throw new Error('The process of the script ended before the script began');
       const settle = (outcome: RunOutcome | Error): void => {
         options.signal?.removeEventListener('abort', onAbort);
         if (outcome instanceof Error) reject(outcome);
         else if (outcome.ok) resolve(outcome.output);
         else reject(outcome.refused ? new RefusedCallError(outcome.error) : new Error(outcome.error));
       };
-      const onAbort = (): void => {
-        run.aborted = true;
-        settle(new Error('Script execution timed out'));
-        this.abort(run);
-      };
+      const onAbort = (): void => { this.giveUp(run, new Error('Script execution timed out')); };
       run.begun = { options, settle };
       options.signal?.addEventListener('abort', onAbort, { once: true });
       const { calls, destinationSet, timeout, builds } = options;
@@ -163,7 +166,11 @@ export class ScriptProcess implements PooledProcess {
     this.end(end);
   }
 
-  private abort(run: PlacedRun): void {
+  /** Settles the run now. It keeps its place until its process has ended the script. */
+  private giveUp(run: PlacedRun, error: Error): void {
+    run.begun?.settle(error);
+    if (!this.placed.has(run.id)) return;
+    run.aborted = true;
     if (!this.stopWhenOnlyAborted()) this.send({ type: 'abort', id: run.id });
   }
 
@@ -187,11 +194,18 @@ export class ScriptProcess implements PooledProcess {
       clearTimeout(this.startTimer);
       this.state = 'ready';
       this.events.onReady();
+      if (this.isEmpty) this.keepServerAlive(false);
     } else if (message.type === 'stray') {
       this.events.onStray(message.error);
     } else {
       const run = this.placed.get(message.id);
-      if (run?.begun) run.begun.options.inItsContext(() => { this.onRunMessage(run, message); });
+      if (!run?.begun) return;
+      try {
+        run.begun.options.inItsContext(() => { this.onRunMessage(run, message); });
+      } catch (error) {
+        // Thrown on, it would end the server.
+        this.giveUp(run, error instanceof Error ? error : new Error(String(error)));
+      }
     }
   }
 
@@ -208,11 +222,14 @@ export class ScriptProcess implements PooledProcess {
       case 'call': options.onIo?.(); this.answer(run, options.calls, message); return;
       default:
         this.grownMb = message.grownMb;
-        if (message.leftOut > 0) options.log?.leftOut(message.leftOut);
-        if (message.destinations) options.destinationSet?.take(message.destinations);
-        begun.settle(message.outcome);
-        this.leave(run);
-        this.stopWhenOnlyAborted();
+        try {
+          if (message.leftOut > 0) options.log?.leftOut(message.leftOut);
+          if (message.destinations) options.destinationSet?.take(message.destinations);
+          begun.settle(message.outcome);
+        } finally {
+          this.leave(run);
+          this.stopWhenOnlyAborted();
+        }
     }
   }
 
@@ -244,7 +261,7 @@ export class ScriptProcess implements PooledProcess {
   private whatHappened(end: ProcessEnd, run: PlacedRun, computing: readonly PlacedRun[]): string {
     if (end.reason === 'stopped') return `The script was ended: ${end.detail}`;
     if (end.reason === 'unexpected' || end.reason === 'start') return `The process of the script ended unexpectedly (${end.detail})`;
-    const what = end.reason === 'memory' ? `used more than ${String(this.memoryLimitMb)} MB of memory` : 'did not stop at its time limit';
+    const what = end.reason === 'memory' ? `used more than ${String(this.limits.memoryLimitMb)} MB of memory` : 'did not stop at its time limit';
     if (computing.length === 1 && computing[0] === run) return `The script ${what} and was ended`;
     return `The process of the script was ended, because a script in it ${what}`;
   }

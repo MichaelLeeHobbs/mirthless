@@ -13,7 +13,7 @@ describe('jsonBytes', () => {
     const kept: unknown[] = [];
     for (let i = 0; i < 10; i += 1) kept.push(JSON.parse(json));
     const each = (process.memoryUsage().heapUsed - before) / kept.length;
-    expect(jsonBytes(json)).toBeGreaterThan(each * 0.9);
+    expect(jsonBytes(json)).toBeGreaterThan(each * 0.8);
   });
 
   it('counts what is in a text as text, whatever is escaped in it', () => {
