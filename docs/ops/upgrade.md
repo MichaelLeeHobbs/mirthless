@@ -743,7 +743,9 @@ A DATABASE destination wrote NULL for a `${name}` that the message did not have,
 
 ## A refused redeploy keeps the channel running (#480)
 
-A redeploy of a running channel used to check only its scripts before it stopped the running version. A destination setting the deploy refused, a configuration map reference that filled a setting with a value it refused, or Delimited or HL7 v2 settings that did not validate stopped and undeployed the channel, and then the redeploy failed. Now the redeploy checks all of these first, with the certificates from the store and each connector's own deploy check, answers with the refusal, and leaves the running channel as it was (D-397). A deploy script that fails and a port the new version cannot open are still found only after the stop, and leave the channel undeployed until it is deployed again or the server restarts.
+A redeploy of a running channel used to check only its scripts before it stopped the running version. A destination setting the deploy refused, a configuration map reference that filled a setting with a value it refused, or Delimited or HL7 v2 settings that did not validate stopped and undeployed the channel, and then the redeploy failed. Now the redeploy checks all of these first, with the certificates from the store and each connector's own deploy check, answers with the refusal, and leaves the running channel as it was (D-397). A deploy script that fails and a port the new version cannot open are still found only after the stop, and the old version is not brought back (D-487). After a deploy script that failed, the channel is undeployed until someone deploys it again; a restart of the server runs the old version. After a port that could not be opened, it is deployed and stopped, with the new version. The answer says which, also when the old version could not be taken down and is left stopped.
+
+A deploy or redeploy that is refused for something you can fix (a connector setting, a certificate that is not in the store, encryption without `CONTENT_ENCRYPTION_KEY`, a queue on a storage mode that keeps too little) now answers 400 with the reason, where it answered 500 without one.
 
 When several things are wrong, the refusal can now name a different one first: the channel's own settings (encryption, queued destinations and storage, the response destination, batch processing, the data type settings) come before its connectors and scripts.
 
@@ -1073,6 +1075,10 @@ With queue mode On Failure a new message now waits behind those on the queue, so
 ## Response mode None sends no response (D-493, #416)
 
 An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode. An HTTP source sent what the first destination was answered as its body, and now sends the status code alone.
+
+## A message that a server stop interrupts 3 times ends in ERROR (D-495, #401)
+
+Crash recovery ran it again at every start. Reprocess it yourself once you know why the server stopped. Migration `0032_interrupted_runs` adds a column to `connector_messages`.
 
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 

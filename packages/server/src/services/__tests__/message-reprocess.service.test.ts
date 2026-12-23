@@ -332,7 +332,7 @@ describe('MessageReprocessService.resendDestination', () => {
     expect(mockCreateInTx).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ its: 'transaction' }), expect.objectContaining({ name: 'MESSAGE_RESEND_QUEUED', channelId: 'ch-001', userId: 'user-1', attributes: { messageId: 5, metaDataId: 1 } }));
     expect(result.value).toEqual({ messageId: 5, metaDataId: 1, status: 'QUEUED' });
     // Re-enqueued with a fresh retry budget.
-    expect(set).toHaveBeenCalledWith({ status: 'QUEUED', sendAttempts: 0 });
+    expect(set).toHaveBeenCalledWith({ status: 'QUEUED', sendAttempts: 0, interruptedRuns: 0 });
     // Without what a target channel recorded for an earlier send, the queue sends it (D-403).
     expect(mockDelete).toHaveBeenCalledExactlyOnceWith(messageContent);
   });
@@ -356,7 +356,7 @@ describe('MessageReprocessService.resendDestination', () => {
 
     expect(result.ok).toBe(true);
     expect(mockVariablesUsed).toHaveBeenCalledExactlyOnceWith(1, 5, 'MSH|sent');
-    expect(set).toHaveBeenCalledWith({ status: 'QUEUED', sendAttempts: 0 });
+    expect(set).toHaveBeenCalledWith({ status: 'QUEUED', sendAttempts: 0, interruptedRuns: 0 });
   });
 
   it('refuses to resend without the variables a destination uses, as when it did not queue at the time', async () => {
@@ -410,7 +410,7 @@ describe('MessageReprocessService.resendDestination', () => {
       const { set } = mockUpdateCapture();
 
       expect((await MessageReprocessService.resendDestination('ch-001', 5, 1)).ok).toBe(true);
-      expect(set).toHaveBeenCalledWith({ status: 'QUEUED', sendAttempts: 0 });
+      expect(set).toHaveBeenCalledWith({ status: 'QUEUED', sendAttempts: 0, interruptedRuns: 0 });
     });
   });
 

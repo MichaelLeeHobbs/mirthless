@@ -55,9 +55,10 @@ export class DestinationRedispatcher {
     this.config = config;
   }
 
-  /** Not ok when the destination was left as it was, for a later recovery. */
-  async redispatch({ messageId, metaDataId }: ConnectorMessageRecord): Promise<Result<RedispatchOutcome>> {
+  /** Not ok when the destination was left as it was, for a later recovery. With a `refusal` nothing is sent. */
+  async redispatch({ messageId, metaDataId }: ConnectorMessageRecord, refusal?: string): Promise<Result<RedispatchOutcome>> {
     return tryCatch(async () => {
+      if (refusal !== undefined) return this.refuse(messageId, metaDataId, `${refusal} ${MAY_BE_DELIVERED}`);
       const destination = await this.destinationFor(messageId, metaDataId);
       if (typeof destination === 'string') return this.refuse(messageId, metaDataId, destination);
 

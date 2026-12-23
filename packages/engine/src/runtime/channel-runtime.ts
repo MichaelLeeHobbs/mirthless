@@ -57,7 +57,7 @@ export async function readyConnectors(
   ];
   for (const [name, connector] of connectors) {
     const result = await connector.onDeploy();
-    if (!result.ok) return { readied, refusal: new Error(`${name} deploy failed: ${result.error.message}`) };
+    if (!result.ok) return { readied, refusal: new Error(`${name} deploy failed: ${result.error.message}`, { cause: result.error }) };
     readied.push(connector);
   }
   return { readied, refusal: null };

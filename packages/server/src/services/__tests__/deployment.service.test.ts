@@ -76,6 +76,7 @@ vi.mock('../deployment-record.service.js', () => ({ DeploymentRecordService: moc
 // Must import after mocks
 const { DeploymentService } = await import('../deployment.service.js');
 const { bundleOf } = await import('../../../test/deployment-bundle.js');
+const { default: logger } = await import('../../lib/logger.js');
 type Bundle = ReturnType<typeof bundleOf>;
 type Detail = Parameters<typeof bundleOf>[0];
 
@@ -757,6 +758,45 @@ describe('DeploymentService', () => {
       mockEngine.checkDeploy.mockRejectedValueOnce(new ServiceError('INVALID_INPUT', 'Channel Test Channel: Delimited settings are invalid: Too small'));
 
       await expectStillRunning('Delimited settings are invalid');
+    });
+
+    it.each<[string, Error, string, string]>([
+      ['a deploy script that fails', new ServiceError('INVALID_INPUT', 'Channel Test Channel: the deploy script failed: boom'), 'INVALID_INPUT', 'the deploy script failed: boom'],
+      ['a database failure', new Error('connection to 10.0.0.1 refused'), 'INTERNAL', 'the server log has the cause'],
+    ])('leaves the channel off, and says so, when the new version fails after the stop (D-487): %s', async (_what, failure, code, reason) => {
+      const logged = vi.spyOn(logger, 'error');
+      mockChannelService.getById.mockResolvedValue(ok(CHANNEL_DETAIL));
+      mockRuntime.getState.mockReturnValueOnce('STARTED');
+      register();
+      mockEngine.deploy.mockRejectedValueOnce(failure);
+
+      const result = await DeploymentService.redeploy(CHANNEL_ID);
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toHaveProperty('code', code);
+      expect(result.error?.message).toContain('The channel is now undeployed and receives nothing');
+      expect(result.error?.message).toContain(reason);
+      expect(result.error?.message).not.toContain('10.0.0.1');
+      expect(logged.mock.calls).toContainEqual([expect.objectContaining({ channelId: CHANNEL_ID, errMsg: failure.message }), expect.any(String)]);
+      expect(mockEngine.deploy).toHaveBeenCalledOnce();
+      expect(deployedChannels.has(CHANNEL_ID)).toBe(false);
+    });
+
+    it.each<[string, () => void, string, string]>([
+      ['a connector does not stop', () => { mockRuntime.stop.mockResolvedValueOnce({ ok: false, value: null, error: new Error('Destination 1 stop failed: timeout') }); }, 'CONFLICT', 'Cannot stop channel: Destination 1 stop failed: timeout'],
+      ['the undeploy fails', () => { mockEngine.undeploy.mockRejectedValueOnce(new Error('Failed to undeploy channel runtime')); }, 'INTERNAL', 'the server log has the cause'],
+    ])('says that the old version is stopped when %s', async (_what, arrange, code, reason) => {
+      mockChannelService.getById.mockResolvedValue(ok(CHANNEL_DETAIL));
+      mockRuntime.getState.mockReturnValueOnce('STARTED').mockReturnValueOnce('STARTED');
+      register();
+      arrange();
+
+      const result = await DeploymentService.redeploy(CHANNEL_ID);
+
+      expect(result.error).toHaveProperty('code', code);
+      expect(result.error?.message).toBe(`The channel was not redeployed. Its old version is stopped and receives nothing until you redeploy or start it. Taking it down failed: ${reason}`);
+      expect(mockEngine.deploy).not.toHaveBeenCalled();
+      expect(deployedChannels.has(CHANNEL_ID)).toBe(true);
     });
 
     it('gives the engine check the channel with its configuration map references resolved', async () => {
