@@ -7,9 +7,9 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
     passWithNoTests: true,
-    // Tests that compile or run scripts take seconds on a loaded machine (#125). A hung
-    // test still fails, just later; tests about a time limit set their own short budget.
-    testTimeout: 30_000,
+    // For a test that hangs. None relies on failing sooner; tests about a time limit set their own short budget (D-540).
+    testTimeout: 120_000,
+    expect: { poll: { timeout: 30_000 } },
     fakeTimers: { toFake: [...FAKED_TIMERS] },
     pool: 'forks',
     setupFiles: ['./test/setup.ts'],

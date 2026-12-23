@@ -210,7 +210,7 @@ function stepRun(job, name) {
 test('the CI gate step runs what pnpm gate runs, with only the test filter added', () => {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts.gate, GATE_COMMAND);
-  const expected = GATE_COMMAND.split(' && ').map((c) => (c === 'pnpm test:coverage' ? 'pnpm $TEST_FILTER run test:coverage' : c));
+  const expected = GATE_COMMAND.split(' && ').map((c) => (c === 'pnpm test:coverage' ? 'pnpm $TEST_FILTER --workspace-concurrency=1 run test:coverage' : c));
   assert.deepEqual(stepRun('build-lint-test', 'Gate (build, lint, test with coverage)'), expected);
 });
 

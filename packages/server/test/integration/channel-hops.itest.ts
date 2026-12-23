@@ -1,13 +1,20 @@
 // A routing loop through a queue, by Channel Writers (#512) and by scripts (#588). The queue sends each
 // message after the hand-off that made it is over, so only what is stored with it can count the hops.
 
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createAlertSchema, createChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, lookedTwice, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 
 const HL7 = 'MSH|^~\\&|LAB|HOSP|EHR|HOSP|20261222080000||ADT^A01|M1|P|2.5\rPID|1||4711';
 const MAX_HOPS = 25;
+
+/**
+ * What a message carries that has made all but `left` of its hops. Each hop is about twenty statements one
+ * after the other, so a loop from the first one ran out of time on a busy host (#734). The unit tests of the
+ * Channel Writer and of `routeMessage` count from none.
+ */
+const hopsLeft = (left: number): Readonly<Record<string, unknown>> => ({ connectorType: 'CHANNEL', channelHops: MAX_HOPS - left });
 
 describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)', () => {
   let mods: ServerModules;
@@ -55,6 +62,31 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     return id;
   }
 
+  /** What is stored of the channels' messages so far, which each step of the pipeline adds to. */
+  async function stored(channels: readonly string[]): Promise<string> {
+    return JSON.stringify((await mods.pool.query(
+      `SELECT (SELECT count(*) FROM message_content WHERE channel_id = ANY($1)) AS contents,
+              (SELECT array_agg(status::text ORDER BY channel_id, message_id, meta_data_id) FROM connector_messages WHERE channel_id = ANY($1)) AS statuses`, [channels],
+    )).rows);
+  }
+
+  /** Waits as long as the messages still move: how long all their steps take together is up to the host (#734). */
+  async function onceSettled(channels: readonly string[], check: () => Promise<void>): Promise<void> {
+    let last = '';
+    let movedAt = Date.now();
+    for (;;) {
+      try {
+        await check();
+        return;
+      } catch (err) {
+        const now = await stored(channels);
+        if (now !== last) [last, movedAt] = [now, Date.now()];
+        if (Date.now() - movedAt > WAIT.timeout) throw err;
+      }
+      await new Promise((resolve) => { setTimeout(resolve, WAIT.interval); });
+    }
+  }
+
   interface Sent { readonly status: string; readonly error: string | null }
 
   /** Each message's Channel Writer, in the order the messages were made. */
@@ -66,19 +98,19 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     )).rows;
   }
 
-  it('ends after 25 hops, with an error on the last message', { timeout: 4 * WAIT.timeout }, async () => {
+  it('ends after 25 hops, with an error on the last message', async () => {
     const second = await create("$s('sourceChannelId')", true);
     const first = await create(`'${second}'`, false);
     for (const id of [second, first]) unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    unwrap(await engineMod.getEngine().sendMessage(first, HL7));
+    unwrap(await engineMod.getEngine().sendMessage(first, HL7, hopsLeft(2)));
 
-    const delivered = Array.from({ length: MAX_HOPS }, () => ({ status: 'SENT', error: null }));
-    await vi.waitFor(async () => {
-      expect(await sends([first, second])).toEqual([...delivered, { status: 'ERROR', error: expect.stringContaining('routing loop') }]);
-    }, { ...WAIT, timeout: 3 * WAIT.timeout });
+    const delivered = { status: 'SENT', error: null };
+    await onceSettled([first, second], async () => {
+      expect(await sends([first, second])).toEqual([delivered, delivered, { status: 'ERROR', error: expect.stringContaining('routing loop') }]);
+    });
     await lookedTwice();
-    expect(await sends([first, second])).toHaveLength(MAX_HOPS + 1);
+    expect(await sends([first, second])).toHaveLength(3);
   });
 
   interface Routed {
@@ -110,15 +142,16 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     )).rows.map((r) => r.error);
   }
 
+  /** After the message that was sent with `hopsLeft(2)` and the two that came of it. */
   async function endsAtTheLimit(channels: readonly string[]): Promise<void> {
-    await vi.waitFor(async () => {
-      expect((await errorsOf(channels)).at(-1)).toContain('routing loop');
-    }, { ...WAIT, timeout: 3 * WAIT.timeout });
+    await onceSettled(channels, async () => {
+      expect(await errorsOf(channels)).toEqual([null, null, expect.stringContaining('routing loop')]);
+    });
     await lookedTwice();
-    expect(await errorsOf(channels)).toHaveLength(MAX_HOPS + 1);
+    expect(await errorsOf(channels)).toHaveLength(3);
   }
 
-  it('ends when a script hands on what a queued Channel Writer sent (#588)', { timeout: 4 * WAIT.timeout }, async () => {
+  it('ends when a script hands on what a queued Channel Writer sent (#588)', async () => {
     const firstName = `itest-588-first-${randomUUID()}`;
     const second = await createRouted({
       name: `itest-588-second-${randomUUID()}`, source: 'CHANNEL', transformer: `await routeMessage('${firstName}', rawData);`,
@@ -129,12 +162,12 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     });
     for (const id of [second, first]) unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    unwrap(await engineMod.getEngine().sendMessage(first, HL7));
+    unwrap(await engineMod.getEngine().sendMessage(first, HL7, hopsLeft(2)));
 
     await endsAtTheLimit([first, second]);
   });
 
-  it('ends when a queued JavaScript destination hands on (#588)', { timeout: 4 * WAIT.timeout }, async () => {
+  it('ends when a queued JavaScript destination hands on (#588)', async () => {
     const name = `itest-588-script-${randomUUID()}`;
     const id = await createRouted({
       name, source: 'JAVASCRIPT',
@@ -142,12 +175,12 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     });
     unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    unwrap(await engineMod.getEngine().sendMessage(id, HL7));
+    unwrap(await engineMod.getEngine().sendMessage(id, HL7, hopsLeft(2)));
 
     await endsAtTheLimit([id]);
   });
 
-  it('ends when the response transformer of a queued destination hands on (#416)', { timeout: 4 * WAIT.timeout }, async () => {
+  it('ends when the response transformer of a queued destination hands on (#416)', async () => {
     const name = `itest-416-response-${randomUUID()}`;
     const id = await createRouted({
       name, source: 'JAVASCRIPT',
@@ -158,7 +191,7 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     });
     unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    unwrap(await engineMod.getEngine().sendMessage(id, HL7));
+    unwrap(await engineMod.getEngine().sendMessage(id, HL7, hopsLeft(2)));
 
     await endsAtTheLimit([id]);
   });
@@ -182,9 +215,9 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
 
     unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    await vi.waitFor(async () => {
+    await onceSettled([id], async () => {
       expect(await sends([id])).toEqual([{ status: 'ERROR', error: expect.stringContaining('routing loop') }, { status: 'SENT', error: null }]);
-    }, WAIT);
+    });
   });
 
   /** A channel that takes plain text and passes it on to another, which ends there. */
@@ -219,9 +252,9 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
 
     for (const id of [second, first]) unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    await vi.waitFor(async () => {
+    await onceSettled([first, second], async () => {
       expect(await sends([first, second])).toEqual([{ status: 'ERROR', error: expect.stringContaining('routing loop') }]);
-    }, WAIT);
+    });
   });
 
   it('starts the count again for the alert about it, which a Channel Writer sends on', async () => {
@@ -235,8 +268,8 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
 
     for (const id of [end, alertChannel, first]) unwrap(await deployment.DeploymentService.deploy(id, actor));
 
-    await vi.waitFor(async () => {
+    await onceSettled([first, alertChannel, end], async () => {
       expect(await sends([alertChannel])).toEqual([{ status: 'SENT', error: null }]);
-    }, WAIT);
+    });
   });
 });

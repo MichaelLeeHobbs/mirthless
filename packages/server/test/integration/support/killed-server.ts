@@ -7,7 +7,7 @@ import { waitForBlocked, type ServerModules } from '../_setup.js';
 
 const CHILD = fileURLToPath(new URL('./starting-server-child.ts', import.meta.url));
 const SERVER = fileURLToPath(new URL('../../..', import.meta.url));
-/** A child loads the whole server through tsx first, as one that gets 60 s in restart-deploys-recorded does. */
+/** For a child to redeploy and to come to the lock, from when it has loaded the server. */
 export const START_TIMEOUT_MS = 60_000;
 
 /** A script that waits while the table is locked. */
@@ -37,15 +37,19 @@ async function dieOnceBlocked(pool: ServerModules['pool'], asked: boolean): Prom
     child.once('error', resolve);
     child.once('close', (code, signal) => { resolve(new Error(`The server ended by itself (${String(code ?? signal)}): ${output}`)); });
   });
-  const stopping = new Promise<void>((resolve) => {
-    child.stdout.on('data', () => { if (output.includes('stopping\n')) resolve(); });
+  const says = (line: string): Promise<null> => new Promise((resolve) => {
+    child.stdout.on('data', () => { if (output.includes(`${line}\n`)) resolve(null); });
   });
+  const stopping = says('stopping');
+  // Its hundreds of modules go through tsx, for as long as the host makes that take (#736). One that fails at it ends.
+  const loaded = says('loaded');
   let early: Error | null;
   try {
-    early = await Promise.race([waitForBlocked(pool, 'select %"resources"', START_TIMEOUT_MS).then(() => null), ended]);
+    early = await Promise.race([loaded, ended]);
+    early ??= await Promise.race([waitForBlocked(pool, 'select %"resources"', START_TIMEOUT_MS).then(() => null), ended]);
     if (asked && early === null) {
       child.stdin.write('stop\n');
-      early = await Promise.race([stopping.then(() => null), ended]);
+      early = await Promise.race([stopping, ended]);
     }
   } catch (err) {
     throw new Error(`${String(err)}: ${output}`, { cause: err });

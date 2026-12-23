@@ -23,10 +23,16 @@ const TEST_PORT = await freePort();
 /** Holds the source's gunzip engines while closed, so a test can act while bodies are being decompressed. */
 const gunzipGate = vi.hoisted(() => ({ closed: false, held: [] as (() => void)[], started: 0, running: 0, mostRunning: 0 }));
 
+/**
+ * The source's engines give pieces of 4 MiB here. Each piece is a trip to zlib's threads and back, which waits
+ * for a CPU twice: in the source's own of 128 KiB, a test of six 16 MiB bodies made 768 and took 30 s on a busy host (#736).
+ */
 vi.mock('node:zlib', async (importOriginal) => {
   const original = await importOriginal<typeof zlib>();
+  const chunkSize = 4 * 1024 * 1024;
+  const createBrotliDecompress = (options?: zlib.BrotliOptions): zlib.BrotliDecompress => original.createBrotliDecompress({ ...options, chunkSize });
   const createGunzip = (options?: zlib.ZlibOptions): zlib.Gunzip => {
-    const engine = original.createGunzip(options);
+    const engine = original.createGunzip({ ...options, chunkSize });
     gunzipGate.started += 1;
     gunzipGate.running += 1;
     gunzipGate.mostRunning = Math.max(gunzipGate.mostRunning, gunzipGate.running);
@@ -39,7 +45,7 @@ vi.mock('node:zlib', async (importOriginal) => {
     }) as typeof engine.end;
     return engine;
   };
-  return { ...original, createGunzip };
+  return { ...original, createGunzip, createBrotliDecompress };
 });
 
 /** Connections and decompression take as long as the machine makes them. */

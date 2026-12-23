@@ -6,9 +6,10 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     passWithNoTests: true,
-    // Same budget as server (D-290): the e2e suites compile scripts and move
-    // messages over real sockets, which takes seconds on a loaded machine (#213).
-    testTimeout: 30_000,
+    // For a test that hangs. None relies on failing sooner (D-540).
+    testTimeout: 120_000,
+    // Vitest's own is one second, which three images took on a busy host (#736).
+    expect: { poll: { timeout: 30_000 } },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
