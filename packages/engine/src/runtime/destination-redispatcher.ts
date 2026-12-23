@@ -10,6 +10,7 @@ import type {
   TransformResponse,
   VariablesUsed,
 } from '../pipeline/message-processor.js';
+import { ANSWER_FAULT, recordAnswerFault } from '../pipeline/answer-fault.js';
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
 import { sendFailureReason } from '../pipeline/send-failure.js';
 import { parseStoredMaps, parseStoredVariables, STORED_MAPS_INVALID, type DestinationMaps } from '../pipeline/stored-variables.js';
@@ -135,6 +136,7 @@ export class DestinationRedispatcher {
       this.saved(messageId, metaDataId, 'the response of a delivered destination', [
         store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, delivered.content, 'TEXT'),
       ]),
+      this.saveAnswerFault(messageId, metaDataId, delivered),
       // The attempt that the server stop interrupted may have left why it failed.
       ...(store.removeContent ? [this.saved(messageId, metaDataId, 'the removal of why an earlier attempt failed', [
         store.removeContent(channelId, messageId, metaDataId, CONTENT_TYPE.ERROR),
@@ -177,9 +179,17 @@ export class DestinationRedispatcher {
 
   private async storeResponse(messageId: number, metaDataId: number, sent: Result<DestinationResponse>): Promise<void> {
     if (!sent.ok || sent.value.content === '') return;
-    await this.saved(messageId, metaDataId, 'the response of a failed destination', [
-      this.config.store.storeContent(this.config.channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, sent.value.content, 'TEXT'),
+    await Promise.all([
+      this.saved(messageId, metaDataId, 'the response of a failed destination', [
+        this.config.store.storeContent(this.config.channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, sent.value.content, 'TEXT'),
+      ]),
+      this.saveAnswerFault(messageId, metaDataId, sent.value),
     ]);
+  }
+
+  private saveAnswerFault(messageId: number, metaDataId: number, { charsetError }: DestinationResponse): Promise<void> {
+    const { channelId, store } = this.config;
+    return this.saved(messageId, metaDataId, ANSWER_FAULT, [recordAnswerFault(store, { channelId, messageId, metaDataId }, charsetError)]);
   }
 
   private saved(messageId: number, metaDataId: number, what: string, writes: ReadonlyArray<Promise<Result<unknown>>>): Promise<void> {

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Result } from '@galvanigraph/core-util';
+import { ANSWER_FAULT } from '../../pipeline/answer-fault.js';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { DestinationRedispatcher, type RedispatchConfig } from '../destination-redispatcher.js';
 import type { DestinationConfig, MessageStore } from '../../pipeline/message-processor.js';
@@ -80,7 +81,7 @@ describe('DestinationRedispatcher', () => {
       expect(statuses()).toEqual([[7, DESTINATION, 'SENT']]);
       expect(store.incrementStats).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, DESTINATION, 'server-01', 'sent');
       expect(kept()).toEqual([[CONTENT_TYPE.RESPONSE, 'ACK']]);
-      expect(store.removeContent).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 7, DESTINATION, CONTENT_TYPE.ERROR);
+      expect(store.removeContent.mock.calls).toEqual([CONTENT_TYPE.RESPONSE_ERROR, CONTENT_TYPE.ERROR].map((type) => [CHANNEL_ID, 7, DESTINATION, type]));
       expect(onError).not.toHaveBeenCalled();
     });
 
@@ -109,15 +110,16 @@ describe('DestinationRedispatcher', () => {
     });
 
     it.each([
-      ['its response', 'storeContent', 'the response of a delivered destination'],
-      ['the removal of an earlier failure', 'removeContent', 'the removal of why an earlier attempt failed'],
-    ] as const)('stays SENT when %s cannot be saved, and the report names it', async (_what, write, what) => {
+      ['its response', 'storeContent', ['the response of a delivered destination']],
+      ['the removal of what an earlier attempt left', 'removeContent', [ANSWER_FAULT, 'the removal of why an earlier attempt failed']],
+    ] as const)('stays SENT when %s cannot be saved, and the report names it', async (_what, write, whats) => {
       store[write].mockResolvedValue(fail('db down'));
 
       expect(await redispatch()).toMatchObject({ ok: true, value: 'SENT' });
 
       expect(statuses()).toEqual([[7, DESTINATION, 'SENT']]);
-      expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith({ channelId: CHANNEL_ID, messageId: 7, metaDataId: DESTINATION, what, error: new Error('db down') });
+      expect(onStoreFailure).toHaveBeenCalledTimes(whats.length);
+      for (const what of whats) expect(onStoreFailure).toHaveBeenCalledWith({ channelId: CHANNEL_ID, messageId: 7, metaDataId: DESTINATION, what, error: new Error('db down') });
     });
 
     it('reports its status and its response when neither can be saved', async () => {

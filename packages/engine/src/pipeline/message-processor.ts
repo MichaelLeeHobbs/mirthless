@@ -1,4 +1,4 @@
-import { halfCharacter, loneSurrogate, tryCatch, type Result } from '@galvanigraph/core-util';
+import { charsetFlag, halfCharacter, loneSurrogate, tryCatch, type Result } from '@galvanigraph/core-util';
 import { CONTENT_TYPE, type ScriptLogRun } from '@galvanigraph/core-models';
 import type { SandboxExecutor, CompiledScript, ExecutionOptions, ExecutionResult } from '../sandbox/sandbox-executor.js';
 import type { SandboxContext } from '../sandbox/sandbox-context.js';
@@ -14,6 +14,7 @@ import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, seriali
 import { parseFailureReason } from './parse-failure.js';
 import { mergeVariables, renderDestinationTemplate } from './destination-template.js';
 import { parseStoredMaps, parseStoredVariables, type DestinationMaps } from './stored-variables.js';
+import { answerEntry, recordAnswerFault } from './answer-fault.js';
 import { reportUnsaved } from './report-unsaved.js';
 import { sendFailureReason } from './send-failure.js';
 
@@ -96,6 +97,8 @@ export interface DestinationResponse {
   readonly status: 'SENT' | 'ERROR';
   readonly content: string;
   readonly errorMessage?: string;
+  /** Why `content` may not be what the partner answered. Holds none of the content (D-514). */
+  readonly charsetError?: string;
   /** Sending it again would do harm or cannot help: no queue sends it again (D-393, D-401). */
   readonly final?: true;
   /** Of a SENT: what the destination's own script changed in the message's maps (D-544). */
@@ -233,6 +236,8 @@ export interface ProcessedMessage {
    */
   readonly errorStage?: 'SOURCE' | 'DESTINATION';
   readonly response?: string;
+  /** Of the destination's answer that `response` is, or was before its response transformer. */
+  readonly charsetError?: string;
   readonly destinationResults: readonly DestinationResult[];
   /**
    * True when a queued destination had not delivered the message by the time
@@ -246,6 +251,7 @@ export interface DestinationResult {
   readonly metaDataId: number;
   readonly status: 'SENT' | 'FILTERED' | 'QUEUED' | 'ERROR';
   readonly response?: string;
+  readonly charsetError?: string;
   /** Of a script that failed; a failed send has none. */
   readonly errorType?: RaisedErrorType;
 }
@@ -634,8 +640,8 @@ export class MessageProcessor {
         destinationResults: destResults,
         ...(stillQueued ? { queued: true as const } : {}),
       };
-      if (firstResponse) {
-        return { ...result, response: firstResponse };
+      if (firstResponse?.response) {
+        return { ...result, response: firstResponse.response, ...charsetFlag(firstResponse) };
       }
       return result;
       } catch (unexpected) {
@@ -832,10 +838,11 @@ export class MessageProcessor {
         // body, a file path), not the channel's inbound data type.
         await this.saved(messageId, dest.metaDataId, 'the response of a delivered destination', [
           this.store.storeContent(channelId, messageId, dest.metaDataId, CONTENT_TYPE.RESPONSE, response.content, 'TEXT'),
+          ...this.storeAnswerFault(messageId, dest.metaDataId, response),
         ]);
 
         changeMaps(destMaps, response.mapChanges);
-        chainMaps.responseMap[dest.name] = { status: response.status, content: response.content };
+        chainMaps.responseMap[dest.name] = answerEntry(response);
 
         const responseContent = await this.transformResponse(messageId, dest, response.content, input, signal, destMaps);
 
@@ -850,6 +857,7 @@ export class MessageProcessor {
           metaDataId: dest.metaDataId,
           status: 'SENT' as const,
           response: responseContent,
+          ...charsetFlag(response),
         };
       }
 
@@ -886,7 +894,7 @@ export class MessageProcessor {
   }
 
   /** For a delivery from the queue, or after a server stop. What the script puts in the message's maps ends with it. */
-  readonly transformLaterResponse: TransformResponse = async (messageId, metaDataId, { content: response, mapChanges }, signal) => {
+  readonly transformLaterResponse: TransformResponse = async (messageId, metaDataId, delivered, signal) => {
     const dest = this.config.destinations.find((d) => d.metaDataId === metaDataId);
     if (!dest?.scripts.responseTransformer) return;
     // Of an earlier delivery of the same message (Resend).
@@ -902,9 +910,9 @@ export class MessageProcessor {
     const mapState: PipelineMapState = {
       channelMap: { ...maps.channelMap }, connectorMap: { ...maps.connectorMap }, responseMap: { ...maps.responseMap },
     };
-    changeMaps(mapState, mapChanges);
-    mapState.responseMap[dest.name] = { status: 'SENT', content: response };
-    await this.transformResponse(messageId, dest, response, input, signal, mapState);
+    changeMaps(mapState, delivered.mapChanges);
+    mapState.responseMap[dest.name] = answerEntry(delivered);
+    await this.transformResponse(messageId, dest, delivered.content, input, signal, mapState);
   };
 
   private async storedForResponse(messageId: number, dest: DestinationConfig): Promise<{ readonly input: PipelineInput; readonly maps: DestinationMaps }> {
@@ -978,10 +986,16 @@ export class MessageProcessor {
       this.saved(messageId, metaDataId, 'why a destination failed', [
         this.store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.ERROR, sendFailureReason(result), 'TEXT'),
       ]),
-      ...(response ? [this.saved(messageId, metaDataId, 'the response of a failed destination', [
+      ...(result.ok && response ? [this.saved(messageId, metaDataId, 'the response of a failed destination', [
         this.store.storeContent(channelId, messageId, metaDataId, CONTENT_TYPE.RESPONSE, response, 'TEXT'),
+        ...this.storeAnswerFault(messageId, metaDataId, result.value),
       ])] : []),
     ]);
+  }
+
+  /** The first send of the destination, so there is none of an earlier answer to remove. */
+  private storeAnswerFault(messageId: number, metaDataId: number, { charsetError }: DestinationResponse): ReadonlyArray<Promise<Result<void>>> {
+    return charsetError === undefined ? [] : [recordAnswerFault(this.store, { channelId: this.config.channelId, messageId, metaDataId }, charsetError)];
   }
 
   /** Null when the message may be sent now. */
@@ -1087,15 +1101,15 @@ export class MessageProcessor {
     return this.store.storeCustomMetadata(this.config.channelId, messageId, 0, values);
   }
 
-  private pickResponse(destResults: readonly DestinationResult[], postprocessorResponse: string | undefined): string | undefined {
+  private pickResponse(destResults: readonly DestinationResult[], postprocessorResponse: string | undefined): Pick<DestinationResult, 'response' | 'charsetError'> | undefined {
     const source = this.config.responseSource;
     if (source?.kind === 'NONE') return undefined;
-    if (source?.kind === 'POSTPROCESSOR') return postprocessorResponse;
+    if (source?.kind === 'POSTPROCESSOR') return postprocessorResponse === undefined ? undefined : { response: postprocessorResponse };
     if (source?.kind === 'DESTINATION') {
       const dest = this.config.destinations.find((d) => d.name === source.destinationName);
-      return dest ? destResults.find((r) => r.metaDataId === dest.metaDataId)?.response : undefined;
+      return dest ? destResults.find((r) => r.metaDataId === dest.metaDataId) : undefined;
     }
-    return destResults.find((r) => r.response)?.response;
+    return destResults.find((r) => r.response);
   }
 
   /** Before the caller writes a status: a message that is processed can be deleted, and what is stored after that outlives it. */

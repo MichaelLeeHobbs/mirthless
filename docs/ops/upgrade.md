@@ -1143,6 +1143,10 @@ A message that waits on the queue of such a destination during the upgrade was s
 
 Look for channels that route by a value of the message, such as `removeAllExcept([$s('contextPath')])`, and that get values no destination is named for. Those messages end in ERROR now, and an HTTP client gets an error answer. To send them nowhere on purpose, ask `destinationSet.contains(...)` first and call `removeAll()`: see [Choosing destinations](../user/scripting-api.md#choosing-destinations).
 
+## A partner's answer that could not be read is marked (D-514, #722)
+
+The answer to a TCP_MLLP, HTTP or FHIR destination that could not be read as it was sent is stored as before, with U+FFFD for what could not be read. The message browser now shows the reason under Response Error, and a response transformer, the postprocessor, a CHANNEL destination with `waitForResponse` and a script's `routeMessage` get it as `charsetError`. Whether a message counts as sent has not changed. Answers stored before the upgrade have no mark.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

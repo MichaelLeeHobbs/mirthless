@@ -64,6 +64,15 @@ describe('EngineManager.routeMessage', () => {
     expect(result.ok && result.value).toEqual({ success: true, messageId: 9, filtered: false, response: 'ACK' });
   });
 
+  it('says that the response could not be read as a partner sent it (#722)', async () => {
+    const engine = new EngineManager();
+    const { deployed, processMessage } = fakeDeployed('Target');
+    processMessage.mockResolvedValue({ ok: true, value: { messageId: 9, status: 'PROCESSED', response: 'P�', charsetError: 'not valid UTF-8' } });
+    internals(engine).runtimes.set('id-Target', deployed);
+
+    expect((await engine.routeMessage('Target', 'MSH|raw')).value).toEqual({ success: true, messageId: 9, filtered: false, response: 'P�', charsetError: 'not valid UTF-8' });
+  });
+
   it('reports a message the target channel filtered', async () => {
     const engine = new EngineManager();
     const { deployed, processMessage } = fakeDeployed('Target');

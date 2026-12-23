@@ -53,6 +53,11 @@ describe('toSourceOutcome', () => {
       .toEqual({ messageId: 7, status: 'PROCESSED', response: 'ACK', queued: true });
   });
 
+  it('says that the response could not be read as a partner sent it (#722)', () => {
+    expect(toSourceOutcome({ messageId: 7, status: 'SENT', response: 'P�', charsetError: 'not valid UTF-8' }, 'AUTO_AFTER_DESTINATIONS'))
+      .toEqual({ messageId: 7, status: 'PROCESSED', response: 'P�', charsetError: 'not valid UTF-8' });
+  });
+
   it('adds nothing for a delivered or filtered message', () => {
     expect(toSourceOutcome({ messageId: 7, status: 'SENT' }, 'AUTO_BEFORE')).toEqual({ messageId: 7, status: 'PROCESSED' });
     expect(toSourceOutcome({ messageId: 7, status: 'FILTERED' }, 'AUTO_BEFORE')).toEqual({ messageId: 7, status: 'FILTERED' });

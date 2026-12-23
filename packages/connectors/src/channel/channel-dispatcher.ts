@@ -3,6 +3,7 @@ import { fillAddress } from '../address.js';
 import { attemptSend, DISPATCH_STATUS, variableNames, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse, type DispatchResult } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { getChannelDispatcher, hasChannel } from './channel-registry.js';
+import { charsetFlag } from '../encoding.js';
 import { hopRefusal, onNextHop } from './channel-hops.js';
 
 export interface ChannelDispatcherConfig {
@@ -24,7 +25,8 @@ function handedOff(target: string, result: DispatchResult, waitForResponse: bool
   if (result.status === DISPATCH_STATUS.ERROR) {
     return { status: 'ERROR', content: '', errorMessage: `Target channel ${target} recorded message ${id} with an ERROR status`, final: true };
   }
-  return { status: 'SENT', content: waitForResponse && result.response ? result.response : `messageId=${id}` };
+  if (!waitForResponse || !result.response) return { status: 'SENT', content: `messageId=${id}` };
+  return { status: 'SENT', content: result.response, ...charsetFlag(result) };
 }
 
 export class ChannelDispatcher implements DestinationConnectorRuntime {
