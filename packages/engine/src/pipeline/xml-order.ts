@@ -7,6 +7,7 @@
 import { XMLParser, type X2jOptions, type XMLMetaData } from 'fast-xml-parser';
 import { escapeXmlAttribute, escapeXmlText, isPlainObject, xmlDecoder } from '@galvanigraph/core-util';
 import { DOCTYPE_NOT_FOUND, splitAtDoctype, type AroundDoctype } from './xml-doctype.js';
+import { readableInstructions } from './xml-instructions.js';
 
 const ATTR_PREFIX = '@_';
 const TEXT = '#text';
@@ -266,7 +267,7 @@ function findInstructions(nodes: readonly OrderedNode[], text: string, instructi
 
 function readNodes(content: string, instructions: Instructions): OrderedNode[] {
   const text = `<${WRAPPER}>${content}</${WRAPPER}>`;
-  const parsed = parseNodes(orderedParser, text);
+  const parsed = parseNodes(orderedParser, readableInstructions(text));
   findInstructions(parsed, text, instructions);
   const [wrapper, ...rest] = parsed;
   // A stray closing tag has closed the wrapper, and the library drops text again from there on.
