@@ -24,7 +24,7 @@ import {
 import { connectorType, connectorTypeOfClass, connectorTypeOfTransport } from './mirth-connectors.js';
 import { databaseReaderHold, databaseReaderWarnings } from './mirth-database-reader.js';
 import { databaseUrlHolds, databaseUrlProperties, databaseUrlWarnings, urlVendor } from './mirth-database-url.js';
-import { hasJdbcEscape, sqlServerUrl, withoutCall } from './mirth-sqlserver-url.js';
+import { hasCall, sqlServerUrl, withoutCall } from './mirth-sqlserver-url.js';
 import { dataTypeChanges, dataTypeWarnings } from './mirth-data-types.js';
 import { httpListenerHold, httpListenerProperties, httpListenerWarnings, httpSenderHold, httpSenderProperties, httpSenderWarnings } from './mirth-http.js';
 import type { StepReading } from './mirth-mapper.js';
@@ -1185,9 +1185,8 @@ function databaseWarnings(propsNode: Record<string, unknown>, vendor: unknown, c
   if (typeof vendor === 'string' && !RUNNABLE_DB_VENDORS.has(vendor)) {
     warnings.push(`Channel "${channelName}": the ${connector} uses ${vendor}, which GalvaniGraph cannot connect to (PostgreSQL, MySQL/MariaDB and SQL Server only); it will not deploy`);
   }
-  const statements = DB_STATEMENTS.map((key) => withoutCall(getString(propsNode, key) ?? ''));
-  if (vendor === DATABASE_VENDOR.SQLSERVER && !getBoolean(propsNode, 'useScript', false) && statements.some(hasJdbcEscape)) {
-    warnings.push(`Channel "${channelName}": the ${connector} has a form in braces in its SQL, such as {call ...}, {fn ...} or {ts ...}, which Mirth's driver translates and SQL Server refuses. Write it as SQL Server knows it: a procedure as EXEC name \${value}, without brackets`);
+  if (vendor === DATABASE_VENDOR.SQLSERVER && !getBoolean(propsNode, 'useScript', false) && DB_STATEMENTS.some((key) => hasCall(withoutCall(getString(propsNode, key) ?? '')))) {
+    warnings.push(`Channel "${channelName}": the ${connector} calls a procedure as {call ...}, which Mirth's driver translates and SQL Server refuses. Write it as EXEC name \${value}, without brackets, and without quotes around a value`);
   }
   warnings.push(...databaseUrlWarnings(propsNode, connector, channelName));
   if (getBoolean(propsNode, 'useScript', false)) {

@@ -185,19 +185,20 @@ function optionWarnings(prefix: string, login: readonly string[], others: readon
   ];
 }
 
-function sqlServerTlsWarnings({ jtds, host, tls, anyCertificate }: SqlServerUrl, prefix: string): string[] {
+function sqlServerTlsWarnings({ host, tls, anyCertificate, loginEncrypted }: SqlServerUrl, prefix: string): string[] {
   if (tls) {
     return [`${tlsAsked(prefix)}${anyCertificate ? '. In Mirth it takes any certificate, also the one that SQL Server makes for itself, which is refused here: give the server a certificate first' : ''}`];
   }
   const here = /^(?:localhost|127\.[\d.]+|\.|\(local\))?(?:\\|$)/i.test(host);
-  return jtds || here ? []
-    : [`${prefix} sends its password encrypted in Mirth, although its URL asks for no TLS. Here everyone on the network can read it until you turn TLS on for the connector, which needs a certificate on the server that Node trusts`];
+  return here || !loginEncrypted ? []
+    : [`${prefix} sends its password encrypted in Mirth, although nothing after it. Here everyone on the network can read it until you turn TLS on for the connector, which needs a certificate on the server that Node trusts`];
 }
 
 function sqlServerWarnings(url: SqlServerUrl, username: string, prefix: string): string[] {
+  const windows = url.windowsLogin || username.includes('\\') || (url.jtds && username === '' && !url.login.includes('user'));
   return [
     ...sqlServerTlsWarnings(url, prefix),
-    ...(url.windowsLogin || username.includes('\\') ? [`${prefix} signs in to SQL Server as a Windows user, which GalvaniGraph cannot do, so it will not connect: give it a SQL Server login`] : []),
+    ...(windows ? [`${prefix} signs in to SQL Server as a Windows user, which GalvaniGraph cannot do, so it will not connect: give it a SQL Server login`] : []),
     ...(url.host === '' || url.database === '' ? [`${prefix} has no ${url.host === '' ? 'host' : 'database'} in its URL${url.host === '' ? '' : ', and in Mirth uses the default database of its login'}: fill it in, or the channel does not deploy`] : []),
     ...(url.portLeftOut ? [`${prefix} names an instance and a port, and is imported with the instance, which its driver in Mirth asks for first. If a firewall blocks that question (UDP port 1434), take the instance out of Host and set Port`] : []),
     ...optionWarnings(prefix, url.login, url.others),

@@ -8,7 +8,7 @@ vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
 import type { MirthConvertResult } from '../mirth-import.service.js';
 import { validateConnectorProperties } from '../connector-validation.service.js';
-import { hasJdbcEscape, sqlServerUrl, withoutCall } from '../mirth-sqlserver-url.js';
+import { hasCall, sqlServerUrl, withoutCall } from '../mirth-sqlserver-url.js';
 import { CHANNEL_READER, NO_QUEUE, convertChannel, destinationSettings, expectWarned, sourceSettings, transformer, xml } from '../../../test/mirth-channel.js';
 
 const MS = 'jdbc:sqlserver://db.example:1433;databaseName=lab';
@@ -34,6 +34,9 @@ describe('where a SQL Server URL of Mirth leads', () => {
     ['jdbc:sqlserver://h;database=lab', { host: 'h', database: 'lab' }],
     ['jdbc:sqlserver://h:1500;DATABASENAME= lab ;selectMethod=cursor;', { host: 'h', port: '1500', database: 'lab' }],
     ['jdbc:sqlserver://h:1500;databaseName={la;b}', { host: 'h', port: '1500', database: 'la;b' }],
+    ['jdbc:sqlserver://h:1500;databaseName={a}}b}', { host: 'h', port: '1500', database: 'a}b' }],
+    ['jdbc:sqlserver://;serverName=h\\LAB;databaseName=lab', { host: 'h\\LAB', database: 'lab' }],
+    ['jdbc:sqlserver://h:1500 ;databaseName=lab', { host: 'h', port: '1500', database: 'lab' }],
     ['jdbc:sqlserver://h:1500;databaseName=a;databaseName=b', { host: 'h', port: '1500', database: 'b' }],
     ['jdbc:sqlserver://h\\LAB;databaseName=lab', { host: 'h\\LAB', database: 'lab' }],
     // Microsoft's driver does not ask for the instance when it has a port, and the connector would ask.
@@ -55,9 +58,10 @@ describe('where a SQL Server URL of Mirth leads', () => {
     expect(sqlServerUrl(url)).toBeNull();
   });
 
-  it('takes time that follows the length of the URL', () => {
+  it('takes time that follows the length of the URL or the SQL', () => {
     const started = performance.now();
-    for (const part of [';', '=', ';a={', '{', '\\', '${', ';=', ' ']) sqlServerUrl(`${MS}${part.repeat(50_000)}`);
+    for (const part of [';', '=', ';a={', ';a={}}', '{', '}', '\\', '${', ';=', ' ']) sqlServerUrl(`${MS}${part.repeat(50_000)}`);
+    for (const [start, part] of [['', '['], ['{call x(', ' '], ['{call x}', ' '], ['{call x(1', ' '], ['{call x(', '1,'], ['{', '{ '], ['', '/*']] as const) hasCall(withoutCall(`${start}${part.repeat(100_000)}y`));
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 
@@ -91,28 +95,30 @@ describe('TLS and the login in a SQL Server URL of Mirth', () => {
     expect(written.warnings[0]?.includes('In Mirth it takes any certificate')).toBe(anyCertificate);
   });
 
-  it.each([MS, `${MS};encrypt=false`, `${MS};trustServerCertificate=true`])('stays off for %s, and the preview says that the password is no longer encrypted', (url) => {
+  it.each([MS, `${MS};encrypt=false`, `${MS};trustServerCertificate=true`, `${JTDS};ssl=request`])('stays off for %s, and the preview says that the password is no longer encrypted', (url) => {
     expect(destinationSettings(writer(url))).not.toHaveProperty('tls');
-    expect(writer(url).warnings).toEqual([expect.stringContaining('sends its password encrypted in Mirth, although its URL asks for no TLS')]);
+    expect(writer(url).warnings).toEqual([expect.stringContaining('sends its password encrypted in Mirth, although nothing after it')]);
   });
 
-  it.each([JTDS, `${JTDS};ssl=off`, `${JTDS};ssl=request`, 'jdbc:sqlserver://localhost:1433;databaseName=lab', 'jdbc:sqlserver://localhost\\LAB;databaseName=lab'])('stays off for %s, with nothing to say', (url) => {
+  it.each([JTDS, `${JTDS};ssl=off`, 'jdbc:sqlserver://localhost:1433;databaseName=lab', 'jdbc:sqlserver://localhost\\LAB;databaseName=lab'])('stays off for %s, with nothing to say', (url) => {
     expect(destinationSettings(writer(url))).not.toHaveProperty('tls');
     expect(writer(url).warnings).toEqual([]);
   });
 
-  it.each([`${MS};encrypt=true;integratedSecurity=true`, `${MS};encrypt=true;authenticationScheme=JavaKerberos`, `${JTDS};domain=HOSPITAL`])('of a Windows user is named: %s', (url) => {
+  it.each([`${MS};encrypt=true;integratedSecurity=true`, `${MS};encrypt=true;authenticationScheme=JavaKerberos`, `${JTDS};domain=HOSPITAL`, `${JTDS};useKerberos=true`, `${JTDS};user=`])('of a Windows user is named: %s', (url) => {
     expectWarned(writer(url), 'signs in to SQL Server as a Windows user');
   });
 
-  it('of a Windows user is named by its name too', () => {
+  it('of a Windows user is named by its name too, and with jTDS by having none', () => {
     expect(writer(JTDS, { username: 'HOSPITAL\\mirth' }).warnings).toEqual([expect.stringContaining('signs in to SQL Server as a Windows user')]);
-    expect(writer(`${JTDS};domain=`).warnings).toEqual([]);
+    expect(writer(JTDS, { username: '' }).warnings).toEqual([expect.stringContaining('signs in to SQL Server as a Windows user')]);
+    expect(writer(`${JTDS};domain=;useKerberos=false`).warnings).toEqual([]);
+    expect(writer('jdbc:sqlserver://localhost;databaseName=lab', { username: '' }).warnings).toEqual([]);
   });
 
   it('counts only with jTDS: the connector\'s login wins with Microsoft\'s driver', () => {
     expect(writer(`${JTDS};user=other;password=hunter2`).warnings).toEqual([expect.stringContaining('has the user and password of its login in its URL')]);
-    const microsoft = writer('jdbc:sqlserver://localhost;databaseName=lab;userName=other;password={hunter2;x}').warnings;
+    const microsoft = writer('jdbc:sqlserver://localhost;databaseName=lab;userName=other;password={hunter2}};secret=x}').warnings;
     expect(microsoft).toEqual([]);
   });
 
@@ -136,22 +142,22 @@ describe('the other options of a SQL Server URL of Mirth', () => {
 describe('a call of a procedure in the SQL of Mirth', () => {
   it.each([
     ['{call store(${mrn}, ${value})}', 'EXEC store ${mrn}, ${value}'],
-    ["{ CALL [his].dbo.[store it] ( @a = ${mrn}, 'it''s', N'x', -1.5, NULL ) } ;", "EXEC [his].dbo.[store it] @a = ${mrn}, 'it''s', N'x', -1.5, NULL"],
+    ["{ CALL [his].dbo.[store it] ( 'it''s', N'x', -1.5, NULL, @a = ${mrn} ) } ;", "EXEC [his].dbo.[store it] 'it''s', N'x', -1.5, NULL, @a = ${mrn}"],
     ['{call due_orders}', 'EXEC due_orders'],
     ['{call his..due_orders()}', 'EXEC his..due_orders'],
     ['{call store ${mrn}, 1}', 'EXEC store ${mrn}, 1'],
   ])('%s becomes %s', (call, exec) => {
     expect(withoutCall(call)).toBe(exec);
-    expect(hasJdbcEscape(exec)).toBe(false);
+    expect(hasCall(exec)).toBe(false);
   });
 
-  it.each(['{call store(getdate())}', '{? = call store(${mrn})}', "{call store('${mrn}')}", '{call store(${mrn}); DELETE FROM t}', "SELECT {fn now()}, {ts '2026-01-02 03:04:05'}", "SELECT * FROM t WHERE d > {d '2026-01-02'}"])('%s is left, for the preview to name', (sql) => {
+  it.each(['{call store(getdate())}', '{? = call store(${mrn})}', "{call store('${mrn}')}", '{call store(${mrn}); DELETE FROM t}', '{call store(${mrn}'])('%s is left, for the preview to name', (sql) => {
     expect(withoutCall(sql)).toBe(sql);
-    expect(hasJdbcEscape(sql)).toBe(true);
+    expect(hasCall(sql)).toBe(true);
   });
 
-  it.each(['SELECT ${d}, ${ts} FROM t', "INSERT t VALUES ('{call x}')", 'SELECT 1 -- {fn now()}', 'SELECT [{d a}] FROM t', 'EXEC store ${call}'])('%s has none', (sql) => {
-    expect(hasJdbcEscape(sql)).toBe(false);
+  it.each(['SELECT ${d}, ${ts} FROM t', "INSERT t VALUES ('{call x}')", 'SELECT 1 /* a /* b */ {call x} */', 'SELECT [{call a}] FROM t', 'EXEC store ${call}', "SELECT {fn now()} WHERE d > {ts '2026-01-02 03:04:05'}"])('%s has none', (sql) => {
+    expect(hasCall(sql)).toBe(false);
   });
 
   it('is written so in each statement of a SQL Server connector, and in none of another database', () => {
@@ -159,7 +165,7 @@ describe('a call of a procedure in the SQL of Mirth', () => {
     expect(destinationSettings(writer(local, { query: '{call store(${mrn})}' }))).toMatchObject({ query: 'EXEC store ${mrn}' });
     expect(sourceSettings(reader(local, { select: '{call due}', update: '{call mark(${id})}', updateMode: '3' }))).toMatchObject({ selectQuery: 'EXEC due', updateQuery: 'EXEC mark ${id}' });
     expect(writer(local, { query: '{call store(${mrn})}' }).warnings).toEqual([]);
-    expect(writer(local, { query: 'INSERT t VALUES ({fn now()})' }).warnings).toEqual([expect.stringContaining('has a form in braces in its SQL')]);
+    expect(writer(local, { query: '{call store(getdate())}' }).warnings).toEqual([expect.stringContaining('calls a procedure as {call ...}')]);
     expect(destinationSettings(writer('jdbc:mysql://localhost/lab', { query: '{call store(${mrn})}' }))).toMatchObject({ query: '{call store(${mrn})}' });
   });
 });

@@ -1,4 +1,4 @@
-// Mirth's default SQL Server driver, with its URL and its call of a procedure as Mirth exports them. Needs SQL Server, for
+// Microsoft's driver, with its URL and its call of a procedure. Needs SQL Server, for
 // someone who accepts Microsoft's licence:
 // MSSQL_ACCEPT_EULA=Y docker compose -f docker/docker-compose.yml --profile test-sqlserver up -d --wait sqlserver-test
 
