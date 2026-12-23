@@ -1,4 +1,4 @@
-import { type Hl7Encoding, encodingCharsString } from './hl7-encoding.js';
+import { type Hl7Encoding, encodingCharsString, withMissingEscape } from './hl7-encoding.js';
 import type { Hl7Path } from './hl7-path.js';
 
 /** Nested record: field → repetition → component → subComponent → value */
@@ -127,8 +127,8 @@ export function parseMshSegment(line: string, enc: Hl7Encoding): SegmentData {
   const result: SegmentData = { '0': 'MSH' };
 
   result['1'] = { '1': { '1': { '1': enc.fieldSep } } };
-  // Kept as sent: HL7 2.7 adds a fifth (truncation) character after the four delimiters.
-  const encodingField = fields.shift() ?? encodingCharsString(enc);
+  // Else kept as sent: HL7 2.7 adds a fifth (truncation) character after the four delimiters.
+  const encodingField = withMissingEscape(enc.fieldSep, fields.shift() ?? encodingCharsString(enc));
   result['2'] = { '1': { '1': { '1': encodingField } } };
 
   for (let i = 0; i < fields.length; i++) {

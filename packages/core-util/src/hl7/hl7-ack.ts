@@ -36,7 +36,7 @@ export function createAck(original: Hl7Message, options: AckOptions): string {
 
   const msh = [
     'MSH',
-    // The sender's encoding characters as it sent them (3, 4 or 5), so it reads the ACK with its own rules.
+    // The sender's encoding characters (3, 4 or 5), so it reads the ACK with its own rules.
     original.getRaw('MSH.2') ?? encodingCharsString(enc),
     recvApp,
     recvFac,
