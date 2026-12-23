@@ -13,6 +13,9 @@ import type { SandboxContext } from './sandbox-context.js';
 import { createBridgeFunctions, isRefusedCall, RefusedCallError, type BridgeDependencies, type BridgeFunctions, type Hl7MessageProxy, type HttpFetchOptions, type CollectionScalar, type CollectionStoreOptions, type CollectionFindOptions, type CollectionUpdateChanges } from './bridge-functions.js';
 import { isHl7MessageProxy, isX12MessageProxy, type X12MessageProxy } from '../pipeline/data-type-handler.js';
 import { ESCAPED_IMPORT, withoutDynamicImport } from './dynamic-import.js';
+import { helperOp } from './script-helpers.js';
+import { SCRIPT_HELPERS_SRC } from './script-helpers-source.js';
+import { SegmentHandles, messageSegmentOp, segmentOp } from './segment-ops.js';
 import { ownString, thrownText } from './sandbox-value.js';
 import { watchScript } from './script-watch.js';
 import type { ScriptLogSink } from './script-run-log.js';
@@ -70,6 +73,7 @@ interface HostBridgeState {
   readonly bridges: BridgeFunctions;
   readonly hl7Handles: Map<number, Hl7MessageProxy>;
   readonly x12Handles: Map<number, X12MessageProxy>;
+  readonly segments: SegmentHandles;
   readonly destSet: Record<string, unknown> | undefined;
   nextHandle: number;
   /** Set from inside the sandbox; the host never reads the value a script threw. */
@@ -139,7 +143,7 @@ function hl7Op(state: HostBridgeState, op: string, args: readonly unknown[]): un
     case 'hl7.segCount': return proxy.getSegmentCount(str(args[1]));
     case 'hl7.repCount': return proxy.getRepetitionCount(str(args[1]));
     case 'hl7.segString': return proxy.getSegmentString(str(args[1]), typeof args[2] === 'number' ? args[2] : undefined);
-    default: return undefined;
+    default: return messageSegmentOp(state.segments, proxy, op, args.slice(1));
   }
 }
 
@@ -250,6 +254,8 @@ function makeHostDispatch(state: HostBridgeState): (op: string, ...args: unknown
   return (op: string, ...args: unknown[]): unknown => {
     if (op.startsWith('hl7.')) return hl7Op(state, op, args);
     if (op.startsWith('x12.')) return x12Op(state, op, args);
+    if (op.startsWith('seg.')) return segmentOp(state.segments, op, args);
+    if (op.startsWith('help.')) return helperOp(op, args);
     if (op.startsWith('ds.')) return dsOp(state, op, args);
     switch (op) {
       case 'log':
@@ -565,8 +571,9 @@ globalThis.__build = function (hostDispatch, payload) {
       return stringify({ err: 'Script result cannot be converted to JSON: ' + describe(e, false) });
     }
   } });
+${SCRIPT_HELPERS_SRC}
   function makeHl7(handle) {
-    return {
+    return addSegmentMethods({
       __hl7Proxy: true,
       __handle: handle,
       get: function (p) { return dispatch('hl7.get', handle, text(p)); },
@@ -584,7 +591,7 @@ globalThis.__build = function (hostDispatch, payload) {
       getSegmentCount: function (n) { return dispatch('hl7.segCount', handle, text(n)); },
       getRepetitionCount: function (p) { return dispatch('hl7.repCount', handle, text(p)); },
       getSegmentString: function (n, i) { return dispatch('hl7.segString', handle, text(n), i == null ? undefined : N(i)); }
-    };
+    }, handle);
   }
   function makeX12(handle) {
     return {
@@ -951,6 +958,7 @@ export class VmSandboxExecutor implements SandboxExecutor {
         bridges: createBridgeFunctions(this.deps),
         hl7Handles: new Map(),
         x12Handles: new Map(),
+        segments: new SegmentHandles(),
         destSet: context.extras?.['destinationSet'] as Record<string, unknown> | undefined,
         nextHandle: 1,
         failure: undefined,

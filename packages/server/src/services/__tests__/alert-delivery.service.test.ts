@@ -1,0 +1,73 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AlertAction, AlertDelivery } from '@galvanigraph/engine';
+
+vi.mock('../../lib/db.js', () => {
+  const done = Promise.resolve([]);
+  const db = { delete: () => ({ where: () => done }), transaction: () => done };
+  return { db, default: db };
+});
+const audit = vi.hoisted(() => vi.fn());
+vi.mock('../../lib/event-emitter.js', () => ({ emitAuditEvent: audit }));
+const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
+vi.mock('../../lib/logger.js', () => ({ default: logger }));
+
+const { AlertDeliveryService } = await import('../alert-delivery.service.js');
+
+const EMAIL: AlertAction = { id: 'act-1', actionType: 'EMAIL', recipients: ['oncall@example.org'], properties: null };
+const CHANNEL: AlertAction = { id: 'act-2', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'ch-target' } };
+
+function deliveryOf(action: AlertAction): AlertDelivery {
+  return { id: 'delivery-1', alert: { id: 'alert-1', name: 'Lab feed' }, action, channelId: 'ch-1', subject: 'MRN-8675309 was refused', body: 'PID|1||MRN-8675309' };
+}
+
+beforeEach(() => { vi.clearAllMocks(); });
+
+describe('AlertDeliveryService', () => {
+  const error = new Error('Failed to initialize message: Failed query (57P01)', { cause: Object.assign(new Error('Failed query (57P01)'), { statement: 'insert into "messages"' }) });
+  const cause = { errMsg: 'Failed to initialize message: Failed query (57P01)', statement: 'insert into "messages"' };
+
+  it('MON-DLV-07: logs a delivery that failed for good as an error, with its cause and its target and without the alert\'s text (#693)', () => {
+    AlertDeliveryService.report({ ...deliveryOf(CHANNEL), attempts: 4, error }, true);
+
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ...cause, alertId: 'alert-1', alertName: 'Lab feed', channelId: 'ch-1', actionType: 'CHANNEL', targetChannelId: 'ch-target', attempts: 4 }),
+      'An alert was not delivered',
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(JSON.stringify(logger.error.mock.calls)).not.toContain('MRN-8675309');
+  });
+
+  it('logs a try that failed as a warning, without the alert\'s text', () => {
+    AlertDeliveryService.report({ ...deliveryOf(EMAIL), attempts: 1, error }, false);
+
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ...cause, alertId: 'alert-1', recipients: ['oncall@example.org'], attempts: 1 }),
+      'An alert was not delivered yet: it is tried again',
+    );
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('MRN-8675309');
+  });
+
+  describe('the audit record of an alert email', () => {
+    const recorded = (outcome: string): unknown => ({ action: 'ALERT_SENT', outcome, channelId: 'ch-1', attributes: { recipients: ['oncall@example.org'] } });
+
+    it('says that it went out', async () => {
+      await AlertDeliveryService.delivered(deliveryOf(EMAIL));
+
+      expect(audit).toHaveBeenCalledExactlyOnceWith(recorded('SUCCESS'));
+    });
+
+    it('says that it did not', async () => {
+      await AlertDeliveryService.failed({ ...deliveryOf(EMAIL), attempts: 4, error });
+
+      expect(audit).toHaveBeenCalledExactlyOnceWith(recorded('FAILURE'));
+    });
+
+    it('is not written for an alert into a channel', async () => {
+      await AlertDeliveryService.delivered(deliveryOf(CHANNEL));
+      await AlertDeliveryService.failed({ ...deliveryOf(CHANNEL), attempts: 4, error });
+
+      expect(audit).not.toHaveBeenCalled();
+    });
+  });
+});

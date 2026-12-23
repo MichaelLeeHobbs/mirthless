@@ -17,9 +17,11 @@ import { installFatalHandlers } from './lib/fatal-handlers.js';
 import { rerunStep, runStartupSteps, startupStatus, STARTUP_STEP } from './lib/startup-steps.js';
 import { emitEvent } from './lib/event-emitter.js';
 import { PartitionManagerService } from './services/partition-manager.service.js';
+import { AlertDeliveryService } from './services/alert-delivery.service.js';
 import { GrantService } from './services/grant.service.js';
 import { deleteExpiredRecords } from './services/expired-records.js';
 import { startImageRemoval, stopImageRemoval } from './services/image-removal.service.js';
+import { serverTimeZone } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 
 const PORT = config.PORT;
@@ -27,7 +29,7 @@ const DAILY_MS = 24 * 60 * 60 * 1000;
 
 const server = app.listen(PORT, () => {
   logger.info(
-    { nodeVersion: process.version, environment: config.NODE_ENV, port: PORT },
+    { nodeVersion: process.version, environment: config.NODE_ENV, port: PORT, timeZone: serverTimeZone() },
     'GalvaniGraph server started'
   );
 });
@@ -57,6 +59,7 @@ const startupDeps = {
   startQueue: () => tryCatch(async () => { await startQueue(); }),
   startPrunerScheduler: () => PrunerSchedulerService.start(),
   applySettings: () => SettingsService.applied(),
+  recordCutShortAlerts: () => AlertDeliveryService.recordCutShort(),
   redeployChannels: () => DeploymentService.autoDeployChannels(),
   ensureAuditPartitions,
   deleteExpiredRecords: deleteExpired,

@@ -293,12 +293,14 @@ const roles = [
   id, name, description, builtIn, admin, permissions, holders, createdAt: ago(200000), updatedAt: ago(3000),
 }));
 
+const alertFailures = [{ actionId: 'aa1', at: ago(25), attempts: 4, error: 'connect ECONNREFUSED: the mail server at mail.example.test did not answer' }];
+
 const alerts = [
   ['a1', 'Channel errors', 'Any errored message on a production channel', true, 'CHANNEL_ERROR', 4, 2],
   ['a2', 'Queue backlog', null, true, 'QUEUE_DEPTH', 2, 1],
   ['a3', 'No traffic for 30 minutes', 'ADT should never go quiet', false, 'NO_MESSAGES', 1, 1],
 ].map(([id, name, description, enabled, triggerType, channelCount, actionCount]) => ({
-  id, name, description, enabled, triggerType, revision: 1, channelCount, actionCount, createdAt: ago(50000), updatedAt: ago(3000),
+  id, name, description, enabled, triggerType, revision: 1, channelCount, actionCount, createdAt: ago(50000), updatedAt: ago(3000), failures: id === 'a1' ? alertFailures : [],
 }));
 
 const events = Array.from({ length: 12 }, (_, i) => ({
@@ -343,7 +345,7 @@ const deletedChannels = [
 }));
 
 const systemInfo = {
-  server: { version: '0.1.0', nodeVersion: 'v24.11.0', env: 'production', pid: 4127, uptime: 389_200, startedAt: ago(6487), hostname: 'mirth-prod-01' },
+  server: { version: '0.1.0', nodeVersion: 'v24.11.0', env: 'production', pid: 4127, uptime: 389_200, startedAt: ago(6487), hostname: 'mirth-prod-01', timeZone: 'America/Chicago' },
   os: { platform: 'linux', release: '6.8.0-49-generic', arch: 'x64', cpus: 8, loadAverage: [0.42, 0.38, 0.31], totalMemory: 16 * 2 ** 30, freeMemory: 9.4 * 2 ** 30 },
   memory: { rss: 512 * 2 ** 20, heapUsed: 214 * 2 ** 20, heapTotal: 300 * 2 ** 20, heapLimit: 4144 * 2 ** 20, external: 12 * 2 ** 20 },
   engine: { deployed: 6, started: 4, stopped: 1, paused: 1 },
@@ -380,10 +382,10 @@ const alertDetail = {
   // 'gone' is a deleted channel, which the alert keeps.
   trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null }, channelIds: ['c1', 'c2', 'gone'],
   actions: [{ id: 'aa1', actionType: 'EMAIL', recipients: ['oncall@example.test'], properties: null }, { id: 'aa2', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'gone' } }],
-  subjectTemplate: 'GalvaniGraph: ${channelName} errored', bodyTemplate: '${error}', reAlertIntervalMs: 900000, maxAlerts: 5,
+  subjectTemplate: 'GalvaniGraph: ${channelName} errored', bodyTemplate: '${error}', reAlertIntervalMs: 900000, maxAlerts: 5, failures: alertFailures,
 };
 
-const alertOn = (id, name, trigger) => ({ ...alertDetail, id, name, description: null, triggerType: trigger.type, trigger, channelIds: ['c1'] });
+const alertOn = (id, name, trigger) => ({ ...alertDetail, failures: [], id, name, description: null, triggerType: trigger.type, trigger, channelIds: ['c1'] });
 const alertsOnOtherThings = [
   alertOn('a2', 'Queue backlog', { type: 'QUEUE_DEPTH', depth: { moreThan: 100, forMinutes: 5 }, oldestMinutes: 30, destination: null }),
   alertOn('a3', 'No traffic for 30 minutes', { type: 'NO_MESSAGES', windowMinutes: 30, activeHours: { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], start: '07:00', end: '19:00', timeZone: 'America/Chicago' } }),

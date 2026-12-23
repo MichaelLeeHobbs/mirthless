@@ -1,106 +1,32 @@
+import { randomUUID } from 'node:crypto';
 import type { AlertTemplateVariable } from '@galvanigraph/core-models';
-import { errorInfo, fillPlaceholders, recordLookup } from '@galvanigraph/core-util';
-import type { LoadedAlert, AlertAction, ChannelErrorEvent } from './alert-evaluator.js';
+import { fillPlaceholders, recordLookup } from '@galvanigraph/core-util';
+import type { AlertDelivery } from './alert-deliveries.js';
+import type { LoadedAlert, ChannelErrorEvent } from './alert-evaluator.js';
 
 export interface AlertLogger {
   warn(obj: Record<string, unknown>, message: string): void;
 }
 
-export type ChannelSender = (
-  channelId: string,
-  content: string,
-) => Promise<void>;
-
-export type EmailSender = (
-  to: readonly string[],
-  subject: string,
-  body: string,
-) => Promise<void>;
-
 export interface ActionDispatcherDeps {
   readonly logger: AlertLogger;
-  readonly channelSender?: ChannelSender;
-  readonly emailSender?: EmailSender;
+  /** Takes the delivery over: it returns before anything is sent. */
+  readonly deliver: (delivery: AlertDelivery) => void;
   /** Name of the channel these alerts serve, for `${channelName}`. */
   readonly channelName?: string;
 }
 
-export async function dispatchActions(
-  alert: LoadedAlert,
-  event: ChannelErrorEvent,
-  deps: ActionDispatcherDeps,
-): Promise<void> {
-  const content = formatAlertContent(alert, event, deps.channelName);
-
+export function dispatchActions(alert: LoadedAlert, event: ChannelErrorEvent, deps: ActionDispatcherDeps): void {
+  const subject = alert.subjectTemplate
+    ? substituteAlertTemplate(alert.subjectTemplate, alert, event, deps.channelName)
+    : `Alert: ${alert.name}`;
+  const body = formatAlertContent(alert, event, deps.channelName);
   for (const action of alert.actions) {
-    await dispatchSingleAction(action, alert, event, content, deps);
-  }
-}
-
-async function dispatchSingleAction(
-  action: AlertAction,
-  alert: LoadedAlert,
-  event: ChannelErrorEvent,
-  content: string,
-  deps: ActionDispatcherDeps,
-): Promise<void> {
-  switch (action.actionType) {
-    case 'EMAIL': {
-      const recipients = action.recipients;
-      if (recipients.length === 0) {
-        deps.logger.warn(
-          { alertId: alert.id, alertName: alert.name },
-          `Alert "${alert.name}" EMAIL action has no recipients`,
-        );
-        break;
-      }
-      const subject = alert.subjectTemplate
-        ? substituteAlertTemplate(alert.subjectTemplate, alert, event, deps.channelName)
-        : `Alert: ${alert.name}`;
-      if (deps.emailSender) {
-        try {
-          await deps.emailSender(recipients, subject, content);
-        } catch {
-          deps.logger.warn(
-            { alertId: alert.id, alertName: alert.name, channelId: event.channelId },
-            `Failed to send alert email for "${alert.name}"`,
-          );
-        }
-      } else {
-        deps.logger.warn(
-          { alertId: alert.id, alertName: alert.name, channelId: event.channelId },
-          `Alert "${alert.name}" triggered (no email sender configured): ${event.errorMessage}`,
-        );
-      }
-      break;
+    if (action.actionType === 'LOG') {
+      deps.logger.warn({ alertId: alert.id, alertName: alert.name, channelId: event.channelId }, `Alert "${alert.name}": ${event.errorMessage}`);
+      continue;
     }
-
-    case 'CHANNEL': {
-      const targetChannelId = action.properties?.['channelId'];
-      if (typeof targetChannelId === 'string' && deps.channelSender) {
-        try {
-          await deps.channelSender(targetChannelId, content);
-        } catch (error: unknown) {
-          deps.logger.warn(
-            { ...errorInfo(error), alertId: alert.id, targetChannelId },
-            `Failed to dispatch alert to channel ${targetChannelId}`,
-          );
-        }
-      } else {
-        deps.logger.warn(
-          { alertId: alert.id, alertName: alert.name, channelId: event.channelId },
-          `Alert "${alert.name}" triggered: ${event.errorMessage}`,
-        );
-      }
-      break;
-    }
-
-    case 'LOG':
-      deps.logger.warn(
-        { alertId: alert.id, alertName: alert.name, channelId: event.channelId },
-        `Alert "${alert.name}": ${event.errorMessage}`,
-      );
-      break;
+    deps.deliver({ id: randomUUID(), alert: { id: alert.id, name: alert.name }, action, channelId: event.channelId, subject, body });
   }
 }
 

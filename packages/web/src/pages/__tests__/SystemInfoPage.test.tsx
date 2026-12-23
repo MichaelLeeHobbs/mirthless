@@ -11,7 +11,7 @@ const notifyMock = vi.fn();
 const useSystemInfoMock = vi.fn();
 
 const INFO = {
-  server: { version: '0.1.0', nodeVersion: 'v24.1.0', env: 'production', pid: 4127, uptime: 389_200, startedAt: '2026-10-23T00:00:00.000Z', hostname: 'mirth-01' },
+  server: { version: '0.1.0', nodeVersion: 'v24.1.0', env: 'production', pid: 4127, uptime: 389_200, startedAt: '2026-10-23T00:00:00.000Z', hostname: 'mirth-01', timeZone: 'America/Chicago' },
   os: { platform: 'linux', release: '6.8.0', arch: 'x64', cpus: 8, loadAverage: [0.42, 0.38, 0.3], totalMemory: 16 * GB, freeMemory: 9 * GB },
   memory: { rss: 512 * MB, heapUsed: 214 * MB, heapTotal: 300 * MB, heapLimit: 4 * GB, external: 12 * MB },
   engine: { deployed: 6, started: 4, stopped: 1, paused: 1 },

@@ -1,0 +1,156 @@
+import { errorInfo, settleWithin } from '@galvanigraph/core-util';
+import type { AlertAction, LoadedAlert } from './alert-evaluator.js';
+import type { AlertLogger } from './action-dispatcher.js';
+
+export const RETRY_WAITS_MS: readonly number[] = [10_000, 60_000, 300_000];
+export const ATTEMPT_MS = 30_000;
+/** A database that hangs holds a try up no longer. */
+const DATABASE_MS = 2_000;
+
+/** The receiver, or the action itself, will refuse every other try too. */
+export class UndeliverableError extends Error {}
+
+export interface AlertDelivery {
+  readonly id: string;
+  readonly alert: Pick<LoadedAlert, 'id' | 'name'>;
+  readonly action: AlertAction;
+  /** The channel the alert is about. */
+  readonly channelId: string;
+  readonly subject: string;
+  readonly body: string;
+}
+
+export interface FailedDelivery extends AlertDelivery {
+  readonly attempts: number;
+  readonly error: unknown;
+}
+
+/** Where a delivery is written down, so that one a crash ends is still found. */
+export interface DeliveryJournal {
+  /** Before the first try. */
+  readonly opened: (delivery: AlertDelivery) => Promise<void>;
+  /** A try failed and there is another to come. */
+  readonly tried: (failed: FailedDelivery) => Promise<void>;
+  readonly delivered: (delivery: AlertDelivery) => Promise<void>;
+  readonly failed: (failed: FailedDelivery) => Promise<void>;
+  /** Its action is gone or its alert is off. */
+  readonly dropped: (delivery: AlertDelivery) => Promise<void>;
+}
+
+export interface AlertDeliveriesDeps {
+  readonly logger: Pick<AlertLogger, 'warn'>;
+  /** Of each failure as it happens, which the journal of a database that hangs never gets to. `last`: there is no other try. */
+  readonly report: (failed: FailedDelivery, last: boolean) => void;
+  /** Rejects when the action was not carried out. */
+  readonly send: (delivery: AlertDelivery, signal: AbortSignal) => Promise<void>;
+  readonly journal: DeliveryJournal;
+  /** The action as it is now, asked before another try. Null: it is gone or its alert is off, so there is none. */
+  readonly currentAction: (delivery: AlertDelivery) => Promise<AlertAction | null>;
+}
+
+interface FailedAttempt {
+  readonly error: unknown;
+  readonly final: boolean;
+  /** Of a send that took too long. It goes on until the next try, because what it sent may still be taken. */
+  readonly slow?: { readonly sending: Promise<FailedAttempt | null>; readonly end: () => void };
+}
+
+/** Each action on its own, so that a mail server that is away holds up no other. */
+export class AlertDeliveries {
+  private readonly underWay = new Set<Promise<void>>();
+  private readonly stopping = new AbortController();
+  private readonly cutShort = new AbortController();
+
+  constructor(private readonly deps: AlertDeliveriesDeps) {}
+
+  start(delivery: AlertDelivery): void {
+    const work = this.deliver(delivery).finally(() => { this.underWay.delete(work); });
+    this.underWay.add(work);
+  }
+
+  /** No more tries. An attempt under way gets the time to end; what does not arrive is recorded as failed. */
+  async stop(ms: number): Promise<void> {
+    this.stopping.abort();
+    if (await settleWithin(Promise.all(this.underWay), ms)) return;
+    this.cutShort.abort();
+    await settleWithin(Promise.all(this.underWay), ms);
+  }
+
+  private async deliver(first: AlertDelivery): Promise<void> {
+    let delivery = first;
+    let written = this.note(first, (journal) => journal.opened(first));
+    // One after the other: a first record that came after the last would count as a delivery that a crash cut short.
+    const note = (write: (journal: DeliveryJournal) => Promise<void>): Promise<void> => {
+      written = written.then(() => this.note(first, write));
+      return written;
+    };
+    await settleWithin(written, DATABASE_MS, this.stopping.signal);
+    for (let attempts = 1; ; attempts += 1) {
+      const sent = delivery;
+      let failed = await this.attempt(sent);
+      const wait = RETRY_WAITS_MS[attempts - 1];
+      if (failed !== null && !failed.final && wait !== undefined) {
+        const failure = { ...sent, attempts, error: failed.error };
+        this.deps.report(failure, false);
+        void note((journal) => journal.tried(failure));
+        failed = await this.untilNextTry(failed, wait);
+      }
+      if (failed === null) return note((journal) => journal.delivered(sent));
+      failed.slow?.end();
+      if (failed.final || wait === undefined) {
+        const failure = { ...sent, attempts, error: failed.error };
+        this.deps.report(failure, true);
+        return note((journal) => journal.failed(failure));
+      }
+      const action = await this.actionNow(sent);
+      if (action === null) return note((journal) => journal.dropped(sent));
+      delivery = { ...delivery, action };
+    }
+  }
+
+  /** An alert goes out also when the database is away: that may be what it is about. */
+  private async note(delivery: AlertDelivery, write: (journal: DeliveryJournal) => Promise<void>): Promise<void> {
+    try {
+      await write(this.deps.journal);
+    } catch (error: unknown) {
+      this.deps.logger.warn({ ...errorInfo(error), alertId: delivery.alert.id, channelId: delivery.channelId }, 'The state of an alert delivery was not recorded');
+    }
+  }
+
+  private async attempt(delivery: AlertDelivery): Promise<FailedAttempt | null> {
+    const end = new AbortController();
+    const sending = this.deps.send(delivery, end.signal).then(
+      () => null,
+      (error: unknown) => ({ error, final: error instanceof UndeliverableError }),
+    );
+    if (await settleWithin(sending, ATTEMPT_MS, this.cutShort.signal)) return sending;
+    const stopped = this.cutShort.signal.aborted;
+    const why = stopped ? 'The server stopped before the send ended' : `The send did not end within ${String(ATTEMPT_MS / 1_000)} seconds`;
+    // The channel may still be working on the message: another try would store it twice.
+    return {
+      error: new Error(`${why}, so the alert may still have arrived`),
+      final: stopped || delivery.action.actionType === 'CHANNEL',
+      slow: { sending, end: () => { end.abort(); } },
+    };
+  }
+
+  /** What a slow send came to after all, if that settles it: null when the alert arrived. Else the failure, final when the server stops. */
+  private async untilNextTry(failed: FailedAttempt, ms: number): Promise<FailedAttempt | null> {
+    const undecided = new Promise<never>(() => undefined);
+    const decided = failed.slow?.sending.then((end) => (end === null || end.final ? end : undecided)) ?? undecided;
+    if (await settleWithin(decided, ms, this.stopping.signal)) return decided;
+    if (!this.stopping.signal.aborted) return failed;
+    return { ...failed, final: true, error: new Error(`The server stopped before another try. The last one: ${errorInfo(failed.error).errMsg}`, { cause: failed.error }) };
+  }
+
+  private async actionNow(delivery: AlertDelivery): Promise<AlertAction | null> {
+    try {
+      const reading = this.deps.currentAction(delivery);
+      if (await settleWithin(reading, DATABASE_MS)) return await reading;
+      throw new Error(`The database did not answer within ${String(DATABASE_MS / 1_000)} seconds`);
+    } catch (error: unknown) {
+      this.deps.logger.warn({ ...errorInfo(error), alertId: delivery.alert.id }, 'An alert is sent again as it was: its action could not be read');
+      return delivery.action;
+    }
+  }
+}

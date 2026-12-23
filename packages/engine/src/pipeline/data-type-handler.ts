@@ -1,4 +1,4 @@
-import { Hl7Message, X12Message, parseDelimited, serializeDelimited, trimEndOf } from '@galvanigraph/core-util';
+import { Hl7Message, X12Message, parseDelimited, serializeDelimited, trimEndOf, type Hl7Segment, type SegmentPlace } from '@galvanigraph/core-util';
 import { delimitedOptionsSchema, type DelimitedOptions, type Hl7Options } from '@galvanigraph/core-models';
 import { XMLParser } from 'fast-xml-parser';
 import { buildXmlInOriginalOrder } from './xml-order.js';
@@ -60,6 +60,8 @@ export function createHl7Proxy(msg: Hl7Message): Hl7MessageProxy {
     getSegmentCount: (name: string): number => msg.getSegmentCount(name),
     getRepetitionCount: (path: string): number => msg.getRepetitionCount(path),
     getSegmentString: (name: string, index?: number): string | undefined => msg.getSegmentString(name, index),
+    listSegments: (name?: string): readonly Hl7Segment[] => msg.listSegments(name),
+    insertSegment: (what: string | Hl7Segment, place?: SegmentPlace): Hl7Segment => msg.insertSegment(what, place),
   };
   return proxy as unknown as Hl7MessageProxy;
 }

@@ -7,6 +7,9 @@ export { numbered, parsePath } from './hl7-path.js';
 export type { Hl7ParseOptions } from './hl7-message.js';
 export { Hl7Message } from './hl7-message.js';
 
+export type { SegmentPlace } from './hl7-segment.js';
+export { Hl7Segment, groupSegments } from './hl7-segment.js';
+
 export { splitHl7Batch } from './hl7-batch.js';
 
 export type { AckOptions } from './hl7-ack.js';

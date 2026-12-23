@@ -350,6 +350,19 @@ export const alertActions = pgTable('alert_actions', {
   actionType: varchar('action_type', { length: 30 }).notNull(), // 'EMAIL' | 'WEBHOOK' | ...
   recipients: jsonb('recipients').notNull().$type<ReadonlyArray<string>>(),
   properties: jsonb('properties').$type<Record<string, unknown>>(),
+  position: integer('position').notNull().default(0),
+});
+
+// Those under way, and of each action the last that failed; never the alert's text (D-527).
+export const alertDeliveries = pgTable('alert_deliveries', {
+  id: uuid('id').primaryKey(),
+  alertId: uuid('alert_id').notNull().references(() => alerts.id, { onDelete: 'cascade' }),
+  actionId: uuid('action_id').notNull().references(() => alertActions.id, { onDelete: 'cascade' }),
+  channelId: uuid('channel_id').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  lastError: text('last_error'),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+  failedAt: timestamp('failed_at', { withTimezone: true }),
 });
 ```
 
@@ -664,6 +677,7 @@ Audit log. Every significant operation creates an event for HIPAA compliance and
 | `CHANNEL_IMPORTED` | INFO | Channel imported from JSON |
 | `CODE_TEMPLATE_UPDATED` | INFO | Code template created/updated/deleted |
 | `ALERT_UPDATED` | INFO | Alert created/updated/deleted |
+| `ALERT_DELIVERY_FAILED` | ERROR | An action of an alert was not carried out, after its last try (D-527) |
 | `SETTINGS_CHANGED` | INFO | Server settings modified |
 | `GLOBAL_SCRIPT_UPDATED` | INFO | Global script modified |
 | `MESSAGE_VIEWED` | INFO | PHI access — message content viewed (HIPAA audit) |
