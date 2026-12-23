@@ -73,6 +73,19 @@ A Mapper step puts one field of the message in a map without a script, for a tem
 
 The spaces around a field's text are left out, except in JSON and in an XML attribute. A JSON number or list stays what it is, and replacements change only text. An XML element that has other elements in it where the path ends has no text, and fails the message. A step without a variable, with a path the data type does not have, or on a message without fields (Raw) does not deploy.
 
+### Message Builder steps
+
+A Message Builder step puts a value in one field of the message that goes out, without a script. Its source field, default value and replacements are those of a [Mapper step](#mapper-steps). The target field is a path of the same form, in the message made from the [outbound template](#outbound-templates) when the transformer has one, and in the message that came in when it has none.
+
+| The target | What happens |
+|---|---|
+| A segment, field or XML element that is not there | It is made. In JSON the object or list around the field must be there, or the message fails. |
+| A segment, field or XML element that repeats, where the path goes on below it without a number | The message fails, because the step does not say which one. Write `OBX[2].5.1`, or `*.item.1.id` in XML, or use a script to set each. |
+| A field or XML element that repeats, at the end of the path | One value takes the place of all of them. |
+| A segment with a number the message does not have, or an XML element or row with one | The message fails. In HL7, `PID.3[3]` adds the third repetition when there are two. |
+
+A step that cannot set its field fails the message. It never leaves the field out without saying so. A JSON number or list stays what it is in a JSON target, and is text in all others. A step without a target field, with a path the data type does not have, or for a message without fields (Raw) does not deploy.
+
 ### How a changed message is written back
 
 - **Delimited** rows keep their columns in the order they were read, and columns you add come
