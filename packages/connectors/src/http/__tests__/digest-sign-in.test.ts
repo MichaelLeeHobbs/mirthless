@@ -79,6 +79,13 @@ describe('CONN-HTTP-05: an HTTP destination that signs in with Digest', () => {
     ]);
   });
 
+  it('tries a password that is refused after others were taken once more, as the partner may only want another nonce', async () => {
+    const partner = await partnerThat(refuse(CHALLENGE), take, refuse(CHALLENGE));
+    const dispatcher = await dispatcherTo(partner.url);
+    for (const _message of [1, 2, 3]) await send(dispatcher);
+    expect(signatures(partner).map((signature) => signature?.['nc'])).toEqual([undefined, '00000001', '00000002', '00000001', undefined, '00000001']);
+  });
+
   it('tries a refused password once for each send', async () => {
     const partner = await partnerThat(refuse(CHALLENGE));
     const dispatcher = await dispatcherTo(partner.url);
@@ -103,6 +110,18 @@ describe('CONN-HTTP-05: an HTTP destination that signs in with Digest', () => {
     expect(signature).toMatchObject(chosen);
     const { algorithm = 'MD5', realm = '', nonce = '', uri = '', qop, nc: count = '', cnonce: clientNonce = '' } = signature;
     expect(signature['response']).toBe(digestResponse(LOGIN, 'POST', { algorithm, realm, nonce, uri, qop: qop as 'auth', count, clientNonce }, 'MSG'));
+  });
+
+  // What a Mirth listener sends as it comes, and with no algorithm chosen.
+  it.each([
+    ['algorithm="MD5,MD5-sess", qop="auth,auth-int"', { algorithm: 'MD5', qop: 'auth' }],
+    ['algorithm="MD5-sess,MD5", qop=""', { algorithm: 'MD5-sess', cnonce: expect.stringMatching(/^[0-9a-f]{32}$/) }],
+    ['algorithm="", qop="auth"', { qop: 'auth' }],
+  ])('answers a partner that lists its algorithms in one challenge: %s', async (terms, chosen) => {
+    const partner = await partnerThat(refuse(`Digest realm="My Realm", nonce="a", ${terms}`), take);
+    expect(await send(await dispatcherTo(partner.url))).toMatchObject(SENT);
+    const { username: _u, realm: _r, nonce: _n, uri: _i, response: _s, nc: _c, ...said } = signatures(partner)[1] ?? {};
+    expect(said).toEqual('qop' in chosen ? { ...chosen, cnonce: expect.any(String) } : chosen);
   });
 
   it('answers a partner of RFC 2069 without what that does not know', async () => {

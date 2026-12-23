@@ -353,12 +353,16 @@ function answerWarnings(propsNode: Record<string, unknown>, prefix: string): rea
  * request declares, else as UTF-8 for JSON and ISO-8859-1 for the rest.
  */
 export function httpListenerWarnings(propsNode: Record<string, unknown>, channelName: string): string[] {
+  const { auth } = httpListenerAuth(propsNode);
   const prefix = `Channel "${channelName}": the HTTP Listener`;
   const warnings = [
     `${prefix} refuses (415) text that is not UTF-8 unless its charset is declared or bodyCharset is set; Mirth reads it as ISO-8859-1`,
     ...listenerChanges(propsNode).map((change) => `${prefix} ${change}`),
     ...answerWarnings(propsNode, prefix),
   ];
+  if (isPlainObject(auth) && auth['type'] === 'DIGEST') {
+    warnings.push(`${prefix} refuses a caller whose Digest signature is for the path without the query it asks for, is of the algorithm MD5-sess or covers the body (auth-int), all of which Mirth takes; send one request from each caller before you switch over`);
+  }
   const binary = binaryTypes(propsNode, 'binaryMimeTypes');
   if (typeof binary === 'string') {
     warnings.push(`${prefix} keeps binary bodies as base64 in Mirth, by ${binary}; GalvaniGraph refuses them (415) until binaryContentTypes is set`);

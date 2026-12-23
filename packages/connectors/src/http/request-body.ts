@@ -30,8 +30,8 @@ export interface RequestBody {
 
 type BodyDecoder = (bytes: Buffer) => string;
 
-/** How long a body may go on arriving once it is over the limit. Node's own request timeout is five minutes. */
-const DRAIN_MS = 10_000;
+/** How long a body may go on arriving once its request is refused. Node's own request timeout is five minutes. */
+export const DRAIN_MS = 10_000;
 
 /**
  * The whole body is read before any of it is judged: an answer sent with bytes unread

@@ -84,7 +84,7 @@ function namesIn(set: unknown): readonly string[] {
   return Object.entries(isPlainObject(set) ? set : {}).filter(([key]) => !key.startsWith('@_')).flatMap(([, value]) => [value].flat().map(String));
 }
 
-/** With none listed, Mirth leaves the choice out of what it asks, and takes the usual one. */
+/** With none listed, Mirth names none in what it asks, and clients take the usual one. */
 function offers(set: unknown, usual: string): boolean {
   const names = namesIn(set);
   return names.length === 0 || names.includes(usual);

@@ -910,7 +910,8 @@ describe('MIG-SAFE-03: a connector\'s sign-in and plugin settings', () => {
     const { sourceConnectorProperties } = only(result);
     expect(sourceConnectorProperties['auth']).toEqual({ type: 'DIGEST', username: 'lab', password: 's3cret', realm: 'My Realm', algorithm: 'MD5' });
     expect(validateConnectorProperties('HTTP', 'source', sourceConnectorProperties)).toMatchObject({ ok: true });
-    expect(warningsWith(result, 'sign-in')).toEqual([]);
+    expect(warningsWith(result, 'without the Digest sign-in')).toEqual([]);
+    expect(warningsWith(result, 'refuses a caller whose Digest signature')).toHaveLength(1);
     expectNotHeld(result);
   });
 

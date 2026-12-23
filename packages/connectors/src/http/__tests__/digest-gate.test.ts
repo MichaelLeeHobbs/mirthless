@@ -62,6 +62,8 @@ describe('DigestGate', () => {
     const gate = new DigestGate(CONFIG);
     const header = authorization(nonceOf(gate), { qop: undefined });
     expect([check(gate, header), check(gate, header)]).toEqual(['accepted', 'stale']);
+    // Nothing signs a count there, so one that somebody adds to a recorded request makes no new one of it.
+    expect(check(gate, `${header}, nc=00000002`)).toBe('stale');
   });
 
   it('takes a login in any characters, as UTF-8', () => {

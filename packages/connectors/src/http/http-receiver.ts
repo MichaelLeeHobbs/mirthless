@@ -11,7 +11,7 @@ import { Decompressor } from './decompression.js';
 import { HttpListener, type Exchange } from './http-listener.js';
 import { RefusedBodyError, stopping } from './refused-body.js';
 import { ReplyError, replyBody, replyHeaders, replyStatus, replyVariables, type Reply, type ReplyConfig } from './reply.js';
-import { readRequestBody, type RequestBody } from './request-body.js';
+import { DRAIN_MS, readRequestBody, type RequestBody } from './request-body.js';
 import { missingCredential, signInGuard, type HttpAuthConfig, type SignInGuard } from './source-sign-in.js';
 
 export { DEFAULT_MAX_BODY_BYTES };
@@ -166,8 +166,7 @@ export class HttpReceiver implements SourceConnectorRuntime {
 
     const challenge = this.guard(req);
     if (challenge !== null) {
-      res.writeHead(401, { 'Content-Type': 'text/plain', 'WWW-Authenticate': challenge });
-      res.end('Unauthorized');
+      this.refuseSignIn(req, res, challenge);
       return;
     }
 
@@ -268,6 +267,20 @@ export class HttpReceiver implements SourceConnectorRuntime {
     res.end();
   }
 
+  /** Node reads the rest of the body itself only on a connection that stays open. */
+  private refuseSignIn(req: http.IncomingMessage, res: http.ServerResponse, challenge: string): void {
+    const text = 'Unauthorized';
+    res.writeHead(401, { 'Content-Type': 'text/plain', 'WWW-Authenticate': challenge, 'Content-Length': text.length });
+    if (res.shouldKeepAlive) {
+      res.end(text);
+      return;
+    }
+    res.write(text);
+    req.once('end', () => { res.end(); });
+    req.resume();
+    this.endLater(res, DRAIN_MS);
+  }
+
   private refuseBody({ req, res, takeNoMore }: Exchange, err: unknown): void {
     if (!(err instanceof RefusedBodyError)) {
       this.logger.error(errorInfo(err), 'Failed reading request body');
@@ -280,7 +293,7 @@ export class HttpReceiver implements SourceConnectorRuntime {
     res.write(err.message);
     if (err.stillArriving) {
       takeNoMore();
-      this.endLater(res);
+      this.endLater(res, LINGER_MS);
     } else {
       res.end();
     }
@@ -290,8 +303,8 @@ export class HttpReceiver implements SourceConnectorRuntime {
    * Closed with bytes unread, the connection would reset and take the answer with it. They go
    * on being read and dropped until the sender closes or the time is up.
    */
-  private endLater(res: http.ServerResponse): void {
-    const linger = setTimeout(() => { res.end(); }, LINGER_MS);
+  private endLater(res: http.ServerResponse, afterMs: number): void {
+    const linger = setTimeout(() => { res.end(); }, afterMs);
     res.once('close', () => { clearTimeout(linger); });
   }
 

@@ -550,6 +550,23 @@ describe('HttpReceiver authentication', () => {
     expect([copied.status, copied.headers.get('www-authenticate')]).toEqual([401, expect.stringContaining('stale=true')]);
   });
 
+  it('gives its 401 to a sender that closes the connection after a large message, as every first one of a Digest client is refused', async () => {
+    receiver = new HttpReceiver(makeConfig({ auth: { type: 'DIGEST', username: 'u', password: 'p', realm: 'LIS', algorithm: 'MD5' } }));
+    receiver.setDispatcher(makeDispatcher());
+    await receiver.onDeploy();
+    await receiver.onStart();
+    const body = Buffer.alloc(16 * 1024 * 1024, 'A');
+    for (const connection of ['close', 'close', 'close', 'keep-alive']) {
+      const answer = await new Promise<string>((resolve) => {
+        const request = http.request({ host: '127.0.0.1', port: TEST_PORT, method: 'POST', headers: { connection, 'content-length': body.length } });
+        request.on('response', (res) => { res.resume().on('end', () => { resolve(`${String(res.statusCode)} ${String(res.headers['www-authenticate']).slice(0, 6)}`); }); });
+        request.on('error', (err) => { resolve(err.message); });
+        request.end(body);
+      });
+      expect(answer).toBe('401 Digest');
+    }
+  });
+
   it.each([[{ type: 'DIGEST', username: 'u' }], [{ type: 'DIGEST', password: 'p' }]] as const)('does not deploy with a part of the login missing: %j', async (auth) => {
     const result = await new HttpReceiver(makeConfig({ auth })).onDeploy();
     expect(result).toMatchObject({ ok: false, error: { message: expect.stringContaining('auth type DIGEST needs a username and a password') } });

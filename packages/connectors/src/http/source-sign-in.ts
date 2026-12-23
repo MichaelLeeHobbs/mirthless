@@ -1,4 +1,5 @@
 import type * as http from 'node:http';
+import { DEFAULT_DIGEST_REALM, type DIGEST_ALGORITHMS } from '@galvanigraph/core-models';
 import { constantTimeEqual } from './constant-time.js';
 import { DigestGate } from './digest-gate.js';
 
@@ -8,7 +9,7 @@ export interface HttpAuthConfig {
   readonly password?: string | undefined;
   readonly token?: string | undefined;
   readonly realm?: string | undefined;
-  readonly algorithm?: 'MD5' | 'SHA-256' | undefined;
+  readonly algorithm?: (typeof DIGEST_ALGORITHMS)[number] | undefined;
 }
 
 /** A guard missing a credential would compare against an empty one and let the request in (#207). */
@@ -32,7 +33,7 @@ export type SignInGuard = (request: http.IncomingMessage) => string | null;
 export function signInGuard(auth: HttpAuthConfig | undefined): SignInGuard {
   if (!auth) return () => null;
   if (auth.type === 'DIGEST') {
-    const { username = '', password = '', realm = '', algorithm = 'MD5' } = auth;
+    const { username = '', password = '', realm = DEFAULT_DIGEST_REALM, algorithm = 'MD5' } = auth;
     const gate = new DigestGate({ username, password, realm, algorithm });
     return ({ method = '', url = '', headers }) => {
       const verdict = gate.check({ method, target: url, authorization: headers.authorization });

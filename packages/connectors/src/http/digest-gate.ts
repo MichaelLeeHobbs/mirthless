@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import type { DIGEST_ALGORITHMS } from '@galvanigraph/core-models';
 import { constantTimeEqual } from './constant-time.js';
 import { digestResponse, headerText, quotedParam, readAuthHeader, type Login } from './digest.js';
 
@@ -10,7 +11,7 @@ const COUNT = /^[0-9a-f]{8}$/i;
 export interface DigestGateConfig extends Login {
   /** Printable ASCII without a quote or a backslash, which clients read in different ways. */
   readonly realm: string;
-  readonly algorithm: 'MD5' | 'SHA-256';
+  readonly algorithm: (typeof DIGEST_ALGORITHMS)[number];
 }
 
 export interface DigestRequest {
@@ -55,7 +56,9 @@ export class DigestGate {
     });
     const isRight = [constantTimeEqual(given('response').toLowerCase(), response ?? ''), constantTimeEqual(given('username'), headerText(username))].every(Boolean);
     if (!isRight) return 'refused';
-    return this.isFresh(given('nonce')) && this.isFirstUse(given('nonce'), given('nc').toLowerCase()) ? 'accepted' : 'stale';
+    // Without a protection the count is not signed: whoever recorded the request could give it another.
+    const count = qop === undefined ? '' : given('nc').toLowerCase();
+    return this.isFresh(given('nonce')) && this.isFirstUse(given('nonce'), count) ? 'accepted' : 'stale';
   }
 
   private seal(text: string): string {

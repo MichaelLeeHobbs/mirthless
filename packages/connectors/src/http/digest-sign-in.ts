@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { OutboundRequest, SignIn } from '../http-exchange.js';
-import { DIGEST_HASHES, digestResponse, hashOf, headerText, quotedParam, readAuthHeader, type DigestTerms, type Login } from './digest.js';
+import { DIGEST_HASHES, digestResponse, hashOf, headerText, isOfSession, quotedParam, readAuthHeader, type DigestTerms, type Login } from './digest.js';
 
 interface Challenge {
   readonly algorithm: string;
@@ -12,14 +12,19 @@ interface Challenge {
   readonly namesAlgorithm: boolean;
 }
 
-/** Undefined for one that cannot be answered here. */
+function listed(params: ReadonlyMap<string, string>, name: string): readonly string[] {
+  return (params.get(name) ?? '').split(',').map((entry) => entry.trim()).filter((entry) => entry !== '');
+}
+
+/** Undefined for one that cannot be answered here. A Mirth listener lists its algorithms in one challenge, or gives a blank one. */
 function readChallenge(params: ReadonlyMap<string, string>): Challenge | undefined {
-  const algorithm = params.get('algorithm') ?? 'MD5';
+  const named = listed(params, 'algorithm');
+  const algorithm = named.length === 0 ? 'MD5' : named.find((name) => hashOf(name) !== undefined);
   const nonce = params.get('nonce');
-  const offered = params.get('qop')?.split(',').map((qop) => qop.trim().toLowerCase());
-  const qop = (['auth', 'auth-int'] as const).find((known) => offered?.includes(known));
-  if (nonce === undefined || hashOf(algorithm) === undefined || (offered !== undefined && qop === undefined)) return undefined;
-  return { algorithm, nonce, qop, realm: params.get('realm') ?? '', opaque: params.get('opaque'), namesAlgorithm: params.has('algorithm') };
+  const offered = listed(params, 'qop').map((qop) => qop.toLowerCase());
+  const qop = (['auth', 'auth-int'] as const).find((known) => offered.includes(known));
+  if (nonce === undefined || algorithm === undefined || (offered.length > 0 && qop === undefined)) return undefined;
+  return { algorithm, nonce, qop, realm: params.get('realm') ?? '', opaque: params.get('opaque'), namesAlgorithm: named.length > 0 };
 }
 
 /** The strongest a server offers. */
@@ -46,7 +51,7 @@ function signed(request: OutboundRequest, login: Login, session: Session): Outbo
     count: session.uses.toString(16).padStart(8, '0'),
     clientNonce: randomBytes(16).toString('hex'),
   };
-  const usesClientNonce = qop !== undefined || /-sess$/i.test(algorithm);
+  const usesClientNonce = qop !== undefined || isOfSession(algorithm);
   const params = [
     quotedParam('username', headerText(login.username)), quotedParam('realm', realm), quotedParam('nonce', nonce), quotedParam('uri', terms.uri),
     ...(namesAlgorithm ? [`algorithm=${algorithm}`] : []),
@@ -67,9 +72,11 @@ export function digestSignIn(login: Login): SignIn {
   let kept: Session | undefined;
   return async (request, send) => {
     const { origin } = request.url;
-    const first = await send(kept?.origin === origin ? signed(request, login, kept) : request);
+    const used = kept?.origin === origin ? kept : undefined;
+    const first = await send(used ? signed(request, login, used) : request);
     if (first.res.statusCode !== 401) return first;
-    kept = undefined;
+    // Another send may have a newer one by now.
+    if (kept === used) kept = undefined;
     const challenge = challengeOf(first.res.headers['www-authenticate']);
     if (challenge === undefined) return first;
     const session: Session = { origin, challenge, uses: 0 };

@@ -39,6 +39,10 @@ export interface DigestTerms {
   readonly clientNonce: string;
 }
 
+export function isOfSession(algorithm: string): boolean {
+  return SESSION.test(algorithm);
+}
+
 export function hashOf(algorithm: string): string | undefined {
   return DIGEST_HASHES.get(algorithm.replace(SESSION, '').toUpperCase());
 }
@@ -49,7 +53,7 @@ export function digestResponse(login: Login, method: string, terms: DigestTerms,
   const hash = hashOf(algorithm);
   if (hash === undefined) return undefined;
   const secret = hashed(hash, headerText(login.username), realm, headerText(login.password));
-  const key = SESSION.test(algorithm) ? hashed(hash, secret, nonce, clientNonce) : secret;
+  const key = isOfSession(algorithm) ? hashed(hash, secret, nonce, clientNonce) : secret;
   const what = qop === 'auth-int' ? hashed(hash, method, uri, createHash(hash).update(body).digest('hex')) : hashed(hash, method, uri);
   return qop === undefined ? hashed(hash, key, nonce, what) : hashed(hash, key, nonce, count, clientNonce, qop, what);
 }
