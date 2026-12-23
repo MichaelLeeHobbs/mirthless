@@ -72,6 +72,22 @@ describe('SQL Server values', () => {
     expect(read(type, bytes, scale)).toBe(text);
   });
 
+  const real = (value: number): Bytes => { const bytes = Buffer.alloc(4); bytes.writeFloatLE(value); return [...bytes]; };
+  const float = (value: number): Bytes => { const bytes = Buffer.alloc(8); bytes.writeDoubleLE(value); return [...bytes]; };
+
+  it.each<[string, Bytes, number | null]>([
+    ['Real', real(5.3), 5.3],
+    ['FloatN', sized(...real(-0.1)), -0.1],
+    ['FloatN', sized(...real(16_777_216)), 16_777_216],
+    ['FloatN', sized(...real(3.402_823_5e38)), 3.402_823_5e38],
+    ['FloatN', sized(...real(1.000_000_1)), 1.000_000_1],
+    ['FloatN', sized(...real(0)), 0],
+    ['FloatN', sized(...float(0.1 + 0.2)), 0.1 + 0.2],
+    ['FloatN', [0], null],
+  ])('are the shortest number that is stored so: %s %j', (type, bytes, value) => {
+    expect(read(type, bytes)).toBe(value);
+  });
+
   /** A base type, its properties and its value, after the length of all of them. */
   const variant = (base: number, properties: Bytes, value: Bytes): Bytes => [...little(2 + properties.length + value.length, 4), base, properties.length, ...properties, ...value];
 
@@ -80,6 +96,7 @@ describe('SQL Server values', () => {
     ['numeric', variant(0x6c, [5, 2], [0, ...little(5, 4)]), '-0.05'],
     ['money', variant(0x3c, [], money(-1n)), '-0.0001'],
     ['smallmoney', variant(0x7a, [], little(12_345, 4)), '1.2345'],
+    ['real', variant(0x3b, [], real(5.3)), 5.3],
     ['date', variant(0x28, [], from1('2026-01-15')), '2026-01-15'],
     ['time', variant(0x29, [7], little(ticks(0, 0, 1), 5)), '00:00:01.000'],
     ['datetime2', variant(0x2a, [7], [...little(ticks(0, 0, 1), 5), ...from1('2026-01-15')]), '2026-01-15T00:00:01.000'],
@@ -106,6 +123,6 @@ describe('SQL Server values', () => {
 
   it('are read under the names tedious has for the types', () => {
     const names = new Set(Object.values(TYPES).map(({ name }) => name));
-    for (const name of ['Date', 'Time', 'DateTime2', 'DateTimeOffset', 'Money', 'SmallMoney', 'DateTime', 'SmallDateTime']) expect(names).toContain(name);
+    for (const name of ['Real', 'Date', 'Time', 'DateTime2', 'DateTimeOffset', 'Money', 'SmallMoney', 'DateTime', 'SmallDateTime']) expect(names).toContain(name);
   });
 });

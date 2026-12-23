@@ -182,10 +182,11 @@ describe('SqlServerPool', () => {
       expect(requests[1]?.parameters).toEqual([['p1', 'NVarChar', 'Invalid Date']]);
     });
 
-    it.each(["INSERT t VALUES ('@p1')", 'INSERT t VALUES (@p10) -- @p1', 'INSERT t VALUES (1)'])('is refused when it does not use a parameter: %s', async (sql) => {
+    it.each(["INSERT t VALUES ('@p1')", "INSERT t VALUES (@p1, 'for @p1')", 'INSERT t VALUES (@p10) -- @p1', 'INSERT t VALUES (1)'])('is refused when it does not use a parameter, or has it between quotes: %s', async (sql) => {
       const pool = await created();
       expect(failureOf(await pool.query(sql, ['x'])).message).toContain('does not use its parameter @p1');
       expect(asked).not.toContain(sql);
+      expect((await pool.query('INSERT t VALUES (@p1) -- once @p1', ['x'])).ok).toBe(true);
     });
 
     it.each<[string, Reply, { rows: unknown; rowCount: number }]>([
@@ -242,14 +243,14 @@ describe('SqlServerPool', () => {
   describe('a transaction', () => {
     it('commits what its work wrote, and takes only the first rows it asks for', async () => {
       const pool = await created();
-      server = (sql) => (sql.includes('SELECT') ? { columns: ['id'], rows: [[1]] } : {});
+      server = cursorOf([[1, 1], [2, 1]], [[3, 1], [4, 1]], [[5, 1]]);
       const result = await pool.transaction(async (tx) => {
         await tx.query('UPDATE t SET a = @p1', [1]);
-        return tx.first('SELECT id FROM t -- newest', 5);
+        return tx.first('SELECT id FROM t', 3);
       });
 
-      expect(result.ok && result.value).toEqual([{ id: 1 }]);
-      expect(asked).toEqual(['reset', READ_COMMITTED, 'UPDATE t SET a = @p1', 'SET ROWCOUNT 5; SELECT id FROM t -- newest\n; SET ROWCOUNT 0', 'COMMIT TRANSACTION']);
+      expect(result.ok && result.value).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+      expect(asked).toEqual(['reset', READ_COMMITTED, 'UPDATE t SET a = @p1', 'sp_cursoropen', 'sp_cursorfetch', 'sp_cursorclose', 'COMMIT TRANSACTION']);
     });
 
     it('rolls back when its work fails, and closes a connection that does not', async () => {
@@ -315,15 +316,12 @@ describe('SqlServerPool', () => {
       expect(failureOf(await pool.queryReadOnly('SELECT 1', ['x'])).message).toContain('does not use its parameter');
     });
 
-    it('takes the first rows of one SELECT only, in a transaction that it rolls back', async () => {
+    it('takes the first rows in a transaction that it rolls back', async () => {
       const pool = await created();
-      server = (sql) => (sql.startsWith('SET ROWCOUNT') ? { columns: ['id'], rows: [[1]] } : {});
+      server = cursorOf([[1, 1]]);
       const result = await pool.firstReadOnly('SELECT id FROM t', 5);
       expect(result.ok && result.value).toEqual([{ id: 1 }]);
       expect(asked.at(-1)).toBe('ROLLBACK TRANSACTION');
-
-      expect(failureOf(await pool.firstReadOnly('SELECT 1; DELETE t', 5)).message).toContain('may write');
-      expect(asked.join()).not.toContain('DELETE');
     });
   });
 

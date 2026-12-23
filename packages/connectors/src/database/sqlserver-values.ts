@@ -9,7 +9,7 @@ type Metadata = Parameters<ReadValue>[2];
 type Options = Parameters<ReadValue>[3];
 
 interface Read {
-  readonly text: string | null;
+  readonly value: string | number | null;
   readonly end: number;
 }
 
@@ -29,6 +29,7 @@ const VARIANT = {
   DATETIME2: 0x2a,
   DATETIMEOFFSET: 0x2b,
   SMALLDATETIME: 0x3a,
+  REAL: 0x3b,
   MONEY: 0x3c,
   DATETIME: 0x3d,
   DECIMAL: 0x6a,
@@ -104,10 +105,26 @@ function datetimeoffset(bytes: Buffer, scale: number): string {
   return `${dateText(day)}T${timeText(time)}${offset < 0 ? '-' : '+'}${zone}`;
 }
 
-type ToText = (bytes: Buffer, scale: number) => string;
+const SINGLE_DIGITS = 9;
+
+/** The shortest number that is the same single: 5.3 is stored as 5.300000190734863, which nobody wrote. */
+function single(bytes: Buffer): number {
+  const stored = bytes.readFloatLE(0);
+  for (let digits = 1; digits < SINGLE_DIGITS; digits += 1) {
+    const short = Number(stored.toPrecision(digits));
+    if (Math.fround(short) === stored) return short;
+  }
+  return Number(stored.toPrecision(SINGLE_DIGITS));
+}
+
+const SINGLE_BYTES = 4;
+const float = (bytes: Buffer): number => (bytes.length === SINGLE_BYTES ? single(bytes) : bytes.readDoubleLE(0));
+
+type ToValue = (bytes: Buffer, scale: number) => string | number;
 
 /** Types whose value follows its length in one byte, where 0 is NULL. */
-const AFTER_LENGTH: ReadonlyMap<string, ToText> = new Map<string, ToText>([
+const AFTER_LENGTH: ReadonlyMap<string, ToValue> = new Map<string, ToValue>([
+  ['FloatN', float],
   ['NumericN', decimal],
   ['DecimalN', decimal],
   ['MoneyN', money],
@@ -119,7 +136,8 @@ const AFTER_LENGTH: ReadonlyMap<string, ToText> = new Map<string, ToText>([
 ]);
 
 /** Types of a column that cannot be NULL, which have no length. */
-const FIXED: ReadonlyMap<string, readonly [length: number, toText: ToText]> = new Map<string, readonly [number, ToText]>([
+const FIXED: ReadonlyMap<string, readonly [length: number, toValue: ToValue]> = new Map<string, readonly [number, ToValue]>([
+  ['Real', [SINGLE_BYTES, single]],
   ['Money', [8, money]],
   ['SmallMoney', [4, money]],
   ['DateTime', [8, datetime]],
@@ -127,7 +145,8 @@ const FIXED: ReadonlyMap<string, readonly [length: number, toText: ToText]> = ne
 ]);
 
 /** A base type, how many bytes of properties it has, and which of those is the scale. */
-const IN_VARIANT: ReadonlyMap<number, readonly [scaleAt: number | null, toText: ToText]> = new Map<number, readonly [number | null, ToText]>([
+const IN_VARIANT: ReadonlyMap<number, readonly [scaleAt: number | null, toValue: ToValue]> = new Map<number, readonly [number | null, ToValue]>([
+  [VARIANT.REAL, [null, single]],
   [VARIANT.DATE, [null, (bytes) => dateText(dayOf(bytes))]],
   [VARIANT.TIME, [0, (bytes, scale) => timeText(ticksOf(bytes, scale))]],
   [VARIANT.DATETIME2, [0, datetime2]],
@@ -152,17 +171,17 @@ function charsInVariant(value: Buffer, metadata: Metadata, options: Options): st
 function readVariant(buf: Buffer, at: number, metadata: Metadata, options: Options): Read | null {
   const start = at + 4;
   const length = take(buf, at, 4).readUInt32LE(0);
-  if (length === 0) return { text: null, end: start };
+  if (length === 0) return { value: null, end: start };
   const [base = 0, properties = 0] = take(buf, start, 2);
   if (base === VARIANT.VARCHAR || base === VARIANT.CHAR) {
-    return { text: charsInVariant(take(buf, at, 4 + length), metadata, options), end: start + length };
+    return { value: charsInVariant(take(buf, at, 4 + length), metadata, options), end: start + length };
   }
   const known = IN_VARIANT.get(base);
   if (known === undefined) return null;
   const whole = take(buf, start, length);
-  const [scaleAt, toText] = known;
+  const [scaleAt, toValue] = known;
   const scale = scaleAt === null ? 0 : whole[2 + scaleAt] ?? 0;
-  return { text: toText(whole.subarray(2 + properties), scale), end: start + length };
+  return { value: toValue(whole.subarray(2 + properties), scale), end: start + length };
 }
 
 /** Null for a type that tedious reads exactly. */
@@ -170,17 +189,17 @@ function readExactly(buf: Buffer, at: number, metadata: Metadata, options: Optio
   const { type, scale } = metadata;
   if (type.name === 'Variant') return readVariant(buf, at, metadata, options);
   const fixed = FIXED.get(type.name);
-  if (fixed !== undefined) return { text: fixed[1](take(buf, at, fixed[0]), 0), end: at + fixed[0] };
-  const toText = AFTER_LENGTH.get(type.name);
-  if (toText === undefined) return null;
+  if (fixed !== undefined) return { value: fixed[1](take(buf, at, fixed[0]), 0), end: at + fixed[0] };
+  const toValue = AFTER_LENGTH.get(type.name);
+  if (toValue === undefined) return null;
   const length = take(buf, at, 1)[0] ?? 0;
   const end = at + 1 + length;
-  return { text: length === 0 ? null : toText(take(buf, at + 1, length), scale ?? 0), end };
+  return { value: length === 0 ? null : toValue(take(buf, at + 1, length), scale ?? 0), end };
 }
 
 const readValue: ReadValue = (buf, offset, metadata, options) => {
   const read = readExactly(buf, offset, metadata, options);
-  return read === null ? readByTedious(buf, offset, metadata, options) : new helpers.Result<unknown>(read.text, read.end);
+  return read === null ? readByTedious(buf, offset, metadata, options) : new helpers.Result<unknown>(read.value, read.end);
 };
 
 /**

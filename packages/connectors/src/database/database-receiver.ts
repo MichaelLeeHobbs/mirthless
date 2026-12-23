@@ -9,7 +9,7 @@ import { DATABASE_VENDOR, SAVEPOINT, placeholderStyle, type DatabaseVendor } fro
 import { hasSecondStatement, readsOnly, unpollable } from './reads-only.js';
 import { TRANSACTION_ENDED, refuseUnused } from './sqlserver-link.js';
 import { isRefusedStatement } from './refused-statement.js';
-import { SentRows } from './sent-rows.js';
+import { SentRows, count, takeOne } from './sent-rows.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
 import { namesNotInRow, updateValues, type RowVariables } from './update-values.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
@@ -54,6 +54,9 @@ export interface DatabaseReceiverConfig {
 
 export { UPDATE_MODE, ROW_FORMAT };
 export type { UpdateMode, RowFormat };
+
+/** How many rows a poll may find that end their transaction. Each costs two more, and they are logged one by one. */
+const MAX_ENDED_PER_POLL = 10;
 
 const STATEMENT_TIMEOUT_MS = 30_000;
 
@@ -123,6 +126,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private cycle: { readonly session: Session; readonly ended: Promise<void> } | null = null;
   private readonly unmarked = new UnmarkedRows();
   private readonly sent = new SentRows();
+  /** The keys of rows whose mark ended a transaction. */
+  private enders: ReadonlySet<string> = new Set();
   private readonly claimQuery: string;
   /** Rows it returns that no poll takes are there again at the next. By its text, until the database says otherwise. */
   private readsOnly: boolean;
@@ -438,7 +443,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
         { ...errorInfo(txResult.error), database: this.config.database, dispatched: taken.length },
         'Database poll transaction failed',
       );
-      this.reportHealth(session, txResult.error);
+      // One row's update ended it: the database is not away, and the rows after it must not wait longer.
+      this.reportHealth(session, hasCode(txResult.error, TRANSACTION_ENDED) ? null : txResult.error);
       if (taken.length > 0) await this.reack(session, taken);
     } else {
       this.reportHealth(session, null);
@@ -512,21 +518,57 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
 
   /**
    * An error in the update of one row can make SQL Server end the whole transaction (a value that does not convert, a
-   * trigger that raises an error), and no savepoint stops that. So a row that failed once does not go with the others.
+   * trigger that raises an error), and no savepoint stops that. So a row that failed once does not go with the others. When
+   * one ends the transaction, those before it are marked without it, and then those after it.
    */
   private async markAlone(session: Session, rows: readonly TakenRow[]): Promise<void> {
-    for (const entry of rows) {
-      const result = await session.pool.transaction(async (tx) => { entry.marked = await this.ackRow(tx, entry); });
-      if (result.ok) continue;
-      entry.marked = false;
-      // Of that the update's own error is in the log.
-      if (hasCode(result.error, TRANSACTION_ENDED)) continue;
-      this.logger.error(
-        { ...errorInfo(result.error), database: this.config.database, rows: rows.length },
-        'Rows were dispatched but could not be marked processed; each poll tries again, without dispatching a recorded row',
-      );
-      return;
+    const groups = [this.endersLast(rows)];
+    let ended = 0;
+    for (let group = groups.shift(); group !== undefined; group = groups.shift()) {
+      if (group.length === 0) continue;
+      const { error, at } = await this.markIfUnchanged(session, group);
+      if (error === null) continue;
+      if (at === null || !hasCode(error, TRANSACTION_ENDED)) {
+        this.logger.error(
+          { ...errorInfo(error), database: this.config.database, rows: rows.length },
+          'Rows were dispatched but could not be marked processed; each poll tries again, without dispatching a recorded row',
+        );
+        return;
+      }
+      // The update's own error is in the log.
+      this.enders = new Set([...this.enders, ...group.slice(at, at + 1).map(({ key }) => key)]);
+      ended += 1;
+      if (ended === MAX_ENDED_PER_POLL) groups.length = 0;
+      else groups.unshift(group.slice(at + 1));
+      groups.unshift(group.slice(0, at));
     }
+  }
+
+  /** Those not known to end a transaction first, so that a poll that gives up has marked them. Once all are, from the start. */
+  private endersLast(rows: readonly TakenRow[]): readonly TakenRow[] {
+    const known = rows.filter(({ key }) => this.enders.has(key));
+    this.enders = new Set(known.length === rows.length ? [] : known.map(({ key }) => key));
+    return [...rows.filter((row) => !known.includes(row)), ...known];
+  }
+
+  /**
+   * The lock of the poll is gone, and whoever waited for it to correct a row has done so: that row is not marked, and the
+   * next poll sends the correction. A query that may write cannot be asked again. `at` is the row it ended with.
+   */
+  private async markIfUnchanged(session: Session, group: readonly TakenRow[]): Promise<{ readonly error: Error | null; readonly at: number | null }> {
+    let at: number | null = null;
+    const result = await session.pool.transaction(async (tx) => {
+      const there = new Map<string, number>();
+      for (const row of this.readsOnly ? await this.claim(tx) : []) count(there, rowKey(JSON.stringify(row)));
+      for (const [index, entry] of group.entries()) {
+        if (this.readsOnly && !takeOne(there, entry.key)) continue;
+        at = index;
+        entry.marked = await this.ackRow(tx, entry);
+      }
+    });
+    if (result.ok) return { error: null, at: null };
+    for (const entry of group) entry.marked = false;
+    return { error: result.error, at };
   }
 
   /** Without dispatching again, in a transaction of its own. */

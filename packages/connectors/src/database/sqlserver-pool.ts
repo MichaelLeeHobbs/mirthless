@@ -1,14 +1,10 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DatabasePool, PoolConfig, QueryResult, ReadingTx, TakingTx, TxQuery } from './connection-pool.js';
-import { codeOnly } from './lock-clause.js';
 import { readsOnly } from './reads-only.js';
-import { SqlServerLink } from './sqlserver-link.js';
-import { isOneSelect } from './sqlserver-locks.js';
+import { STOP_MS, SqlServerLink } from './sqlserver-link.js';
 import { readValuesExactly } from './sqlserver-values.js';
 
 const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
-/** How much sooner a statement is stopped than the time it has, in which the server must confirm that. */
-const STOP_MARGIN_MS = 5_000;
 const BATCH_ROWS = 1_000;
 /** 1 when the database keeps the versions of rows that a snapshot needs (ALLOW_SNAPSHOT_ISOLATION). */
 const SNAPSHOT_STATE = 'SELECT snapshot_isolation_state AS state FROM sys.databases WHERE database_id = DB_ID()';
@@ -25,10 +21,17 @@ interface Idle {
 
 const vendor = 'sqlserver';
 
-/** At most `limit` rows, and locks on no others: the server stops there. */
-async function first(tx: TxQuery, sql: string, limit: number): Promise<QueryResult['rows']> {
-  // On a line of its own, because a comment can end the query.
-  return (await tx.query(`SET ROWCOUNT ${String(limit)}; ${sql}\n; SET ROWCOUNT 0`, [])).rows;
+/**
+ * At most `limit` rows of one SELECT, and locks on no others. Not with SET ROWCOUNT, which also cuts what the functions of
+ * the query read.
+ */
+async function first(link: SqlServerLink, sql: string, limit: number): Promise<QueryResult['rows']> {
+  const rows: Record<string, unknown>[] = [];
+  for await (const part of link.cursor(sql, [], 'FAST_FORWARD', limit)) {
+    rows.push(...part.slice(0, limit - rows.length));
+    if (rows.length === limit) break;
+  }
+  return rows;
 }
 
 /** What is no plain SELECT has no cursor, and is read whole. */
@@ -93,7 +96,7 @@ export class SqlServerPool implements DatabasePool {
   private async open(config: PoolConfig): Promise<SqlServerLink> {
     this.size += 1;
     try {
-      return await SqlServerLink.open(config, Math.max(1_000, (config.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS) - STOP_MARGIN_MS));
+      return await SqlServerLink.open(config, Math.max(1_000, (config.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS) - STOP_MS));
     } catch (err) {
       this.gone();
       throw err;
@@ -144,15 +147,11 @@ export class SqlServerPool implements DatabasePool {
   }
 
   async transaction<T>(fn: (tx: TakingTx) => Promise<T>): Promise<Result<T>> {
-    return this.inTransaction('READ COMMITTED', 'COMMIT', (tx) => fn({ ...tx, first: (sql, limit) => first(tx, sql, limit) }));
+    return this.inTransaction('READ COMMITTED', 'COMMIT', (tx, link) => fn({ ...tx, first: (sql, limit) => first(link, sql, limit) }));
   }
 
   async firstReadOnly(sql: string, limit: number): Promise<Result<QueryResult['rows']>> {
-    return this.inTransaction('READ COMMITTED', 'ROLLBACK', (tx) => {
-      // SQL Server has no transaction that cannot write, but no function that a SELECT calls can write either.
-      if (!isOneSelect(codeOnly(sql, vendor))) throw new Error('The statement is not one SELECT, so it may write');
-      return first(tx, sql, limit);
-    });
+    return this.inTransaction('READ COMMITTED', 'ROLLBACK', (_tx, link) => first(link, sql, limit));
   }
 
   async scanReadOnly<T>(sql: string, fn: (rows: AsyncIterable<QueryResult['rows']>) => Promise<T>): Promise<Result<T>> {
