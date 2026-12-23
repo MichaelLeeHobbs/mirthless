@@ -172,7 +172,7 @@ Scripts run in a `node:vm` sandbox. [SECURITY.md](../../SECURITY.md) says this s
 | Connector credentials (channel and revision reads with secrets unmasked) | `channels:write` on that channel | admin, deployer, developer | Best effort: `CHANNEL_SECRETS_READ` |
 | Server log and live log stream | `system:info` | admin, deployer | The log page, best effort: `SERVER_LOG_READ`. The live stream is not |
 | Server backup | `system:backup` | admin | Yes, fail-closed in the audit log, with its reason and the SHA-256 of the file as the Backup page saves it, less its `exportInfo` header: `SERVER_BACKUP_EXPORTED` |
-| Alert emails | `alerts:write` to set recipients | admin, deployer | The alert change is (`ALERT_UPDATED`); each email is recorded best effort with its recipients, never its text (`ALERT_SENT`) |
+| Alert emails | `alerts:write` to set recipients | admin, deployer | The alert change is (`ALERT_UPDATED`); each email is recorded best effort with its recipients, never its text, once it was sent or given up (`ALERT_SENT`) |
 | Channel destinations, and scripts using `httpFetch`, `dbQuery`, `routeMessage` or collections | `channels:write` to write, `channels:deploy` to run | admin, deployer; developer writes | Channel changes and deploys are (`CHANNEL_UPDATED`, `CHANNEL_DEPLOYED`); what a running channel sends is not |
 
 `httpFetch` refuses private and reserved addresses unless the host is listed in `SCRIPT_HTTP_ALLOWED_HOSTS`. Public addresses are always allowed.

@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, timestamp, boolean, integer, jsonb, primaryKey } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, timestamp, boolean, integer, jsonb, primaryKey, index } from 'drizzle-orm/pg-core';
 import { channels } from './channels.js';
 
 export const alerts = pgTable('alerts', {
@@ -36,7 +36,30 @@ export const alertActions = pgTable('alert_actions', {
   actionType: varchar('action_type', { length: 30 }).notNull(),
   recipients: jsonb('recipients').notNull().$type<ReadonlyArray<string>>(),
   properties: jsonb('properties').$type<Record<string, unknown>>(),
+  /** Its place in the editor's list. */
+  position: integer('position').notNull().default(0),
 });
+
+/** Those under way, and of each action the last that failed. Never the text of the alert, which can hold PHI (D-527). */
+export const alertDeliveries = pgTable('alert_deliveries', {
+  id: uuid('id').primaryKey(),
+  alertId: uuid('alert_id')
+    .notNull()
+    .references(() => alerts.id, { onDelete: 'cascade' }),
+  actionId: uuid('action_id')
+    .notNull()
+    .references(() => alertActions.id, { onDelete: 'cascade' }),
+  /** What the alert is about. */
+  channelId: uuid('channel_id').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  lastError: text('last_error'),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+  /** Null while it is under way. */
+  failedAt: timestamp('failed_at', { withTimezone: true }),
+}, (table) => [
+  index('alert_deliveries_alert_id_idx').on(table.alertId),
+  index('alert_deliveries_action_id_idx').on(table.actionId),
+]);
 
 export type Alert = typeof alerts.$inferSelect;
 export type NewAlert = typeof alerts.$inferInsert;

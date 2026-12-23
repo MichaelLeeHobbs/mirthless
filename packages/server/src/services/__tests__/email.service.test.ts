@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 // The database is faked, not SettingsService: a faked getByKey hid that it masks smtp.auth_pass.
 const mockReadSettings = vi.fn<(keys: readonly string[]) => Promise<readonly unknown[]>>();
@@ -25,9 +26,11 @@ vi.mock('../../lib/logger.js', () => ({
   },
 }));
 
+const { isRefused } = await import('@galvanigraph/connectors');
 const { EmailService, setTransportFactory, resetTransportFactory } = await import('../email.service.js');
 
-const mockSendMail = vi.fn().mockResolvedValue({ messageId: 'test-msg-id' });
+const SENT = { messageId: 'test-msg-id', rejected: [] };
+const mockSendMail = vi.fn().mockResolvedValue(SENT);
 const mockClose = vi.fn();
 
 function makeMockTransport(): { sendMail: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> } {
@@ -53,7 +56,7 @@ function mockSmtpSettings(overrides?: Partial<Record<string, string | null>>): v
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockSendMail.mockResolvedValue({ messageId: 'test-msg-id' });
+  mockSendMail.mockResolvedValue(SENT);
   mockTransportFactory.mockReturnValue(makeMockTransport());
   setTransportFactory(mockTransportFactory);
 });
@@ -223,6 +226,21 @@ describe('EmailService', () => {
       expect(result.error.message).toContain('Connection refused');
     });
 
+    it.each([
+      ['the mail server refuses the message for good', () => mockSendMail.mockRejectedValueOnce(Object.assign(new Error('554 refused as spam'), { responseCode: 554, command: 'DATA' })), true, '554'],
+      ['the mail server is busy', () => mockSendMail.mockRejectedValueOnce(Object.assign(new Error('451 try again'), { responseCode: 451, command: 'DATA' })), false, '451'],
+      ['some of the recipients were refused, since the others got it', () => mockSendMail.mockResolvedValueOnce({ messageId: 'x', rejected: ['left@example.com'] }), true, 'left@example.com'],
+    ])('tells whether another try can help when %s (#336)', async (_when, answer, refused, text) => {
+      mockSmtpSettings();
+      answer();
+
+      const result = await EmailService.sendMail(['admin@example.com', 'left@example.com'], 'Test', 'Body');
+
+      expect(result.ok).toBe(false);
+      expect(isRefused(result.error)).toBe(refused);
+      expect(result.error?.message).toContain(text);
+    });
+
     it('closes transport on success', async () => {
       mockSmtpSettings();
 
@@ -282,7 +300,7 @@ describe('EmailService', () => {
   describe('default transport factory', () => {
     type CreateTransport = (opts: Record<string, unknown>) => unknown;
     const nodemailer = createRequire(import.meta.url)('nodemailer') as { createTransport: CreateTransport };
-    const realSendMail = vi.fn().mockResolvedValue({ messageId: 'real-id' });
+    const realSendMail = vi.fn().mockResolvedValue(SENT);
     const realClose = vi.fn();
 
     beforeEach(() => {
@@ -337,8 +355,10 @@ describe('EmailService', () => {
     let server: Server;
     const sockets = new Set<Socket>();
     let seen: string[];
+    let silentAfter: string | null;
 
     function answer(socket: Socket, line: string): void {
+      if (silentAfter !== null && seen.includes(silentAfter)) { seen.push(line); return; }
       seen.push(line);
       if (line.startsWith('EHLO')) socket.write('250-plain\r\n250 AUTH PLAIN LOGIN\r\n');
       else if (line.startsWith('AUTH')) socket.write('235 ok\r\n');
@@ -351,6 +371,7 @@ describe('EmailService', () => {
     beforeEach(async () => {
       resetTransportFactory();
       seen = [];
+      silentAfter = null;
       server = createServer((socket) => {
         sockets.add(socket);
         socket.on('error', () => { sockets.delete(socket); });
@@ -390,6 +411,20 @@ describe('EmailService', () => {
       expect(result.ok).toBe(false);
       expect(seen[0]).toMatch(/^EHLO/);
       expect(seen.filter((line) => /^(AUTH|MAIL|DATA)/.test(line))).toEqual([]);
+    });
+
+    it('is left when the caller ends the send, although it has the message and does not answer (#336)', async () => {
+      mockSmtpSettings({ ...settings('false'), 'smtp.auth_user': '' });
+      silentAfter = 'DATA';
+      const end = new AbortController();
+      const closed = new Promise<void>((resolve) => { server.once('connection', (socket) => { socket.once('close', () => { resolve(); }); }); });
+
+      const sending = EmailService.sendMail(['admin@example.com'], 'Subj', 'Body', end.signal);
+      await vi.waitFor(() => { expect(seen).toContain('.'); }, UNIT_WAIT);
+      end.abort();
+
+      expect((await sending).ok).toBe(false);
+      await closed;
     });
 
     it('gets an email that does not sign in when require_tls is off', async () => {

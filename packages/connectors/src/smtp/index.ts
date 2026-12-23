@@ -1,5 +1,6 @@
 export {
   SmtpDispatcher,
+  refusedMail,
   substituteTemplate,
   buildNodemailerOptions,
   createNodemailerTransport,
