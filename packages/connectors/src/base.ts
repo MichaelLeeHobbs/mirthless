@@ -42,15 +42,16 @@ export interface DispatchResult {
   /** Absent means PROCESSED. */
   readonly status?: DispatchStatus | undefined;
   /**
-   * True when a queued destination has not delivered the message yet. A source
+   * True when a queued destination has not delivered the message yet, or the
+   * channel answers on receipt and has yet to process it. A source
    * that would remove what it read (a file it deletes or moves) must keep it
    * until `onMessageDelivered` says every destination has delivered.
    */
   readonly queued?: boolean | undefined;
   /**
    * True when a destination or the postprocessor failed although `status` is
-   * PROCESSED: the channel answers the sender before its destinations
-   * (AUTO_BEFORE, AUTO_AFTER_TRANSFORMER). A source must still keep what it
+   * PROCESSED: the channel does not tell the sender what its destinations did
+   * (AUTO_AFTER_TRANSFORMER). A source must still keep what it
    * read, so the message can be reprocessed.
    */
   readonly destinationFailed?: boolean | undefined;

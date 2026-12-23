@@ -4,12 +4,11 @@
 // would block its partition forever, so after `maxStoreAttempts` failures in a row the
 // receiver stops the channel and leaves it uncommitted.
 
-import { settleUnlessAborted, settleWithin, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
+import { retryWaitMs, settleUnlessAborted, settleWithin, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceFatalHandler, SourceHealthHandler, MessageDispatcher, RawMessage, DispatchResult } from '../base.js';
 import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { withTimeout } from '../timeout.js';
-import { retryWaitMs } from '../retry-wait.js';
 import { closeQuietly, HALT_CLOSE_MS, STOP_CLOSE_MS } from '../client-lifecycle.js';
 import { charsetFlag, decodePayload, warnOfCharset } from '../encoding.js';
 import { DEFAULT_MAX_STORE_ATTEMPTS, type QueueCharset } from '@galvanigraph/core-models';

@@ -1,4 +1,5 @@
-// A Channel Writer's send waits for the target channel's whole pipeline, so a server stop can end it
+// A Channel Writer's send waits for the target channel's whole pipeline, unless the target answers on
+// receipt, so a server stop can end it
 // after the target recorded the message. The target records it on the sender's message as well
 // (`CONTENT_TYPE.HAND_OFF`), and the send removes that once the target has answered: a send that
 // finds one follows an interrupted one, and does not make a second message in the target (D-403).
