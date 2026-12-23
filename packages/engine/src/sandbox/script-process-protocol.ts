@@ -9,11 +9,7 @@ import type { StuckLimits } from './script-watch.js';
 /** Each is work for the server from a script that does not wait for it. */
 export const MAX_CALLS_UNDER_WAY = 10_000;
 /** It is stored with the message and goes into the log. */
-const MAX_ERROR_CHARS = 1_000_000;
-
-export function errorText(text: string): string {
-  return text.length <= MAX_ERROR_CHARS ? text : `${text.slice(0, MAX_ERROR_CHARS)}… (${String(text.length)} characters)`;
-}
+export const MAX_ERROR_CHARS = 1_000_000;
 
 export interface RunRequest {
   readonly type: 'run';
