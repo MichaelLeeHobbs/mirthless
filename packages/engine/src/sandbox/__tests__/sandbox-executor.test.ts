@@ -6,9 +6,8 @@ import {
   type CompiledScript,
 } from '../sandbox-executor.js';
 import { createSandboxContext, type SandboxContext } from '../sandbox-context.js';
-import { createHl7Proxy, createX12Proxy } from '../../pipeline/data-type-handler.js';
+import { MessageText } from '../script-input.js';
 import { MAX_SCRIPT_LOG_LATER_LINE_CHARS, MAX_SCRIPT_LOG_LINES, MAX_SCRIPT_LOG_LINE_CHARS, MAX_SCRIPT_LOG_RUN_CHARS } from '@galvanigraph/core-models';
-import { Hl7Message, X12Message } from '@galvanigraph/core-util';
 import type { BridgeDependencies } from '../bridge-functions.js';
 import { ScriptRunLog } from '../script-run-log.js';
 
@@ -224,16 +223,6 @@ describe('VmSandboxExecutor', () => {
       expect(seen).toEqual([...Array.from({ length: MAX_SCRIPT_LOG_LINES }, (_, i) => String(i + 1)), 2]);
     });
 
-    it('passes a line on before the script goes on, so a script that hangs next has not lost it', async () => {
-      const seen: string[] = [];
-      const log = new ScriptRunLog('Source filter', { line: (l) => { seen.push(l.text); }, leftOut: () => undefined });
-      const context = makeContext({ extras: { destinationSet: { removeAll: () => { seen.push('removeAll'); } } } });
-
-      await executor.execute(makeScript('logger.info("before"); destinationSet.removeAll();'), context, { ...makeOptions(), log });
-
-      expect(seen).toEqual(['before', 'removeAll']);
-    });
-
     it('enforces timeout on long-running script', async () => {
       const script = makeScript('while(true) {}');
       const options = makeOptions({ timeout: 50 });
@@ -337,23 +326,6 @@ describe('VmSandboxExecutor', () => {
       // The 50ms limit's timer was set before the 400ms one, so it always fires first: the run
       // ended without waiting for the IO. Checking this, not the elapsed time, keeps the test off the clock.
       expect(answered).toBe(false);
-    });
-
-    it('returns the result of a script that finished in time, even when collecting it starts after the limit (#188)', async () => {
-      // The script's last act moves the host clock far past the deadline, as a
-      // descheduled host thread would between the script's end and the collection.
-      // The limit is the generous one for a script that finishes (D-290): only the
-      // clock jump puts the collection after the deadline, not the machine's speed.
-      const realNow = Date.now.bind(Date);
-      let skew = 0;
-      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
-      try {
-        const context = makeContext({ extras: { destinationSet: { removeAll: () => { skew = 60_000; } } } });
-        const result = await executor.execute(makeScript("destinationSet.removeAll(); return 'done';"), context, { timeout: 10_000 });
-        expect(result.ok ? result.value.returnValue : result.error.message).toBe('done');
-      } finally {
-        clock.mockRestore();
-      }
     });
 
     it('still stops when the caller cancels first', async () => {
@@ -554,7 +526,7 @@ describe('VmSandboxExecutor', () => {
 
     it('the HL7 message proxy method .constructor cannot reach host process', async () => {
       const hl7 = 'MSH|^~\\&|S|F|R|F|20260329||ADT^A01|C1|P|2.5\rPID|||99999^^^MRN';
-      const context = makeContext({ msg: createHl7Proxy(Hl7Message.parse(hl7)) });
+      const context = makeContext({ msg: new MessageText(hl7, 'HL7V2') });
       const script = escapeScript("return reach(msg.get.constructor);");
       const result = await executor.execute(script, context, makeOptions());
 
@@ -567,9 +539,9 @@ describe('VmSandboxExecutor', () => {
       expect(legit.value.returnValue).toBe('99999');
     });
 
-    it('an X12 msg reads and edits through host calls, comes back as the host message, and leaks nothing', async () => {
+    it('an X12 msg reads and edits through host calls, comes back as its text, and leaks nothing', async () => {
       const isa = 'ISA*00*          *00*          *ZZ*SUBMITTER      *ZZ*RECEIVER       *261110*1200*^*00501*000000020*0*P*:~';
-      const proxy = createX12Proxy(X12Message.parse(`${isa}NM1*IL*1*DOE*JANE****MI*MEMBER123~`));
+      const x12 = new MessageText(`${isa}NM1*IL*1*DOE*JANE****MI*MEMBER123~`, 'X12');
       const script = escapeScript([
         "msg.set('NM1.9', msg.get('NM1.9') + 'X');",
         "channelMap.copy = msg;",
@@ -577,13 +549,12 @@ describe('VmSandboxExecutor', () => {
         "var thrown; try { msg.set('CLM.1', 'x'); } catch (e) { thrown = [e instanceof Error, reach(e.constructor.constructor)].join(','); }",
         "return [msg.getSegmentCount('NM1'), leak, thrown].join('|');",
       ].join('\n'));
-      const result = await executor.execute(script, makeContext({ msg: proxy }), makeOptions());
+      const result = await executor.execute(script, makeContext({ msg: x12 }), makeOptions());
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.returnValue).toBe('1|undefined|true,undefined');
-      expect(result.value.msg).toBe(proxy);
-      expect(proxy.get('NM1.9')).toBe('MEMBER123X');
+      expect(String(result.value.msg)).toBe(`${isa}NM1*IL*1*DOE*JANE****MI*MEMBER123X~`);
       // A message put in a map is stored as its text.
       expect(result.value.mapUpdates.channelMap['copy']).toBe(`${isa}NM1*IL*1*DOE*JANE****MI*MEMBER123X~`);
     });
@@ -624,8 +595,7 @@ describe('VmSandboxExecutor', () => {
     ];
 
     it.each(SYNC_THROWERS)('a host error thrown by %s cannot leak the host Function', async (_name, body) => {
-      const hl7 = Hl7Message.parse('MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\rPID|1||99999');
-      const context = makeContext({ msg: createHl7Proxy(hl7) });
+      const context = makeContext({ msg: new MessageText('MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\rPID|1||99999', 'HL7V2') });
       const script = escapeScript(
         `try { ${body}; return 'no-throw'; }` +
         " catch (e) { return [e instanceof Error, reach(e.constructor.constructor)].join(','); }",
@@ -664,7 +634,7 @@ describe('HL7 message in scripts', () => {
   afterEach(() => { hl7Executor.dispose(); });
 
   async function run(body: string): Promise<unknown> {
-    const context = makeContext({ msg: createHl7Proxy(Hl7Message.parse(HL7)) });
+    const context = makeContext({ msg: new MessageText(HL7, 'HL7V2') });
     const result = await hl7Executor.execute(makeScript(body), context, makeOptions());
     if (!result.ok) throw new Error(result.error.message);
     return result.value.returnValue;

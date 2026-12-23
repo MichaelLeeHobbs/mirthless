@@ -57,6 +57,8 @@ function openApiErrorResponse(description: string): Record<string, unknown> {
 
 const bearerSecurity = [{ bearerAuth: [] }];
 
+const RECENT_CHECK = 'Not authenticated, or REAUTH_REQUIRED: the person did not confirm who they are in the last 5 minutes (POST /auth/reauthenticate)';
+
 const noContent: Record<string, unknown> = { description: 'No content' };
 
 const messageFilterParameters = [
@@ -142,6 +144,26 @@ export function generateOpenAPISpec(): OpenAPISpec {
             }),
             '401': openApiErrorResponse('Invalid or expired refresh token; the refresh cookie is cleared'),
             '503': openApiErrorResponse('UNAVAILABLE: the session could not be read; the refresh cookie is kept, so try again'),
+          },
+        },
+      },
+      '/auth/reauthenticate': {
+        post: {
+          tags: ['Auth'],
+          summary: 'Confirm who you are with your password',
+          description: 'A change that gives someone access answers 401 REAUTH_REQUIRED when the session\'s person last did this, or signed in with their password, more than 5 minutes ago. Send the change again afterwards, without renewing the token.',
+          operationId: 'authReauthenticate',
+          security: bearerSecurity,
+          requestBody: {
+            required: true,
+            content: { 'application/json': { schema: { type: 'object', required: ['password'], properties: { password: { type: 'string', minLength: 1 } } } } },
+          },
+          responses: {
+            '204': noContent,
+            '400': openApiErrorResponse('Wrong password, which counts towards the lock of the account'),
+            '401': openApiErrorResponse('Not authenticated, or the session ended meanwhile'),
+            '403': openApiErrorResponse('Signed in with an API key, which has no session'),
+            '423': openApiErrorResponse('The account is locked'),
           },
         },
       },
@@ -350,7 +372,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
               },
             }),
             '400': openApiErrorResponse('Validation error'),
-            '401': openApiErrorResponse('Not authenticated'),
+            '401': openApiErrorResponse(RECENT_CHECK),
             '403': openApiErrorResponse('Missing channels:write'),
             '404': openApiErrorResponse('Channel or group not found'),
           },
@@ -646,7 +668,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
           responses: {
             '201': successResponse('User created', { $ref: '#/components/schemas/User' }),
             '400': openApiErrorResponse('Validation error'),
-            '401': openApiErrorResponse('Not authenticated'),
+            '401': openApiErrorResponse(RECENT_CHECK),
             '403': openApiErrorResponse('Insufficient permissions'),
             '409': openApiErrorResponse('Username already exists'),
           },
@@ -686,7 +708,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
           responses: {
             '200': successResponse('User updated', { $ref: '#/components/schemas/User' }),
             '400': openApiErrorResponse('Validation error, or disabling your own account, or changing your own role'),
-            '401': openApiErrorResponse('Not authenticated'),
+            '401': openApiErrorResponse(RECENT_CHECK),
             '404': openApiErrorResponse('User not found'),
           },
         },
@@ -701,7 +723,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
           responses: {
             '204': noContent,
             '400': openApiErrorResponse('Validation error, or your own account'),
-            '401': openApiErrorResponse('Not authenticated'),
+            '401': openApiErrorResponse(RECENT_CHECK),
             '404': openApiErrorResponse('User not found'),
           },
         },
@@ -732,7 +754,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
           responses: {
             '204': noContent,
             '400': openApiErrorResponse('Validation error, or your own account'),
-            '401': openApiErrorResponse('Not authenticated'),
+            '401': openApiErrorResponse(RECENT_CHECK),
             '403': openApiErrorResponse('Insufficient permissions'),
           },
         },
@@ -787,7 +809,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
           responses: {
             '200': successResponse('Assignments after the change', { type: 'array', items: { $ref: '#/components/schemas/Assignment' } }),
             '400': openApiErrorResponse('A scope the role cannot have, the Default group, or an expiry in the past'),
-            '401': openApiErrorResponse('Not authenticated'),
+            '401': openApiErrorResponse(RECENT_CHECK),
             '403': openApiErrorResponse('Your own access, a user you cannot manage, or a role you do not hold over the scope'),
             '404': openApiErrorResponse('User, role or group not found'),
             '409': openApiErrorResponse('Would leave no lasting admin'),
@@ -805,6 +827,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
           ],
           responses: {
             '200': successResponse('User unlocked', { $ref: '#/components/schemas/User' }),
+            '400': openApiErrorResponse('Your own account'),
             '401': openApiErrorResponse('Not authenticated'),
             '403': openApiErrorResponse('Insufficient permissions'),
             '404': openApiErrorResponse('User not found'),

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ChannelRuntime,
   readyConnectors,
-  VmSandboxExecutor,
+  ProcessSandboxExecutor,
   MessageProcessor,
   DEFAULT_EXECUTION_OPTIONS,
   GlobalChannelMap,
@@ -670,13 +670,16 @@ export class EngineManager {
       this.alertChanges += 1;
       void this.refreshAlerts();
     });
-    this.sandbox = new VmSandboxExecutor({
+    this.sandbox = new ProcessSandboxExecutor({
       collections: createCollectionBridge(),
       getResource: createResourceBridge(),
       httpFetch: createHttpFetchBridge(),
       httpAllowedHosts: config.SCRIPT_HTTP_ALLOWED_HOSTS,
       dbQuery: createDbQueryBridge(),
       routeMessage: async (channelName, rawData) => forScript('routeMessage', await this.routeMessage(channelName, rawData)),
+    }, {
+      logger,
+      limits: config.SCRIPT_MEMORY_LIMIT_MB === undefined ? {} : { memoryLimitMb: config.SCRIPT_MEMORY_LIMIT_MB },
     });
     this.serverId = serverId ?? 'server-01';
   }

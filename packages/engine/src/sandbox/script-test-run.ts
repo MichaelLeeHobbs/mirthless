@@ -8,10 +8,11 @@ import { compileScript, compileFilterRulesToScript, compileTransformerStepsToScr
 import { VmSandboxExecutor } from './sandbox-executor.js';
 import { createSandboxContext, type SandboxContext } from './sandbox-context.js';
 import { scriptReturnText } from './sandbox-value.js';
+import { MessageText } from './script-input.js';
 import { ScriptRunLog } from './script-run-log.js';
 import type { BridgeDependencies, CollectionBridge } from './bridge-functions.js';
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, type DataTypeOptions, type TypedText } from '../pipeline/data-type-handler.js';
-import { DestinationSet, createDestinationSetProxy, type DestinationInfo } from '../pipeline/destination-set.js';
+import { DestinationSet, type DestinationInfo } from '../pipeline/destination-set.js';
 
 /** Also caps the returned value. */
 export const MAX_TEST_OUTPUT_CHARS = 256 * 1024;
@@ -78,7 +79,8 @@ function messages(input: ScriptTestInput, options: DataTypeOptions | undefined):
   let msg: unknown = sample;
   if (dataType !== undefined) {
     try {
-      msg = parseForSandbox(sample, dataType, options);
+      parseForSandbox(sample, dataType, options);
+      msg = new MessageText(sample, dataType, options);
     } catch (err: unknown) {
       // A preprocessor gets it as text, and may repair it.
       if (!PREPROCESSORS.has(templateContext ?? '')) return notValid('The sample', dataType, err);
@@ -86,7 +88,9 @@ function messages(input: ScriptTestInput, options: DataTypeOptions | undefined):
   }
   if (!outboundTemplate) return { msg, tmp: msg };
   try {
-    return { msg, tmp: parseForSandbox(outboundTemplate.content, outboundTemplate.dataType, outboundTemplate.options) };
+    const { content, dataType: type, options: typeOptions } = outboundTemplate;
+    parseForSandbox(content, type, typeOptions);
+    return { msg, tmp: new MessageText(content, type, typeOptions) };
   } catch (err: unknown) {
     return notValid('The outbound template', outboundTemplate.dataType, err);
   }
@@ -143,7 +147,7 @@ export async function runScriptTest(input: ScriptTestInput): Promise<Result<Scri
 
     const destSet = input.surface.destinationSet === true ? new DestinationSet(input.destinations ?? []) : null;
     const base = createSandboxContext(given.msg, input.sample, given.tmp);
-    const context: SandboxContext = destSet ? { ...base, extras: { destinationSet: createDestinationSetProxy(destSet) } } : base;
+    const context: SandboxContext = destSet ? { ...base, extras: { destinationSet: destSet } } : base;
 
     const skipped: string[] = [];
     const sandbox = new VmSandboxExecutor(dryBridges(input.readers, skipped));

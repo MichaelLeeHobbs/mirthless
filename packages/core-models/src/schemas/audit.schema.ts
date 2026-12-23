@@ -10,6 +10,9 @@ export const AUDIT_ACTION = {
   USER_LOGOUT: 'USER_LOGOUT',
   /** Changing one's own password was refused: a wrong current password, or the account locked, disabled or given another password. */
   PASSWORD_CHANGE_FAILED: 'PASSWORD_CHANGE_FAILED',
+  /** A signed-in person proved again who they are, before a change that gives access (D-631). */
+  REAUTHENTICATED: 'REAUTHENTICATED',
+  REAUTHENTICATION_FAILED: 'REAUTHENTICATION_FAILED',
   /** A guard refused a request, once a minute per caller, route and reason (D-314). */
   ACCESS_DENIED: 'ACCESS_DENIED',
   /** Written before the purge runs. */
@@ -63,6 +66,8 @@ export const AUDIT_ACTION = {
   API_KEY_REVOKED: 'API_KEY_REVOKED',
   /** A user was enabled or disabled (deleting one disables it); written in the change's transaction. */
   USER_ENABLED_CHANGED: 'USER_ENABLED_CHANGED',
+  /** Someone with the server's shell let a named administrator back in (D-632); nobody was signed in, so it has no user. Written in the change's transaction. */
+  ADMIN_RECOVERED: 'ADMIN_RECOVERED',
   /** A user's email or name changed, with what it was and is now (D-379); written in the change's transaction. */
   USER_DETAILS_CHANGED: 'USER_DETAILS_CHANGED',
   /** Every role, assignment, membership and disabled user, from record_grant_baseline() (migration 0022, the seed): where the access replay starts. */

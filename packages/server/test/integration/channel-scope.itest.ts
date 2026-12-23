@@ -34,7 +34,7 @@ describeIntegration('channel scope on channel routes (real Postgres)', () => {
       await mods.pool.query('INSERT INTO assignment_groups (assignment_id, channel_group_id) VALUES ($1, $2)', [assigned.rows[0]!.id, groupId]);
     }
     const session = await mods.pool.query<{ id: string }>(
-      `INSERT INTO sessions (user_id, refresh_token, expires_at) VALUES ($1, $2, now() + interval '1 hour') RETURNING id`, [id, `itest-${randomUUID()}`],
+      `INSERT INTO sessions (user_id, refresh_token, expires_at, checked_at) VALUES ($1, $2, now() + interval '1 hour', now()) RETURNING id`, [id, `itest-${randomUUID()}`],
     );
     return signAccessToken({ userId: id, sessionId: session.rows[0]!.id });
   }

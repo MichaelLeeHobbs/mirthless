@@ -1,5 +1,6 @@
 import { Hl7Message } from './hl7-message.js';
 import { formatTimestamp } from './hl7-timestamp.js';
+import { seededRandom } from '../seeded-random.js';
 import {
   MESSAGE_TYPES,
   type HL7MessageType,
@@ -22,17 +23,6 @@ export interface GenerateOptions {
   readonly messageType: HL7MessageType;
   readonly count?: number;
   readonly seed?: number;
-}
-
-// mulberry32
-function createPrng(seed: number): () => number {
-  let state = seed | 0;
-  return (): number => {
-    state = (state + 0x6D2B79F5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 function pick<T>(arr: readonly T[], rng: () => number): T {
@@ -153,7 +143,7 @@ function buildSegment(name: string, rng: () => number, timestamp: string): strin
 export function generateHL7Messages(options: GenerateOptions): readonly string[] {
   const count = Math.min(Math.max(options.count ?? 1, 1), 100);
   const seed = options.seed ?? Date.now();
-  const rng = createPrng(seed);
+  const rng = seededRandom(seed);
   const msgDef = MESSAGE_TYPES[options.messageType];
 
   const results: string[] = [];
